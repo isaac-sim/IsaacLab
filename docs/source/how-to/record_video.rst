@@ -49,7 +49,13 @@ adds a single recorder; to record several sources at once, list one ``VideoRecor
 
       .. code-block:: bash
 
-          uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+          uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video
+
+.. note::
+
+   Recording needs ``moviepy``, which is in the optional ``video`` extra. Without it, ``--video`` stops at startup
+   with an error that names the extra. With uv, add ``--extra video`` to the command as shown; otherwise install it
+   with ``pip install "isaaclab[video]"``.
 
 ``--video`` records from the source it names, and ``--viz`` still decides which visualizers open a
 window. See :ref:`the --video sources <record_video_cli>` for every command-line form, and `Sources`_ and `Clip control`_
@@ -84,13 +90,6 @@ All three examples use the Shadow Hand cube-reorientation task,
 sensor. Examples 1 and 2 each demonstrate one recording source; Example 3 combines three sources.
 
 The Newton RTX default records ``newton_viewport``, ``tiled_camera_view`` and ``sensor`` clips.
-The deprecated Kit mode retains the original four streams and filenames, including
-``kit_viewport`` and ``tiled_kit_viewport``:
-
-.. code-block:: bash
-
-   uv run --extra isaacsim --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
-      --example 3 --num_envs 4 --viz kit,newton_gl
 
 Pass ``--viz newton_gl`` to record an OpenGL viewport instead of the default Newton RTX viewport.
 The scene camera uses OVRTX by default. Install the ``ovrtx`` extra, or ``ov`` for both OvPhysX
@@ -110,7 +109,7 @@ Example 1: Newton viewport
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 1 --num_envs 4 --viz newton_rtx
 
 * Records the Newton interactive viewport using RTX
@@ -132,7 +131,7 @@ Example 2: Scene sensor, headless
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 2 --num_envs 16
 
 .. raw:: html
@@ -166,7 +165,7 @@ Example 3: All sources simultaneously
 
 .. code-block:: bash
 
-   uv run python scripts/tutorials/07_visualizers/run_video_recording.py \
+   uv run --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
        --example 3 --num_envs 4 --viz newton_rtx
 
 Three independent clips are written to ``videos/recording_tutorial/example_3/``:
@@ -195,7 +194,7 @@ Record a short clip at regular intervals while training, without opening a windo
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video \
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --video \
        --video_length 200 --video_interval 2000
 
 With no ``--viz``, ``--video`` records from a headless Newton visualizer. This writes a
@@ -228,7 +227,7 @@ recorded. Pair them with a capture-capable visualizer that runs headless next to
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz viser --video viz:newton
+   uv run --extra video isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz viser --video viz:newton
 
 Alternatively, record directly from a scene camera with ``source="sensor:<name>"``, which needs no
 visualizer.
@@ -274,14 +273,12 @@ The ``source`` string selects what to capture:
      - Captures from
    * - ``"viz"`` (default)
      - First capture-capable visualizer ``--viz`` selected, else a headless Newton visualizer
-   * - ``"viz:kit"``
-     - Kit visualizer viewport
-   * - ``"viz:kit:streaming_view"``
-     - Kit streaming camera panel, requires ``streaming_view=True``
    * - ``"viz:newton"``
      - Newton visualizer viewport, in whichever renderer the window shows (OpenGL or RTX)
    * - ``"viz:newton:streaming_view"``
      - Newton streaming camera panel, requires ``streaming_view=True``
+   * - ``"viz:newton:tracking"``
+     - First ``TrackingCameraCfg`` of the visualizer, whichever view the window shows; see :ref:`how-to-visualizer-tracking-cameras`
    * - ``"sensor:<name>"``
      - ``env.scene.sensors[name]``, RGB (default)
    * - ``"sensor:<name>:rgb"``
@@ -297,7 +294,7 @@ The camera angle, resolution, and other visualizer settings are configured on th
 visualizer config, not on the recorder. A ``viz:<type>`` visualizer that ``--viz`` does not select runs
 headless, only for the recording, with the settings of its config in ``sim.visualizer_cfgs``.
 
-``visualizer`` is accepted as the long form of the ``viz`` prefix (``"visualizer:kit"`` is ``"viz:kit"``). The
+``visualizer`` is accepted as the long form of the ``viz`` prefix (``"visualizer:newton"`` is ``"viz:newton"``). The
 ``newton_gl`` type (``"viz:newton_gl"``) is still accepted as an alias for ``newton``. Bare visualizer
 types are accepted here too, e.g. ``VideoRecorderCfg(source="newton")`` is equivalent to
 ``VideoRecorderCfg(source="viz:newton")``.
@@ -307,6 +304,11 @@ types are accepted here too, e.g. ``VideoRecorderCfg(source="newton")`` is equiv
    Use ``NewtonGLBackendCfg(initial_renderer="rtx")`` to record the RTX viewport, including
    headless runs. The recorder source remains ``"viz:newton"``; ``newton_rtx`` selects the
    renderer when launching the visualizer.
+
+.. note::
+
+   Recording a Tracking Camera with ``"viz:newton:tracking"`` while the window shows another source briefly draws the
+   tracking view in the window on each recorded frame.
 
 
 Clip control
@@ -361,8 +363,8 @@ Clip control
 Limitations
 -----------
 
-* ``source="viz:newton:streaming_view"`` and ``source="viz:kit:streaming_view"``
-  require ``streaming_view=True`` on the corresponding visualizer cfg.  A
+* ``source="viz:newton:streaming_view"``
+  requires ``streaming_view=True`` on the corresponding visualizer cfg.  A
   :class:`~RuntimeError` is raised when the recorder is constructed if it is not set.
 
 * For ``source="sensor:<name>"``, the named sensor must exist on the scene config with the recorded
@@ -375,9 +377,6 @@ Limitations
    * - Visualizer
      - ``--video``
      - Notes
-   * - ``kit``
-     - ✓
-     - Launches Isaac Sim; the launch enables camera rendering for the recording.
    * - ``newton``
      - ✓
      - Uses pyglet's EGL backend when headless; the default for ``--video`` without a

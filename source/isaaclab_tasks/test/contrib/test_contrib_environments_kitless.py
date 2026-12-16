@@ -18,7 +18,6 @@ from contrib_env_test_utils import contrib_environment_params, num_envs  # isort
 from env_test_utils import _run_environments  # isort: skip
 
 
-@pytest.mark.kitless
 def test_nist_registration():
     task = gym.spec("IsaacContrib-NIST-Franka")
     assert task.entry_point == "isaaclab_tasks.contrib.nist.nist_env:NISTEnv"

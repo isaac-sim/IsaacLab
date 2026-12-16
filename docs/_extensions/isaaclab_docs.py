@@ -244,50 +244,6 @@ class IsaacLabCloneHttps(SphinxDirective):
         return _parse_rst(self, content)
 
 
-class IsaacLabIsaacSimInstall(SphinxDirective):
-    """Render the Isaac Sim install command used by historical documentation versions."""
-
-    optional_arguments = 1  # installer: "pip" (default is "uv pip")
-
-    def run(self) -> list[nodes.Node]:
-        version = self.config.isaacsim_version
-        if self.arguments and self.arguments[0] == "pip":
-            content = f"""\
-.. code-block:: bash
-
-   python -m pip install "isaacsim[all,extscache]=={version}" --extra-index-url https://pypi.nvidia.com
-"""
-        else:
-            content = f"""\
-.. code-block:: bash
-
-   uv pip install "isaacsim[all,extscache]=={version}" --extra-index-url https://pypi.nvidia.com --index-strategy unsafe-best-match --prerelease=allow
-"""
-        return _parse_rst(self, content)
-
-
-class IsaacLabUvIsaacSimWheelInstall(SphinxDirective):
-    """Render the Isaac Lab wheel command for the current Isaac Sim version."""
-
-    has_content = False
-
-    def run(self) -> list[nodes.Node]:
-        branch = self.config.isaaclab_wheel_source_tag
-        overrides_url = (
-            f"https://raw.githubusercontent.com/isaac-sim/IsaacLab/{branch}/tools/wheel_builder/uv-overrides.txt"
-        )
-        content = f"""\
-.. code-block:: bash
-
-   uv pip install "isaaclab[isaacsim]=={self.config.isaaclab_wheel_version}" \\
-     --overrides "{overrides_url}" \\
-     --extra-index-url https://pypi.nvidia.com \\
-     --torch-backend cu130 \\
-     --index-strategy unsafe-best-match
-"""
-        return _parse_rst(self, content)
-
-
 class IsaacLabUvImportersWheelInstall(SphinxDirective):
     """Render the Isaac Lab standalone importer command with resolver overrides."""
 
@@ -414,7 +370,6 @@ def setup(app):
     app.add_config_value("isaaclab_latest_branch", "main", "env")
     app.add_config_value("isaaclab_wheel_version", "", "env")
     app.add_config_value("isaaclab_wheel_source_tag", "", "env")
-    app.add_config_value("isaacsim_version", "", "env")
     app.add_config_value("torch_version", "", "env")
     app.add_config_value("torchvision_version", "", "env")
     app.add_config_value("ovrtx_spec", "", "env")
@@ -423,8 +378,6 @@ def setup(app):
     app.add_directive("isaaclab-demos", IsaacLabDemos)
     app.add_directive("isaaclab-clone-commands", IsaacLabCloneCommands)
     app.add_directive("isaaclab-clone-https", IsaacLabCloneHttps)
-    app.add_directive("isaaclab-isaacsim-install", IsaacLabIsaacSimInstall)
-    app.add_directive("isaaclab-uv-isaacsim-wheel-install", IsaacLabUvIsaacSimWheelInstall)
     app.add_directive("isaaclab-uv-importers-wheel-install", IsaacLabUvImportersWheelInstall)
     app.add_directive("isaaclab-torch-install", IsaacLabTorchInstall)
     app.add_directive("isaaclab-ovrtx-install", IsaacLabOvrtxInstall)

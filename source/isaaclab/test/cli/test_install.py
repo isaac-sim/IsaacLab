@@ -16,6 +16,7 @@ import pytest
 
 from isaaclab.cli.utils import (
     extract_isaacsim_path,
+    run_command,
     run_python_command,
 )
 
@@ -147,6 +148,32 @@ def test_run_python_command_does_not_wrap_an_active_isaac_sim_environment(tmp_pa
         run_python_command("script.py", [])
 
     assert run.call_args.args[0] == [active_python, "script.py"]
+
+
+@pytest.mark.parametrize(
+    ("cmd", "expected"),
+    [
+        (["build.bat", "--release"], 'cmd.exe /s /c "build.bat --release"'),
+        (
+            ["C:\\Isaac Sim\\python.bat", "-c", "import sys; print(sys.version_info.major)"],
+            'cmd.exe /s /c ""C:\\Isaac Sim\\python.bat" -c "import sys; print(sys.version_info.major)""',
+        ),
+        (
+            ["python.bat", "-m", "pip", "install", "setuptools<82.0.0"],
+            'cmd.exe /s /c "python.bat -m pip install setuptools^<82.0.0"',
+        ),
+        (["python.bat", "-c", 'print("a|b")'], 'cmd.exe /s /c "python.bat -c "print(""a|b"")""'),
+    ],
+)
+def test_run_command_passes_batch_command_line_unchanged_on_windows(cmd, expected):
+    """Batch calls reach subprocess as one cmd.exe line, so arguments are not re-quoted and split."""
+    with (
+        mock.patch("isaaclab.cli.utils.is_windows", return_value=True),
+        mock.patch("isaaclab.cli.utils.subprocess.run") as run,
+    ):
+        run_command(cmd)
+
+    assert run.call_args.args[0] == expected
 
 
 class TestExtractIsaacsimPath:

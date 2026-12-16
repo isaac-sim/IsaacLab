@@ -4,7 +4,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg, IsaacRtxRendererGlobalSettingsCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -27,12 +26,6 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
 
 from .locomanipulation_sdg_env_cfg import LocomanipulationSDGEnvCfg, LocomanipulationSDGRecorderManagerCfg
 
-ISAAC_RTX_GAUSSIAN_CAMERA_RENDERER_CARB_SETTINGS = {
-    "/rtx/rtpt/gaussian/accumulatedDepth/allHits/enabled": True,
-    "/rtx/rtpt/gaussian/accumulatedAlbedo/enabled": True,
-    "/rtx/rtpt/gaussian/maxGaussiansToAccumulate": 360,
-}
-
 
 @configclass
 class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
@@ -48,17 +41,7 @@ class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
         ),
     )
 
-    def add_robot_pov_cam(self, height, width, use_nurec_renderer_settings: bool = False):
-        camera_kwargs = {}
-        if use_nurec_renderer_settings:
-            camera_kwargs["renderer_cfg"] = IsaacRtxRendererCfg(
-                global_settings=IsaacRtxRendererGlobalSettingsCfg(
-                    enable_dl_denoiser=True,
-                    antialiasing_mode="DLSS",
-                    carb_settings=ISAAC_RTX_GAUSSIAN_CAMERA_RENDERER_CARB_SETTINGS,
-                )
-            )
-
+    def add_robot_pov_cam(self, height, width):
         self.robot_pov_cam = CameraCfg(
             prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
             update_period=0.0,
@@ -67,7 +50,6 @@ class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
             data_types=["rgb"],
             spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
             offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
-            **camera_kwargs,
         )
 
     def add_background_asset(self, background_usd_path: str):

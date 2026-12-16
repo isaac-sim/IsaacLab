@@ -48,7 +48,7 @@ from nerd_test_utils import (  # isort: skip
     unseen_changes,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 TASK = ANYMAL_C_FLAT
 
@@ -246,7 +246,7 @@ def test_step_without_an_environment(checkpoint: Path, device: str):
     with simulation(env_cfg):
         sim = SimulationContext(env_cfg.sim)
         with use_stage(sim.stage):
-            sim.register_interactive_scene(InteractiveScene(env_cfg.scene))
+            sim.register_interactive_scene(InteractiveScene(env_cfg.scene, sim))
             sim.reset()
         manager = sim.backend_manager
         # A step of a paused simulation advances nothing, so it is no mistake.
@@ -284,7 +284,7 @@ def test_refusals(checkpoint: Path, device: str, tmp_path: Path):
     env_cfg = nerd_task_cfg(TASK, checkpoint, 4, device)
     env_cfg.scene.imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Robot/base")
     env_cfg.scene.robot.enable_joint_wrench = True
-    refused(TASK, env_cfg, ValueError, r"body_qdd \(.*\) and body_parent_f \(")
+    refused(TASK, env_cfg, ValueError, r"SolverNeRD does not support solver observable.*body_parent_f.*body_qdd")
 
     # A model that was built on the dataset and never fitted, which has no frame to step the task by.
     dataset = TrajectoryDataset(checkpoint.parent / "dataset")

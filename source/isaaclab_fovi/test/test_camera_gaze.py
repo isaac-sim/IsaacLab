@@ -17,6 +17,7 @@ from fovi.sensing.coords import SamplingCoords
 from fovi.sensing.projection import CameraModel, gaze_rotation
 from fovi.sensing.retina import RetinalTransform
 from isaaclab_fovi.sensors.calibrated_geometry import retinal_directions
+from isaaclab_fovi.sensors.eyeball import gaze_matrix
 from isaaclab_fovi.sensors.foveated_camera import FoveatedCamera
 from isaaclab_fovi.sensors.foveated_rtx_camera import FoveatedRTXCamera
 from isaaclab_fovi.sensors.gaze_controls import ViewerGazeControls, add_viewer_gaze_controls
@@ -42,8 +43,6 @@ from isaaclab.utils.math import (
     quat_mul,
 )
 from isaaclab.utils.warp import ProxyArray
-
-pytestmark = pytest.mark.kitless
 
 CUDA = test_devices(DeviceScope.DEFAULT_CUDA)
 """The kernels and their Python paths are the same on every device; the default GPU is what simulations use."""
@@ -481,6 +480,8 @@ def test_gaze_rotation_follows_fovis_pan_tilt_convention() -> None:
     direction = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
     torch.testing.assert_close(stored, angles, atol=0, rtol=0)
     torch.testing.assert_close(rotation, gaze_rotation(direction, "pan_tilt"), atol=1e-5, rtol=0)
+    # The viewer's eyeball turns by the same rotation.
+    torch.testing.assert_close(gaze_matrix(angles), rotation, atol=1e-5, rtol=0)
 
 
 def test_publish_kernel_matches_masking_then_copying_to_the_grid() -> None:
@@ -557,6 +558,8 @@ class _SliderCamera:
         self._renders_switchable_rays = switchable
         self.gaze_angles = SimpleNamespace(torch=torch.tensor([[5.0, -10.0]]).repeat(num_envs, 1))
         self.written = []
+        self.shows_eyeball = False
+        self.eyeball_available = True
 
     def set_gaze_angles(self, angles: torch.Tensor) -> None:
         self.written.append(angles.clone())
@@ -565,18 +568,25 @@ class _SliderCamera:
     def set_cmf_a(self, cmf_a_deg: float) -> None:
         self.cfg.cmf_a_deg = cmf_a_deg
 
+    def set_debug_vis(self, debug_vis: bool) -> bool:
+        self.shows_eyeball = debug_vis
+        return True
+
 
 class _Imgui:
     """The ImGui calls the controls make; each float slider returns a scripted (changed, value), and the foveation
     slider a scripted (changed, index)."""
 
-    def __init__(self, sliders=(), button=False, foveation=None):
+    def __init__(self, sliders=(), button=False, foveation=None, checkbox=None):
         self.sliders = list(sliders)
         self.button_pressed = button
         self.foveation = foveation
+        self.checked = checkbox
         self.shown = []
         self.ids = []
         self.scopes = []
+        self.disabled = []
+        self.HoveredFlags_ = SimpleNamespace(allow_when_disabled=1024)
 
     def push_id(self, name):
         self.ids.append(name)
@@ -601,11 +611,21 @@ class _Imgui:
     def text(self, text):
         self.shown.append(text)
 
-    def is_item_hovered(self):
+    def is_item_hovered(self, flags=0):
         return False
+
+    def begin_disabled(self, disabled=True):
+        self.disabled.append(disabled)
+
+    def end_disabled(self):
+        pass
 
     def button(self, label):
         return self.button_pressed
+
+    def checkbox(self, label, value):
+        self.shown.append((label, value))
+        return (True, self.checked) if self.checked is not None else (False, value)
 
 
 def _visualizer(kind: str) -> SimpleNamespace:
@@ -661,6 +681,19 @@ def test_viewer_gaze_sliders_follow_and_set_the_gaze_in_newton_windows(monkeypat
     assert newton.current_image_view.invalidated == 1 and second.current_image_view.invalidated == 1
     render(_Imgui(button=True))
     assert not camera.written[-1].any()
+    # The checkbox shows and switches the camera's eyeball, its debug visualization.
+    imgui = _Imgui(checkbox=True)
+    render(imgui)
+    assert ("Show eyeball", False) in imgui.shown and camera.shows_eyeball
+    imgui = _Imgui(checkbox=False)
+    render(imgui)
+    assert ("Show eyeball", True) in imgui.shown and not camera.shows_eyeball
+    # Without the eyeball's asset the checkbox is greyed out, and a click changes nothing.
+    camera.eyeball_available = False
+    imgui = _Imgui(checkbox=True)
+    render(imgui)
+    assert imgui.disabled == [True] and not camera.shows_eyeball
+    camera.eyeball_available = True
 
     # The foveation slider steps through ViewerGazeControls.cmf_a_values with the camera's own added, in order.
     imgui = _Imgui()

@@ -19,14 +19,15 @@ import warp as wp
 from pxr import UsdShade
 
 import isaaclab.sim as sim_utils
+from isaaclab import cloner
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_ids
 
 from isaaclab_ov import tensor_types as TT
-from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 
+from ...sim.views.ovphysx_view import OvPhysxView
 from .deformable_object_data import DeformableObjectData
 from .kernels import (
     compute_nodal_state_w,
@@ -39,6 +40,7 @@ from .views import OvPhysxDeformableBodyView
 
 if TYPE_CHECKING:
     from isaaclab.assets.deformable_object.deformable_object_cfg import DeformableObjectCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +63,14 @@ class DeformableObject(BaseDeformableObject):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the deformable object."""
 
-    def __init__(self, cfg: DeformableObjectCfg) -> None:
+    def __init__(self, cfg: DeformableObjectCfg, sim: SimulationContext) -> None:
         """Initialize the deformable object.
 
         Args:
             cfg: Configuration instance for the deformable object.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._backend_manager.require_full_stage()
         self._DTYPE_TO_TORCH_TRAILING_DIMS = {**self._DTYPE_TO_TORCH_TRAILING_DIMS, vec6f: (6,)}
         self._deformable_type: str | None = None
@@ -414,12 +417,13 @@ class DeformableObject(BaseDeformableObject):
                 "Ensure that a deformable material is bound or a valid TetMesh or Mesh exists below the body."
             )
 
+        plan = self._backend_manager._sim.get_clone_plan()
         root_pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_path_expr)
         root_pattern = sim_utils.path_expr_to_glob(root_pattern)
         try:
             self._root_physx_view = OvPhysxDeformableBodyView(
                 physx_instance,
-                pattern=root_pattern,
+                prim_paths=cloner.path.expand_env_pattern(root_pattern, plan),
                 device=self._device,
                 tensor_types=body_tensor_types,
                 eager=True,
@@ -454,7 +458,7 @@ class DeformableObject(BaseDeformableObject):
             try:
                 self._material_physx_view = OvPhysxView(
                     physx_instance,
-                    pattern=material_pattern,
+                    prim_paths=cloner.path.expand_env_pattern(material_pattern, plan),
                     device="cpu",
                     tensor_types=material_tensor_types,
                     eager=True,
@@ -482,8 +486,8 @@ class DeformableObject(BaseDeformableObject):
         self._create_buffers()
         self.update(0.0)
 
-        if self._debug_vis_handle is None:
-            self.set_debug_vis(self.cfg.debug_vis)
+        # restore the debug visualization chosen before this initialization
+        self.set_debug_vis(self._is_visualizing)
 
     def _create_buffers(self) -> None:
         """Create stable default-state and kinematic-target buffers."""

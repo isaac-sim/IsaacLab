@@ -29,11 +29,34 @@ class OVRTXLidarSpawnerCfg(SpawnerCfg):
 
 @configclass
 class OVRTXLidarCfg(LidarCfg):
-    """Configuration for a tiled OvRTX OmniLidar sensor."""
+    """Configuration for a tiled OvRTX OmniLidar sensor.
+
+    See :ref:`concepts_sensors_lidar` for how to configure a scan and read the point cloud.
+    """
 
     class_type: type[OVRTXLidar] | str = "{DIR}.ovrtx_lidar_sensor:OVRTXLidar"
+
     spawn: OVRTXLidarSpawnerCfg | None = OVRTXLidarSpawnerCfg()
+    """Spawner for the sensor prim. Defaults to :class:`OVRTXLidarSpawnerCfg`.
+
+    The default spawner authors a new ``OmniLidar`` prim from this config. ``None`` binds a prim already present
+    at ``prim_path`` and leaves that prim's authored attributes unchanged. The sensor reads the mount and the
+    sensor attributes from the prim.
+    """
+
     renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(motion_bvh="auto")
+
+    frame_rate: tuple[float, float] = (10.0, 1.0)
+    """USD ``omni:sensor:frameRate`` rational ``(numerator, denominator)``, in hertz. Defaults to ``(10.0, 1.0)``.
+
+    ``numerator / denominator`` is the number of scans per second. ``(10.0, 1.0)`` is 10 Hz, so one scan lasts 0.1 s.
+
+    With ``instant_lidar`` left false, rays are spread across that scan duration. The sensor simulation step that
+    closes the scan publishes that complete cloud. A step that closes no scan leaves the previous cloud in place.
+    A shorter simulation step simulates the lidar scan at a finer time resolution, while a new complete scan is still
+    published only as often as ``frame_rate``. A longer simulation step may span more than one scan, and the newest
+    complete scan is the one published.
+    """
 
     scan_type: Literal["rotary", "solidState"] = "rotary"
     """USD ``scanType`` token. Defaults to ``rotary``.
@@ -75,7 +98,7 @@ class OVRTXLidarCfg(LidarCfg):
     """
 
     max_returns: int = 2
-    """Maximum returns stored for each ray. Defaults to 2, matching ``maxReturns``."""
+    """Maximum returns stored for each ray. Defaults to 2."""
 
     output_frame_of_reference: Literal["SENSOR", "WORLD"] = "SENSOR"
     """Coordinate frame of the returned points. Defaults to ``SENSOR``."""
@@ -86,8 +109,11 @@ class OVRTXLidarCfg(LidarCfg):
     elements_coords_type: Literal["CARTESIAN", "SPHERICAL"] = "CARTESIAN"
     """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
 
-    instant_lidar: bool = True
-    """Whether one render step publishes a complete scan. Defaults to True."""
+    instant_lidar: bool = False
+    """Whether one render step publishes a complete scan. Defaults to False.
+
+    If true, all rays are emitted at the frame timestamp.
+    """
 
     include_invalid_points: bool = True
     """Keep missed rays in their original slots. Tiled OvRTX lidar requires True.
@@ -95,6 +121,9 @@ class OVRTXLidarCfg(LidarCfg):
     Missed rays have non-finite coordinates in
     :attr:`~isaaclab.sensors.lidar.LidarData.points`.
     """
+
+    return_processing_mode: Literal["waveform", "directDetector", "directMaterial"] = "waveform"
+    """Return processing pipeline. Defaults to ``waveform``."""
 
     def __post_init__(self):
         if self.renderer_cfg.motion_bvh not in ("auto", "enable"):
@@ -131,8 +160,21 @@ class OVRTXLidarCfg(LidarCfg):
         if self.far_range_m <= 0.0:
             raise ValueError(f"Lidar far_range_m must be positive, got {self.far_range_m}.")
 
+        if len(self.frame_rate) != 2 or not (
+            0.0 < self.frame_rate[0] < math.inf and 0.0 < self.frame_rate[1] < math.inf
+        ):
+            raise ValueError(
+                f"Lidar frame_rate must be a finite, positive (numerator, denominator) pair, got {self.frame_rate}."
+            )
+
         if any(time < 0 for time in self.fire_time_ns):
             raise ValueError("Lidar fire_time_ns values cannot be negative.")
+
+        if self.return_processing_mode not in ("waveform", "directDetector", "directMaterial"):
+            raise ValueError(
+                "Lidar return_processing_mode must be 'waveform', 'directDetector', or 'directMaterial',"
+                f" got {self.return_processing_mode!r}."
+            )
 
     def validate_config(self) -> None:
         """Require the dense return layout used by the tiled point-cloud reader."""

@@ -22,7 +22,8 @@ implementation the scene creates.
 
    .. tab-item:: Newton MJWarp
 
-      Select a rigid tool body with ``prim_path`` and eligible payloads with ``target_prim_path``.
+      Select an authored surface-gripper prim or a rigid tool body with ``prim_path``, and eligible payloads
+      with ``target_prim_path``.
       For acquisition, a payload must have one box collision shape. The tool's local +Z axis points
       toward the payload, and ``tool_offset`` locates the pads relative to the tool body in meters.
 
@@ -43,7 +44,9 @@ implementation the scene creates.
              )
 
       The example models four suction pads. Contact must be within 6 mm to acquire and
-      breaks at 25 mm. Each pad has a maximum force of 4 N.
+      breaks at 25 mm. A single cup has four pads with a default limit of 4 N each.
+      With multiple cups, each pad's limit is ``pad_force_limit`` divided by the number of cups.
+      Increasing the limit for heavier payloads also increases pad stiffness and damping.
 
    .. tab-item:: PhysX
 
@@ -69,12 +72,11 @@ Managed environments close the scene grippers automatically. In a standalone sce
 discard the graph before closing it. Custom ``SurfaceGripperCfg.class_type`` constructors continue
 to receive the configuration argument. The scene passes its simulation context to the built-in factory.
 
-PhysX pick-and-place tutorial
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Pick-and-place tutorial
+~~~~~~~~~~~~~~~~~~~~~~~
 
-The rest of this guide walks through the PhysX gantry example. It builds on
-:ref:`tutorial-interact-articulation` and uses an authored surface gripper on each end effector.
-Use ``--device cpu`` to run it.
+The rest of this guide walks through the gantry example on Newton MJWarp. It builds on
+:ref:`tutorial-interact-articulation` and uses the surface gripper authored on each end effector.
 
 The code
 --------
@@ -87,7 +89,7 @@ directory.
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
       :language: python
-      :emphasize-lines: 58-82, 126-127, 130-144, 149-152
+      :emphasize-lines: 60-84, 123-124, 133-147, 152-155
       :linenos:
 
 
@@ -103,26 +105,19 @@ as well as the surface gripper. Before implementing a similar gripper on your ow
 check out the USD file for the gripper found on Isaaclab's Nucleus.
 
 For the pick-and-place robot, we use its pre-defined configuration object, you can find out more about it in the
-:ref:`how-to-write-articulation-config` tutorial. For the surface gripper, we also need to create a configuration
-object. Instantiate :class:`~isaaclab_isaacsim.assets.SurfaceGripperCfg` and pass it the relevant parameters.
+:ref:`how-to-write-articulation-config` tutorial. Below each gripper we place a box for its suction cups to grab.
+For the surface gripper, we also need to create a configuration object. Instantiate
+:class:`~isaaclab.assets.SurfaceGripperCfg` and point ``prim_path`` at the robot's surface-gripper prim.
+Newton places one suction cup at each attachment point of that prim. ``target_prim_path`` restricts which bodies
+the gripper may grab; a payload must have exactly one box collider.
 
-The available parameters are:
-
-- ``max_grip_distance``: The maximum distance at which the gripper can grasp an object.
-- ``shear_force_limit``: The maximum force the gripper can exert in the direction perpendicular to the gripper's axis.
-- ``coaxial_force_limit``: The maximum force the gripper can exert in the direction of the gripper's axis.
-- ``retry_interval``: The time the gripper will stay in a grasping state.
-
-As seen in the previous tutorial, we can spawn the articulation into the scene in a similar fashion by creating
-an instance of the :class:`assets.Articulation` class by passing the configuration object to its constructor. The same
-principle applies to the surface gripper. Passing its configuration to
-:class:`~isaaclab_isaacsim.assets.SurfaceGripper` creates the surface gripper so it can be added to the scene.
-In practice, the object is initialized when the play button is pressed.
+Unlike the previous tutorial, we declare the assets in an :class:`scene.InteractiveSceneCfg`. The scene clones
+one robot, box and gripper into each of two environments, and creates the gripper on the active physics backend.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
-   :start-at: # Create separate groups called "Origin1", "Origin2"
-   :end-at: surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg)
+   :start-at: # Articulation: First we define the robot config
+   :end-at: scene_cfg.surface_gripper = surface_gripper_cfg
 
 
 Running the simulation loop
@@ -134,7 +129,7 @@ step the simulation, and update the articulation's internal buffers.
 Resetting the simulation
 """"""""""""""""""""""""
 
-Call :meth:`~isaaclab_isaacsim.assets.SurfaceGripper.reset` to reset its internal buffers and caches.
+Call :meth:`~isaaclab.assets.SurfaceGripper.reset` to release the payload and open the gripper.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
@@ -147,12 +142,11 @@ Stepping the simulation
 Applying commands to the surface gripper involves two steps:
 
 1. *Setting the desired commands*: This sets the desired gripper commands (Open, Close, or Idle).
-2. *Writing the data to the simulation*: Based on the surface gripper's configuration, this step handles writes the
-   converted values to the PhysX buffer.
+2. *Writing the data to the simulation*: This step applies the staged commands to the gripper.
 
 At every step, we randomly sample commands and set them to the gripper by calling the
-:meth:`~isaaclab_isaacsim.assets.SurfaceGripper.set_grippers_command` method. After setting the commands, we call the
-:meth:`~isaaclab_isaacsim.assets.SurfaceGripper.write_data_to_sim` method to write the data to the PhysX buffer.
+:meth:`~isaaclab.assets.SurfaceGripper.set_grippers_command` method. After setting the commands, we call the
+:meth:`~isaaclab.assets.SurfaceGripper.write_data_to_sim` method to apply them.
 Finally, we step the simulation.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
@@ -164,9 +158,9 @@ Finally, we step the simulation.
 Updating the state
 """"""""""""""""""
 
-Query :attr:`~isaaclab_isaacsim.assets.SurfaceGripper.state` to read the current gripper state.
+Query :attr:`~isaaclab.assets.SurfaceGripper.state` to read the current gripper state.
 This property returns one measured state per environment and is refreshed by
-:meth:`~isaaclab_isaacsim.assets.SurfaceGripper.update`.
+:meth:`~isaaclab.scene.InteractiveScene.update`.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
@@ -186,7 +180,7 @@ To run the code and see the results, let's run the script from the terminal:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim python scripts/tutorials/01_assets/run_surface_gripper.py --device cpu --viz kit
+         uv run python scripts/tutorials/01_assets/run_surface_gripper.py --viz newton
 
 
 This command should open a stage with a ground plane, lights, and two pick-and-place robots.
@@ -202,7 +196,7 @@ In this tutorial, we learned how to create and interact with a surface gripper. 
 query the gripper state. We also saw how to update its buffers to read the latest state from the simulation.
 
 In addition to this tutorial, we also provide a few other scripts that spawn different robots. These are included
-through the packaged demo command. You can run it as:
+through the packaged demo command. The interactive pick-and-place demo uses Isaac Capture keyboard controls on Linux.
 
 .. tab-set::
 
@@ -211,4 +205,4 @@ through the packaged demo command. You can run it as:
       .. code-block:: bash
 
          # Spawn many pick-and-place robots and perform a pick-and-place task
-         uv run --extra isaacsim isaaclab demo pick-and-place --viz kit
+         uv run --extra teleop isaaclab demo pick-and-place --viz newton

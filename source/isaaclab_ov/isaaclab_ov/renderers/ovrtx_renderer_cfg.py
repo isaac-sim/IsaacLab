@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, ClassVar, Literal
 
@@ -16,10 +17,18 @@ import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.renderers.rtx_renderer_cfg import (
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+    apply_minimal_shading_mode,
+    apply_render_mode,
+)
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
+    from isaaclab.sensors.camera import CameraCfg
+
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
 
 
@@ -35,17 +44,18 @@ class OVRTXBackendCfg(BackendCfg):
     # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
     log_level: str = "error"
     """Native renderer log level."""
-    use_ovstage: bool = True
-    """Deprecated. OVRTX always borrows a simulation-owned OvStage, so this option has no effect.
-
-    Setting this to False emits a :class:`DeprecationWarning`. The field will be removed in a future release.
-    """
+    log_to_terminal: bool = False
+    """Whether the native renderer also prints its messages below fatal to the terminal."""
+    use_ovstage: bool = MISSING
+    """Whether the engine borrows a simulation-owned OVStage instead of using its internal stage."""
     read_gpu_transforms: bool = MISSING
     """Whether OVRTX reads its GPU transform cache, resolved before native construction."""
     device: str = MISSING
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
+    _minimal_only: bool = False
+    """Whether native startup enables only RTX Minimal. Resolved from the complete launch configuration."""
 
 
 @configclass
@@ -69,12 +79,19 @@ class OVRTXRendererCfg(RendererCfg):
     """The launcher that registers the OVRTX runtime before the stage is created."""
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
-    """Route scene copies through OvStage; sharing with OvPhysX is optional."""
+    """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
+
+    _minimal_only: bool = False
+    """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
     async_rendering: bool = False
-    """Deprecated. OVRTX renders synchronously through OvStage, so this option has no effect.
+    """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
 
-    Setting this to True emits a :class:`FutureWarning`. The field will be removed in a future release.
+    Each camera returns its previous capture while rendering its next image. The first capture
+    and the first capture after reset wait for a fresh image. Live pose and calibration fields
+    stay current. ``camera.data.info[output_name]["capture"]`` carries the image's matching
+    ``pos_w``, ``quat_w_world``, ``intrinsic_matrices``, and per-environment ``frame`` indices.
+    The ovstage path does not support pipelining and renders synchronously.
     """
 
     temp_usd_dir: str | None = None
@@ -92,17 +109,21 @@ class OVRTXRendererCfg(RendererCfg):
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
     """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
+    log_to_terminal: bool = False
+    """Whether OVRTX prints all its messages to the terminal. Defaults to False.
+
+    By default, OVRTX prints only fatal messages to the terminal, and the log file at :attr:`log_file_path` keeps
+    the messages at :attr:`log_level`. OVRTX reads this choice once per process, when its first renderer starts.
+    """
+
     enable_shadows: bool = False
     """Whether lights cast shadows in RTX Minimal mode. Defaults to False.
 
     Shadow rays cost render time that rarely changes what a policy learns, so they are turned off
     and opted back into for visually faithful renders.
 
-    Only the ``simple_shading_constant_diffuse``, ``simple_shading_diffuse_mdl`` and
-    ``simple_shading_full_mdl`` data types are affected, because those are the ones that put the
-    render product into RTX Minimal mode, whose ``omni:rtx:minimal:castShadows`` switch this drives.
-    OVRTX's path-traced modes offer no equivalent switch and always cast shadows, so this setting
-    does not change ``rgb`` and the other AOV outputs.
+    This drives ``omni:rtx:minimal:castShadows`` for every output in explicit Minimal mode,
+    including RGB. Path tracing always casts shadows and ignores this switch.
     """
 
     colorize_semantic_segmentation: bool = True
@@ -142,6 +163,11 @@ class OVRTXRendererCfg(RendererCfg):
 
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
+
+    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(apply_render_mode)
+    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
+        apply_minimal_shading_mode
+    )
 
     def validate_config(self) -> None:
         """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""

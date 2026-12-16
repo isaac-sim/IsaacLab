@@ -33,20 +33,21 @@ def test_ci_activation_and_runner_selection() -> None:
     paginated = [[{"event": "commented"}], [{"event": "labeled", "actor": None}, _labeled("isaaclab-bot[bot]")]]
     ignored = [[_labeled("github-actions[bot]"), {"event": "commented", "actor": {"login": "human"}}]]
     cases = [
-        ("push", "push", "", "", [], True, True, False),
-        ("actions bot", "pull_request", "synchronize", "", ignored, False, False, True),
-        ("removed human label", "pull_request", "synchronize", "", [removed_label], False, True, True),
-        ("paginated bot label", "pull_request", "synchronize", "", paginated, False, True, True),
-        ("API error", "pull_request", "synchronize", "", [], True, False, True),
-        ("explicit rerun", "pull_request", "labeled", "ci:run-docker", [], True, True, True),
-        ("ovstage rerun", "pull_request", "labeled", "ci:run-ovstage", [], True, True, True),
-        ("other label", "pull_request", "labeled", "triage", [], True, True, False),
+        ("push", "push", "", "", [], True, True, False, True),
+        ("actions bot", "pull_request", "synchronize", "", ignored, False, False, True, False),
+        ("removed human label", "pull_request", "synchronize", "", [removed_label], False, True, True, False),
+        ("paginated bot label", "pull_request", "synchronize", "", paginated, False, True, True, False),
+        ("API error", "pull_request", "synchronize", "", [], True, False, True, False),
+        ("explicit rerun", "pull_request", "labeled", "ci:run-docker", [], True, True, True, False),
+        ("ovstage rerun", "pull_request", "labeled", "ci:run-ovstage", [], True, True, True, True),
+        ("other label", "pull_request", "labeled", "triage", [], True, True, False, False),
     ]
     data = {
         "script": activation["with"]["script"],
         "continue_on_error": activation.get("continue-on-error", False),
         "cases": cases,
         "runner": jobs["build"]["runs-on"].removeprefix("${{").removesuffix("}}"),
+        "perf_route": jobs["performance-regression-route"]["if"],
         "curobo": jobs["build-curobo"]["if"],
         "ovstage": jobs["test-rendering-correctness-kitless-ovstage"]["if"],
         "stop": next(step for step in jobs["build"]["steps"] if step.get("name") == "Explain missing PR activation"),
@@ -58,7 +59,7 @@ const assert = require('node:assert/strict');
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 (async () => {
   for (const row of input.cases) {
-    const [name, eventName, action, label, pages, error, activated, expectedCancel] = row;
+    const [name, eventName, action, label, pages, error, activated, expectedCancel, expectedOvstage] = row;
     const outputs = {};
     const context = {eventName, payload: {action, pull_request: {number: 42}, label: {name: label}},
                      repo: {owner: 'owner', repo: 'lab'}};
@@ -72,22 +73,25 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
     } catch (error) {
       if (!input.continue_on_error) throw new Error(name + ': ' + error.message);
     }
-    const needs = {build: {result: 'success'}, changes: {outputs: {activated: outputs.activated, should_run: 'true'}}};
-    const event = {event_name: eventName, event: context.payload};
+    const needs = {
+      build: {result: 'success'},
+      changes: {outputs: {activated: outputs.activated, should_run: 'true'}},
+      config: {outputs: {paired_base_commit: 'base'}},
+    };
+    const event = {event_name: eventName, run_attempt: '1', event: context.payload};
     const evaluate = code => new Function('needs', 'github', 'fromJSON', `return (${code})`)(needs, event, JSON.parse);
     assert.deepEqual(
       [
         evaluate(input.runner),
+        evaluate(input.perf_route),
         evaluate(input.curobo),
         evaluate(input.stop.if),
         evaluate(input.cancel),
         evaluate(input.ovstage),
       ],
       [activated ? ['self-hosted', 'gpu'] : ['ubuntu-latest'],
-       activated, !activated, expectedCancel, true],
+       eventName === 'pull_request' && activated, activated, !activated, expectedCancel, expectedOvstage],
       name);
-    needs.build.result = 'failure';
-    assert.equal(evaluate(input.ovstage), false, name + ': failed build');
   }
 })();
 """

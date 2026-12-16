@@ -46,7 +46,7 @@ class _RenderContext(_Context):
 def simulation(monkeypatch):
     registry = []
     sim = SimpleNamespace(
-        backend_manager=SimpleNamespace(clone_context_type=_Context),
+        backend_manager=SimpleNamespace(clone_context_type=_Context, apply_collision_filter=lambda plan, groups: None),
         cfg=SimpleNamespace(physics=SimpleNamespace(mesh_variant_source_root=None)),
         clone_contexts={},
         _backend_registry=registry,
@@ -171,7 +171,7 @@ def test_camera_registers_before_cloning_and_shares_the_plan(simulation, from_en
 
 
 def test_dispatch_order_and_usd_scope(simulation):
-    """USD clones only declared subtrees; all contexts receive the same topology."""
+    """Nested camera declarations retain their membership while USD copies their owning subtree."""
 
     class Late(_Context):
         replicate_priority = 1
@@ -181,11 +181,19 @@ def test_dispatch_order_and_usd_scope(simulation):
 
     contexts = UsdReplicateContext, Late, Early
     cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot", spawn=CuboidCfg(size=(1, 1, 1)), cloning_contexts=contexts)
-    with ReplicateSession((cfg,), 2, 1.0) as session:
-        UsdGeom.Xform.Define(simulation.stage, cfg.spawn.spawn_path)
+    camera = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?Mount/Camera",
+        spawn=PinholeCameraCfg(),
+        renderer_cfg=RendererCfg(class_type=lambda cfg, sim: object(), renderer_type="test"),
+    )
+    with ReplicateSession((cfg, camera), 2, 1.0) as session:
+        UsdGeom.Xform.Define(simulation.stage, f"{cfg.spawn.spawn_path}/Geometry/link/Mount")
+        with use_stage(simulation.stage):
+            camera.spawn.func(camera.prim_path, camera.spawn)
         UsdGeom.Camera.Define(simulation.stage, "/World/envs/env_0/UndeclaredCamera")
+    np.testing.assert_array_equal(session.plan.topology.world_prototypes, [0, 1])
     assert simulation.calls == [(Early, session.plan, (0,)), (Late, session.plan, (0,))]
-    assert simulation.stage.GetPrimAtPath("/World/envs/env_1/Robot")
+    assert simulation.stage.GetPrimAtPath("/World/envs/env_1/Robot/Geometry/link/Mount/Camera").IsA(UsdGeom.Camera)
     assert not simulation.stage.GetPrimAtPath("/World/envs/env_1/UndeclaredCamera")
     np.testing.assert_array_equal(session.plan.positions, grid_transforms(2, 1.0)[0])
     for world_id, position in enumerate(session.plan.positions):
@@ -283,6 +291,33 @@ def test_multi_spawner_creates_concrete_asset_prototypes(simulation, unused_vari
             assert UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.inherited
     if unused_variant:
         assert all(1 not in ids for _, _, ids in simulation.calls)
+
+
+@pytest.mark.parametrize("env_template", ["/World/envs/env_{}", "/World/envs/env_{}_robot/Scene"])
+def test_usd_replicate_orders_environments_by_index(simulation, monkeypatch, env_template):
+    """Simulation views follow stage child order, which must match environment indices."""
+    monkeypatch.setattr(replicate_session, "has_kit", lambda: True)
+    for name in ("aux_a", "aux_b"):
+        UsdGeom.Xform.Define(simulation.stage, f"/World/envs/{name}")
+    parent = simulation.stage.GetPrimAtPath("/World/envs")
+    parent.SetChildrenReorder(
+        ["aux_b", env_template.format(6).split("/")[3], "aux_a", env_template.format(0).split("/")[3]]
+    )
+    object_cfg = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Object",
+        spawn=MultiAssetSpawnerCfg(assets_cfg=[CuboidCfg(size=(1, 1, 1)), SphereCfg(radius=1)]),
+    )
+    with ReplicateSession(
+        (object_cfg,), 12, 2.0, env_template=env_template, clone_strategy=lambda weights, n: np.repeat([0, 1], 6)
+    ):
+        with use_stage(simulation.stage):
+            object_cfg.spawn.func(object_cfg.prim_path, object_cfg.spawn)
+    children = [child.GetName() for child in parent.GetChildren()]
+    assert [name for name in children if name.startswith("aux_")] == ["aux_b", "aux_a"]
+    assert [name for name in children if name.startswith("env_")] == [
+        env_template.format(i).split("/")[3] for i in range(12)
+    ]
+    assert all(simulation.stage.GetPrimAtPath(env_template.format(i) + "/Object") for i in range(12))
 
 
 def test_replicate_session_clears_plan_when_asset_init_fails(simulation):

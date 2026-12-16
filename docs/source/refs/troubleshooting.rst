@@ -53,9 +53,6 @@ install time. Most packages cannot be deselected at all.
        ``newton_mjwarp_nerd`` physics presets and the scripts under ``scripts/neural`` run.
        Select the ``newton-neural`` extra, for example
        ``uv run --extra newton-neural isaaclab train ...``. See :ref:`newton-neural-robot-dynamics`.
-   * - ``isaacsim``
-     - Isaac Sim itself, which is never installed implicitly. See
-       :ref:`troubleshooting-isaacsim-missing`.
 
 First check whether the package resolves in the uv-managed environment, from the
 repository root:
@@ -76,29 +73,14 @@ environment for your workflow.
 
 .. note::
 
-   Optional dependencies such as ``ovrtx``, ``rlinf``, and ``tetrahedralization`` require
+   Optional dependencies such as ``ovrtx`` and ``tetrahedralization`` require
    an explicit extra, for example ``uv run --extra ovrtx isaaclab train ...``.
 
-.. _troubleshooting-isaacsim-missing:
-
-Isaac Sim is not installed
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``ModuleNotFoundError: No module named 'isaacsim'`` means a script that requires Isaac Sim
-was launched without it. Either install Isaac Sim:
-
-.. code-block:: bash
-
-   uv sync --extra isaacsim
-
-or run a Newton-based task, which does not need Kit:
-
-.. code-block:: bash
-
-   uv run isaaclab train --task Isaac-Cartpole physics=newton_mjwarp --visualizer newton_gl
-
-See :doc:`/source/isaaclab/quickstart` for the full list of ``physics=`` and ``renderer=``
-selectors and the extras each one requires.
+   RLinf also requires model-specific dependency pins. Follow :ref:`rlinf-post-training`
+   to install them, then launch with ``uv run --no-sync isaaclab train --rl_library rlinf ...``.
+   Using plain ``uv run`` or ``uv run --extra rlinf`` synchronizes against ``uv.lock``
+   and can replace the GR00T-compatible versions. Use ``uv run --no-sync hf download ...``
+   for model downloads in that environment as well.
 
 Dependency version conflicts during installation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -129,7 +111,7 @@ method for Isaac Sim instead.
 PhysX backends
 --------------
 
-These entries apply to the ``physics=isaacsim_physx`` and ``physics=ovphysx`` backends.
+These entries apply to the Isaac Sim PhysX and ``physics=ovphysx`` backends.
 
 Simulation instability with newly imported robots
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -159,7 +141,7 @@ prompt when launching an Isaac Lab process:
 
       .. code:: bash
 
-          uv run --extra isaacsim isaaclab demo zoo --physics isaacsim_physx --viz kit --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
+          uv run --extra teleop isaaclab demo pick-and-place --kit_args "--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/ --/physics/omniPvdOutputEnabled=true"
 
 
 GPU buffer capacity errors
@@ -194,7 +176,6 @@ sync:
 
 .. code:: python
 
-    from isaaclab.physics import PhysxAutoCfg
     from isaaclab.utils import configclass
     from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_isaacsim.physics import PhysxCfg
@@ -202,9 +183,9 @@ sync:
 
     @configclass
     class MyPhysicsCfg(PresetCfg):
-        isaacsim_physx = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
         ovphysx = OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22)
-        physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+        physx = ovphysx
+        default = PhysxCfg(gpu_found_lost_pairs_capacity=2**22)
 
 The defaults are already large, so only raise a capacity when PhysX explicitly asks for it.
 Please see :class:`~isaaclab.sim.SimulationCfg` for the other parameters that configure the
@@ -301,47 +282,6 @@ The viser visualizer serves a web UI instead of opening a window
 URL; the default port is ``8080``, configurable through
 ``ViserBackendCfg.port``. The ``viser`` package ships in the
 ``viser`` extra.
-
-
-Livestreaming and WebRTC
-------------------------
-
-``NVST_R_BUSY`` / ``NVST_R_INTERNAL_ERROR`` on ``LIVESTREAM=1`` or ``LIVESTREAM=2``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:class:`~isaaclab_isaacsim.app.KitLauncher` pins TCP port ``49100`` for WebRTC signaling whenever
-``LIVESTREAM=1`` (public network) or ``LIVESTREAM=2`` (private network) is set. If a
-previous livestream process is still bound to that port, the new session fails to start
-with:
-
-.. code:: text
-
-   [Error] [omni.kit.livestream.webrtc.plugin] NVST Error: NVST_R_BUSY
-
-or, less commonly, ``NVST_R_INTERNAL_ERROR`` while binding the signaling socket. Identify
-the process holding port 49100, confirm it is safe to stop, then terminate it and relaunch:
-
-.. tab-set::
-
-   .. tab-item:: :icon:`fa-brands fa-linux` Linux
-      :sync: linux
-
-      .. code-block:: bash
-
-         ss -tlnp | grep 49100    # or: lsof -i :49100
-         kill $(lsof -ti tcp:49100)       # SIGTERM first
-         kill -9 $(lsof -ti tcp:49100)    # only if it is still running
-
-   .. tab-item:: :icon:`fa-brands fa-windows` Windows
-      :sync: windows
-
-      .. code-block:: powershell
-
-         netstat -ano | findstr ":49100"
-         taskkill /PID <pid> /F
-
-On Windows, ``netstat`` prints the owning PID as the last column of the matching line;
-substitute it for ``<pid>``.
 
 
 Distributed training

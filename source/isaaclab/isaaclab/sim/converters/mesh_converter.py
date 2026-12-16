@@ -3,30 +3,37 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import asyncio
+from __future__ import annotations
+
 import logging
 import os
+from typing import TYPE_CHECKING
 
-import omni
-import omni.kit.commands
-from pxr import Gf, Tf, Usd, UsdGeom, UsdPhysics, UsdUtils
+import numpy as np
+import trimesh
+
+from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdShade, Vt
 
 from ..schemas import schemas
-from ..schemas.schemas_cfg import SchemaFragment
-from ..spawners.utils import apply_schema_props
-from ..utils import delete_prim, enable_extension, export_prim_to_file
+from ..spawners.utils import apply_mesh_collision_props, apply_schema_props
+from ..utils import delete_prim, export_prim_to_file
 from .asset_converter_base import AssetConverterBase
 from .mesh_converter_cfg import MeshConverterCfg
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 logger = logging.getLogger(__name__)
 
 
 class MeshConverter(AssetConverterBase):
-    """Converter for a mesh file in OBJ / STL / FBX format to a USD file.
+    """Converter for a triangle mesh file (for example OBJ, STL, PLY or glTF) to a USD file.
 
-    This class wraps around the `omni.kit.asset_converter`_ extension to provide a lazy implementation
-    for mesh to USD conversion. It stores the output USD file in an instanceable format since that is
-    what is typically used in all learning related applications.
+    This class reads the mesh with `trimesh`_ and writes its geometry to USD, with the vertex, face or material
+    colors as display colors. It binds USD preview materials for diffuse colors and base color textures.
+    All meshes in the file are merged into one, with scene transforms baked in. Animation and skins are
+    not converted. Supported formats depend on the installed trimesh readers and exclude FBX.
+    By default the USD file is instanceable.
 
     To make the asset instanceable, we must follow a certain structure dictated by how USD scene-graph
     instancing and physics work. The rigid body component must be added to each instance and not the
@@ -37,15 +44,15 @@ class MeshConverter(AssetConverterBase):
     Due to the above, we follow the following structure:
 
     * ``{prim_path}`` - The root prim that is an Xform with the rigid body and mass APIs if configured.
-    * ``{prim_path}/geometry`` - The prim that contains the mesh and optionally the materials if configured.
+    * ``{prim_path}/geometry`` - The prim that contains the mesh (and ``Looks`` when materials are bound).
       If instancing is enabled, this prim will be an instanceable reference to the prototype prim.
 
-    .. _omni.kit.asset_converter: https://docs.omniverse.nvidia.com/extensions/latest/ext_asset-converter.html
+    .. _trimesh: https://trimesh.org
 
     .. caution::
-        When converting STL files, Z-up convention is assumed, even though this is not the default for many CAD
-        export programs. Asset orientation convention can either be modified directly in the CAD program's export
-        process or an offset can be added within the config in Isaac Lab.
+        The coordinates are kept as they are and Z-up convention is assumed, even though STL files from many CAD
+        export programs and glTF files are Y-up. Asset orientation convention can either be modified directly in the
+        export process or an offset can be added within the config in Isaac Lab.
 
     """
 
@@ -65,21 +72,22 @@ class MeshConverter(AssetConverterBase):
     """
 
     def _convert_asset(self, cfg: MeshConverterCfg):
-        """Generate USD from OBJ, STL or FBX.
+        """Generate USD from a triangle mesh file.
 
-        The USD file has Z-up axis and is scaled to meters.
+        The USD file has Z-up axis and takes the file's units as meters.
         The asset hierarchy is arranged as follows:
 
         .. code-block:: none
             mesh_file_basename (default prim)
                 |- /geometry
-                    |- <imported mesh hierarchy>
+                    |- /mesh
+                    |- /Looks (when materials are bound)
 
         Args:
             cfg: The configuration for conversion of mesh to USD.
 
         Raises:
-            RuntimeError: If the conversion using the Omniverse asset converter fails.
+            ValueError: If the file holds no triangle mesh, an empty mesh or non-finite coordinates.
         """
         # resolve mesh name and format
         mesh_file_basename = os.path.splitext(os.path.basename(cfg.asset_path))[0]
@@ -94,78 +102,66 @@ class MeshConverter(AssetConverterBase):
                 f" Renaming it to '{mesh_file_basename}' for the conversion."
             )
 
-        # Convert USD
-        asyncio.get_event_loop().run_until_complete(
-            self._convert_mesh_to_usd(in_file=cfg.asset_path, out_file=self.usd_path)
-        )
-        # Create a new stage, set Z up and meters per unit
-        temp_stage = Usd.Stage.CreateInMemory()
-        UsdGeom.SetStageUpAxis(temp_stage, UsdGeom.Tokens.z)
-        UsdGeom.SetStageMetersPerUnit(temp_stage, 1.0)
-        UsdPhysics.SetStageKilogramsPerUnit(temp_stage, 1.0)
-        # Add mesh to stage
-        base_prim = temp_stage.DefinePrim(f"/{mesh_file_basename}", "Xform")
-        prim = temp_stage.DefinePrim(f"/{mesh_file_basename}/geometry", "Xform")
-        prim.GetReferences().AddReference(self.usd_path)
-        temp_stage.SetDefaultPrim(base_prim)
-        temp_stage.Export(self.usd_path)
+        # Read every mesh in the file and merge them into one, as the scene transforms are baked in
+        parts = trimesh.load_scene(cfg.asset_path, process=False).dump()
+        if len(parts) == 0 or any(not isinstance(part, trimesh.Trimesh) or part.is_empty for part in parts):
+            raise ValueError(f"Expected '{cfg.asset_path}' to contain only non-empty triangle meshes.")
+        # Keep the original material and UVs before generating fallback display colors.
+        materials = {}
+        for index, part in enumerate(parts):
+            visual = part.visual
+            if visual.kind == "texture":
+                source = visual.material
+                pbr = source if isinstance(source, trimesh.visual.material.PBRMaterial) else source.to_pbr()
+                materials[index] = (source.name, pbr, visual.uv)
+                if visual.uv is not None and pbr.baseColorTexture is not None:
+                    part.visual = visual.to_color()
+                else:
+                    part.visual = trimesh.visual.ColorVisuals(part, face_colors=pbr.main_color)
+        mesh = trimesh.util.concatenate(parts)
+        if not np.isfinite(mesh.vertices).all():
+            raise ValueError(f"The mesh in '{cfg.asset_path}' contains non-finite coordinates.")
 
-        # Open converted USD stage
-        stage = Usd.Stage.Open(self.usd_path)
-        # Need to reload the stage to get the new prim structure, otherwise it can be taken from the cache
-        stage.Reload()
-        # Add USD to stage cache
-        stage_id = UsdUtils.StageCache.Get().Insert(stage)
-        # Get the default prim (which is the root prim) -- "/{mesh_file_basename}"
-        xform_prim = stage.GetDefaultPrim()
-        geom_prim = stage.GetPrimAtPath(f"/{mesh_file_basename}/geometry")
-        # Apply collision schemas throughout the imported mesh hierarchy.
-        for mesh_prim in Usd.PrimRange(geom_prim):
-            if mesh_prim.IsA(UsdGeom.Mesh):
-                # Collider properties such as offset, scale, etc. anchor at this mesh prim.
-                if cfg.collision_props is not None:
-                    apply_schema_props(
-                        cfg.collision_props,
-                        str(mesh_prim.GetPath()),
-                        schemas.apply_collision_properties,
-                        schemas.define_collision_properties,
-                        stage,
-                    )
-                # Add collision mesh
-                if cfg.mesh_collision_props is not None:
-                    # Transition bridge: route a fragment (or list of fragments) through the new
-                    # ``apply_mesh_collision_properties`` family writer; otherwise fall back to the
-                    # legacy single-cfg ``define_mesh_collision_properties`` path.
-                    mesh_collision_frags = (
-                        cfg.mesh_collision_props
-                        if isinstance(cfg.mesh_collision_props, (list, tuple))
-                        else [cfg.mesh_collision_props]
-                    )
-                    if all(isinstance(f, SchemaFragment) for f in mesh_collision_frags):
-                        schemas.apply_mesh_collision_properties(
-                            prim_path=mesh_prim.GetPath(), fragments=mesh_collision_frags, stage=stage
-                        )
-                    else:
-                        schemas.define_mesh_collision_properties(
-                            prim_path=mesh_prim.GetPath(), cfg=cfg.mesh_collision_props, stage=stage
-                        )
-        # Delete the old Xform and make the new Xform the default prim
+        # Write into the output file's layer, so that the instance reference below resolves next to it and stages
+        # that still hold an earlier conversion of the same file see the new content
+        layer = Sdf.Layer.Find(self.usd_path) or Sdf.Layer.CreateNew(self.usd_path)
+        layer.Clear()
+        stage = Usd.Stage.Open(layer)
+        UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+        UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+        xform_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}").GetPrim()
         stage.SetDefaultPrim(xform_prim)
-        # Apply default Xform rotation to mesh -> enable to set rotation and scale
-        omni.kit.commands.execute(
-            "CreateDefaultXformOnPrimCommand",
-            prim_path=xform_prim.GetPath(),
-            **{"stage": stage},
-        )
+        geom_prim = UsdGeom.Xform.Define(stage, f"/{mesh_file_basename}/geometry").GetPrim()
+        usd_mesh = UsdGeom.Mesh.Define(stage, f"/{mesh_file_basename}/geometry/mesh")
+        usd_mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+        usd_mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(np.asarray(mesh.vertices, dtype=np.float32)))
+        usd_mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(np.full(len(mesh.faces), 3, dtype=np.int32)))
+        usd_mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(np.asarray(mesh.faces, dtype=np.int32).ravel()))
+        usd_mesh.CreateExtentAttr(Vt.Vec3fArray.FromNumpy(np.asarray(mesh.bounds, dtype=np.float32)))
+        if mesh.visual.kind in ("vertex", "face"):
+            by_face = mesh.visual.kind == "face"
+            rgba = mesh.visual.face_colors if by_face else mesh.visual.vertex_colors
+            colors = np.ascontiguousarray(rgba[:, :3], dtype=np.float32) / 255.0
+            interpolation = UsdGeom.Tokens.uniform if by_face else UsdGeom.Tokens.vertex
+            usd_mesh.CreateDisplayColorPrimvar(interpolation).Set(Vt.Vec3fArray.FromNumpy(colors))
 
+        if materials:
+            self._write_materials(usd_mesh, parts, materials)
+
+        mesh_prim_path = usd_mesh.GetPrim().GetPath()
+        if cfg.collision_props is not None:
+            apply_schema_props(
+                cfg.collision_props,
+                str(mesh_prim_path),
+                schemas.apply_collision_properties,
+                schemas.define_collision_properties,
+                stage,
+            )
+        if cfg.mesh_collision_props is not None:
+            apply_mesh_collision_props(cfg.mesh_collision_props, str(mesh_prim_path), "", stage)
         # Apply translation, rotation, and scale to the Xform
         geom_xform = UsdGeom.Xform(geom_prim)
         geom_xform.ClearXformOpOrder()
-
-        # Remove any existing rotation attributes
-        rotate_attr = geom_prim.GetAttribute("xformOp:rotateXYZ")
-        if rotate_attr:
-            geom_prim.RemoveProperty(rotate_attr.GetName())
 
         # translation
         translate_op = geom_xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
@@ -210,60 +206,74 @@ class MeshConverter(AssetConverterBase):
                 stage,
             )
 
-        # Save changes to USD stage
         stage.Save()
-        if stage_id is not None:
-            UsdUtils.StageCache.Get().Erase(stage_id)
 
-    """
-    Helper methods.
-    """
+    def _write_materials(
+        self,
+        mesh: UsdGeom.Mesh,
+        parts: list[trimesh.Trimesh],
+        materials: dict[int, tuple[str | None, trimesh.visual.material.PBRMaterial, np.ndarray | None]],
+    ) -> None:
+        """Bind preview surfaces to the original face ranges in the merged mesh."""
+        stage = mesh.GetPrim().GetStage()
+        looks = UsdGeom.Scope.Define(stage, mesh.GetPath().GetParentPath().AppendChild("Looks"))
+        # trimesh concatenates both triangles and vertices in input order.
+        faces = np.cumsum([0] + [len(part.faces) for part in parts])
+        vertices = np.cumsum([0] + [len(part.vertices) for part in parts])
+        uvs = None
+        for index, (name, pbr, uv) in materials.items():
+            path = f"{looks.GetPath()}/material_{index}"
+            material = UsdShade.Material.Define(stage, path)
+            if name:
+                material.GetPrim().SetDisplayName(name)
+            surface = UsdShade.Shader.Define(stage, f"{path}/Shader")
+            surface.CreateIdAttr("UsdPreviewSurface")
+            material.CreateSurfaceOutput().ConnectToSource(surface.CreateOutput("surface", Sdf.ValueTypeNames.Token))
+            diffuse = surface.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f)
+            color = np.ones(3) if pbr.baseColorFactor is None else pbr.baseColorFactor[:3] / 255.0
+            diffuse.Set(Gf.Vec3f(*color.tolist()))
+            if pbr.roughnessFactor is not None:
+                surface.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(pbr.roughnessFactor)
+            if pbr.metallicFactor is not None:
+                surface.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(pbr.metallicFactor)
+            if uv is not None and pbr.baseColorTexture is not None:
+                if uvs is None:
+                    uvs = np.zeros((vertices[-1], 2), dtype=np.float32)
+                uvs[vertices[index] : vertices[index + 1]] = uv
+                self._connect_texture(diffuse, pbr.baseColorTexture, color, index)
 
-    @staticmethod
-    async def _convert_mesh_to_usd(in_file: str, out_file: str, load_materials: bool = True) -> bool:
-        """Convert mesh from supported file types to USD.
+            binding = UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim())
+            if len(parts) > 1:
+                indices = np.arange(faces[index], faces[index + 1], dtype=np.int32)
+                subset = binding.CreateMaterialBindSubset(f"part_{index}", Vt.IntArray.FromNumpy(indices))
+                binding = UsdShade.MaterialBindingAPI.Apply(subset.GetPrim())
+            binding.Bind(material)
 
-        This function uses the Omniverse Asset Converter extension to convert a mesh file to USD.
-        It is an asynchronous function and should be called using `asyncio.get_event_loop().run_until_complete()`.
+        if uvs is not None:
+            st = UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
+                "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex
+            )
+            st.Set(Vt.Vec2fArray.FromNumpy(uvs))
 
-        The converted asset is stored in the USD format in the specified output file.
-        The USD file has Y-up axis and is scaled to cm.
-
-        Args:
-            in_file: The file to convert.
-            out_file: The path to store the output file.
-            load_materials: Set to True to enable attaching materials defined in the input file
-                to the generated USD mesh. Defaults to True.
-
-        Returns:
-            True if the conversion succeeds.
-        """
-        enable_extension("omni.kit.asset_converter")
-
-        import omni.kit.asset_converter as kit_asset_converter
-
-        # Create converter context
-        converter_context = kit_asset_converter.AssetConverterContext()
-        # Set up converter settings
-        # Don't import/export materials
-        converter_context.ignore_materials = not load_materials
-        converter_context.ignore_animations = True
-        converter_context.ignore_camera = True
-        converter_context.ignore_light = True
-        # Merge all meshes into one
-        converter_context.merge_all_meshes = True
-        # Sets world units to meters, this will also scale asset if it's centimeters model.
-        # This does not work right now :( so we need to scale the mesh manually
-        converter_context.use_meter_as_world_unit = True
-        converter_context.baking_scales = True
-        # Uses double precision for all transform ops.
-        converter_context.use_double_precision_to_usd_transform_op = True
-
-        # Create converter task
-        instance = kit_asset_converter.get_instance()
-        task = instance.create_converter_task(in_file, out_file, None, converter_context)
-        # Start conversion task and wait for it to finish
-        success = await task.wait_until_finished()
-        if not success:
-            raise RuntimeError(f"Failed to convert {in_file} to USD. Error: {task.get_error_message()}")
-        return success
+    def _connect_texture(self, diffuse: UsdShade.Input, image: Image.Image, color: np.ndarray, index: int) -> None:
+        """Write the base color image and connect its UV sampler to the preview surface."""
+        stage = diffuse.GetPrim().GetStage()
+        path = diffuse.GetPrim().GetPath().GetParentPath()
+        # Keep the extension so model.usd and model.usda can share a directory.
+        filename = f"./textures/{os.path.basename(self.usd_file_name)}_{index}.png"
+        os.makedirs(os.path.join(self.usd_dir, "textures"), exist_ok=True)
+        image.convert("RGBA").save(os.path.join(self.usd_dir, filename))
+        reader = UsdShade.Shader.Define(stage, f"{path}/UV")
+        reader.CreateIdAttr("UsdPrimvarReader_float2")
+        reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("st")
+        sampler = UsdShade.Shader.Define(stage, f"{path}/Texture")
+        sampler.CreateIdAttr("UsdUVTexture")
+        sampler.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(filename)
+        sampler.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
+        sampler.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("repeat")
+        sampler.CreateInput("wrapT", Sdf.ValueTypeNames.Token).Set("repeat")
+        sampler.CreateInput("scale", Sdf.ValueTypeNames.Float4).Set(Gf.Vec4f(*color.tolist(), 1.0))
+        sampler.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+            reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+        )
+        diffuse.ConnectToSource(sampler.CreateOutput("rgb", Sdf.ValueTypeNames.Float3))

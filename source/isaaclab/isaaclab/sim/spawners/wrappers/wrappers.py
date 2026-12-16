@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import logging
 import warnings
 from typing import TYPE_CHECKING
 
@@ -18,8 +17,6 @@ from ..from_files import UsdFileCfg
 
 if TYPE_CHECKING:
     from . import wrappers_cfg
-
-logger = logging.getLogger(__name__)
 
 
 def spawn_multi_asset(
@@ -68,12 +65,6 @@ def spawn_multi_asset(
                 " (e.g. '.*' or '[^/]*') to indicate the path each individual multiple-asset to be spawned."
             )
         asset_prim_paths = [f"{prefix_path}/{base_glob.replace('*', str(i))}" for i in range(len(cfg.assets_cfg))]
-
-    if cfg.random_choice:
-        logger.warning(
-            "`random_choice` parameter in `spawn_multi_asset` is deprecated, and nothing will happen. "
-            "Use `isaaclab.scene.interactive_scene_cfg.InteractiveSceneCfg.random_heterogeneous_cloning` instead."
-        )
 
     spawned_prim_paths: list[str] = []
     for asset_prim_path, asset_cfg in zip(asset_prim_paths, cfg.assets_cfg):

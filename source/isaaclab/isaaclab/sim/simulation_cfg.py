@@ -118,10 +118,10 @@ class SimulationCfg:
     """
 
     physics: PhysicsCfg | None = None
-    """Physics manager configuration. Default is None (uses PhysxCfg()).
+    """Physics manager configuration. Default is None (uses NewtonCfg()).
 
     This configuration determines which physics manager to use. Override with
-    a different config (e.g., NewtonManagerCfg) to use a different physics backend.
+    a different config (e.g., OvPhysxCfg) to use a different physics backend.
     """
 
     create_stage_in_memory: bool = False

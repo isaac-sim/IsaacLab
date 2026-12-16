@@ -8,10 +8,8 @@
 The robot must keep its pelvis upright at a target height.
 """
 
-import math
-
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_newton.physics import KaminoPADMMCfg, KaminoPADMMSolverCfg, NewtonCfg, NewtonShapeCfg
+from isaaclab_newton.physics import KaminoSCCCfg, KaminoSCCSolverCfg, NewtonCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -22,14 +20,13 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.visualizers import VisualizerCfg
 
 import isaaclab_tasks.contrib.dr_legs.mdp as mdp
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_assets.robots.dr_legs import DR_LEGS_ACTUATED_JOINTS, DR_LEGS_IMPLICIT_PD_CFG
 
@@ -51,18 +48,14 @@ _PHYSICS_MATERIAL = sim_utils.PhysxRigidBodyMaterialCfg(
 
 
 def _kamino_newton_cfg() -> NewtonCfg:
-    """Kamino P-ADMM solver preset for DR Legs."""
+    """Kamino SCC solver preset for DR Legs."""
     return NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(
+        solver_cfg=KaminoSCCSolverCfg(
             use_fk_solver=True,
             max_contacts_per_world=32,
             sparse_jacobian=True,
-            dynamics_solver_cfg=KaminoPADMMCfg(
-                primal_tolerance=1.0e-5,
-                dual_tolerance=1.0e-5,
-                compl_tolerance=1.0e-5,
-                rho_0=0.02,
-            ),
+            sparse_dynamics=True,
+            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         ),
         use_cuda_graph=True,
         default_shape_cfg=NewtonShapeCfg(margin=0.0, gap=0.001),
@@ -75,21 +68,12 @@ class DrLegsPhysicsCfg(PresetCfg):
 
     default: NewtonCfg = _kamino_newton_cfg()
     newton_kamino: NewtonCfg = _kamino_newton_cfg()
-    isaacsim_physx: PhysxCfg = PhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
+    physx: OvPhysxCfg = OvPhysxCfg()
 
 
 def dr_legs_robot_cfg() -> ArticulationCfg:
     """Return the task-local DR Legs articulation configuration."""
-    cfg = replace(DR_LEGS_IMPLICIT_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    # Work around Newton issue #4173: finite implicit-PD effort rows can destabilize closed-loop P-ADMM.
-    cfg.actuators["driven_joints"].joint_effort_limit = preset(
-        default=math.inf,
-        newton_kamino=math.inf,
-        isaacsim_physx=3.1,
-        physx=3.1,
-    )
-    return cfg
+    return replace(DR_LEGS_IMPLICIT_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
 
 ##
@@ -142,7 +126,6 @@ class DrLegsActionsCfg(PresetCfg):
     default: ActionsCfg = ActionsCfg()
     newton_kamino: ActionsCfg = ActionsCfg()
     physx: ActionsCfg = _physx_actions_cfg()
-    isaacsim_physx: ActionsCfg = physx
 
 
 @configclass
@@ -252,7 +235,7 @@ def _newton_event_cfg() -> EventCfg:
     """Return the stable Newton initialization profile."""
     cfg = EventCfg()
     cfg.randomize_joint_params = None
-    # Tilted initialization can destabilize the closed-loop Kamino P-ADMM solve.
+    # Keep the closed-loop Newton reset upright.
     cfg.reset_base.params["pose_range"].pop("roll")
     cfg.reset_base.params["pose_range"].pop("pitch")
     return cfg
@@ -265,7 +248,6 @@ class DrLegsEventCfg(PresetCfg):
     default: EventCfg = _newton_event_cfg()
     newton_kamino: EventCfg = _newton_event_cfg()
     physx: EventCfg = EventCfg()
-    isaacsim_physx: EventCfg = physx
 
 
 @configclass

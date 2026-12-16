@@ -115,7 +115,7 @@ path.
 
 PhysX publishes native Fabric matrices through SDP without fetching packed poses.
 ``isaaclab_isaacsim.renderers.fabric.FabricBackend`` owns the stage and hierarchy
-handles, keyed by stage and device. After physics initializes, Kit, Isaac RTX, and
+handles, keyed by stage and device. After physics initializes, Kit and
 explicit Fabric synchronization share the resource through
 ``sim.get_or_create_backend(FabricBackendCfg(stage=sim.stage, device=sim.device))``.
 
@@ -232,9 +232,6 @@ consumer construction time, before the shared clone plan is built:
    * - Component
      - Requires Newton model
      - Requires USD stage
-   * - Kit visualizer
-     - No
-     - Yes
    * - Newton visualizer
      - Yes
      - No
@@ -244,9 +241,6 @@ consumer construction time, before the shared clone plan is built:
    * - Viser visualizer
      - Yes
      - No
-   * - Isaac RTX renderer
-     - No
-     - Yes
    * - Newton Warp and Newton OptiX renderers
      - Yes
      - No

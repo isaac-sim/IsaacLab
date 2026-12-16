@@ -14,17 +14,16 @@ from isaaclab_isaacsim.assets import SurfaceGripperCfg as PhysxSurfaceGripperCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg
 from newton import eval_fk
 
+from pxr import Gf, Sdf, UsdGeom, UsdPhysics
+
 from isaaclab.assets import SurfaceGripper, SurfaceGripperCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.kitless
 
-
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_box_acquisition_lift_release_and_rebind(device):
-    """Payloads lift after hard resets, release on command, and reset independently."""
+def test_physx_gripper_keeps_positional_fields_and_rejects_newton_properties():
+    """The PhysX gripper config keeps its positional fields, and the PhysX gripper rejects Newton-only properties."""
     legacy_cfg = PhysxSurfaceGripperCfg(*([None] * 8), 0.01, 5.0, 3.0, 0.1)
     assert (
         legacy_cfg.max_grip_distance,
@@ -33,7 +32,23 @@ def test_box_acquisition_lift_release_and_rebind(device):
         legacy_cfg.retry_interval,
     ) == (0.01, 5.0, 3.0, 0.1)
     with pytest.raises(NotImplementedError, match="Newton property 'pad_radius'"):
-        PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02))
+        PhysxSurfaceGripper(legacy_cfg.replace(pad_radius=0.02), sim=None)
+    with pytest.raises(NotImplementedError, match="Newton property 'pad_force_limit'"):
+        PhysxSurfaceGripper(legacy_cfg.replace(pad_force_limit=40.0), sim=None)
+
+
+@pytest.mark.parametrize(
+    ("isaac_gripper", "heavy"),
+    [(False, False), (True, False), (True, True)],
+    ids=["tool-body", "isaac-gripper-prim", "heavy-payload"],
+)
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper, heavy):
+    """Payloads lift after hard resets, release on command, and reset independently.
+
+    One cup sits at ``tool_offset`` on the tool body, or two cups sit at the attachment points of an Isaac Sim
+    gripper prim.
+    """
     cfg = SimulationCfg(
         device=device,
         dt=1 / 120,
@@ -43,6 +58,8 @@ def test_box_acquisition_lift_release_and_rebind(device):
         ),
     )
     half_sizes = np.asarray(((0.02, 0.02, 0.02), (0.075, 0.045, 0.0425)))
+    # The 2.5 kg box weighs 24.5 N, above the default four-pad limit of 16 N across all cups.
+    masses = (0.3, 2.5) if heavy else (0.03, 0.2)
     with build_simulation_context(sim_cfg=cfg) as sim:
         manager = sim.backend_manager
         builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics))
@@ -65,24 +82,37 @@ def test_box_acquisition_lift_release_and_rebind(device):
                     hx=hx,
                     hy=hy,
                     hz=hz,
-                    cfg=builder.ShapeConfig(density=float((0.03, 0.2)[world] / (8 * hx * hy * hz))),
+                    cfg=builder.ShapeConfig(density=float(masses[world] / (8 * hx * hy * hz))),
                 )
                 if index == 1:
                     # Compound bodies are outside the single-box payload contract.
                     builder.add_shape_sphere(parcel, radius=0.005)
             builder.end_world()
 
-        def make_cfg_only_gripper(cfg):
-            return SurfaceGripper(cfg)
+        def make_gripper(cfg, sim):
+            return SurfaceGripper(cfg, sim)
 
         scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=0.0)
-        scene_cfg.suction = SurfaceGripperCfg(
-            prim_path=r".*/Robot/panda_hand",
-            target_prim_path=r".*/Cube[0-9]+",
-            tool_offset=(0.0, 0.0, 0.105),
-            class_type=make_cfg_only_gripper,
-        )
-        scene = InteractiveScene(scene_cfg)
+        if isaac_gripper:
+            # An Isaac Sim gripper authors each suction cup as an attachment joint on the tool body.
+            hand = UsdGeom.Xform.Define(sim.stage, "/World/envs/env_0/Robot/panda_hand").GetPrim()
+            UsdPhysics.RigidBodyAPI.Apply(hand)
+            joints = []
+            for index, x in enumerate((-0.008, 0.008)):
+                joint = UsdPhysics.Joint.Define(sim.stage, f"/World/envs/env_0/Robot/panda_hand/suction_joint{index}")
+                joint.CreateBody0Rel().SetTargets([hand.GetPath()])
+                joint.CreateLocalPos0Attr(Gf.Vec3f(x, 0.0, 0.105))
+                joint.GetPrim().CreateAttribute("isaac:forwardAxis", Sdf.ValueTypeNames.Token).Set("Z")
+                joints.append(joint.GetPath())
+            suction = sim.stage.DefinePrim("/World/envs/env_0/Robot/panda_hand/SurfaceGripper", "IsaacSurfaceGripper")
+            suction.CreateRelationship("isaac:attachmentPoints").SetTargets(joints)
+            cup = dict(prim_path=r".*/Robot/panda_hand/SurfaceGripper")
+        else:
+            cup = dict(prim_path=r".*/Robot/panda_hand", tool_offset=(0.0, 0.0, 0.105))
+        scene_cfg.suction = SurfaceGripperCfg(target_prim_path=r".*/Cube[0-9]+", class_type=make_gripper, **cup)
+        if heavy:
+            scene_cfg.suction.pad_force_limit = 40.0
+        scene = InteractiveScene(scene_cfg, sim)
         gripper = scene["suction"]
 
         def step_tools(lift, vertical_velocity=0.0):

@@ -27,6 +27,12 @@ Events
 .. automodule:: isaaclab_experimental.mdp2.mdp.events
     :members:
 
+Reset states
+------------
+
+.. automodule:: isaaclab_experimental.mdp2.mdp.reset_states
+    :members:
+
 Rewards
 -------
 
@@ -49,4 +55,10 @@ Variations
 ----------
 
 .. automodule:: isaaclab_experimental.mdp2.mdp.variations
+    :members:
+
+Metrics
+-------
+
+.. automodule:: isaaclab_experimental.mdp2.mdp.metrics
     :members:

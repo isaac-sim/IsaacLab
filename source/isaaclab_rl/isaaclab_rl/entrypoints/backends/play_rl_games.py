@@ -74,7 +74,7 @@ def _resolve_checkpoint(
     """Resolve the checkpoint to play, or None when no published checkpoint exists."""
     config_name = agent_cfg["params"]["config"]["name"]
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("rl_games", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("rl_games", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(
             log_root_path,

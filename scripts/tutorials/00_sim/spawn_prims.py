@@ -34,7 +34,7 @@ args_cli = parser.parse_args()
 
 """Rest everything follows."""
 
-from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
+from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -99,7 +99,6 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
         dt=0.01,
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
@@ -111,7 +110,7 @@ def main():
         sim.set_camera_view([2.0, 0.0, 2.5], [-0.5, 0.0, 0.5])
         # Design scene
         design_scene()
-        _scene = instantiate(scene_cfg)
+        _scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

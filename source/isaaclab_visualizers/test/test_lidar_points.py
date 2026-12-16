@@ -16,8 +16,6 @@ import torch
 import warp as wp
 from isaaclab_visualizers.lidar_points import (
     collect_lidar_hits,
-    frame_environments,
-    frame_visualizer_closeup,
     lidar_world_points,
     log_lidar_hits,
     sync_lidar_hits,
@@ -25,7 +23,7 @@ from isaaclab_visualizers.lidar_points import (
 
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+pytestmark = pytest.mark.ov
 
 
 def _sensor(points: torch.Tensor, valid: torch.Tensor, frame: str, position=None, rotation=None, *, is_global=False):
@@ -119,40 +117,6 @@ def test_collect_lidar_hits_draws_every_environment_without_a_subset():
     sim = SimpleNamespace(get_scene_data_provider=lambda: SimpleNamespace(get_interactive_scene=lambda: scene))
     hits = collect_lidar_hits(sim, None)
     np.testing.assert_allclose(hits[0][1], [[70.0, -70.0, 1.0], [10.0, -10.0, 2.0]])
-
-
-def test_frame_environments_fits_every_origin_and_keeps_a_single_cart_closeup():
-    """Several environments pull the camera back. One environment at the look target stays close."""
-    origins = np.array([[70.0, -70.0, 0.0], [10.0, -10.0, 0.0]], dtype=np.float32)
-    eye, lookat = frame_environments((3.0, -3.0, 2.5), (0.0, 0.0, 1.0), origins)
-    assert lookat == (40.0, -40.0, 1.0)
-    distance = np.linalg.norm(np.subtract(eye, lookat))
-    radius = np.linalg.norm(origins - np.array(lookat), axis=1).max()
-    assert radius <= distance * math.tan(math.radians(30.0)) + 1e-3
-    single = frame_environments((3.0, -3.0, 2.5), (0.0, 0.0, 1.0), [[0.0, 0.0, 0.0]])
-    np.testing.assert_allclose(single[0], (3.0, -3.0, 2.5))
-    np.testing.assert_allclose(single[1], (0.0, 0.0, 1.0))
-
-
-def test_frame_visualizer_closeup_keeps_an_explicit_camera_angle():
-    """The default view pulls back. A camera aimed elsewhere keeps that eye and look target."""
-    from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
-
-    default = PerspectiveCameraCfg(eye=(3.0, -3.0, 2.5), lookat=(0.0, 0.0, 1.0))
-    side = PerspectiveCameraCfg(eye=(8.0, 0.0, 2.0), lookat=(0.0, 1.0, 0.5))
-    origins = torch.tensor([[70.0, -70.0, 0.0], [10.0, -10.0, 0.0]])
-    scene = SimpleNamespace(env_origins=origins)
-    cfg = SimpleNamespace(eye=default.eye, lookat=default.lookat)
-    visualizer = SimpleNamespace(
-        _env_ids=None,
-        cfg=cfg,
-        _image_views=[SimpleNamespace(cfg=SimpleNamespace(source=side))],
-        _sim=SimpleNamespace(get_scene_data_provider=lambda: SimpleNamespace(get_interactive_scene=lambda: scene)),
-    )
-    frame_visualizer_closeup(visualizer, [default, side])
-    assert cfg.lookat == (40.0, -40.0, 1.0)
-    assert default.eye == cfg.eye and default.lookat == cfg.lookat
-    assert side.eye == (8.0, 0.0, 2.0) and side.lookat == (0.0, 1.0, 0.5)
 
 
 class _RecordingViewer:

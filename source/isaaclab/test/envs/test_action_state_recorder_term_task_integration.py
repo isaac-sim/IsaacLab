@@ -9,10 +9,6 @@ This temporary relocation handoff intentionally remains in the core test tree un
 Franka task and Gym-wrapper scenario can move to the task package.
 """
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import shutil
 import tempfile
 import uuid
@@ -22,20 +18,15 @@ import pytest
 import torch
 
 import isaaclab.sim as sim_utils
-from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
 
-
-@pytest.fixture(scope="session", autouse=True)
-def setup_carb_settings():
-    """Set up settings to prevent simulation getting stuck."""
-    get_settings_manager().set("/physics/cooking/ujitsoCollisionCooking", False)
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -98,7 +89,7 @@ def test_action_state_recorder_terms(task_name, device, temp_dir):
     dummy_dataset_filename = f"{uuid.uuid4()}.hdf5"
 
     # parse configuration
-    env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=isaacsim_physx"])
+    env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs, overrides=["physics=ovphysx"])
     # set recorder configurations for this test
     env_cfg.recorders = ActionStateRecorderManagerCfg()
     env_cfg.recorders.dataset_export_dir_path = temp_dir

@@ -3,28 +3,19 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_isaacsim.assets import SurfaceGripperCfg
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 
-from isaaclab.assets import RigidObjectCfg
+import isaaclab.sim as sim_utils
+from isaaclab.assets import RigidObjectCfg, SurfaceGripperCfg
 from isaaclab.envs.mdp.actions.actions_cfg import SurfaceGripperBinaryActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
-from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 from isaaclab.utils import clone, configclass, replace
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
-from isaaclab_tasks.contrib.stack.stack_env_cfg import (
-    StackEnvCfg,
-    raise_if_surface_gripper_on_gpu,
-    raise_if_surface_gripper_on_newton,
-)
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.contrib.stack.stack_env_cfg import PhysicsCfg, StackEnvCfg
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
     UR10_LONG_SUCTION_CFG,
@@ -74,36 +65,17 @@ class EventCfgLongSuction:
 @configclass
 class UR10CubeStackEnvCfg(StackEnvCfg):
     # Rigid body properties of each cube
-    cube_properties = [
-        PhysxRigidBodyCfg(
-            solver_position_iteration_count=16,
-            solver_velocity_iteration_count=1,
-            max_angular_velocity=1000.0,
-            max_linear_velocity=1000.0,
-            max_depenetration_velocity=5.0,
-            disable_gravity=False,
-        )
-    ]
-    cube_scale = (1.0, 1.0, 1.0)
+    cube_properties = [sim_utils.UsdPhysicsRigidBodyCfg()]
     # Listens to the required transforms
     marker_cfg = clone(FRAME_MARKER_CFG)
     marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
     marker_cfg.prim_path = "/Visuals/FrameTransformer"
 
-    def validate_config(self):
-        # Surface grippers used by these suction robots are PhysX-only.
-        raise_if_surface_gripper_on_newton(self)
-        raise_if_surface_gripper_on_gpu(self)
-
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-        # SurfaceGripper still uses Isaac Sim's GripperView.
-        self.sim.physics = preset(
-            default=self.sim.physics.isaacsim_physx,
-            isaacsim_physx=self.sim.physics.isaacsim_physx,
-            physx=PhysxAutoCfg(isaacsim_physx=self.sim.physics.isaacsim_physx),
-        )
+        # With two substeps the suction seal can break while carrying a cube.
+        self.sim.physics = replace(PhysicsCfg().newton_mjwarp, num_substeps=4)
 
         # Set events
         self.events = EventCfgLongSuction()
@@ -112,6 +84,10 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
         self.actions.arm_action = mdp.JointPositionActionCfg(
             asset_name="robot", joint_names=[".*_joint"], scale=0.5, use_default_offset=True
         )
+        self.scene.surface_gripper = SurfaceGripperCfg(
+            prim_path="{ENV_REGEX_NS}/Robot/ee_link/SurfaceGripper",
+            target_prim_path="{ENV_REGEX_NS}/Cube_.*",
+        )
         # Set surface gripper action
         self.actions.gripper_action = SurfaceGripperBinaryActionCfg(
             asset_name="surface_gripper",
@@ -119,33 +95,30 @@ class UR10CubeStackEnvCfg(StackEnvCfg):
             close_command=1.0,
         )
 
-        # Set each stacking cube deterministically
+        # The pinned Newton version fits tilted boxes to the block USDs. Revisit these colliders once
+        # the pin includes https://github.com/newton-physics/newton/pull/5938
+        cube = sim_utils.CuboidCfg(
+            size=(0.047, 0.047, 0.047),
+            rigid_props=self.cube_properties,
+            mass_props=sim_utils.MassCfg(mass=0.02),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            physics_material=sim_utils.RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
+        )
         self.scene.cube_1 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_1",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.4, 0.0, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/blue_block.usd",
-                scale=self.cube_scale,
-                rigid_props=self.cube_properties,
-            ),
+            spawn=cube,
         )
         self.scene.cube_2 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_2",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.55, 0.05, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/red_block.usd",
-                scale=self.cube_scale,
-                rigid_props=self.cube_properties,
-            ),
+            spawn=replace(cube, visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0))),
         )
         self.scene.cube_3 = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Cube_3",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.60, -0.1, 0.0203], rot=[0, 0, 0, 1]),
-            spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/green_block.usd",
-                scale=self.cube_scale,
-                rigid_props=self.cube_properties,
-            ),
+            spawn=replace(cube, visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0))),
         )
 
         self.decimation = 5
@@ -163,23 +136,11 @@ class UR10LongSuctionCubeStackEnvCfg(UR10CubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
 
-        # Suction grippers currently require CPU simulation
-        self.sim.device = "cpu"
-
         # Set events
         self.events = EventCfgLongSuction()
 
         # Set UR10 as robot
         self.scene.robot = replace(UR10_LONG_SUCTION_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/ee_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
-        )
 
         self.scene.ee_frame = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base_link",
@@ -203,20 +164,8 @@ class UR10ShortSuctionCubeStackEnvCfg(UR10CubeStackEnvCfg):
         # post init of parent
         super().__post_init__()
 
-        # Suction grippers currently require CPU simulation
-        self.sim.device = "cpu"
-
         # Set UR10 as robot
         self.scene.robot = replace(UR10_SHORT_SUCTION_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-
-        # Set surface gripper: Ensure the SurfaceGripper prim has the required attributes
-        self.scene.surface_gripper = SurfaceGripperCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/ee_link/SurfaceGripper",
-            max_grip_distance=0.0075,
-            shear_force_limit=5000.0,
-            coaxial_force_limit=5000.0,
-            retry_interval=0.05,
-        )
 
         self.scene.ee_frame = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base_link",

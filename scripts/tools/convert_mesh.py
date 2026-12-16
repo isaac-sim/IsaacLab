@@ -4,27 +4,16 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-Utility to convert a OBJ/STL/FBX into USD format.
+Utility to convert a triangle mesh (OBJ, STL, PLY, glTF) into USD format.
 
-The OBJ file format is a simple data-format that represents 3D geometry alone — namely, the position
-of each vertex, the UV position of each texture coordinate vertex, vertex normals, and the faces that
-make each polygon defined as a list of vertices, and texture vertices.
-
-An STL file describes a raw, unstructured triangulated surface by the unit normal and vertices (ordered
-by the right-hand rule) of the triangles using a three-dimensional Cartesian coordinate system.
-
-FBX files are a type of 3D model file created using the Autodesk FBX software. They can be designed and
-modified in various modeling applications, such as Maya, 3ds Max, and Blender. Moreover, FBX files typically
-contain mesh, material, texture, and skeletal animation data.
-Link: https://www.autodesk.com/products/fbx/overview
-
-
-This script uses the asset converter extension from Isaac Sim (``omni.kit.asset_converter``) to convert a
-OBJ/STL/FBX asset into USD format. It is designed as a convenience script for command-line use.
+The mesh is read with trimesh and written to USD with the physics properties given on the command line.
+Vertex and face colors become display colors, and preview materials preserve diffuse colors, base color
+textures, roughness, and metallic factors. FBX files, normal maps, transparency, and custom shaders are
+not converted.
 
 
 positional arguments:
-  input               The path to the input mesh (.OBJ/.STL/.FBX) file.
+  input               The path to the input mesh file.
   output              The path to store the USD file.
 
 optional arguments:
@@ -38,9 +27,19 @@ optional arguments:
 """
 
 import argparse
+import os
 
+from isaaclab_ov.physics import OvPhysxCfg
+
+import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sim.converters import MeshConverter, MeshConverterCfg
+from isaaclab.sim.schemas import schemas_cfg
 from isaaclab.utils import instantiate, to_dict
+from isaaclab.utils.assets import check_file_path
+from isaaclab.utils.dict import print_dict
 
 # Define collision approximation choices (must be defined before parser)
 _valid_collision_approx = [
@@ -78,18 +77,6 @@ parser.add_argument(
 )
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-# the mesh converter uses the Kit asset converter extension, which the Isaac Sim PhysX runtime provides
-args_cli.physics = "isaacsim_physx"
-
-import os
-
-import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
-from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sim.converters import MeshConverterCfg
-from isaaclab.sim.schemas import schemas_cfg
-from isaaclab.utils.assets import check_file_path
-from isaaclab.utils.dict import print_dict
 
 # Mesh-collision approximation token authored for each collision approximation choice.
 # A triangle-mesh collider uses the "none" token (the mesh itself is the collider).
@@ -124,7 +111,7 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75))
     )
     scene_cfg.asset = AssetBaseCfg(prim_path="/World/ConvertedAsset", spawn=sim_utils.UsdFileCfg(usd_path=usd_path))
-    _scene = instantiate(scene_cfg)
+    _scene = instantiate(scene_cfg, sim)
     sim.reset()
 
     # Checked per visualizer rather than through ``SimulationContext.is_running``:
@@ -193,11 +180,8 @@ def main():
     print("-" * 80)
     print("-" * 80)
 
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
-        # the mesh converter imports Kit modules, so load it after Kit starts
-        from isaaclab.sim.converters import MeshConverter
-
         # Create Mesh converter and import the file
         mesh_converter = MeshConverter(mesh_converter_cfg)
         # print output

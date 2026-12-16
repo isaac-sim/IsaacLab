@@ -34,11 +34,11 @@ import warp as wp
 # CI jobs that need OVPhysX coverage install it explicitly.
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 from isaaclab_ov.assets import RigidObject  # noqa: E402
 from isaaclab_ov.cloner import OvPhysxReplicateContext  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 from isaaclab_ov.sensors import ContactSensor, ContactSensorCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 
 from pxr import Gf, UsdGeom, UsdPhysics  # noqa: E402
 
@@ -342,7 +342,7 @@ def test_first_transition_with_aged_clock(device):
             track_friction_forces=False,
             filter_prim_paths_expr=[],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
 
         sensor: ContactSensor = scene["contact_sensor"]
@@ -413,21 +413,18 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
     """Checks contact sensor reporting for filtering stacked cube prims."""
     from ovphysx.api import PhysX
 
-    num_envs = 6
-    binding_patterns = []
-    create_contact_binding = PhysX.create_contact_binding
+    num_envs = 12
+    if missing_filter:
+        create_contact_binding = PhysX.create_contact_binding
 
-    def record_binding_patterns(physx, sensor_patterns, filter_patterns=None, **kwargs):
-        if missing_filter and not binding_patterns:
+        def create_binding_with_missing_filter(physx, sensor_patterns, filter_patterns=None, **kwargs):
             filter_patterns = list(filter_patterns)
             filter_patterns[3] += "/Missing"
-        binding_patterns.append((sensor_patterns, filter_patterns))
-        return create_contact_binding(physx, sensor_patterns, filter_patterns, **kwargs)
+            return create_contact_binding(physx, sensor_patterns, filter_patterns, **kwargs)
 
-    monkeypatch.setattr(PhysX, "create_contact_binding", record_binding_patterns)
+        monkeypatch.setattr(PhysX, "create_contact_binding", create_binding_with_missing_filter)
     with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=True) as sim:
         # Instance new scene for the current terrain and contact prim.
-        # OVPhysX uses fnmatch globs (not regex), so ``Env_*`` rather than ``Env_.*``.
         scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
         scene_cfg.terrain = replace(FLAT_TERRAIN_CFG, prim_path="/World/ground")
         # -- cube 1
@@ -447,13 +444,13 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
         )
         # -- contact sensor 2
         scene_cfg.contact_sensor_2 = ContactSensorCfg(
-            prim_path="{ENV_REGEX_NS}/Cube_2",
-            track_pose=True,
+            prim_path="{ENV_REGEX_NS}/Cube_.*",
+            track_pose=False,
             debug_vis=False,
             update_period=0.0,
-            filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube_1"],
+            filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube_.*", "{ENV_REGEX_NS}/Cube_1"],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         # Play the simulation
         if missing_filter:
@@ -465,41 +462,23 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
         contact_sensor: ContactSensor = scene["contact_sensor"]
         contact_sensor_2: ContactSensor = scene["contact_sensor_2"]
 
-        assert len(binding_patterns) == 2
-        if num_envs > 1:
-            for sensor_patterns, filter_patterns in binding_patterns:
-                assert len(sensor_patterns) == num_envs
-                assert len(filter_patterns) == num_envs
-                for env_id, (sensor_path, filter_path) in enumerate(zip(sensor_patterns, filter_patterns, strict=True)):
-                    assert f"/env_{env_id}/" in sensor_path
-                    assert f"/env_{env_id}/" in filter_path
-
         # Check that the filter binding was created for each sensor
         assert contact_sensor.contact_view.filter_count == 1
-        assert contact_sensor_2.contact_view.filter_count == 1
+        assert contact_sensor_2.contact_view.filter_count == 2
 
         # Let the scene settle and accumulate contacts
         scene.reset()
         for _ in range(500):
             _perform_sim_step(sim, scene, _SIM_DT)
 
-        # Check values for cube 2 — cube 1 is the only collision for cube 2
-        assert contact_sensor_2.data.normal_force_matrix_w is not None
-        assert contact_sensor_2.data.net_normal_forces_w is not None
-        assert contact_sensor.data.normal_force_matrix_w is not None
-        assert contact_sensor.data.net_normal_forces_w is not None
-        torch.testing.assert_close(
-            contact_sensor_2.data.normal_force_matrix_w.torch[:, :, 0],
-            contact_sensor_2.data.net_normal_forces_w.torch,
-        )
-        # Check that forces are opposite and equal
-        torch.testing.assert_close(
-            contact_sensor_2.data.normal_force_matrix_w.torch[:, :, 0],
-            -contact_sensor.data.normal_force_matrix_w.torch[:, :, 0],
-        )
-        # Check values are non-zero (contacts are happening and are getting reported)
-        assert contact_sensor_2.data.net_normal_forces_w.torch.sum().item() > 0.0
-        assert contact_sensor.data.net_normal_forces_w.torch.sum().item() > 0.0
+        forces = contact_sensor_2.data.normal_force_matrix_w.torch
+        assert forces.shape == (num_envs, 2, 2, 3)
+        # The top cube touches only the bottom cube; each body pair reports equal, opposite forces.
+        torch.testing.assert_close(forces[:, 1, 0], contact_sensor_2.data.net_normal_forces_w.torch[:, 1])
+        torch.testing.assert_close(forces[:, 0, 1], -forces[:, 1, 0])
+        torch.testing.assert_close(forces[:, 0, 1], contact_sensor.data.normal_force_matrix_w.torch[:, 0, 0])
+        assert torch.count_nonzero(forces[:, 0, 0]) == torch.count_nonzero(forces[:, 1, 1]) == 0
+        assert torch.all(forces[:, 1, 0, 2] > 1)
 
         # Normal-only history must also reset when detailed tracking is disabled.
         data = contact_sensor.data
@@ -510,13 +489,10 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-@pytest.mark.parametrize("filter_collisions", [False, True])
-def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
-    """Clone contact reporters retain numeric environment order and per-variant forces."""
+def test_heterogeneous_clone_contact_report_order(device):
+    """Shared GPU and owned CPU reporters retain numeric environment order and variant forces."""
     with _ovphysx_sim_context(device=device, dt=0.01) as sim:
-        cfg = ContactSensorSceneCfg(
-            num_envs=12, env_spacing=2.0, lazy_sensor_update=False, filter_collisions=filter_collisions
-        )
+        cfg = ContactSensorSceneCfg(num_envs=12, env_spacing=2.0, lazy_sensor_update=False)
         cfg.terrain = FLAT_TERRAIN_CFG.replace(prim_path="/World/ground")
         cfg.shape = CUBE_CFG.replace(prim_path="{ENV_REGEX_NS}/Object")
         cfg.shape.spawn = sim_utils.MultiAssetSpawnerCfg(
@@ -541,14 +517,30 @@ def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
         cfg.contact_sensor = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Object",
             track_pose=True,
-            filter_prim_paths_expr=["/World/envs/env_*/Support", "/World/ground", "/World/envs/env_0/Object"],
+            filter_prim_paths_expr=["{ENV_REGEX_NS}/Support", "/World/ground/.*", "/World/envs/env_0/Object"],
         )
-        scene = InteractiveScene(cfg)
-        sim.reset()
+        scene = InteractiveScene(cfg, sim)
+        if device.startswith("cuda"):
+            from isaaclab_ov.stage import OvstageBackendCfg
+
+            sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+        from isaaclab.physics import PhysicsEvent
+
+        ready = []
         sensor = scene["contact_sensor"]
+        sim.backend_manager.register_callback(
+            lambda _: ready.append(sensor.is_initialized), PhysicsEvent.PHYSICS_READY, order=-1000
+        )
+        sim.reset()
+        assert ready == [device.startswith("cuda")]
         assert sensor.contact_view.sensor_paths == [f"/World/envs/env_{i}/Object" for i in range(scene.num_envs)]
         assert sensor.contact_view.filter_paths == [
-            [f"/World/envs/env_{i}/Support", "/World/ground", "/World/envs/env_0/Object"] for i in range(scene.num_envs)
+            [
+                f"/World/envs/env_{i}/Support",
+                "/World/ground/terrain/GroundPlane/CollisionPlane",
+                "/World/envs/env_0/Object",
+            ]
+            for i in range(scene.num_envs)
         ]
         for _ in range(240):
             _perform_sim_step(sim, scene, sim.get_physics_dt())
@@ -599,7 +591,7 @@ def test_multi_body_per_sensor_indexing(device, detail_mode):
             if detail_mode
             else [],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         contact_sensor: ContactSensor = scene["contact_sensor"]
 
@@ -683,15 +675,16 @@ def _author_nested_chain(prim_path: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "device, body_pattern, num_envs, body_names",
+    "device, body_pattern, num_envs, body_names, filter_expr",
     [
-        ("cpu", "[^/]*", 3, ["pelvis", "left_hip", "left_knee"]),
-        ("cuda:0", "[^/]*", 3, ["pelvis", "left_hip", "left_knee"]),
-        ("cpu", ".*/left_knee", 1, ["left_knee"]),
-        ("cuda:0", ".*/left_knee", 3, ["left_knee"]),
+        ("cpu", "[^/]*", 3, ["pelvis", "left_hip", "left_knee"], "Robot/.*"),
+        ("cuda:0", "[^/]*", 12, ["pelvis", "left_hip", "left_knee"], "Robot.*"),
+        ("cpu", ".*/left_knee", 1, ["left_knee"], "Robot/.*"),
+        ("cpu", ".*/left_knee", 1, ["left_knee"], "Robot"),
+        ("cuda:0", ".*/left_knee", 3, ["left_knee"], "Robot/.*"),
     ],
 )
-def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names):
+def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names, filter_expr):
     """Checks contact binding creation and body resolution on nested rigid-body hierarchies.
 
     Regression test for the sensor-pattern construction: patterns were built from the
@@ -708,6 +701,7 @@ def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names)
         stage = get_current_stage()
         contact_sensor_cfg = ContactSensorCfg(
             prim_path="{ENV_REGEX_NS}/Robot/" + body_pattern,
+            filter_prim_paths_expr=["{ENV_REGEX_NS}/" + filter_expr],
             track_pose=False,
             debug_vis=False,
             update_period=0.0,
@@ -720,11 +714,22 @@ def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names)
         _author_nested_chain("/World/envs/env_0/Robot")
 
         OvPhysxReplicateContext(sim).replicate(plan, (0,))
-        contact_sensor = ContactSensor(contact_sensor_cfg)
+        contact_sensor = ContactSensor(contact_sensor_cfg, sim)
+        if filter_expr == "Robot":
+            with pytest.raises(ValueError, match="matches no rigid bodies or static colliders"):
+                sim.reset()
+            return
         sim.reset()
 
         assert contact_sensor.num_sensors == len(body_names)
         assert contact_sensor.body_names == body_names
+        assert contact_sensor.contact_view.filter_count == 3
+        assert contact_sensor.contact_view.sensor_paths == [
+            f"/World/envs/env_{i}/Robot/{path}"
+            for path in ("pelvis", "pelvis/left_hip", "pelvis/left_hip/left_knee")
+            if path.rsplit("/", 1)[-1] in body_names
+            for i in range(num_envs)
+        ]
 
         # step to fill the sensor buffers; kinematic bodies generate no contact forces
         for _ in range(2):
@@ -754,7 +759,7 @@ def test_contact_sensor_threshold(device):
             track_air_time=True,
             history_length=3,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         # Play the simulator
         sim.reset()
 
@@ -794,7 +799,7 @@ def test_lazy_sensor_reports_contact_loss(device):
             track_air_time=True,
             history_length=0,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
 
         sensor: ContactSensor = scene["contact_sensor"]
@@ -868,7 +873,7 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
             max_contact_data_count_per_prim=0,
             filter_prim_paths_expr=[scene_cfg.shape.prim_path],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
         sensor: ContactSensor = scene["contact_sensor"]
@@ -994,8 +999,8 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
 def test_invalid_contact_config(device, option, value):
     """Reject invalid detail options at construction, without spawning or starting physics."""
     options = {"filter_prim_paths_expr": ["/World/ground"], "track_contact_points": True, option: value}
-    with _ovphysx_sim_context(device=device), pytest.raises(ValueError, match=option):
-        ContactSensor(ContactSensorCfg(prim_path="/World/Cube", **options))
+    with _ovphysx_sim_context(device=device) as sim, pytest.raises(ValueError, match=option):
+        ContactSensor(ContactSensorCfg(prim_path="/World/Cube", **options), sim)
 
 
 ##
@@ -1041,7 +1046,7 @@ def _run_contact_sensor_test(
                 track_friction_forces=False,
                 filter_prim_paths_expr=[],
             )
-            scene = InteractiveScene(scene_cfg)
+            scene = InteractiveScene(scene_cfg, sim)
 
             # Play the simulation
             sim.reset()

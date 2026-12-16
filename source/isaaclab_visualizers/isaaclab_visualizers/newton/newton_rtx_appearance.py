@@ -151,30 +151,16 @@ class RtxAppearance:
 
     @property
     def available(self) -> bool:
-        """Whether the renderer has a live OvStage for appearance writes."""
-        return self._renderer.scene is not None and self._renderer.scene.stage is not None
+        """Whether the renderer accepts attribute writes; the shared-stage path does not yet."""
+        return not self._renderer.backend.cfg.use_ovstage and self._renderer.backend.renderer is not None
 
     def _write(self, paths: list[str], attribute: str, tensor: Any, **kwargs: Any) -> bool:
-        import ovstage
-        from isaaclab_ov.stage import xform_tensor_from_numpy
+        from ovrtx import PrimMode
 
         try:
-            scene = self._renderer.scene
-            semantic = kwargs.pop("semantic", ovstage.AttributeSemantic.NONE)
-            if semantic == ovstage.AttributeSemantic.TOKEN_ID:
-                tensor = np.array([scene.paths.intern_token(token).raw_id for token in tensor], dtype=np.uint64)
-            elif semantic == ovstage.AttributeSemantic.MATRIX:
-                tensor = xform_tensor_from_numpy(tensor)
-            with scene.query(paths) as query:
-                scene.stage.write_attribute(
-                    query,
-                    attribute,
-                    ordinal=scene.ordinal,
-                    tensors=tensor,
-                    is_array=False,
-                    semantic=semantic,
-                    **kwargs,
-                ).wait()
+            self._renderer.backend.renderer.write_attribute(
+                prim_paths=paths, attribute_name=attribute, tensor=tensor, prim_mode=PrimMode.MUST_EXIST, **kwargs
+            )
         except Exception as exc:
             logger.exception("[NewtonRtxAppearance] Could not write %s.", attribute)
             self.error = f"Could not change {attribute}: {exc}"
@@ -185,16 +171,7 @@ class RtxAppearance:
     def _add(self, usd: str, path: str, what: str) -> Any | None:
         """Add a light layer to the OVRTX stage and return its reference, or None after reporting why not."""
         try:
-            import ovstage
-
-            scene = self._renderer.scene
-            reference = ovstage.population.add_usd_reference_from_string(scene.stage, usd, path)
-            try:
-                ovstage.population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
-            except Exception:
-                ovstage.population.remove_usd(scene.stage, reference)
-                raise
-            return reference
+            return self._renderer.backend.renderer.add_usd_reference_from_string(usd, path)
         except Exception as exc:
             logger.exception("[NewtonRtxAppearance] Could not add the %s.", what)
             self.error = f"Could not add the {what}: {exc}"
@@ -225,7 +202,7 @@ class RtxAppearance:
         """
         if active and not self._ensure_lights():
             return False
-        from ovstage import AttributeSemantic
+        from ovrtx import Semantic
 
         scene_enabled, scale, tint = (self.scene_enabled, self.scene_scale, self.scene_tint) if active else (
             True, 1.0, (1.0, 1.0, 1.0)
@@ -247,7 +224,7 @@ class RtxAppearance:
             return False
         states = ["inherited" if show else "invisible" for show in visible]
         wrote = (
-            self._write(paths, "visibility", states, semantic=AttributeSemantic.TOKEN_ID)
+            self._write(paths, "visibility", states, semantic=Semantic.TOKEN_STRING)
             and self._write(paths, "inputs:intensity", np.array(intensities, np.float32))
             and self._write(paths, "inputs:color", np.array(colors, np.float32))
         )
@@ -256,20 +233,20 @@ class RtxAppearance:
                 [_SUN_PATH],
                 "omni:xform",
                 sun_matrix(self.sun_elevation, self.sun_azimuth)[None],
-                semantic=AttributeSemantic.MATRIX,
+                semantic=Semantic.XFORM_MAT4x4,
             )
         return wrote
 
     def apply_background(self) -> bool:
         """Write the background type and, for a solid color, the color."""
-        from ovstage import AttributeSemantic
+        from ovrtx import Semantic
 
         solid = self.background == 1
         wrote = self._write(
             [self._product],
             "omni:rtx:background:source:type",
             ["color" if solid else "domeLight"],
-            semantic=AttributeSemantic.TOKEN_ID,
+            semantic=Semantic.TOKEN_STRING,
         )
         if solid and wrote:
             wrote = self._write(
@@ -329,7 +306,7 @@ class RtxAppearance:
         reference, self._dome_reference = self._dome_reference, None
         if reference is not None:
             try:
-                self._renderer._remove_usd_reference(reference)
+                self._renderer.backend.renderer.remove_usd(reference)
             except Exception:
                 logger.debug("[NewtonRtxAppearance] The dome light was already removed.", exc_info=True)
         return self.apply_lights()
@@ -357,6 +334,6 @@ class RtxAppearance:
         for reference in references:
             if reference is not None:
                 try:
-                    self._renderer._remove_usd_reference(reference)
+                    self._renderer.backend.renderer.remove_usd(reference)
                 except Exception:
                     logger.debug("[NewtonRtxAppearance] A viewer light was already removed.", exc_info=True)

@@ -192,7 +192,6 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                             ls_iterations=50,
                             integrator="implicitfast",
                             use_mujoco_contacts=False,
-                            update_data_interval=4,
                             nconmax=2048,
                             njmax=2048,
                         ),

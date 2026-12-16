@@ -50,6 +50,7 @@ def test_kinematic_rigid_object_scale_and_pose_are_rendered(monkeypatch: pytest.
     import ovstage
     from isaaclab_ov.renderers import ovrtx_renderer
 
+    monkeypatch.delenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", raising=False)
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", "1")
     copies, attached = [], []
     clone = ovstage.Stage.clone
@@ -115,6 +116,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
     from isaaclab.sensors import CameraCfg, ExposureCfg
     from isaaclab.utils import configclass, instantiate, replace
 
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", "1")
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", "1")
 
     @configclass
@@ -177,7 +179,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
     cfg = SimulationCfg(device="cuda:0", dt=1 / 60, gravity=(0.0, 0.0, 0.0), physics=OvPhysxCfg())
     with build_simulation_context(sim_cfg=cfg) as sim:
         sim._app_control_on_stop_handle = None
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=0.0, filter_collisions=True))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=0.0), sim)
         sim.register_interactive_scene(scene)
         # Default-priority user callbacks run before cameras, including after forced reinitialization.
         sim.backend_manager.register_callback(
@@ -265,7 +267,11 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
                 torch.testing.assert_close(sensor.data.normal_force_matrix_w.torch[:, :, 0], forces, atol=0.5, rtol=0.0)
 
             check_supporting_forces(1.0)
-            products = {path for sensor in (camera, other) for path in sensor._render_data.render_product_paths}
+            products = {
+                path
+                for sensor in (camera, other)
+                for path in sensor._renderer.ready_render_product_paths(sensor._render_data)
+            }
             assert submissions and all(submitted == products for submitted in submissions)
             for sensor in (camera, other):
                 depth = sensor.data.output["depth"].torch[:, 16, 16, 0]

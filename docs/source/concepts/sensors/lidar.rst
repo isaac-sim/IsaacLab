@@ -3,7 +3,8 @@
 OvRTX LiDAR
 ===========
 
-``OVRTXLidar`` is an Isaac Lab :class:`~isaaclab.sensors.SensorBase` that measures a point cloud.
+``OVRTXLidar`` is an Isaac Lab sensor that integrates the OVRTX `Lidar generic WPM model`_
+to simulate lidar and capture a point cloud.
 Core defines the common ``LidarCfg`` and ``LidarData`` types. The concrete ``OVRTXLidarCfg``
 selects the sensor implementation and describes the firing pattern for the OvRTX renderer.
 
@@ -51,8 +52,8 @@ Read the point cloud
 --------------------
 
 In a standalone simulation loop, advance physics and the scene's sensor clocks before reading
-the measurement. Reading ``data`` captures the scan when it is due. The default
-``update_period=0.0`` samples every simulation step.
+the measurement. Reading ``data`` captures the scan when it is due.
+:ref:`Sampling and the frame rate <lidar-sampling>` covers ``update_period`` and ``frame_rate``.
 
 .. code-block:: python
 
@@ -82,6 +83,33 @@ front and rear sensors on one robot, declare two fields with distinct prim paths
 Calling ``scene["front_lidar"].reset(env_ids=[0])`` clears that sensor's returns for
 environment zero and preserves the other environments' returns.
 
+.. _lidar-sampling:
+
+Sampling and the frame rate
+---------------------------
+
+``update_period`` and ``frame_rate`` are separate clocks. ``update_period`` decides when Isaac Lab
+reads the cloud. ``frame_rate`` decides how many complete scans the modeled lidar is able to produce
+in one second.
+
+``update_period`` is this sensor's sampling period in simulated seconds.
+``0.0`` marks the sensor due on every positive ``scene.update``. A positive value marks it due
+once that much simulated time has elapsed since the previous sample. Reading ``data`` fills the
+buffer when the sensor is due. A read that is not due keeps the previous cloud. Set it to how
+often the task reads the cloud.
+
+``frame_rate`` is a ``(numerator, denominator)`` pair in hertz.
+``numerator / denominator`` is the number of scans per second. The default
+``(10.0, 1.0)`` is 10 Hz, so one scan lasts 0.1 s. Set it to the frame rate
+of the device being modeled.
+
+With ``instant_lidar`` left false, rays are spread across that scan. The sensor step that closes
+the scan publishes that complete cloud. A step that closes no scan leaves the previous cloud in
+place. A step that spans more than one scan publishes the newest complete scan.
+
+With ``instant_lidar=True``, one sensor step emits the whole pattern at the step timestamp and
+publishes a complete scan.
+
 Run the Cartpole lidar example
 ------------------------------
 
@@ -97,3 +125,10 @@ Run the manager-based task for 32 steps on a CUDA device:
    uv run --extra ovrtx isaaclab random_agent --task IsaacContrib-Cartpole-Lidar --num_envs 4 --max_steps 32
 
 Use ``--task IsaacContrib-Cartpole-Lidar-Direct`` to run the direct workflow.
+
+References
+----------
+
+* `Lidar generic WPM model`_
+
+.. _Lidar generic WPM model: https://nvidia-omniverse.github.io/ovrtx/0.7.0/sensors/nonvisual/lidar_wpm/index.html

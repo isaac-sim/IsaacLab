@@ -18,7 +18,7 @@ BenchmarkBundle = RuntimeBundle | StartupBundle | TrainingBundle | PlayBundle
 _BenchmarkBundleT = TypeVar("BenchmarkBundleT", RuntimeBundle, StartupBundle, TrainingBundle, PlayBundle)
 BenchmarkFormatter = Literal["schema", "omniperf", "osmo", "json", "summary"]
 BenchmarkRlLibrary = Literal["rl_games", "rsl_rl", "sb3", "skrl"]
-BenchmarkVisualizer = Literal["kit", "newton", "rerun", "viser"]
+BenchmarkVisualizer = Literal["newton", "rerun", "viser"]
 
 
 @dataclass(frozen=True)
@@ -49,12 +49,7 @@ class BenchmarkLauncherConfig:
         max_visible_envs: Maximum number of environments shown by visualizers.
         experience: Isaac Sim experience file.
         deterministic: Whether to request deterministic rendering and backend behavior.
-        animation_recording: Whether to record time-sampled USD animations.
-        animation_recording_start_time: Simulation time when animation recording starts [s].
-        animation_recording_stop_time: Simulation time when animation recording stops [s].
         kit_args: Arguments forwarded directly to Omniverse Kit.
-        livestream: Livestream mode, where ``0`` disables and ``1`` or ``2`` enables WebRTC.
-        xr: Whether to enable XR mode.
         verbose: Whether to enable verbose simulator logging.
         info: Whether to enable informational simulator logging.
     """
@@ -65,12 +60,7 @@ class BenchmarkLauncherConfig:
     max_visible_envs: int | None = None
     experience: str | None = None
     deterministic: bool = False
-    animation_recording: bool = False
-    animation_recording_start_time: float | None = None
-    animation_recording_stop_time: float | None = None
     kit_args: str | None = None
-    livestream: Literal[0, 1, 2] | None = None
-    xr: bool = False
     verbose: bool = False
     info: bool = False
 

@@ -4,32 +4,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Host-side gate for the writeback: an empty tree means the warmer's selected
-# tests never exercised that render path, leaving it to compile cold on every
-# consumer. Fail rather than let a green check imply both were covered;
+# Host-side gate for the writeback: an empty directory means the warmer's
+# selected tests never exercised the OVRTX render path, leaving it to compile
+# cold on every consumer. Fail rather than let a green check imply coverage;
 # warm-ovrtx-cache is continue-on-error, so this reports without breaking the
 # push build. tools/verify_ovrtx_shader_cache.py is the in-container mount check.
 #
-# Reads TREES (the tree(s) requested; 'kit', 'kitless' or 'both', default 'both')
-# and KIT_FILES / KITLESS_FILES, the per-tree counts report.sh emitted.
+# Reads FILES, the file count report.sh emitted.
 
 set -euo pipefail
 
-trees="${TREES:-both}"
-requested() {
-  [ "$trees" = "both" ] || [ "$trees" = "$1" ]
-}
+files="${FILES:-0}"
+if [ "$files" -eq 0 ]; then
+  echo "::error::OVRTX shader cache is empty - the selected tests did not exercise the OVRTX render path"
+  exit 1
+fi
 
-status=0
-check_tree() {
-  if [ "$2" -eq 0 ]; then
-    echo "::error::OVRTX $1/ shader cache is empty - the selected tests did not exercise that render path"
-    status=1
-  else
-    echo "OVRTX $1/ shader cache populated: $2 file(s)"
-  fi
-}
-
-requested kit && check_tree kit "${KIT_FILES:-0}"
-requested kitless && check_tree kitless "${KITLESS_FILES:-0}"
-exit "$status"
+echo "OVRTX shader cache populated: ${files} file(s)"

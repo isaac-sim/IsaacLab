@@ -27,7 +27,7 @@ from isaaclab.visualizers import VisualizerCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
 
-from isaaclab_visualizers.lidar_points import frame_visualizer_closeup, sync_lidar_hits
+from isaaclab_visualizers.lidar_points import sync_lidar_hits
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 from isaaclab_visualizers.newton_adapter import log_geo_with_expanded_plane_scale
 
@@ -202,8 +202,8 @@ class NewtonViewerViser(ViewerViser):
         """Create one collapsible folder per term, with one multi-series chart per term.
 
         Components of the same term (e.g. ``joint_pos[0]``, ``joint_pos[1]``) are grouped
-        onto a single uPlot chart as separate series, matching the Kit visualizer's per-term
-        grouping.  Single-value terms get a chart with one data series.
+        onto a single uPlot chart as separate series.  Single-value terms get a chart with one
+        data series.
 
         Relies on private ViewerViser attributes (_plot_history_size, _scalar_buffers,
         _scalar_dirty, _plot_handles, _plot_folder).  If Newton refactors these internals
@@ -335,7 +335,6 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer.set_world_offsets((0.0, 0.0, 0.0))
         if self.cfg.backend.open_browser:
             webbrowser.open_new_tab(viewer_url)
-        frame_visualizer_closeup(self, cameras)
         self.set_camera_view(self.cfg.eye, self.cfg.lookat)
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         num_visualized_envs = len(self._env_ids) if self._env_ids is not None else num_envs

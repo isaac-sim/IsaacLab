@@ -11,6 +11,7 @@ import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -226,6 +227,30 @@ class path:
     """
 
     @staticmethod
+    def expand_env_pattern(
+        pattern: str, plan: ClonePlan | None, *, world_order: dict[str, int] | None = None
+    ) -> list[str]:
+        """Expand planned instances in numeric or supplied world order; leave other globs unchanged."""
+        if plan is None:
+            return [pattern]
+        templates, starts, worlds, world_starts = path.get_world_prototype_asset_templates(
+            plan, include_world_indices=True
+        )
+        paths = []
+        for group in range(1, len(starts) - 1):
+            env_ids = worlds[world_starts[group] : world_starts[group + 1]]
+            for template in templates[starts[group] : starts[group + 1]]:
+                matched = path.match(pattern, template)
+                if matched is not None:
+                    paths.extend(
+                        (int(env_id), template.format(env_id) + matched.suffix)
+                        for env_id in env_ids
+                        if fnmatchcase(str(env_id), matched.instance)
+                    )
+        paths.sort(key=None if world_order is None else lambda item: (world_order[str(item[0])], item[1]))
+        return list(dict.fromkeys(path for _, path in paths)) if paths else [pattern]
+
+    @staticmethod
     def get_asset_prototypes(plan: ClonePlan, path_expr: str | None = None) -> np.ndarray:
         """Select asset-prototype IDs by their declared cfg paths, without expanding instances.
 
@@ -398,6 +423,35 @@ class path:
         if suffix and not suffix.startswith("/"):
             return None
         return TemplateMatch(matched.group(1), suffix)
+
+    @staticmethod
+    def get_root_worlds(plan: ClonePlan, path_expr: str) -> np.ndarray | None:
+        """Return the destination worlds whose roots ``path_expr`` names.
+
+        Args:
+            plan: Host topology and naming template.
+            path_expr: Destination path or expression, such as ``"/World/envs/env_.*"`` or ``"/World/envs/env_3"``.
+
+        Returns:
+            Ascending destination world IDs, dtype int32, or ``None`` when ``path_expr`` is not a world root
+            of :attr:`ClonePlan.env_template` (for example a path below a root, or outside the template).
+
+        Raises:
+            ValueError: If ``path_expr`` has the form of a world root but names no world of the plan, such as
+                ``env_99`` in a plan of four worlds.
+        """
+        matched = path.match(path_expr, plan.env_template)
+        if matched is None or matched.suffix:
+            return None
+        num_worlds = len(plan.topology.world_prototype_layout)
+        pattern = re.compile(matched.instance)
+        worlds = np.fromiter((world for world in range(num_worlds) if pattern.fullmatch(str(world))), dtype=np.int32)
+        if not len(worlds):
+            raise ValueError(
+                f"'{path_expr}' names environment '{matched.instance}', but the scene clones environments"
+                f" 0 to {num_worlds - 1} ('{plan.env_template}')."
+            )
+        return worlds
 
     @staticmethod
     def relative_to(path: str, root: str) -> str | None:

@@ -28,11 +28,10 @@ from isaaclab.sim import BackendCfg, SimulationContext
 from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
-pytest.importorskip("isaaclab_isaacsim")
 pytest.importorskip("isaaclab_newton")
 
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 
@@ -55,7 +54,7 @@ def sim(monkeypatch):
 
 def test_renderer_registry_sharing_and_early_clone_requirements(sim):
     constructor = Mock(side_effect=_renderer)
-    cfg = IsaacRtxRendererCfg(class_type=constructor, cloning_contexts=("example:CloneContext",))
+    cfg = NewtonWarpRendererCfg(class_type=constructor, cloning_contexts=("example:CloneContext",))
     renderer = sim.get_or_create_backend(cfg)
 
     assert sim.get_or_create_backend(cfg) is renderer
@@ -66,9 +65,9 @@ def test_renderer_registry_sharing_and_early_clone_requirements(sim):
     renderer.initialize.assert_not_called()
 
     assert sim.get_or_create_backend(replace(cfg, semantic_filter="class:robot")) is not renderer
-    assert sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer)) is not renderer
+    assert sim.get_or_create_backend(OVRTXRendererCfg(class_type=_renderer)) is not renderer
     sim.get_or_create_backend(BackendCfg(class_type=lambda cfg: SimpleNamespace(close=Mock())))
-    assert sim.render_context.renderer_types == ("isaac_rtx", "isaac_rtx", "newton_warp")
+    assert sim.render_context.renderer_types == ("newton_warp", "newton_warp", "ovrtx")
 
 
 def test_renderer_initializes_once_before_or_after_physics_ready(sim):
@@ -100,20 +99,6 @@ def test_renderer_initializes_once_before_or_after_physics_ready(sim):
     sim.render_context.ensure_initialize()
     first.initialize.assert_called_once_with()
     second.initialize.assert_called_once_with()
-
-
-def test_conflicting_global_settings_are_rejected_before_construction(sim):
-    constructor = Mock(side_effect=_renderer)
-    cfg = IsaacRtxRendererCfg(class_type=constructor)
-    renderer = sim.get_or_create_backend(cfg)
-    conflicting = replace(cfg, global_settings=replace(cfg.global_settings, enable_shadows=False))
-
-    with pytest.raises(ValueError, match="global settings differ"):
-        sim.get_or_create_backend(conflicting)
-
-    constructor.assert_called_once_with(cfg, sim=sim)
-    assert sim.get_or_create_backend(cfg) is renderer
-    assert sim.render_context.renderer_types == ("isaac_rtx",)
 
 
 @pytest.mark.parametrize("has_materials", [False, True])
@@ -301,11 +286,11 @@ def test_context_close_releases_writers_and_preserves_prepared_renderers(sim, fa
 class _CpuCamera(Camera):
     """Exercise capture timing with CPU buffers and an in-memory pose source."""
 
-    def __init__(self, renderer, name, update_period=0.0, processors=(), outputs=()):
+    def __init__(self, renderer, name, update_period=0.0, processors=(), outputs=(), async_rendering=False):
         self.cfg = SimpleNamespace(
             update_period=update_period,
             update_latest_camera_pose=True,
-            renderer_cfg=SimpleNamespace(),
+            renderer_cfg=SimpleNamespace(async_rendering=async_rendering),
             tensor_processors=[
                 SimpleNamespace(func=Mock(return_value=processor), inputs=[], outputs=outputs)
                 for processor in processors
@@ -324,6 +309,8 @@ class _CpuCamera(Camera):
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
+        self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
+        self._has_pending_poses = False
         self._ALL_INDICES = wp.array([0, 1], dtype=wp.int32, device="cpu")
         self._ALL_ENV_MASK = wp.ones(2, dtype=wp.bool, device="cpu")
         self._reset_mask = wp.zeros_like(self._ALL_ENV_MASK)
@@ -627,16 +614,17 @@ def test_camera_batch_respects_period_partial_reset_and_updated_pose(camera_batc
     renderer.render.assert_not_called()
 
 
-@pytest.mark.parametrize("lazy", [False, True])
-def test_camera_processors_receive_the_due_environments(camera_batch_context, lazy):
-    """Captures forward the due mask to the processors."""
+@pytest.mark.parametrize("lazy,async_rendering", [(False, False), (True, False), (True, True)])
+def test_camera_processors_receive_the_due_environments(camera_batch_context, lazy, async_rendering):
+    """Synchronous captures forward the due mask; asynchronous captures cannot identify fresh rows."""
     _, renderer, _ = camera_batch_context
     masks = []
     processor = Mock(
-        side_effect=lambda buffers, env_mask: masks.append(None if env_mask is None else env_mask.numpy().tolist())
-        or {}
+        side_effect=lambda buffers, env_mask: (
+            masks.append(None if env_mask is None else env_mask.numpy().tolist()) or {}
+        )
     )
-    camera = _CpuCamera(renderer, "camera", update_period=1.0, processors=[processor])
+    camera = _CpuCamera(renderer, "camera", update_period=1.0, processors=[processor], async_rendering=async_rendering)
     scene = _camera_scene([camera], lazy=lazy)
 
     InteractiveScene.update(scene, 0.1)
@@ -646,7 +634,7 @@ def test_camera_processors_receive_the_due_environments(camera_batch_context, la
     assert camera.data.info["pose"] == 0.0
 
     # Only the reset environment is due for the second capture.
-    assert masks == [[True, True], [False, True]]
+    assert masks == ([None, None] if async_rendering else [[True, True], [False, True]])
 
 
 def test_processor_outputs_carry_capture_metadata_and_match_their_configuration(camera_batch_context):
@@ -680,7 +668,7 @@ def test_failed_processor_close_still_releases_the_camera(camera_batch_context):
     camera = _CpuCamera(renderer, "camera")
     camera._tensor_processors = [failing, closing]
     camera._view = None
-    camera._clear_debug_vis_handle = Mock()  # this test scene has no debug visualization
+    camera._clear_debug_vis_callback = Mock()  # this test scene has no debug visualization
     render_data = camera._render_data
 
     with pytest.raises(RuntimeError, match="close failed"):

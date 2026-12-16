@@ -8,15 +8,15 @@
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/01_assets/run_surface_gripper.py --device=cpu
+    uv run python scripts/tutorials/01_assets/run_surface_gripper.py
 
-When running this script make sure the --device flag is set to cpu. This is because the surface gripper is
-currently only supported on the CPU.
 """
 
 """Parse the command-line arguments first."""
 
 import argparse
+from contextlib import closing
+from types import SimpleNamespace
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import clone
@@ -34,10 +34,10 @@ args_cli = parser.parse_args()
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.assets import SurfaceGripper, SurfaceGripperCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import Articulation
+from isaaclab.assets import Articulation, AssetBaseCfg, RigidObject, RigidObjectCfg, SurfaceGripper, SurfaceGripperCfg
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationContext
 
 ##
@@ -46,53 +46,50 @@ from isaaclab.sim import SimulationContext
 from isaaclab_assets import PICK_AND_PLACE_CFG  # isort:skip
 
 
-def design_scene():
+def design_scene() -> InteractiveSceneCfg:
     """Designs the scene."""
+    # Clone two environments, each with its own robot, 5.5 m apart
+    scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=5.5)
     # Ground-plane
-    cfg = sim_utils.GroundPlaneCfg()
-    cfg.func("/World/defaultGroundPlane", cfg)
+    scene_cfg.ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
     # Lights
-    cfg = sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75))
-    cfg.func("/World/Light", cfg)
-
-    # Create separate groups called "Origin1", "Origin2"
-    # Each group will have a robot in it
-    origins = [[2.75, 0.0, 0.0], [-2.75, 0.0, 0.0]]
-    # Origin 1
-    sim_utils.create_prim("/World/Origin1", "Xform", translation=origins[0])
-    # Origin 2
-    sim_utils.create_prim("/World/Origin2", "Xform", translation=origins[1])
+    scene_cfg.light = AssetBaseCfg(
+        prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75))
+    )
 
     # Articulation: First we define the robot config
-    pick_and_place_robot_cfg = clone(PICK_AND_PLACE_CFG)
-    pick_and_place_robot_cfg.prim_path = "/World/Origin.*/Robot"
-    pick_and_place_robot = Articulation(cfg=pick_and_place_robot_cfg)
+    scene_cfg.robot = clone(PICK_AND_PLACE_CFG)
+    # Park the gripper over a box beside the robot's center wall, and let it rest on the box
+    scene_cfg.robot.init_state.joint_pos = {"x_axis": 0.0, "y_axis": -1.0, "z_axis": -0.8}
+    # A box below each gripper for its suction cups to grab
+    scene_cfg.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.4, 0.4, 0.4),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=0.2),
+            collision_props=sim_utils.UsdPhysicsCollisionCfg(),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.0, 0.8)),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, -1.0, 0.2)),
+    )
 
     # Surface Gripper: Next we define the surface gripper config
     surface_gripper_cfg = SurfaceGripperCfg()
-    # We need to tell the View which prim to use for the surface gripper
-    surface_gripper_cfg.prim_path = "/World/Origin.*/Robot/picker_head/SurfaceGripper"
-    # We can then set different parameters for the surface gripper, note that if these parameters are not set,
-    # the View will try to read them from the prim.
-    surface_gripper_cfg.max_grip_distance = 0.1  # [m] (Maximum distance at which the gripper can grasp an object)
-    surface_gripper_cfg.shear_force_limit = 500.0  # [N] (Force limit in the direction perpendicular direction)
-    surface_gripper_cfg.coaxial_force_limit = 500.0  # [N] (Force limit in the direction of the gripper's axis)
-    surface_gripper_cfg.retry_interval = 0.1  # seconds (Time the gripper will stay in a grasping state)
-    # We can now spawn the surface gripper
-    surface_gripper = SurfaceGripper(cfg=surface_gripper_cfg)
-
-    # return the scene information
-    scene_entities = {"pick_and_place_robot": pick_and_place_robot, "surface_gripper": surface_gripper}
-    return scene_entities, origins
+    # We need to tell the gripper which surface-gripper prim of the robot to use
+    surface_gripper_cfg.prim_path = "{ENV_REGEX_NS}/Robot/picker_head/SurfaceGripper"
+    # We can then restrict which bodies the gripper may grab; by default it grabs any single-box body
+    surface_gripper_cfg.target_prim_path = "{ENV_REGEX_NS}/Cube"
+    scene_cfg.surface_gripper = surface_gripper_cfg
+    return scene_cfg
 
 
-def run_simulator(
-    sim: sim_utils.SimulationContext, entities: dict[str, Articulation | SurfaceGripper], origins: torch.Tensor
-):
+def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene):
     """Runs the simulation loop."""
     # Extract scene entities
-    robot: Articulation = entities["pick_and_place_robot"]
-    surface_gripper: SurfaceGripper = entities["surface_gripper"]
+    robot: Articulation = scene["robot"]
+    cube: RigidObject = scene["cube"]
+    surface_gripper: SurfaceGripper = scene["surface_gripper"]
 
     # Define simulation stepping
     sim_dt = sim.get_physics_dt()
@@ -108,7 +105,7 @@ def run_simulator(
             # we offset the root state by the origin since the states are written in simulation world frame
             # if this is not done, then the robots will be spawned at the (0, 0, 0) of the simulation world
             root_pose = robot.data.default_root_pose.torch.clone()
-            root_pose[:, :3] += origins
+            root_pose[:, :3] += scene.env_origins
             robot.write_root_pose_to_sim_index(root_pose=root_pose)
             root_vel = robot.data.default_root_vel.torch.clone()
             robot.write_root_velocity_to_sim_index(root_velocity=root_vel)
@@ -126,9 +123,15 @@ def run_simulator(
             # Opens the gripper and makes sure the gripper is in the open state
             surface_gripper.reset()
             print("[INFO]: Resetting gripper state...")
+            # put the released cube back under the gripper
+            cube_pose = cube.data.default_root_pose.torch.clone()
+            cube_pose[:, :3] += scene.env_origins
+            cube.write_root_pose_to_sim_index(root_pose=cube_pose)
+            cube.write_root_velocity_to_sim_index(root_velocity=cube.data.default_root_vel.torch.clone())
+            cube.reset()
 
         # Sample a random command between -1 and 1.
-        gripper_commands = torch.rand(surface_gripper.num_instances) * 2.0 - 1.0
+        gripper_commands = torch.rand(surface_gripper.num_instances, device=sim.device) * 2.0 - 1.0
         # The gripper behavior is as follows:
         # -1 < command < -0.3 --> Gripper is Opening
         # -0.3 < command < 0.3 --> Gripper is Idle
@@ -147,7 +150,7 @@ def run_simulator(
         # Increment counter
         count += 1
         # Read the gripper state from the simulation
-        surface_gripper.update(sim_dt)
+        scene.update(sim_dt)
         # Read the gripper state from the buffer
         surface_gripper_state = surface_gripper.state
         # The gripper state is a list of integers that can be mapped to the following:
@@ -166,22 +169,22 @@ def run_simulator(
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg()
+    scene_cfg = design_scene()
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         # Initialize the simulation context
         sim = SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.75, 7.5, 10.0], [2.75, 0.0, 0.0])
-        # Design scene
-        scene_entities, scene_origins = design_scene()
-        scene_origins = torch.tensor(scene_origins, device=sim.device)
-        # Play the simulator
-        sim.reset()
-        # Now we are ready!
-        print("[INFO]: Setup complete...")
-        # Run the simulator
-        run_simulator(sim, scene_entities, scene_origins)
+        # Design scene; closing it releases the gripper before the simulation is destroyed
+        with closing(InteractiveScene(scene_cfg, sim)) as scene:
+            # Play the simulator
+            sim.reset()
+            # Now we are ready!
+            print("[INFO]: Setup complete...")
+            # Run the simulator
+            run_simulator(sim, scene)
 
 
 if __name__ == "__main__":

@@ -100,6 +100,10 @@ so a separate CUDA Toolkit installation is not needed for standard wheel-based u
 `compatibility <https://nvidia.github.io/warp/v1.17/user_guide/compatibility.html>`__ for its
 platform and GPU requirements.
 
+Building optional CUDA extensions from source, such as ``flash-attn`` for RLinf,
+does require a development toolkit with ``nvcc`` and a matching ``CUDA_HOME``.
+See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alternatives.
+
 .. hint::
 
    The default environment also installs **PyTorch with CUDA 13.0**, which sets the driver
@@ -107,14 +111,9 @@ platform and GPU requirements.
    Warp's minimum is not enough for the default GPU training environment. See the
    `PyTorch CUDA 13.0 requirements <https://pytorch.org/blog/pytorch-2-12-release-blog/>`__.
 
-Optional Isaac Sim and rendering
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Optional rendering
+~~~~~~~~~~~~~~~~~~
 
-* **Isaac Sim:** Install the ``isaacsim`` extra for Isaac Sim 6.2 / PhysX workflows. On Linux,
-  its wheels require GLIBC 2.35+. For x86_64 workstations, plan for at least 32 GB RAM,
-  16 GB VRAM, and a supported RTX GPU; training and rendering may need more. Check the
-  `Isaac Sim requirements <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/requirements.html>`__
-  for supported GPUs, tested drivers, and DGX Spark support. Isaac Sim 5.1 and older are unsupported.
 * **Rendering:** Headless Newton simulation does not require RTX hardware. Add the requirements
   of your chosen :doc:`renderer </source/concepts/renderers>` or
   :doc:`visualizer </source/concepts/visualization>` when you need camera images or an interactive
@@ -131,10 +130,13 @@ Optional Isaac Sim and rendering
       sudo apt install python3.12-dev libgl1-mesa-dev libx11-dev libxcursor-dev \
          libxi-dev libxinerama-dev libxrandr-dev
 
-   SkillGen, XR teleoperation, livestream, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
+   SkillGen, XR teleoperation, Hub Workstation Cache, Cosmos Transfer1, and RLinf are
    not currently supported or validated on DGX Spark. SkillGen depends on native CUDA/C++
    extensions whose toolchain has not been validated on DGX Spark, while XR remains limited by
    unvalidated encoding performance.
+
+   The RLinf page's aarch64 OpenMP note is an experimental troubleshooting workaround,
+   not a supported DGX Spark installation path; see :ref:`rlinf-post-training`.
 
 .. _installation-method-uv:
 
@@ -168,10 +170,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=ovphysx
 
-         # Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
-
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
@@ -193,10 +191,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          # OV PhysX backend
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=ovphysx
-
-         # Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
 
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
@@ -233,10 +227,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          uv run --extra ovphysx isaaclab train --rl_library rsl_rl ^
             --task Isaac-Cartpole-Direct physics=ovphysx
 
-         :: Full Isaac Sim support
-         uv run --extra isaacsim isaaclab train --rl_library rsl_rl ^
-            --task Isaac-Cartpole-Direct physics=isaacsim_physx
-
          :: Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
@@ -261,6 +251,12 @@ and then runs the command.
 
 The source checkout selects PyTorch's CUDA 13.0 build on Linux x86_64, Linux aarch64, and Windows.
 No additional command flags are needed.
+
+Use ``uv run`` from the repository root to run this checkout. ``uvx`` creates an isolated
+package environment and does not use the checkout's dependencies or CUDA index configuration,
+even when invoked from the repository root. For ``uvx``, follow the
+:ref:`published-wheel commands <installation-method-wheel>` and pass ``--torch-backend cu130``.
+
 The aggregate wheel pins the PyTorch versions using registry-compatible metadata. Its published-wheel
 commands select the CUDA 13.0 build at install time. The wheel supports Python 3.12, matching the source
 checkout.
@@ -416,8 +412,8 @@ Optional extras
 
 Add extras only when your project needs them. Most extras work with
 ``uv pip install "isaaclab[<extra>]"`` in a standalone environment or
-``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` and ``isaacsim`` extras
-have dedicated commands below.
+``uv add "isaaclab[<extra>]"`` in a uv project. The ``importers`` extra has a dedicated command
+below.
 
 .. list-table::
    :header-rows: 1
@@ -425,9 +421,6 @@ have dedicated commands below.
 
    * - Extra
      - What it installs
-   * - ``isaacsim``
-     - Isaac Sim (``isaacsim[all,extscache]`` version |isaacsim_version|) from
-       `pypi.nvidia.com <https://pypi.nvidia.com>`__.
    * - ``ov``
      - Both OV backends: OV PhysX and OV RTX.
    * - ``ovphysx`` / ``ovrtx``
@@ -440,15 +433,20 @@ have dedicated commands below.
      - The corresponding RL framework.
    * - ``skrl-jax``
      - skrl with CUDA-enabled JAX.
+   * - ``wandb``
+     - Weights & Biases training metrics and experiment tracking.
    * - ``rerun`` / ``viser``
      - The corresponding visualizer.
    * - ``mimic`` / ``teleop``
-     - Isaac Lab Mimic / XR teleoperation. The wheel's ``mimic`` extra does not include Robomimic.
+     - Isaac Lab Mimic / teleoperation through Isaac Capture (keyboard, SpaceMouse, gamepad, and XR
+       input; see :ref:`isaac-teleop-feature`). The wheel's ``mimic`` extra does not include Robomimic.
    * - ``fovi``
      - The experimental :doc:`foveated camera </source/experimental-features/foveated_camera>`
        (``isaaclab_fovi``), with the `fovi <https://pypi.org/project/fovi/>`__ sampling library.
    * - ``tetrahedralization`` / ``video``
      - Mesh tetrahedralization / video recording.
+   * - ``newton-neural``
+     - :ref:`Learned robot dynamics <newton-neural-robot-dynamics>`.
    * - ``leapp``
      - LEAP model export support.
    * - ``importers``
@@ -461,14 +459,12 @@ have dedicated commands below.
 
 Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
-``video``, ``leapp``), and the developer ``test`` tooling remain opt-in.
+``video``, ``leapp``, ``newton-neural``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
 .. note::
 
-   RL-Games, Robomimic, and ``newton-neural`` are not included in the published wheel metadata because
-   the versions used by Isaac Lab are installed from Git and do not provide package-index wheels. To use
-   one of these integrations, install Isaac Lab from a source checkout and select the ``rl-games``,
-   ``mimic``, or ``newton-neural`` extra there.
+   To use RL-Games or Robomimic, install Isaac Lab from a source checkout and select the
+   ``rl-games`` or ``mimic`` extra, respectively. These integrations use Git dependencies.
 
 .. note::
 
@@ -489,23 +485,20 @@ Install this extra to convert URDF and MJCF files without Isaac Sim.
 
 .. isaaclab-uv-importers-wheel-install::
 
-Installing the ``isaacsim`` extra
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Isaac Sim 6.2 pins dependencies that conflict with Isaac Lab. Install the ``isaacsim`` extra with
-the tested overrides:
-
-.. isaaclab-uv-isaacsim-wheel-install::
-
-Add other extras inside the brackets when needed; for example, use
-``isaaclab[isaacsim,all]`` to include the curated ``all`` list.
+.. _installation-cuda-pytorch:
 
 Installing CUDA-enabled PyTorch
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The published-wheel commands above select the CUDA 13.0 PyTorch build during dependency
-resolution. To update an existing standalone environment that was installed without the CUDA
-index, use the command for your platform:
+resolution. Pinning the PyTorch version alone does not select the CUDA build. On Windows,
+installing without the CUDA index can select CPU-only PyTorch and cause
+``AssertionError: Torch not compiled with CUDA enabled``.
+
+If the error occurs with ``uvx``, rerun the command with ``--torch-backend cu130`` before
+``isaaclab``; updating an activated environment does not update uvx's isolated environment.
+To update an existing standalone environment that was installed without the CUDA index,
+activate that environment and use the command for your platform:
 
 .. tab-set::
    :sync-group: pip-platform
@@ -544,15 +537,7 @@ index, use the command for your platform:
             unset LD_PRELOAD
             export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1
 
-If you installed the ``isaacsim`` extra, verify it before running your project:
-
-.. code-block:: bash
-
-   isaacsim
-
-The first launch downloads Isaac Sim extensions and can take more than ten minutes. It also asks
-you to accept the NVIDIA Omniverse EULA; set ``OMNI_KIT_ACCEPT_EULA=yes`` for a non-interactive
-environment. Run a project script with ``python my_script.py``.
+Run a project script with ``python my_script.py``.
 
 Generate VS Code or Cursor settings for the current workspace with:
 
@@ -593,7 +578,7 @@ changing ``pyproject.toml`` and ``uv.lock``. Run Isaac Lab against the source bu
 
 .. code-block:: text
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct physics=isaacsim_physx
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct
 
 After changing Isaac Sim source, run the same ``--isaacsim_source`` command again. The native
 build is incremental, and the link continues to expose the updated build immediately; no
@@ -908,9 +893,10 @@ Choosing an image
      - Use it when
    * - ``base``
      - Isaac Lab on the NVIDIA Isaac Sim image, with Kit and RTX rendering
-     - You want the default environment, GUI rendering, or anything that needs Isaac Sim
+     - You want the default environment or anything that needs Isaac Sim
    * - ``kitless``
-     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries
+     - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries, and
+       the ``fovi``, ``mimic``, ``newton-neural``, ``teleop``, and ``tetrahedralization`` extras
      - You are training with Newton and want the smallest image; also the only one with no Isaac Sim EULA
 
 Building an image
@@ -982,7 +968,9 @@ Kit-less image
 The kit-less image drops Isaac Sim entirely and builds on Ubuntu 24.04 with Python 3.12. It carries
 Newton physics, OVPhysX physics, OVRTX rendering, and the four core RL frameworks: RL Games, RSL-RL,
 Stable-Baselines3, and SKRL. The ``newton``, ``viser``, and ``rerun`` visualizers are
-included. Use ``--viz newton`` for local visualization with a display available in the container.
+included, as are the ``teleop``, ``mimic``, ``fovi``, ``newton-neural``, and ``tetrahedralization``
+extras that the base image also installs. Use ``--viz newton`` for local visualization with a
+display available in the container.
 ``--viz newton`` opens the OpenGL rasterizer, and its Renderer selector switches the view to the OVRTX
 path tracer. Both can render offscreen without Isaac Sim. To open its window from a direct
 ``docker run``, run ``xhost +local:`` on the host and add ``-e DISPLAY`` and
@@ -997,8 +985,7 @@ If multiple drivers are discovered, select the NVIDIA ICD available inside the c
 with ``VK_DRIVER_FILES`` (for example, ``/etc/vulkan/icd.d/nvidia_icd.json``).
 
 No visualizer is selected by default, so
-training runs headless unless you ask for one. The ``kit`` visualizer is the exception: it comes from
-Omniverse Kit, which this image does not contain.
+training runs headless unless you ask for one.
 
 Like the base image, it bind-mounts ``apps``, ``source``, ``scripts``, ``tools``, and ``docs`` and
 mounts the shared uv and Warp cache volumes, but it mounts none of the Isaac Sim cache volumes.
@@ -1086,7 +1073,7 @@ otherwise every start recompiles shaders:
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
      nvcr.io/nvidia/isaac-lab:3.0.0
 
-The command above opens no windows: without a display, ``--viz kit`` and ``--viz newton`` run
+The command above opens no windows: without a display, ``--viz newton`` runs
 headless. The ``viser`` and ``rerun`` visualizers serve a web page instead
 and need no display. To enable rendering through X11 forwarding, let local clients use the host X
 server and pass the display into the container:

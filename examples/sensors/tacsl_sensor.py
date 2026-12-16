@@ -12,7 +12,7 @@ tactile sensing with the GelSight finger setup.
 .. code-block:: bash
 
     # Usage
-    uvx --from 'isaaclab[isaacsim]' isaaclab example tactile-sensor \
+    uvx --from 'isaaclab' isaaclab example tactile-sensor \
         --use_tactile_rgb \
         --use_tactile_ff \
         --tactile_compliance_stiffness 100.0 \
@@ -32,12 +32,6 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="TacSL tactile sensor example.")
 parser.add_argument("--num_envs", type=int, default=2, help="Number of environments to spawn.")
-parser.add_argument(
-    "--physics",
-    default="isaacsim_physx",
-    choices=["isaacsim_physx"],
-    help="Physics backend.",
-)
 parser.add_argument("--normal_contact_stiffness", type=float, default=1.0, help="Tactile normal stiffness.")
 parser.add_argument("--tangential_stiffness", type=float, default=0.1, help="Tactile tangential stiffness.")
 parser.add_argument("--friction_coefficient", type=float, default=2.0, help="Tactile friction coefficient.")
@@ -53,7 +47,7 @@ parser.add_argument(
     default=None,
     help="Optional: Override compliant contact damping (default: use USD asset values)",
 )
-parser.add_argument("--save_viz", action="store_true", help="Visualize tactile data.")
+parser.add_argument("--save_viz", action="store_true", help="Save tactile images (requires OpenCV).")
 parser.add_argument("--save_viz_dir", type=str, default="tactile_record", help="Directory to save tactile data.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--use_tactile_rgb", action="store_true", help="Use tactile RGB sensor data collection.")
@@ -78,17 +72,13 @@ if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 if not args_cli.use_tactile_rgb and not args_cli.use_tactile_ff:
     args_cli.use_tactile_ff = True
-# the tactile RGB sensor renders through an RTX camera, which needs camera rendering in headless runs
-if args_cli.use_tactile_rgb:
-    args_cli.enable_cameras = True
-
-import cv2
 import numpy as np
 import torch
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
-from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
@@ -122,6 +112,8 @@ class TactileSensorsSceneCfg(InteractiveSceneCfg):
     # Robot with tactile sensor
     robot = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Robot",
+        # The tactile RGB camera renders through OVRTX, which needs every environment's prims on the USD stage.
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         spawn=sim_utils.UsdFileWithCompliantContactCfg(
             usd_path=f"{ISAACLAB_NUCLEUS_DIR}/TacSL/gelsight_r15_finger/gelsight_r15_finger.usd",
             rigid_props={"(/.*)?": [PhysxRigidBodyCfg(disable_gravity=True, max_depenetration_velocity=5.0)]},
@@ -172,6 +164,7 @@ class TactileSensorsSceneCfg(InteractiveSceneCfg):
         # Note: the camera is already spawned in the scene, properties are set in the
         # 'gelsight_r15_finger.usd' USD file
         camera_cfg=CameraCfg(
+            renderer_cfg=OVRTXRendererCfg(),
             prim_path="{ENV_REGEX_NS}/Robot/elastomer_tip/cam",
             height=GELSIGHT_R15_CFG.image_height,
             width=GELSIGHT_R15_CFG.image_width,
@@ -191,6 +184,7 @@ class CubeTactileSceneCfg(TactileSensorsSceneCfg):
     # Cube contact object
     contact_object = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/contact_object",
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         spawn=sim_utils.CuboidCfg(
             size=(0.01, 0.01, 0.01),
             rigid_props=PhysxRigidBodyCfg(disable_gravity=True),
@@ -210,6 +204,7 @@ class NutTactileSceneCfg(TactileSensorsSceneCfg):
     # Nut contact object
     contact_object = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/contact_object",
+        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
         spawn=sim_utils.UsdFileCfg(
             usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Factory/factory_nut_m16.usd",
             rigid_props={
@@ -272,32 +267,23 @@ def save_viz_helper(
         nrows: Number of rows in the tactile array.
         ncols: Number of columns in the tactile array.
     """
+    import cv2
+
     # Only save the first 2 environments
 
     tactile_force_field_dir, tactile_rgb_image_dir = dir_path_list
 
     if tactile_data.tactile_shear_force is not None and tactile_data.tactile_normal_force is not None:
-        # visualize tactile forces
-        tactile_normal_force = tactile_data.tactile_normal_force.view((num_envs, nrows, ncols))
-        tactile_shear_force = tactile_data.tactile_shear_force.view((num_envs, nrows, ncols, 2))
-
-        tactile_image = compute_tactile_shear_image(
-            tactile_normal_force[0, :, :].detach().cpu().numpy(), tactile_shear_force[0, :, :].detach().cpu().numpy()
+        # The nut reaches about 0.73 mN per sample at rest. Use a fixed color scale across pads and frames.
+        normal = tactile_data.tactile_normal_force.view(num_envs, nrows, ncols)[:2].detach().cpu().numpy()
+        shear = tactile_data.tactile_shear_force.view(num_envs, nrows, ncols, 2)[:2].detach().cpu().numpy()
+        images = [
+            compute_tactile_shear_image(normal_force, shear_force, normal_force_threshold=8.0e-4)
+            for normal_force, shear_force in zip(normal, shear, strict=True)
+        ]
+        cv2.imwrite(
+            os.path.join(tactile_force_field_dir, f"{count:04d}.png"), (np.vstack(images) * 255).astype(np.uint8)
         )
-
-        if tactile_normal_force.shape[0] > 1:
-            tactile_image_1 = compute_tactile_shear_image(
-                tactile_normal_force[1, :, :].detach().cpu().numpy(),
-                tactile_shear_force[1, :, :].detach().cpu().numpy(),
-            )
-            combined_image = np.vstack([tactile_image, tactile_image_1])
-            cv2.imwrite(
-                os.path.join(tactile_force_field_dir, f"{count:04d}.png"), (combined_image * 255).astype(np.uint8)
-            )
-        else:
-            cv2.imwrite(
-                os.path.join(tactile_force_field_dir, f"{count:04d}.png"), (tactile_image * 255).astype(np.uint8)
-            )
 
     if tactile_data.tactile_rgb_image is not None:
         tactile_rgb_data = tactile_data.tactile_rgb_image.cpu().numpy()
@@ -330,6 +316,9 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
     # Create constant downward force
     force_tensor = torch.zeros(scene.num_envs, 1, 3, device=sim.device)
     torque_tensor = torch.zeros(scene.num_envs, 1, 3, device=sim.device)
+    # Apply a small twisting moment to the light contact object without ejecting it from the pad.
+    torque_tensor[::2, 0, 2] = -1.0e-4
+    torque_tensor[1::2, 0, 2] = 1.0e-4
     force_tensor[:, 0, 2] = -1.0
 
     nrows = scene["tactile_sensor"].cfg.tactile_array_size[0]
@@ -357,11 +346,6 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
         if "contact_object" in scene.keys():
             # rotation
             if count > 20:
-                env_indices = torch.arange(scene.num_envs, device=sim.device)
-                odd_mask = env_indices % 2 == 1
-                even_mask = env_indices % 2 == 0
-                torque_tensor[odd_mask, 0, 2] = 10  # rotation for odd environments
-                torque_tensor[even_mask, 0, 2] = -10  # rotation for even environments
                 scene["contact_object"].permanent_wrench_composer.set_forces_and_torques_index(
                     forces=force_tensor, torques=torque_tensor
                 )
@@ -382,7 +366,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the tactile-sensor example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device, physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
     with launch_simulation(sim_cfg, args_cli) as physics_cfg:
         # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
         physics_cfg.gpu_collision_stack_size = 2**30
@@ -409,16 +393,9 @@ def main() -> None:
                 f"Invalid contact object type: '{args_cli.contact_object_type}'. Must be 'none', 'cube', or 'nut'."
             )
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
 
         sim.reset()
-
-        # The tactile RGB path internally uses an RTX camera that may request only non-color render products.
-        # Isaac RTX can disable color rendering for that case, which makes the Kit viewport black even though
-        # the sensor images are produced correctly. Keep color rendering enabled when a Kit viewport is active.
-        if args_cli.use_tactile_rgb and any(cfg.backend.visualizer_type == "kit" for cfg in sim.cfg.visualizer_cfgs):
-            print("[INFO]: Keeping RTX color rendering enabled for Kit viewport visualization.")
-            sim.set_setting("/rtx/sdg/force/disableColorRender", False)
 
         print("[INFO]: Setup complete...")
 

@@ -190,7 +190,7 @@ def command_build_isaacsim(source_path: str) -> None:
 
     print_info("Isaac Sim is ready. Python commands now use the live source build through '_isaac_sim'.")
     print_info("Run Isaac Lab against it with:")
-    print_info("  uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct physics=isaacsim_physx")
+    print_info("  uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct")
 
 
 def _resolve_isaacsim_release_dir(isaacsim_root: Path) -> Path:

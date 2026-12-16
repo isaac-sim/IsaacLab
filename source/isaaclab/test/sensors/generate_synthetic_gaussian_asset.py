@@ -669,7 +669,7 @@ def fresh_synthetic_gaussian_interactive_scene(
     sim = sim_utils.SimulationContext(sim_cfg)
     scene_cfg = SyntheticGaussianSceneCfg(num_envs=num_envs)
     scene_cfg.gaussian.spawn = sim_utils.UsdFileCfg(usd_path=usd_path)
-    scene = InteractiveScene(scene_cfg)  # noqa: F841 — kept alive intentionally
+    scene = InteractiveScene(scene_cfg, sim)  # noqa: F841 — kept alive intentionally
     try:
         yield sim
     finally:
@@ -703,8 +703,7 @@ def render_synthetic_gaussian_scene(
     Args:
         usd_path: Path to the synthesised gaussian USD asset.
         sim_cfg: Caller-provided simulation cfg (carries the physics backend).
-        renderer_cfg: Renderer cfg (typically ``IsaacRtxRendererCfg``,
-            ``NewtonWarpRendererCfg``, or ``OVRTXRendererCfg``).
+        renderer_cfg: Renderer cfg (typically ``NewtonWarpRendererCfg`` or ``OVRTXRendererCfg``).
         data_types: List passed through to :attr:`~isaaclab.sensors.camera.CameraCfg.data_types`.
             Include ``"rgb_hdr"`` here when callers need access to the renderer's HDR AOV
             (e.g. for :func:`assert_ppisp_lifts_exposure`).
@@ -814,7 +813,7 @@ def _render_synthetic_gaussian_camera(
         exposure=ExposureCfg(mode="neutral"),
         renderer_cfg=renderer_cfg,
     )
-    camera = Camera(cfg)
+    camera = Camera(cfg, sim)
     sim.reset()
     for _ in range(stabilisation_steps):
         sim.step()
