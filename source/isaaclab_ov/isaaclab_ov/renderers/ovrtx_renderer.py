@@ -2142,7 +2142,7 @@ class OVRTXRenderer(BaseRenderer):
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
 
-    def update_sensor(
+    def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,

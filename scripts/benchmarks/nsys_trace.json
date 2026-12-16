@@ -260,7 +260,7 @@
             "OVRTXRenderer._setup_geometry_bindings",
             "OVRTXRenderer.update_transforms",
             "OVRTXRenderer.update_geometries",
-            "OVRTXRenderer.update_sensor",
+            "OVRTXRenderer.update_sensor_pose",
             "OVRTXRenderer.render",
             "OVRTXRenderer.read_output",
             {"module": "isaaclab_ov.cloner.replicate", "function": "ovrtx_replicate"},

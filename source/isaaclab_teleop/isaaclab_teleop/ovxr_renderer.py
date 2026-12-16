@@ -1191,7 +1191,7 @@ class OvxrRenderer(BaseRenderer):
     def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
         """Do nothing: this renderer keeps no per-camera image state."""
 
-    def update_sensor(self, render_data: str, positions: ProxyArray, orientations: ProxyArray) -> None:
+    def update_sensor_pose(self, render_data: str, positions: ProxyArray, orientations: ProxyArray) -> None:
         """Keep a camera panel's latest pose sample; the next scene publication writes it.
 
         Raises:

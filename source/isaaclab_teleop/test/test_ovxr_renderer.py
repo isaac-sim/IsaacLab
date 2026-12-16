@@ -205,7 +205,7 @@ def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeyp
     with pytest.raises(RuntimeError, match="only the OVXR session's camera panels"):
         renderer.create_render_data(spec, data_path="/Render/Camera")
     with pytest.raises(RuntimeError, match="no such camera panel"):
-        renderer.update_sensor(camera, None, None)
+        renderer.update_sensor_pose(camera, None, None)
     for name, operation in {
         "render": lambda: renderer.render(camera),
         "read_output": lambda: renderer.read_output(camera, None),
@@ -800,7 +800,7 @@ def test_leased_material_updates_reach_the_reserved_scene(leased_renderer, monke
         token = lease.offer_owner_transfer()
         lease.claim_owner_transfer(token)
         assert lease.materialize_deferred_stage(renderer._sim.stage, 1)
-        renderer.update_sensor(
+        renderer.update_sensor_pose(
             data,
             wp.zeros(1, dtype=wp.vec3f, device="cpu"),
             wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"),
@@ -1061,9 +1061,9 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
         stage = renderer.scene.stage
         stage.write_attribute.reset_mock()
         position = wp.array([[1.0, 2.0, 3.0]], dtype=wp.vec3f, device="cpu")
-        renderer.update_sensor(data, position, wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"))
+        renderer.update_sensor_pose(data, position, wp.array([[0.0, 0.0, 0.0, 1.0]], dtype=wp.quatf, device="cpu"))
         with pytest.raises(RuntimeError, match="no such camera panel"):
-            renderer.update_sensor("/Render/UnknownCamera", position, None)
+            renderer.update_sensor_pose("/Render/UnknownCamera", position, None)
         stage.write_attribute.assert_not_called()
         assert publisher.publish("step", _Ledger(23)) == 23
         (pose,) = [c for c in stage.write_attribute.call_args_list if c.args[1] == "omni:xform"]

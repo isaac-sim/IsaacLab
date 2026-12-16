@@ -151,7 +151,7 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def update_sensor(
+    def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,

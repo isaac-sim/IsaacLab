@@ -450,14 +450,14 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_geometries`."""
         pass
 
-    def update_sensor(
+    def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
     ) -> None:
         """Update camera poses.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_sensor`."""
+        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_sensor_pose`."""
         get_camera_capture_data(self._camera_render_data, render_data).update_pose(positions, orientations)
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:

@@ -1037,7 +1037,7 @@ class Camera(SensorBase):
         )
         # notify renderer of updated poses (guarded in case called before initialization completes)
         if self._render_data is not None:
-            self._renderer.update_sensor(self._render_data, self._data.pos_w, self._data.quat_w_world)
+            self._renderer.update_sensor_pose(self._render_data, self._data.pos_w, self._data.quat_w_world)
 
     def _update_camera_state(
         self,

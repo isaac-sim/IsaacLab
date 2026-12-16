@@ -288,7 +288,7 @@ class FoveatedRTXCamera(FoveatedCamera):
             self._write_gaze_local_pose()
 
     def _write_gaze_local_pose(self) -> None:
-        # Replicator reads camera prims, not update_sensor's pose arguments.
+        # Replicator reads camera prims, not update_sensor_pose's pose arguments.
         # Write when the command arrives, before a visualizer can render the step.
         # The saved local base prevents accumulation and preserves parent motion.
         basis = self._gaze_basis
