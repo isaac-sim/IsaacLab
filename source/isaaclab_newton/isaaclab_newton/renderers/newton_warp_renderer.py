@@ -18,7 +18,7 @@ import newton
 import warp as wp
 
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
@@ -112,7 +112,7 @@ class RenderData:
     def __init__(
         self,
         model: newton.Model,
-        spec: CameraRenderSpec,
+        spec: SensorRenderSpec,
         seg_mapper: NewtonSegmentationMapper | None = None,
         renderer_cfg: NewtonWarpRendererCfg | None = None,
     ):
@@ -336,13 +336,13 @@ class NewtonWarpRenderer(BaseRenderer):
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.prepare_stage`."""
         pass
 
-    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
+    def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Create render data for the Newton tiled camera.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.create_render_data`."""
         if data_path in self._camera_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if spec.cfg.spawn is None or spec.cfg.spawn.distortion is None:
-            for path in spec.camera_prim_paths:
+            for path in spec.prim_paths:
                 prim = self._sim.stage.GetPrimAtPath(path)
                 if not prim.IsValid():
                     continue

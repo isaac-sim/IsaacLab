@@ -122,7 +122,7 @@ if TYPE_CHECKING:
     from isaaclab_ov.renderers.ovrtx_lidar_cfg import OVRTXLidarCfg
     from isaaclab_ov.stage import OvstageBackend
 
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 
 _FAILED_FRAME_TEXT = "failed to produce a frame"
 _FAILED_FRAME_NOTE = (
@@ -464,7 +464,7 @@ class OVRTXCameraRenderData:
 
     def __init__(
         self,
-        spec: CameraRenderSpec,
+        spec: SensorRenderSpec,
         render_scope_name: str,
         camera_paths: list[str],
         max_envs_per_render_product: int | Literal["auto", "all"],
@@ -1407,7 +1407,7 @@ class OVRTXRenderer(BaseRenderer):
             self._lidars.remove(render_data)
             render_data.cleanup()
 
-    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
+    def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings of a camera sensor in the prepared scene."""
         if data_path in self._camera_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
@@ -1420,7 +1420,7 @@ class OVRTXRenderer(BaseRenderer):
                 f"Camera {spec.cfg.prim_path!r} requires a mode unavailable in the Minimal-only OVRTX engine."
                 " Declare every camera in the launch configuration before starting the simulation."
             )
-        camera_paths = list(spec.camera_prim_paths)
+        camera_paths = list(spec.prim_paths)
         env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
         source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)
         camera_partitions = []
@@ -2452,7 +2452,7 @@ class OVRTXRenderer(BaseRenderer):
             finally:
                 del self._camera_render_data[path]
 
-    def _add_render_products(self, render_data: OVRTXCameraRenderData, spec: CameraRenderSpec) -> None:
+    def _add_render_products(self, render_data: OVRTXCameraRenderData, spec: SensorRenderSpec) -> None:
         """Add the render products of ``render_data`` to the scene, and render them in every later step."""
         scope = render_data.render_scope_name
         usd = build_render_product_as_string(

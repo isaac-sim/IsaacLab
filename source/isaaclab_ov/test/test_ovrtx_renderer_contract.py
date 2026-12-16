@@ -24,7 +24,7 @@ import warp as wp
 from packaging.version import Version
 
 from isaaclab.assets import AssetBaseCfg
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg, SimulationContext
@@ -110,11 +110,11 @@ def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
 
 
 def _make_ovrtx_camera_render_data(render_scope_name: str = "RenderCamera_0") -> OVRTXCameraRenderData:
-    spec = CameraRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 2, ("/World/envs/env_0/Camera",), 2)
+    spec = SensorRenderSpec(_make_camera_cfg(["rgb"]), "cpu", 2, ("/World/envs/env_0/Camera",), 2)
     return OVRTXCameraRenderData(spec, render_scope_name, [f"/World/envs/env_{i}/Camera" for i in range(2)], "auto")
 
 
-def _register_camera(renderer: OVRTXRenderer, spec: CameraRenderSpec) -> OVRTXCameraRenderData:
+def _register_camera(renderer: OVRTXRenderer, spec: SensorRenderSpec) -> OVRTXCameraRenderData:
     path = f"/Render/Camera_{renderer.scene.next_camera_id}"
     renderer.create_render_data(spec, data_path=path)
     return renderer._camera_render_data[path]
@@ -443,11 +443,11 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
     with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
-        _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1))
+        _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1))
     assert cfg.render_settings == settings
     assert not renderer._camera_render_data
     OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
-    assert _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
+    assert _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 
 # Each missing output runs with and without batching; ``use_ovstage`` only changes the ordinal bookkeeping.
@@ -1197,7 +1197,7 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
     wrist_paths = [f"/World/envs/env_{i}/Wrist" for i in range(2)]
     wrist_cfg = _make_camera_cfg(["rgb"])
     wrist_cfg.prim_path = "/World/envs/env_.*/Wrist"
-    wrist_spec = CameraRenderSpec(wrist_cfg, "cpu", 2, tuple(wrist_paths), 2)
+    wrist_spec = SensorRenderSpec(wrist_cfg, "cpu", 2, tuple(wrist_paths), 2)
     split = OVRTXCameraRenderData(wrist_spec, "RenderCamera_1", wrist_paths, 1)
     renderer._camera_render_data = {"/Render/Unsplit": unsplit, "/Render/Split": split}
     for camera in renderer._camera_render_data.values():
@@ -1294,7 +1294,7 @@ def _add_search_camera(
     cfg.prim_path = f"/World/envs/env_.*/{name}"
     cfg.width = cfg.height = width
     paths = tuple(f"/World/envs/env_{i}/{name}" for i in range(num_envs))
-    return _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
+    return _register_camera(renderer, SensorRenderSpec(cfg, "cpu", num_envs, paths, num_envs))
 
 
 def _make_search_cameras(
@@ -1517,7 +1517,7 @@ def test_ovrtx_split_search_names_an_auto_sensor_without_one_camera_path_per_env
     # The camera is not below an environment root, so the renderer cannot complete its camera paths.
     cfg.prim_path = "/World/Camera"
     with caplog.at_level(logging.WARNING):
-        camera = _register_camera(renderer, CameraRenderSpec(cfg, "cpu", 8, ("/World/Camera",), 8))
+        camera = _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 8, ("/World/Camera",), 8))
     assert not camera.searches_split
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
     for text in ("/World/Camera", "1 camera prim", "8 environments"):
@@ -2034,7 +2034,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     from pxr import Gf, UsdGeom, UsdLux
 
     from isaaclab.cloner import make_clone_plan, replicate
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+    from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
     from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
     from isaaclab.utils.math import convert_camera_frame_orientation_convention
     from isaaclab.utils.warp import ProxyArray
@@ -2152,14 +2152,12 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             # each sensor its own value.
             split = asynchronous and index == 1
             renderer._max_cameras_per_render_product = 1 if split else "auto"
-            spec = CameraRenderSpec(
+            spec = SensorRenderSpec(
                 cfg=cfg,
                 device="cuda:0",
                 num_instances=2,
                 view_count=2,
-                camera_prim_paths=tuple(
-                    env_template.format(i) + f"/cam{index}" for i in range(1 if use_ovstage else 2)
-                ),
+                prim_paths=tuple(env_template.format(i) + f"/cam{index}" for i in range(1 if use_ovstage else 2)),
             )
             path = f"/Render/Camera_{index}"
             renderer.create_render_data(spec, data_path=path)
@@ -2364,12 +2362,12 @@ def _add_live_camera(
     from isaaclab.utils.math import convert_camera_frame_orientation_convention
 
     num_envs = len(positions)
-    spec = CameraRenderSpec(
+    spec = SensorRenderSpec(
         cfg=camera_cfg,
         device="cuda:0",
         num_instances=num_envs,
         view_count=num_envs,
-        camera_prim_paths=camera_prim_paths,
+        prim_paths=camera_prim_paths,
     )
     path = f"/Render/Camera_{renderer.scene.next_camera_id}"
     renderer.create_render_data(spec, data_path=path)
@@ -2901,12 +2899,12 @@ def test_ovrtx_process_frame_reads_authored_camera_render_vars(monkeypatch, use_
         cfg = _make_camera_cfg(list(outputs))
         render_data = _register_camera(
             renderer,
-            CameraRenderSpec(
+            SensorRenderSpec(
                 cfg=cfg,
                 device="cpu",
                 num_instances=num_envs,
                 view_count=num_envs,
-                camera_prim_paths=[f"/World/envs/env_{i}/cam{camera_id}" for i in range(num_envs)],
+                prim_paths=[f"/World/envs/env_{i}/cam{camera_id}" for i in range(num_envs)],
             ),
         )
         product = _single_render_product(render_data)
@@ -2960,7 +2958,7 @@ def test_ovrtx_process_frame_writes_each_render_product_into_its_environment_ran
 
     renderer._max_cameras_per_render_product = 3
     cfg = _make_camera_cfg(["rgba", "depth", "semantic_segmentation"])
-    render_data = _register_camera(renderer, CameraRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
+    render_data = _register_camera(renderer, SensorRenderSpec(cfg, "cpu", num_envs, tuple(camera_paths), num_envs))
     paths = render_data.render_product_paths
     assert paths == ("/RenderCamera_0/RenderProduct_0", "/RenderCamera_0/RenderProduct_1")
     assert renderer.backend.render_products == set(paths)
@@ -3329,12 +3327,12 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     cameras = [
         _register_camera(
             renderer,
-            CameraRenderSpec(
+            SensorRenderSpec(
                 cfg=_make_camera_cfg(["depth"]),
                 device="cpu",
                 num_instances=len(paths[index]),
                 view_count=len(paths[index]),
-                camera_prim_paths=camera_paths,
+                prim_paths=camera_paths,
             ),
         )
         for index, camera_paths in enumerate((paths[0], paths[1][1:], paths[2], paths[3]))
