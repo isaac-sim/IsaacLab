@@ -22,6 +22,7 @@ environment runtimes, and sensors. They are not limited to the ``isaaclab_contri
    visuo_tactile_sensor
    foveated_camera
    rlinf_vla_posttraining
+   demos
    /source/features/imitation-learning/index
 
 The Warp environments guide documents the deprecated ``--frontend warp`` workflow;
