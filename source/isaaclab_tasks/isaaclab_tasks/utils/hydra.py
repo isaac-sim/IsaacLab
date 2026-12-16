@@ -64,7 +64,10 @@ _LEGACY_PRESET_ALIASES = {
     "kamino": "newton_kamino",
     "ovrtx_renderer": "ovrtx",
     "newton_renderer": "newton_warp",
+    "physx": "ovphysx",
 }
+_QUIET_PRESET_ALIASES = frozenset({"physx"})
+"""Names in :data:`_LEGACY_PRESET_ALIASES` that are alternative spellings, so selecting them does not warn."""
 
 
 class PresetTarget(enum.Enum):
@@ -142,7 +145,7 @@ def _normalize_preset_name(
     replacement = (aliases or {}).get(name, _LEGACY_PRESET_ALIASES.get(name))
     if replacement is None or replacement not in known_names or name in known_names:
         return name
-    if name not in quiet:
+    if name not in quiet and name not in _QUIET_PRESET_ALIASES:
         warnings.warn(
             (messages or {}).get(name) or f"Preset '{name}' is deprecated. Use '{replacement}' instead.",
             FutureWarning,
@@ -220,7 +223,7 @@ class PresetCfg(_Resolved):
         replacement = self._aliases.get(name, _LEGACY_PRESET_ALIASES.get(name))
         fields = self.__dataclass_fields__
         if replacement is not None and replacement in fields and name not in fields:
-            if name not in self._quiet_aliases:
+            if name not in self._quiet_aliases and name not in _QUIET_PRESET_ALIASES:
                 warnings.warn(
                     self._alias_messages.get(name) or f"Preset '{name}' is deprecated. Use '{replacement}' instead.",
                     FutureWarning,
@@ -678,7 +681,7 @@ def register_task(
         f"{target.value}={name}"
         for target, names in requested_targets.items()
         for name in sorted(names)
-        if target not in typed_hits.get(_LEGACY_PRESET_ALIASES.get(name, name), ())
+        if target not in typed_hits.get(name, ())
     ]
     if missing:
         raise ValueError(

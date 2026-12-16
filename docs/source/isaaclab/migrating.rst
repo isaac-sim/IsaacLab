@@ -704,7 +704,6 @@ when no CLI override is given. Other fields are named presets selectable with
    @configclass
    class MyPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        default: PhysxCfg = PhysxCfg(...)  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
@@ -759,7 +758,6 @@ subclass that carries both a PhysX and a Newton variant.
    @configclass
    class ReachPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -3794,7 +3792,6 @@ has been validated for those solvers:
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )

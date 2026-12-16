@@ -222,7 +222,6 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = ovphysx
     default = ovphysx
 
 

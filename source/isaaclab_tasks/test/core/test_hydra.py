@@ -1392,6 +1392,23 @@ def test_register_task_validates_physics_selector(monkeypatch, typed):
         assert cfg.armature == 0.01
 
 
+@pytest.mark.parametrize("declares_physx", [False, True], ids=["ovphysx_only", "declares_physx"])
+@pytest.mark.parametrize("selector", ["presets", "physics"])
+def test_register_task_physx_selects_ovphysx_unless_declared(monkeypatch, selector, declares_physx):
+    """``physx`` selects the ``ovphysx`` field without a warning; a declared ``physx`` field keeps its own value."""
+    physx_option = {"physx": _PhysxPhysicsCfg(dt=0.02)} if declares_physx else {}
+
+    @configclass
+    class Cfg:
+        physics = preset(default=_NewtonPhysicsCfg(), ovphysx=_PhysxPhysicsCfg(dt=0.01), **physx_option)
+
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        cfg, _, _ = hydra_mod.register_task("test", "", overrides=[f"{selector}=physx"])
+    assert cfg.physics.dt == (0.02 if declares_physx else 0.01)
+
+
 def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
     """A defaults-only task should report all selectors and explain how to use its defaults."""
 
