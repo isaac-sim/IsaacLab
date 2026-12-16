@@ -3,6 +3,26 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.2 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_isaacsim.assets.SurfaceGripper` to reject the Newton-only
+  :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit`, like the other Newton pad settings.
+
+
+21.0.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Connected PhysX initialization to the running Kit settings service when Isaac Sim is launched
+  manually, preventing CPU tensor buffers from being used in CUDA simulations.
+
+
 21.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 
