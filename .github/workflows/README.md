@@ -46,7 +46,8 @@ Omniverse Kit-only tests, orphan fixtures, Kit golden assets, Isaac Sim-only wor
 - `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke coverage (`test_contrib_environments_kitless.py`) and Newton video-output coverage (`test_video_recording.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
 - The `*_kitless*` test files and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
-- Linux package jobs in `.github/workflows/build.yaml` and every job in `.github/workflows/test-multi-gpu-pytest.yaml` run in the kit-less image, the default of the Docker CI actions, which `Build Base Docker Image` builds under the name repository ruleset `16056339` still requires. The cuRobo image and ARM test workflow still use Isaac Sim. The default branch publishes only the `kitless` image; release branches publish both.
+- Linux package and multi-GPU tests use the `kitless` image. The cuRobo and ARM test workflows still use Isaac Sim.
+- `main` publishes only the `kitless` image. Release branches publish both `kitless` and `base`. Dependency license checks cover `kitless` on AMD64 and ARM64 and `base` on AMD64.
 
 Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:
 
@@ -56,25 +57,3 @@ Temporary minimal `if: false` stubs remain only for retired checks still listed 
 - `Multi-GPU training smoke (Kit)` (`test-multi-gpu-smoke-kit` in `.github/workflows/test-multi-gpu-pytest.yaml`)
 
 Delete those stubs once their check names are removed from repository ruleset `16056339`.
-
-## Distribution license checks
-
-[`license-check.yaml`](license-check.yaml) checks Python dependencies, including the standalone
-`importers` extra, and runs independent Docker checks. For `linux/amd64` and `linux/arm64` it
-builds the final `Dockerfile.kitless` image from the checked-out revision with the
-[publisher's build arguments](publish-images.yaml). The CI image cache is not a distribution
-artifact: it can reuse another revision's source and includes a test-only pytest layer.
-
-Trivy must report both OS and Python packages and their licenses. The entire NVIDIA Ubuntu
-24.04 runtime is in scope; no Ubuntu findings are subtracted. Standalone FFmpeg executables and
-`imageio_ffmpeg` must remain opt-in. Each `docker-license-reports-kitless-linux-<arch>` artifact
-includes the revision, platform, image ID, Trivy report, FFmpeg inspection and policy summary.
-For a violation, review the reported package, version and license with the license
-maintainers before adding a package-specific [exception](license-exceptions.json).
-Record the reported license and any selected alternative, usage, interaction and applicable
-linkage or relinking details.
-
-Until `Dockerfile.base` is retired, `Docker Dependency Licenses Check` also builds or fetches
-that image on amd64, runs `docker/test/test_image_invariants.py` before a fresh ECR push,
-and checks for standalone FFmpeg. Only this check subtracts matching package, version and
-license findings from the pinned Isaac Sim baseline. Its reports remain in `docker-license-reports`.
