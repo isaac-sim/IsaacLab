@@ -246,7 +246,7 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
     """Rotation correction mode."""
 
     angular_velocity_damping: float = 0.0
-    """Angular velocity damping factor. Valid range is [0.0, 1.0]."""
+    """Angular velocity damping rate [1/s]; each step scales body angular velocities by ``max(1 - rate * dt, 0)``."""
 
     collect_solver_info: bool = False
     """Whether to collect solver convergence and performance info at each step.
@@ -280,17 +280,16 @@ class _KaminoSolverCfgBase(NewtonSolverCfg):
     materials: KaminoMaterialsCfg = field(default_factory=KaminoMaterialsCfg)
     """Material mixing parameters."""
 
-    max_contacts_per_world: int | list[int] | Literal["estimate", "upper_bound"] | None = None
+    max_contacts_per_world: int | Literal["estimate", "upper_bound"] | None = None
     """Contact capacity of each world, forwarded to Newton's ``SolverKamino.Config.max_contacts_per_world``.
 
-    An integer sets the capacity of every world, and ``0`` allocates no contacts. A list sets one capacity
-    per world. ``"estimate"`` and ``"upper_bound"`` let Newton derive each world's capacity from the shape
-    pairs it contains. When ``None``, Newton's default, ``"estimate"``, applies. Contacts beyond the
-    capacity of a world are dropped.
+    An integer sets the capacity of every world, and ``0`` allocates no contacts. ``"estimate"`` and
+    ``"upper_bound"`` let Newton derive each world's capacity from the shape pairs it contains. When ``None``,
+    Newton's default, ``"estimate"``, applies. Contacts beyond the capacity of a world are dropped.
 
-    For an integer or a list, the collision pipeline's total capacity, ``model.rigid_contact_max``, is set
-    to the sum of the world capacities before solver construction; a pipeline capacity set elsewhere must
-    match it. The pipeline capacity also caps each world.
+    For an integer, the collision pipeline's total capacity, ``model.rigid_contact_max``, is set to the sum
+    of the world capacities before solver construction; a pipeline capacity set elsewhere must be at least
+    that sum. The pipeline capacity also caps each world.
     """
 
     def _get_dynamics_solver_config(self) -> tuple[Literal["padmm", "scc"], dict[str, Any]]:

@@ -76,10 +76,21 @@ Choose and size collision handling
 ----------------------------------
 
 Kamino takes its contacts from Newton's collision pipeline, which
-:class:`~isaaclab_newton.physics.NewtonCollisionPipelineCfg` configures. Size
-it only from observed capacity failures, missing contacts, or warnings, and use
-that generated API for the exact controls. Collision capacity cannot correct
+:class:`~isaaclab_newton.physics.NewtonCollisionPipelineCfg` configures, and
+keeps up to
+:attr:`~isaaclab_newton.physics.KaminoPADMMSolverCfg.max_contacts_per_world`
+of them in each world. By default, Newton estimates each world's capacity from
+the shape pairs it contains; ``"upper_bound"`` gives the most conservative
+sizing. The pipeline capacity only caps each world. Size either capacity only
+from observed capacity failures, missing contacts, or warnings, and use those
+generated APIs for the exact controls. Collision capacity cannot correct
 invalid geometry or reset penetration.
+
+The two capacities report overflow differently. A full pipeline warns from the
+collision pipeline, while Kamino's ``contacts_dropped`` stays at zero. Contacts
+dropped by Kamino because a world is full are counted per world in
+``SolverKamino.contacts_dropped``, and ``SolverKamino.check_contact_capacity()``
+raises if any world dropped contacts.
 
 Tune timestep and substeps
 --------------------------
