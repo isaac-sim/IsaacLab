@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+52.1.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed slow parsing of malformed slice strings in task configurations.
+
+
 52.1.2 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~~
 
