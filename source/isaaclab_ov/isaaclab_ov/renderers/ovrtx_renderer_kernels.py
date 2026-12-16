@@ -38,7 +38,11 @@ def remap_semantic_colors_kernel(
 
 @wp.struct
 class TransformSource:
-    """Row-vector matrices or world poses in prim order, with optional prototype transforms and scales."""
+    """Per-prim row-vector matrices or world positions [m] and xyzw quaternions.
+
+    Sensors apply a fixed basis rotation. Markers compose their local prototype matrices with
+    the world pose and optional scale.
+    """
 
     matrices: wp.array(dtype=wp.mat44d)
     positions: wp.array(dtype=wp.vec3f)
@@ -260,12 +264,13 @@ def _pose_to_matrix(position: wp.vec3f, orientation: wp.quatf) -> wp.mat44d:
 
 @wp.func
 def _marker_matrix(source: TransformSource, row: int) -> wp.mat44d:
-    """Compose the prototype transform with the marker's world pose and optional scale in double precision."""
+    """Compose the prototype transform with the marker's world pose and scale in double precision."""
+    # Translations can grow while the marker owner retains its previous orientations and scales.
     orientation = wp.quat_identity(dtype=wp.float64)
-    if source.orientations.shape[0]:
+    if row < source.orientations.shape[0]:
         orientation = wp.quatd(source.orientations[row])
     scale = wp.vec3d(1.0)
-    if source.scales.shape[0]:
+    if row < source.scales.shape[0]:
         scale = wp.vec3d(source.scales[row])
     world = wp.transform_compose(wp.vec3d(source.positions[row]), orientation, scale)
     return source.local_transforms[row] * wp.transpose(world)

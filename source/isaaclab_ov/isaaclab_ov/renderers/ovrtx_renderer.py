@@ -2799,9 +2799,9 @@ class OVRTXMarkers:
                 )
             self._visible = visible
         stream = wp.stream_from_torch(torch.cuda.current_stream(translations.device))
-        self._poses.positions = wp.from_torch(translations.contiguous(), wp.vec3)
-        self._poses.orientations = None if orientations is None else wp.from_torch(orientations.contiguous(), wp.quat)
-        self._poses.scales = None if scales is None else wp.from_torch(scales.contiguous(), wp.vec3)
+        self._poses.positions = self._marker_view(translations, wp.vec3f, self._poses.positions)
+        self._poses.orientations = self._marker_view(orientations, wp.quatf, self._poses.orientations)
+        self._poses.scales = self._marker_view(scales, wp.vec3f, self._poses.scales)
         renderer._pending_transforms[self._poses] = (self._paths, stream, create_transforms_kernel)
 
     def close(self) -> None:
@@ -2814,6 +2814,16 @@ class OVRTXMarkers:
             if errors:
                 raise ExceptionGroup("OVRTX renders failed before marker cleanup", errors)
         self._poses = self._selection = self._stage = None
+
+    @staticmethod
+    def _marker_view(values: torch.Tensor | None, dtype: type, previous: wp.array | None) -> wp.array | None:
+        """Reuse the Warp view and its device descriptor when a marker tensor still uses the same storage."""
+        if values is None:
+            return None
+        values = values.contiguous()
+        if previous is not None and previous.ptr == values.data_ptr() and len(previous) == len(values):
+            return previous
+        return wp.from_torch(values, dtype)
 
 
 class _TransformBatch:

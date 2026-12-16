@@ -57,8 +57,9 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     markers = MagicMock(cfg=cfg, translations=torch.arange(6.0)[:, None].repeat(1, 3), marker_indices=None)
     markers.orientations = markers.scales = None
     other = MagicMock(cfg=cfg, translations=torch.ones(4, 3), marker_indices=None)
-    other.orientations = torch.tensor([[0.0, 0.0, 1.0, 0.0]]).repeat(4, 1)
-    other.scales = torch.tensor([[2.0, 3.0, 4.0]]).repeat(4, 1)
+    # The fifth row is outside the supplied views even when a later update adds a marker.
+    other.orientations = torch.tensor([[0.0, 0.0, 1.0, 0.0]]).repeat(5, 1)[:4]
+    other.scales = torch.tensor([[2.0, 3.0, 4.0]]).repeat(5, 1)[:4]
     renderer.marker_groups = (markers, other)
     write = native.bind_attribute.return_value.write_async
     monkeypatch.setattr(wp, "launch", MagicMock(wraps=wp.launch))
@@ -80,6 +81,15 @@ def test_hidden_environments_move_only_their_bodies_and_markers(monkeypatch):
     np.testing.assert_array_equal(shown.numpy()[4:10, 3, :3], markers.translations.numpy())
     np.testing.assert_array_equal(bodies.matrices.numpy(), poses)
     native.remove_usd.assert_not_called()
+
+    # Growing the group with translations alone retains existing poses and uses defaults for the new row.
+    other.translations = torch.full((5, 3), 7.0)
+    renderer.update_geometries()
+    grown = write.call_args.args[0].numpy()
+    np.testing.assert_array_equal(grown[-5:, 3, :3], other.translations.numpy())
+    np.testing.assert_array_equal(grown[-2, :3, :3], np.diag([-2, -3, 4]))
+    np.testing.assert_array_equal(grown[-1, :3, :3], np.eye(3))
+    renderer.close()
 
 
 def test_bodies_map_to_the_environment_that_contains_their_prim_path():
