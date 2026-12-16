@@ -725,7 +725,7 @@ class TeleopSessionLifecycle:
                 if self._owns_cloudxr_runtime:
                     logger.info("CloudXR runtime stopped")
                 else:
-                    logger.info("Detached from the CloudXR runtime; it keeps serving")
+                    logger.info("Left the CloudXR runtime as it was; this session did not start it")
 
         if exc_val is None and error is not None:
             raise error
