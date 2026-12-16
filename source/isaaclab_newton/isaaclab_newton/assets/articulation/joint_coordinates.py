@@ -33,32 +33,26 @@ joints are excluded from Lab's view, and distance joints (7 against 6) are rejec
 
 
 @wp.kernel(enable_backward=False)
-def gather_single_coord_dofs(
+def _gather_coordinates(
     coords: wp.array2d(dtype=wp.float32),
-    dof_index: wp.array(dtype=wp.int32),
-    coord_index: wp.array(dtype=wp.int32),
+    single_dof: wp.array(dtype=wp.int32),
+    single_coord: wp.array(dtype=wp.int32),
+    ball_dof: wp.array(dtype=wp.int32),
+    ball_coord: wp.array(dtype=wp.int32),
     dofs: wp.array2d(dtype=wp.float32),
 ):
-    """Copy joints whose coordinate count equals their DOF count."""
-    env, i = wp.tid()
-    dofs[env, dof_index[i]] = coords[env, coord_index[i]]
-
-
-@wp.kernel(enable_backward=False)
-def gather_ball_dofs(
-    coords: wp.array2d(dtype=wp.float32),
-    dof_index: wp.array(dtype=wp.int32),
-    coord_index: wp.array(dtype=wp.int32),
-    dofs: wp.array2d(dtype=wp.float32),
-):
-    """Quaternion -> rotation vector for each ball joint.
+    """Copy scalar coordinates and convert ball quaternions to rotation vectors.
 
     ``wp.quat_to_axis_angle`` resolves the double cover itself -- it flips the axis with the sign of
     ``w`` and returns an angle in ``[0, pi]`` -- so a fixed pose always decodes to the same vector.
     """
     env, i = wp.tid()
-    c = coord_index[i]
-    d = dof_index[i]
+    if i < single_dof.shape[0]:
+        dofs[env, single_dof[i]] = coords[env, single_coord[i]]
+        return
+    ball = i - single_dof.shape[0]
+    c = ball_coord[ball]
+    d = ball_dof[ball]
     axis, angle = wp.quat_to_axis_angle(
         wp.quat(coords[env, c + 0], coords[env, c + 1], coords[env, c + 2], coords[env, c + 3])
     )
@@ -69,33 +63,25 @@ def gather_ball_dofs(
 
 
 @wp.kernel(enable_backward=False)
-def scatter_single_coord_dofs(
+def _scatter_coordinates(
     dofs: wp.array2d(dtype=wp.float32),
     env_mask: wp.array(dtype=wp.bool),
-    dof_index: wp.array(dtype=wp.int32),
-    coord_index: wp.array(dtype=wp.int32),
+    single_dof: wp.array(dtype=wp.int32),
+    single_coord: wp.array(dtype=wp.int32),
+    ball_dof: wp.array(dtype=wp.int32),
+    ball_coord: wp.array(dtype=wp.int32),
     coords: wp.array2d(dtype=wp.float32),
 ):
-    """Inverse of :func:`gather_single_coord_dofs`, for the selected environments."""
-    env, i = wp.tid()
-    if env_mask[env]:
-        coords[env, coord_index[i]] = dofs[env, dof_index[i]]
-
-
-@wp.kernel(enable_backward=False)
-def scatter_ball_dofs(
-    dofs: wp.array2d(dtype=wp.float32),
-    env_mask: wp.array(dtype=wp.bool),
-    dof_index: wp.array(dtype=wp.int32),
-    coord_index: wp.array(dtype=wp.int32),
-    coords: wp.array2d(dtype=wp.float32),
-):
-    """Rotation vector -> quaternion for each ball joint, for the selected environments."""
+    """Copy scalar DOFs and convert rotation vectors to quaternions in selected environments."""
     env, i = wp.tid()
     if not env_mask[env]:
         return
-    c = coord_index[i]
-    d = dof_index[i]
+    if i < single_dof.shape[0]:
+        coords[env, single_coord[i]] = dofs[env, single_dof[i]]
+        return
+    ball = i - single_dof.shape[0]
+    c = ball_coord[ball]
+    d = ball_dof[ball]
     rotvec = wp.vec3(dofs[env, d + 0], dofs[env, d + 1], dofs[env, d + 2])
     angle = wp.length(rotvec)
     q = wp.quat_identity()
@@ -191,17 +177,12 @@ def gather_joint_coordinates(coord_map: BallJointCoordinateMap, coords: wp.array
         coords: Newton's joint coordinate array for this view.
         dofs: DOF-space destination [rad or m, depending on joint type].
     """
-    num_envs = coords.shape[0]
-    for kernel, dof_index, coord_index in (
-        (gather_single_coord_dofs, coord_map.single_dof, coord_map.single_coord),
-        (gather_ball_dofs, coord_map.ball_dof, coord_map.ball_coord),
-    ):
-        wp.launch(
-            kernel,
-            dim=(num_envs, dof_index.shape[0]),
-            inputs=[coords, dof_index, coord_index, dofs],
-            device=coords.device,
-        )
+    wp.launch(
+        _gather_coordinates,
+        dim=(coords.shape[0], coord_map.single_dof.shape[0] + coord_map.ball_dof.shape[0]),
+        inputs=[coords, coord_map.single_dof, coord_map.single_coord, coord_map.ball_dof, coord_map.ball_coord, dofs],
+        device=coords.device,
+    )
 
 
 def scatter_joint_coordinates(
@@ -220,13 +201,17 @@ def scatter_joint_coordinates(
         coords: Newton's joint coordinate array to write into.
         env_mask: Per-environment boolean selection of the environments that were written.
     """
-    for kernel, dof_index, coord_index in (
-        (scatter_single_coord_dofs, coord_map.single_dof, coord_map.single_coord),
-        (scatter_ball_dofs, coord_map.ball_dof, coord_map.ball_coord),
-    ):
-        wp.launch(
-            kernel,
-            dim=(env_mask.shape[0], dof_index.shape[0]),
-            inputs=[dofs, env_mask, dof_index, coord_index, coords],
-            device=coords.device,
-        )
+    wp.launch(
+        _scatter_coordinates,
+        dim=(coords.shape[0], coord_map.single_dof.shape[0] + coord_map.ball_dof.shape[0]),
+        inputs=[
+            dofs,
+            env_mask,
+            coord_map.single_dof,
+            coord_map.single_coord,
+            coord_map.ball_dof,
+            coord_map.ball_coord,
+            coords,
+        ],
+        device=coords.device,
+    )

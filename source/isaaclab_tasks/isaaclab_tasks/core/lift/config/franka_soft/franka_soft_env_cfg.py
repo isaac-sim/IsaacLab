@@ -266,9 +266,12 @@ class FrankaSoftBaseSceneCfg(InteractiveSceneCfg):
                 damping=100.0,
                 armature=0.1,
             ),
+            # The passive mimic finger needs both damping and a working effort limit to stay stable under the
+            # soft-body contact feedback; either one alone still lets the finger joints diverge mid-grasp.
             "panda_finger2_passive": replace(
                 FRANKA_PANDA_CFG.actuators["panda_finger2_passive"],
-                joint_effort_limit=1.0,
+                joint_effort_limit=200.0,
+                damping=100.0,
                 actuator_velocity_limit=0.2,
                 joint_velocity_limit=2.0,
                 armature=0.1,

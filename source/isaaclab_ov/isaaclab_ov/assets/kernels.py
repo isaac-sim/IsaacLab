@@ -560,6 +560,7 @@ def set_body_com_velocity_to_sim(
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
     from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_state_w: wp.array2d(dtype=vec13f),
@@ -577,6 +578,7 @@ def set_body_com_velocity_to_sim(
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
         from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the fused velocity binding.
         body_com_velocity_w: Output array where body COM velocities are written.
             Shape is (num_envs, num_bodies).
         body_acc_w: Output array where body accelerations are zeroed.
@@ -589,6 +591,8 @@ def set_body_com_velocity_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
+    if write_mask and not write_mask[body_id, env_id]:
+        return
     if from_mask:
         body_com_velocity_w[env_id, body_id] = data[env_id, body_id]
         if body_state_w:
@@ -617,6 +621,7 @@ def set_body_link_velocity_to_sim(
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
     from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_link_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
@@ -640,6 +645,7 @@ def set_body_link_velocity_to_sim(
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
         from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the fused velocity binding.
         body_link_velocity_w: Output array where body link velocities are written.
             Shape is (num_envs, num_bodies).
         body_com_velocity_w: Output array where body COM velocities (derived from link)
@@ -656,6 +662,8 @@ def set_body_link_velocity_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
+    if write_mask and not write_mask[body_id, env_id]:
+        return
     if from_mask:
         body_link_velocity_w[env_id, body_id] = data[env_id, body_id]
         if body_link_state_w:

@@ -345,16 +345,16 @@ Example 2: Streaming from Robot-Mounted Cameras
 
       .. code-block:: bash
 
-         uv run --extra teleop python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
-             --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor --num_envs 25 --viz newton
+         uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
+             --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position --num_envs 25 --viz newton
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
       .. code-block:: batch
 
-         uv run --extra teleop python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py ^
-             --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor --num_envs 25 --viz newton
+         uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py ^
+             --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position --num_envs 25 --viz newton
 
 The Galbot cube-stacking environment ships with wrist-mounted cameras giving an egocentric
 view of the gripper, table, and cubes. The script streams from the scene's first ``CameraCfg``,
