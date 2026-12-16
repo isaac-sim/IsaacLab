@@ -1,2 +1,2 @@
-* Published registered camera segmentation metadata during rendering alongside the existing direct
-  writes into output buffers.
+* Bound Newton's static segmentation metadata during output registration, avoiding per-capture
+  metadata publication alongside its direct writes into camera output buffers.

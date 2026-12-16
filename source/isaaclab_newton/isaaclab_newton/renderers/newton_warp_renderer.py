@@ -127,7 +127,6 @@ class RenderData:
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
-        self.camera_data: CameraData | None = None
         self.outputs = RenderData.CameraOutputs()
         self._depth_dests: dict[str, wp.array] = {}
         self._seg_dests: dict[str, tuple[wp.array, NewtonSegmentationMapping]] = {}
@@ -427,7 +426,9 @@ class NewtonWarpRenderer(BaseRenderer):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
         data.set_outputs(output_data)
-        data.camera_data = camera_data
+        if camera_data is not None:
+            # Newton's segmentation labels are fixed when the scene is constructed.
+            camera_data.info.update(data.segmentation_info())
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
@@ -491,8 +492,6 @@ class NewtonWarpRenderer(BaseRenderer):
             backend.refit_optix(timestamp)
             for data in cameras:
                 self._launch_render(data)
-                if data.camera_data is not None:
-                    data.camera_data.info.update(data.segmentation_info())
             return
 
         # Native triangle-mesh updates read back indices and may allocate after pointer swaps.
@@ -507,8 +506,6 @@ class NewtonWarpRenderer(BaseRenderer):
                     graph = newton_backend.capture_graph(backend.device, partial(self._launch_render, data))
                     data.graph = pointers, graph
                 wp.capture_launch(data.graph[1])
-            if data.camera_data is not None:
-                data.camera_data.info.update(data.segmentation_info())
 
     def _launch_render(self, render_data: RenderData) -> None:
         """Render one camera and derive its depth aliases, HDR background and segmentation."""
