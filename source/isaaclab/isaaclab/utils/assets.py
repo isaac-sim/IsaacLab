@@ -613,7 +613,12 @@ def _download_file(source: str, download_dir: str | None, force_download: bool) 
         if force_download or not _usable_mirror(source, download_dir):
             temporary_path = f"{target}.{uuid.uuid4().hex}.partial"
             try:
-                _remote_copy(source, temporary_path)
+                # A current copy in the default cache serves another download directory without a download.
+                cached = _usable_mirror(source) if download_dir and not force_download else ""
+                if cached:
+                    shutil.copyfile(cached, temporary_path)
+                else:
+                    _remote_copy(source, temporary_path)
                 os.replace(temporary_path, target)
                 _write_mirror_fingerprint(source, target)
             finally:

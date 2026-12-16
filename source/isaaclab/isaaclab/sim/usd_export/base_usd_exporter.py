@@ -294,11 +294,13 @@ class BaseUsdExporter(ABC):
     Operations.
     """
 
-    def export(self, path: str) -> str:
+    def export(self, path: str, localize_assets: bool = False) -> str:
         """Write the environment to a USD file.
 
         Args:
             path: Destination USD file.
+            localize_assets: Whether to download remote assets into ``<name>_files/`` next to the file and reference
+                the downloads, for an import that reads local files only, such as Newton's. Defaults to False.
 
         Returns:
             The destination path.
@@ -322,10 +324,11 @@ class BaseUsdExporter(ABC):
         self._apply_edits(stage, self.compute_diff(stage))
         # The conversion reads the drive force limits the edits above wrote.
         self._apply_edits(stage, self._compute_pd_drive_edits(stage))
-        # The file names remote assets where the stage composed their cached copies; no stage composes this copy.
+        # The file names remote assets, or downloads of them, where the stage composed their cached copies; no stage
+        # composes this copy.
         exported = Sdf.Layer.CreateAnonymous(".usda")
         exported.TransferContent(layer)
-        self._make_asset_paths_portable(exported, path)
+        self._make_asset_paths_portable(exported, path, localize_assets)
         if not exported.Export(path):
             raise RuntimeError(f"Could not write USD to '{path}'.")
         return path
@@ -478,17 +481,35 @@ class BaseUsdExporter(ABC):
             logger.warning(f"Actuators without a USD drive equivalent stay Newton actuator prims: {kept}.")
         return result
 
-    def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str):
-        """Reference the source of cached remote assets, and keep files the run wrote to the temporary directory."""
-        # Cached copies of remote assets exist only on this machine; reference their source instead.
-        UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
+    def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, localize_assets: bool):
+        """Reference the source of cached remote assets, or downloads of them, and keep files the run wrote to the
+        temporary directory."""
+        if localize_assets:
+            folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
+            UsdUtils.ModifyAssetPaths(layer, functools.partial(self._download_remote_asset, folder=folder))
+        else:
+            # Cached copies of remote assets exist only on this machine; reference their source instead.
+            UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
         remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset})
         if remote:
             logger.warning(
                 "The export references remote assets; an import opens them only with a resolver that fetches them, such"
-                f" as Isaac Sim's, or after they are copied locally: {remote}."
+                " as Isaac Sim's, or after they are copied locally, as export_usd_localize_assets does for an import"
+                f" that reads local files only, such as Newton's: {remote}."
             )
+
+    @staticmethod
+    def _download_remote_asset(asset: str, folder: str) -> str:
+        """Reference a download into ``folder`` of a remote asset, or of one the run cached, which the run's cache
+        may not outlive. An MDL module keeps its URL, since it reads files next to it that a download would miss."""
+        url = unmirror_file_path(asset) or asset
+        if "://" not in url or url.endswith(".mdl"):
+            return url
+        try:
+            return retrieve_file_path(url, download_dir=folder)
+        except (FileNotFoundError, RuntimeError):
+            return url
 
     @staticmethod
     def _copy_temporary_file(asset: str, export_path: str) -> str:
@@ -499,8 +520,12 @@ class BaseUsdExporter(ABC):
         asset converter wrote to its default temporary folder, or a rewritten copy of a layer, raises instead.
         """
         temporary = os.path.realpath(tempfile.gettempdir())
+        folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
         source = os.path.realpath(asset) if os.path.isabs(asset) else None
         if source is None or not os.path.isfile(source) or os.path.commonpath([source, temporary]) != temporary:
+            return asset
+        # Files already next to the export, such as downloads of remote assets, stay where they are.
+        if os.path.commonpath([source, os.path.realpath(folder)]) == os.path.realpath(folder):
             return asset
         if Sdf.FileFormat.FindByExtension(source):
             # Default output folder of AssetConverterBase, and retrieve_file_path's rewritten layer copies.
@@ -513,7 +538,6 @@ class BaseUsdExporter(ABC):
                 " copy (convert assets with a persistent 'usd_dir')."
             )
         directory = os.path.dirname(os.path.abspath(export_path))
-        folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
         os.makedirs(folder, exist_ok=True)
         # Files of the same name with other contents, e.g. from other folders, get copies of their own.
         stem, extension = os.path.splitext(os.path.basename(source))

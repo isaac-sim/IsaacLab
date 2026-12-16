@@ -139,6 +139,13 @@ class InteractiveSceneCfg:
     scene read the engine before its assets initialize, which the export compares against.
     """
 
+    export_usd_localize_assets: bool = False
+    """Whether the export downloads remote assets into ``<name>_files/`` next to it and references the downloads.
+    Defaults to False (remote assets keep their URL).
+
+    An import that reads local files only, such as Newton's, opens such an export on the machine that wrote it.
+    """
+
     collision_filter: dict[str, CollisionGroupCfg] | None = None
     """Declarative collision groups keyed by stable policy names. Defaults to ``None``.
 
