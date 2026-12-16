@@ -3403,7 +3403,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     quats = wp.array(rotations, dtype=wp.quatf, device="cpu")
     bind = renderer.backend.renderer.bind_attribute
     bind.side_effect = None
-    write = renderer.scene.stage.write_attribute if use_ovstage else bind.return_value.write_async
+    write = renderer.scene.stage.write_attribute if use_ovstage else bind.return_value.write
     renderer.update_camera(second_path, positions, quats, None)
     _install_step(renderer, lambda _: False)
     monkeypatch.setattr(renderer, "_process_render_frames", MagicMock())
