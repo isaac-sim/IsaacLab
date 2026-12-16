@@ -20,18 +20,19 @@ from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, reso
 
 from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
 
-from .kernels import (
-    compute_particle_state_w,
-    gather_particles_vec3f,
-    scatter_particles_density_index,
-    scatter_particles_density_mask,
-    scatter_particles_float_index,
-    scatter_particles_float_mask,
+from ..deformable_object.kernels import (
+    gather_particle_state,
     scatter_particles_state_vec6f_index,
     scatter_particles_state_vec6f_mask,
     scatter_particles_vec3f_index,
     scatter_particles_vec3f_mask,
     vec6f,
+)
+from .kernels import (
+    scatter_particles_density_index,
+    scatter_particles_density_mask,
+    scatter_particles_float_index,
+    scatter_particles_float_mask,
 )
 from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
@@ -207,7 +208,7 @@ class MPMObject(BaseDeformableObject):
             env_ids: The environment indices to set the material for. Defaults to None (all environments).
 
         Raises:
-            ValueError: A name is not a material parameter, or values have the wrong shape. Nothing is written.
+            ValueError: A name is not a material parameter. Nothing is written.
         """
         env_ids = self._resolve_env_ids(env_ids)
         for name, values in self._material_arrays(material, env_ids.shape[0]).items():
@@ -362,27 +363,12 @@ class MPMObject(BaseDeformableObject):
         if state is None or state.particle_q is None or state.particle_qd is None:
             raise RuntimeError("Cannot initialize MPMObject buffers before Newton particle state exists.")
 
-        default_pos = wp.zeros((self._num_instances, self._particles_per_object), dtype=wp.vec3f, device=self.device)
-        default_vel = wp.zeros((self._num_instances, self._particles_per_object), dtype=wp.vec3f, device=self.device)
-        default_state = wp.zeros((self._num_instances, self._particles_per_object), dtype=vec6f, device=self.device)
+        shape = (self._num_instances, self._particles_per_object)
+        default_state = wp.empty(shape, dtype=vec6f, device=self.device)
         wp.launch(
-            gather_particles_vec3f,
-            dim=(self._num_instances, self._particles_per_object),
-            inputs=[state.particle_q, self._particle_offsets],
-            outputs=[default_pos],
-            device=self.device,
-        )
-        wp.launch(
-            gather_particles_vec3f,
-            dim=(self._num_instances, self._particles_per_object),
-            inputs=[state.particle_qd, self._particle_offsets],
-            outputs=[default_vel],
-            device=self.device,
-        )
-        wp.launch(
-            compute_particle_state_w,
-            dim=(self._num_instances, self._particles_per_object),
-            inputs=[default_pos, default_vel],
+            gather_particle_state,
+            dim=shape,
+            inputs=[state.particle_q, state.particle_qd, self._particle_offsets],
             outputs=[default_state],
             device=self.device,
         )
@@ -406,12 +392,12 @@ class MPMObject(BaseDeformableObject):
     def _invalidate_caches(self, pos: bool = False, vel: bool = False) -> None:
         """Invalidate gathered data buffers after a particle write and flag the render sync."""
         if pos:
-            self._data._particle_pos_w.timestamp = -1.0
+            self._data._nodal_pos_w.timestamp = -1.0
             self._data._root_pos_w.timestamp = -1.0
         if vel:
-            self._data._particle_vel_w.timestamp = -1.0
+            self._data._nodal_vel_w.timestamp = -1.0
             self._data._root_vel_w.timestamp = -1.0
-        self._data._particle_state_w.timestamp = -1.0
+        self._data._nodal_state_w.timestamp = -1.0
         self._backend_manager._mark_particles_dirty()
 
     def _set_debug_vis_impl(self, debug_vis: bool):

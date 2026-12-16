@@ -3,6 +3,28 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** :data:`~isaaclab_assets.robots.universal_robots.UR10_LONG_SUCTION_CFG` and
+  :data:`~isaaclab_assets.robots.universal_robots.UR10_SHORT_SUCTION_CFG` now compensate gravity on Newton.
+  Their ``spawn.rigid_props`` is a list. Apply overrides to the corresponding ``PhysxRigidBodyCfg`` or
+  ``MujocoRigidBodyCfg`` entry.
+
+
+4.0.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``GALBOT_ONE_CHARLIE_HIGH_PD_CFG`` for left-arm differential IK tracking.
+* Added ``GALBOT_ONE_CHARLIE_NEWTON_CFG`` with gravity compensation and finite gains for MuJoCo Warp.
+
+
 4.0.1 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~
 

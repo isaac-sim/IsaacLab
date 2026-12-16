@@ -236,7 +236,11 @@ class DifferentialInverseKinematicsAction(ActionTerm):
         # compute the delta in joint-space
         jacobian = self._compute_frame_jacobian()
         joint_pos_des = self._ik_controller.compute(ee_pos_curr, ee_quat_curr, jacobian, joint_pos)
-        joint_pos_des = torch.where(ee_quat_curr.norm() != 0, joint_pos_des, joint_pos)
+        # Hold joints in environments whose frame is uninitialized, then bound the final command.
+        joint_pos_des = torch.where(ee_quat_curr.norm(dim=-1, keepdim=True) != 0, joint_pos_des, joint_pos)
+        if self.cfg.clip_to_soft_joint_limits:
+            limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
+            joint_pos_des = joint_pos_des.clamp(limits[..., 0], limits[..., 1])
         # set the joint position command
         self._asset.set_joint_position_target_index(target=joint_pos_des, joint_ids=self._joint_ids)
 
