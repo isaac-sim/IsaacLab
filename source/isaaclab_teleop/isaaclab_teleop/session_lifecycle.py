@@ -73,12 +73,9 @@ def launch_cloudxr_runtime(env_config: str | None) -> tuple[CloudXRLauncher, boo
     next OVXR session fail to start. A runtime started here is owned by the returned
     launcher instead, so :meth:`~isaacteleop.cloudxr.CloudXRLauncher.stop` ends it.
 
-    A runtime that is already serving ``~/.cloudxr``, such as one started with
+    A runtime that is already serving ``~/.cloudxr/run``, such as one started with
     ``python -m isaaccapture.cloudxr.service start``, is attached to and keeps running
     after the launcher stops.
-
-    Every CloudXR launch path shares this helper -- the session lifecycle here and the
-    process-scoped launcher in ``teleop_replay_agent.py``.
 
     Args:
         env_config: Path to the CloudXR ``.env`` profile.

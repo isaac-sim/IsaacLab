@@ -27,6 +27,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Every test here runs on stubs, without Isaac Sim.
+pytestmark = pytest.mark.kitless
+
 # ---------------------------------------------------------------------------
 # Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
 # TeleopSessionLifecycle.__init__ tries to import several Kit/XR modules;

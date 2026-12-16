@@ -929,6 +929,20 @@ Copy a shipped profile and edit it:
 Edit ``~/my-cloudxr.env`` to change any values (e.g. ``NV_CXR_ENABLE_PUSH_DEVICES=1`` for
 Manus gloves), then pass it via ``--cloudxr_env ~/my-cloudxr.env``.
 
+Keep the runtime running between sessions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The CloudXR runtime that a session starts stops when that session ends, so the headset connects
+again on the next run. To keep one runtime across sessions, for example to leave the headset
+connected between runs or to run several sessions at once, start the service yourself first.
+Sessions attach to a running service and leave it running:
+
+.. code-block:: bash
+
+   uv run --no-sync python -m isaaccapture.cloudxr.service start
+   # ... run any number of sessions ...
+   uv run --no-sync python -m isaaccapture.cloudxr.service stop
+
 Disable auto-launch
 ~~~~~~~~~~~~~~~~~~~
 
