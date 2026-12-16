@@ -200,7 +200,7 @@ class BaseRenderer(ABC):
 
         Args:
             render_data: Distinct capture paths registered with this renderer.
-                Pass one positional argument per camera. Calling without arguments performs no work.
+                Pass one positional argument per camera.
         """
         pass
 
