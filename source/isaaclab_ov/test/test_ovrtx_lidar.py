@@ -98,7 +98,7 @@ def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLi
     """Build a lidar without spawning a prim or renderer."""
     lidar = OVRTXLidar.__new__(OVRTXLidar)
     lidar._renderer = None
-    lidar._render_data = None
+    lidar._data_path = None
     lidar._parent_view = None
     lidar._is_global = is_global
     lidar._num_envs = num_envs
