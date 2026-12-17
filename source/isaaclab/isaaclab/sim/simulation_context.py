@@ -104,7 +104,7 @@ class SimulationContext:
     def add_reset_callback(cls, name: str, fn: Callable[[SimulationContext], None]) -> None:
         """Register a callback to fire after every :meth:`reset` of any simulation context.
 
-        Unlike :meth:`add_render_callback`, the callback is registered on the class, so a launcher
+        Unlike :meth:`add_post_visualization_callback`, the callback is registered on the class, so a launcher
         can install it before the script it runs creates its simulation context.
 
         Args:
@@ -204,9 +204,8 @@ class SimulationContext:
 
         self.backend_manager: PhysicsManager = instantiate(self._physics)
         """Physics backend manager selected by ``cfg.physics``, owned by this context."""
-        # Must be set before backend_manager.initialize() so that any render callbacks
-        # registered during initialize() (e.g. PhysxManager's headless video pump) succeed.
-        self._render_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
+        # Backends can register post-visualization callbacks during initialization.
+        self._post_visualization_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
         self.backend_manager.initialize(self)
 
         # Construct visualizers before cloning; initialize their runtime bindings after physics is ready.
@@ -524,23 +523,35 @@ class SimulationContext:
         for viz in self._visualizers:
             viz.set_camera_view(eye, target)
 
-    def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
-        """Register a callback to fire after every render step.
+    def add_post_visualization_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
+        """Register a callback to run after the visualizers and backend hooks in each visualization step.
 
         Args:
             name: Unique identifier. Silently replaces any existing callback with the same name.
-            fn: Callable invoked with a single ``None`` argument after each :meth:`step_visualization` call.
+            fn: Callable invoked with a single ``None`` argument at the end of each :meth:`step_visualization` call.
             order: Execution order relative to other callbacks. Lower values fire first.
         """
-        self._render_callbacks[name] = (order, fn)
+        self._post_visualization_callbacks[name] = (order, fn)
 
-    def remove_render_callback(self, name: str) -> None:
-        """Unregister a previously registered render callback.
+    def remove_post_visualization_callback(self, name: str) -> None:
+        """Unregister a post-visualization callback.
 
         Args:
-            name: Identifier passed to :meth:`add_render_callback`. No-op if not found.
+            name: Identifier passed to :meth:`add_post_visualization_callback`. No-op if not found.
         """
-        self._render_callbacks.pop(name, None)
+        self._post_visualization_callbacks.pop(name, None)
+
+    @deprecated("SimulationContext.add_render_callback() is deprecated. Use add_post_visualization_callback() instead.")
+    def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
+        """Deprecated alias for :meth:`add_post_visualization_callback`."""
+        self.add_post_visualization_callback(name, fn, order)
+
+    @deprecated(
+        "SimulationContext.remove_render_callback() is deprecated. Use remove_post_visualization_callback() instead."
+    )
+    def remove_render_callback(self, name: str) -> None:
+        """Deprecated alias for :meth:`remove_post_visualization_callback`."""
+        self.remove_post_visualization_callback(name)
 
     def forward(self) -> None:
         """Update kinematics without stepping physics."""
@@ -639,19 +650,19 @@ class SimulationContext:
         self.step_visualization(mode=mode, skip_app_pumping=skip_app_pumping)
 
     def step_visualization(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
-        """Advance visualizers and run backend hooks and registered render callbacks.
+        """Advance visualizers and run backend hooks and post-visualization callbacks.
 
         Camera sensors request images from their configured renderer when refreshing their buffers.
 
         Args:
             mode: Unused. Accepted for compatibility.
             skip_app_pumping: Skip visualizers that drive the Kit app loop. Standalone visualizers
-                and render callbacks still run.
+                and post-visualization callbacks still run.
         """
         self.backend_manager.pre_render()
         self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
         self.backend_manager.after_visualizers_render()
-        for _, callback in sorted(self._render_callbacks.values(), key=lambda x: x[0]):
+        for _, callback in sorted(self._post_visualization_callbacks.values(), key=lambda x: x[0]):
             callback(None)
         self._render_generation += 1
 

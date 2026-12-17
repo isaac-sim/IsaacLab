@@ -3010,8 +3010,8 @@ form of ``viz``; ``newton_gl`` is an alias of ``newton``.
 The ``eye`` and ``lookat`` fields have been removed from ``VideoRecorderCfg``; position the
 camera via ``sim.visualizer_cfgs`` instead.
 
-The ``isaaclab.envs.utils.recording_hooks`` module has been removed.  Physics-backend recording
-hooks are now registered via :meth:`~isaaclab.sim.SimulationContext.add_render_callback`.
+The ``isaaclab.envs.utils.recording_hooks`` module has been removed.  To register a physics-backend recording
+hook after each visualization step, use :meth:`~isaaclab.sim.SimulationContext.add_post_visualization_callback`.
 
 
 Tools and Integrations
