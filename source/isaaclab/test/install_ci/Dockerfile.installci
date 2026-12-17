@@ -73,10 +73,16 @@ RUN uv venv --python 3.12 /opt/tests && \
     uv pip install --python /opt/tests/bin/python 'pytest>=8'
 ENV PATH="/opt/tests/bin:${PATH}"
 
-# Copy the repo
+# Include the locked workspace, installation tests and wheel staging inputs.
 ARG ISAACLAB_PATH=/workspace/isaaclab
 ENV ISAACLAB_PATH=${ISAACLAB_PATH}
-COPY . ${ISAACLAB_PATH}
+COPY pyproject.toml uv.lock VERSION LICENSE LICENSE-mimic README.md conftest.py ${ISAACLAB_PATH}/
+COPY apps/ ${ISAACLAB_PATH}/apps/
+COPY docs/licenses/ ${ISAACLAB_PATH}/docs/licenses/
+COPY examples/ ${ISAACLAB_PATH}/examples/
+COPY scripts/ ${ISAACLAB_PATH}/scripts/
+COPY source/ ${ISAACLAB_PATH}/source/
+COPY tools/ ${ISAACLAB_PATH}/tools/
 
 # Fix line endings in .sh files (Win git may add \r)
 RUN find ${ISAACLAB_PATH} -type f -name "*.sh" -exec sed -i 's/\r$//' {} +
@@ -90,6 +96,7 @@ RUN if getent passwd ubuntu >/dev/null; then userdel -r ubuntu; fi \
  && if getent group ubuntu >/dev/null; then groupdel ubuntu; fi \
  && groupadd --gid 1000 isaaclab \
  && useradd --uid 1000 --gid 1000 -m -s /bin/bash isaaclab \
+ && install -d -m 0700 -o isaaclab -g isaaclab /var/lib/isaaclab-installci \
  && chown isaaclab:isaaclab /home/isaaclab \
  && mkdir -p /home/isaaclab/.cache/uv /home/isaaclab/.cache/pip \
  && chown -R isaaclab:isaaclab /home/isaaclab/.cache \

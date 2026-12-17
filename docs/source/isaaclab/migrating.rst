@@ -59,13 +59,13 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 
 .. code-block:: bash
 
-   uv sync --extra isaacsim
-   uv run --extra isaacsim isaaclab train \
+   uv sync
+   uv run isaaclab train \
       --rl_library rsl_rl --task Isaac-Cartpole
 
-Use ``uv run isaaclab ...`` for Newton-only workflows, ``--extra ovphysx`` for OV PhysX, and
-``--extra isaacsim`` for full Isaac Sim support. See :ref:`installation-method-uv` for platform-specific
-setup, the complete extras list, and manually managed environment options.
+Use ``uv run isaaclab ...`` for Newton workflows and ``--extra ovphysx`` for OV PhysX. See
+:ref:`installation-method-uv` for platform-specific setup, the complete extras list, and manually
+managed environment options.
 
 
 Multi-Backend Architecture and Presets
@@ -704,7 +704,6 @@ when no CLI override is given. Other fields are named presets selectable with
    @configclass
    class MyPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        default: PhysxCfg = PhysxCfg(...)  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
@@ -717,11 +716,11 @@ Use ``physics=ovphysx`` to select OvPhysX. The legacy
 .. code-block:: bash
 
    # Run with Newton backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
 
    # Run with the task's default backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct
 
 **Adding Multi-Backend Support to an Environment**
@@ -759,7 +758,6 @@ subclass that carries both a PhysX and a Newton variant.
    @configclass
    class ReachPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -833,7 +831,7 @@ We can provide a Newton-specific config such as:
    @configclass
    class EnvEventCfg(PresetCfg):
        default: EventCfg = EventCfg()
-       physx:   EventCfg = EventCfg()
+       ovphysx: EventCfg = EventCfg()
        newton_mjwarp:  _EnvNewtonEventCfg = _EnvNewtonEventCfg()
 
 Then change the ``events`` field in your env cfg from ``EventCfg`` to ``EnvEventCfg``:
@@ -3497,7 +3495,7 @@ extra:
 
 .. code-block:: bash
 
-   uv sync --extra teleop --extra isaacsim
+   uv sync --extra teleop
 
 See :ref:`install-isaac-teleop` for complete installation instructions.
 
@@ -3794,7 +3792,6 @@ has been validated for those solvers:
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )
@@ -4584,7 +4581,7 @@ PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the 
 
 .. code-block:: bash
 
-    uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
+    uv run isaaclab benchmark runtime --task <task_name> \
         --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
         --/physics/omniPvdOutputEnabled=true"
 

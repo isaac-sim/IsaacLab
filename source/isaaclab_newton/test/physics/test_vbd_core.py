@@ -16,14 +16,13 @@ from isaaclab_newton.physics import (
     NewtonBackendCfg,
     NewtonBuilderCfg,
     NewtonCfg,
-    NewtonManager,
     NewtonSoftContactCfg,
 )
 from isaaclab_newton.physics.newton_solver import solver_kwargs
 from newton import ModelBuilder
 from newton.solvers import SolverVBD
 
-from isaaclab.sim import BackendCfg, SimulationContext
+from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
 
 NOT_GUARANTEED = wp.DeterministicMode.NOT_GUARANTEED
@@ -65,16 +64,12 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
     monkeypatch.setattr(ModelBuilder, "finalize", lambda self, device: model)
     physics_cfg = NewtonCfg(soft_contact_cfg=soft_contact_cfg) if simulation else object()
     builder_cfg = NewtonBuilderCfg(physics_cfg=physics_cfg)
-    assert not isinstance(builder_cfg, BackendCfg)
-    assert not hasattr(builder_cfg, "close")
     cfg = NewtonBackendCfg(physics_cfg=physics_cfg, device="cpu")
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
     monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
     builder = sim.get_or_create_backend(builder_cfg)
     backend = sim.get_or_create_backend(cfg, dt=0.01)
-    assert not {"_builder", "set_builder", "_model", "_state_0", "_state_1"}.intersection(vars(NewtonManager))
-    assert not {"sync_transforms_to_fabric", "sync_transforms_to_usd"}.intersection(vars(NewtonManager))
     assert cfg.physics_cfg is physics_cfg
     assert backend is sim.get_or_create_backend(replace(cfg))
     assert builder is sim.get_or_create_backend(builder_cfg)

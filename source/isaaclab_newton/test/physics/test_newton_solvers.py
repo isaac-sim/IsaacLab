@@ -12,6 +12,7 @@ import logging
 from types import SimpleNamespace
 
 import isaaclab_newton.physics.mjwarp_solver as mjwarp_solver_module
+import isaaclab_newton.physics.monitors as monitors_module
 import newton
 import numpy as np
 import pytest
@@ -26,6 +27,7 @@ from isaaclab_newton.physics import (
     KaminoPADMMSolverCfg,
     KaminoSCCCfg,
     KaminoSCCSolverCfg,
+    MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
     MPMSolver,
@@ -37,6 +39,7 @@ from isaaclab_newton.physics import (
     VBDSolverCfg,
     XPBDSolverCfg,
 )
+from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
 from isaaclab_newton.physics.newton_solver import solver_kwargs
@@ -45,7 +48,7 @@ from newton import ModelBuilder
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
 from isaaclab.sim import SimulationContext
-from isaaclab.test.utils import test_devices
+from isaaclab.test.utils import DeviceScope, test_devices
 
 
 def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode():
@@ -69,6 +72,8 @@ def test_solver_kwargs_include_configured_options_and_newton_deterministic_mode(
     assert parallel_kwargs["use_parallel_streams"] is True
     assert parallel_kwargs["parallel_tree"] is True
     assert steel_kwargs["parallel_tree"] is False
+    mjwarp_kwargs = solver_kwargs(SolverMuJoCo, MJWarpSolverCfg(), wp.DeterministicMode.GPU_TO_GPU)
+    assert mjwarp_kwargs["kinematic_root_mode"] == "mocap"
 
 
 @pytest.mark.parametrize(
@@ -248,37 +253,78 @@ def test_mujoco_cpu_reports_an_explicit_mode_instead_of_applying_it(caplog):
     assert any("already reproducible" in record.getMessage() for record in caplog.records)
 
 
-def test_mjwarp_reports_only_new_capacity_overflows(recorded_mujoco_kwargs, caplog) -> None:
+def test_monitor_configs_validate_policies_and_translate_debug_mode():
+    """Invalid policies and unsupported solvers fail validation; deprecated debug mode becomes default monitors."""
+    for invalid in (
+        MJWarpOverflowMonitorCfg(interval=0),
+        MJWarpOverflowMonitorCfg(action="ignore"),
+        NewtonCfg(solver_cfg=XPBDSolverCfg(), monitors=[MJWarpOverflowMonitorCfg()]),
+        NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_cpu=True), monitors=[MJWarpOverflowMonitorCfg()]),
+    ):
+        with pytest.raises(ValueError):
+            invalid.validate()
+    for solver_cfg, expected in ((MJWarpSolverCfg(), 1), (XPBDSolverCfg(), 0)):
+        cfg = NewtonCfg(solver_cfg=solver_cfg, debug_mode=True)
+        with pytest.warns(FutureWarning, match="debug_mode is deprecated"):
+            cfg.validate()
+        assert len(cfg.monitors) == expected
+    explicit = [MJWarpOverflowMonitorCfg(action="raise")]
+    cfg = NewtonCfg(debug_mode=True, monitors=explicit)
+    with pytest.warns(FutureWarning):
+        cfg.validate()
+    assert cfg.monitors == explicit
+
+
+def test_mjwarp_overflow_monitor_reports_only_new_capacity_overflows(caplog) -> None:
     """Name exhausted buffers once, count only newly affected worlds, and exclude iteration limits."""
     _, mujoco_warp = SolverMuJoCo.import_mujoco()
     limits = int(mujoco_warp.OverflowType.ITERATIONS | mujoco_warp.OverflowType.LS_ITERATIONS)
     nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
     pipeline = int(SolverMuJoCo.OverflowBits.CONTACT_PIPELINE)
     constraints = int(mujoco_warp.OverflowType.NEFC | mujoco_warp.OverflowType.NJMAX_NNZ)
-    driver = MJWarpSolver(MJWarpSolverCfg(), None, wp.DeterministicMode.NOT_GUARANTEED)
-    driver.native.mjw_data = SimpleNamespace(solver_niter=wp.zeros(1, dtype=wp.int32, device="cpu"))
-    driver.native.mjw_model = SimpleNamespace(opt=SimpleNamespace(iterations=100))
-    driver.check_step(False)  # Must not read diagnostics outside debug mode.
-    driver.init_diagnostics(SimpleNamespace(overflow=wp.zeros(3, dtype=wp.int32, device="cpu")))
-    masks = driver._overflow
-    masks.assign(np.array([limits, 0, 0], dtype=np.int32))
-    with caplog.at_level(logging.WARNING, logger=mjwarp_solver_module.__name__):
-        driver.check_step(True)
-        assert not caplog.records
-        masks.assign(np.array([nconmax | limits, constraints, 0], dtype=np.int32))
-        driver.check_step(True)
-        driver.check_step(True)
+    masks = wp.zeros(3, dtype=wp.int32, device="cpu")
+    monitor = MJWarpOverflowMonitor(
+        MJWarpOverflowMonitorCfg(interval=1), SolverMuJoCo, SimpleNamespace(overflow=masks), 0
+    )
+    with caplog.at_level(logging.WARNING, logger=monitors_module.__name__):
+        for step, values in enumerate(
+            ([limits, 0, 0], [nconmax | limits, constraints, 0], [nconmax | limits, constraints, 0]), start=1
+        ):
+            masks.assign(np.array(values, dtype=np.int32))
+            monitor.sample(None, None, None, 0.01)
+            monitor.report(step)
         assert len(caplog.records) == 1
         first = caplog.records[0].getMessage()
         assert "nconmax" in first and "constraint rows (njmax)" in first and "njmax_nnz" in first
         assert "2 local worlds; global world: False" in first
         assert "iterations" not in first
         masks.assign(np.array([nconmax, pipeline, pipeline], dtype=np.int32))
-        driver.check_step(True)
+        monitor.sample(None, None, None, 0.01)
+        monitor.report(4)
     assert len(caplog.records) == 2
     second = caplog.records[1].getMessage()
     assert "rigid_contact_max" in second and "nconmax" not in second
     assert "1 local worlds; global world: True" in second
+
+
+def test_raising_monitor_reports_on_its_interval_and_when_flushed() -> None:
+    """A due report consumes the batch once, and a flush reports samples pending before the deadline."""
+    nconmax = int(SolverMuJoCo.OverflowBits.SOLVER_NCONMAX)
+    masks = wp.array([nconmax, 0], dtype=wp.int32, device="cpu")
+    cfg = MJWarpOverflowMonitorCfg(action="raise", interval=2)
+    monitor = MJWarpOverflowMonitor(cfg, SolverMuJoCo, SimpleNamespace(overflow=masks), 17)
+    monitor.sample(None, None, None, 0.01)
+    masks.zero_()
+    monitor.sample(None, None, None, 0.01)
+    monitor.report(18)
+    with pytest.raises(RuntimeError, match="nconmax"):
+        monitor.report(19)
+    monitor.report(21)
+    masks.fill_(nconmax)
+    monitor.sample(None, None, None, 0.01)
+    monitor.report(22)
+    with pytest.raises(RuntimeError, match="nconmax"):
+        monitor.flush()
 
 
 # ----- Kamino ------------------------------------------------------------------------------
@@ -494,6 +540,89 @@ def test_mpm_solver_accepts_convex_hull_colliders():
     assert isinstance(solver, SolverImplicitMPM)
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mpm_collision_properties_survive_import_and_replication(monkeypatch, device):
+    """Collision fragments reach every cloned shape before solver preparation; rigid contacts stay independent."""
+    from isaaclab_newton.sim.schemas import MPMCollisionCfg, NewtonCollisionCfg
+
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.sim.schemas import apply_collision_properties
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
+    root_path = "/Sources/Robot"
+    for body, shapes in (("foot", ("sole", "toe")), ("shin", ("shape",))):
+        body_path = f"{root_path}/{body}"
+        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, body_path).GetPrim())
+        for shape in shapes:
+            prim = UsdGeom.Cube.Define(stage, f"{body_path}/{shape}")
+            prim.CreateSizeAttr(0.1)
+            UsdPhysics.CollisionAPI.Apply(prim.GetPrim())
+    apply_collision_properties(
+        f"{root_path}/.*/.*", [NewtonCollisionCfg(contact_margin=0.013, contact_gap=0.017)], stage=stage
+    )
+    foot_cfg = MPMCollisionCfg(margin=0.02, friction=0.3, adhesion=250.0, projection_threshold=0.004)
+    apply_collision_properties(f"{root_path}/foot/.*", [foot_cfg], stage=stage)
+    toe_cfg = MPMCollisionCfg(margin=0.0, friction=0.0)
+    apply_collision_properties(f"{root_path}/foot/toe", [toe_cfg], stage=stage)
+    # Unset fields must preserve the authored values and the shin's fallbacks to its rigid shape and Newton.
+    apply_collision_properties(f"{root_path}/.*/.*", [MPMCollisionCfg()], stage=stage)
+
+    solver_cfg = MPMSolverCfg(max_iterations=2, voxel_size=0.05)
+    physics_cfg = NewtonCfg(solver_cfg=solver_cfg, load_visual_shapes=False)
+    sim = object.__new__(SimulationContext)
+    sim.stage = stage
+    sim.cfg = SimpleNamespace(physics=physics_cfg, physics_prim_path="/physicsScene", device=device)
+    sim.backend_manager, sim._backend_registry = NewtonManager(physics_cfg), []
+    sim.backend_manager._sim, sim.backend_manager._device = sim, device
+    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    builder, _ = newton_physics_replicate(
+        sim=sim,
+        sources=(root_path,),
+        destinations=("/World/envs/env_{}/Robot",),
+        env_ids=np.array([0, 1], dtype=np.int64),
+        mapping=np.ones((1, 2), dtype=np.bool_),
+    )
+    # Replication must produce complete collision properties, without any solver preparation.
+    names = ("margin", "friction", "adhesion", "projection_threshold")
+    for env_id in (0, 1):
+        for shape, expected in (("sole", (0.02, 0.3, 250.0, 0.004)), ("toe", (0.0, 0.0, 250.0, 0.004))):
+            index = builder.shape_label.index(f"/World/envs/env_{env_id}/Robot/foot/{shape}")
+            for name, value in zip(names, expected):
+                assert builder.custom_attributes[f"mpm:collider_{name}"].values[index].value == pytest.approx(value)
+    builder.add_particles(
+        pos=[(0.0, 0.0, 0.1)],
+        vel=[(0.0, 0.0, 0.0)],
+        mass=[0.01],
+        radius=[0.02],
+        custom_attributes=_MPM_PARTICLE_ATTRIBUTES,
+    )
+    model = builder.finalize(device=device)
+    solver = MPMSolver(solver_cfg, model, wp.DeterministicMode.NOT_GUARANTEED).native
+    assert len(solver.collider_body_index) == 4
+    shin_mu = model.shape_material_mu.numpy()[model.shape_label.index("/World/envs/env_0/Robot/shin/shape")]
+    for collider, body in enumerate(solver.collider_body_index.numpy()):
+        materials = {name: np.sort(values.numpy()) for name, values in solver.collider_materials(collider).items()}
+        if model.body_label[body].endswith("/foot"):
+            expected = {"margin": [0.0, 0.02], "friction": [0.0, 0.3], "adhesion": [250.0] * 2}
+            np.testing.assert_allclose(materials["projection_threshold"], [0.004] * 2)
+        else:
+            expected = {"margin": [0.013], "friction": [shin_mu], "adhesion": [0.0]}
+            assert materials["projection_threshold"][0] != pytest.approx(0.004)
+        for name, values in expected.items():
+            np.testing.assert_allclose(materials[name], values, err_msg=name)
+    np.testing.assert_allclose(model.shape_margin.numpy(), 0.013)
+    np.testing.assert_allclose(model.shape_gap.numpy(), 0.017)
+    for name in names:
+        for invalid in (-1.0, float("nan"), float("inf")):
+            # A direct call validates the fragment before writing, so the value never reaches USD.
+            with pytest.raises(ValueError, match=f"{name} must be finite and non-negative"):
+                apply_collision_properties(f"{root_path}/shin/shape", [MPMCollisionCfg(**{name: invalid})], stage=stage)
+
+
 @pytest.mark.parametrize("project_outside", [True, False])
 def test_mpm_step_projects_particles_out_of_colliders_only_when_configured(project_outside):
     calls = []
@@ -551,7 +680,7 @@ def test_mpm_checks_sparse_grid_status():
     solver.check_sparse_grid_rebuild_status = lambda: calls.append("check")
 
     driver = solver_driver(MPMSolver, MPMSolverCfg(), solver)
-    driver.check_step(False)
+    driver.check_step()
 
     assert calls == ["check"]
 

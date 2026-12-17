@@ -139,6 +139,11 @@ class InteractiveSceneCfg:
     scene read the engine before its assets initialize, which the export compares against.
     """
 
+    export_usd_localize_assets: bool = False
+    """Whether the export downloads remote assets into ``<name>_files/`` and references the downloads, for an import
+    that reads local files only, such as Newton's. MDL modules and assets that are not found keep their URL.
+    Defaults to False."""
+
     collision_filter: dict[str, CollisionGroupCfg] | None = None
     """Declarative collision groups keyed by stable policy names. Defaults to ``None``.
 

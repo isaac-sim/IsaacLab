@@ -11,7 +11,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import warp as wp
-from newton import Model, State
+from newton import CollisionPipeline, Model, State
 from newton.solvers import SolverKamino
 
 from .newton_solver import NewtonSolver
@@ -28,11 +28,6 @@ class KaminoSolver(NewtonSolver):
     cfg: _KaminoSolverCfgBase
 
     solver_class = SolverKamino
-
-    @classmethod
-    def shares_materials(cls, cfg: _KaminoSolverCfgBase) -> bool:
-        """Kamino's own collision detector reads one material table; Newton's pipeline reads each shape."""
-        return cfg.use_collision_detector
 
     @classmethod
     def coupling_error(cls, cfg: _KaminoSolverCfgBase, in_place: bool) -> str | None:
@@ -74,7 +69,9 @@ class KaminoSolver(NewtonSolver):
                 f" has {model.articulation_count} articulations across {model.world_count} environments."
                 " Multiple articulations per environment are not yet supported in Kamino's FK solver."
             )
-        return self.solver_class(model, cfg.to_solver_config())
+        # Moreau detects contacts at the mid-point of every step, so Kamino owns and drives the pipeline.
+        pipeline = CollisionPipeline(model, **self.collision_args) if cfg.integrator == "moreau" else None
+        return self.solver_class(model, cfg.to_solver_config(), collision_pipeline=pipeline)
 
     def init_state(self, state: State) -> None:
         """Initialize the output state's persistent Kamino buffers; FK initializes the input state."""
@@ -90,9 +87,6 @@ class KaminoSolver(NewtonSolver):
         if self.native.model.device.is_cuda or config.dynamics_solver != "padmm":
             return True
         return not config.sparse_dynamics and config.dynamics.linear_solver_type in ("LLTB", "LLTBRCM", "LLTS")
-
-    def uses_collision_pipeline(self) -> bool:
-        return not self.cfg.use_collision_detector
 
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Skip the generic reset; :meth:`eval_fk` performs the masked Kamino reset."""

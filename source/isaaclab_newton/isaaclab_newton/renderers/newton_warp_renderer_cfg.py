@@ -58,8 +58,7 @@ class NewtonWarpRendererCfg(RendererCfg):
     depth_clipping_behavior: Literal["max", "zero", "none"] = "none"
     """Clipping behavior for depth values beyond the far plane. Defaults to ``"none"``.
 
-    Newton writes ``0.0`` for rays that miss all geometry or fall beyond the far plane, so the
-    background sentinel is ``0.0`` rather than ``+inf`` (unlike the RTX renderer). Consequently:
+    Newton writes ``0.0`` for rays that miss all geometry or fall beyond the far plane.
 
     - ``"none"``: leave background depth at ``0.0``.
     - ``"zero"``: leave background depth at ``0.0`` (identical to ``"none"`` for this backend).
@@ -110,7 +109,7 @@ class NewtonWarpRendererCfg(RendererCfg):
 
     Mirrors :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.semantic_segmentation_mapping`. For
     example ``{"class:cube": (255, 36, 66, 255)}`` forces cube-labeled pixels to that color. Labels absent
-    from the mapping fall back to the deterministic palette shared with the RTX renderer.
+    from the mapping fall back to the deterministic palette shared with OVRTX.
     """
 
     render_order: Literal["pixel_priority", "view_priority", "tiled"] = "tiled"
