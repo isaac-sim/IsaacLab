@@ -44,6 +44,7 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
         if set_ground_invisible:
             cfg.scene.ground.spawn.visible = False
 
+        self._last_restore_step: int | None = None
         super().__init__(cfg)
         self.sim.set_camera_view([10.5, 10.5, 10.5], [0.0, 0.0, 0.5])
         self._upper_body_dim = self.action_manager.get_term("upper_body_ik").action_dim
@@ -51,6 +52,31 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
         self._lower_body_dim = self.action_manager.get_term("lower_body_joint_pos").action_dim
         self._frame_pose_dim = 7
         self._number_of_finger_joints = 7
+
+    def reset_to(
+        self,
+        state: dict[str, dict[str, dict[str, torch.Tensor]]],
+        env_ids: torch.Tensor | slice | None = slice(None),
+        seed: int | None = None,
+        is_relative: bool = False,
+    ):
+        """Restore a single recorded scene without contact history from a previous transport."""
+        # A recording contains poses and velocities, but not the solver's contact caches. Reload
+        # only once per episode, before the first restore. The generator projects the same
+        # episode into the new layout with a second reset_to before taking any actions.
+        if isinstance(env_ids, slice):
+            selected = len(range(self.num_envs)[env_ids])
+        else:
+            selected = self.num_envs if env_ids is None else env_ids.numel()
+        if (
+            self.num_envs == selected == 1
+            and self.sim.backend_manager.backend_name == "ovphysx"
+            and self._last_restore_step != self.common_step_counter
+        ):
+            self.sim.backend_manager.request_stage_reload()
+            self.sim.reset()
+            self._last_restore_step = self.common_step_counter
+        return super().reset_to(state, env_ids=env_ids, seed=seed, is_relative=is_relative)
 
     def load_input_data(self, episode_data: EpisodeData, step: int) -> LocomanipulationSDGInputData | None:
         dataset_action = episode_data.get_action(step)

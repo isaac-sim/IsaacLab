@@ -639,8 +639,19 @@ def handle_approach_state(
     current_pose = env.get_base().get_pose_2d()[0]
 
     # Navigate directly to final goal position
-    goal_xy = base_goal.get_pose_2d()[0, :2]
+    goal_pose = base_goal.get_pose_2d()[0]
+    goal_xy = goal_pose[:2]
     linear_velocity, angular_velocity = compute_navigation_velocity(current_pose, goal_xy, config)
+
+    # Aiming at the goal position alone can drive a shoulder into the table on an oblique approach.
+    # Once pointed at the goal, turn toward the table if still outside the heading tolerance.
+    yaw_error = (goal_pose[2] - current_pose[2] + torch.pi) % (2 * torch.pi) - torch.pi
+    table_turn = config.angular_gain * yaw_error
+    tolerance = config.angular_gain * config.angle_threshold
+    aligned = torch.abs(angular_velocity) < tolerance
+    oblique = torch.abs(table_turn - angular_velocity) > tolerance
+    needs_turn = torch.abs(yaw_error) > config.angle_threshold
+    angular_velocity = torch.where(aligned & oblique & needs_turn, table_turn, angular_velocity)
 
     # Set control targets
     output_data.data_generation_state = int(LocomanipulationSDGDataGenerationState.APPROACH)
@@ -703,7 +714,11 @@ def handle_drop_off_state(
     delta_yaw = (delta_yaw + torch.pi) % (2 * torch.pi) - torch.pi
 
     angular_velocity = config.angular_gain * delta_yaw
-    linear_velocity = torch.zeros_like(angular_velocity)  # Stay in place while orienting
+    # Keep the target within reach if the base drifts back while turning to the table.
+    delta_xy = target_pose[:2] - current_pose[:2]
+    forward = torch.stack((torch.cos(current_yaw), torch.sin(current_yaw)))
+    drift = torch.dot(delta_xy, forward) - config.distance_threshold
+    linear_velocity = torch.clamp(config.linear_gain * drift, min=0.0, max=config.linear_max)
 
     # Set control targets
     output_data.data_generation_state = int(LocomanipulationSDGDataGenerationState.DROP_OFF_OBJECT)
