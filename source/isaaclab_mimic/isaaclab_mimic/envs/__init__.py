@@ -136,3 +136,79 @@ gym.register(
     kwargs={"env_cfg_entry_point": f"{__name__}.locomanipulation_g1_mimic_env_cfg:LocomanipulationG1MimicEnvCfg"},
     disable_env_checker=True,
 )
+
+##
+# Galbot left arm with a parallel gripper and differential IK
+##
+gym.register(
+    id="Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0",
+    entry_point=f"{__name__}.galbot_stack_ik_rel_mimic_env:IKGalbotCubeStackRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_left_stack_ik_mimic_env_cfg:IKGalbotLeftArmGripperCubeStackRelMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Abs-Mimic-v0",
+    entry_point=f"{__name__}.galbot_stack_ik_abs_mimic_env:IKGalbotCubeStackAbsMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_left_stack_ik_mimic_env_cfg:IKGalbotLeftArmGripperCubeStackAbsMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+##
+# Galbot right arm with suction and differential IK
+##
+gym.register(
+    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic-v0",
+    entry_point=f"{__name__}.galbot_stack_ik_rel_mimic_env:IKGalbotCubeStackRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_suction_stack_ik_mimic_env_cfg:IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic-v0",
+    entry_point=f"{__name__}.galbot_stack_ik_abs_mimic_env:IKGalbotCubeStackAbsMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_suction_stack_ik_mimic_env_cfg:IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+##
+# AgiBot right arm with relative differential IK for toy placement
+##
+gym.register(
+    id="Isaac-Place-Toy2Box-Agibot-Right-Arm-IK-Rel-Mimic-v0",
+    entry_point=f"{__name__}.agibot_place_toy2box_ik_rel_mimic_env:IKAgibotPlaceToy2BoxMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.agibot_place_toy2box_ik_rel_mimic_env_cfg:IKAgibotPlaceToy2BoxMimicEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+##
+# AgiBot left arm with relative differential IK for upright mug placement
+##
+gym.register(
+    id="Isaac-Place-Mug-Agibot-Left-Arm-IK-Rel-Mimic-v0",
+    entry_point=f"{__name__}.pick_place_mimic_env:PickPlaceRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.agibot_place_upright_mug_ik_rel_mimic_env_cfg:IKAgibotPlaceUprightMugMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)

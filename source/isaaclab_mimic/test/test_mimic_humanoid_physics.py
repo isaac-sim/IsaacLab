@@ -76,3 +76,20 @@ def test_gr1t2_mimic_environment_constructs_tasks_without_backend_preparation(mo
     cfg = parse_env_cfg(task, device="cpu", num_envs=1)
     assert not hasattr(cfg, "backend_preparation")
     _construct(monkeypatch, task, cfg)
+
+
+def test_humanoid_sdg_task_uses_ovphysx() -> None:
+    """The steering wheel environment uses standalone PhysX with the robot camera."""
+    from isaaclab_ov.physics import OvPhysxCfg
+
+    import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401 -- registers the SDG task ID
+
+    import isaaclab_tasks  # noqa: F401
+    from isaaclab_tasks.utils import parse_env_cfg
+
+    task = "Isaac-G1-SteeringWheel-Locomanipulation"
+    cfg = parse_env_cfg(task, device="cpu", num_envs=1)
+    assert isinstance(cfg.sim.physics, OvPhysxCfg)
+    for selector in ("physics=physx", "physics=newton_mjwarp"):
+        with pytest.raises(ValueError, match="did not match a selectable preset"):
+            parse_env_cfg(task, device="cpu", num_envs=1, overrides=[selector])

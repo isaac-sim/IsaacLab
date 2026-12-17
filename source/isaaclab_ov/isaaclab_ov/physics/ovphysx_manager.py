@@ -599,6 +599,13 @@ class OvPhysxManager(PhysicsManager):
             if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
                 callback({})
 
+    def request_stage_reload(self) -> None:
+        """Reload the stage on the next non-soft reset, discarding the solver's contact history.
+
+        Retain the existing scene data provider so renderers receive the new physics bindings.
+        """
+        self._warmup_done = False
+
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
 
