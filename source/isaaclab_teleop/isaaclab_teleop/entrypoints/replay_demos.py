@@ -291,14 +291,6 @@ def main():
             f"Got num_envs={num_envs}. Use --num_envs 1 or disable --reset_sim_buffer_each_episode."
         )
 
-    # Mimic registers both Mimic and Skillgen tasks, including unversioned contrib IDs.
-    if (
-        env_name not in gym.registry
-        and gym.envs.registration.parse_env_id(env_name)[1].endswith(("-Mimic", "-Skillgen"))
-        and importlib.util.find_spec("isaaclab_mimic") is not None
-    ):
-        importlib.import_module("isaaclab_mimic.envs")
-
     env_cfg, _ = resolve_task_config(env_name, "")
     env_cfg.scene.num_envs = num_envs
 
@@ -394,6 +386,8 @@ def run_replay_demos_cli(argv: list[str] | None = None) -> int:
     """
     # tasks from installed downstream projects, including for the script and ``isaaclab teleop``
     load_external_tasks()
+    if importlib.util.find_spec("isaaclab_mimic") is not None:
+        importlib.import_module("isaaclab_mimic.envs")
     original_argv = sys.argv
     try:
         _parse_args(argv)

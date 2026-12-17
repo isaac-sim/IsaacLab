@@ -19,12 +19,7 @@ class IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg(IKRelGalbotRightArmSuctionC
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.actions.arm_action.controller = replace(
-            self.actions.arm_action.controller,
-            orientation_weight=0.2,
-            joint_limit_avoidance_gain=0.06,
-        )
-
+        self.translation_limit = self.actions.arm_action.clip["pos_.*"][1]
         # Allow replaying full Mimic trajectories (source + 4 subtask interpolations can exceed 30 s).
         self.episode_length_s = 40.0
         self.datagen_config.name = "demo_src_stack_isaac_lab_task_D0"
@@ -49,7 +44,7 @@ class IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg(IKRelGalbotRightArmSuctionC
                 num_interpolation_steps=25,
             )
             for cube, signal, start, end in (
-                ("cube_2", "grasp_1", (15, 22), (25, 30)),
+                ("cube_2", "grasp_1", (15, 15), (25, 30)),
                 ("cube_1", "stack_1", (0, 0), (22, 28)),
                 ("cube_3", "grasp_2", (0, 0), (28, 33)),
                 ("cube_2", None, (0, 0), (0, 0)),
@@ -68,3 +63,6 @@ class IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg(IKGalbotRightArmSuctionCube
         self.actions.arm_action.controller = replace(self.actions.arm_action.controller, use_relative_mode=False)
         # Limits on incremental motions do not apply to absolute poses.
         self.actions.arm_action.clip = None
+        # Record and annotate relative demonstrations. Absolute targets are generated from them.
+        self.teleop_devices = None
+        self.recording_task = "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic"
