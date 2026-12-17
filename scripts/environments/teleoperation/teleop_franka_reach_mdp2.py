@@ -5,8 +5,9 @@
 
 """Move the hand of the MDP2 Franka Reach task from the keyboard.
 
-The task is ``Isaac-Reach-Franka-MDP2`` with one more action, through which the operator gives its arm action. The
-zero-action agent steps it; the keyboard needs a visualizer window:
+The task is ``Isaac-Reach-Franka-MDP2`` with one more action, through which the operator gives its arm action, and
+without its time limit, so that an episode lasts until the operator resets it or the hand reaches the commanded
+pose. The zero-action agent steps it; the keyboard needs a visualizer window:
 
 .. code-block:: bash
 
@@ -86,6 +87,7 @@ class FrankaReachKeyboardEnvCfg(FrankaReachEnvCfg):
                 retarget=arm_action,
             ),
         },
+        terminations={**TASK.terminations, "time_out": None},  # The operator takes the time that the reach needs
     )
 
 
