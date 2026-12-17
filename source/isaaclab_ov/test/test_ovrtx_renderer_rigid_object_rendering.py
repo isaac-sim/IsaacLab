@@ -283,7 +283,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
                 if not soft:
                     UsdPhysics.MassAPI(sim.stage.GetPrimAtPath("/World/envs/env_0/Body")).GetMassAttr().Set(2.0)
                     sim.stage.GetPrimAtPath("/World/envs/env_0/Body").GetAttribute("xformOp:scale").Set((1, 1, 2))
-                    sim.backend_manager.request_stage_reload()
+                    sim.backend_manager._request_stage_reload()
                 sim.reset(soft=soft)
                 scene.reset()
                 sim.backend_manager.set_gravity((0.0, 0.0, 0.0))

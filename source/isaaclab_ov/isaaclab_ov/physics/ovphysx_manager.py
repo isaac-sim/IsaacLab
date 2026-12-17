@@ -437,6 +437,7 @@ class OvPhysxManager(PhysicsManager):
         """Native resource borrowed from the context registry after warmup."""
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
+        self._last_reset_step: int | None = None
         self._requires_full_stage: bool = False
         self._collision_filter = None
         # Whether the exported full stage still needs the collision policy compiled into it.
@@ -599,7 +600,7 @@ class OvPhysxManager(PhysicsManager):
             if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
                 callback({})
 
-    def request_stage_reload(self) -> None:
+    def _request_stage_reload(self) -> None:
         """Reload the stage on the next non-soft reset, discarding the solver's contact history.
 
         Retain the existing scene data provider so renderers receive the new physics bindings.
@@ -620,6 +621,11 @@ class OvPhysxManager(PhysicsManager):
         before replacing the attached stage so listeners discard stale bindings.
         """
         if not soft:
+            # A recording restores poses and velocities, but not solver contacts.
+            # Forward-only projections at the same physics step share a single reload.
+            step = self._sim.get_physics_step_count() if self._sim is not None else 0
+            if self._last_reset_step is not None and self._last_reset_step != step:
+                self._request_stage_reload()
             if not self._warmup_done:
                 if self.backend is not None and self.backend.stage is not None:
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
@@ -627,6 +633,7 @@ class OvPhysxManager(PhysicsManager):
             elif not self.backend.owns_scene:
                 self._initialize_physics_consumers()
             self.dispatch_event(PhysicsEvent.PHYSICS_READY, payload={})
+            self._last_reset_step = step
         self.kinematics_dirty = True
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1

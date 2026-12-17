@@ -6,6 +6,7 @@
 
 import argparse
 import contextlib
+import importlib.util
 import logging
 import os
 import sys
@@ -283,7 +284,7 @@ def main():
         raise ValueError("Task/env name was not specified nor found in the dataset.")
 
     env_name = args_cli.task.split(":")[-1]
-    if env_name == "Isaac-G1-SteeringWheel-Locomanipulation" and env_name not in gym.registry:
+    if importlib.util.find_spec("isaaclab_mimic") is not None:
         import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401
 
     num_envs = args_cli.num_envs

@@ -908,7 +908,7 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
         for rebuild in (False, True):
             events.clear()
             if rebuild:
-                manager.request_stage_reload()
+                manager._request_stage_reload()
             sim.reset()
             construction = [("model_init", (False, False))] if rebuild else []
             assert events == construction + [
