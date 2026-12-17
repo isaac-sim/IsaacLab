@@ -28,7 +28,7 @@ class _SimStub:
     def reset(self):
         pass
 
-    def render(self):
+    def step_visualization(self):
         pass
 
 

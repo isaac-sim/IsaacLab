@@ -456,7 +456,7 @@ class ManagerBasedEnv:
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -468,7 +468,7 @@ class ManagerBasedEnv:
             # Wait for assets to finish loading (PhysX-specific)
             if hasattr(self.sim.backend_manager, "assets_loading"):
                 while self.sim.backend_manager.assets_loading():
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         # return observations
         return self.obs_buf, self.extras
@@ -520,7 +520,7 @@ class ManagerBasedEnv:
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -568,9 +568,8 @@ class ManagerBasedEnv:
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: evaluated once per step rather than once per physics substep
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
         steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
@@ -579,10 +578,10 @@ class ManagerBasedEnv:
             if not self._physics_handles_actions:
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # Skip visualizers that pump the application loop when rendering is disabled.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step: step interval event

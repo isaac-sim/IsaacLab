@@ -85,7 +85,7 @@ End-of-replay termination:
     again. The USD stage is loaded only once.
 
 Stats output:
-    The wall-clock deltas between successive ``env.sim.render()`` calls
+    The wall-clock deltas between successive ``env.sim.step_visualization()`` calls
     produced during the active window are recorded as a per-rendered-frame
     interval series (N gated renders produce N-1 samples). Pre-START
     render-only frames, warmup ticks, and post-quit render-only
@@ -100,7 +100,7 @@ Stats output:
     blocks stay self-consistent: ``fps.mean`` equals ``1000 /
     cpu_frame_time_ms.mean`` (harmonic mean of FPS = total frames /
     total step time). Each interval is the wall-clock delta between
-    successive ``env.sim.render`` calls, so a run needs at least two
+    successive ``env.sim.step_visualization`` calls, so a run needs at least two
     rendered frames during the active window to contribute.
     OVXR owns rendering independently, so application render-call timing
     statistics remain empty for OVXR replays. A replay without
@@ -168,7 +168,7 @@ Stats output:
               "input_exhausted": false,  # true at the end of the recorded hand data
               "replay_complete": false,  # ... when the applied actions changed
               "recorded_hand_frames": null,  # counted with --require_hand_replay_data
-              "cpu_frame_time_ms": {  # per-render ms (wall time between sim.render calls)
+              "cpu_frame_time_ms": {  # per-render ms (wall time between sim.step_visualization calls)
                 "mean": ..., "p50": ..., "p90": ..., "p95": ..., "p99": ...,
                 "min": ..., "max": ..., "stddev": ..., "n": ...
               },
@@ -465,7 +465,7 @@ class _RunStats:
     """Per-replay performance + outcome record.
 
     ``active_frame_times_ms`` is the per-rendered-frame series: wall-clock
-    deltas between successive :meth:`SimulationContext.render` calls
+    deltas between successive :meth:`SimulationContext.step_visualization` calls
     produced from inside ``env.step`` during the active window
     (post-START, pre-terminator). Pre-START render-only frames, warmup
     ticks, and post-quit render-only spin-down are excluded so the
@@ -1342,7 +1342,7 @@ def _run_single_replay(  # noqa: C901
     # on exceptions, since ``env`` is shared across the multi-run batch.
     sampling_active: list[bool] = [False]
     last_gated_render_ts: list[float | None] = [None]
-    _orig_sim_render = env.sim.render
+    _orig_sim_render = env.sim.step_visualization
 
     def _timed_sim_render(*args, **kwargs):
         result = _orig_sim_render(*args, **kwargs)
@@ -1355,11 +1355,11 @@ def _run_single_replay(  # noqa: C901
 
     @contextmanager
     def _patched_sim_render():
-        env.sim.render = _timed_sim_render
+        env.sim.step_visualization = _timed_sim_render
         try:
             yield
         finally:
-            env.sim.render = _orig_sim_render
+            env.sim.step_visualization = _orig_sim_render
 
     with _patched_sim_render(), teleop_interface:
         # Mirror the reset sequence used by ``record_demos.py``: ``sim.reset()``
@@ -1652,7 +1652,7 @@ def main() -> int:
         batch finishes.
 
     Stats output:
-        Each ``env.sim.render()`` call made from within an active
+        Each ``env.sim.step_visualization()`` call made from within an active
         ``env.step()``, after the first, contributes one CPU frame-time
         sample (the ``perf_counter`` delta in ms since the previous such
         render). At the end of

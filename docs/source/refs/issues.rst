@@ -91,7 +91,7 @@ its pose:
 
     # note: the number of steps might vary depending on how complicated the scene is.
     for _ in range(12):
-        sim.render()
+        sim.step_visualization()
 
 .. _known-issues-ovrtx-gaussian-cold-cache:
 

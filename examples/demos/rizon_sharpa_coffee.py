@@ -46,7 +46,7 @@ def main() -> None:
         if cfg.sim.visualizer_cfgs and cfg.grains_per_particle:
             env.rendering = CoffeeRendering(env, voxel_size=cfg.voxel_size)
         if cfg.sim.visualizer_cfgs:
-            env.sim.render()
+            env.sim.step_visualization()
         controller = CoffeeScoopDemo(env)
         camera = (
             _SpoonCamera(env.sim.visualizers, show_cup=cfg.water_enabled)
@@ -65,7 +65,7 @@ def main() -> None:
                     if camera is not None:
                         camera.reset()
                 if controller.finished or step >= args.max_steps:
-                    env.sim.render()
+                    env.sim.step_visualization()
                     continue
                 action = controller.compute()
                 if camera is not None:

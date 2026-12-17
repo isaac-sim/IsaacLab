@@ -350,7 +350,7 @@ def eval_policy(
         )
         env.recorder_manager.reset(env_ids=[0])
         env.reset_to(projected, is_relative=True)
-        env.sim.render()
+        env.sim.step_visualization()
         env.obs_buf = env.observation_manager.compute()
 
     step = 0

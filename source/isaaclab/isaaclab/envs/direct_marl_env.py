@@ -348,7 +348,7 @@ class DirectMARLEnv(gym.Env):
         self.sim.forward()
         if self.has_rtx_sensors:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         # update observations and the list of current agents (sorted as in possible_agents)
         self.obs_dict = self._compute_observations()
@@ -402,9 +402,8 @@ class DirectMARLEnv(gym.Env):
         # process actions
         self._pre_physics_step(actions)
 
-        # check if we need to do rendering within the physics loop
-        # note: uses cached property to avoid settings lookup every step
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
         steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
@@ -412,10 +411,10 @@ class DirectMARLEnv(gym.Env):
             self._sim_step_counter += steps_per_call
             self._apply_action()
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # Skip visualizers that pump the application loop when rendering is disabled.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -446,9 +445,9 @@ class DirectMARLEnv(gym.Env):
                     self.extras[agent]["final_obs"] = obs
             self._reset_idx(reset_env_ids)
             self.sim.forward()
-            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -524,7 +523,7 @@ class DirectMARLEnv(gym.Env):
         # run a rendering step of the simulator
         # if we have rtx sensors, we do not need to render again since step already rendered
         if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings

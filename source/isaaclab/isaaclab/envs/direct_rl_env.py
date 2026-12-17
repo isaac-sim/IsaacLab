@@ -336,13 +336,13 @@ class DirectRLEnv(gym.Env):
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         if self.cfg.wait_for_textures and self.has_rtx_sensors:
             # Wait for assets to finish loading (PhysX-specific)
             if hasattr(self.sim.backend_manager, "assets_loading"):
                 while self.sim.backend_manager.assets_loading():
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         # return observations
         # store the buffer like step() does, so consumers can read the latest observations
@@ -391,9 +391,8 @@ class DirectRLEnv(gym.Env):
         # process actions
         self._pre_physics_step(action)
 
-        # check if we need to do rendering within the physics loop
-        # note: uses cached property to avoid settings lookup every step
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
         steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
@@ -401,10 +400,10 @@ class DirectRLEnv(gym.Env):
             self._sim_step_counter += steps_per_call
             self._apply_action()
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # Skip visualizers that pump the application loop when rendering is disabled.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -431,15 +430,20 @@ class DirectRLEnv(gym.Env):
                 raise RuntimeError(
                     "Mask-native reset overrides must return reset indices when compute_final_obs is enabled."
                 )
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
+            if (
+                self.render_enabled
+                and needs_visualization_step
+                and self.has_rtx_sensors
+                and self.cfg.num_rerenders_on_reset > 0
+            ):
                 raise RuntimeError(
                     "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
                 )
         elif len(reset_env_ids) > 0:
             self.sim.forward()
-            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -491,7 +495,7 @@ class DirectRLEnv(gym.Env):
         # run a rendering step of the simulator
         # if we have rtx sensors, we do not need to render again since step already rendered
         if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings

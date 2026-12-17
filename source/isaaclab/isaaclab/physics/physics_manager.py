@@ -615,7 +615,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def pre_render(self) -> None:
         """Sync deferred physics state to the rendering backend.
 
-        Called by :meth:`~isaaclab.sim.SimulationContext.render` before cameras
+        Called by :meth:`~isaaclab.sim.SimulationContext.step_visualization` before cameras
         and visualizers read scene data. The default implementation is a no-op.
         Backends that defer transform writes (e.g. Newton's dirty-flag pattern)
         should override this to flush pending updates.
@@ -623,7 +623,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         pass
 
     def after_visualizers_render(self) -> None:
-        """Hook after visualizers have stepped during :meth:`~isaaclab.sim.SimulationContext.render`.
+        """Hook after visualizers have stepped during :meth:`~isaaclab.sim.SimulationContext.step_visualization`.
 
         Use for physics-backend sync (e.g. fabric) if needed. Default is a no-op.
         """

@@ -190,7 +190,7 @@ def update_idle_presentation(env: Any, presentation: OvxrPresentation | None, *,
     while physics is paused.
     """
     if presentation is None:
-        env.sim.render()
+        env.sim.step_visualization()
     else:
         presentation.publish(env, changed=True, report_timing=report_timing)
 
