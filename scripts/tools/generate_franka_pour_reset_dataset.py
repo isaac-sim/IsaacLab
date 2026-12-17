@@ -273,12 +273,10 @@ def _grasp_objective(
     return (distance_score + inversion + target_score) / 3.0
 
 
-def _tabletop_bounds(env: FrankaPourEnv, source_env_path: str) -> tuple[torch.Tensor, torch.Tensor]:
+def _tabletop_bounds(env: FrankaPourEnv) -> tuple[torch.Tensor, torch.Tensor]:
     from pxr import Usd, UsdGeom
 
-    import isaaclab.sim as sim_utils
-
-    prim = sim_utils.get_current_stage().GetPrimAtPath(f"{source_env_path.rstrip('/')}/Table/Collisions/Cube")
+    prim = env.sim.stage.GetPrimAtPath(f"{env.scene.env_prim_paths[0]}/Table/Collisions/Cube")
     if not prim.IsValid():
         raise RuntimeError("Could not find the SeattleLab tabletop collision prim.")
     cache = UsdGeom.BBoxCache(
@@ -626,24 +624,23 @@ class _Generator:
             NewtonIKSolverCfg,
         )
 
-        import isaaclab.sim as sim_utils
         from isaaclab import cloner
 
-        plan = sim_utils.SimulationContext.instance().get_clone_plan()
+        plan = self.env.sim.get_clone_plan()
         sources = cloner.path.get_asset_prototype_paths(plan)
         asset_ids = cloner.path.get_asset_prototypes(plan, self.env._robot.cfg.prim_path)
         source_path = next(sources[index] for index in asset_ids if sources[index] is not None)
-        source_builder = copy_newton_clone_source(source_path)
+        source_builder = copy_newton_clone_source(source_path, sim=self.env.sim)
         prototype_xform = wp.transform(wp.vec3(*(-self.env.env_origins[0]).tolist()), wp.quat_identity())
         self.prototype = newton.ModelBuilder(up_axis=source_builder.up_axis)
         self.prototype.add_builder(source_builder, xform=prototype_xform)
         if not any("/Table/" in str(label) or str(label).endswith("/Table") for label in self.prototype.shape_label):
             asset_ids = cloner.path.get_asset_prototypes(plan, self.env.scene["table"].cfg.prim_path)
             table_source = next(sources[index] for index in asset_ids if sources[index] is not None)
-            self.prototype.add_builder(copy_newton_clone_source(table_source), xform=prototype_xform)
+            self.prototype.add_builder(copy_newton_clone_source(table_source, sim=self.env.sim), xform=prototype_xform)
         if not any("/Table/" in str(label) or str(label).endswith("/Table") for label in self.prototype.shape_label):
             raise RuntimeError("The reset generator requires the SeattleLab table collision geometry.")
-        self.support_lower, self.support_upper = _tabletop_bounds(self.env, source_path)
+        self.support_lower, self.support_upper = _tabletop_bounds(self.env)
         self.ik_model = self.prototype.finalize(device=str(self.device))
 
         body_names = [str(label).rsplit("/", 1)[-1] for label in self.ik_model.body_label]

@@ -91,6 +91,7 @@ _ARM_HOME = (
     1.40047050,
     0.21146376,
 )
+FRANKA_POUR_TCP_OFFSET = (0.0, 0.0, 0.107)
 _GRIPPER_OPEN_POSITION = 0.04
 _SOURCE_CUP_POSITION = (0.5, 0.0, 0.0)
 _TARGET_CUP_POSITION = (0.5, -0.18, 0.0)
@@ -103,42 +104,25 @@ _MPM_VOXEL_SIZE = 0.015
 _MPM_PARTICLES_PER_CELL = 2.5
 
 
-def _source_cup_asset_cfg() -> RigidObjectCfg:
-    """Build the source-cup asset authored by the task scene."""
+def _cup_asset_cfg(
+    name: Literal["Source", "Target"], position: tuple[float, float, float], friction: float
+) -> RigidObjectCfg:
+    """The source is dynamic and the receiver is fixed. Both come from the same USD."""
+    source = name == "Source"
     return RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/SourceCup",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=_SOURCE_CUP_POSITION, rot=(0.0, 0.0, 0.0, 1.0)),
+        prim_path=f"{{ENV_REGEX_NS}}/{name}Cup",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=position, rot=(0.0, 0.0, 0.0, 1.0)),
         spawn=UsdFileCfg(
             usd_path=FRANKA_POUR_CUPS_USD_PATH,
-            variants={"cupType": "source"},
-            mass_props=MassCfg(mass=_SOURCE_CUP_MASS),
-            rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=False),
-            physics_material=RigidBodyMaterialBaseCfg(
-                static_friction=_SOURCE_CUP_GRASP_FRICTION,
-                dynamic_friction=_SOURCE_CUP_GRASP_FRICTION,
-            ),
+            variants={"cupType": name.lower()},
+            mass_props=MassCfg(mass=_SOURCE_CUP_MASS) if source else None,
+            rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=not source),
+            physics_material=RigidBodyMaterialBaseCfg(static_friction=friction, dynamic_friction=friction),
         ),
     )
 
 
-def _target_cup_asset_cfg() -> RigidObjectCfg:
-    """Build the receiver asset authored by the task scene."""
-    return RigidObjectCfg(
-        prim_path="{ENV_REGEX_NS}/TargetCup",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=_TARGET_CUP_POSITION, rot=(0.0, 0.0, 0.0, 1.0)),
-        spawn=UsdFileCfg(
-            usd_path=FRANKA_POUR_CUPS_USD_PATH,
-            variants={"cupType": "target"},
-            rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=True),
-            physics_material=RigidBodyMaterialBaseCfg(
-                static_friction=_TARGET_CUP_FRICTION,
-                dynamic_friction=_TARGET_CUP_FRICTION,
-            ),
-        ),
-    )
-
-
-def _media_asset_cfg() -> MPMObjectCfg:
+def pour_media(*, particles_per_cell: float = _MPM_PARTICLES_PER_CELL) -> MPMObjectCfg:
     """Build the source-cup particle grid authored by the task scene."""
     return build_media_object_cfg(
         cup_pos=_SOURCE_CUP_POSITION,
@@ -150,12 +134,15 @@ def _media_asset_cfg() -> MPMObjectCfg:
         fill_level=_MEDIA_FILL_LEVEL,
         fill_resolution=_MEDIA_FILL_RESOLUTION,
         voxel_size=_MPM_VOXEL_SIZE,
-        particles_per_cell=_MPM_PARTICLES_PER_CELL,
+        particles_per_cell=particles_per_cell,
         collider_margin=MPM_COLLIDER_MARGIN,
         material=MPMParticleMaterialCfg(
             density=1500.0,
             friction=0.7,
             yield_pressure=1.0e12,
+            # This sand has no hardening. Accumulating unused plastic volume changes can overflow during a pour.
+            hardening_rate=0.0,
+            softening_rate=0.0,
         ),
     )
 
@@ -239,7 +226,7 @@ class _PourSolverTree:
     media_solver: MPMSolverCfg
 
 
-def _resolve_pour_solver_tree(cfg: FrankaPourResetDatasetEnvCfg) -> _PourSolverTree:
+def _resolve_pour_solver_tree(cfg: PourWorldCfg) -> _PourSolverTree:
     """Resolve and type-check the task's unique rigid, MPM, and proxy entries."""
     physics_cfg = cfg.sim.physics
     if not isinstance(physics_cfg, NewtonCfg):
@@ -266,14 +253,10 @@ def _resolve_pour_solver_tree(cfg: FrankaPourResetDatasetEnvCfg) -> _PourSolverT
     )
 
 
-def _mpm_solver_cfg(cfg: FrankaPourResetDatasetEnvCfg) -> MPMSolverCfg:
-    """Return the task's MPM solver configuration."""
-    return _resolve_pour_solver_tree(cfg).media_solver
-
-
-def _resolve_mpm_cell_cap(cfg: FrankaPourResetDatasetEnvCfg) -> int:
-    """Resolve the total MPM active-cell capacity for all independent worlds."""
-    solver_cfg = _mpm_solver_cfg(cfg)
+def configure_mpm_capacities(cfg: PourWorldCfg) -> None:
+    """Resolve the fill and active-cell budget once after applying world and solver overrides."""
+    _configure_media_fill(cfg)
+    solver_cfg = _resolve_pour_solver_tree(cfg).media_solver
     if cfg.mpm_cell_cap_override is not None:
         capacity = int(cfg.mpm_cell_cap_override)
     elif solver_cfg.grid_type == "sparse":
@@ -288,18 +271,11 @@ def _resolve_mpm_cell_cap(cfg: FrankaPourResetDatasetEnvCfg) -> int:
         capacity = int(solver_cfg.max_active_cell_count)
     if capacity <= 0:
         raise ValueError("The resolved MPM active-cell capacity must be positive.")
-    return capacity
+    # Leave hierarchy caps automatic. Spilled particles can require one leaf per active cell.
+    solver_cfg.max_active_cell_count = capacity
 
 
-def configure_mpm_capacities(cfg: FrankaPourResetDatasetEnvCfg) -> None:
-    """Resolve world-count-dependent MPM capacities after command-line overrides."""
-    _configure_media_fill(cfg)
-    solver_cfg = _mpm_solver_cfg(cfg)
-    solver_cfg.max_active_cell_count = _resolve_mpm_cell_cap(cfg)
-    # Leave sparse hierarchy caps automatic: spilled particles can require one leaf per active cell.
-
-
-def _configure_media_fill(cfg: FrankaPourResetDatasetEnvCfg) -> None:
+def _configure_media_fill(cfg: PourWorldCfg) -> None:
     """Resolve fill-level-dependent media bounds after command-line overrides."""
     cfg.scene.media.init_state.pos = tuple(cfg.scene.source_cup.init_state.pos)
     cfg.scene.media.init_state.rot = tuple(cfg.scene.source_cup.init_state.rot)
@@ -355,9 +331,9 @@ class PourSceneCfg(InteractiveSceneCfg):
     robot.init_state.joint_pos.update(dict(zip(_ARM_JOINT_NAMES, _ARM_HOME, strict=True)))
     robot.init_state.joint_pos["panda_finger_joint.*"] = _GRIPPER_OPEN_POSITION
 
-    source_cup: RigidObjectCfg = _source_cup_asset_cfg()
-    target_cup: RigidObjectCfg = _target_cup_asset_cfg()
-    media: MPMObjectCfg = _media_asset_cfg()
+    source_cup: RigidObjectCfg = _cup_asset_cfg("Source", _SOURCE_CUP_POSITION, _SOURCE_CUP_GRASP_FRICTION)
+    target_cup: RigidObjectCfg = _cup_asset_cfg("Target", _TARGET_CUP_POSITION, _TARGET_CUP_FRICTION)
+    media: MPMObjectCfg = pour_media()
 
 
 @configclass
@@ -523,11 +499,81 @@ class ResetDatasetCurriculumCfg:
     reset_dataset = CurrTerm(func=mdp.PourResetDatasetCurriculum)
 
 
-@configclass
-class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
-    """Registered Franka Pour task using an externally generated reset dataset."""
+def pour_physics(*, mpm_substeps: int = 2) -> NewtonCfg:
+    """Build the coupled MJWarp and MPM solver for the two cups."""
+    return NewtonCfg(
+        solver_cfg=CouplerProxyCfg(
+            entries=[
+                CouplerEntryCfg(
+                    name=RIGID_ENTRY,
+                    solver_cfg=MJWarpSolverCfg(
+                        use_mujoco_contacts=False,
+                        integrator="implicitfast",
+                        # njmax must exceed the maximum per-world constraint count.
+                        njmax=2560,
+                        nconmax=400,
+                    ),
+                    bodies=[
+                        r"{ENV_REGEX_NS}/Robot",
+                        r"{ENV_REGEX_NS}/SourceCup",
+                        r"{ENV_REGEX_NS}/TargetCup",
+                    ],
+                    include_static_shapes=True,
+                    substeps=3,
+                ),
+                CouplerEntryCfg(
+                    name=MPM_ENTRY,
+                    solver_cfg=MPMSolverCfg(
+                        voxel_size=_MPM_VOXEL_SIZE,
+                        grid_type="sparse",
+                        grid_padding=0,
+                        max_active_cell_count=-1,
+                        strain_basis="P0",
+                        transfer_scheme="apic",
+                        max_iterations=24,
+                        tolerance=1.0e-4,
+                        warmstart_mode="auto",
+                        velocity_basis="Q1",
+                        collider_basis="pic27",
+                        collider_velocity_mode="forward",
+                        solver="jacobi",
+                        separate_worlds=True,
+                    ),
+                    bodies=[SPILL_FLOOR_LABEL_PATTERN],
+                    all_particles=True,
+                    include_static_shapes=False,
+                    include_child_joints=False,
+                    substeps=mpm_substeps,
+                    in_place=True,
+                ),
+            ],
+            proxies=[
+                CouplerProxyMappingCfg(
+                    source=RIGID_ENTRY,
+                    destination=MPM_ENTRY,
+                    bodies=[r"{ENV_REGEX_NS}/SourceCup", r"{ENV_REGEX_NS}/TargetCup"],
+                    # Represent the supported or grasp-constrained 50 g cup as 50 kg only in
+                    # MPM's proxy view so the roughly 140 g payload cannot create unphysical recoil.
+                    mass_scale=1000.0,
+                    # Synchronize MPM colliders from the rigid solver's end pose so particle
+                    # reactions do not lag behind a cup resting on the table.
+                    mode="staggered",
+                    # Filter particle feedback to prevent oscillation of the light cup.
+                    proxy_relaxation=0.1,
+                    collision_pipeline=None,
+                )
+            ],
+            iterations=1,
+        ),
+        collision_cfg=NewtonCollisionPipelineCfg(soft_contact_max=0),
+        num_substeps=2,
+        use_cuda_graph=True,
+    )
 
-    class_type: type | str = "{DIR}.pour_env:FrankaPourEnv"
+
+@configclass
+class PourWorldCfg:
+    """Scene, contact and allocation settings shared by Franka pouring tasks."""
 
     scene: PourSceneCfg = PourSceneCfg(num_envs=2, env_spacing=2.5)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
@@ -538,15 +584,8 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
             cameras=[TrackingCameraCfg(eye=(1.4, 1.4, 0.9), lookat=(0.5, 0.0, 0.1))],
         )
     )
-    observations: ResetDatasetObservationsCfg = ResetDatasetObservationsCfg()
-    actions: ActionsCfg = ActionsCfg()
-    rewards: ResetDatasetRewardsCfg = ResetDatasetRewardsCfg()
-    terminations: TerminationsCfg = TerminationsCfg()
-    events: EventsCfg = EventsCfg()
-    curriculum: ResetDatasetCurriculumCfg = ResetDatasetCurriculumCfg()
-
     tcp_body_name: str = "panda_hand"
-    tcp_offset_pos: tuple[float, float, float] = (0.0, 0.0, 0.107)
+    tcp_offset_pos: tuple[float, float, float] = FRANKA_POUR_TCP_OFFSET
     tcp_offset_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
     grasp_contact_ke: float = 1.0e5
     grasp_contact_kd: float = 5.0e2
@@ -555,6 +594,24 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
 
     source_fill_level: float = _MEDIA_FILL_LEVEL
     """Initial source-cup fill height as a fraction of the usable cavity height."""
+
+    particle_max_velocity: float = 10.0
+    mpm_cell_capacity_alignment: int = 512
+    mpm_cell_cap_override: int | None = None
+
+
+@configclass
+class FrankaPourResetDatasetEnvCfg(PourWorldCfg, ManagerBasedRLEnvCfg):
+    """Registered Franka Pour task using an externally generated reset dataset."""
+
+    class_type: type | str = "{DIR}.pour_env:FrankaPourEnv"
+
+    observations: ResetDatasetObservationsCfg = ResetDatasetObservationsCfg()
+    actions: ActionsCfg = ActionsCfg()
+    rewards: ResetDatasetRewardsCfg = ResetDatasetRewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
+    curriculum: ResetDatasetCurriculumCfg = ResetDatasetCurriculumCfg()
 
     pour_target_frac: float = 0.70
     """Fraction of the initial particles that must reach the receiver for success."""
@@ -571,10 +628,6 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
     state_bound_max_cup_angular_velocity: float = 50.0
     particle_workspace_lower_bound: tuple[float, float, float] = (-1.0, -1.0, -1.10)
     particle_workspace_upper_bound: tuple[float, float, float] = (1.5, 1.0, 1.5)
-
-    particle_max_velocity: float = 10.0
-    mpm_cell_capacity_alignment: int = 512
-    mpm_cell_cap_override: int | None = None
 
     reset_dataset_path: str = FRANKA_POUR_RESET_DATASET_ASSET_ID
     reset_dataset_content_sha256: str | None = None
@@ -598,73 +651,7 @@ class FrankaPourResetDatasetEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1.0 / 120.0
         self.sim.render_interval = self.decimation
         self.sim.use_newton_actuators = True
-        self.sim.physics = NewtonCfg(
-            solver_cfg=CouplerProxyCfg(
-                entries=[
-                    CouplerEntryCfg(
-                        name=RIGID_ENTRY,
-                        solver_cfg=MJWarpSolverCfg(
-                            use_mujoco_contacts=False,
-                            integrator="implicitfast",
-                            # njmax must exceed the maximum per-world constraint count.
-                            njmax=2560,
-                            nconmax=400,
-                        ),
-                        bodies=[
-                            r"{ENV_REGEX_NS}/Robot",
-                            r"{ENV_REGEX_NS}/SourceCup",
-                            r"{ENV_REGEX_NS}/TargetCup",
-                        ],
-                        include_static_shapes=True,
-                        substeps=3,
-                    ),
-                    CouplerEntryCfg(
-                        name=MPM_ENTRY,
-                        solver_cfg=MPMSolverCfg(
-                            voxel_size=_MPM_VOXEL_SIZE,
-                            grid_type="sparse",
-                            grid_padding=0,
-                            max_active_cell_count=-1,
-                            strain_basis="P0",
-                            transfer_scheme="apic",
-                            max_iterations=24,
-                            tolerance=1.0e-4,
-                            warmstart_mode="auto",
-                            velocity_basis="Q1",
-                            collider_basis="pic27",
-                            collider_velocity_mode="forward",
-                            solver="jacobi",
-                            separate_worlds=True,
-                        ),
-                        bodies=[SPILL_FLOOR_LABEL_PATTERN],
-                        all_particles=True,
-                        include_static_shapes=False,
-                        include_child_joints=False,
-                        # The tall source payload needs a smaller MPM step than the coupled rigid solve.
-                        substeps=2,
-                        in_place=True,
-                    ),
-                ],
-                proxies=[
-                    CouplerProxyMappingCfg(
-                        source=RIGID_ENTRY,
-                        destination=MPM_ENTRY,
-                        bodies=[r"{ENV_REGEX_NS}/SourceCup", r"{ENV_REGEX_NS}/TargetCup"],
-                        # Represent the supported or grasp-constrained 50 g cup as 50 kg only in
-                        # MPM's proxy view so the roughly 140 g payload cannot create unphysical recoil.
-                        mass_scale=1000.0,
-                        # Synchronize MPM colliders from the rigid solver's end pose so particle
-                        # reactions do not lag behind a cup resting on the table.
-                        mode="staggered",
-                        collision_pipeline=None,
-                    )
-                ],
-                iterations=1,
-            ),
-            collision_cfg=NewtonCollisionPipelineCfg(soft_contact_max=0),
-            num_substeps=2,
-            use_cuda_graph=True,
-        )
+        self.sim.physics = pour_physics()
 
     def validate_config(self) -> None:
         """Validate runtime values that otherwise fail with opaque errors."""
@@ -824,10 +811,14 @@ def _float32(value: float) -> float:
 
 
 def _reset_dataset_task_contract(cfg: FrankaPourResetDatasetEnvCfg) -> dict[str, Any]:
+    gripper = cfg.actions.gripper_action
+    return pour_reset_contract(cfg, gripper.close_position, gripper.contact_min_deflection)
+
+
+def pour_reset_contract(cfg: PourWorldCfg, close_position: float, contact_min_deflection: float) -> dict[str, Any]:
     """Return the runtime values required to interpret generated reset states."""
     source_half = tuple(_float32(value) for value in SOURCE_CUP_GEOMETRY.outer_half_extents)
     target_half = tuple(_float32(value) for value in TARGET_CUP_GEOMETRY.outer_half_extents)
-    gripper_action = cfg.actions.gripper_action
     gripper_open_pos = cfg.scene.robot.init_state.joint_pos["panda_finger_joint.*"]
 
     return {
@@ -843,8 +834,8 @@ def _reset_dataset_task_contract(cfg: FrankaPourResetDatasetEnvCfg) -> dict[str,
         "tcp_offset_pos": tuple(float(value) for value in cfg.tcp_offset_pos),
         "tcp_offset_rot": tuple(float(value) for value in cfg.tcp_offset_rot),
         "gripper_open_pos": float(gripper_open_pos),
-        "gripper_grasp_reset_target": float(gripper_action.close_position),
-        "gripper_contact_min_deflection": float(gripper_action.contact_min_deflection),
+        "gripper_grasp_reset_target": float(close_position),
+        "gripper_contact_min_deflection": float(contact_min_deflection),
         "collider_margin": float(cfg.collider_margin),
         "mpm_collider_margin": MPM_COLLIDER_MARGIN,
     }

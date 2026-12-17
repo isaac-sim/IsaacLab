@@ -90,8 +90,9 @@ post-step projection is not supported inside a coupled MPM entry; contact is res
 solve.
 
 The proxy presents the supported or grasp-constrained 50 g source cup as 50 kg to the MPM collision
-view. This prevents the roughly 140 g payload from producing unphysical rigid-cup recoil without
-changing the cup's authored mass or the robot dynamics in MJWarp.
+view. The staggered proxy uses `proxy_relaxation=0.1` to blend 10% of each new force estimate
+with 90% of the previous one. This keeps the roughly 140 g payload coupled to the cup and
+damps the oscillation that can otherwise tip a filled cup at rest. The cup remains 50 g in MJWarp.
 
 `env.pour_target_frac` independently sets the fraction of the initial payload that must be inside
 the receiver. Success is normalized by the live particle count, so changing the source fill does
