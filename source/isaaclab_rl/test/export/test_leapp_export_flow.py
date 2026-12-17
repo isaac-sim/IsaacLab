@@ -29,6 +29,7 @@ from leapp_test_tasks import MANAGER_TASK
 
 from isaaclab.envs import DirectRLEnv
 from isaaclab.managers import ActionManager, ObservationManager
+from isaaclab.test.utils import DeviceScope, test_devices
 
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
 
@@ -153,6 +154,38 @@ def test_leapp_export_flow(
     backend: str, task: str, checkpoint_task: str, direct: bool, policy_kind: str, tmp_path: Path, monkeypatch
 ):
     """Load a native checkpoint, export the real backend policy, and replay changed observations."""
+    _check_export_flow(backend, task, checkpoint_task, direct, policy_kind, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize("export_method", ["jit-script", "jit-trace"])
+def test_leapp_torchscript_cuda(export_method: str, device: str, tmp_path: Path, monkeypatch):
+    """Replay CUDA-captured TorchScript policies without moving their inputs away from their weights."""
+    _check_export_flow(
+        "rsl_rl",
+        _UR10_TASK,
+        _UR10_TASK,
+        False,
+        "default",
+        tmp_path,
+        monkeypatch,
+        device=device,
+        export_method=export_method,
+    )
+
+
+def _check_export_flow(
+    backend: str,
+    task: str,
+    checkpoint_task: str,
+    direct: bool,
+    policy_kind: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    device: str = "cpu",
+    export_method: str = "onnx-dynamo",
+) -> None:
     from leapp import InferenceManager
 
     from isaaclab_rl.entrypoints.backends import export_rl_games, export_rsl_rl, export_sb3, export_skrl
@@ -182,7 +215,11 @@ def test_leapp_export_flow(
         _DirectTensorEnv(env_cfg, task=task, checkpoint_task=checkpoint_task, backend=backend)
         if direct
         else TensorManagerEnv(
-            env_cfg, task=task, backend=backend, width=_CheckpointEnv(checkpoint_task, backend).num_actions
+            env_cfg,
+            task=task,
+            backend=backend,
+            width=_CheckpointEnv(checkpoint_task, backend).num_actions,
+            device=device,
         )
     )
     if not direct:
@@ -219,7 +256,7 @@ def test_leapp_export_flow(
             "--checkpoint",
             str(checkpoint),
             "--device",
-            "cpu",
+            device,
             "--export_save_path",
             str(tmp_path),
             "--validation_steps",
@@ -227,6 +264,8 @@ def test_leapp_export_flow(
             "--disable_graph_visualization",
         ]
     )
+    if not direct:
+        args.export_method = export_method
     if policy_kind == "unsupported":
         real_create_runner = module.create_rsl_rl_runner
 
@@ -246,7 +285,8 @@ def test_leapp_export_flow(
     artifact_dir = tmp_path / task
     pipeline = artifact_dir / f"{task}.yaml"
     assert pipeline.is_file()
-    assert (artifact_dir / f"{task}.onnx").is_file()
+    extension = "pt" if export_method in ("jit-script", "jit-trace") else "onnx"
+    assert (artifact_dir / f"{task}.{extension}").is_file()
     description = yaml.safe_load(pipeline.read_text())
     manager = InferenceManager(str(pipeline))
     if not direct:
@@ -260,7 +300,8 @@ def test_leapp_export_flow(
         action_output = next(item for item in model["outputs"] if item["name"] == "actions")
         assert action_output["isaaclab_connection"] == "write:robot:set_joint_position_target_index"
         if backend != "sb3":
-            assert f"{task}/h_policy_joint_vel_out" in description["pipeline"]["feedback_flow"]
+            history_output = "h_policy_joint_vel_out" if extension == "onnx" else "h_policy_joint_vel"
+            assert f"{task}/{history_output}" in description["pipeline"]["feedback_flow"]
     if connected:
         from isaaclab.envs.leapp_deployment_env import LeappDeploymentEnv
 
@@ -295,7 +336,7 @@ def test_leapp_export_flow(
         for desc in description["models"][node_name]["inputs"]:
             if desc["name"] in names:
                 inputs[f"{node_name}/{desc['name']}"] = torch.full(
-                    desc["shape"], 0.25, dtype=getattr(torch, desc["dtype"])
+                    desc["shape"], 0.25, dtype=getattr(torch, desc["dtype"]), device=manager.nodes[node_name].device
                 )
     assert inputs
     manager.reset()

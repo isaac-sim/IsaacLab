@@ -58,8 +58,8 @@ def _parse_args(argv: list[str]):
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent", type=str, default="sb3_cfg_entry_point", help="Name of the RL agent configuration entry point."
+    common.add_agent_arg(
+        parser, agent_default="sb3_cfg_entry_point", help="Name of the RL agent configuration entry point."
     )
     parser.add_argument(
         "--keep_all_info",
@@ -299,7 +299,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 video_path=env_cfg.video_recorders[0].output_dir if args_cli.video else None,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
 
             output_paths = benchmark.finalize()
             result = BenchmarkResult(bundle=bundle, output_paths=output_paths)

@@ -33,16 +33,9 @@ def setup_sim():
 
 
 def _has_authored_api_schema(prim, schema_name: str) -> bool:
-    """Return whether a schema name is applied or authored in ``apiSchemas`` metadata."""
-    if schema_name in prim.GetAppliedSchemas():
-        return True
-    api_schemas = prim.GetMetadata("apiSchemas")
-    if api_schemas is None:
-        return False
-    return any(
-        schema_name in getattr(api_schemas, item_list)
-        for item_list in ("explicitItems", "prependedItems", "appendedItems", "addedItems")
-    )
+    """Check authored schemas even when the Newton USD plugin has not been loaded."""
+    schemas = prim.GetMetadata("apiSchemas")
+    return schemas is not None and schema_name in schemas.GetAppliedItems()
 
 
 # ---------------------------------------------------------------------------

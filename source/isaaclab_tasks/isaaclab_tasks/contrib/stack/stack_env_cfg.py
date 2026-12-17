@@ -8,7 +8,6 @@ from __future__ import annotations
 from dataclasses import MISSING
 from typing import TYPE_CHECKING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
@@ -308,17 +307,6 @@ class TerminationsCfg:
     success = DoneTerm(func=mdp.cubes_stacked)
 
 
-SURFACE_GRIPPER_PHYSX_CFG = PhysxCfg(
-    bounce_threshold_velocity=0.01,
-    gpu_found_lost_aggregate_pairs_capacity=1024 * 1024 * 4,
-    gpu_total_aggregate_pairs_capacity=2**21,
-    friction_correlation_distance=0.00625,
-    # Let object contacts stall position-driven grippers before they tunnel through a grasp.
-    solve_articulation_contact_last=True,
-)
-"""Isaac Sim PhysX configuration of the stack tasks with a surface gripper, which only Isaac Sim implements."""
-
-
 @configclass
 class PhysicsCfg(PresetCfg):
     """Physics backend presets for stack tasks."""
@@ -350,27 +338,15 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = ovphysx
     default = ovphysx
 
 
 def raise_if_surface_gripper_on_newton(env_cfg) -> None:
-    """Reject Newton physics for scenes that configure a surface gripper.
-
-    Surface grippers are a PhysX/Isaac Sim feature (:class:`~isaaclab_isaacsim.assets.SurfaceGripperCfg`)
-    with no Newton equivalent. This raises an actionable error at config-validation time
-    instead of failing later during scene creation with an opaque ``isaacsim.core`` import error.
-
-    Args:
-        env_cfg: The resolved environment config to inspect.
-    """
+    """Reject Newton for the Galbot RMPflow task, which uses the Isaac Sim gripper."""
     if getattr(env_cfg.scene, "surface_gripper", None) is None:
         return
     if isinstance(env_cfg.sim.physics, NewtonCfg):
-        raise ValueError(
-            "Surface grippers are only supported by the PhysX backend; the Newton backend has no "
-            "surface-gripper implementation. Re-run this task with its default physics."
-        )
+        raise ValueError("The Galbot RMPflow suction task requires Isaac Sim PhysX. Re-run with its default physics.")
 
 
 def raise_if_surface_gripper_on_gpu(env_cfg) -> None:

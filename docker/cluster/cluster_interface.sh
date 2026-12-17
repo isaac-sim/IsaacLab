@@ -16,9 +16,9 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 #==
 # Functions
 #==
-# Function to display warnings in red
+# Display warnings without terminal escape codes.
 display_warning() {
-    echo -e "\033[31mWARNING: $1\033[0m"
+    printf 'WARNING: %s\n' "$1"
 }
 
 # Helper function to compare version numbers
@@ -117,7 +117,7 @@ while getopts ":h" opt; do
             help
             exit 0
             ;;
-        \? )
+        * )
             echo "Invalid option: -$OPTARG" >&2
             help
             exit 1

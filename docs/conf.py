@@ -84,7 +84,6 @@ def _read_pinned_versions() -> dict:
 # Pinned external versions referenced by the installation docs. Shared with the
 # ``isaaclab_docs`` extension via config values of the same name.
 _pinned_versions = _read_pinned_versions()
-isaacsim_version = _pinned_versions["isaacsim"]
 torch_version = _pinned_versions["torch"]
 torchvision_version = _pinned_versions["torchvision"]
 ovrtx_version = _pinned_versions["ovrtx"]
@@ -93,7 +92,6 @@ ovphysx_version = _pinned_versions["ovphysx"]
 
 # Short version strings used in external documentation URLs and badges.
 torch_docs_version = ".".join(torch_version.split(".")[:2])  # e.g. "2.11"
-isaacsim_docs_version = ".".join(isaacsim_version.split(".")[:3])  # e.g. "6.2.0"
 # The rendered OVRTX docs are unversioned, so link its docs sources at the pinned release tag, e.g. "v0.5.1".
 ovrtx_docs_ref = f"v{'.'.join(ovrtx_version.split('.')[:3])}" if ovrtx_version[0].isdigit() else "main"
 
@@ -103,7 +101,6 @@ copybutton_selector = "div.highlight pre"
 rst_prolog = f"""
 .. |isaaclab_latest_branch| replace:: {isaaclab_latest_branch}
 .. |isaaclab_wheel_version| replace:: {isaaclab_wheel_version}
-.. |isaacsim_version| replace:: {isaacsim_version}
 .. |torch_version| replace:: {torch_version}
 .. |torchvision_version| replace:: {torchvision_version}
 .. |ovrtx_spec| replace:: {ovrtx_spec}
@@ -349,6 +346,10 @@ html_last_updated_fmt = ""  # to reveal the build date in the pages meta
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["source/_static"]
+# sphinx-multiversion uses the publishing checkout's conf.py for every version.
+# Overlay the selected version's assets so its task catalog matches its code.
+if version_confdir := os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+    html_static_path.append(os.path.join(version_confdir, "source", "_static"))
 html_css_files = [
     "css/custom.css",
     "css/environment-browser.css",
@@ -390,12 +391,6 @@ html_theme_options = {
             "type": "fontawesome",
         },
         {
-            "name": "Isaac Sim",
-            "url": "https://developer.nvidia.com/isaac-sim",
-            "icon": f"https://img.shields.io/badge/IsaacSim-{isaacsim_docs_version}-silver.svg",
-            "type": "url",
-        },
-        {
             "name": "Stars",
             "url": "https://img.shields.io/github/stars/isaac-sim/IsaacLab?color=fedcba",
             "icon": "https://img.shields.io/github/stars/isaac-sim/IsaacLab?color=fedcba",
@@ -424,9 +419,11 @@ html_sidebars = {
 
 # Keep published links working after guide consolidation.
 isaaclab_doc_redirects = {
+    "source/experimental-features/rlinf_vla_posttraining": "source/experimental-features/rl_post_training",
     "source/how-to/train_model_based": "source/experimental-features/model_based",
     "source/how-to/kitless_xr": "source/how-to/ovxr_teleoperation",
     "source/how-to/kitless_xr_source": "source/how-to/ovxr_teleoperation",
+    "source/api/lab/isaaclab.ui.xr_widgets": "source/api/lab_teleop/isaaclab_teleop",
     "source/concepts/schema_fragments": "source/concepts/schema_cfgs",
     "source/migration/migrating_to_isaaclab_3-0": "source/isaaclab/migrating",
     "source/setup/ecosystem": "source/isaaclab/ecosystem",
@@ -705,10 +702,21 @@ def skip_member(app, what, name, obj, skip, options):
 
 def update_environment_browser(app):
     """Regenerate the environment browser's task rows from the task registry, so they cannot go stale."""
+    # Multi-version archives contain documentation only; use their committed catalog.
+    if os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+        return
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "update_environments_rst.py")
     subprocess.run([sys.executable, tool], check=True)
 
 
+def add_select_picker(app, pagename, templatename, context, doctree):
+    """Add the searchable picker's files to a page with a ``<select data-select-picker>``."""
+    if "data-select-picker" in context.get("body", ""):
+        app.add_css_file("css/select-picker.css")
+        app.add_js_file("css/select-picker.js")
+
+
 def setup(app):
     app.connect("autodoc-skip-member", skip_member)
+    app.connect("html-page-context", add_select_picker)
     app.connect("builder-inited", update_environment_browser)

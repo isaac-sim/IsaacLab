@@ -30,6 +30,8 @@ from .pooling import build_pooler
 if TYPE_CHECKING:
     from isaaclab_newton.renderers import NewtonWarpRenderer
 
+    from isaaclab.sim import SimulationContext
+
     from .foveated_camera_cfg import FoveatedCameraCfg
 
 logger = logging.getLogger(__name__)
@@ -71,8 +73,8 @@ class FoveatedNewtonCamera(FoveatedCamera):
 
     _renders_switchable_rays: ClassVar[bool] = True
 
-    def __init__(self, cfg: FoveatedCameraCfg):
-        super().__init__(cfg, turns_pose_by_gaze=True)
+    def __init__(self, cfg: FoveatedCameraCfg, sim: SimulationContext):
+        super().__init__(cfg, sim, turns_pose_by_gaze=True)
 
     def _render_rays(self, rays: torch.Tensor) -> wp.array:
         return explicit_rays(rays * rays.new_tensor(OPENGL_TO_ROS_AXES), self.cfg.height, self.cfg.width)

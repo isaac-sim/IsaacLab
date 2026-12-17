@@ -10,18 +10,6 @@
     DeviceBase
     RetargeterBase
     HaplyDevice
-    OpenXRDevice
-    ManusVive
-    openxr.retargeters.GripperRetargeter
-    openxr.retargeters.Se3AbsRetargeter
-    openxr.retargeters.Se3RelRetargeter
-    openxr.retargeters.GR1T2Retargeter
-
-  .. rubric:: Modules
-
-  .. autosummary::
-
-    openxr.retargeters
 
 Device Base
 -----------
@@ -39,51 +27,6 @@ Haply
 -----
 
 .. autoclass:: HaplyDevice
-    :members:
-    :inherited-members:
-    :show-inheritance:
-    :noindex:
-
-OpenXR
-------
-
-.. autoclass:: OpenXRDevice
-    :members:
-    :inherited-members:
-    :show-inheritance:
-    :noindex:
-
-Manus + Vive
-------------
-
-.. autoclass:: ManusVive
-    :members:
-    :inherited-members:
-    :show-inheritance:
-    :noindex:
-
-Retargeters
------------
-
-.. autoclass:: isaaclab.devices.openxr.retargeters.GripperRetargeter
-    :members:
-    :inherited-members:
-    :show-inheritance:
-    :noindex:
-
-.. autoclass:: isaaclab.devices.openxr.retargeters.Se3AbsRetargeter
-    :members:
-    :inherited-members:
-    :show-inheritance:
-    :noindex:
-
-.. autoclass:: isaaclab.devices.openxr.retargeters.Se3RelRetargeter
-    :members:
-    :inherited-members:
-    :show-inheritance:
-    :noindex:
-
-.. autoclass:: isaaclab.devices.openxr.retargeters.GR1T2Retargeter
     :members:
     :inherited-members:
     :show-inheritance:

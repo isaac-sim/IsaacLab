@@ -14,7 +14,6 @@ import os
 import signal
 import subprocess
 import sys
-import textwrap
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,36 +49,6 @@ from isaaclab_rl.entrypoints.simple_agents import create_random_action_policy, c
         ("import isaaclab_rl", ["isaaclab_rl.entrypoints", "torch"]),
         ("import isaaclab_rl.entrypoints.backends", ["torch"]),
         ("import isaaclab_rl.entrypoints.common", ["isaaclab.envs.direct_marl_env", "moviepy"]),
-        pytest.param(
-            textwrap.dedent(
-                """
-                import builtins
-                from types import SimpleNamespace
-
-                original_import = builtins.__import__
-                def without_teleop_extra(name, *args, **kwargs):
-                    if name == "isaaclab_teleop" or name.startswith("isaaclab_teleop."):
-                        raise AssertionError(f"Stock playback imported optional dependency: {name}")
-                    return original_import(name, *args, **kwargs)
-
-                builtins.__import__ = without_teleop_extra
-                import torch
-                from isaaclab_tasks.core.cartpole.cartpole_manager_env_cfg import CartpoleEnvCfg
-                from isaaclab_rl.entrypoints.common import has_play_teleop
-                from isaaclab_rl.entrypoints.simple_agents import create_zero_action_policy
-
-                assert not has_play_teleop(CartpoleEnvCfg())
-                term = SimpleNamespace(action_dim=1)
-                manager = SimpleNamespace(
-                    action=torch.empty(2, 1), active_terms=["joint_effort"], get_term=lambda name: term
-                )
-                env = SimpleNamespace(unwrapped=SimpleNamespace(action_manager=manager))
-                assert torch.equal(create_zero_action_policy(env)(), torch.zeros(2, 1))
-                """
-            ).strip(),
-            ["isaaclab_teleop", "isaaccapture", "isaacteleop"],
-            id="stock-playback-without-teleop",
-        ),
         # the LEAPP runtime must only load once the simulation has launched
         ("import isaaclab_rl.entrypoints.backends.export_rsl_rl", ["leapp", "isaaclab.utils.leapp"]),
         ("import isaaclab_rl.rl_games", ["isaaclab_rl.rl_games.rl_games", "rl_games", "torch"]),
@@ -335,18 +304,16 @@ def test_simple_agents_leave_the_device_to_the_launch(
         device=cli_device,
         disable_fabric=False,
         task="Cpu-Task",
-        teleop=None,
-        seed=None,
     )
 
-    def launch_simulation(cfg, launcher_args, **kwargs):
+    def launch_simulation(cfg, launcher_args):
         assert cfg.sim.device == "cpu"
         assert launcher_args.device == cli_device
         raise _ExpectedStop
 
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (_Cfg(), None))
-    monkeypatch.setattr(common, "launch_simulation", launch_simulation)
+    monkeypatch.setattr(simple_agents, "launch_simulation", launch_simulation)
 
     with pytest.raises(_ExpectedStop):
         simple_agents.run([], policy=policy)
@@ -362,13 +329,11 @@ def test_zero_agent_rejects_invalid_config_before_launch(monkeypatch: pytest.Mon
         def validate(self) -> None:
             raise ValueError("unsupported physics backend")
 
-    args = SimpleNamespace(
-        num_envs=None, device=None, disable_fabric=False, task="Invalid-Task", teleop=None, seed=None
-    )
+    args = SimpleNamespace(num_envs=None, device=None, disable_fabric=False, task="Invalid-Task")
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (_InvalidCfg(), None))
     monkeypatch.setattr(
-        common,
+        simple_agents,
         "launch_simulation",
         lambda *args, **kwargs: pytest.fail("simulation launched before config validation"),
     )
@@ -403,19 +368,10 @@ def test_random_agent_closes_environment_after_keyboard_interrupt(monkeypatch, i
         close=close,
     )
     getattr(env, interrupted_operation).side_effect = KeyboardInterrupt
-    args = SimpleNamespace(
-        max_steps=None,
-        task="Example",
-        device=None,
-        num_envs=None,
-        teleop=None,
-        seed=None,
-        frontend="torch",
-        real_time=False,
-    )
+    args = SimpleNamespace(max_steps=None, task="Example", device=None, num_envs=None)
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (cfg, None))
-    monkeypatch.setattr(common, "launch_simulation", lambda cfg, launcher_args, **kwargs: contextlib.nullcontext())
+    monkeypatch.setattr(simple_agents, "launch_simulation", lambda cfg, launcher_args: contextlib.nullcontext())
     monkeypatch.setattr(simple_agents.gym, "make", lambda task, cfg: env)
     monkeypatch.setattr(simple_agents, "create_random_action_policy", lambda environment: lambda: None)
 
@@ -470,16 +426,12 @@ def test_simple_agent_video_step_budget(
         video=True,
         video_length=video_length,
         video_interval=None,
-        teleop=None,
-        seed=None,
-        frontend="torch",
-        real_time=False,
     )
     monkeypatch.setattr(common, "check_video_extra_installed", lambda: None)  # moviepy is optional
     launched = mock.Mock(return_value=contextlib.nullcontext())
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (cfg, None))
-    monkeypatch.setattr(common, "launch_simulation", launched)
+    monkeypatch.setattr(simple_agents, "launch_simulation", launched)
     monkeypatch.setattr(simple_agents.gym, "make", lambda task, cfg: env)
     monkeypatch.setattr(simple_agents, "create_random_action_policy", lambda environment: lambda: None)
 
@@ -781,7 +733,7 @@ def test_run_backend_restores_sys_argv_after_training(monkeypatch) -> None:
         sys.argv = [sys.argv[0]] + argv
 
     module.run = run
-    monkeypatch.setattr(importlib, "import_module", lambda name: module)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
 
     original_argv = list(sys.argv)
     dispatch._run_backend("fake_train_backend", ["physics=newton_mjwarp"])
@@ -987,7 +939,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     task_name = "Isaac-ExternalCallbackOrderTest"
     callback_module_name = "_external_callback_order_test"
     callback_module = types.ModuleType(callback_module_name)
-    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "kit"]
+    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "newton"]
 
     def register_task() -> list[str]:
         gym.register(
@@ -1014,7 +966,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     assert args.task == task_name
     if mode == "train":
         assert not args.resume_optimizer_state
-    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=kit"]
+    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=newton"]
     assert not {"physics", "renderer", "visualizer"}.intersection(vars(args))
 
 
@@ -1046,6 +998,7 @@ def test_skrl_agent_config_selection_is_explicit() -> None:
     assert resolve(None, None) == resolve(None, "PPO") == "skrl_cfg_entry_point"
     assert resolve(None, "AMP") == "skrl_amp_cfg_entry_point"
     assert resolve("skrl_custom_cfg_entry_point", None) == "skrl_custom_cfg_entry_point"
+    assert resolve("sac", None) == "skrl_sac_cfg_entry_point"
 
 
 def test_skrl_algorithm_comes_from_resolved_config() -> None:
@@ -1108,6 +1061,58 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
         play_skrl.run([])
 
     assert not hasattr(skrl.config.jax, "backend")
+
+
+def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp_path) -> None:
+    """The logger records the means that an environment reads out for the iteration instead of its step logs, and its
+    images."""
+    pytest.importorskip("rsl_rl")
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    from tensordict import TensorDict
+
+    from isaaclab_rl.entrypoints.backends.runner_rsl_rl import create_rsl_rl_runner
+
+    obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
+
+    class LoggedEnv:
+        """Step logs of 1, whose mean over the iteration the environment reads out as 5."""
+
+        def read_logs(self) -> dict[str, torch.Tensor]:
+            return {"Metrics/value": torch.tensor(5.0)}
+
+        def read_images(self) -> dict[str, torch.Tensor]:
+            return {"env/image": torch.full((4, 4, 3), 255, dtype=torch.uint8)}
+
+    env = SimpleNamespace(
+        get_observations=lambda: obs,
+        step=lambda actions: (obs, torch.zeros(1), torch.zeros(1), {"log": {"Metrics/value": torch.tensor(1.0)}}),
+        num_envs=1,
+        num_actions=1,
+        device="cpu",
+        cfg={},
+        unwrapped=LoggedEnv(),
+    )
+    cfg = {
+        "num_steps_per_env": 2,
+        "save_interval": 10,
+        "obs_groups": {"actor": ["obs"], "critic": ["obs"]},
+        "algorithm": {"class_name": "PPO", "num_mini_batches": 1},
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": [4],
+            "distribution_cfg": {"class_name": "GaussianDistribution", "init_std": 1.0},
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": [4]},
+    }
+    agent_cfg = SimpleNamespace(**cfg, class_name="rsl_rl.runners:OnPolicyRunner", device="cpu")
+    runner = create_rsl_rl_runner(env, agent_cfg, log_dir=str(tmp_path))
+    runner.learn(num_learning_iterations=1)
+    runner.logger.writer.flush()
+
+    events = EventAccumulator(str(tmp_path))
+    events.Reload()
+    assert [event.value for event in events.Scalars("Metrics/value")] == [5.0]
+    assert events.Tags()["images"] == ["env/image"]
 
 
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])

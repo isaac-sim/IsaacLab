@@ -3,42 +3,42 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Drive the Franka Reach example to its commanded pose from a separate process.
+"""Move the arm of the Franka Reach task between two poses from a separate process.
 
-Start playback with ``presets=diffik_abs,agent`` first; see the how-to guide
-"Adding teleoperation to an RL environment".
+Start ``franka_reach_mdp2.py`` first. This program imports only NumPy and the client module of ``isaaclab_teleop``.
 """
 
 from __future__ import annotations
 
 import argparse
 
+import numpy as np
 from isaaclab_teleop.agent_client import DEFAULT_PORT, AgentClient
+
+OFFSETS = (np.array([0.3, -0.2, 0.2, 0.3, 0.0, 0.2, 0.0]), np.array([-0.3, 0.2, -0.2, -0.3, 0.0, -0.2, 0.0]))
+"""Where the arm goes, as offsets of its seven joints from their default positions [rad]."""
 
 
 def main() -> None:
+    """Drive the episodes that the arguments ask for."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host", default="127.0.0.1", help="Address of the agent source.")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port of the agent source.")
-    parser.add_argument("--episodes", type=int, default=3, help="Number of episodes to drive.")
-    parser.add_argument("--stop", action="store_true", help="End playback after the last episode.")
+    parser.add_argument("--host", default="127.0.0.1", help="Address that the task listens on.")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Port that the task listens on.")
+    parser.add_argument("--episodes", type=int, default=2, help="Number of episodes to drive.")
+    parser.add_argument("--stop", action="store_true", help="End the program that steps the task afterwards.")
     args = parser.parse_args()
 
     with AgentClient(args.host, args.port) as agent:
         print(agent.describe()["action"]["description"])
-        observations = agent.observe()
-        start = finished = agent.status()["episodes"]
-        while finished - start < args.episodes:
-            reply = agent.act(observations["agent/target_pose"], steps=5, observe=True)
-            observations = reply["observations"]
-            # The task's own success and time-out terms end the episode, possibly between two commands.
-            if reply["episodes"] > finished:
-                finished = reply["episodes"]
-                episode = reply["last_episode"]
-                print(f"episode {episode['index']}: {episode['length']} steps, terms {episode['terms']}")
-            if reply["stopped"]:
-                # Playback ended on its own, for example at its demonstration count.
-                return
+        default = agent.observe(["default_joint_pos"])["default_joint_pos"][:7]
+        for _ in range(args.episodes):
+            for offset in OFFSETS:
+                # The reply comes once the steps ran, with the observations after them.
+                reply = agent.act(default + offset, steps=60, observe=True)
+                reached = reply["observations"]["joint_pos"][:7] - default
+                print(f"step {reply['step']}: arm at default + {np.round(reached, 2)}")
+            episode = agent.reset()["last_episode"]
+            print(f"episode {episode['index']}: {episode['length']} steps")
         if args.stop:
             agent.stop()
 

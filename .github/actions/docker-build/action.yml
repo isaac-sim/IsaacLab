@@ -150,15 +150,15 @@ runs:
         steps.local-deps.outputs.hit != 'true'
       shell: bash
       run: |
+        # Dockerfile.kitless takes the whole base reference; the Isaac Sim Dockerfiles take the
+        # repository and tag separately. BuildKit ignores the ones a Dockerfile does not declare.
         BUILD_ARGS=(
           --progress=plain
           --platform "${{ inputs.platform }}"
           -f "${{ inputs.dockerfile-path }}"
+          --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}"
           --build-arg "ISAACSIM_BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}"
           --build-arg "ISAACSIM_VERSION_ARG=${{ inputs.isaacsim-version }}"
-          --build-arg "ISAACSIM_ROOT_PATH_ARG=/isaac-sim"
-          --build-arg "ISAACLAB_PATH_ARG=/workspace/isaaclab"
-          --build-arg "DOCKER_USER_HOME_ARG=/root"
           -t "${{ inputs.image-tag }}"
         )
         if [ -n "${{ inputs.cache-from }}" ]; then

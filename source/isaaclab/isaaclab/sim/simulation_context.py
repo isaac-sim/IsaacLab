@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 
 from .. import cloner
 from .. import sim as sim_utils
@@ -39,7 +38,6 @@ from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
     SceneCameraCfg,
     TrackingCameraCfg,
-    VisualizerCfg,
     migrate_visualizer_cfgs,
 )
 from .utils import create_new_stage
@@ -86,8 +84,9 @@ class SimulationContext:
     * Simulation state (play, pause, step, stop)
     * Rendering and visualization
 
-    Use :meth:`instance` to retrieve the live context. Construction always creates a new context
-    and raises if one already exists; call :meth:`clear_instance` before constructing a replacement.
+    Use :meth:`instance` to retrieve the current context. Construction always creates a new context and makes it the
+    current one; a process can hold several, which scenes, assets and sensors are given at construction. Call
+    :meth:`close` to close a context.
     """
 
     # SINGLETON PATTERN
@@ -127,16 +126,7 @@ class SimulationContext:
 
         Args:
             cfg: Simulation configuration. Defaults to None (uses default config).
-
-        Raises:
-            RuntimeError: If a simulation context already exists.
         """
-        if type(self)._instance is not None:
-            raise RuntimeError(
-                "A SimulationContext already exists. Use SimulationContext.instance() to retrieve it,"
-                " or call SimulationContext.clear_instance() before constructing a replacement."
-            )
-
         from pxr import UsdUtils  # noqa: PLC0415
 
         # Store config
@@ -160,14 +150,13 @@ class SimulationContext:
         if self.cfg.create_stage_in_memory:
             self.stage = create_new_stage()
         else:
-            # Prefer the thread-local current stage (set by create_new_stage / test fixtures)
-            # over cache lookup, since the cache may contain stale stages from prior tests.
+            # The current stage (set by create_new_stage, open_stage or test fixtures), unless the current simulation
+            # is on it: each simulation has a stage of its own. Stages that other code cached are not taken.
             current = getattr(stage_utils._context, "stage", None)
-            if current is not None:
-                self.stage = current
-            else:
-                all_stages = stage_cache.GetAllStages() if stage_cache.Size() > 0 else []  # type: ignore[union-attr]
-                self.stage = all_stages[0] if all_stages else create_new_stage()
+            previous = SimulationContext._instance
+            if current is None or (previous is not None and previous.stage == current):
+                current = create_new_stage()
+            self.stage = current
 
         # Ensure stage is in the USD cache
         stage_id = stage_cache.GetId(self.stage).ToLongInt()  # type: ignore[union-attr]
@@ -237,7 +226,6 @@ class SimulationContext:
         # Cache commonly-used settings (these don't change during runtime)
         self._has_gui = bool(self.get_setting("/isaaclab/has_gui"))
         self._has_offscreen_render = bool(self.get_setting("/isaaclab/render/offscreen"))
-        self._xr_enabled = bool(self.get_setting("/isaaclab/xr/enabled"))
         # Note: has_rtx_sensors is NOT cached because it changes when Camera sensors are created.
         # It is a global setting flipped to True by RTX Camera creation (see Camera._initialize_impl)
         # and is never flipped back. Reset it here so a fresh SimulationContext reflects its own
@@ -381,7 +369,7 @@ class SimulationContext:
 
     @property
     def is_rendering(self) -> bool:
-        """Returns whether *continuous* rendering is active (GUI, RTX sensors, visualizers, or XR).
+        """Returns whether *continuous* rendering is active (GUI, RTX sensors, or visualizers).
 
         This drives the per-step render/Kit-pump loop, so it deliberately excludes headless
         offscreen rendering (``--video`` / ``rgb_array``). Offscreen frames are produced on
@@ -392,7 +380,6 @@ class SimulationContext:
             self._has_gui
             or self.get_setting("/isaaclab/render/rtx_sensors")
             or any(not cfg.headless for cfg in self.cfg.visualizer_cfgs)
-            or self._xr_enabled
         )
 
     def get_physics_dt(self) -> float:
@@ -416,15 +403,6 @@ class SimulationContext:
     def _create_visualizers(self) -> None:
         """Construct cfg-owned consumers and publish their requirements before scene cloning."""
         resolved = self.cfg.visualizer_cfgs.copy()
-
-        # XR auto-start needs a Kit visualizer to publish SDP transforms before pumping the app.
-        if (
-            self._xr_enabled
-            and self.get_setting("/isaaclab/xr/auto_start")
-            and not any(cfg.backend.visualizer_type == "kit" for cfg in resolved)
-        ):
-            resolved.append(VisualizerCfg(backend=KitBackendCfg()))
-            logger.info("[SimulationContext] Auto-injecting KitVisualizer for XR app-update pumping.")
 
         for cfg in resolved:
             if cfg.backend.visualizer_type is not None:
@@ -503,9 +481,7 @@ class SimulationContext:
 
     def register_interactive_scene(self, scene) -> None:
         """Register the active scene so scene data providers can expose scene-owned sensors."""
-        self._interactive_scene = scene
-        if self._scene_data_provider is not None:
-            self._scene_data_provider.set_interactive_scene(scene)
+        self._scene_data_provider.set_interactive_scene(scene)
 
     def get_clone_plan(self) -> ClonePlan | None:
         """Return the clone plan published by the scene.
@@ -622,6 +598,7 @@ class SimulationContext:
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.step()
+        self.backend_manager.check_step()
         if render and self.is_rendering:
             self.render()
 
@@ -650,6 +627,7 @@ class SimulationContext:
         """
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
+        self.backend_manager.check_step()
 
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Update visualizers and render the scene.
@@ -670,7 +648,7 @@ class SimulationContext:
         Args:
             mode: Unused. Kept for backward compatibility.
             skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True (e.g. KitVisualizer).  This disables the Kit app loop and camera
+                returns True.  This disables the Kit app loop and camera
                 updates while still stepping standalone visualizers (Newton, Rerun, Viser).
                 Used by environment ``step()`` when ``render_enabled`` is False.
         """
@@ -687,7 +665,7 @@ class SimulationContext:
         Args:
             dt: Simulation time-step in seconds.
             skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True (e.g. KitVisualizer). This is used when the environment's ``render_enabled``
+                returns True. This is used when the environment's ``render_enabled``
                 flag is False — cameras and the Kit app loop are skipped, but standalone visualizers
                 (Newton, Rerun, Viser) still receive updates.
         """
@@ -868,69 +846,65 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
+    def close(self) -> None:
+        """Stop this simulation and clean up its resources; no simulation is current after the current one closes."""
+        _raise_teardown_errors(self._release())
+
     @classmethod
     def clear_instance(cls) -> None:
-        """Stop the simulation, clean up resources, and clear the singleton instance."""
-        instance = cls._instance
-        if instance is not None:
-            teardown_errors: list[Exception] = []
+        """Close the current simulation, if there is one."""
+        if cls._instance is not None:
+            # No reference to the simulation outlives its release, so the collection that follows frees it.
+            _raise_teardown_errors(cls._instance._release())
 
-            def run_cleanup(callback: Callable[[], Any]) -> None:
-                try:
-                    callback()
-                except Exception as exc:
-                    teardown_errors.append(exc)
+    def _release(self) -> list[Exception]:
+        """Release the simulation's resources, leave no simulation current if it was the current one, and return the
+        errors that its teardown raised."""
+        teardown_errors: list[Exception] = []
 
+        def run_cleanup(callback: Callable[[], Any]) -> None:
             try:
-                # Stop task producers and deliver STOP before releasing their resources.
-                run_cleanup(instance.stop)
-                # Detach PhysX before any stage-bound resource or prim is deleted.
-                run_cleanup(instance.backend_manager.close)
+                callback()
+            except Exception as exc:
+                teardown_errors.append(exc)
 
-                # Close camera renderers after STOP invalidates camera-owned render data and
-                # before the stage is closed so stage-bound renderer resources remain valid.
-                run_cleanup(instance._render_context.close)
-                for cfg, resource in tuple(instance._backend_registry):
-                    if isinstance(cfg, RendererCfg):
-                        run_cleanup(lambda resource=resource: instance.close_backend(resource))
+        try:
+            # Stop task producers and deliver STOP before releasing their resources.
+            run_cleanup(self.stop)
+            # Detach PhysX before any stage-bound resource or prim is deleted.
+            run_cleanup(self.backend_manager.close)
 
-                # Give every visualizer a chance to release its resources.
-                for viz in (*instance._visualizers, *instance._pending_visualizers):
-                    run_cleanup(viz.close)
-                instance._visualizers.clear()
-                instance._pending_visualizers.clear()
+            # Close camera renderers after STOP invalidates camera-owned render data and
+            # before the stage is closed so stage-bound renderer resources remain valid.
+            run_cleanup(self._render_context.close)
+            for cfg, resource in tuple(self._backend_registry):
+                if isinstance(cfg, RendererCfg):
+                    run_cleanup(lambda resource=resource: self.close_backend(resource))
 
-                instance.clone_contexts.clear()
-                # Newest first: the Kit USD-context backend, registered first, closes last but
-                # before close_stage() clears the stage cache.
-                for cfg, resource in reversed(instance._backend_registry):
-                    if isinstance(cfg, BackendCfg) and not isinstance(cfg, RendererCfg):
-                        run_cleanup(lambda resource=resource: resource.close())
-                instance._backend_registry.clear()
+            # Give every visualizer a chance to release its resources.
+            for viz in (*self._visualizers, *self._pending_visualizers):
+                run_cleanup(viz.close)
+            self._visualizers.clear()
+            self._pending_visualizers.clear()
 
-                # Tear down the stage. We skip clear_stage() (prim-by-prim deletion) since
-                # close_stage() + app shutdown destroy the entire stage at once.
-                run_cleanup(stage_utils.close_stage)
+            self.clone_contexts.clear()
+            # Newest first: the Kit USD-context backend, registered first, closes last but
+            # before close_stage() releases the stage.
+            for cfg, resource in reversed(self._backend_registry):
+                if isinstance(cfg, BackendCfg) and not isinstance(cfg, RendererCfg):
+                    run_cleanup(lambda resource=resource: resource.close())
+            self._backend_registry.clear()
 
-                # Discard cached name-resolution data from destroyed assets.
-                run_cleanup(clear_resolve_matching_names_cache)
-            finally:
-                cls._instance = None
-                del instance
+            # Tear down the stage. We skip clear_stage() (prim-by-prim deletion) since
+            # close_stage() + app shutdown destroy the entire stage at once.
+            run_cleanup(lambda: stage_utils.close_stage(self.stage))
 
-            run_cleanup(gc.collect)
-
-            logger.info("SimulationContext cleared")
-
-            if len(teardown_errors) == 1:
-                raise teardown_errors[0]
-            if teardown_errors:
-                details = "; ".join(f"{type(error).__name__}: {error}" for error in teardown_errors)
-                msg = (
-                    f"SimulationContext.clear_instance(): {len(teardown_errors)} error(s) occurred during teardown:"
-                    f" {details}"
-                )
-                raise RuntimeError(msg) from teardown_errors[0]
+            # Discard cached name-resolution data from destroyed assets.
+            run_cleanup(clear_resolve_matching_names_cache)
+        finally:
+            if SimulationContext._instance is self:
+                SimulationContext._instance = None
+        return teardown_errors
 
     @classmethod
     def clear_stage(cls) -> None:
@@ -946,6 +920,21 @@ class SimulationContext:
             return prim.GetPath().pathString != "/World" and prim.GetTypeName() != "PhysicsScene"
 
         sim_utils.clear_stage(predicate=_predicate)
+
+
+def _raise_teardown_errors(teardown_errors: list[Exception]) -> None:
+    """Collect garbage once a simulation released its resources, and raise the errors of its teardown."""
+    try:
+        gc.collect()
+    except Exception as exc:
+        teardown_errors.append(exc)
+    logger.info("SimulationContext cleared")
+    if len(teardown_errors) == 1:
+        raise teardown_errors[0]
+    if teardown_errors:
+        details = "; ".join(f"{type(error).__name__}: {error}" for error in teardown_errors)
+        msg = f"SimulationContext.close(): {len(teardown_errors)} error(s) occurred during teardown: {details}"
+        raise RuntimeError(msg) from teardown_errors[0]
 
 
 @contextmanager

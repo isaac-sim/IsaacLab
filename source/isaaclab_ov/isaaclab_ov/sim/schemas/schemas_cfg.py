@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
@@ -476,7 +475,7 @@ class PhysxJointCfg(JointDriveFragment):
         Use :attr:`max_joint_velocity` instead. The cfg field is renamed so its snake_case name
         maps identity-style to the USD camelCase attribute (``physxJoint:maxJointVelocity``). The
         alias is forwarded to :attr:`max_joint_velocity` in :meth:`__post_init__` and will be
-        removed in 3.2.
+        removed in 4.0.
     """
 
 
@@ -1240,6 +1239,7 @@ class SDFMeshPropertiesCfg(PhysxSDFMeshPropertiesCfg):
     """
 
 
+@deprecated_schema_cfg("[PhysxTendonAxisRootCfg(...)] in the spawner's fixed_tendons_props slot")
 @configclass
 class PhysxFixedTendonPropertiesCfg:
     """PhysX fixed-tendon properties for an articulation.
@@ -1255,6 +1255,10 @@ class PhysxFixedTendonPropertiesCfg:
     .. note::
         If the values are None, they are not modified. This is useful when you want to set only a subset of
         the properties and leave the rest as-is.
+
+    .. deprecated:: 3.1
+        Pass :class:`PhysxTendonAxisRootCfg` in the spawner's ``fixed_tendons_props`` slot instead; it
+        carries the same fields. This class will be removed in 3.2.
     """
 
     tendon_enabled: bool | None = None
@@ -1286,27 +1290,18 @@ class PhysxFixedTendonPropertiesCfg:
     """Upper limit of the tendon's length [m]."""
 
 
+@deprecated_schema_cfg("[PhysxTendonAxisRootCfg(...)] in the spawner's fixed_tendons_props slot")
 @configclass
 class FixedTendonPropertiesCfg(PhysxFixedTendonPropertiesCfg):
-    """Deprecated: use :class:`PhysxFixedTendonPropertiesCfg`.
+    """Deprecated: use :class:`PhysxTendonAxisRootCfg`.
 
     .. deprecated:: 3.1
-        ``FixedTendonPropertiesCfg`` was relocated to
-        :mod:`isaaclab_ov.sim.schemas` and renamed to
-        :class:`PhysxFixedTendonPropertiesCfg`. The legacy name remains as a
-        deprecation alias and is scheduled for removal in 3.2.
+        Pass :class:`PhysxTendonAxisRootCfg` in the spawner's ``fixed_tendons_props`` slot instead.
+        This class will be removed in 3.2.
     """
 
-    def __post_init__(self):
-        warnings.warn(
-            "'FixedTendonPropertiesCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        super().__post_init__()
 
-
+@deprecated_schema_cfg("[PhysxTendonAttachmentRootCfg(...)] in the spawner's spatial_tendons_props slot")
 @configclass
 class PhysxSpatialTendonPropertiesCfg:
     """PhysX spatial-tendon properties for an articulation.
@@ -1321,6 +1316,10 @@ class PhysxSpatialTendonPropertiesCfg:
     .. note::
         If the values are None, they are not modified. This is useful when you want to set only a subset of
         the properties and leave the rest as-is.
+
+    .. deprecated:: 3.1
+        Pass :class:`PhysxTendonAttachmentRootCfg` in the spawner's ``spatial_tendons_props`` slot
+        instead; it carries the same fields. This class will be removed in 3.2.
     """
 
     tendon_enabled: bool | None = None
@@ -1343,25 +1342,15 @@ class PhysxSpatialTendonPropertiesCfg:
     """
 
 
+@deprecated_schema_cfg("[PhysxTendonAttachmentRootCfg(...)] in the spawner's spatial_tendons_props slot")
 @configclass
 class SpatialTendonPropertiesCfg(PhysxSpatialTendonPropertiesCfg):
-    """Deprecated: use :class:`PhysxSpatialTendonPropertiesCfg`.
+    """Deprecated: use :class:`PhysxTendonAttachmentRootCfg`.
 
     .. deprecated:: 3.1
-        ``SpatialTendonPropertiesCfg`` was relocated to
-        :mod:`isaaclab_ov.sim.schemas` and renamed to
-        :class:`PhysxSpatialTendonPropertiesCfg`. The legacy name remains as a
-        deprecation alias and is scheduled for removal in 3.2.
+        Pass :class:`PhysxTendonAttachmentRootCfg` in the spawner's ``spatial_tendons_props`` slot
+        instead. This class will be removed in 3.2.
     """
-
-    def __post_init__(self):
-        warnings.warn(
-            "'SpatialTendonPropertiesCfg' is deprecated and will be removed in 3.2. Use"
-            " 'isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        super().__post_init__()
 
 
 @configclass

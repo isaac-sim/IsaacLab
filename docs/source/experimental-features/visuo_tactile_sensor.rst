@@ -27,7 +27,7 @@ To use the tactile sensor in a simulation environment, run the example:
 
       .. code-block:: bash
 
-          uv run --extra isaacsim isaaclab example tactile-sensor --use_tactile_rgb --use_tactile_ff --tactile_compliance_stiffness 100.0 --tactile_compliant_damping 1.0 --contact_object_type nut --num_envs 16 --save_viz --viz kit
+          uv run isaaclab example tactile-sensor --use_tactile_rgb --use_tactile_ff --tactile_compliance_stiffness 100.0 --tactile_compliant_damping 1.0 --contact_object_type nut --num_envs 16 --save_viz --viz newton
 
 Available command-line options include:
 
@@ -41,17 +41,16 @@ Available command-line options include:
 * ``--normal_contact_stiffness``: Normal contact stiffness for force field computation
 * ``--tangential_stiffness``: Tangential stiffness for shear forces
 * ``--friction_coefficient``: Friction coefficient for shear forces
-* ``--viz``: Select one or more visualizers, such as ``kit`` or ``newton``
+* ``--viz``: Select one or more visualizers, such as ``newton``
 * ``--debug_sdf_closest_pts``: Visualize closest SDF points for debugging
 * ``--debug_tactile_sensor_pts``: Visualize tactile sensor points for debugging
 * ``--trimesh_vis_tactile_points``: Enable trimesh-based visualization of tactile points
 
 .. note::
 
-   Since Isaac Lab 3.0, visualizers are selected independently from the simulation backend. Use the ``--viz``
-   argument to choose the visualizer backend, such as ``kit`` or ``newton``. The TacSL example currently supports
-   only the PhysX simulation backend; running the tactile sensor simulation with the Newton backend is not
-   supported.
+   Visualizers are selected independently from the simulation backend. Use the ``--viz`` argument to choose
+   the visualizer backend, such as ``newton``. The tactile sensor runs on OVPhysX only; it raises on the Newton
+   backend.
 
 
 For a complete list of available options:
@@ -62,7 +61,7 @@ For a complete list of available options:
 
       .. code-block:: bash
 
-          uv run --extra isaacsim isaaclab example tactile-sensor -h
+          uv run isaaclab example tactile-sensor -h
 
 .. note::
    The examples are based on the Gelsight R1.5, which is a prototype sensor that is now discontinued. The same procedure can be adapted for other visuotactile sensors.
@@ -70,7 +69,13 @@ For a complete list of available options:
 .. figure:: ../_static/overview/sensors/tacsl_demo.jpg
     :align: center
     :figwidth: 100%
-    :alt: TacSL tactile sensor demo showing RGB tactile images and force field visualizations
+    :alt: A four-by-four grid of GelSight sensors, each with a yellow nut on its red pad
+
+    The Newton visualizer shows the 16 environments simulated by OVPhysX.
+    With ``--save_viz``, the example saves tactile RGB images and force field images
+    in separate directories under ``tactile_record/`` by default.
+    The force field arrows show shear. Their color runs from green at zero normal force
+    to red at a magnitude of 0.8 mN per sample. This scale only affects the saved images.
 
 The tactile sensor supports multiple data modalities that provide comprehensive information about contact interactions:
 
@@ -175,6 +180,8 @@ Output Tactile Data
 
 **Force Fields**
     Detailed contact force field and pressure distributions across the sensor surface, including normal and shear components.
+    The local +Z axis points into the pad, so compression is positive. Use the point orientations to
+    transform all three force components to the world frame.
 
 .. list-table::
    :widths: 50 50

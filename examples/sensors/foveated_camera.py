@@ -75,7 +75,7 @@ from isaaclab.utils.math import (
 )
 from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import preset, setup_preset_cli
+from isaaclab_tasks.utils import setup_preset_cli
 from isaaclab_tasks.utils.hydra import resolve_task_config
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
@@ -276,15 +276,7 @@ class FoveatedSceneCfg(InteractiveSceneCfg):
     """The cluttered fisheye scene from the foveated camera docs."""
 
     ground = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
-    # Newton cameras read a dome's intensity as linear radiance, while the RTX renderers expect hundreds.
-    light = AssetBaseCfg(
-        prim_path="/World/Light",
-        spawn=preset(
-            default=sim_utils.DomeLightCfg(intensity=1.0),
-            newton_warp=sim_utils.DomeLightCfg(intensity=1.0),
-            ovrtx=sim_utils.DomeLightCfg(intensity=900.0),
-        ),
-    )
+    light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=900.0))
     # Keep one body below the ground for Newton's model.
     anchor = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Anchor",
@@ -319,7 +311,6 @@ class FoveatedExampleCfg(ManagerBasedEnvCfg):
     actions = {}
     observations = {}
     events = None
-    ui_window_class_type = None
     scene: FoveatedSceneCfg = FoveatedSceneCfg(num_envs=1, env_spacing=0.0)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         physics=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
@@ -815,7 +806,7 @@ def main() -> None:
                 mask_to_sensor_fov=True,
                 data_types=["rgb"],
             )
-        scene = instantiate(cfg.scene)
+        scene = instantiate(cfg.scene, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         viewers = [v for v in sim.visualizers if v.cfg.backend.visualizer_type == "newton"]

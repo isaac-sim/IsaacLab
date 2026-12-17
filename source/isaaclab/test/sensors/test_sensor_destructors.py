@@ -8,57 +8,12 @@ from __future__ import annotations
 import pytest
 
 from isaaclab.sensors.camera.camera import Camera
-from isaaclab.sensors.sensor_base import SensorBase
 
 pytestmark = pytest.mark.unit
 
 
-class _DummySensor(SensorBase):
-    """Minimal concrete sensor used only to invoke ``SensorBase.__del__``."""
-
-    @property
-    def data(self):
-        return None
-
-    def _initialize_impl(self):
-        return None
-
-    def _update_buffers_impl(self, env_ids):
-        return None
-
-
-def test_sensor_destructor_clears_callbacks_before_shutdown(monkeypatch):
-    """Sensor destructors should still unregister callbacks during normal runtime."""
-
-    cleared = False
-
-    def clear_callbacks(_self):
-        nonlocal cleared
-        cleared = True
-
-    sensor = object.__new__(_DummySensor)
-    monkeypatch.setattr(SensorBase, "_clear_callbacks", clear_callbacks)
-
-    sensor.__del__()
-
-    assert cleared
-
-
-def test_sensor_destructor_skips_clear_after_import_shutdown(monkeypatch):
-    """Sensor destructors should not run cleanup after import machinery is torn down."""
-
-    def clear_callbacks(_self):
-        raise ImportError("sys.meta_path is None, Python is likely shutting down")
-
-    sensor = object.__new__(_DummySensor)
-    monkeypatch.setattr(SensorBase, "_clear_callbacks", clear_callbacks)
-    monkeypatch.setattr("sys.meta_path", None)
-
-    sensor.__del__()
-
-
 @pytest.mark.parametrize("render_path", [None, "/Render/Camera"])
-def test_camera_destructor_cleans_renderer_before_shutdown(monkeypatch, render_path):
+def test_camera_destructor_cleans_renderer_before_shutdown(render_path):
     """Camera destruction closes the view and releases any registered capture."""
 
     class _View:
@@ -81,7 +36,6 @@ def test_camera_destructor_cleans_renderer_before_shutdown(monkeypatch, render_p
     camera._view = view
     camera._renderer = renderer
     camera._render_data = render_path
-    monkeypatch.setattr(SensorBase, "_clear_callbacks", lambda _self: None)
 
     camera.__del__()
 

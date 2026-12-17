@@ -502,7 +502,6 @@ def create_sim_cfg():
 
     cfg = sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -731,20 +730,19 @@ def create_scene_cfg(container_usd: str, island_usd: str, bowl_usd: str):
             ),
             init_state=AssetBaseCfg.InitialStateCfg(pos=(*ROBOT_BASE_POS[:2], 0.5 * ROBOT_BASE_POS[2])),
         )
-        if {"kit", "newton", "newton_gl"}.intersection(args_cli.visualizer or []):
-            cfg.room = AssetBaseCfg(
-                prim_path="/World/Room",
-                spawn=sim_utils.UsdFileCfg(
-                    usd_path=(
-                        f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaTeapot/Environment/enclosed_simple_room_v2.usda"
-                    ),
-                    make_uninstanceable=True,
-                    rigid_props=disable_asset_rigid_bodies,
-                    collision_props=disable_asset_colliders,
+        cfg.room = AssetBaseCfg(
+            prim_path="/World/Room",
+            spawn=sim_utils.UsdFileCfg(
+                usd_path=(
+                    f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaTeapot/Environment/enclosed_simple_room_v2.usda"
                 ),
-                init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -0.65, 0.7685705931503188), rot=(0.0, 0.0, 1.0, 0.0)),
-            )
-            cfg.ground.spawn.visible = False
+                make_uninstanceable=True,
+                rigid_props=disable_asset_rigid_bodies,
+                collision_props=disable_asset_colliders,
+            ),
+            init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -0.65, 0.7685705931503188), rot=(0.0, 0.0, 1.0, 0.0)),
+        )
+        cfg.ground.spawn.visible = False
     return cfg
 
 
@@ -806,7 +804,7 @@ def main() -> None:
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg(container_usd, island_usd, bowl_usd))
+        scene = InteractiveScene(create_scene_cfg(container_usd, island_usd, bowl_usd), sim)
         sim.reset()
         robot_motion = None
         if ROBOT_ENABLED:

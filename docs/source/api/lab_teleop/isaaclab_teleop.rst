@@ -9,22 +9,12 @@ isaaclab_teleop
 
   .. autosummary::
 
+    AgentClient
+    AgentError
     IsaacTeleopCfg
     IsaacTeleopDevice
-    CaptureTeleopSourceCfg
-    CaptureTeleopSource
-    AgentSourceCfg
-    AgentSource
-    AgentClient
-    TeleopInputCfg
-    TeleopInput
-    TeleopObservationCfg
-    TeleopSample
-    TeleopSource
-    TeleopSourceCfg
     XrCameraFeedCfg
     XrCameraFeedLayoutCfg
-    XrCameraFeedSession
     HapticFeedbackCfg
     ControllerHapticFeedbackCfg
     GloveHapticFeedbackCfg
@@ -32,7 +22,6 @@ isaaclab_teleop
     HapticFeedbackDriver
     XrCfg
     XrAnchorRotationMode
-    XrAnchorSynchronizer
     OvLibrariesXrCfg
     OvLibrariesXrCameraFeedCfg
     OvLibrariesXrDesktopMirrorCfg
@@ -43,15 +32,18 @@ isaaclab_teleop
 
   .. autosummary::
 
+    agent_action
     create_isaac_teleop_device
     create_haptic_feedback_driver
     remove_camera_configs
+    requested_reset
     se2_gamepad_teleop_cfg
     se2_keyboard_teleop_cfg
     se2_spacemouse_teleop_cfg
     se3_gamepad_teleop_cfg
     se3_keyboard_teleop_cfg
     se3_spacemouse_teleop_cfg
+    teleop_action
 
 Configuration
 -------------
@@ -74,18 +66,11 @@ XR Camera Feedback
 .. autoclass:: XrCameraFeedLayoutCfg
     :members:
 
-.. autoclass:: XrCameraFeedSession
-    :members:
 
 OVXR Session
 ------------
 
 See :ref:`ovxr-teleoperation` for the workflow.
-
-Install the ``ovxr`` extra for the standalone XR runtime; see :ref:`kitless-xr`.
-The session uses the dedicated ``OvxrRendererCfg``. Optional operator panels are
-configured through ``OvLibrariesXrCfg.camera_feeds``; ``desktop_mirror=None`` disables
-Capture's desktop mirror. The host retains ownership of the environment.
 
 .. autoclass:: OvLibrariesXrCfg
     :members:
@@ -112,51 +97,6 @@ Device
 
 .. autofunction:: create_isaac_teleop_device
 
-RL Environment Playback
------------------------
-
-See :ref:`teleop-rl-env` for standalone Capture input through ``isaaclab play``.
-``TeleopObservationCfg.renderer`` defaults to ``None``; active XR playback supplies
-``OvxrRendererCfg`` before launch. This defers optional native renderer imports until XR
-is selected. An explicit renderer configuration can customize the active XR runtime.
-
-.. autoclass:: TeleopInputCfg
-    :members:
-
-.. autoclass:: TeleopInput
-    :members:
-
-.. autoclass:: TeleopObservationCfg
-    :members:
-
-.. autoclass:: TeleopSample
-    :members:
-
-.. autoclass:: TeleopSource
-    :members:
-
-.. autoclass:: TeleopSourceCfg
-    :members:
-
-.. autoclass:: CaptureTeleopSourceCfg
-    :members:
-    :show-inheritance:
-
-.. autoclass:: CaptureTeleopSource
-    :members:
-    :show-inheritance:
-
-.. autoclass:: AgentSourceCfg
-    :members:
-    :show-inheritance:
-
-.. autoclass:: AgentSource
-    :members:
-    :show-inheritance:
-
-.. autoclass:: AgentClient
-    :members:
-
 Keyboard
 --------
 
@@ -177,6 +117,22 @@ SpaceMouse
 .. autofunction:: se2_spacemouse_teleop_cfg
 
 .. autofunction:: se3_spacemouse_teleop_cfg
+
+MDP2 Tasks
+----------
+
+See :ref:`isaac-teleop-mdp2` for the workflow.
+
+.. autofunction:: teleop_action
+
+.. autofunction:: agent_action
+
+.. autofunction:: requested_reset
+
+.. autoclass:: AgentClient
+    :members:
+
+.. autoexception:: AgentError
 
 Haptic Feedback
 ---------------
@@ -203,8 +159,6 @@ Haptic Feedback
 XR Anchor
 ---------
 
-.. autoclass:: XrAnchorSynchronizer
-    :members:
 
 .. autofunction:: remove_camera_configs
 

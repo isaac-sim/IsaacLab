@@ -181,7 +181,6 @@ def main():
     # Configure the simulation
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = NewRobotsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
@@ -190,7 +189,7 @@ def main():
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view([3.5, 0.0, 3.2], [0.0, 0.0, 0.5])
         # Design scene
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

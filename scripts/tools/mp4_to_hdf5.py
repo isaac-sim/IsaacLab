@@ -139,7 +139,7 @@ def main():
     print(f"Found {len(video_paths)} MP4 videos in {args.videos_dir}")
 
     # Create output directory if it doesn't exist
-    os.makedirs(os.path.dirname(args.output_file), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(args.output_file)), exist_ok=True)
 
     with h5py.File(args.input_file, "r") as f_in, h5py.File(args.output_file, "w") as f_out:
         f_out.attrs.update(f_in.attrs)

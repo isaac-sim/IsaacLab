@@ -65,7 +65,7 @@ def test_tracking_markers_render_in_eyes_but_not_sensor_after_motion_and_reset(m
         for cfg in cameras:
             bootstrap.configure_auxiliary_camera(cfg)
         bootstrap.create_native_pair()
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         scene.reset()

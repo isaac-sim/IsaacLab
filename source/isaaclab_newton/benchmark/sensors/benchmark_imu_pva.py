@@ -66,11 +66,10 @@ def main() -> None:
     sim_dt = 1.0 / 120.0
     sim_cfg = sim_utils.SimulationCfg(
         dt=sim_dt,
-        device=args_cli.device,
         physics=create_microbenchmark_physics_cfg(args_cli.physics_variant),
         gravity=(0.0, 0.0, -9.81),
     )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = ImuPvaBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=1.0,
@@ -81,7 +80,7 @@ def main() -> None:
         else:
             scene_cfg.pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Body")
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
         sensor = scene[args_cli.sensor]

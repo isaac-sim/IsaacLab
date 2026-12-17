@@ -115,7 +115,7 @@ class RslRlSacAlgorithmCfg:
     """Whether to use BF16 autocast during updates."""
 
     symmetry_cfg: RslRlSymmetryCfg | None = None
-    """Optional replay augmentation and actor mirror-loss configuration."""
+    """The symmetry configuration. Defaults to None, in which case symmetry is not used."""
 
     grad_reduce_bucket_mb: float = 25
     """Maximum gradient bucket size in MiB for distributed reduction."""

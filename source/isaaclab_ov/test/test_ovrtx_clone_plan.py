@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import importlib.util
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ import pytest
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import ClonePlan, PrototypeWorldTopology, make_clone_plan
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sim import PinholeCameraCfg, SimulationContext, SpawnerCfg
 
@@ -114,7 +115,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     return renderer
 
 
-def _make_camera_render_spec(num_envs: int = 1, device: str = "cpu") -> CameraRenderSpec:
+def _make_camera_render_spec(num_envs: int = 1, device: str = "cpu") -> SensorRenderSpec:
     spawn = PinholeCameraCfg(
         focal_length=24.0,
         focus_distance=400.0,
@@ -129,8 +130,8 @@ def _make_camera_render_spec(num_envs: int = 1, device: str = "cpu") -> CameraRe
         data_types=["rgb"],
     )
     camera_paths = tuple(f"/World/envs/env_{env_idx}/Camera" for env_idx in range(num_envs))
-    return CameraRenderSpec(
-        cfg=cfg, device=device, num_instances=num_envs, camera_prim_paths=camera_paths, view_count=num_envs
+    return SensorRenderSpec(
+        cfg=cfg, device=device, num_instances=num_envs, prim_paths=camera_paths, view_count=num_envs
     )
 
 
@@ -376,7 +377,7 @@ def test_create_render_data_writes_combined_stage_on_the_simulation_device(tmp_p
     assert combined_layer.ImportFromString(combined_text)
     assert combined_layer.defaultPrim == "World"
     assert combined_layer.pseudoRoot.GetInfo("metersPerUnit") == 1.0
-    assert combined_layer.GetPrimAtPath(spec.camera_prim_paths[0])
+    assert combined_layer.GetPrimAtPath(spec.prim_paths[0])
     assert combined_layer.GetPrimAtPath(product.path).typeName == "RenderProduct"
     assert combined_layer.GetPrimAtPath(second_product.path).typeName == "RenderProduct"
     assert combined_layer.GetAttributeAtPath(product.path + ".deviceIds").default == [1]
@@ -427,7 +428,7 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
     renderer.prepare_stage(stage, num_envs)
     spec = _make_camera_render_spec(num_envs=1 if global_camera else num_envs)
     if global_camera:
-        spec = replace(spec, camera_prim_paths=("/World/Camera",))
+        spec = replace(spec, prim_paths=("/World/Camera",))
     renderer.create_render_data(spec, data_path="/Render/Camera")
     render_data = renderer._camera_render_data["/Render/Camera"]
     (product,) = render_data.products
@@ -565,10 +566,19 @@ def test_deferred_render_copy_failure_requires_stage_reset(monkeypatch: pytest.M
         backend.close()
 
 
-def test_clone_dependency_boundaries():
+def test_clone_dependency_boundaries() -> None:
     """Contexts select routes without importing consumers; consumers do not reinterpret topology."""
     import isaaclab_ov.cloner.replicate as clone_module
     import isaaclab_ov.stage as stage_module
+
+    def imported_names(tree: ast.AST, package: str) -> Iterator[str]:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                yield from (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                module = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+                yield module
+                yield from (f"{module}.{alias.name}" for alias in node.names)
 
     renderer_tree = ast.parse(Path(ovrtx_renderer_module.__file__).read_text())
     assert not any(
@@ -580,15 +590,12 @@ def test_clone_dependency_boundaries():
     )
     stage_tree = ast.parse(Path(stage_module.__file__).read_text())
     assert not any(
-        isinstance(node, ast.ImportFrom) and node.module.startswith("isaaclab_ov.renderers")
-        for node in ast.walk(stage_tree)
+        name == "isaaclab_ov.renderers" or name.startswith("isaaclab_ov.renderers.")
+        for name in imported_names(stage_tree, "isaaclab_ov")
     )
     clone_tree = ast.parse(Path(clone_module.__file__).read_text())
     for function in (node for node in ast.walk(clone_tree) if isinstance(node, ast.FunctionDef)):
-        assert not any(
-            isinstance(node, ast.ImportFrom) and node.module == "isaaclab_ov.renderers.ovrtx_renderer"
-            for node in ast.walk(function)
-        )
+        assert "isaaclab_ov.renderers.ovrtx_renderer" not in imported_names(function, "isaaclab_ov.cloner")
 
 
 @pytest.mark.parametrize(

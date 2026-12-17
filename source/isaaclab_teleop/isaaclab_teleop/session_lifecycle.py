@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 import torch
 
-from isaaclab.utils.version import has_kit
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
 if TYPE_CHECKING:
@@ -78,19 +77,6 @@ def _env_file_pins_gpu_index(env_file: str | None) -> bool:
     except OSError:
         return False
     return any(line.strip().split("=", 1)[0].strip() in _CXR_GPU_INDEX_ENV_VARS for line in lines)
-
-
-def _renderer_cuda_index() -> int | None:
-    """CUDA index the Kit renderer is pinned to, or ``None`` when it is not pinned or Kit is not running."""
-    if not has_kit():
-        return None
-    import carb
-
-    setting = carb.settings.get_settings().get("/renderer/multiGpu/activeCudaGpus")
-    if not setting:
-        return None
-    first = str(setting).split(",")[0].strip()
-    return int(first) if first.isdigit() else None
 
 
 if TYPE_CHECKING:
@@ -220,7 +206,7 @@ class TeleopSessionLifecycle:
     2. Adding a parallel ``ControllersSource`` for button-state access
     3. Building the optional ``teleop_control_pipeline`` for headset-driven
        start/stop/reset via a message channel
-    4. Acquiring OpenXR handles from Kit's XR bridge extension
+    4. Acquiring OpenXR handles from the application-owned OVXR context
     5. Creating, entering, and exiting the ``TeleopSession``
     6. Building external inputs for pipeline leaf nodes (e.g. world-to-anchor transform)
     7. Stepping the session and extracting the flattened action tensor
@@ -252,20 +238,11 @@ class TeleopSessionLifecycle:
     HAND_RIGHT_KEY = "hand_right"
     """Pipeline output key for right-hand presence when ``HandsSource`` exists."""
 
-    _STEP_FAILURE_RESTART_COOLDOWN_S = 1.0
-    """Minimum delay [s] before recreating the session after a step failure
-    while the XR session is still active (i.e. a retargeting pipeline error,
-    not an external XR teardown).  The async retarget worker dies permanently
-    on any pipeline exception, so session re-entry is the only recovery; the
-    cooldown prevents a persistent data error (e.g. degenerate tracking
-    input) from churning teardown/restart cycles every frame."""
-
     def __init__(
         self,
         cfg: IsaacTeleopCfg,
         cloudxr_env_file: str | None = None,
         auto_launch_cloudxr: bool = True,
-        use_kit_xr_bridge: bool = True,
         mcap_record_path: str | None = None,
         mcap_replay_path: str | None = None,
         enable_debug_visualization: bool = False,
@@ -286,23 +263,13 @@ class TeleopSessionLifecycle:
             auto_launch_cloudxr: Whether to auto-launch the CloudXR runtime
                 when *cloudxr_env_file* is set.  Ignored when
                 *cloudxr_env_file* is ``None``.
-            use_kit_xr_bridge: Whether to source the live session's OpenXR
-                handles from Kit's XR bridge (``isaacsim.kit.xr.teleop.bridge``).
-                When ``True`` (the default) the session waits for Kit's XR
-                system -- the full XR rendering / anchor path.  When ``False``
-                the session runs *standalone*: it skips the Kit XR bridge
-                entirely and lets ``isaacteleop`` create and own its own OpenXR
-                session through the CloudXR runtime, so teleop I/O works
-                headless without Kit XR rendering.  Ignored in replay mode
-                (which never touches the XR runtime).
             external_oxr_handles_provider: Optional callback returning handles
-                borrowed from an external OVXR context. Requires
-                ``use_kit_xr_bridge=False`` and defers session creation while
+                borrowed from an external OVXR context. Defers session creation while
                 the callback returns ``None``.
             ovxr_session: Whether an application-owned OVXR context presents
                 the session, including replay without borrowed handles.  A
                 failed session exit is then reported and latched rather than
-                suppressed as Kit XR teardown.
+                suppressed during XR teardown.
             mcap_record_path: Optional path to an MCAP file the live teleop
                 session should be recorded into.  Mutually exclusive with
                 *mcap_replay_path*.  Debug-grade only -- see the Isaac Lab
@@ -334,8 +301,6 @@ class TeleopSessionLifecycle:
                 "mcap_record_path and mcap_replay_path are mutually exclusive; "
                 "set at most one to switch the session between LIVE recording and REPLAY playback."
             )
-        if external_oxr_handles_provider is not None and use_kit_xr_bridge:
-            raise ValueError("An external OpenXR handle provider requires use_kit_xr_bridge=False")
         if external_oxr_handles_provider is not None and mcap_replay_path is not None:
             raise ValueError("An external OpenXR handle provider is incompatible with replay mode")
 
@@ -343,7 +308,6 @@ class TeleopSessionLifecycle:
         self._device = torch.device(cfg.sim_device)
         self._cloudxr_env_file = cloudxr_env_file
         self._auto_launch_cloudxr = auto_launch_cloudxr
-        self._use_kit_xr_bridge = use_kit_xr_bridge
         self._external_oxr_handles_provider = external_oxr_handles_provider
         self._mcap_record_path = mcap_record_path
         self._mcap_replay_path = mcap_replay_path
@@ -381,8 +345,6 @@ class TeleopSessionLifecycle:
         self._last_control_events = _NO_OP_EVENTS
         self._last_control_event_frame_id: int | None = None
         self._session_start_deferred_logged = False
-        # Monotonic deadline gating session re-creation after a step failure
-        self._restart_holdoff_until = 0.0
         # Fallback for host-initiated resets when no control pipeline is configured
         self._pending_reset = False
         # Host notifications belong to the retargeting graph, not the control channel.
@@ -405,70 +367,6 @@ class TeleopSessionLifecycle:
         # Retargeting tuning UI (created in start, closed in stop)
         self._retargeting_ui_ctx: MultiRetargeterTuningUIImGui | None = None
         self._retargeting_ui = None
-
-        # Replay sessions never talk to Kit's XR system, and standalone sessions
-        # (``use_kit_xr_bridge=False``) deliberately bypass it, so skip all XR
-        # extension subscriptions in both cases; they would only generate noise,
-        # could mis-fire if a parallel live session ever toggled /xr/enabled, and
-        # in standalone mode would pull in the Kit XR rendering extensions we are
-        # trying to avoid.
-        if not self._is_replay and self._use_kit_xr_bridge:
-            try:
-                # Importing bridge also performs polyfill of missing omni.kit.xr.system.openxr functions.
-                import isaacsim.kit.xr.teleop.bridge as bridge
-
-                subscribe_required_extensions = getattr(bridge, "subscribe_required_extensions", None)
-                if callable(subscribe_required_extensions):
-                    self._required_extensions_subscription = subscribe_required_extensions(
-                        self._on_request_required_extensions
-                    )
-                else:
-                    logger.info(
-                        "isaacsim.kit.xr.teleop.bridge.subscribe_required_extensions not available; "
-                        "skipping required extensions subscription"
-                    )
-            except (ImportError, ModuleNotFoundError):
-                logger.info(
-                    "isaacsim.kit.xr.teleop.bridge not available; Isaac Capture will create its own OpenXR session"
-                )
-
-            try:
-                import carb.settings
-
-                # Subscribe to the setting (may not fire when Kit closes; see pre-shutdown below)
-                self._xr_enabled_subscription = carb.settings.get_settings().subscribe_to_node_change_events(
-                    "/xr/enabled",
-                    self._on_xr_enabled_changed,
-                )
-            except (ImportError, ModuleNotFoundError):
-                logger.info("carb.settings not available; Isaac Capture will not be able to detect XR enabled state")
-
-        # Pre-shutdown is still wanted in replay mode so the MCAP writer/reader
-        # gets a chance to flush before Kit tears down its event loop.
-        try:
-            import omni.kit.app
-            from carb.eventdispatcher import get_eventdispatcher
-
-            # carb can be importable while no Kit app is running -- standalone
-            # and headless use, and any process that imports the package without
-            # starting Kit. The dispatcher is None there, so check before use:
-            # the import guard below only covers a missing module, not a missing
-            # app, and calling observe_event() on None aborts construction.
-            dispatcher = get_eventdispatcher()
-            if dispatcher is None:
-                logger.info("No Kit event dispatcher; Isaac Capture will not clean up on Kit close")
-            else:
-                # Subscribe to Kit pre-shutdown so we tear down our session before XRCore
-                # tears down the OpenXR instance/session (XRCore uses order=0; lowest runs first).
-                # The /xr/enabled setting often does not fire on close, so this is required.
-                self._pre_shutdown_subscription = dispatcher.observe_event(
-                    event_name=omni.kit.app.GLOBAL_EVENT_PRE_SHUTDOWN,
-                    on_event=self._on_pre_shutdown,
-                    observer_name="Isaac Capture session lifecycle",
-                    order=-100,
-                )
-        except (ImportError, ModuleNotFoundError):
-            logger.info("omni.kit.app/carb.eventdispatcher not available; Isaac Capture will not clean up on Kit close")
 
     @property
     def is_active(self) -> bool:
@@ -611,9 +509,9 @@ class TeleopSessionLifecycle:
         to acquire OpenXR handles, and opens the retargeting tuning UI if
         retargeters are configured.
 
-        If the OpenXR handles are not yet available (e.g. user hasn't clicked
-        "Start AR"), session creation is deferred and will be retried on each
-        :meth:`step` call.
+        If the OpenXR handles are not yet available (e.g. the OVXR owner has not
+        supplied them yet), session creation is deferred and will be retried on
+        each :meth:`step` call.
         """
         if self._session_cleanup_error is not None:
             raise self._session_cleanup_error
@@ -629,7 +527,7 @@ class TeleopSessionLifecycle:
             self._run_system_check()
 
         # Silence the OpenXR runtime's per-call error messages in this process; set
-        # OXR_NO_PRINTING=false to see them again. Must be set before Kit loads the runtime.
+        # OXR_NO_PRINTING=false to see them again. Must be set before loading the runtime.
         os.environ.setdefault("OXR_NO_PRINTING", "true")
 
         # CloudXR is per-run, not per-mode: when the caller passes a profile
@@ -696,7 +594,7 @@ class TeleopSessionLifecycle:
 
         Closes the retargeting tuning UI and exits the ``TeleopSession``
         context manager.  If the underlying OpenXR session was already torn
-        down externally (e.g. "Stop AR"), cleanup errors are suppressed.
+        down externally, cleanup errors are suppressed.
 
         A retargeting UI failure does not skip session cleanup; it propagates
         afterwards, or is attached to the caller's original exception. For an OVXR
@@ -753,10 +651,9 @@ class TeleopSessionLifecycle:
                     return
                 if not isinstance(e, Exception):
                     raise
-                # The OpenXR session may have already been torn down externally
-                # (e.g. user clicked "Stop AR"), so destroying spaces/action
-                # sets will fail with XR_ERROR_HANDLE_INVALID.  This is
-                # expected and safe to suppress.
+                # The OpenXR session may have already been torn down externally,
+                # so destroying spaces/action sets will fail with
+                # XR_ERROR_HANDLE_INVALID.  This is expected and safe to suppress.
                 logger.debug(f"Suppressed error during Isaac Capture session cleanup: {e}")
             self._session = None
 
@@ -1192,7 +1089,7 @@ class TeleopSessionLifecycle:
     # ------------------------------------------------------------------
 
     def _on_request_required_extensions(self) -> list[str]:
-        """Callback for required extensions subscription.
+        """Collect the OpenXR extensions the teleop graphs require.
 
         Inspects the main pipeline, the ``teleop_control_pipeline`` (if
         configured), and the haptic sink (if configured) so that extensions
@@ -1216,9 +1113,8 @@ class TeleopSessionLifecycle:
         # directly (e.g. a glove's TensorPushTracker requires XR_NVX1_push_tensor);
         # without this the push-tensor function pointer is never available.
         #
-        # Guard this: the XR bridge silently drops ALL of a callback's extensions
-        # if the callback raises, so a failure here must not take down the
-        # pipeline's own required extensions (hand tracking, action context, ...).
+        # Guard this: a failure here must not take down the pipeline's own
+        # required extensions (hand tracking, action context, ...).
         if self._haptic_tracker is not None:
             try:
                 import isaacteleop.deviceio as deviceio
@@ -1234,27 +1130,6 @@ class TeleopSessionLifecycle:
     def required_openxr_extensions(self) -> tuple[str, ...]:
         """Return extensions required by the fully built teleop graphs."""
         return tuple(self._on_request_required_extensions())
-
-    def _on_xr_enabled_changed(self, item, event_type):
-        import carb.settings
-
-        enabled = carb.settings.get_settings().get("/xr/enabled")
-        logger.info(f"XR enabled changed to: {enabled}")
-
-        if not enabled:
-            self._teardown_dead_session()
-
-    def _on_pre_shutdown(self, _event):
-        """Called when Kit is closing; tear down the session but leave the
-        pipeline intact so the main loop can exit via its own control flow
-        (the Kit app stops running).
-
-        Full resource cleanup happens later when the context manager's
-        ``__exit__`` calls :meth:`stop`.
-        """
-        logger.info("Shutting down Isaac Capture session due to Kit close")
-        self._pre_shutdown_subscription = None
-        self._teardown_dead_session()
 
     # ------------------------------------------------------------------
     # Deferred session creation
@@ -1276,7 +1151,7 @@ class TeleopSessionLifecycle:
         ``isaacteleop`` package. The default is resolved here, at session-start
         time, where ``isaacteleop`` is guaranteed to be importable.
 
-        A kitless MCAP replay retargets synchronously: every step consumes exactly the next
+        An MCAP replay retargets synchronously: every step consumes exactly the next
         recorded frame, so the replay does not depend on how fast the application loop runs.
         """
         if self._cfg.retargeting_execution is not None:
@@ -1284,28 +1159,16 @@ class TeleopSessionLifecycle:
 
         from isaacteleop.teleop_session_manager import DeadlinePacingConfig, RetargetingExecutionConfig
 
-        if self._is_replay and not has_kit():
+        if self._is_replay:
             return RetargetingExecutionConfig(mode="sync")
         return RetargetingExecutionConfig(mode="pipelined", pacing=DeadlinePacingConfig(safety_margin_s=0.025))
 
     def _try_start_session(self) -> bool:
         """Attempt to create and start the Isaac Capture session.
 
-        In live mode with :attr:`_use_kit_xr_bridge` set, tries to acquire
-        OpenXR handles from Kit's XR bridge.  If the handles are available,
-        creates and enters the :class:`TeleopSession`.  If the handles are not
-        yet complete — either because the XR session has not started or because
-        the bridge component has not finished registering — session creation is
-        deferred and will be retried on the next :meth:`step` call.
-
-        In standalone live mode (:attr:`_use_kit_xr_bridge` ``False``), the Kit
-        XR bridge is bypassed and ``TeleopSession`` is started with
-        ``oxr_handles=None`` so it creates its own OpenXR session through the
-        CloudXR runtime; start is never deferred on Kit XR readiness.
-
-        In replay mode, starts a :class:`SessionMode.REPLAY` session backed
-        by the MCAP file passed via ``mcap_replay_path``; no Kit XR handles
-        are needed.
+        Live sessions borrow handles from the supplied OVXR owner or create
+        their own OpenXR session through CloudXR. Borrowed sessions defer creation
+        until the owner supplies handles. Replay sessions read the MCAP file.
 
         Returns:
             ``True`` if the session was successfully started (or was already
@@ -1321,28 +1184,7 @@ class TeleopSessionLifecycle:
 
         from isaacteleop.teleop_session_manager import TeleopSession, TeleopSessionConfig
 
-        if self._use_kit_xr_bridge:
-            self._ensure_xr_ar_profile_enabled()
-
-            from isaacteleop.oxr import OpenXRSessionHandles
-
-            oxr_handles = self._acquire_kit_oxr_handles(OpenXRSessionHandles)
-
-            if oxr_handles is None:
-                if not self._session_start_deferred_logged:
-                    if self._kit_xr_session_is_active():
-                        logger.info(
-                            "Kit XR session active but bridge handles incomplete; Isaac Capture session creation"
-                            " deferred"
-                        )
-                    else:
-                        logger.info(
-                            "OpenXR handles not yet available (waiting for XR session); "
-                            "Isaac Capture session creation deferred"
-                        )
-                    self._session_start_deferred_logged = True
-                return False
-        elif self._external_oxr_handles_provider is not None:
+        if self._external_oxr_handles_provider is not None:
             oxr_handles = self._external_oxr_handles_provider()
             if oxr_handles is None:
                 if not self._session_start_deferred_logged:
@@ -1350,11 +1192,7 @@ class TeleopSessionLifecycle:
                     self._session_start_deferred_logged = True
                 return False
         else:
-            # Standalone mode (e.g. no ``--xr``): do not touch Kit's XR bridge.
-            # Passing ``oxr_handles=None`` makes ``TeleopSession`` create and own
-            # its own OpenXR session through the CloudXR runtime, so teleop I/O
-            # runs headless without any Kit XR rendering. Session start is never
-            # deferred here -- the runtime is available as soon as CloudXR is up.
+            # With no external owner, Capture creates its own OpenXR session.
             oxr_handles = None
 
         mcap_config = None
@@ -1392,7 +1230,7 @@ class TeleopSessionLifecycle:
     def _start_replay_session(self) -> bool:
         """Start an MCAP-backed :class:`SessionMode.REPLAY` session.
 
-        Unlike the live path, replay never waits for Kit XR handles or
+        Replay never waits for live OpenXR handles or
         pumps the OpenXR runtime: ``TeleopSession`` builds a
         :class:`isaacteleop.deviceio_session.ReplaySession` that feeds the
         pipeline directly from the captured tracker stream.
@@ -1461,14 +1299,12 @@ class TeleopSessionLifecycle:
         """Execute one step of the teleop session and return the action tensor.
 
         If the session has not been started yet (because OpenXR handles were
-        not available), this method will attempt to start it.  Once the user
-        clicks "Start AR" and the handles become available, the session is
-        created transparently.
+        not available), this method will attempt to start it.  Once the handles
+        become available, the session is created transparently.
 
-        If the underlying OpenXR session is torn down externally (e.g. the
-        user clicks "Stop AR"), the error is caught, the session is cleaned
-        up, and ``None`` is returned so the caller can continue rendering
-        while waiting for a potential restart.
+        If the underlying OpenXR session is torn down externally, the error is
+        caught, the session is cleaned up, and ``None`` is returned so the
+        caller can continue rendering while waiting for a potential restart.
 
         Args:
             anchor_world_matrix_fn: Optional callable returning the (4, 4)
@@ -1499,11 +1335,7 @@ class TeleopSessionLifecycle:
             raise RuntimeError("TeleopSessionLifecycle.start() must be called before step()")
 
         # Lazily start the session when OpenXR handles become available.
-        # After a step failure the restart is held off briefly so a
-        # persistent pipeline error cannot churn restarts every frame.
         if self._session is None:
-            if time.monotonic() < self._restart_holdoff_until:
-                return None
             if not self._try_start_session():
                 return None
 
@@ -1530,10 +1362,10 @@ class TeleopSessionLifecycle:
             execution_events = ExecutionEvents(reset=True, execution_state=ExecutionState.RUNNING)
 
         # Execute one step of the teleop session.
-        # If the underlying OpenXR session was destroyed externally (e.g.
-        # user clicked "Stop AR"), the step call will fail.  We catch the
-        # error, tear down the dead session, and return None so the caller
-        # can continue rendering (or wait for the session to restart).
+        # If the underlying OpenXR session was destroyed externally, the step
+        # call will fail.  We catch the error, tear down the dead session, and
+        # return None so the caller can continue rendering (or wait for the
+        # session to restart).
         assert self._session is not None  # guaranteed by _try_start_session above
         try:
             result = self._session.step(
@@ -1549,12 +1381,6 @@ class TeleopSessionLifecycle:
             borrowed_handles = self._external_oxr_handles_provider is not None
             if borrowed_handles:
                 pass  # Re-raised below after teardown; the entrypoint reports it.
-            elif not self._is_replay and self._kit_xr_session_is_active():
-                logger.warning(
-                    "Isaac Capture retargeting step failed (pipeline error, XR session still active); "
-                    f"restarting the teleop session in {self._STEP_FAILURE_RESTART_COOLDOWN_S:.0f}s: {e}"
-                )
-                self._restart_holdoff_until = time.monotonic() + self._STEP_FAILURE_RESTART_COOLDOWN_S
             else:
                 logger.warning(f"Isaac Capture session step failed (XR session likely torn down): {e}")
             try:
@@ -1623,11 +1449,11 @@ class TeleopSessionLifecycle:
         """Clean up a session whose underlying OpenXR handles are no longer valid.
 
         This is called when :meth:`step` detects that the XR session was
-        destroyed externally (e.g. user clicked "Stop AR").  The
+        destroyed externally.  The
         ``TeleopSession`` is exited with error suppression (since its XR
         resources are already gone), and the internal state is reset so that
         the deferred-start logic in :meth:`step` can re-acquire handles if
-        the user restarts AR.
+        the XR session restarts.
 
         For an OVXR session, including OVXR replay, a failed exit propagates
         instead and latches a terminal error. Replay cannot recover by restarting
@@ -1769,7 +1595,7 @@ class TeleopSessionLifecycle:
         logger.info("CloudXR runtime auto-launched")
 
     def _pin_cloudxr_to_render_device(self) -> None:
-        """Point the CloudXR runtime at the GPU the frames are rendered on.
+        """Pin the CloudXR runtime to the simulation CUDA device.
 
         Left to itself the runtime takes the first Vulkan physical device. That
         enumeration is unrelated to the CUDA ordering Isaac Lab selects the
@@ -1787,107 +1613,9 @@ class TeleopSessionLifecycle:
         if _env_file_pins_gpu_index(self._cloudxr_env_file):
             return
 
-        index = _renderer_cuda_index()
-        if index is None and self._device.type == "cuda":
-            index = self._device.index
+        index = self._device.index if self._device.type == "cuda" else None
         if index is None:
             return
 
         os.environ["NV_CXR_GPU_INDEX_CUDA"] = str(index)
         logger.info("Pinned the CloudXR runtime to CUDA device %d", index)
-
-    # ------------------------------------------------------------------
-    # OpenXR handle acquisition
-    # ------------------------------------------------------------------
-
-    _xr_ar_profile_enabled = False
-
-    @classmethod
-    def _ensure_xr_ar_profile_enabled(cls) -> None:
-        """Enable the XR AR profile via carb.settings when running headless.
-
-        In headless mode the ``xr.profile.ar.enabled`` setting is intentionally
-        omitted from the ``.kit`` file so that all extensions — including
-        ``isaacsim.kit.xr.teleop.bridge`` and its ``BridgeComponent`` — can
-        load and register with Kit's XR system *before* the OpenXR instance is
-        created.  This method sets the flag from Python once extensions are
-        loaded.  Kit's XR system picks up the change on the next event-loop
-        tick, which is why handle acquisition may be deferred by one frame.
-
-        Headless mode is detected via the ``/isaaclab/xr/auto_start`` carb
-        setting which the :class:`~isaaclab_isaacsim.app.KitLauncher` stores after
-        resolving the headless state from visualizer intent. In
-        non-headless mode this is a no-op because Kit's profile system manages
-        AR activation through the UI.
-        """
-        if cls._xr_ar_profile_enabled:
-            return
-        cls._xr_ar_profile_enabled = True
-        try:
-            import carb.settings
-
-            settings = carb.settings.get_settings()
-
-            if not settings.get("/isaaclab/xr/auto_start"):
-                return
-
-            if not settings.get("/xr/profile/ar/enabled"):
-                settings.set("/xr/profile/ar/enabled", True)
-                logger.info("Enabled /xr/profile/ar/enabled via carb.settings")
-        except (ImportError, AttributeError):
-            pass
-
-    @staticmethod
-    def _kit_xr_session_is_active() -> bool:
-        """Check whether Kit's XR system has an active OpenXR session.
-
-        Used to provide a more specific log message when deferring session
-        creation: "waiting for XR session" vs "bridge handles incomplete".
-
-        Returns:
-            ``True`` if Kit reports non-zero instance **and** session handles.
-        """
-        try:
-            import omni.kit.xr.system.openxr as openxr
-
-            return bool(openxr.get_instance_handle() and openxr.get_session_handle())
-        except (ImportError, ModuleNotFoundError, AttributeError):
-            return False
-
-    @staticmethod
-    def _acquire_kit_oxr_handles(handles_cls: type[OpenXRSessionHandles]) -> OpenXRSessionHandles | None:
-        """Acquire OpenXR session handles from Kit's XR bridge extension.
-
-        Imports ``omni.kit.xr.system.openxr`` and reads the four raw handle
-        values (XrInstance, XrSession, XrSpace, xrGetInstanceProcAddr) that Kit's
-        OpenXR system exposes.  The handles are returned as an
-        ``OpenXRSessionHandles`` instance ready for ``DeviceIOSession.run()``.
-
-        Args:
-            handles_cls: The ``OpenXRSessionHandles`` class (passed in to avoid
-                a module-level import of ``isaacteleop.oxr``).
-
-        Returns:
-            An ``OpenXRSessionHandles`` instance, or ``None`` if the bridge
-            extension is not available or any handle is missing.
-        """
-        try:
-            import omni.kit.xr.system.openxr as openxr
-        except (ImportError, ModuleNotFoundError):
-            logger.info("omni.kit.xr.system.openxr not available; Isaac Capture will create its own OpenXR session")
-            return None
-
-        instance = openxr.get_instance_handle()
-        session = openxr.get_session_handle()
-        space = openxr.get_stage_space_handle()
-        proc_addr = openxr.get_instance_proc_addr()
-
-        if not all((instance, session, space, proc_addr)):
-            logger.debug(
-                "Kit XR bridge returned incomplete handles "
-                f"(instance={instance}, session={session}, space={space}, proc_addr={proc_addr})"
-            )
-            return None
-
-        logger.info("Acquired OpenXR handles from Kit XR bridge")
-        return handles_cls(instance, session, space, proc_addr)

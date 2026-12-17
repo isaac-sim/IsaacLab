@@ -82,7 +82,7 @@ def _spawn_envs(num_envs: int) -> None:
         sim_utils.create_prim(f"/World/env_{i}", "Xform", translation=(i * 5.0, 0.0, 0.0))
 
 
-def _spawn_balls(num_envs: int, height: float = 0.5) -> RigidObject:
+def _spawn_balls(sim: sim_utils.SimulationContext, num_envs: int, height: float = 0.5) -> RigidObject:
     """Spawn a sphere rigid body at ``/World/env_<i>/ball`` for each env.
 
     Returns the :class:`RigidObject` whose binding pattern matches all spawned
@@ -103,10 +103,10 @@ def _spawn_balls(num_envs: int, height: float = 0.5) -> RigidObject:
         spawn=spawn_cfg,
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, height)),
     )
-    return RigidObject(cfg)
+    return RigidObject(cfg, sim)
 
 
-def _spawn_cubes(num_envs: int, height: float = 0.5) -> RigidObject:
+def _spawn_cubes(sim: sim_utils.SimulationContext, num_envs: int, height: float = 0.5) -> RigidObject:
     """Spawn a cube rigid body at ``/World/env_<i>/cube`` for each env."""
     spawn_cfg = sim_utils.CuboidCfg(
         size=(0.25, 0.25, 0.25),
@@ -120,7 +120,7 @@ def _spawn_cubes(num_envs: int, height: float = 0.5) -> RigidObject:
         spawn=spawn_cfg,
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, -2.0, height)),
     )
-    return RigidObject(cfg)
+    return RigidObject(cfg, sim)
 
 
 def _add_pva_mount_xforms(num_envs: int, parent_name: str = "cube", child_name: str = "pva_mount") -> None:
@@ -134,12 +134,12 @@ def _add_pva_mount_xforms(num_envs: int, parent_name: str = "cube", child_name: 
         )
 
 
-def _make_pva(prim_path: str, offset: PvaCfg.OffsetCfg | None = None) -> Pva:
+def _make_pva(sim: sim_utils.SimulationContext, prim_path: str, offset: PvaCfg.OffsetCfg | None = None) -> Pva:
     """Create a :class:`Pva` with the given prim path and optional offset."""
     cfg = PvaCfg(prim_path=prim_path)
     if offset is not None:
         cfg.offset = offset
-    return Pva(cfg)
+    return Pva(cfg, sim)
 
 
 @configclass
@@ -198,10 +198,10 @@ def test_constant_velocity(sim_ctx, device):
     gravity (the IMU's gravity bias is absent here).
     """
     _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    cubes = _spawn_cubes(NUM_ENVS)
-    pva_ball = _make_pva("/World/env_[^/]+/ball")
-    pva_cube = _make_pva("/World/env_[^/]+/cube")
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    cubes = _spawn_cubes(sim_ctx, NUM_ENVS)
+    pva_ball = _make_pva(sim_ctx, "/World/env_[^/]+/ball")
+    pva_cube = _make_pva(sim_ctx, "/World/env_[^/]+/cube")
     sim_ctx.reset()
 
     prev_lin_acc_ball = torch.zeros((NUM_ENVS, 3), dtype=torch.float32, device=device)
@@ -294,8 +294,8 @@ def test_constant_acceleration(sim_ctx, device):
     vertical component stays at the free-fall ``-g`` (the kitless scene has no ground).
     """
     _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    pva_ball = _make_pva("/World/env_[^/]+/ball")
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    pva_ball = _make_pva(sim_ctx, "/World/env_[^/]+/ball")
     sim_ctx.reset()
 
     dt = sim_ctx.get_physics_dt()
@@ -361,10 +361,11 @@ def test_offset_calculation(sim_ctx, device):
     produce identical readings across all outputs.
     """
     _spawn_envs(NUM_ENVS)
-    cubes = _spawn_cubes(NUM_ENVS)
+    cubes = _spawn_cubes(sim_ctx, NUM_ENVS)
     _add_pva_mount_xforms(NUM_ENVS)
-    pva_child = _make_pva("/World/env_[^/]+/cube/pva_mount")
+    pva_child = _make_pva(sim_ctx, "/World/env_[^/]+/cube/pva_mount")
     pva_direct = _make_pva(
+        sim_ctx,
         "/World/env_[^/]+/cube",
         offset=PvaCfg.OffsetCfg(pos=MOUNT_POS_OFFSET, rot=MOUNT_ROT_OFFSET),
     )
@@ -457,8 +458,8 @@ def test_reset(sim_ctx, device):
     a lazy re-fill that masks reset bugs.
     """
     _spawn_envs(NUM_ENVS)
-    balls = _spawn_balls(NUM_ENVS)
-    pva_ball = _make_pva("/World/env_[^/]+/ball")
+    balls = _spawn_balls(sim_ctx, NUM_ENVS)
+    pva_ball = _make_pva(sim_ctx, "/World/env_[^/]+/ball")
     sim_ctx.reset()
 
     dt = sim_ctx.get_physics_dt()
@@ -513,7 +514,7 @@ def test_reset(sim_ctx, device):
 def test_no_stale_data_after_scene_reset(sim_ctx, device):
     """Test ``scene.reset(env_ids)`` does not expose stale native velocity through ``pva.data``."""
     scene_cfg = _StaleResetSceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)
-    scene = InteractiveScene(scene_cfg)
+    scene = InteractiveScene(scene_cfg, sim_ctx)
     sim_ctx.reset()
     scene.reset()
 
