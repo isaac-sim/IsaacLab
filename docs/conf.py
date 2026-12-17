@@ -356,12 +356,14 @@ html_css_files = [
     "css/demo-browser.css",
     "css/guide-browser.css",
     "css/foveation-viewer.css",
+    "css/hydroelastic-viewer.css",
 ]
 html_js_files = [
     "css/environment-browser.js",
     "css/demo-browser.js",
     "css/guide-browser.js",
     "css/foveation-viewer.js",
+    "css/hydroelastic-viewer.js",
 ]
 
 html_theme_options = {

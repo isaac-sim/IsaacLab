@@ -1,0 +1,337 @@
+/*
+ * Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+ * All rights reserved.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+/* Interactive Point Contact vs. Hydroelastic Contact explorer on the Hydroelastic Tactile Sensor page. */
+
+.hydro-viewer {
+    --hydro-ink: #1f2a37;
+    --hydro-muted: #5c6a7d;
+    --hydro-faint: #d5dde8;
+    --hydro-surface: #ffffff;
+    --hydro-panel: #f6f8fb;
+    --hydro-border: #dce3ec;
+    --hydro-accent: #1f6feb;
+    --hydro-body-a: #1d6fa5;
+    --hydro-body-a-fill: rgba(29, 111, 165, 0.14);
+    --hydro-body-b: #5a6678;
+    --hydro-body-b-fill: rgba(90, 102, 120, 0.16);
+    --hydro-point: #d94826;
+    --hydro-hydro: #0f9d7a;
+    --hydro-eq: #f59e0b;
+    --hydro-taxel: #e11d48;
+    --hydro-grid: rgba(31, 42, 55, 0.06);
+    margin: 1.25rem 0 1.75rem;
+    padding: 1rem;
+    border: 1px solid var(--hydro-border);
+    border-radius: 8px;
+    background: var(--hydro-panel);
+    color: var(--hydro-ink);
+    user-select: none;
+}
+
+html[data-theme="dark"] .hydro-viewer {
+    --hydro-ink: #e5eaf0;
+    --hydro-muted: #93a1b5;
+    --hydro-faint: #2e3847;
+    --hydro-surface: #11161d;
+    --hydro-panel: #19202a;
+    --hydro-border: #313b4a;
+    --hydro-accent: #6da3ff;
+    --hydro-body-a: #58b4f5;
+    --hydro-body-a-fill: rgba(88, 180, 245, 0.16);
+    --hydro-body-b: #9aa7b8;
+    --hydro-body-b-fill: rgba(154, 167, 184, 0.15);
+    --hydro-point: #ff6b4a;
+    --hydro-hydro: #2dd4a8;
+    --hydro-eq: #fbbf24;
+    --hydro-taxel: #fb7185;
+    --hydro-grid: rgba(229, 234, 240, 0.06);
+}
+
+.hydro-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+}
+
+.hydro-title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.hydro-hint {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--hydro-muted);
+}
+
+.hydro-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.55rem 1rem;
+    align-items: end;
+    margin-bottom: 0.7rem;
+}
+
+.hydro-control {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.15rem 0.5rem;
+    margin: 0;
+    font-size: 0.82rem;
+}
+
+.hydro-control-label {
+    color: var(--hydro-muted);
+    font-weight: 500;
+}
+
+.hydro-control-value {
+    font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    color: var(--hydro-ink);
+}
+
+.hydro-control select,
+.hydro-control input[type="range"] {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+}
+
+.hydro-control select {
+    padding: 0.25rem 0.45rem;
+    border: 1px solid var(--hydro-border);
+    border-radius: 5px;
+    background: var(--hydro-surface);
+    color: var(--hydro-ink);
+    font-size: 0.82rem;
+}
+
+.hydro-control input[type="range"] {
+    accent-color: var(--hydro-accent);
+    margin: 0.15rem 0;
+}
+
+.hydro-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--hydro-faint);
+}
+
+.hydro-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.9rem;
+    font-size: 0.82rem;
+}
+
+.hydro-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0;
+    cursor: pointer;
+    color: var(--hydro-ink);
+}
+
+.hydro-toggle input[type="checkbox"] {
+    accent-color: var(--hydro-accent);
+    margin: 0;
+}
+
+.hydro-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.hydro-btn {
+    padding: 0.26rem 0.65rem;
+    border: 1px solid var(--hydro-border);
+    border-radius: 5px;
+    background: var(--hydro-surface);
+    color: var(--hydro-ink);
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.hydro-btn:hover {
+    border-color: var(--hydro-accent);
+}
+
+.hydro-btn.is-active {
+    border-color: var(--hydro-accent);
+    background: var(--hydro-accent);
+    color: #ffffff;
+}
+
+.hydro-panels {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+@media (max-width: 720px) {
+    .hydro-panels {
+        grid-template-columns: 1fr;
+    }
+}
+
+.hydro-panel {
+    border: 1px solid var(--hydro-border);
+    border-radius: 6px;
+    background: var(--hydro-surface);
+    overflow: hidden;
+}
+
+.hydro-panel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.42rem 0.65rem;
+    border-bottom: 1px solid var(--hydro-faint);
+    font-size: 0.82rem;
+}
+
+.hydro-panel-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 600;
+}
+
+.hydro-swatch {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.hydro-swatch-point {
+    background: var(--hydro-point);
+}
+
+.hydro-swatch-hydro {
+    background: var(--hydro-hydro);
+}
+
+.hydro-panel-stat {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.74rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--hydro-muted);
+}
+
+.hydro-canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 36 / 25;
+    cursor: grab;
+    touch-action: none;
+}
+
+.hydro-canvas.is-dragging {
+    cursor: grabbing;
+}
+
+.hydro-trace-wrap {
+    margin-top: 0.75rem;
+    border: 1px solid var(--hydro-border);
+    border-radius: 6px;
+    background: var(--hydro-surface);
+    overflow: hidden;
+}
+
+.hydro-trace-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.9rem;
+    padding: 0.36rem 0.65rem;
+    border-bottom: 1px solid var(--hydro-faint);
+    font-size: 0.78rem;
+}
+
+.hydro-trace-title {
+    font-weight: 600;
+    color: var(--hydro-ink);
+}
+
+.hydro-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.9rem;
+    font-size: 0.76rem;
+    color: var(--hydro-muted);
+}
+
+.hydro-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.hydro-legend-line {
+    display: inline-block;
+    width: 1.15rem;
+    height: 0;
+    border-top: 2px solid currentColor;
+}
+
+.hydro-legend-line.is-dashed {
+    border-top-style: dashed;
+}
+
+.hydro-trace-canvas {
+    display: block;
+    width: 100%;
+    height: 82px;
+}
+
+.hydro-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1.1rem;
+    margin-top: 0.55rem;
+    font-size: 0.77rem;
+    color: var(--hydro-muted);
+}
+
+.hydro-key-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.hydro-key-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.hydro-caption {
+    margin: 0.45rem 0 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--hydro-muted);
+}

@@ -50,7 +50,8 @@ Available command-line options include:
 
    Visualizers are selected independently from the simulation backend. Use the ``--viz`` argument to choose
    the visualizer backend, such as ``newton``. The tactile sensor runs on OVPhysX only; it raises on the Newton
-   backend.
+   backend. For GPU-accelerated tactile sensing on the Newton backend (using hydroelastic SDF contacts), see
+   :doc:`/source/concepts/sensors/tactile_sensor`.
 
 
 For a complete list of available options:
