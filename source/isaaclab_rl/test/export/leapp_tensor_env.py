@@ -134,7 +134,7 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         self._device = device
         self.spec = SimpleNamespace(id=task)
         self.render_mode = render_mode
-        self.sim = SimpleNamespace(is_playing=lambda: True, is_rendering=False, step=self._advance_physics)
+        self.sim = SimpleNamespace(is_playing=lambda: True, needs_visualization_step=False, step=self._advance_physics)
         self._sim_step_counter = 0
         self.common_step_counter = 0
         self.episode_length_buf = torch.zeros(1, dtype=torch.long, device=device)
@@ -226,7 +226,7 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         self.obs_buf = self.observation_manager.compute(update_history=True)
         return self.obs_buf, {}
 
-    def _advance_physics(self, render=False):
+    def _advance_physics(self, visualize=False):
         term = self.action_manager.get_term("actions")
         if isinstance(term, mdp.RelativeJointPositionAction):
             torch.testing.assert_close(
