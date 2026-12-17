@@ -66,9 +66,27 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
     assert f"COPY --from=cuda /usr/local/cuda-{major}.{minor}/ /usr/local/cuda-{major}.{minor}/" in text
     assert f"ENV CUDA_HOME=/usr/local/cuda-{major}.{minor}" in text
     assert "ENV PATH=${CUDA_HOME}/bin:${PATH}" in text
-    # System CUDA libraries must not replace Kit's libraries or shadow the locked wheels.
+    # System CUDA libraries must not shadow the locked wheels.
     assert not re.search(r"^ENV LD_LIBRARY_PATH=.*\$\{CUDA_HOME\}", text, re.MULTILINE)
     assert not re.search(r"^\s+(?:libcudnn|libcusparselt|libnccl|libnvjitlink)\S*\s", text, re.MULTILINE)
+
+
+@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.kitless", "Dockerfile.curobo"])
+def test_standalone_images_use_ubuntu_and_system_python(dockerfile_name: str):
+    """The CI images use the Ubuntu parent and keep Python available under a checkout mount."""
+    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
+
+    assert "ARG BASE_IMAGE_ARG=nvcr.io/nvidia/base/ubuntu:24.04" in dockerfile_text
+    assert "FROM ${BASE_IMAGE_ARG}" in dockerfile_text
+    # The interpreter must sit outside ISAACLAB_PATH. CI bind-mounts the checkout over that path,
+    # so a venv beneath it is masked and uv run isaaclab execs a missing interpreter (exit 127).
+    assert "ARG VENV_PATH_ARG=/opt/isaaclab-venv" in dockerfile_text
+    assert "ENV VIRTUAL_ENV=${VENV_PATH_ARG}" in dockerfile_text
+    # ``uv sync`` honours the project's ``only-managed`` preference and would rebuild the venv
+    # against a downloaded interpreter the runtime stage never receives, leaving bin/python
+    # dangling. The image must pin uv to the system interpreter.
+    assert "ENV UV_PYTHON=/usr/bin/python3.12" in dockerfile_text
+    assert "ENV UV_PYTHON_PREFERENCE=only-system" in dockerfile_text
 
 
 def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
@@ -81,15 +99,6 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
     assert "importers" in extras
     # ``all`` must not drag in the Isaac Sim runtime, or the kit-less image means nothing.
     assert "isaacsim" not in "".join(extras["all"])
-    # The interpreter must sit outside ISAACLAB_PATH. CI bind-mounts the checkout over that path,
-    # so a venv beneath it is masked and uv run isaaclab execs a missing interpreter (exit 127).
-    assert "ARG VENV_PATH_ARG=/opt/isaaclab-venv" in dockerfile_text
-    assert "ENV VIRTUAL_ENV=${VENV_PATH_ARG}" in dockerfile_text
-    # ``uv sync`` honours the project's ``only-managed`` preference and would rebuild the venv
-    # against a downloaded interpreter the runtime stage never receives, leaving bin/python
-    # dangling. The image must pin uv to the system interpreter.
-    assert "ENV UV_PYTHON=/usr/bin/python3.12" in dockerfile_text
-    assert "ENV UV_PYTHON_PREFERENCE=only-system" in dockerfile_text
     assert "'isaacsim' not in names" in dockerfile_text
     assert "'isaacsim-asset-isolated' in names" in dockerfile_text
     assert "'ovphysx' in names" in dockerfile_text
@@ -108,7 +117,7 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
 
 NONROOT_VOLUME_DOCKERFILES = {
     "Dockerfile.base": "x-default-isaac-lab-volumes",
-    "Dockerfile.curobo": "x-default-isaac-lab-volumes",
+    "Dockerfile.curobo": "x-kitless-isaac-lab-volumes",
     "Dockerfile.kitless": "x-kitless-isaac-lab-volumes",
 }
 
@@ -159,15 +168,11 @@ def test_dockerfile_prepares_volume_mounts_from_compose(dockerfile_name: str, vo
         assert f"--volumes_key {volumes_key}" in text
 
 
-@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.base", "Dockerfile.curobo"])
-def test_isaac_sim_dockerfiles_configure_writable_omnihub(dockerfile_name: str):
-    """OmniHub can start and write its cache as the runtime user."""
-    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
+def test_base_dockerfile_configures_writable_omnihub():
+    """OmniHub can start and write its cache as the Isaac Sim base image's runtime user."""
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
 
     chown_block = re.search(r"chown -R isaaclab:isaaclab((?:\s*\\\s*\S+)+)", dockerfile_text)
-    assert chown_block, f"{dockerfile_name} has no 'chown -R isaaclab:isaaclab' block"
+    assert chown_block, "Dockerfile.base has no 'chown -R isaaclab:isaaclab' block"
     assert "/var/cache/hub" in chown_block.group(1)
-
-    assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE), (
-        f"{dockerfile_name} must set 'ENV HUB__ARGS__DETECT_ONLY=false' exactly"
-    )
+    assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE)

@@ -24,7 +24,7 @@ on:
   workflow_call:
     inputs:
       config_ref:
-        description: 'Git ref whose .github/workflows/config.yaml supplies the CI image pins'
+        description: 'Git ref whose .github/workflows/config.yaml supplies the CI configuration'
         required: false
         type: string
         default: ''
@@ -96,7 +96,6 @@ jobs:
       with:
         triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
         triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
-        # config.yaml changes can change the Docker base image.
         patterns: |
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
@@ -116,8 +115,6 @@ jobs:
     name: Load Config
     runs-on: ubuntu-latest
     outputs:
-      isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
-      isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
       isaaclab_image_name: ${{ steps.load.outputs.isaaclab_image_name }}
       ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
@@ -136,8 +133,6 @@ jobs:
       run: |
         set -euo pipefail
         f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
         echo "isaaclab_image_name=$(yq -r .isaaclab_image_name "$f")" >> "$GITHUB_OUTPUT"
         echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
         echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -283,8 +278,6 @@ jobs:
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
 
@@ -688,8 +681,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
         include-files: "test_curobo_planner_franka.py"
