@@ -320,7 +320,9 @@ Visualizer Overview
 
       `Viser <https://viser.studio/>`_ streams the Newton Warp renderer to a local web server,
       at ``http://localhost:8080`` by default, with optional public share URLs via ``share=True`` and
-      ``.viser`` recording files for replay.
+      ``.viser`` recording files for replay. Viser and Rerun listen on loopback.
+      For private remote viewing, forward the Viser port (8080) or both Rerun ports
+      (9090 and 9876) through an SSH tunnel. Remove wildcard bind addresses from older configurations.
 
       .. raw:: html
 
@@ -344,7 +346,7 @@ Visualizer Overview
 
          .. code-block:: text
 
-            ╭────── viser (listening *:8080) ───────╮
+            ╭────────── viser (port 8080) ──────────╮
             │   URL  │  http://localhost:8080        │
             ╰───────────────────────────────────────╯
 
@@ -361,7 +363,7 @@ Visualizer Overview
              max_visible_envs=16,
              backend=MultiBackendVisualizerCfg(
                  viser=ViserBackendCfg(
-                     port=8080, bind_address="0.0.0.0", display_address="localhost",
+                     port=8080, bind_address="127.0.0.1", display_address="localhost",
                      open_browser=True, share=False, record_to_viser="rollout.viser",
                  ),
              ),
@@ -424,7 +426,7 @@ Visualizer Overview
 
          .. code-block:: text
 
-            ╭─────────────────────────── rerun (listening *:9090) ───────────────────────────╮
+            ╭────────────────────────────── rerun (port 9090) ───────────────────────────────╮
             │   URL  │  http://127.0.0.1:9090/?url=rerun%2Bhttp://127.0.0.1:9876/proxy       │
             ╰────────────────────────────────────────────────────────────────────────────────╯
 

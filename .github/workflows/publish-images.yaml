@@ -17,8 +17,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
@@ -49,6 +48,8 @@ jobs:
         echo "Resolved branches: $arr"
 
   build-and-push-images:
+    permissions:
+      contents: read
     name: Build and Push (${{ matrix.branch }} / ${{ matrix.image.key }})
     needs: resolve-branches
     runs-on: [self-hosted, gpu]
