@@ -1146,6 +1146,63 @@ def test_euler_xyz_from_quat():
         torch.testing.assert_close(output, wrapped)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_euler_xyz_from_quat_gimbal_lock(dtype):
+    """Test euler_xyz_from_quat preserves orientation at and near gimbal lock (pitch = ±π/2)."""
+    half_sqrt2 = math.sqrt(0.5)
+    # Exact gimbal-lock quaternions in xyzw order (both pitch = +π/2 and pitch = -π/2)
+    quats = torch.tensor(
+        [
+            [-0.5, 0.5, 0.5, 0.5],  # roll=0, pitch=+π/2, yaw=+π/2
+            [-half_sqrt2, 0.0, half_sqrt2, 0.0],  # roll=0, pitch=+π/2, yaw=π
+            [0.5, -0.5, 0.5, 0.5],  # roll=0, pitch=-π/2, yaw=+π/2
+            [half_sqrt2, 0.0, half_sqrt2, 0.0],  # roll=0, pitch=-π/2, yaw=π
+            [0.0, half_sqrt2, 0.0, half_sqrt2],  # roll=0, pitch=+π/2, yaw=0
+            [0.0, -half_sqrt2, 0.0, half_sqrt2],  # roll=0, pitch=-π/2, yaw=0
+        ],
+        dtype=dtype,
+    )
+    # Also include near-gimbal quaternions generated from known Euler triples
+    near_eulers = torch.tensor(
+        [
+            [0.4, math.pi / 2 - 1e-6, -0.9],
+            [-1.2, math.pi / 2 - 1e-4, 0.7],
+            [0.8, -math.pi / 2 + 1e-6, 1.3],
+            [-2.5, -math.pi / 2 + 1e-4, -0.6],
+        ],
+        dtype=dtype,
+    )
+    near_quats = math_utils.quat_from_euler_xyz(near_eulers[:, 0], near_eulers[:, 1], near_eulers[:, 2])
+    all_quats = torch.cat([quats, near_quats], dim=0)
+
+    roll, pitch, yaw = math_utils.euler_xyz_from_quat(all_quats)
+    assert torch.isfinite(roll).all() and torch.isfinite(pitch).all() and torch.isfinite(yaw).all()
+    assert ((roll > -math.pi) & (roll <= math.pi)).all()
+    assert ((yaw > -math.pi) & (yaw <= math.pi)).all()
+
+    # Reconstructed quaternions must match original orientations (up to q / -q sign)
+    reconstructed = math_utils.quat_from_euler_xyz(roll, pitch, yaw)
+    dots = torch.clamp(torch.abs((all_quats * reconstructed).sum(dim=-1)), 0.0, 1.0)
+    geodesic_err = 2.0 * torch.acos(dots)
+    tol = 1e-3 if dtype == torch.float32 else 1e-6
+    assert (geodesic_err < tol).all(), f"Max geodesic error {geodesic_err.max().item()} rad exceeded {tol}"
+
+    # Verify scale invariance at gimbal lock
+    r_s, p_s, y_s = math_utils.euler_xyz_from_quat(quats * 3.5)
+    torch.testing.assert_close(r_s, roll[: len(quats)])
+    torch.testing.assert_close(p_s, pitch[: len(quats)])
+    torch.testing.assert_close(y_s, yaw[: len(quats)])
+
+    # Verify wrap_to_2pi keeps orientation intact and maps into [0, 2π)
+    r_w, p_w, y_w = math_utils.euler_xyz_from_quat(quats, wrap_to_2pi=True)
+    reconstructed_w = math_utils.quat_from_euler_xyz(r_w, p_w, y_w)
+    dots_w = torch.clamp(torch.abs((quats * reconstructed_w).sum(dim=-1)), 0.0, 1.0)
+    assert (2.0 * torch.acos(dots_w) < tol).all()
+    assert ((r_w >= 0.0) & (r_w < 2 * math.pi)).all()
+    assert ((p_w >= 0.0) & (p_w < 2 * math.pi)).all()
+    assert ((y_w >= 0.0) & (y_w < 2 * math.pi)).all()
+
+
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize(
     "eye, up_axis",
