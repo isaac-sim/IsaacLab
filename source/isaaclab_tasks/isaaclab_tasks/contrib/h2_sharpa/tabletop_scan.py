@@ -34,19 +34,23 @@ def spawn_tabletop_scan(
 
     root = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
     volume = root.GetPrimAtPath("gauss/BakedTransform/gauss")
-    if not volume or not volume.GetAttribute("omni:nurec:isNuRecVolume").Get():
-        # A user-supplied native USD background needs no conversion.
-        return root
+    if not volume:
+        raise FileNotFoundError(f"Missing Gaussian volume in {cfg.usd_path}")
 
     # Resolve the embedded payload through USD so local mirrors and USDZ references
     # follow the same path as the rest of the scene. Defer the optional OV dependency
     # until spawning so configuration discovery still works without the OV extras.
+    # TODO: Once IMG_6246 ships as a native ParticleField3DGaussianSplat USD, use UsdFileCfg
+    # directly and remove this decoder and the msgpack dependency.
     import msgpack
 
-    asset = volume.GetChild("density_field").GetAttribute("filePath").Get()
+    density_field = volume.GetChild("density_field")
+    asset = density_field.GetAttribute("filePath").Get() if density_field else None
     if not asset or not asset.resolvedPath:
         raise FileNotFoundError(f"Could not resolve the Gaussian payload in {cfg.usd_path}")
     payload = Ar.GetResolver().OpenAsset(Ar.ResolvedPath(asset.resolvedPath))
+    if payload is None:
+        raise FileNotFoundError(f"Could not open the Gaussian payload at {asset.resolvedPath}")
     data = msgpack.unpackb(gzip.decompress(payload.GetBuffer()))["nre_data"]
     layer = data["config"]["layers"]["gaussians"]
     if (
@@ -67,9 +71,11 @@ def spawn_tabletop_scan(
             raise ValueError(f"Unexpected shape for {name} in {cfg.usd_path}")
         return np.frombuffer(state[key], dtype="<f2").reshape(count, channels).astype(np.float32)
 
-    # Retain the original alignment and let the scene clone the new field.
+    # Keep the arrays outside the replicated subtree. The class is abstract, so only
+    # the references under each room's transform render a field.
     stage = root.GetStage()
-    field = stage.DefinePrim(volume.GetParent().GetPath().AppendChild("Gaussians"), "ParticleField3DGaussianSplat")
+    field = stage.CreateClassPrim("/__H2TabletopGaussians")
+    field.SetTypeName("ParticleField3DGaussianSplat")
     types = Sdf.ValueTypeNames
     field.CreateAttribute("extent", types.Float3Array).Set(volume.GetAttribute("extent").Get())
     field.CreateAttribute("positions", types.Point3fArray).Set(Vt.Vec3fArray.FromNumpy(read("positions", 3)))
@@ -98,6 +104,8 @@ def spawn_tabletop_scan(
     shader.CreateInput("emission_intensity", types.Float).Set(1.0)
     shader.CreateOutput("out", types.Token)
     material.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-    UsdShade.MaterialBindingAPI.Apply(field).Bind(material)
+    scan = stage.DefinePrim(volume.GetParent().GetPath().AppendChild("Gaussians"))
+    scan.GetReferences().AddInternalReference(field.GetPath())
+    UsdShade.MaterialBindingAPI.Apply(scan).Bind(material)
     volume.SetActive(False)
     return root

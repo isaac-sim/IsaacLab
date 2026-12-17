@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from isaaclab.envs import ManagerBasedRLEnv
 
+# TODO: Remove the USD cloning override once #9776 handles render-only subtrees.
 USD_ONLY_CLONING = ("isaaclab.cloner:UsdReplicateContext",)
 
 ARM_JOINT_NAMES = [
@@ -168,12 +169,13 @@ def spawn_kinematic_table(
 
     prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
     joint = prim.GetPrimAtPath("Table256/FixedJoint")
-    if joint and joint.IsA(UsdPhysics.FixedJoint) and cfg.rigid_props.kinematic_enabled:
+    if joint and joint.IsA(UsdPhysics.FixedJoint):
         fixed = UsdPhysics.FixedJoint(joint)
         if fixed.GetBody0Rel().GetTargets() == [prim.GetPath()] and fixed.GetBody1Rel().GetTargets() == [
             joint.GetParent().GetPath()
         ]:
-            joint.SetActive(False)
+            if UsdPhysics.RigidBodyAPI(joint.GetParent()).GetKinematicEnabledAttr().Get():
+                joint.SetActive(False)
     return prim
 
 
