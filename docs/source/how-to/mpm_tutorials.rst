@@ -198,7 +198,7 @@ motion. Individual ``--surface_*`` options override the selected preset.
 
 The tutorial constructs ``newton.geometry.ParticleSurface`` after
 ``sim.reset()`` and passes it to ``ParticleSurfaceRenderer``. The simulation
-loop calls the renderer's ``update()`` before ``sim.render()`` so the viewers
+loop calls the renderer's ``update()`` before ``sim.step_visualization()`` so the viewers
 receive the mesh for the current particle state. See
 :ref:`newton-using-mpm` for this integration pattern.
 

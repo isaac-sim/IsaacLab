@@ -110,7 +110,7 @@ def env() -> Iterator[MDP2Env]:
         articulation.set_joint_effort_target_index(target=rand(NUM_ENVS, 6, scale=5.0))
         articulation.write_data_to_sim()
         # One physics step, so that the joint wrench sensor reports the wrenches that the joints transmit.
-        env.sim.step(render=False)
+        env.sim.step(visualize=False)
         env.scene.update(dt=env.physics_dt)
 
         yield env

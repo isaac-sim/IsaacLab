@@ -27,7 +27,7 @@ Start with the official migration guide, then verify behavior against current so
 - Asset and physics view API renames.
 - RL workflow entry points and model and runner configurations.
 - **Viewport camera** — `ViewerCfg` and `ViewportCameraController` removed; use `sim.visualizer_cfgs = VisualizerCfg(eye=..., lookat=...)` or `sim.visualizer_cfgs = VisualizerCfg(cameras=[TrackingCameraCfg(track_path="robot")])` for asset tracking.
-- **Video recording** — `gym.wrappers.RecordVideo` replaced by `VideoRecorderCfg` on `env_cfg.video_recorders`; `recording_hooks` module removed, use `sim.add_render_callback()` instead.
+- **Video recording** — `gym.wrappers.RecordVideo` replaced by `VideoRecorderCfg` on `env_cfg.video_recorders`; `recording_hooks` module removed, use `sim.add_post_visualization_callback()` instead.
 
 ## Old Patterns
 

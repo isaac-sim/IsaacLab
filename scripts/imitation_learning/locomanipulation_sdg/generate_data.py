@@ -851,7 +851,7 @@ def replay(
     env.recorder_manager.reset(env_ids=[0])
     projected = env.scene.get_state(is_relative=True)
     env.reset_to(projected, is_relative=True)
-    env.sim.render()
+    env.sim.step_visualization()
 
     # Initialize state machine
     output_data = LocomanipulationSDGOutputData()

@@ -368,7 +368,7 @@ def replay_episode(
             first_action = False
         else:
             while is_paused or skip_episode:
-                env.sim.render()
+                env.sim.step_visualization()
                 if skip_episode:
                     return False
                 continue

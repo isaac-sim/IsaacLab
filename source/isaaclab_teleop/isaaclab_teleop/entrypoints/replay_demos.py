@@ -236,7 +236,7 @@ def replay_episodes_loop(  # noqa: C901
                     first_loop = False
                 else:
                     while is_paused:
-                        env.sim.render()
+                        env.sim.step_visualization()
                         continue
                 env.step(actions)
 

@@ -119,7 +119,7 @@ def test_g1_wheel_remains_supported_on_ovphysx_cpu(cfg_type, task, prepare) -> N
                 minimum_z = float("inf")
                 with torch.inference_mode():
                     for _ in range(300):
-                        env.sim.step(render=False)
+                        env.sim.step(visualize=False)
                         env.scene.update(env_cfg.sim.dt)
                         minimum_z = min(minimum_z, float(wheel.data.root_pos_w.torch[0, 2].item()))
                         assert torch.isfinite(wheel.data.root_pose_w.torch).all()

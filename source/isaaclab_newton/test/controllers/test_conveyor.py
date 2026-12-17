@@ -85,7 +85,7 @@ def test_transport_reset_rebind_and_close(device):
         def transport():
             before = manager.backend.state_0.body_q.numpy().copy()
             for _ in range(120):
-                sim.step(render=False)
+                sim.step(visualize=False)
             return manager.backend.state_0.body_q.numpy() - before
 
         try:
@@ -98,10 +98,10 @@ def test_transport_reset_rebind_and_close(device):
             driver.set_speed_scale(-1.0)
 
             def reset_motion(reset):
-                sim.step(render=False)  # Reversal produces a pending traction force in both worlds.
+                sim.step(visualize=False)  # Reversal produces a pending traction force in both worlds.
                 before = manager.backend.state_0.body_qd.numpy().copy()
                 reset()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 return manager.backend.state_0.body_qd.numpy() - before
 
             selected_ids = wp.array([0], dtype=wp.int64, device=device)

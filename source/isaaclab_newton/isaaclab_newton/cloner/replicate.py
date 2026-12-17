@@ -164,7 +164,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
     builder_factory = partial(builder_factory, up_axis=up_axis)
     load_visual_shapes = cfg.load_visual_shapes if newton_physics else True
     if load_visual_shapes is None:
-        load_visual_shapes = sim.is_rendering or sim.can_render_rgb_array() or sim.visual_shapes_required
+        load_visual_shapes = sim.needs_visualization_step or sim.can_render_rgb_array() or sim.visual_shapes_required
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg))
     builder.up_axis = Axis.from_string(up_axis)
     import_paths = (sim.cfg.physics_prim_path, *global_paths) if newton_physics else global_paths
