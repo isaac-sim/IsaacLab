@@ -292,7 +292,7 @@ class RateLimiter:
         next_wakeup_time = self.last_time + self.sleep_duration
         while time.time() < next_wakeup_time:
             time.sleep(self.render_period)
-            env.sim.render()
+            env.sim.step_visualization()
 
         self.last_time = self.last_time + self.sleep_duration
 

@@ -156,7 +156,7 @@ class reset_variant_held_asset_on_fixed_asset(ManagerTermBase):
             self._held_asset.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
             self._held_asset.write_root_com_velocity_to_sim_index(root_velocity=velocity, env_ids=env_ids)
             if debug_term:
-                env.sim.render()
+                env.sim.step_visualization()
 
 
 class sample_settled_asset_pose(ManagerTermBase):
@@ -223,7 +223,7 @@ class sample_settled_asset_pose(ManagerTermBase):
             self._held_asset.write_mesh_variant_to_sim(variant_ids.to(torch.int32), all_env_ids)
             drop_term.func(env, all_env_ids, **drop_term.params)
             for _ in range(num_steps * substeps):
-                env.sim.step(render=False)
+                env.sim.step(visualize=False)
             env.scene.update(dt=env.step_dt)
 
             count = min(env.num_envs, num_poses - start)

@@ -586,7 +586,7 @@ class FactoryEnv(DirectRLEnv):
         reset at the same time.
         """
         self.scene.write_data_to_sim()
-        self.sim.step(render=False)
+        self.sim.step(visualize=False)
         self.scene.update(dt=self.physics_dt)
         self._compute_intermediate_values(dt=self.physics_dt)
 

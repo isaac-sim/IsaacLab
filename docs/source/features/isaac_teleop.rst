@@ -431,7 +431,7 @@ Use :func:`~isaaclab_teleop.poll_control_events` to read the latest control stat
            if action is not None and running:
                env.step(action.repeat(num_envs, 1))
            else:
-               env.sim.render()
+               env.sim.step_visualization()
 
 :class:`~isaaclab_teleop.ControlEvents` has two fields:
 

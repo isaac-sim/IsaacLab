@@ -52,7 +52,7 @@ def test_replay_contacts_and_relocated_table_support(device) -> None:
 
             first = first_step()
             for _ in range(4):
-                env.sim.step(render=False)
+                env.sim.step(visualize=False)
             second = first_step()
             torch.testing.assert_close(first, second)
 
@@ -70,7 +70,7 @@ def test_replay_contacts_and_relocated_table_support(device) -> None:
                 wheel.write_root_velocity_to_sim_index(root_velocity=start.new_zeros((1, 6)))
                 for _ in range(100):
                     env.scene.write_data_to_sim()
-                    env.sim.step(render=False)
+                    env.sim.step(visualize=False)
                     env.scene.update(dt=env.physics_dt)
                 return wheel.data.root_pos_w.torch[0, 2].clone()
 

@@ -362,7 +362,7 @@ def _capture(args: argparse.Namespace) -> None:
             for frame_index in range(args.frames):
                 if frame_index > 0:
                     for _ in range(args.physics_steps_per_frame):
-                        sim.step(render=False)
+                        sim.step(visualize=False)
                 camera.update(
                     dt=sim.get_physics_dt() * args.physics_steps_per_frame,
                     force_recompute=True,
@@ -393,7 +393,7 @@ def _capture(args: argparse.Namespace) -> None:
                 print(f"[INFO] Wrote {output_path}", flush=True)
         else:
             for _ in range(thumbnail_index * args.physics_steps_per_frame):
-                sim.step(render=False)
+                sim.step(visualize=False)
             camera.update(
                 dt=sim.get_physics_dt() * args.physics_steps_per_frame,
                 force_recompute=True,
