@@ -40,8 +40,18 @@ From a script, set it before creating the environment:
    env = gym.make("Isaac-Velocity-Flat-AnymalD", cfg=env_cfg)
 
 Assets keep the path Isaac Lab loaded them from, a URL by default. Isaac Sim and OVPhysX fetch URLs; Newton opens
-the file with OpenUSD's asset resolver, which in plain OpenUSD reads local files only. For it, export with a local
-asset root (see :ref:`manage-asset-downloads`).
+the file with OpenUSD's asset resolver, which in plain OpenUSD reads local files only. For Newton, make a copy of the
+file that references downloads of its remote assets, where Isaac Lab is installed, such as after training:
+
+.. code-block:: python
+
+   from isaaclab.utils.assets import retrieve_file_path
+
+   path = retrieve_file_path("/tmp/anymal_d.usda", download_dir="/tmp/anymal_d_assets")
+
+The copy and the downloads stay in ``download_dir``. The copy references its files by their absolute paths, so it
+opens where those paths exist, such as on this machine. Exporting with a local asset root works as well (see
+:ref:`manage-asset-downloads`).
 
 Loading the file
 ^^^^^^^^^^^^^^^^
