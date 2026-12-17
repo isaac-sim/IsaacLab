@@ -46,17 +46,10 @@ Check the resolved path in the same terminal.
    uv run python -c "from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR; print(ISAAC_NUCLEUS_DIR)"
 
 The printed path should end in ``Isaac`` under the directory you selected.
-An explicit root takes precedence over ``ISAACSIM_ASSET_REGION_PROFILE`` and the default
-in ``apps/isaaclab.python.kit``.
+A local Nucleus mirror works the same way: point ``ISAACSIM_ASSET_ROOT`` at it.
 
 For instructions on downloading the asset pack, see the
 `Isaac Sim asset documentation <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_faq.html#isaac-sim-setup-assets-content-pack>`__.
-
-.. note::
-
-   Omniverse Nucleus and Omniverse Launcher were deprecated in Isaac Sim 4.5. If you are moving
-   from a local Nucleus server, point ``ISAACSIM_ASSET_ROOT`` at your local copy of the assets.
-
 
 .. _installation-asset-region-profiles:
 
