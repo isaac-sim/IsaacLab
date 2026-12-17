@@ -420,8 +420,9 @@ names, so the task scales, clips and applies the operator's action as it does a 
 
 Any program that steps the task then runs the teleoperation, such as ``isaaclab zero_agent`` or ``isaaclab play``.
 The step waits, without advancing the physics, while the operator has paused or the device has no frame, and the
-operator's reset starts new episodes in every world. ``retarget`` turns the device's action into the task's action
-space; without it, every world gets the device's action as it is.
+operator's reset starts new episodes in every world. Steps start no faster than real time, so that the operator sees
+the task at its own speed; ``real_time=False`` steps as fast as the device gives frames. ``retarget`` turns the
+device's action into the task's action space; without it, every world gets the device's action as it is.
 
 ``scripts/environments/teleoperation/teleop_franka_reach_mdp2.py`` moves the hand of ``Isaac-Reach-Franka-MDP2`` from
 the keyboard this way:
