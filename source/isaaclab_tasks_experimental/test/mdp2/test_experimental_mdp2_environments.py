@@ -11,6 +11,7 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
 
 from isaaclab.sim import SimulationContext
@@ -28,6 +29,7 @@ MDP2_TASKS = sorted(
 )
 
 NUM_GRAPHS = {
+    "Isaac-Pour-Franka-MDP2": 1,
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
     "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
@@ -51,7 +53,7 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
     # Exercise every training reset generator with a small sample.
-    for event in env_cfg.task.events.values():
+    for event in env_cfg.task.to_task_cfg().events.values():
         source = event.params.get("source") if event is not None else None
         if isinstance(source, mdp.FromSources):
             event.params["source"] = replace(
@@ -241,3 +243,67 @@ def test_lift_randomizes_materials_and_gravity_on_ovphysx():
         torch.testing.assert_close(gravity, gravity.new_tensor([0.0, 0.0, -4.905]).expand_as(gravity))
     finally:
         env.close()
+
+
+def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
+    """Transfer, simultaneous transfer and spill, and an incomplete pour in the same control step."""
+
+    def transfer(env):
+        # Place particles after physics so contact variation cannot move them across a boundary.
+        positions = env.scene["media"].data.particle_pos_w.torch
+        target = env.scene["target_cup"].data.root_link_pose_w.torch[:, :3]
+        positions[:2] = target[:2, None]
+        positions[:2, :, 2] += 0.03
+        # Still over 75% delivered in world one, but 20% spilled on the table.
+        positions[1, : positions.shape[1] // 5] = env.scene.env_origins[1]
+        half = positions.shape[1] // 2
+        positions[2, :half] = target[2]
+        positions[2, :half, 2] += 0.03
+        env.scene["media"].write_particle_pos_to_sim_mask(positions)
+
+    name = "Isaac-Pour-Franka-MDP2"
+    cfg, _ = resolve_task_config(name, None, overrides=[])
+    cfg.scene.num_envs = 3
+    cfg.sim.device = "cuda:0"
+    cfg.step.insert(cfg.step.index(Step.EVALUATE), Stage(transfer))
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        # A fresh named config must still validate the dataset against the live scene.
+        task = type(cfg.task)()
+        task.commands.target.params["fraction"] = 0.75
+        u.update_task(task)
+        bank = mdp.get_reset_states(u.state)
+        bank.pin(torch.arange(3, device=u.device))
+        obs, _ = env.reset(seed=0)
+        assert [obs[key].shape[1] for key in ("policy", "media", "privileged")] == [62, 22, 2]
+        assert obs["policy"][:, 15].tolist() == [0.75] * 3
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        obs, rewards, terminated, truncated, _ = env.step(actions)
+        assert terminated.tolist() == [True, True, False]
+        assert not truncated.any()
+        torch.testing.assert_close(rewards, actions.new_tensor([5.0, -1.0, 0.0]))
+        # The first two worlds have fresh source fills. The third still holds half a cup in each bowl.
+        torch.testing.assert_close(obs["media"][:, 6:9], actions.new_tensor([[1, 0, 0], [1, 0, 0], [0.5, 0.5, 0]]))
+        assert bank.episode_counts[:3].tolist() == [1, 1, 0]
+        assert bank.success_rate[:2].tolist() == [1.0, 0.0]
+
+
+def test_filled_pour_cups_stay_on_table_without_robot_motion():
+    """Substepped particle feedback must not launch a stationary cup or trigger an automatic reset."""
+    name = "Isaac-Pour-Franka-MDP2"
+    cfg, _ = resolve_task_config(name, None, overrides=[])
+    # These reset rows place the cup on the table with the gripper clear of it.
+    rows = torch.tensor([9234, 2224, 18079, 18691])
+    cfg.scene.num_envs = len(rows)
+    cfg.sim.device = "cuda:0"
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        mdp.get_reset_states(u.state).pin(rows)
+        env.reset(seed=0)
+        cup = u.scene["source_cup"]
+        initial = cup.data.root_link_pose_w.torch[:, :3].clone()
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        for _ in range(15):
+            env.step(actions)
+        assert (u.episode_length_buf == 15).all(), "A filled cup ended its episode during half a second at rest."
+        torch.testing.assert_close(cup.data.root_link_pose_w.torch[:, :3], initial, atol=0.005, rtol=0)
