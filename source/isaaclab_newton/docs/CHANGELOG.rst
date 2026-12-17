@@ -3,6 +3,35 @@ Changelog
 
 .. towncrier release notes start
 
+25.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added support for :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit` in
+  :class:`~isaaclab_newton.assets.SurfaceGripper`.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``NewtonWarpRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+* Reduce Newton kernel launches for BAM actuators, contact sensors, joint coordinates and particle state.
+  Share particle kernels between MPM and deformable objects and parallelize large particle means on CUDA.
+* Added an explicit error for unsupported sensor configurations during Newton camera registration.
+* Updated Newton camera registration to use ``SensorRenderSpec`` and its ``prim_paths`` field.
+
+Fixed
+^^^^^
+
+* Fixed Newton Warp and Newton OptiX camera images saturating to white under scene-authored dome and distant lights
+  by scaling the lights by the camera's exposure when they are handed to Newton: RTX's default exposure unless the
+  camera prim has the neutral exposure :attr:`~isaaclab.sensors.ExposureCfg.mode` ``"neutral"`` authors. Newton's own default light is not scaled. Scenes
+  that authored dome or distant light intensities as Newton radiance (about 1) must use RTX-scale intensities
+  (multiply by 1250) or ``ExposureCfg(mode="neutral")``.
+
+
 24.1.0 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~~
 

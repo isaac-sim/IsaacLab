@@ -108,6 +108,15 @@ def test_franka_deformable_ovphysx_requires_explicit_selection(task_id):
     assert explicit_cfg.sim.physics.disable_compiled_stage_cache
 
 
+def test_keyboard_so101_ovphysx_preset() -> None:
+    """Verify OvPhysX selects the matching keyboard and robot assets."""
+    cfg, _ = resolve_task_config("IsaacContrib-Keyboard-SO101", None, overrides=("presets=ovphysx",))
+
+    assert isinstance(cfg.sim.physics, OvPhysxCfg)
+    assert {asset.partition_mode for asset in cfg.scene.keyboard.spawn.assets_cfg} == {"fixed_dof"}
+    assert cfg.scene.robot.spawn.variants["Physics"] == "physx"
+
+
 @pytest.mark.parametrize(
     "task_id", ["IsaacContrib-Open-Drawer-Franka-IK-Abs", "IsaacContrib-Open-Drawer-Franka-IK-Rel"]
 )

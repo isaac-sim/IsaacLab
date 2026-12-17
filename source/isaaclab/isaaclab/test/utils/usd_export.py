@@ -211,8 +211,8 @@ def export_task(env_cfg, task: str, path: str, read_live: Callable[[Any], Any]) 
         terrain.terrain_generator.num_rows = terrain.terrain_generator.num_cols = 2
     export, live = BaseUsdExporter.export, []
 
-    def export_and_read_live(exporter, destination):
-        written = export(exporter, destination)
+    def export_and_read_live(exporter, *args):
+        written = export(exporter, *args)
         live.append(read_live(exporter.scene))
         return written
 
