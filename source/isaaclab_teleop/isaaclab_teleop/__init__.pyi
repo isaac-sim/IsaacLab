@@ -35,6 +35,7 @@ __all__ = [
     "create_isaac_teleop_device",
     "poll_control_events",
     "remove_camera_configs",
+    "requested_reset",
     "se2_gamepad_teleop_cfg",
     "se2_keyboard_teleop_cfg",
     "se2_spacemouse_teleop_cfg",
@@ -76,6 +77,7 @@ from .isaac_teleop_device import IsaacTeleopDevice, create_isaac_teleop_device
 from .ov_libraries_xr import OvLibrariesXrSession  # noqa: F401
 from .ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvLibrariesXrCfg, OvLibrariesXrDesktopMirrorCfg
 from .ovxr_renderer import OvxrRendererCfg  # noqa: F401
+from .reset_request import requested_reset
 from .session_lifecycle import cloudxr_eula_accepted
 from .system_check import SystemCheckItem, SystemCheckResult, check_system_requirements
 from .teleop_input import teleop_action

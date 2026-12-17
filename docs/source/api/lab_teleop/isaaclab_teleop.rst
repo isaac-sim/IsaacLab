@@ -36,6 +36,7 @@ isaaclab_teleop
     create_isaac_teleop_device
     create_haptic_feedback_driver
     remove_camera_configs
+    requested_reset
     se2_gamepad_teleop_cfg
     se2_keyboard_teleop_cfg
     se2_spacemouse_teleop_cfg
@@ -125,6 +126,8 @@ See :ref:`isaac-teleop-mdp2` for the workflow.
 .. autofunction:: teleop_action
 
 .. autofunction:: agent_action
+
+.. autofunction:: requested_reset
 
 .. autoclass:: AgentClient
     :members:

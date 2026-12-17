@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2.terms import hook_arguments
 
 from .isaac_teleop_cfg import CLOUDXR_STANDALONE_ENV, IsaacTeleopCfg
 from .isaac_teleop_device import IsaacTeleopDevice, create_isaac_teleop_device
+from .reset_request import ResetRequest
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
@@ -31,6 +33,7 @@ def teleop_action(
     *,
     inputs: Mapping[str, mdp2.FieldSelector | mdp2.SubsetSelector | mdp2.Entity] = MappingProxyType({}),
     retarget: Callable[..., torch.Tensor] | None = None,
+    start_active: bool = True,
     real_time: bool = True,
     cloudxr_env_file: str | None = CLOUDXR_STANDALONE_ENV,
 ) -> mdp2.Action:
@@ -48,8 +51,9 @@ def teleop_action(
         }
 
     The step waits, without advancing the physics, while the operator has paused or the device has no frame, and
-    the operator's reset resets every world where the next step starts. Steps start no faster than real time, so
-    that the operator sees the task at its own speed. The device starts with the first step, on
+    the operator's reset resets every world where the next step starts, or ends their episodes with
+    :func:`~isaaclab_teleop.requested_reset`. Steps start no faster than real time, so that the operator sees the
+    task at its own speed. The device starts with the first step, on
     the visualizers of the task's simulation, and closes with the environment. Keyboard, gamepad and SpaceMouse
     devices are supported; a device that needs an XR presentation is not.
 
@@ -58,15 +62,19 @@ def teleop_action(
         outputs: The actions of the task that the operator gives, by a name each, as in ``mdp2.actions.arm``.
         inputs: The fields, subsets and scene entities that ``retarget`` reads, by argument name. The action reads
             ``mdp2.episode_length`` and ``mdp2.steps`` itself, under these names.
-        retarget: Called with the device's action, a tensor of shape ``(device_dim,)``, and ``inputs``; returns the
-            columns of the named actions for every world, shape ``(num_worlds, columns)``. Without it, every world
-            gets the device's action as it is.
+        retarget: Called with the device's action, a tensor of shape ``(device_dim,)``, and the ``inputs`` that it
+            names; returns the columns of the named actions for every world, shape ``(num_worlds, columns)``, which
+            must be finite. Without it, every world gets the device's action as it is.
+        start_active: Whether the operator controls the task from the first step. Otherwise the step waits until
+            the operator engages, unless ``cfg`` says that teleoperation is active by default.
         real_time: Whether a step starts no sooner than one control step of wall-clock time after the last one.
             Without it, the task steps as fast as the device gives frames, such as to replay a recorded session.
         cloudxr_env_file: The runtime profile of the device's own OpenXR session, which needs no headset. With None,
             the device launches no runtime and uses the one that is running.
     """
-    source = _CaptureInput(cfg, tuple(inputs), retarget, real_time, cloudxr_env_file)
+    if cfg.xr_camera_feeds:
+        raise ValueError("'teleop_action' has no XR presentation: a device with XR camera feeds needs one.")
+    source = _CaptureInput(cfg, tuple(inputs), retarget, start_active, real_time, cloudxr_env_file)
     term = mdp2.ExternalTerm(
         compute=source.compute,
         shape=("worlds", 0),
@@ -88,11 +96,13 @@ class _CaptureInput:
         cfg: IsaacTeleopCfg,
         inputs: tuple[str, ...],
         retarget: Callable | None,
+        start_active: bool,
         real_time: bool,
         cloudxr_env_file: str | None,
     ) -> None:
         self._cfg, self._inputs, self._retarget, self._cloudxr_env_file = cfg, inputs, retarget, cloudxr_env_file
-        self._real_time = real_time
+        self._start_active, self._real_time = start_active, real_time
+        self.resets = ResetRequest()
         self._step_dt = 0.0  # Duration of one control step [s]
         self._due = 0.0  # The time, on the monotonic clock, before which the next step does not start [s]
         self._sim: SimulationContext | None = None  # The simulation of the task that the action is part of
@@ -104,11 +114,12 @@ class _CaptureInput:
         """Keep the simulation of the task, on whose device and visualizers the device runs, and the duration of
         its control step."""
         self._sim, self._step_dt = ctx.scene_data.sim, step_dt
+        self.resets.bind(ctx)
 
     def start(self) -> None:
         """Create the device and start its session. A task config keeps its terms, so every environment of the
         config starts this object anew."""
-        self._active, self._reset_step, self._due = True, -1, 0.0
+        self._active, self._reset_step, self._due = self._cfg.teleoperation_active_default, -1, 0.0
         self._device = create_isaac_teleop_device(
             self._cfg,
             sim_device=self._sim.device,
@@ -116,7 +127,9 @@ class _CaptureInput:
             cloudxr_env_file=self._cloudxr_env_file,
         )
         self._device.__enter__()
-        self._device.request_start()  # No headset sends the start that an XR session waits for
+        if self._start_active:
+            self._device.request_start()  # No headset sends the start that an XR session waits for
+            self._active = True
 
     def compute(self, post: Callable, **inputs: Any) -> torch.Tensor | None:
         """Poll the device and return its action for every world, or None while the step has to wait."""
@@ -136,7 +149,8 @@ class _CaptureInput:
         if events.should_reset:
             # The step runs with this frame, also for an operator who has paused: the reset takes effect where the
             # next step starts.
-            post(lambda env: (env.reset(), device.reset()))
+            self.resets.ask(post, waited_for=True)
+            post(lambda env: device.reset())
         elif not self._active:
             return None
         if action is None:
@@ -145,7 +159,11 @@ class _CaptureInput:
         self._due = self._due + self._step_dt if now - self._due < self._step_dt else now + self._step_dt
         if self._retarget is None:
             return action.repeat(episode_length.shape[0], 1)
-        return self._retarget(action, **{name: inputs[name] for name in self._inputs})
+        named = {name: inputs[name] for name in self._inputs}
+        columns = self._retarget(action, **hook_arguments(self._retarget, named))
+        if not torch.isfinite(columns).all():
+            raise ValueError("The action that 'retarget' returned must be finite.")
+        return columns
 
     def close(self) -> None:
         """End the device's session."""
