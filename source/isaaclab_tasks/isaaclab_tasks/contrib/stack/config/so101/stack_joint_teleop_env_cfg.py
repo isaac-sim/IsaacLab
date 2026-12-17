@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import math
 from dataclasses import MISSING
 
 from isaaclab.managers import TerminationTermCfg as DoneTerm
@@ -25,6 +26,12 @@ _SO101_JOINTS = _SO101_ARM_JOINTS + ["gripper"]
 # plugin (or any pusher emitting the same schema) advertises.
 _SO101_LEADER_COLLECTION_ID = "so101_leader"
 
+# Follower gripper angle at its fully closed stop: the lower gripper limit of the ``so101_new_calib``
+# asset [rad]. The leader is calibrated with its gripper fully closed, so it reports 0 there; this
+# offset puts that reading on the follower's closed stop, and the leader's travel then covers the
+# follower's -10 to 100 deg range. The follower's 0 rad is still about 16 mm open at the jaw tips.
+_SO101_GRIPPER_CLOSED_ANGLE = math.radians(-10.0)
+
 # Tolerance [rad] below ``SO101_GRIPPER_OPEN`` that still counts as releasing the cube.
 _SUCCESS_GRIPPER_ATOL = 0.5
 
@@ -42,8 +49,10 @@ def _build_so101_joint_teleop_pipeline():
     :class:`~isaacteleop.retargeters.TensorReorderer` flattens them into a single action tensor.
 
     Because the leader and follower are the same SO-101 morphology, joint angles map 1:1 (identity
-    ``device_joints -> target_joints``). If the two units are miscalibrated, tune per-joint
-    ``scale`` / ``offset`` / ``sign`` on :class:`JointStateRetargeterConfig` rather than here.
+    ``device_joints -> target_joints``). The one exception is the gripper: the leader is calibrated
+    with its gripper fully closed, and the gripper ``offset`` moves that zero onto the follower's
+    closed stop. If the two units are miscalibrated, tune per-joint ``scale`` / ``offset`` / ``sign``
+    on :class:`JointStateRetargeterConfig` rather than here.
 
     Returns:
         OutputCombiner with a single ``"action"`` output containing the flattened 6-D joint
@@ -66,13 +75,13 @@ def _build_so101_joint_teleop_pipeline():
         joint_names=_SO101_JOINTS,
     )
 
-    # Identity joint mirror: device DOF -> robot joint target, same names and order.
     retargeter = JointStateRetargeter(
         name="leader",
         mode="joint",
         config=JointStateRetargeterConfig(
             device_joints=_SO101_JOINTS,
             target_joints=_SO101_JOINTS,
+            offset={"gripper": _SO101_GRIPPER_CLOSED_ANGLE},
         ),
     )
     connected_retargeter = retargeter.connect({JointStateRetargeter.JOINTS: source.output(JointStateSource.JOINTS)})

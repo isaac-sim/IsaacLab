@@ -101,8 +101,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("teleop",),
-        required_modules=_ISAACSIM["required_modules"],
+        **_TELEOP,
         newton_gl_args=None,
     ),
     ProgramSpec(
@@ -230,7 +229,7 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -260,14 +259,14 @@ EXAMPLES = (
         "ppisp-camera",
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
-        **_ISAACSIM,
         newton_gl_args=None,
     ),
     ProgramSpec(
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
+        required_modules=("isaaclab_contrib",),
+        **_OV,
     ),
     ProgramSpec(
         "foveated-camera",

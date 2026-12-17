@@ -472,7 +472,9 @@ jobs:
         include-files: "test_standalone_scripts.py"
         standalone-script-scope: "demos"
         standalone-script-visualizer: "default"
-        test-k-expr: "test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor)"
+        test-k-expr: >-
+          (test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor))
+          or test_ppisp_camera_saves_processed_images or multi_mesh_raycaster_camera
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
@@ -941,9 +943,10 @@ jobs:
       if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true'
       uses: ./.github/actions/ecr-build-push-pull
       # The base checkout runs its own copy of the action, which may predate its kit-less defaults.
+      # Include the NGC base identity so an exact-tag hit cannot reuse a Docker Hub baseline.
       with:
-        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ubuntu
+        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}-ngc-ubuntu24.04
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: '24.04'
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless
@@ -954,7 +957,7 @@ jobs:
       if: steps.base_dependencies.outcome == 'success'
       continue-on-error: true
       env:
-        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
+        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}-ngc-ubuntu24.04
       run: |
         set -euo pipefail
         cd "$PERF_CONTROLLER"

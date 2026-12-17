@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Mapping
+from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -14,7 +15,7 @@ from leapp import TensorSemantics
 
 from ...managers import ManagerTermBase
 from ..warp.proxy_array import ProxyArray
-from .leapp_semantics import resolve_semantics_axes
+from .leapp_semantics import resolve_semantics_axes, select_element_names
 from .utils import TracedProxyArray, build_write_connection
 
 
@@ -91,16 +92,6 @@ def _resolve_annotated_method(
 
     method_resolution_cache[cache_key] = None
     return None
-
-
-class _WriteJointNameContext:
-    """Resolve runtime joint-name subsets for lazy write interception."""
-
-    __slots__ = ("joint_names", "_joint_ids")
-
-    def __init__(self, joint_names: list[str], joint_ids):
-        self.joint_names = joint_names
-        self._joint_ids = joint_ids
 
 
 def _unique_output_name(term_name: str, method_name: str, output_cache: list[TensorSemantics]) -> str:
@@ -527,15 +518,13 @@ class _ArticulationWriteProxy:
             if not isinstance(target, torch.Tensor):
                 return result
 
-            joint_ids = bound_args.arguments.get("joint_ids")
+            joint_names = select_element_names(real_asset.joint_names, bound_args.arguments.get("joint_ids"))
             output_cache.append(
                 TensorSemantics(
                     name=_unique_output_name(term_name, name, output_cache),
                     ref=target.clone(),
                     kind=semantics_meta.kind,
-                    axes=resolve_semantics_axes(
-                        semantics_meta, _WriteJointNameContext(real_asset.joint_names, joint_ids), target
-                    ),
+                    axes=resolve_semantics_axes(semantics_meta, SimpleNamespace(joint_names=joint_names), target),
                     reference=semantics_meta.reference,
                     expressed_in=semantics_meta.expressed_in,
                     extra=build_write_connection(
