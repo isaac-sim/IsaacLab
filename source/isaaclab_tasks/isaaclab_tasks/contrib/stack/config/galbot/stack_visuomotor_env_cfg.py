@@ -4,13 +4,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-import os
-
 import isaaclab.sim as sim_utils
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
 from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
-from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
 from isaaclab.sensors import CameraCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.utils import clone, configclass
@@ -23,69 +20,14 @@ from . import stack_joint_pos_env_cfg
 ##
 # Pre-defined configs
 ##
-from isaaclab.controllers.config.rmp_flow import (  # isort: skip
-    GALBOT_LEFT_ARM_RMPFLOW_CFG,
-)
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 
 
 ##
-# RmpFlow Controller for Galbot Left Arm Cube Stack Task (with Parallel Gripper)
+# Visuomotor Env for VLA Policy Close-loop Evaluation
 ##
 @configclass
-class RmpFlowGalbotLeftArmCubeStackEnvCfg(stack_joint_pos_env_cfg.GalbotLeftArmCubeStackEnvCfg):
-    """Configuration for the Galbot Left Arm Cube Stack Environment."""
-
-    def __post_init__(self):
-        # post init of parent
-        super().__post_init__()
-
-        # read use_relative_mode from environment variable
-        # True for record_demos, and False for replay_demos, annotate_demos and generate_demos
-        use_relative_mode_env = os.getenv("USE_RELATIVE_MODE", "True")
-        self.use_relative_mode = use_relative_mode_env.lower() in ["true", "1", "t"]
-
-        # Set actions for the specific robot type (Galbot)
-        self.actions.arm_action = RMPFlowActionCfg(
-            asset_name="robot",
-            joint_names=["left_arm_joint.*"],
-            body_name="left_gripper_tcp_link",
-            controller=GALBOT_LEFT_ARM_RMPFLOW_CFG,
-            scale=1.0,
-            body_offset=RMPFlowActionCfg.OffsetCfg(pos=[0.0, 0.0, 0.0]),
-            use_relative_mode=self.use_relative_mode,
-        )
-
-        # Relative mode uses legacy teleop (keyboard/spacemouse) instead of XR;
-        # absolute mode keeps the inherited XR isaac_teleop pipeline.
-        if self.use_relative_mode:
-            self.isaac_teleop = None
-            self.teleop_devices = DevicesCfg(
-                devices={
-                    "keyboard": Se3KeyboardCfg(
-                        pos_sensitivity=0.05,
-                        rot_sensitivity=0.05,
-                    ),
-                    "spacemouse": Se3SpaceMouseCfg(
-                        pos_sensitivity=0.05,
-                        rot_sensitivity=0.05,
-                    ),
-                }
-            )
-
-        # Set the simulation parameters
-        self.sim.dt = 1 / 60
-        self.sim.render_interval = 6
-
-        self.decimation = 3
-        self.episode_length_s = 30.0
-
-
-##
-# Visuomotor Env for Record, Generate and Replay (in Task Space)
-##
-@configclass
-class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStackEnvCfg):
+class GalbotLeftArmCubeStackVisuomotorEnvCfg(stack_joint_pos_env_cfg.GalbotLeftArmCubeStackEnvCfg):
     def validate_config(self):
         """Check for invalid renderer/data-type combinations after preset resolution."""
 
@@ -107,6 +49,22 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
+
+        # Use keyboard and spacemouse teleop instead of the inherited XR pipeline.
+        self.isaac_teleop = None
+        self.teleop_devices = DevicesCfg(
+            devices={
+                "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05),
+                "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05),
+            }
+        )
+
+        # Set the simulation parameters
+        self.sim.dt = 1 / 60
+        self.sim.render_interval = 6
+
+        self.decimation = 3
+        self.episode_length_s = 30.0
 
         # Set left and right wrist cameras for VLA policy training
         self.scene.right_wrist_cam = CameraCfg(
@@ -216,7 +174,7 @@ class RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStac
 
 
 @configclass
-class GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg):
+class GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStackVisuomotorEnvCfg):
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
@@ -224,34 +182,16 @@ class GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCu
         self.actions.arm_action = mdp.JointPositionActionCfg(
             asset_name="robot", joint_names=["left_arm_joint.*"], scale=1.0, use_default_offset=False
         )
-        # Enable Parallel Gripper with AbsBinaryJointPosition Control
-        self.actions.gripper_action = mdp.AbsBinaryJointPositionActionCfg(
-            asset_name="robot",
-            threshold=0.030,
-            joint_names=["left_gripper_.*_joint"],
-            open_command_expr={"left_gripper_.*_joint": 0.035},
-            close_command_expr={"left_gripper_.*_joint": 0.023},
-            # real gripper close data is 0.0235, close to it to meet data distribution,
-            # but smaller to ensure robust grasping.
-            # during VLA inference, we set the close command to '0.023' since the VLA
-            # has never seen the gripper fully closed.
-        )
+        # Keep the close target near the 0.0235 m positions in the joint policy data.
+        self.actions.gripper_action = absolute_gripper_action(close_position=0.023)
 
 
-##
-# Task Envs for VLA Policy Close-loop Evaluation (in Task Space)
-##
-@configclass
-class GalbotLeftArmRmpFlowCubeStackVisuomotorEnvCfg(RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg):
-    def __post_init__(self):
-        # post init of parent
-        super().__post_init__()
-
-        # Enable Parallel Gripper with AbsBinaryJointPosition Control
-        self.actions.gripper_action = mdp.AbsBinaryJointPositionActionCfg(
-            asset_name="robot",
-            threshold=0.030,
-            joint_names=["left_gripper_.*_joint"],
-            open_command_expr={"left_gripper_.*_joint": 0.035},
-            close_command_expr={"left_gripper_.*_joint": 0.023},
-        )
+def absolute_gripper_action(close_position: float) -> mdp.AbsBinaryJointPositionActionCfg:
+    """Map measured finger positions in metres to parallel gripper commands."""
+    return mdp.AbsBinaryJointPositionActionCfg(
+        asset_name="robot",
+        threshold=0.030,
+        joint_names=["left_gripper_.*_joint"],
+        open_command_expr={"left_gripper_.*_joint": 0.035},
+        close_command_expr={"left_gripper_.*_joint": close_position},
+    )

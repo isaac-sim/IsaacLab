@@ -3,16 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import os
-from dataclasses import MISSING
-
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
 from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
-from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -26,7 +22,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place import mdp as place_mdp
-from isaaclab_tasks.contrib.place.config.agibot import place_toy2box_rmp_rel_env_cfg
+from isaaclab_tasks.contrib.place.config.agibot.place_toy2box_env_cfg import PlaceToy2BoxEnvCfg
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 
@@ -35,7 +31,6 @@ from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 ##
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 from isaaclab_assets.robots.agibot import AGIBOT_A2D_CFG  # isort: skip
-from isaaclab.controllers.config.rmp_flow import AGIBOT_LEFT_ARM_RMPFLOW_CFG  # isort: skip
 
 ##
 # Event settings
@@ -119,15 +114,6 @@ class ObservationsCfg:
 
 
 @configclass
-class ActionsCfg:
-    """Action specifications for the MDP."""
-
-    # will be set by agent env cfg
-    arm_action: mdp.JointPositionActionCfg = MISSING
-    gripper_action: mdp.BinaryJointPositionActionCfg = MISSING
-
-
-@configclass
 class TerminationsCfg:
     """Termination terms for the MDP."""
 
@@ -147,16 +133,10 @@ class TerminationsCfg:
     )
 
 
-"""
-Env to Place Upright Mug with AgiBot Left Arm using RMPFlow
-"""
+class AgibotPlaceUprightMugEnvCfg(PlaceToy2BoxEnvCfg):
+    """Left-arm upright mug placement scene and teleoperation settings."""
 
-
-class RmpFlowAgibotPlaceUprightMugEnvCfg(place_toy2box_rmp_rel_env_cfg.PlaceToy2BoxEnvCfg):
-    """Configuration for the Agibot Place Upright Mug RMP Rel Environment."""
-
-    def __post_init__(self):
-        # post init of parent
+    def __post_init__(self) -> None:
         super().__post_init__()
 
         self.events = EventCfgPlaceUprightMug()
@@ -165,8 +145,11 @@ class RmpFlowAgibotPlaceUprightMugEnvCfg(place_toy2box_rmp_rel_env_cfg.PlaceToy2
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(1.8, -1.8, 1.8), lookat=(0.3, 0.0, 0.8))
 
         # Set Agibot as robot
-        self.scene.robot = replace(AGIBOT_A2D_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-        self.scene.robot.init_state.pos = (-0.60, 0.0, 0.0)
+        self.scene.robot = replace(
+            AGIBOT_A2D_CFG,
+            prim_path="{ENV_REGEX_NS}/Robot",
+            init_state=replace(AGIBOT_A2D_CFG.init_state, pos=(-0.60, 0.0, 0.0)),
+        )
 
         # reset obs and termination terms
         self.observations = ObservationsCfg()
@@ -184,28 +167,13 @@ class RmpFlowAgibotPlaceUprightMugEnvCfg(place_toy2box_rmp_rel_env_cfg.PlaceToy2
 
         # add contact force sensor for grasped checking
         self.scene.contact_grasp = ContactSensorCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/right_[^/]*_Pad_Link",
+            prim_path="{ENV_REGEX_NS}/Robot/left_[^/]*_Pad_Link",
             update_period=0.0,
             history_length=6,
             debug_vis=True,
             filter_prim_paths_expr=["{ENV_REGEX_NS}/Mug"],
         )
 
-        use_relative_mode_env = os.getenv("USE_RELATIVE_MODE", "True")
-        self.use_relative_mode = use_relative_mode_env.lower() in ["true", "1", "t"]
-
-        # Set actions for the specific robot type (Agibot)
-        self.actions.arm_action = RMPFlowActionCfg(
-            asset_name="robot",
-            joint_names=["left_arm_joint.*"],
-            body_name="gripper_center",
-            controller=AGIBOT_LEFT_ARM_RMPFLOW_CFG,
-            scale=1.0,
-            body_offset=RMPFlowActionCfg.OffsetCfg(rot=[0.0, -0.7071, 0.0, 0.7071]),
-            use_relative_mode=self.use_relative_mode,
-        )
-
-        # Enable Parallel Gripper:
         self.actions.gripper_action = mdp.BinaryJointPositionActionCfg(
             asset_name="robot",
             joint_names=["left_hand_joint1", "left_.*_Support_Joint"],
@@ -255,12 +223,7 @@ class RmpFlowAgibotPlaceUprightMugEnvCfg(place_toy2box_rmp_rel_env_cfg.PlaceToy2
                     name="end_effector",
                     offset=OffsetCfg(
                         pos=[0.0, 0.0, 0.0],
-                        rot=[
-                            0.0,
-                            -0.7071,
-                            0.0,
-                            0.7071,
-                        ],
+                        rot=[0.0, -0.7071, 0.0, 0.7071],
                     ),
                 ),
             ],

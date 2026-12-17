@@ -12,8 +12,6 @@ import pytest
 import torch
 
 from isaaclab.controllers import DifferentialIKControllerCfg, OperationalSpaceControllerCfg
-from isaaclab.controllers.rmp_flow import RmpFlowController
-from isaaclab.controllers.rmp_flow_cfg import RmpFlowControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
@@ -28,8 +26,6 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
 from isaaclab.envs.mdp.actions.joint_actions import JointEffortAction
 from isaaclab.envs.mdp.actions.joint_actions_to_limits import JointPositionToLimitsAction
-from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
-from isaaclab.envs.mdp.actions.rmpflow_task_space_actions import RMPFlowAction
 from isaaclab.envs.mdp.actions.task_space_actions import (
     DifferentialInverseKinematicsAction,
     OperationalSpaceControllerAction,
@@ -94,17 +90,6 @@ def _diff_ik_cfg(
     )
 
 
-def _rmpflow_cfg(use_relative_mode: bool, clip: dict[str, tuple[float, float]] | None = None) -> RMPFlowActionCfg:
-    return RMPFlowActionCfg(
-        asset_name="robot",
-        joint_names=[".*"],
-        body_name="tool",
-        controller=RmpFlowControllerCfg(),
-        use_relative_mode=use_relative_mode,
-        clip=clip,
-    )
-
-
 def _osc_cfg(
     target_types: tuple[str, ...], impedance_mode: str, clip: dict[str, tuple[float, float]] | None = None
 ) -> OperationalSpaceControllerActionCfg:
@@ -163,9 +148,8 @@ def test_diff_ik_action_names(command_type: str, use_relative_mode: bool, expect
     ("action_cls", "make_cfg"),
     [
         (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", True, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(True, clip=clip)),
     ],
-    ids=["diff_ik", "rmpflow"],
+    ids=["diff_ik"],
 )
 def test_task_space_clip_matches_task_space_names(
     monkeypatch: pytest.MonkeyPatch,
@@ -179,7 +163,6 @@ def test_task_space_clip_matches_task_space_names(
     ee_pos = torch.zeros(NUM_ENVS, 3)
     ee_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(NUM_ENVS, 1)
     monkeypatch.setattr(action, "_compute_frame_pose", lambda: (ee_pos, ee_quat))
-    monkeypatch.setattr(RmpFlowController, "set_command", lambda self, command: None)
 
     raw = torch.tensor([[0.2, -0.2, 0.01, 0.5, -0.5, 0.5], [-0.01, 0.03, -0.3, -1.0, 1.0, -1.0]])
     expected = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.1], [-0.01, 0.03, -0.05, -1.0, 1.0, -0.1]])
@@ -193,9 +176,8 @@ def test_task_space_clip_matches_task_space_names(
     ("action_cls", "make_cfg"),
     [
         (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", True, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(True, clip=clip)),
     ],
-    ids=["diff_ik", "rmpflow"],
+    ids=["diff_ik"],
 )
 def test_task_space_clip_with_joint_names_raises(
     action_cls: type[ActionTerm], make_cfg: Callable[[dict[str, tuple[float, float]]], ActionTermCfg]
@@ -209,9 +191,8 @@ def test_task_space_clip_with_joint_names_raises(
     ("action_cls", "make_cfg"),
     [
         (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", False, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(False, clip=clip)),
     ],
-    ids=["diff_ik", "rmpflow"],
+    ids=["diff_ik"],
 )
 def test_task_space_clip_quaternion_raises(
     action_cls: type[ActionTerm], make_cfg: Callable[[dict[str, tuple[float, float]]], ActionTermCfg]

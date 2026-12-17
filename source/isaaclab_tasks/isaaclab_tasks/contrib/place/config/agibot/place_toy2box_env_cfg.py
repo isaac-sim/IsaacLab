@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import os
 from dataclasses import MISSING
 
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
@@ -16,11 +15,10 @@ from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
 from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
-from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
+from isaaclab.managers import ActionTermCfg, SceneEntityCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
-from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, FrameTransformerCfg
@@ -40,7 +38,6 @@ from isaaclab_tasks.utils import PresetCfg, preset
 ##
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 from isaaclab_assets.robots.agibot import AGIBOT_A2D_CFG  # isort: skip
-from isaaclab.controllers.config.rmp_flow import AGIBOT_RIGHT_ARM_RMPFLOW_CFG  # isort: skip
 
 
 @configclass
@@ -169,7 +166,7 @@ class ActionsCfg:
     """Action specifications for the MDP."""
 
     # will be set by agent env cfg
-    arm_action: mdp.JointPositionActionCfg = MISSING
+    arm_action: ActionTermCfg = MISSING
     gripper_action: mdp.BinaryJointPositionActionCfg = MISSING
 
 
@@ -271,13 +268,8 @@ class PlaceToy2BoxEnvCfg(ManagerBasedRLEnvCfg):
         raise_if_unsupported_newton_physics(self)
 
 
-"""
-Env to Place Toy into Box with AgiBot Right Arm using RMPFlow
-"""
-
-
-class RmpFlowAgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
-    """Configuration for the Agibot Place Toy2Box RMP Rel Environment."""
+class AgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
+    """Shared right-arm toy placement scene, gripper and teleoperation settings."""
 
     def __post_init__(self):
         # post init of parent
@@ -350,19 +342,6 @@ class RmpFlowAgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
                 usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Mounts/SeattleLabTable/table_instanceable.usd",
                 scale=(1.8, 1.0, 0.30),
             ),
-        )
-
-        use_relative_mode_env = os.getenv("USE_RELATIVE_MODE", "True")
-        self.use_relative_mode = use_relative_mode_env.lower() in ["true", "1", "t"]
-
-        # Set actions for the specific robot type (Agibot)
-        self.actions.arm_action = RMPFlowActionCfg(
-            asset_name="robot",
-            joint_names=["right_arm_joint.*"],
-            body_name="right_gripper_center",
-            controller=AGIBOT_RIGHT_ARM_RMPFLOW_CFG,
-            scale=1.0,
-            use_relative_mode=self.use_relative_mode,
         )
 
         # Enable Parallel Gripper:

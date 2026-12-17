@@ -8,51 +8,39 @@ Interacting with a surface gripper
 .. currentmodule:: isaaclab
 
 
-Isaac Lab can operate Newton suction tools and authored PhysX grippers. Both implementations use the
-same command and measured-state convention.
+Isaac Lab can operate Newton suction tools.
 
 Scene-owned grippers
 ~~~~~~~~~~~~~~~~~~~~
 
 Declare :class:`~isaaclab.assets.SurfaceGripperCfg` alongside the tool and payloads in an
-:class:`~isaaclab.scene.InteractiveSceneCfg`. The simulation backend determines which gripper
-implementation the scene creates.
+:class:`~isaaclab.scene.InteractiveSceneCfg`.
 
-.. tab-set::
+Select an authored surface-gripper prim or a rigid tool body with ``prim_path`` and eligible payloads
+with ``target_prim_path``.
+For acquisition, a payload must have one box collision shape. The tool's local +Z axis points
+toward the payload, and ``tool_offset`` locates the pads relative to the tool body in meters.
 
-   .. tab-item:: Newton MJWarp
+.. code-block:: python
 
-      Select an authored surface-gripper prim or a rigid tool body with ``prim_path``, and eligible payloads
-      with ``target_prim_path``.
-      For acquisition, a payload must have one box collision shape. The tool's local +Z axis points
-      toward the payload, and ``tool_offset`` locates the pads relative to the tool body in meters.
+   from isaaclab.assets import SurfaceGripperCfg
+   from isaaclab.scene import InteractiveSceneCfg
+   from isaaclab.utils import configclass
 
-      .. code-block:: python
+   @configclass
+   class SortingSceneCfg(InteractiveSceneCfg):
+       suction = SurfaceGripperCfg(
+           prim_path="{ENV_REGEX_NS}/Robot/.*/panda_hand",
+           target_prim_path="{ENV_REGEX_NS}/Parcel.*",
+           tool_offset=(0.0, 0.0, 0.105),
+           pad_radius=0.012,
+           pad_spacing=0.014,
+       )
 
-         from isaaclab.assets import SurfaceGripperCfg
-         from isaaclab.scene import InteractiveSceneCfg
-         from isaaclab.utils import configclass
-
-         @configclass
-         class SortingSceneCfg(InteractiveSceneCfg):
-             suction = SurfaceGripperCfg(
-                 prim_path="{ENV_REGEX_NS}/Robot/.*/panda_hand",
-                 target_prim_path="{ENV_REGEX_NS}/Parcel.*",
-                 tool_offset=(0.0, 0.0, 0.105),
-                 pad_radius=0.012,
-                 pad_spacing=0.014,
-             )
-
-      The example models four suction pads. Contact must be within 6 mm to acquire and
-      breaks at 25 mm. A single cup has four pads with a default limit of 4 N each.
-      With multiple cups, each pad's limit is ``pad_force_limit`` divided by the number of cups.
-      Increasing the limit for heavier payloads also increases pad stiffness and damping.
-
-   .. tab-item:: PhysX
-
-      Select the authored Isaac Sim surface-gripper prim with ``prim_path`` and run on CPU.
-      Leave Newton-only target and pad options at their defaults. Use
-      :class:`~isaaclab_isaacsim.assets.SurfaceGripperCfg` to set PhysX-specific limits.
+The example models four suction pads. Contact must be within 6 mm to acquire and
+breaks at 25 mm. A single cup has four pads with a default limit of 4 N each.
+With multiple cups, each pad's limit is ``pad_force_limit`` divided by the number of cups.
+Increasing the limit for heavier payloads also increases pad stiffness and damping.
 
 Access the configured gripper with ``scene["suction"]``. Commands above 0.3 close the gripper,
 commands below -0.3 open it, and commands in between leave the enabled vacuum state as it is.
@@ -65,12 +53,18 @@ after stepping. The scene also handles selected-environment resets. Manager-base
 use :class:`~isaaclab.envs.mdp.actions.SurfaceGripperBinaryActionCfg`, where negative policy
 actions close the gripper and nonnegative actions open it.
 
-For a runnable Newton MJWarp example, see :ref:`tutorial-conveyor-suction`.
+For a runnable Newton MJWarp example, see :ref:`tutorial-conveyor-suction`. The interactive
+pick-and-place demo also uses the gripper:
+
+.. code-block:: bash
+
+   uv run --extra teleop isaaclab demo pick-and-place --viz newton
 
 Managed environments close the scene grippers automatically. In a standalone scene, call
 ``scene.close()`` before destroying the simulation. If the scene is inside an enclosing CUDA graph,
 discard the graph before closing it. Custom ``SurfaceGripperCfg.class_type`` constructors continue
 to receive the configuration argument. The scene passes its simulation context to the built-in factory.
+
 
 Pick-and-place tutorial
 ~~~~~~~~~~~~~~~~~~~~~~~
