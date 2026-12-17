@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
+from packaging.version import Version
 
 from isaaclab.renderers.output_contract import RenderBufferKind
 
@@ -38,6 +39,9 @@ NEWTON_WARP_AOVS = (
     RenderBufferKind.SEMANTIC_SEGMENTATION,
     RenderBufferKind.INSTANCE_SEGMENTATION,
 )
+# OVRTX 0.8 previews and 1.0 agree on these RGB captures but differ from 0.7 beyond the
+# pixel limits. Both scene readers still share each reference, as do all other channels.
+_OVRTX_1_RGB_SCENES = {"cartpole", "shadow_hand", "kuka_heterogeneous", "gaussian_splats_valiant_1env"}
 
 
 @dataclass(frozen=True)
@@ -64,9 +68,17 @@ class RenderCase:
             return tuple(aov for aov in self.aovs if aov != RenderBufferKind.MOTION_VECTORS)
         return self.aovs
 
-    def golden_filename(self, aov: RenderBufferKind) -> str:
+    def golden_filename(self, aov: RenderBufferKind, *, ovrtx_version: Version | None = None) -> str:
         """Identify the image independently of AOV bundling or OVRTX scene-reader choice."""
         suffix = aov.value if self.variant is None else f"{self.variant}-{aov.value}"
+        if (
+            self.renderer == "ovrtx"
+            and aov == RenderBufferKind.RGB
+            and self.scene in _OVRTX_1_RGB_SCENES
+            and ovrtx_version is not None
+            and ovrtx_version.release[:2] >= (0, 8)
+        ):
+            return f"{self.physics}-ovrtx-1-{suffix}.png"
         return f"{self.physics}-{self.renderer}-{suffix}.png"
 
 

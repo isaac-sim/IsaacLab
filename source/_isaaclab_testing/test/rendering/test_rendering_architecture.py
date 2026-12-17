@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
+from packaging.version import Version
 from rendering_cases import KITLESS_RENDERING_CASES
 
 _SUITE = Path(__file__).parent
@@ -44,9 +45,18 @@ def test_case_and_golden_inventory() -> None:
     """Each case is unique; both OVRTX readers share one complete reference inventory."""
     kitless_ids = [f"{stage}-{case.id}" for stage, case in KITLESS_RENDERING_CASES]
     assert len(kitless_ids) == len(set(kitless_ids))
-    expected = {
-        Path(case.scene) / case.golden_filename(aov) for _, case in KITLESS_RENDERING_CASES for aov in case.golden_aovs
-    }
+
+    def references(version: Version) -> set[Path]:
+        return {
+            Path(case.scene) / case.golden_filename(aov, ovrtx_version=version)
+            for _, case in KITLESS_RENDERING_CASES
+            for aov in case.golden_aovs
+        }
+
+    # The preview wheels report 0.8.0.dev builds, which sort below the final 0.8 release.
+    ovrtx_1 = references(Version("1.0"))
+    assert references(Version("0.8.0.dev0")) == ovrtx_1
+    expected = references(Version("0.7")) | ovrtx_1
     root = _SUITE / "golden_images/renderers"
     assert {path.relative_to(root) for path in root.rglob("*.png")} == expected
     subsets = tomllib.loads((_SOURCE.parent / ".github/test-subsets/postmerge-rendering.toml").read_text())
