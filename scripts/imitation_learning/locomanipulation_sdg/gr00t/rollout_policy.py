@@ -270,7 +270,7 @@ def setup_navigation_scene(
 
 
 def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, policy_quat_format: str = "xyzw"):
-    """Build GR00T model input dict and dummy action from current env state.
+    """Build GR00T model input dict from current env state.
 
     Poses are expressed relative to the robot base. State pose quats are converted
     to policy format (xyzw or wxyz) if needed.
@@ -281,7 +281,7 @@ def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, poli
         policy_quat_format: "xyzw" or "wxyz" for state pose quaternions.
 
     Returns:
-        Tuple of (model_input dict, dummy_action tensor) for the policy.
+        The policy observations in the requested quaternion convention.
     """
     obs = env.obs_buf
     left_hand_pose = torch.cat([obs["policy"]["left_eef_pos"], obs["policy"]["left_eef_quat"]], dim=-1)
@@ -311,13 +311,7 @@ def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, poli
         for key in _STATE_POSE_KEYS:
             model_input[key] = _convert_pose_quat(model_input[key], to_fmt="wxyz")
 
-    dummy_action = torch.zeros(1, 32, device=env.device)
-    dummy_action[:, :28] = torch.cat(
-        [left_hand_pose, right_hand_pose, left_hand_joint_positions, right_hand_joint_positions], dim=1
-    )
-    dummy_action[:, 31] = 0.8
-
-    return model_input, dummy_action
+    return model_input
 
 
 def eval_policy(
@@ -348,9 +342,16 @@ def eval_policy(
     )
 
     if randomize_placement:
-        # The recorder captured the original tables during reset_to_recording, before the goal moved.
+        # The reset event restores the table from its env-local default pose.
+        projected = env.scene.get_state(is_relative=True)
+        table_name = env.get_end_fixture().entity_name
+        env.scene.rigid_objects[table_name].data.default_root_pose.torch.copy_(
+            projected["rigid_object"][table_name]["root_pose"]
+        )
         env.recorder_manager.reset(env_ids=[0])
-        env.recorder_manager.record_post_reset(env_ids=[0])
+        env.reset_to(projected, is_relative=True)
+        env.sim.render()
+        env.obs_buf = env.observation_manager.compute()
 
     step = 0
 
@@ -360,31 +361,27 @@ def eval_policy(
 
     while env.sim.is_running() and (max_steps is None or total_steps < max_steps):
         if step % inference_interval == 0:
-            model_input, dummy_action = build_model_input(env, base_goal, policy_quat_format)
+            model_input = build_model_input(env, base_goal, policy_quat_format)
             model_input = {key: value.detach().cpu().numpy() for key, value in model_input.items()}
             action_dict = policy.get_action(model_input)
             action_buffer = torch.cat([torch.from_numpy(v) for v in action_dict.values()], dim=-1).to(env.device)
             action_idx = 0
 
-        if step < 0:
-            env.step(dummy_action)
-        else:
-            base_pose = env.get_base().get_pose()
-            action = action_buffer.clone()
-            _convert_action_pose_quats_to_env(action, policy_quat_format)
+        base_pose = env.get_base().get_pose()
+        action = action_buffer.clone()
+        _convert_action_pose_quats_to_env(action, policy_quat_format)
 
-            action[:, 0:7] = transform_mul(base_pose, action[:, 0:7])
-            action[:, 7:14] = transform_mul(base_pose, action[:, 7:14])
+        action[:, 0:7] = transform_mul(base_pose, action[:, 0:7])
+        action[:, 7:14] = transform_mul(base_pose, action[:, 7:14])
 
-            action[:, 28:31] = action[:, 28:31] * 1.0
-            _, _, reset_terminated, reset_time_outs, _ = env.step(
-                action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
-            )
-            if (reset_terminated | reset_time_outs).any():
-                # An automatic reset invalidates the remaining predictions for the previous episode.
-                total_steps += 1
-                step = 0
-                continue
+        _, _, reset_terminated, reset_time_outs, _ = env.step(
+            action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
+        )
+        if (reset_terminated | reset_time_outs).any():
+            # An automatic reset invalidates the remaining predictions for the previous episode.
+            total_steps += 1
+            step = 0
+            continue
 
         step += 1
         total_steps += 1
@@ -397,8 +394,6 @@ if __name__ == "__main__":
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
     env_cfg.env_name = env_name
-    if env_cfg.sim.device == "cpu":
-        parser.error("The OVRTX robot camera requires a CUDA device. Use --device cuda:0.")
     with ExitStack() as stack, torch.no_grad(), launch_simulation(env_cfg, args_cli):
         if args_cli.policy_host is not None:
             from policy_client import PolicyClient

@@ -240,8 +240,7 @@ window.
 
 .. note::
 
-   Differential IK leaves joint targets unbounded by default. The Galbot and AgiBot relative IK
-   tasks enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Tasks with ``clip_to_soft_joint_limits`` enabled constrain commanded positions to the soft joint limits.
    Actual joint positions can still deviate from these targets while the drives track them.
 
 

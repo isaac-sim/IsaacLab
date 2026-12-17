@@ -351,6 +351,9 @@ def create_environment_config(
         logger.error(f"Failed to parse environment configuration: {e}")
         exit(1)
 
+    if getattr(env_cfg, "recording_task", None):
+        raise ValueError(f"{args_cli.task} is for generation only. Record and annotate on {env_cfg.recording_task}.")
+
     teleop_cfg = select_teleop_cfg(
         env_cfg,
         args_cli.teleop_device,

@@ -28,7 +28,6 @@ dependencies = [
     "isaaclab-neural",
     "isaaclab-newton",
     "isaaclab-ov",
-    "isaaclab-isaacsim",
     "isaaclab-ppisp",
     "isaaclab-rl",
     "isaaclab-tasks",
@@ -473,7 +472,6 @@ isaaclab = { path = "source/isaaclab", editable = true }
 "isaaclab-neural" = { path = "source/isaaclab_neural", editable = true }
 "isaaclab-newton" = { path = "source/isaaclab_newton", editable = true }
 "isaaclab-ov" = { path = "source/isaaclab_ov", editable = true }
-"isaaclab-isaacsim" = { path = "source/isaaclab_isaacsim", editable = true }
 "isaaclab-ppisp" = { path = "source/isaaclab_ppisp", editable = true }
 "isaaclab-rl" = { path = "source/isaaclab_rl", editable = true }
 "isaaclab-tasks" = { path = "source/isaaclab_tasks", editable = true }

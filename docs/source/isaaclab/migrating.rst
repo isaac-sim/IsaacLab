@@ -11,10 +11,8 @@ then move training and visualization workflows.
 
 .. note::
 
-   This guide keeps the package names of the 3.0 release. In 3.1, ``isaaclab_physx`` was renamed to
-   ``isaaclab_isaacsim``, and the old name is deprecated until 3.2. Replace ``isaaclab_physx`` with
-   ``isaaclab_isaacsim`` in the imports below when you migrate directly to 3.1; see
-   :ref:`backends-and-presets` for the rename.
+   The 3.0 examples use historical package names. For current PhysX simulations,
+   install the OVPhysX extra and use ``isaaclab_ov.physics.OvPhysxCfg``. See :ref:`backends-and-presets`.
 
 **Choose your starting point:**
 
@@ -696,7 +694,6 @@ when no CLI override is given. Other fields are named presets selectable with
 .. code-block:: python
 
    from isaaclab.utils import configclass
-   from isaaclab_isaacsim.physics import PhysxCfg
    from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
@@ -704,8 +701,7 @@ when no CLI override is given. Other fields are named presets selectable with
    @configclass
    class MyPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
-       default: PhysxCfg = PhysxCfg(...)  # used when no override is given
+       default = ovphysx  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
 **Selecting a preset at launch**
@@ -759,7 +755,6 @@ subclass that carries both a PhysX and a Newton variant.
    @configclass
    class ReachPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -833,7 +828,7 @@ We can provide a Newton-specific config such as:
    @configclass
    class EnvEventCfg(PresetCfg):
        default: EventCfg = EventCfg()
-       physx:   EventCfg = EventCfg()
+       ovphysx: EventCfg = EventCfg()
        newton_mjwarp:  _EnvNewtonEventCfg = _EnvNewtonEventCfg()
 
 Then change the ``events`` field in your env cfg from ``EventCfg`` to ``EnvEventCfg``:
@@ -891,7 +886,7 @@ replacement, prefer the Isaac Lab API** over the ``isaacsim.core.experimental.*`
    * - ``isaacsim.core.utils.semantics``
      - :mod:`isaaclab.sim.utils.semantics`
    * - ``isaacsim.core.utils.extensions.enable_extension``
-     - :func:`isaaclab.sim.utils.enable_extension`
+     - No direct equivalent. Remove the Kit extension dependency.
    * - ``isaacsim.core.utils.viewports.set_camera_view``
      - ``isaacsim.core.rendering_manager.ViewportManager.set_camera_view`` (or
        ``omni.kit.viewport.utility.camera_state.ViewportCameraState`` for lower-level control)
@@ -924,51 +919,6 @@ by the simulation context:
 
    backend_manager = SimulationContext.instance().backend_manager
    # inside an environment, use ``env.sim.backend_manager``
-
-**Isaac Sim extension modules must be explicitly enabled before direct import**
-
-Isaac Lab 3.0 no longer automatically initializes Isaac Sim extensions only to
-make their Python modules importable. Stock Isaac Lab Kit experiences now load a
-smaller set of extensions so unused Isaac Sim packages do not pull in
-unnecessary dependencies or deprecated aliases.
-
-If your project imports an Isaac Sim extension module directly, enable the
-extension after the Kit application has started and before importing from that
-module:
-
-.. code-block:: python
-
-   from isaaclab.sim.utils import enable_extension
-
-   enable_extension("isaacsim.core.experimental.prims")
-   from isaacsim.core.experimental.prims import XformPrim
-
-This is especially important for migration replacements such as
-``isaacsim.core.experimental.*`` and ``isaacsim.sensors.experimental.*``. Do not
-import ``enable_extension`` from ``isaacsim.core.experimental.utils.app`` unless
-that extension is already enabled; use :func:`isaaclab.sim.utils.enable_extension`
-from Isaac Lab instead. The helper requires a running Kit application and raises
-``RuntimeError`` if called from plain Python before Kit is launched.
-
-
-**Kit experience (``.kit``) updates**
-
-If you maintain a custom Kit experience derived from one of the Isaac Lab apps under
-``apps/``:
-
-* **Stop registering deprecated extension search paths.** The ``extsDeprecated`` search
-  path entry has been removed from all stock Isaac Lab Kit experiences (headless,
-  rendering, XR variants). Mirror that change in your own experience.
-* **Switch explicit Isaac Sim extension dependencies** to the non-deprecated equivalents
-  listed above (``isaacsim.core.experimental.*``, ``isaacsim.sensors.experimental.*``,
-  ``isaacsim.robot.experimental.wheeled_robots``).
-* **Do not rely on stock Isaac Lab apps to preload Isaac Sim extensions** that your
-  project imports directly. Either add those extensions to your custom ``.kit`` file
-  or enable them with :func:`isaaclab.sim.utils.enable_extension` before importing
-  their Python modules.
-* **Remove unused Isaac Sim extensions that pull in** ``isaacsim.core.api`` — Isaac Lab
-  no longer depends on those, and keeping them resurrects the deprecated stack.
-
 
 **``SimulationManager`` is no longer re-exported**
 
@@ -3637,7 +3587,7 @@ The Kit visualizer and the Kit GUI have been removed:
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments
 
-Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an empty package:
+The following Isaac Sim and Kit interfaces were removed along with the ``isaaclab_isaacsim`` package.
 
 * The ``isaacsim`` extra; install ``--extra ovphysx`` for OVPhysX and ``--extra ovrtx`` for RTX rendering
 * ``isaaclab_isaacsim.physics.PhysxCfg`` and the ``physx`` backend of the asset, sensor and frame-view
@@ -3851,7 +3801,6 @@ has been validated for those solvers:
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )

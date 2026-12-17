@@ -201,11 +201,7 @@ class DirectRLEnv(gym.Env):
         # initialize data and constants
         self._sim_step_counter = 0
         # -- controls camera/Kit rendering in step().
-        # When False, the Kit app loop (app.update()) and camera/RTX sensor updates are
-        # skipped, but standalone visualizers (Newton, Rerun, Viser) continue to update.
-        # This is because Kit bundles camera rendering with its app loop and the two
-        # cannot be separated.  Non-Kit visualizers have independent step() methods
-        # that do not trigger camera or GUI updates, so they remain active.
+        # Disable visualizers that pump the application loop during a simulation step.
         self.render_enabled: bool = True
         # -- counter for curriculum
         self.common_step_counter = 0
@@ -375,12 +371,7 @@ class DirectRLEnv(gym.Env):
 
         When ``render_enabled`` is False:
 
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
+        - Visualizers that pump the application loop are skipped. Other visualizers continue to update.
         - Post-reset re-renders for RTX sensors are also skipped.
 
         Args:
@@ -411,7 +402,7 @@ class DirectRLEnv(gym.Env):
             self._apply_action()
             self.scene.write_data_to_sim()
             self.sim.step(render=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
+            # Skip visualizers that pump the application loop when rendering is disabled.
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
                 self.sim.render(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)

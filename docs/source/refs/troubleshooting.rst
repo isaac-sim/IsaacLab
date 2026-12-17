@@ -31,7 +31,7 @@ install time. Most packages cannot be deselected at all.
 
    * - Missing module
      - What it means
-   * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``, ``isaaclab_isaacsim``,
+   * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``,
        ``isaaclab_ov``, ``isaaclab_newton``, ``isaaclab_neural``, ``isaaclab_rl``,
        ``isaaclab_visualizers``, ``isaaclab_contrib``, ``isaaclab_experimental``, ``isaaclab_ppisp``,
        ``isaaclab_tasks_experimental``
@@ -83,22 +83,17 @@ environment for your workflow.
 Dependency version conflicts during installation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-During pip or uv installs, the package manager may print dependency warnings of the form
-``<package> requires <version>, but <other-package> requires <version>``, where an Isaac
-Lab package or a third-party package declares an incompatible
-constraint. Common examples include ``coverage``, ``packaging``, ``numpy``, or ``Pillow``
-constraints reported between ``isaaclab``, ``nvidia-srl-usd``, and ``moviepy``.
+If the resolver reports ``No solution found``, check which packages require incompatible
+versions. Start with a fresh environment and follow the :doc:`installation guide
+</source/isaaclab/installation>` for your backend. Select only the extras your workflow needs.
 
-These messages are generally benign when the install command completes successfully. They
-usually reflect package metadata that is stricter or older than the tested versions. Prefer starting from a fresh virtual environment and using the
-installation commands in the Isaac Lab docs. If the resolver aborts with
-``No solution found``, or the installation leaves missing modules at runtime, recreate the
-environment.
 
-PhysX backends
---------------
+.. _physx-backends:
 
-These entries apply to the ``physics=ovphysx`` backend.
+OvPhysX
+-------
+
+Use these checks with the standalone ``physics=ovphysx`` backend.
 
 Simulation instability with newly imported robots
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -125,18 +120,15 @@ simulation fails with an error such as:
     PhysX error: the application need to increase the PxgDynamicsMemoryConfig::foundLostPairsCapacity
     parameter to 3072, otherwise the simulation will miss interactions
 
-Raise the matching field on the physics configuration for the backend you are running. The
-field is named after the PhysX parameter — for the error above it is
-:attr:`~isaaclab_ov.physics.OvPhysxCfg.gpu_found_lost_pairs_capacity`:
+For a ``foundLostPairsCapacity`` error, increase
+:attr:`~isaaclab_ov.physics.OvPhysxCfg.gpu_found_lost_pairs_capacity` before launching the simulation.
 
-.. code:: python
+.. code-block:: python
 
-    import isaaclab.sim as sim_utils
-    from isaaclab.sim import SimulationContext
+    from isaaclab.sim import SimulationCfg
     from isaaclab_ov.physics import OvPhysxCfg
 
-    sim_cfg = sim_utils.SimulationCfg(physics=OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22))
-    sim = SimulationContext(sim_cfg)
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(gpu_found_lost_pairs_capacity=2**22))
 
 The defaults are already large, so only raise a capacity when PhysX explicitly asks for it.
 Please see :class:`~isaaclab.sim.SimulationCfg` for the other parameters that configure the
@@ -211,6 +203,8 @@ If you see a crash involving ``libusd_tf-*.so`` and conflicting USD versions
 
 1. Ensure ``LD_PRELOAD`` is set to ovrtx's ``libcarb.so`` and install the OVRTX
    runtime with ``uv sync --extra ovrtx`` (see :ref:`modularized installation <installation-optional-extras>`)
+2. Ensure ``isaacsim`` / ``omniverse-kit`` is **not** installed in the same
+   environment — their bundled USD libraries conflict with ovrtx's
 
 The Newton visualizer window does not appear
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -250,24 +244,13 @@ Debugging and diagnostics
 Changing logging channel levels for the simulator
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-By default, the simulator logs messages at the ``WARN`` level and above on the terminal. You can change the logging
-channel levels to get more detailed logs.
+For scripts that use :func:`~isaaclab.app.add_launcher_args`, pass ``--info`` for
+informational messages or ``--verbose`` for debug messages. For example, run the
+empty-stage tutorial with the OvPhysX and RTX dependencies installed.
 
-To obtain more detailed logs, you can run your application with the following flags:
+.. code-block:: bash
 
-* ``--info``: This flag logs messages at the ``INFO`` level and above.
-* ``--verbose``: This flag logs messages at the ``VERBOSE`` level and above.
+   uv run --extra ov python scripts/tutorials/00_sim/create_empty.py --info
 
-For instance, to run a standalone script with verbose logging, you can use the following command:
-
-.. tab-set::
-
-   .. tab-item:: uv (Recommended)
-
-      .. code-block:: bash
-
-          # Run the standalone script with info logging
-          uv run python scripts/tutorials/00_sim/create_empty.py --info
-
-For more fine-grained control, you can modify the logging channels through the ``logger`` module.
-For more information, please refer to its `documentation <https://docs.python.org/3/library/logging.html>`__.
+If a script fails during shutdown, look for the first exception in the terminal output.
+It often identifies the original error before cleanup starts.

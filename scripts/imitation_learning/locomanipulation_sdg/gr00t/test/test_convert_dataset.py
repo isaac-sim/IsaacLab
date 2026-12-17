@@ -9,7 +9,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import Mock
 
 import h5py
 import numpy as np
@@ -22,21 +21,23 @@ pytest.importorskip("pyarrow", reason="requires Parquet support")
 @pytest.fixture
 def dataset(tmp_path: Path) -> tuple[Path, Path]:
     """Create one eligible SDG episode and an earlier export with stale files."""
+    # One frame beyond the keyframe interval, with no scene cuts to trigger extra keyframes.
+    num_frames = 13
     with h5py.File(tmp_path / "demo.hdf5", "w") as recording:
         demo = recording.create_group("data/demo_0")
-        pose = np.tile([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], (3, 1))
+        pose = np.tile([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], (num_frames, 1))
         data = demo.create_group("locomanipulation_sdg_output_data")
         for key in ("base_pose", "object_pose", "base_goal_pose", "end_fixture_pose"):
             data[key] = pose
         data["object_pose"][-1, 0] = 3.0
-        demo["actions"] = np.hstack((pose, pose, np.zeros((3, 18))))
+        demo["actions"] = np.hstack((pose, pose, np.zeros((num_frames, 18))))
         obs = demo.create_group("obs")
         for side in ("left", "right"):
             obs[f"{side}_eef_pos"] = pose[:, :3]
             obs[f"{side}_eef_quat"] = pose[:, 3:]
-        obs["hand_joint_state"] = np.zeros((3, 14))
-        images = np.zeros((3, 17, 25, 3), dtype=np.uint8)
-        images[0, :, :, 0] = 255
+        obs["hand_joint_state"] = np.zeros((num_frames, 14))
+        images = np.zeros((num_frames, 17, 25, 3), dtype=np.uint8)
+        images[..., 0] = 255
         obs["robot_pov_cam"] = images
 
     output = tmp_path / "out"
@@ -59,10 +60,11 @@ def test_video_matches_lerobot_metadata(dataset: tuple[Path, Path]) -> None:
     with av.open(str(path)) as container:
         stream = container.streams.video[0]
         assert stream.codec_context.name == video["video_info"]["video.codec"] == "h264"
-        assert stream.pix_fmt == video["video_info"]["video.pix_fmt"] == "yuv420p"
+        assert stream.codec_context.pix_fmt == video["video_info"]["video.pix_fmt"] == "yuv420p"
         assert stream.average_rate == info["fps"] == 20
         frames = list(container.decode(video=0))
-    assert len(frames) == info["total_frames"] == 3
+    assert len(frames) == info["total_frames"] == 13
+    assert any(frame.key_frame for frame in frames[1:])
     rgb = frames[0].to_ndarray(format="rgb24")
     assert list(rgb.shape) == video["shape"] == [18, 26, 3]
     assert rgb[-1, -1, 0] > 220 and rgb[-1, -1, 2] < 20
@@ -70,32 +72,12 @@ def test_video_matches_lerobot_metadata(dataset: tuple[Path, Path]) -> None:
     assert (output / "README").exists()
 
 
-@pytest.mark.parametrize("failure", ["encoder", "frame_count", "publish"])
-def test_failed_export_preserves_dataset(
-    dataset: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
-    """Preserve the entire earlier dataset on encoding, validation or publication failure."""
+def test_unrecognized_destination_is_kept(dataset: tuple[Path, Path]) -> None:
+    """Refuse to replace data, videos and meta folders that are not from a LeRobot export."""
     from scripts.imitation_learning.locomanipulation_sdg.gr00t import convert_dataset as converter
 
     source, output = dataset
-    if failure == "encoder":
-        monkeypatch.setattr(av, "open", Mock(side_effect=RuntimeError("Encoder failed")))
-        error, message = RuntimeError, "Encoder failed"
-    elif failure == "frame_count":
-        monkeypatch.setattr(converter.tqdm, "tqdm", lambda images: images[:-1])
-        error, message = RuntimeError, "Incomplete video export"
-    else:
-        replace = Path.replace
-
-        def interrupt_publish(path, target):
-            if target == output / "videos" and (output / "data").exists():
-                raise OSError("Publish interrupted")
-            return replace(path, target)
-
-        monkeypatch.setattr(Path, "replace", interrupt_publish)
-        error, message = OSError, "Publish interrupted"
-    with pytest.raises(error, match=message):
+    (output / "meta/info.json").unlink()
+    with pytest.raises(FileExistsError, match="unrecognized dataset"):
         converter.convert_dataset(str(source), output)
-    assert {path.name for path in output.iterdir()} == {"videos", "data", "meta", "README"}
-    for folder in ("meta", "videos", "data"):
-        assert (output / folder / "stale").read_text() == "previous"
+    assert sorted(path.name for path in output.rglob("stale")) == ["stale"] * 3

@@ -18,6 +18,7 @@ class IKGalbotLeftArmGripperCubeStackRelMimicEnvCfg(IKRelGalbotLeftArmCubeStackE
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        self.translation_limit = self.actions.arm_action.clip["pos_.*"][1]
         # Integrate finger contacts at a smaller timestep without changing the control period.
         self.decimation *= 2
         self.sim.dt /= 2
@@ -33,12 +34,8 @@ class IKGalbotLeftArmGripperCubeStackRelMimicEnvCfg(IKRelGalbotLeftArmCubeStackE
         # Allow time for interpolation at each of the four subtask boundaries.
         self.episode_length_s = 40.0
         self.datagen_config.name = "demo_src_stack_isaac_lab_task_D0"
-        self.datagen_config.generation_guarantee = True
         self.datagen_config.generation_keep_failed = True
-        self.datagen_config.generation_num_trials = 10
         self.datagen_config.generation_select_src_per_subtask = True
-        self.datagen_config.generation_transform_first_robot_pose = False
-        self.datagen_config.generation_interpolate_from_last_target_pose = True
 
         self.subtask_configs["galbot"] = [
             SubTaskConfig(

@@ -70,10 +70,9 @@ def test_g1_hand_contact_sensors_resolve_to_rigid_hand_links(task):
 
 
 @pytest.fixture(params=["gr1t2", "g1_inspire"])
-def pink_asset(request, tmp_path):
+def pink_asset(request):
     """Pair each spawned USD with the Pink model used for standalone control."""
     if request.param == "g1_inspire":
-        from isaaclab_tasks.contrib.pick_place.inspire_kinematics import write_inspire_kinematics
         from isaaclab_tasks.contrib.pick_place.pickplace_unitree_g1_inspire_hand_env_cfg import (
             PickPlaceG1InspireFTPEnvCfg,
         )
@@ -81,9 +80,6 @@ def pink_asset(request, tmp_path):
         cfg = PickPlaceG1InspireFTPEnvCfg()
         stage = _open_asset(cfg.scene.robot.spawn.usd_path)
         action = cfg.actions.pink_ik_cfg
-        path = tmp_path / "inspire.urdf"
-        write_inspire_kinematics(stage, path)
-        action.controller.urdf_path = str(path)
     else:
         from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import (
             PickPlaceGR1T2EnvCfg,

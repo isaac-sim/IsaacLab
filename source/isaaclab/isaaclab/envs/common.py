@@ -46,8 +46,8 @@ class ViewerCfg:
     lookat: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """Initial camera target position (in m). Default is (0.0, 0.0, 0.0)."""
 
-    cam_prim_path: str = "/OmniverseKit_Persp"
-    """The camera prim path to record images from. Default is "/OmniverseKit_Persp".
+    cam_prim_path: str = ""
+    """Legacy camera path retained for configurations created before the visualizer migration.
 
     This field has no :class:`~isaaclab.visualizers.VisualizerCfg` equivalent and is not forwarded.
     """

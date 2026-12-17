@@ -69,3 +69,28 @@ Pick Place Abs Mimic Env
   :members:
   :inherited-members:
   :show-inheritance:
+
+
+Galbot Environments
+-------------------
+
+Galbot Right Arm Suction with Differential IK
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Record and annotate on ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic``.
+Each relative action has six pose increments followed by suction. Use this dataset to generate
+absolute targets on ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic``.
+Absolute actions contain XYZ, an XYZW quaternion and suction. Replay with ``--task`` only
+when the recorded and target layouts match.
+
+.. autoclass:: isaaclab_mimic.envs.galbot_stack_ik_rel_mimic_env.IKGalbotCubeStackRelMimicEnv
+    :members:
+
+.. autoclass:: isaaclab_mimic.envs.galbot_stack_ik_abs_mimic_env.IKGalbotCubeStackAbsMimicEnv
+    :members:
+
+.. autoclass:: isaaclab_mimic.envs.galbot_suction_stack_ik_mimic_env_cfg.IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg
+    :members:
+
+.. autoclass:: isaaclab_mimic.envs.galbot_suction_stack_ik_mimic_env_cfg.IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg
+    :members:

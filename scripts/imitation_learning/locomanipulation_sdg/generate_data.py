@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import warnings
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -118,7 +117,6 @@ parser.add_argument(
     default=None,
     help="Random seed for reproducibility.",
 )
-parser.add_argument("--sensor_camera_view", action="store_true", help=argparse.SUPPRESS)
 add_launcher_args(parser)
 # forward unrecognized args as Hydra-style task config overrides
 args_cli, hydra_overrides = parser.parse_known_args()
@@ -778,9 +776,7 @@ def populate_output_data(
     if obstacle_poses:
         output_data.obstacle_fixture_poses = torch.cat(obstacle_poses, dim=0)[None, :]
     else:
-        output_data.obstacle_fixture_poses = torch.empty(
-            (1, 0, 7), device=env.device
-        )  # Empty tensor with correct shape
+        output_data.obstacle_fixture_poses = torch.empty((1, 0, 7), device=env.device)
 
 
 def replay(
@@ -943,10 +939,6 @@ def replay(
 
 
 if __name__ == "__main__":
-    if args_cli.sensor_camera_view:
-        warnings.warn(
-            "--sensor_camera_view is ignored because it requires the Kit viewport.", FutureWarning, stacklevel=1
-        )
     if args_cli.seed is not None:
         configure_seed(args_cli.seed)
     if not args_cli.task:
@@ -954,8 +946,6 @@ if __name__ == "__main__":
     env_name = args_cli.task.split(":")[-1]
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
     env_cfg.env_name = env_name
-    if env_cfg.sim.device == "cpu":
-        parser.error("The OVRTX robot camera requires a CUDA device. Use --device cuda:0.")
     if args_cli.seed is not None:
         env_cfg.seed = args_cli.seed
     with torch.no_grad(), launch_simulation(env_cfg, args_cli):

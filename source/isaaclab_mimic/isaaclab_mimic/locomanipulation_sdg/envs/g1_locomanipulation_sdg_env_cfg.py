@@ -23,7 +23,6 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
     LocomanipulationG1SceneCfg,
     ObservationsCfg,
     manip_mdp,
-    prepare_locomanipulation_g1_for_ovphysx,
 )
 from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
 
@@ -130,6 +129,7 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
     """Configuration for the G1 29DoF environment."""
 
     class_type: type | str = "{DIR}.g1_locomanipulation_sdg_env:G1LocomanipulationSDGEnv"
+    # SDG uses OVPhysX for movable table collisions and replay of recorded contacts.
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=OvPhysxCfg())
 
     # Scene settings
@@ -147,7 +147,6 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
         # contact reporting required by the inherited per-hand contact sensors.
         self.scene.robot.spawn.activate_contact_sensors = True
 
-        prepare_locomanipulation_g1_for_ovphysx(self)
         configure_packing_table_collisions(self.scene.packing_table_2, physx_offsets=True)
 
         # general settings

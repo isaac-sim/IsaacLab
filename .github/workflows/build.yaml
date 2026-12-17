@@ -103,7 +103,6 @@ jobs:
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
           ^tools/ :: Build tooling
-          ^apps/ :: Standalone apps
           ^scripts/ :: Standalone scripts
           ^\.dockerignore$ :: Docker build context filter
           ^conftest\.py$ :: Root pytest configuration

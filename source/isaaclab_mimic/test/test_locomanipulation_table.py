@@ -20,17 +20,42 @@ from isaaclab_tasks.utils import parse_env_cfg
 @pytest.mark.ov
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @torch.inference_mode()
-def test_wheel_follows_relocated_table_support(device, tmp_path) -> None:
-    """A USD transform alone can leave an invisible collision surface at the previous location."""
+def test_replay_contacts_and_relocated_table_support(device) -> None:
+    """Reset solver history across recordings and move the collision support with the table."""
     task = "Isaac-G1-SteeringWheel-Locomanipulation"
     cfg = parse_env_cfg(task, device=device, num_envs=1)
     cfg.scene.robot_pov_cam = None
     cfg.observations.policy.robot_pov_cam = None
-    cfg.recorders.dataset_export_dir_path = str(tmp_path)
+    cfg.recorders = {}
     with launch_simulation(cfg, {"device": device, "headless": True}):
         env = gym.make(task, cfg=cfg).unwrapped
         try:
             env.reset(seed=42)
+            initial = env.scene.get_state(is_relative=True)
+            action = env.build_action_vector(
+                env.get_left_hand().get_pose()[0],
+                env.get_right_hand().get_pose()[0],
+                torch.zeros(7, device=device),
+                torch.zeros(7, device=device),
+                torch.zeros(3, device=device),
+            )
+
+            def first_step() -> tuple[torch.Tensor, torch.Tensor]:
+                env.sim.reset()
+                env.reset_to(initial, is_relative=True)
+                env.step(action)
+                state = env.scene.get_state(is_relative=True)
+                return (
+                    state["articulation"]["robot"]["joint_velocity"],
+                    state["rigid_object"]["object"]["root_velocity"],
+                )
+
+            first = first_step()
+            for _ in range(4):
+                env.sim.step(render=False)
+            second = first_step()
+            torch.testing.assert_close(first, second)
+
             fixture = env.get_end_fixture()
             original = fixture.get_pose()
             moved = original.clone()
@@ -51,45 +76,5 @@ def test_wheel_follows_relocated_table_support(device, tmp_path) -> None:
 
             assert drop_at(moved) > 0.65
             assert drop_at(original) < 0.1
-        finally:
-            env.close()
-
-
-@pytest.mark.ov
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@torch.inference_mode()
-def test_replaying_first_action_does_not_depend_on_previous_episode(device) -> None:
-    """Replaying a later recording on its own must start with the same contact response."""
-    task = "Isaac-G1-SteeringWheel-Locomanipulation"
-    cfg = parse_env_cfg(task, device=device, num_envs=1)
-    cfg.scene.robot_pov_cam = None
-    cfg.observations.policy.robot_pov_cam = None
-    cfg.recorders = {}
-    with launch_simulation(cfg, {"device": device, "headless": True}):
-        env = gym.make(task, cfg=cfg).unwrapped
-        try:
-            env.reset(seed=42)
-            initial = env.scene.get_state(is_relative=True)
-            action = env.build_action_vector(
-                env.get_left_hand().get_pose()[0],
-                env.get_right_hand().get_pose()[0],
-                torch.zeros(7, device=device),
-                torch.zeros(7, device=device),
-                torch.zeros(3, device=device),
-            )
-
-            def first_step() -> tuple[torch.Tensor, torch.Tensor]:
-                env.reset_to(initial, is_relative=True)
-                env.step(action)
-                state = env.scene.get_state(is_relative=True)
-                return (
-                    state["articulation"]["robot"]["joint_velocity"],
-                    state["rigid_object"]["object"]["root_velocity"],
-                )
-
-            first = first_step()
-            env.step(action)
-            second = first_step()
-            torch.testing.assert_close(first, second)
         finally:
             env.close()

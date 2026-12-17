@@ -37,11 +37,10 @@ When retiring the workflow, remove `Installation Tests (x86)`,
 `Installation Tests (ARM)`, and `Installation Tests (Windows)` from any required
 status-check rules that reference them.
 
-## Kit-based test removal on `main`
+## Test selection
 
-Omniverse Kit-only tests, orphan fixtures, Kit golden assets, Isaac Sim-only workflows, and Kit shader-cache plumbing have been removed on `main`:
-
-- Standalone Newton and OvPhysX/OVRTX suites run directly without runtime AST classification (`requires_kit_runtime` / `TEST_SKIP_KIT`). `ISAACSIM_CI_SHORT` / `pytest.mark.isaacsim_ci` remains in `tools/conftest.py` for Isaac Sim's external CI pipeline.
+- Newton and OvPhysX/OVRTX suites run directly. The external Isaac Sim pipeline can select the
+  `pytest.mark.isaacsim_ci` subset with `ISAACSIM_CI_SHORT`.
 - `Build cuRobo Docker Image` and `test-curobo` run the Newton-backed cuRobo motion-planning suite (`test_curobo_planner_franka.py`).
 - `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke tests (`test_contrib_environments_kitless.py`), Newton video recording (`test_video_recording.py`) and G1 LeRobot H.264 conversion (`test_convert_dataset.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.

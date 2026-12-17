@@ -46,15 +46,11 @@ by passing the parser instance to the :func:`app.add_launcher_args` function. It
    :start-at: import argparse
    :end-at: args_cli = parser.parse_args()
 
-Importing python modules
-------------------------
+Importing the simulation classes
+--------------------------------
 
-Isaac Lab configuration classes and utilities can be imported before the simulator is launched. Modules that
-need the running simulator, such as Isaac Lab classes that
-work on the USD stage, are imported later, after the simulator has been launched, as shown in the following
-tutorials. Here we import the following module:
-
-* :mod:`isaaclab.sim`: A sub-package in Isaac Lab for all the core simulator-related operations.
+The script imports :class:`sim.SimulationCfg` and :class:`sim.SimulationContext` before launch.
+It creates the context inside :func:`app.launch_simulation` once the runtime is available.
 
 .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
    :language: python

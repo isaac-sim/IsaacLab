@@ -342,7 +342,6 @@ class ActionsCfg:
     """Action specifications for the MDP."""
 
     pink_ik_cfg = PinkInverseKinematicsActionCfg(
-        class_type="isaaclab_tasks.contrib.pick_place.inspire_kinematics:InspirePinkAction",
         pink_controlled_joint_names=[
             ".*_shoulder_pitch_joint",
             ".*_shoulder_roll_joint",
@@ -386,6 +385,7 @@ class ActionsCfg:
         # the robot in the sim scene we are controlling
         asset_name="robot",
         controller=PinkIKControllerCfg(
+            urdf_path=os.path.join(os.path.dirname(__file__), "assets", "G1_inspire_kinematics.urdf"),
             articulation_name="robot",
             base_link_name="pelvis",
             num_hand_joints=24,
