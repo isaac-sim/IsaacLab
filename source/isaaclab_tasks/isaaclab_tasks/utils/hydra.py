@@ -894,9 +894,6 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
     using the same logic that the CLI help-text renderer uses, so the returned
     view matches what ``--task=<name> --help`` shows at the command line.
 
-    This function is safe to call after :class:`~isaaclab_isaacsim.app.KitLauncher` has
-    booted (i.e. inside a running Isaac Sim session).
-
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).
 

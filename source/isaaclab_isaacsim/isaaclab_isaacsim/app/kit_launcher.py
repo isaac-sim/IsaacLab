@@ -8,15 +8,9 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 
 from isaaclab.app.sim_launcher import SimulationLauncher, fuse_kit_args
-
-# Suppress noisy debug-level logs from third-party libraries
-logging.getLogger("websockets").setLevel(logging.WARNING)
-logging.getLogger("matplotlib").setLevel(logging.WARNING)
-logging.getLogger("h5py").setLevel(logging.WARNING)
 
 
 class KitLauncher(SimulationLauncher):
