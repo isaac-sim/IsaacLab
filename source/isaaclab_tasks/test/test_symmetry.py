@@ -274,7 +274,9 @@ def test_anymal_history_layouts(history_order: str):
         return torch.cat([frame[:, start:end] for start, end in blocks for frame in frames], -1)
 
     frames = [torch.randn(5, 48) for _ in range(2)]
-    obs_aug, _ = compile_symmetry(ANYMAL_SYMMETRY_CFG, env, "cpu")(env, TensorDict({"policy": layout(frames)}, batch_size=[5]))
+    obs_aug, _ = compile_symmetry(ANYMAL_SYMMETRY_CFG, env, "cpu")(
+        env, TensorDict({"policy": layout(frames)}, batch_size=[5])
+    )
 
     assert torch.equal(
         obs_aug["policy"][5:10], layout([_reference_obs(frame, "left_right", False) for frame in frames])
