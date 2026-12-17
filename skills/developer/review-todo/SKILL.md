@@ -23,24 +23,19 @@ The list follows the team's review rules: each PR's assignee is its shepherd, th
    python3 skills/developer/review-todo/review_todo.py
    ```
 
-   It scans `isaac-sim/IsaacLab` by default. Pass `--repo OWNER/NAME`, once per repository, to scan others.
-
-   Add `--include-team` to also list PRs requested only from a team the developer belongs to, which means round-robin has not picked a reviewer yet. Add `--json` for machine-readable output.
-
-2. Present the result as returned: a checklist with four sections.
+2. Present the result as returned: a checklist with three sections.
 
    | Section | Meaning |
    |---|---|
    | Reviews to give | The developer is a requested reviewer. |
    | Re-reviews after new commits | The developer commented or requested changes, and the author pushed since. |
-   | PRs you shepherd that need you | Ready PRs assigned to the developer as shepherd (their own, or an external PR they were round-robined onto) that have no reviewers, have changes requested, fail CI, are approved and ready to merge, or wait on reviewers past the target. |
-   | Team requests with no reviewer yet | Only with `--include-team`. |
+   | PRs you shepherd | Ready PRs assigned to the developer as shepherd (their own, or an external PR they were round-robined onto) that have no reviewers, have changes requested, fail CI, are approved and ready to merge, or wait on reviewers past the target. |
 
    Lead with one line that says how many items are overdue. Keep the order: overdue first, then by priority and waiting time. Do not drop items or reorder by your own judgment.
 
-3. Offer the next step, and act only on the developer's choice: open a PR with `gh pr view NUMBER --repo OWNER/NAME --web`, check it out with `gh pr checkout NUMBER --repo OWNER/NAME`, or start a review with the repository's review workflow.
+3. Offer the next step, and act only on the developer's choice: open a PR with `gh pr view NUMBER --repo isaac-sim/IsaacLab --web`, check it out with `gh pr checkout NUMBER --repo isaac-sim/IsaacLab`, or start a review with the repository's review workflow.
 
-   Post review feedback as a GitHub review, never as a plain PR comment: `gh pr review NUMBER --repo OWNER/NAME --comment --body "..."`, or `--approve` and `--request-changes`. A plain comment from `gh pr comment` counts as review activity and as a first response, but only a submitted review clears the review request and records an approval or requested changes. Bot commands such as `run-ci` count as neither.
+   Post review feedback as a GitHub review, never as a plain PR comment: `gh pr review NUMBER --repo isaac-sim/IsaacLab --comment --body "..."`, or `--approve` and `--request-changes`. Only a submitted review clears the review request, so a PR answered with a plain `gh pr comment` stays on the list.
 
 ## Scheduled Runs
 
@@ -63,7 +58,7 @@ Run the agent from an Isaac Lab checkout so it discovers this skill. A scheduled
 Run the script once interactively and check that the PRs it lists match the developer's review requests on GitHub:
 
 ```bash
-python3 skills/developer/review-todo/review_todo.py --json
+python3 skills/developer/review-todo/review_todo.py
 gh search prs --review-requested @me --state open --repo isaac-sim/IsaacLab
 ```
 
@@ -84,7 +79,6 @@ The script reads plain pull request data today. When the review project goes liv
 | Priority | A `priority:P<n>` label, then `priority:proposed:P<n>`, default P1 | The project's priority field |
 | Shepherd and reviewers | The assignee is the shepherd; review requests are the reviewers | Unchanged, unless the project adds reviewer fields |
 | Due date | Request time plus the target for the priority | The project's review due field |
-| Unassigned PRs | Team-only review requests | The project's triage view |
 
 Reading project fields needs a token with the `read:project` scope (`gh auth refresh -s read:project`).
 
