@@ -308,16 +308,6 @@ class SimulationContext:
             physics_scene.CreateGravityMagnitudeAttr(gravity_magnitude)
 
     @property
-    def physics_manager(self) -> PhysicsManager:
-        """Deprecated alias of :attr:`backend_manager`."""
-        warnings.warn(
-            "SimulationContext.physics_manager is deprecated; use SimulationContext.backend_manager.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.backend_manager
-
-    @property
     def physics_sim_view(self):
         """Returns the physics simulation view."""
         return self.backend_manager.get_physics_sim_view()
@@ -379,12 +369,6 @@ class SimulationContext:
             or self.get_setting("/isaaclab/render/rtx_sensors")
             or any(not cfg.headless for cfg in self.cfg.visualizer_cfgs)
         )
-
-    @property
-    @deprecated("SimulationContext.is_rendering is deprecated. Use SimulationContext.needs_visualization_step instead.")
-    def is_rendering(self) -> bool:
-        """Deprecated alias for :attr:`needs_visualization_step`."""
-        return self.needs_visualization_step
 
     def get_physics_dt(self) -> float:
         """Returns the physics time step [s]."""
@@ -542,18 +526,6 @@ class SimulationContext:
         """
         self._post_visualization_callbacks.pop(name, None)
 
-    @deprecated("SimulationContext.add_render_callback() is deprecated. Use add_post_visualization_callback() instead.")
-    def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
-        """Deprecated alias for :meth:`add_post_visualization_callback`."""
-        self.add_post_visualization_callback(name, fn, order)
-
-    @deprecated(
-        "SimulationContext.remove_render_callback() is deprecated. Use remove_post_visualization_callback() instead."
-    )
-    def remove_render_callback(self, name: str) -> None:
-        """Deprecated alias for :meth:`remove_post_visualization_callback`."""
-        self.remove_post_visualization_callback(name)
-
     def forward(self) -> None:
         """Update kinematics without stepping physics."""
         self.backend_manager.forward()
@@ -668,11 +640,6 @@ class SimulationContext:
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
         self.backend_manager.check_step()
-
-    @deprecated("SimulationContext.render() is deprecated. Use SimulationContext.step_visualization() instead.")
-    def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
-        """Deprecated alias for :meth:`step_visualization`."""
-        self.step_visualization(mode=mode, skip_app_pumping=skip_app_pumping)
 
     def step_visualization(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
         """Advance visualizers and run backend hooks and post-visualization callbacks.
@@ -952,6 +919,41 @@ class SimulationContext:
             return prim.GetPath().pathString != "/World" and prim.GetTypeName() != "PhysicsScene"
 
         sim_utils.clear_stage(predicate=_predicate)
+
+    # Deprecated APIs
+
+    @property
+    def physics_manager(self) -> PhysicsManager:
+        """Deprecated alias of :attr:`backend_manager`."""
+        warnings.warn(
+            "SimulationContext.physics_manager is deprecated; use SimulationContext.backend_manager.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.backend_manager
+
+    @property
+    @deprecated("SimulationContext.is_rendering is deprecated. Use SimulationContext.needs_visualization_step instead.")
+    def is_rendering(self) -> bool:
+        """Deprecated alias for :attr:`needs_visualization_step`."""
+        return self.needs_visualization_step
+
+    @deprecated("SimulationContext.render() is deprecated. Use SimulationContext.step_visualization() instead.")
+    def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
+        """Deprecated alias for :meth:`step_visualization`."""
+        self.step_visualization(mode=mode, skip_app_pumping=skip_app_pumping)
+
+    @deprecated("SimulationContext.add_render_callback() is deprecated. Use add_post_visualization_callback() instead.")
+    def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
+        """Deprecated alias for :meth:`add_post_visualization_callback`."""
+        self.add_post_visualization_callback(name, fn, order)
+
+    @deprecated(
+        "SimulationContext.remove_render_callback() is deprecated. Use remove_post_visualization_callback() instead."
+    )
+    def remove_render_callback(self, name: str) -> None:
+        """Deprecated alias for :meth:`remove_post_visualization_callback`."""
+        self.remove_post_visualization_callback(name)
 
 
 def _raise_teardown_errors(teardown_errors: list[Exception]) -> None:
