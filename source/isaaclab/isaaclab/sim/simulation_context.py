@@ -246,6 +246,8 @@ class SimulationContext:
 
         # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
+        # Physics steps run by advance(), whose multiples of the render interval schedule its renders.
+        self._advanced_steps: int = 0
         # Monotonic render-generation counter. This increments whenever render()
         # is executed and lets downstream camera freshness logic distinguish
         # render/reset transitions that occur without advancing physics steps.
@@ -601,6 +603,27 @@ class SimulationContext:
         self.backend_manager.check_step()
         if render and self.is_rendering:
             self.render()
+
+    def advance(
+        self, decimation: int, apply: Callable[[], None], update: Callable[[float], None], pump_app: bool = True
+    ) -> None:
+        """Run the physics steps of one environment step, rendering whenever they cross a render interval.
+
+        Args:
+            decimation: Physics steps in the environment step.
+            apply: Called before each :meth:`step` call, which may run several physics steps, to write actions.
+            update: Called after each :meth:`step` call with the simulated time it advanced.
+            pump_app: Whether a render pumps the app loop. ``False`` still updates standalone visualizers.
+        """
+        steps = decimation if self.backend_manager.handles_decimation() else 1
+        rendering = self.is_rendering
+        for _ in range(decimation // steps):
+            apply()
+            self.step(render=False)
+            self._advanced_steps += steps
+            if rendering and self._advanced_steps % self.cfg.render_interval < steps:
+                self.render(skip_app_pumping=not pump_app)
+            update(self.cfg.dt * steps)
 
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""

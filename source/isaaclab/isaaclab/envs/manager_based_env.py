@@ -119,7 +119,6 @@ class ManagerBasedEnv:
         # store inputs to class
         self.cfg = cfg
         # initialize internal variables
-        self._physics_handles_decimation = False
         # decided on the first step
         self._physics_handles_actions: bool | None = None
 
@@ -543,7 +542,12 @@ class ManagerBasedEnv:
         self._physics_handles_actions = _physics_can_handle_actions(self) and self.sim.backend_manager.handle_actions(
             self.action_manager, self.scene
         )
-        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+
+    def _write_actions(self) -> None:
+        """Apply the processed actions and write them to the simulation, unless the physics backend runs them."""
+        if not self._physics_handles_actions:
+            self.action_manager.apply_action()
+            self.scene.write_data_to_sim()
 
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
         """Execute one time-step of the environment's dynamics.
@@ -577,22 +581,9 @@ class ManagerBasedEnv:
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: evaluated once per step rather than once per physics substep
-        is_rendering = self.sim.is_rendering
-
-        # physics-owned decimation covers all substeps in one call
-        steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
-        for _ in range(self.cfg.decimation // steps_per_call):
-            self._sim_step_counter += steps_per_call
-            if not self._physics_handles_actions:
-                self.action_manager.apply_action()
-                self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
-            self.scene.update(dt=self.physics_dt * steps_per_call)
+        self._sim_step_counter += self.cfg.decimation
+        # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
+        self.sim.advance(self.cfg.decimation, self._write_actions, self.scene.update, self.render_enabled)
 
         # post-step: step interval event
         if "interval" in self.event_manager.active_terms:
