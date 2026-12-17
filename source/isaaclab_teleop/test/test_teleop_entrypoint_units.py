@@ -1953,6 +1953,7 @@ def test_startup_guidance_follows_resolved_device_and_window(
         else:
             workflow.run_simulation_loop(
                 env,
+                MagicMock(),
                 None,
                 None,
                 teleop_cfg,
