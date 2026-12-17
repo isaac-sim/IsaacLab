@@ -72,7 +72,7 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
 
 
 @pytest.mark.parametrize("dockerfile_name", ["Dockerfile.kitless", "Dockerfile.curobo"])
-def test_standalone_images_use_ubuntu_and_system_python(dockerfile_name: str):
+def test_standalone_images_use_ubuntu_and_system_python(dockerfile_name: str) -> None:
     """The CI images use the Ubuntu parent and keep Python available under a checkout mount."""
     dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
 

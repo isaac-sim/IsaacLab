@@ -36,9 +36,7 @@ ENV UV_PYTHON_PREFERENCE=only-system
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      build-essential \
       ca-certificates \
-      cmake \
       git \
       libegl1 \
       libgl1 \
@@ -51,7 +49,6 @@ RUN apt-get update \
       libxext6 \
       libxrender1 \
       python3 \
-      python3-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # Fail if the base image brings Git LFS: scanners flag the Go modules embedded in its binary.
@@ -60,6 +57,13 @@ RUN if command -v git-lfs; then echo "git-lfs must not ship in this image" >&2; 
 COPY --from=uv /uv /uvx /usr/local/bin/
 
 FROM base AS builder
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      python3-dev \
+ && rm -rf /var/lib/apt/lists/*
 
 # ``all`` includes standalone OV. Keep robomimic's optional FFmpeg binary out of both syncs.
 ARG IMAGE_EXTRAS="--extra all --extra importers --extra mimic --extra teleop --extra test"
