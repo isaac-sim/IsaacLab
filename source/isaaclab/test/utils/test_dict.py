@@ -133,6 +133,44 @@ def test_callable_instances_round_trip_through_their_dump():
         dict_utils.update_class_from_dict(cfg, data)
 
 
+def test_class_to_dict_handles_callables_and_nested_sequences() -> None:
+    """Callables, classes, callable instances, and nested sequences serialize consistently inside lists and tuples."""
+
+    class _Item:
+        def __init__(self, value: int = 1) -> None:
+            self.value = value
+
+        @property
+        def doubled(self) -> int:
+            return self.value * 2
+
+    def _other_function(x: int) -> int:
+        return x + 1
+
+    cfg = {
+        "fns": [_test_function, _other_function],
+        "classes": (_Item,),
+        "sources": [_Source("a.pt"), (_Source("b.pt"),)],
+        "grid": [[_Item(7)], (_Item(9),)],
+    }
+
+    data = dict_utils.class_to_dict(cfg)
+    assert data == {
+        "fns": [dict_utils.callable_to_string(_test_function), dict_utils.callable_to_string(_other_function)],
+        "classes": (dict_utils.callable_to_string(_Item),),
+        "sources": [
+            {"_type": dict_utils.callable_to_string(_Source), "path": "a.pt"},
+            ({"_type": dict_utils.callable_to_string(_Source), "path": "b.pt"},),
+        ],
+        "grid": [[{"value": 7}], ({"value": 9},)],
+    }
+    # Distinct function lists must not collide under MD5 hashing, and nested sequences must be JSON-hashable.
+    assert dict_utils.dict_to_md5_hash(dict_utils.class_to_dict({"fns": [_test_function]})) != (
+        dict_utils.dict_to_md5_hash(dict_utils.class_to_dict({"fns": [_other_function]}))
+    )
+    assert isinstance(dict_utils.dict_to_md5_hash(data), str)
+
+
 def test_enums_round_trip_as_values():
     """Enum members dump as the value they stand for, not their internals, and reload as members, also in containers."""
     data = dict_utils.class_to_dict(_EnumCfg())

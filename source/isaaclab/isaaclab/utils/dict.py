@@ -43,42 +43,36 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
     # Enum members carry a ``__dict__`` of internals, so serialize the value they stand for.
     if isinstance(obj, Enum):
         return obj.value
+    # We have to treat torch tensors specially because `torch.tensor.__dict__` returns an empty
+    # dict, which would mean that a torch.tensor would be stored as an empty dict. Instead we
+    # want to store it directly as the tensor.
+    if isinstance(obj, torch.Tensor):
+        return obj
+    # Named callables (functions, classes) serialize as importable strings.
+    if callable(obj) and hasattr(obj, "__name__"):
+        return callable_to_string(obj)
+    # Recurse into lists and plain tuples (leaving tuple subclasses like namedtuples unchanged).
+    if isinstance(obj, list):
+        return [class_to_dict(v) for v in obj]
+    if type(obj) is tuple:
+        return tuple(class_to_dict(v) for v in obj)
+
+    is_callable_instance = callable(obj) and hasattr(obj, "__dict__")
     # convert object to dictionary
     if isinstance(obj, dict):
         obj_dict = obj
-    elif isinstance(obj, torch.Tensor):
-        # We have to treat torch tensors specially because `torch.tensor.__dict__` returns an empty
-        # dict, which would mean that a torch.tensor would be stored as an empty dict. Instead we
-        # want to store it directly as the tensor.
-        return obj
     elif hasattr(obj, "__dict__"):
         obj_dict = obj.__dict__
     else:
         return obj
 
     # convert to dictionary
-    data = {}
+    data = {"_type": callable_to_string(type(obj))} if is_callable_instance else {}
     for key, value in obj_dict.items():
         # disregard builtin attributes
         if isinstance(key, str) and key.startswith("__"):
             continue
-        # Keep lazy callable references as strings; don't force callable introspection.
-        if isinstance(value, ResolvableString):
-            data[key] = str(value)
-        # check if attribute is callable -- function or class
-        elif callable(value) and hasattr(value, "__name__"):
-            data[key] = callable_to_string(value)
-        # a callable instance is dumped as its type and fields
-        elif callable(value) and hasattr(value, "__dict__"):
-            data[key] = {"_type": callable_to_string(type(value)), **class_to_dict(value)}
-        # check if attribute is a dictionary
-        elif hasattr(value, "__dict__") or isinstance(value, dict):
-            data[key] = class_to_dict(value)
-        # check if attribute is a list or tuple
-        elif isinstance(value, (list, tuple)):
-            data[key] = type(value)([class_to_dict(v) for v in value])
-        else:
-            data[key] = value
+        data[key] = class_to_dict(value)
     return data
 
 
