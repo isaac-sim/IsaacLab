@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import tomllib
+import yaml
 
 from docker.utils import volume_mounts
 
@@ -72,12 +73,10 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
 
 
 @pytest.mark.parametrize("dockerfile_name", ["Dockerfile.kitless", "Dockerfile.curobo"])
-def test_standalone_images_use_ubuntu_and_system_python(dockerfile_name: str) -> None:
-    """The CI images use the Ubuntu parent and keep Python available under a checkout mount."""
+def test_standalone_images_use_system_python_outside_checkout(dockerfile_name: str) -> None:
+    """Both images build the venv with system Python and keep it outside the checkout mount."""
     dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
 
-    assert "ARG BASE_IMAGE_ARG=nvcr.io/nvidia/base/ubuntu:24.04" in dockerfile_text
-    assert "FROM ${BASE_IMAGE_ARG}" in dockerfile_text
     # The interpreter must sit outside ISAACLAB_PATH. CI bind-mounts the checkout over that path,
     # so a venv beneath it is masked and uv run isaaclab execs a missing interpreter (exit 127).
     assert "ARG VENV_PATH_ARG=/opt/isaaclab-venv" in dockerfile_text
@@ -94,6 +93,12 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
     dockerfile_text = (DOCKER_DIR / "Dockerfile.kitless").read_text(encoding="utf-8")
     with (REPO_ROOT / "pyproject.toml").open("rb") as file:
         extras = tomllib.load(file)["project"]["optional-dependencies"]
+
+    # Publishing uses the Dockerfile default, while CI passes the parent explicitly.
+    action = REPO_ROOT / ".github/actions/ecr-build-push-pull/action.yml"
+    inputs = yaml.safe_load(action.read_text(encoding="utf-8"))["inputs"]
+    ci_parent = f"{inputs['isaacsim-base-image']['default']}:{inputs['isaacsim-version']['default']}"
+    assert f"ARG BASE_IMAGE_ARG={ci_parent}" in dockerfile_text.splitlines()
 
     assert "uv sync --frozen --inexact --extra all --extra importers" in dockerfile_text
     assert "importers" in extras

@@ -104,6 +104,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY tools/ tools/
 
+# Keep the venv layout, runtime UID/GID and Compose mounts in sync with Dockerfile.kitless.
 FROM base AS runtime
 
 ARG DOCKER_USER_HOME_ARG=/home/isaaclab

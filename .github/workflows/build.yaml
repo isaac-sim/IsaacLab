@@ -140,10 +140,8 @@ jobs:
         echo "isaaclab_image_name=$(yq -r .isaaclab_image_name "$f")" >> "$GITHUB_OUTPUT"
         echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
         echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-    # NOTE: the default ci_image_tag formula is intentionally duplicated in
-    # arm-ci.yml's config job. Reusable x86 runs can select another repository
-    # and append a referenced-config identity; the independent ARM image cannot.
-    # Keep the shared ref/SHA portion in sync if either formula changes.
+    # Keep the ref/SHA portion in sync with arm-ci.yml. Reusable x86 runs can
+    # also select another repository and append a referenced-config identity.
     - id: image_tag
       shell: bash
       env:
