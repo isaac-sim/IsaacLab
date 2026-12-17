@@ -29,7 +29,12 @@ except importlib.metadata.PackageNotFoundError:
 # Register Gym environments.
 ##
 
+import builtins
+
 from .utils import import_packages
 
-_BLACKLIST_PKGS = ["utils", ".mdp", "contrib.humanoid_amp.motions"]
-import_packages(__name__, _BLACKLIST_PKGS)
+# Keep the flag on builtins so re-importing this package does not register Gym environments twice.
+if not getattr(builtins, "_isaaclab_tasks_registered", False):
+    _BLACKLIST_PKGS = ["utils", ".mdp", "contrib.humanoid_amp.motions"]
+    import_packages(__name__, _BLACKLIST_PKGS)
+    builtins._isaaclab_tasks_registered = True

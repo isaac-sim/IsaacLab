@@ -5,8 +5,7 @@
 
 """Backend-agnostic application of the Python logging level.
 
-The logging intent expressed by the ``--verbose`` / ``--info`` CLI arguments must be
-honored by every simulation backend, so it is applied here, in the launch path shared by all of them.
+Apply the same ``--verbose`` and ``--info`` levels across simulation backends.
 """
 
 from __future__ import annotations

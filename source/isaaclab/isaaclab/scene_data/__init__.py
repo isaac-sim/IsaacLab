@@ -11,9 +11,8 @@ backends implement :class:`SceneDataBackend` to expose their current
 transforms in one of the :class:`SceneDataFormat` Warp struct variants;
 the provider converts and remaps them on demand for each consumer.
 
-This package is deliberately separate from :mod:`isaaclab.scene` so that
-physics backends (``isaaclab_newton``, ``isaaclab_ov``) can subclass
-:class:`SceneDataBackend` without importing :mod:`isaaclab.scene`.
+Keeping this interface in a separate package lets physics backends
+subclass :class:`SceneDataBackend` without importing :mod:`isaaclab.scene`.
 """
 
 from ..utils.module import lazy_export

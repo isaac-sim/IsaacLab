@@ -5,10 +5,8 @@
 
 """Backend interface and data formats for the scene data provider.
 
-These types live in :mod:`isaaclab.scene_data` rather than
-:mod:`isaaclab.scene` so that physics backends (``isaaclab_newton``,
-``isaaclab_ov``) can subclass :class:`SceneDataBackend` without importing
-:mod:`isaaclab.scene`.
+Physics backends can subclass :class:`SceneDataBackend` here without
+importing :mod:`isaaclab.scene`.
 """
 
 from __future__ import annotations

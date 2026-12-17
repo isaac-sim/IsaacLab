@@ -6,8 +6,8 @@
 """Shared core-only environment configurations for Isaac Lab tests.
 
 The configuration classes and factories in this module are safe to import, construct, and
-validate without starting a simulation runtime. Creating environments from the resulting
-configurations still requires a running simulator.
+validate before launching a simulator. Creating environments from the
+resulting configurations still requires a running simulator.
 """
 
 from __future__ import annotations

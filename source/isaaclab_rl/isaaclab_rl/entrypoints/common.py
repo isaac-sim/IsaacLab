@@ -487,7 +487,7 @@ def _renderer_name(env_cfg: Any) -> str | None:
 
     Only configs whose class declares ``renderer_cfg`` are read. Probing every attribute with
     :func:`getattr` instead would resolve lazily evaluated config values, notably the
-    ``ResolvableString`` class handles, which would import backend modules before the simulation runtime starts.
+    ``ResolvableString`` class handles, and trigger optional backend imports.
     """
     for container in (env_cfg, getattr(env_cfg, "scene", None)):
         for value in vars(container).values() if container is not None else ():
