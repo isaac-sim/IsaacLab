@@ -12,8 +12,7 @@ from isaaclab_experimental.mdp2 import Implementation, State, Term
 
 from isaaclab.utils.warp.math import quat_error_magnitude
 
-from isaaclab_tasks.contrib.franka_pour.geometry import CUP_GRASP_HEIGHT, SOURCE_CUP_GEOMETRY, TARGET_CUP_GEOMETRY
-
+from .geometry import CUP_GRASP_HEIGHT, SOURCE_CUP_GEOMETRY, TARGET_CUP_GEOMETRY
 from .policy import grasp_error, tcp_pose
 
 _GRASP_WIDTH = wp.constant(2.0 * SOURCE_CUP_GEOMETRY.outer_half_extents[1])

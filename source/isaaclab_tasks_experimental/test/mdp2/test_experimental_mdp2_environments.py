@@ -13,6 +13,7 @@ import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
+from newton import ShapeFlags
 
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
@@ -306,3 +307,40 @@ def test_filled_pour_cups_stay_on_table_without_robot_motion():
             env.step(actions)
         assert (u.episode_length_buf == 15).all(), "A filled cup ended its episode during half a second at rest."
         torch.testing.assert_close(cup.data.root_link_pose_w.torch[:, :3], initial, atol=0.005, rtol=0)
+
+
+def test_spilled_pour_particles_land_on_ground_without_escaping_workspace():
+    """A spill beyond the table edge must fall to the floor and stay in the workspace."""
+    name = "Isaac-Pour-Franka-MDP2"
+    cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
+    cfg.sim.device = "cuda:0"
+    cfg.task.terminations.failure = None  # Let the spill settle before an automatic reset.
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        mdp.get_reset_states(u.state).pin(torch.tensor([9234]))
+        env.reset(seed=0)
+        model = u.sim.backend_manager.backend.model
+        table_shapes = [index for index, label in enumerate(model.shape_label) if "/Table/" in label]
+        assert table_shapes, "The stationary table must retain its collision geometry."
+        assert (model.shape_body.numpy()[table_shapes] == -1).all()
+        assert (model.shape_flags.numpy()[table_shapes] & ShapeFlags.COLLIDE_SHAPES).any()
+
+        media = u.scene["media"]
+        points = media.data.particle_pos_w.torch.clone()
+        points[..., :2] -= points[..., :2].mean(dim=1, keepdim=True)
+        points[..., 2] -= points[..., 2].amin(dim=1, keepdim=True)
+        points += u.scene.env_origins[:, None] + points.new_tensor((-0.4, 0.6, 0.035))
+        media.write_particle_pos_to_sim_mask(points)
+        media.write_particle_velocity_to_sim_mask(torch.zeros_like(points))
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        for _ in range(30):
+            obs, rewards, _, _, _ = env.step(actions)
+
+        heights = media.data.particle_pos_w.torch[..., 2] - u.scene.env_origins[:, 2, None]
+        ground_height = cfg.scene.plane.init_state.pos[2]
+        assert torch.all(heights > ground_height - 0.005)
+        assert torch.all(heights < ground_height + 0.05)
+        assert (rewards == -1.0).all()
+        # Only in-bounds particles count as spilled. None should remain airborne.
+        assert (obs["media"][:, 8] == 1.0).all()
+        assert torch.count_nonzero(obs["media"][:, -1]) == 0

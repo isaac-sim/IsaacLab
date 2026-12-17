@@ -3,16 +3,14 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Build the shared Newton pouring scene before MDP2 binds its terms."""
+"""Build the Newton pouring scene before MDP2 binds its terms."""
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnv
 from isaaclab_newton.cloner import newton_builder_world_hook
 
-from isaaclab_tasks.contrib.franka_pour.pour_env import PourWorldBuilder
-from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import configure_mpm_capacities, pour_reset_contract
-
 from .config.franka.franka_env_cfg import FrankaPourEnvCfg, FrankaPourTaskCfg
+from .world import PourWorldBuilder
 
 
 class FrankaPourEnv(MDP2RLEnv):
@@ -21,7 +19,7 @@ class FrankaPourEnv(MDP2RLEnv):
     cfg: FrankaPourEnvCfg
 
     def _init_sim(self) -> None:
-        configure_mpm_capacities(self.cfg)
+        self.cfg.configure_media()
         with newton_builder_world_hook(PourWorldBuilder(self.cfg)):
             super()._init_sim()
 
@@ -33,9 +31,5 @@ class FrankaPourEnv(MDP2RLEnv):
             remaining = task.observations.policy.time_remaining
             if remaining is not None:
                 remaining.params["episode_length_s"] = task.terminations.time_out.episode_length_s
-            task.events.reset.params["source"].contract = pour_reset_contract(
-                self.cfg,
-                task.actions.gripper_action.params["close_position"],
-                task.quantities.learning.params["contact_min_deflection"],
-            )
+            task.events.reset.params["source"].contract = self.cfg.reset_contract(task)
         super()._build(task, previous)

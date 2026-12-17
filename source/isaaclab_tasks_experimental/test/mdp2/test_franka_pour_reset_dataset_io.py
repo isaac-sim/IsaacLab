@@ -7,8 +7,8 @@
 
 import pytest
 import torch
-
-from isaaclab_tasks.contrib.franka_pour.reset_dataset_io import (
+from isaaclab_tasks_experimental.mdp2.pour import reset_dataset_io
+from isaaclab_tasks_experimental.mdp2.pour.reset_dataset_io import (
     _STATE_TENSOR_SPECS,
     FRANKA_POUR_RESET_DATASET_FORMAT,
     FRANKA_POUR_RESET_DATASET_SCHEMA_VERSION,
@@ -67,3 +67,13 @@ def test_content_mutation_is_rejected():
 
     with pytest.raises(ValueError, match="content digest does not match"):
         reset_dataset_validate_runtime(payload)
+
+
+def test_relative_dataset_path_and_missing_asset_guidance(tmp_path, monkeypatch):
+    """The generator and the reset event use the same root regardless of the launch directory."""
+    monkeypatch.setattr(reset_dataset_io, "ISAACLAB_ROOT", tmp_path)
+    dataset = tmp_path / "reset_dataset.pt"
+    dataset.touch()
+    assert reset_dataset_io.resolve_reset_dataset_path(dataset.name) == dataset
+    with pytest.raises(FileNotFoundError, match="env.task.events.reset.params.source.path="):
+        reset_dataset_io.resolve_reset_dataset_path("missing.pt")

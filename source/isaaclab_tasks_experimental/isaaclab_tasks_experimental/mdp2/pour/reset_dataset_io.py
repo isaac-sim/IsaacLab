@@ -8,11 +8,15 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 import torch
+
+from isaaclab.paths import ISAACLAB_ROOT
+from isaaclab.utils.assets import retrieve_file_path
 
 FRANKA_POUR_RESET_DATASET_FORMAT = "franka_pour_reset_dataset"
 FRANKA_POUR_RESET_DATASET_SCHEMA_VERSION = 12
@@ -36,56 +40,33 @@ _STATE_TENSOR_SPECS = {
 RESET_DATASET_STATE_NAMES = tuple(_STATE_TENSOR_SPECS)
 
 
-class _HashWriter:
-    """Adapt a hashlib digest to the byte-writer interface used by the encoder."""
-
-    def __init__(self):
-        self.digest = hashlib.sha256()
-
-    def write(self, value: bytes):
-        """Append bytes to the digest."""
-        self.digest.update(value)
-
-
-def reset_dataset_digest(value: Any) -> str:
-    """Return a stable SHA-256 digest for nested primitive and tensor data.
-
-    Mapping insertion order and tensor device do not affect the result. Concrete sequence types,
-    tensor dtypes, and tensor shapes remain part of the digest.
-
-    Args:
-        value: Nested mappings, lists, tuples, primitive values, or dense tensors.
-
-    Returns:
-        The lowercase hexadecimal SHA-256 digest.
-
-    Raises:
-        TypeError: If the value contains an unsupported type or tensor layout.
-    """
-    writer = _HashWriter()
-    _write_value(writer, value)
-    return writer.digest.hexdigest()
+def resolve_reset_dataset_path(configured_path: str) -> Path:
+    """Resolve a cached asset or a path relative to the Isaac Lab root."""
+    try:
+        if "://" in configured_path:
+            return Path(retrieve_file_path(configured_path))
+        path = ISAACLAB_ROOT / Path(configured_path).expanduser()
+        if path.is_file():
+            return path
+        raise FileNotFoundError(path)
+    except (FileNotFoundError, RuntimeError) as exc:
+        raise FileNotFoundError(
+            f"Franka Pour reset dataset unavailable at {configured_path}. Generate it with "
+            "uv run python scripts/tools/generate_franka_pour_reset_dataset.py --device cuda:0 "
+            "and set env.task.events.reset.params.source.path=datasets/franka_pour/reset_dataset.pt."
+        ) from exc
 
 
-def reset_dataset_content_digest(
-    payload: Mapping[str, Any],
-    *,
-    digest_key: str = "content_sha256",
-) -> str:
-    """Return a dataset payload digest while excluding its own digest field.
+def _digest(value: Any) -> str:
+    """Hash nested data independently of mapping order and tensor device."""
+    digest = hashlib.sha256()
+    _write_value(digest.update, value)
+    return digest.hexdigest()
 
-    Args:
-        payload: Dataset payload to hash.
-        digest_key: Top-level field that stores the resulting content digest.
 
-    Returns:
-        The content SHA-256 digest.
-    """
-    if not isinstance(payload, Mapping):
-        raise TypeError("Reset dataset payload must be a mapping.")
-    if not isinstance(digest_key, str) or not digest_key:
-        raise ValueError("digest_key must be a non-empty string.")
-    return reset_dataset_digest({key: value for key, value in payload.items() if key != digest_key})
+def reset_dataset_content_digest(payload: Mapping[str, Any]) -> str:
+    """Hash all fields except the digest itself."""
+    return _digest({key: value for key, value in payload.items() if key != "content_sha256"})
 
 
 def reset_dataset_validate_runtime(
@@ -96,8 +77,6 @@ def reset_dataset_validate_runtime(
 ) -> tuple[Mapping[str, Any], Mapping[str, torch.Tensor], Mapping[str, torch.Tensor]]:
     """Validate a production Franka Pour reset dataset for runtime replay.
 
-    Dataset generation is an offline workflow. This validator keeps the runtime boundary limited to
-    the safety-critical artifact digest, task contract, tensor schema, shapes, and finite values.
     When supplied, :paramref:`expected_task_contract` compares only its keys so callers can bind the
     artifact to the current task contract.
 
@@ -149,62 +128,57 @@ def reset_dataset_validate_runtime(
     return metadata, states, particle_layouts
 
 
-def _write_bytes(sink: Any, value: bytes):
+def _write_bytes(write: Callable[[bytes], object], value: bytes):
     """Write one length-delimited byte string to a hash or byte buffer."""
-    sink.write(len(value).to_bytes(8, byteorder="big", signed=False))
-    sink.write(value)
+    write(len(value).to_bytes(8, byteorder="big", signed=False))
+    write(value)
 
 
-def _write_value(sink: Any, value: Any):
+def _write_value(write: Callable[[bytes], object], value: Any):
     """Write the canonical representation of one supported value."""
     if value is None:
-        sink.write(b"none")
+        write(b"none")
     elif isinstance(value, bool):
-        sink.write(b"bool")
-        sink.write(b"1" if value else b"0")
+        write(b"bool")
+        write(b"1" if value else b"0")
     elif isinstance(value, int):
-        sink.write(b"int")
-        _write_bytes(sink, str(value).encode("ascii"))
+        write(b"int")
+        _write_bytes(write, str(value).encode("ascii"))
     elif isinstance(value, float):
-        sink.write(b"float")
-        _write_bytes(sink, value.hex().encode("ascii"))
+        write(b"float")
+        _write_bytes(write, value.hex().encode("ascii"))
     elif isinstance(value, str):
-        sink.write(b"str")
-        _write_bytes(sink, value.encode("utf-8"))
+        write(b"str")
+        _write_bytes(write, value.encode("utf-8"))
     elif isinstance(value, bytes):
-        sink.write(b"bytes")
-        _write_bytes(sink, value)
+        write(b"bytes")
+        _write_bytes(write, value)
     elif isinstance(value, torch.Tensor):
         if value.layout != torch.strided or value.is_quantized:
             raise TypeError("Reset-dataset hashes support only dense, strided tensors.")
         tensor = value.detach().cpu().contiguous()
-        sink.write(b"tensor")
-        _write_bytes(sink, str(tensor.dtype).encode("ascii"))
-        _write_value(sink, tuple(tensor.shape))
+        write(b"tensor")
+        _write_bytes(write, str(tensor.dtype).encode("ascii"))
+        _write_value(write, tuple(tensor.shape))
         raw_bytes = tensor.reshape(-1).view(torch.uint8).numpy().tobytes()
-        _write_bytes(sink, raw_bytes)
+        _write_bytes(write, raw_bytes)
     elif isinstance(value, Mapping):
-        sink.write(b"mapping")
+        write(b"mapping")
         encoded_items: list[tuple[bytes, Any]] = []
         for key, item in value.items():
             key_buffer = BytesIO()
-            _write_value(key_buffer, key)
+            _write_value(key_buffer.write, key)
             encoded_items.append((key_buffer.getvalue(), item))
         encoded_items.sort(key=lambda pair: pair[0])
-        _write_value(sink, len(encoded_items))
+        _write_value(write, len(encoded_items))
         for encoded_key, item in encoded_items:
-            _write_bytes(sink, encoded_key)
-            _write_value(sink, item)
-    elif isinstance(value, tuple):
-        sink.write(b"tuple")
-        _write_value(sink, len(value))
+            _write_bytes(write, encoded_key)
+            _write_value(write, item)
+    elif isinstance(value, (tuple, list)):
+        write(b"tuple" if isinstance(value, tuple) else b"list")
+        _write_value(write, len(value))
         for item in value:
-            _write_value(sink, item)
-    elif isinstance(value, list):
-        sink.write(b"list")
-        _write_value(sink, len(value))
-        for item in value:
-            _write_value(sink, item)
+            _write_value(write, item)
     else:
         raise TypeError(f"Unsupported reset-dataset hash value type: {type(value).__name__}.")
 
@@ -238,7 +212,7 @@ def _validate_contract_subset(actual: Mapping[str, Any], expected: Mapping[str, 
             if not isinstance(actual_value, Mapping):
                 raise ValueError(f"Reset dataset task contract field {field_path!r} is not a mapping.")
             _validate_contract_subset(actual_value, expected_value, path=field_path)
-        elif reset_dataset_digest(actual_value) != reset_dataset_digest(expected_value):
+        elif _digest(actual_value) != _digest(expected_value):
             raise ValueError(f"Reset dataset task contract field {field_path!r} does not match the runtime.")
 
 

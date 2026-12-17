@@ -10,9 +10,8 @@ from isaaclab_experimental.mdp2 import mdp
 
 from isaaclab.utils import configclass
 
-from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import FRANKA_POUR_TCP_OFFSET
-
 from ... import policy
+from ...scene import GRIPPER_OPEN_POSITION, TCP_BODY_NAME, TCP_OFFSET
 
 EPISODE_LENGTH_S = 12.0
 
@@ -22,7 +21,7 @@ source_cup = mdp2.Entity("source_cup")
 target_cup = mdp2.Entity("target_cup")
 arm = robot.joints("panda_joint.*")
 fingers = robot.joints("panda_finger_joint.*")
-hand = robot.bodies("panda_hand")
+hand = robot.bodies(TCP_BODY_NAME)
 HAND = {"body_link_pose_w": robot.body_link_pose_w, "body_ids": hand}
 GRASP = {**HAND, "cup_pose_w": source_cup.root_link_pose_w}
 
@@ -41,7 +40,7 @@ class ActionsCfg:
         policy.gripper,
         inputs={"joint_ids": fingers},
         outputs={"joint_pos_target": robot.joint_pos_target},
-        params={"open_position": 0.04, "close_position": 0.021, "alpha": 1.0 - 0.8 ** (1.0 / 3.0)},
+        params={"open_position": GRIPPER_OPEN_POSITION, "close_position": 0.021, "alpha": 1.0 - 0.8 ** (1.0 / 3.0)},
         rate=mdp2.ActionRate.CONTROL,
     )
 
@@ -61,7 +60,7 @@ class PolicyCfg:
     tcp_pose = mdp2.Observation(
         policy.tool_pose,
         inputs={**HAND, "root_link_pose_w": robot.root_link_pose_w},
-        params={"tcp_offset": FRANKA_POUR_TCP_OFFSET},
+        params={"tcp_offset": TCP_OFFSET},
     )
     cup_pose = mdp2.Observation(
         policy.cup_pose, inputs={"pose_w": source_cup.root_link_pose_w, "env_origins": scene.env_origins}
@@ -70,7 +69,7 @@ class PolicyCfg:
         policy.cup_pose, inputs={"pose_w": target_cup.root_link_pose_w, "env_origins": scene.env_origins}
     )
     tcp_to_grasp_position_c = mdp2.Observation(
-        policy.tcp_to_grasp, inputs=GRASP, params={"tcp_offset": FRANKA_POUR_TCP_OFFSET}, scale=10.0
+        policy.tcp_to_grasp, inputs=GRASP, params={"tcp_offset": TCP_OFFSET}, scale=10.0
     )
     grasp_to_tcp_quat = mdp2.Observation(policy.grasp_to_tcp_quat, inputs=GRASP)
     target_position_c = mdp2.Observation(

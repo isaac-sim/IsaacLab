@@ -77,20 +77,6 @@ def box_center_from_base_pose(pose: torch.Tensor, half_extents: torch.Tensor) ->
     return pose[:, :3] + math_utils.quat_apply(pose[:, 3:7], offset)
 
 
-def points_inside_box(
-    points: torch.Tensor,
-    pose: torch.Tensor,
-    lower: torch.Tensor,
-    upper: torch.Tensor,
-    margin: float = 0.0,
-) -> torch.Tensor:
-    """Return whether batched points lie in an oriented box [m]."""
-    relative = points - pose[:, None, :3]
-    quaternion = pose[:, None, 3:7].expand(-1, points.shape[1], -1)
-    local = math_utils.quat_apply_inverse(quaternion, relative)
-    return ((local >= lower - margin) & (local <= upper + margin)).all(dim=-1)
-
-
 def oriented_boxes_overlap(
     center_a: torch.Tensor,
     quaternion_a: torch.Tensor,

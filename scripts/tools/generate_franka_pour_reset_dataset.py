@@ -3,13 +3,10 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Generate the Franka Pour reset artifact with Newton IK and collision rejection.
+"""Generate the Franka Pour reset artifact from the MDP2 scene with Newton IK and collision rejection.
 
-The generator intentionally lives in one file. It creates the same 14-phase, 20,000-row
-distribution used by the reference artifact, while keeping only the validation needed to make
-individual resets safe: IK residuals, joint limits, task geometry, and Newton collision queries.
-The artifact stores no simulated particle trajectory; it stores one cup-local particle layout and
-rigid reset states that the environment expands when an episode starts.
+By default, sample 20,000 starts across 14 phases. Screen IK residuals, joint limits, cup
+geometry and collisions before saving the rigid states and one cup-local particle layout.
 """
 
 from __future__ import annotations
@@ -26,14 +23,9 @@ from typing import Any
 import newton
 import torch
 import warp as wp
-from isaaclab_newton.cloner import copy_newton_clone_source
-
-from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils import index_fill_
-from isaaclab.utils import math as math_utils
-
-import isaaclab_tasks  # noqa: F401
-from isaaclab_tasks.contrib.franka_pour.geometry import (
+from isaaclab_newton.cloner import copy_newton_clone_source, newton_builder_world_hook
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import FrankaPourEnvCfg
+from isaaclab_tasks_experimental.mdp2.pour.geometry import (
     CUP_GRASP_HEIGHT,
     CUP_GRASP_TCP_QUAT_C,
     SOURCE_CUP_GEOMETRY,
@@ -43,24 +35,29 @@ from isaaclab_tasks.contrib.franka_pour.geometry import (
     box_supported,
     oriented_boxes_overlap,
 )
-from isaaclab_tasks.contrib.franka_pour.pour_env import FrankaPourEnv
-from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import (
-    FrankaPourResetDatasetEnvCfg,
-    _reset_dataset_task_contract,
-)
-from isaaclab_tasks.contrib.franka_pour.reset_dataset_io import (
+from isaaclab_tasks_experimental.mdp2.pour.reset import particle_layout
+from isaaclab_tasks_experimental.mdp2.pour.reset_dataset_io import (
     FRANKA_POUR_RESET_DATASET_FORMAT,
     FRANKA_POUR_RESET_DATASET_SCHEMA_VERSION,
     RESET_DATASET_STATE_NAMES,
     reset_dataset_content_digest,
     reset_dataset_validate_runtime,
 )
+from isaaclab_tasks_experimental.mdp2.pour.scene import ARM_JOINT_NAMES, FINGER_JOINT_NAMES
+from isaaclab_tasks_experimental.mdp2.pour.world import PourWorldBuilder
+
+from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.scene import InteractiveScene
+from isaaclab.sim import build_simulation_context
+from isaaclab.sim.utils import use_stage
+from isaaclab.utils import index_fill_
+from isaaclab.utils import math as math_utils
+from isaaclab.utils.seed import configure_seed
+
 from isaaclab_tasks.utils import resolve_presets
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_OUTPUT = _REPO_ROOT / "datasets/franka_pour/reset_dataset.pt"
-_ARM_JOINT_NAMES = tuple(f"panda_joint{index}" for index in range(1, 8))
-_FINGER_JOINT_NAMES = ("panda_finger_joint1", "panda_finger_joint2")
 
 _NON_GRASPING = 0
 _GRASPING = 1
@@ -273,10 +270,14 @@ def _grasp_objective(
     return (distance_score + inversion + target_score) / 3.0
 
 
-def _tabletop_bounds(env: FrankaPourEnv) -> tuple[torch.Tensor, torch.Tensor]:
+def _table_shape(label: str) -> bool:
+    return "/Table/" in label or label.endswith("/Table")
+
+
+def _tabletop_bounds(scene: InteractiveScene) -> tuple[torch.Tensor, torch.Tensor]:
     from pxr import Usd, UsdGeom
 
-    prim = env.sim.stage.GetPrimAtPath(f"{env.scene.env_prim_paths[0]}/Table/Collisions/Cube")
+    prim = scene.stage.GetPrimAtPath(f"{scene.env_prim_paths[0]}/Table/Collisions/Cube")
     if not prim.IsValid():
         raise RuntimeError("Could not find the SeattleLab tabletop collision prim.")
     cache = UsdGeom.BBoxCache(
@@ -285,25 +286,11 @@ def _tabletop_bounds(env: FrankaPourEnv) -> tuple[torch.Tensor, torch.Tensor]:
         useExtentsHint=False,
     )
     bounds = cache.ComputeWorldBound(prim).ComputeAlignedRange()
-    lower = torch.tensor(tuple(bounds.GetMin()), device=env.device)[:2] - env.env_origins[0, :2]
-    upper = torch.tensor(tuple(bounds.GetMax()), device=env.device)[:2] - env.env_origins[0, :2]
+    lower = torch.tensor(tuple(bounds.GetMin()), device=scene.device)[:2] - scene.env_origins[0, :2]
+    upper = torch.tensor(tuple(bounds.GetMax()), device=scene.device)[:2] - scene.env_origins[0, :2]
     if not bool(torch.isfinite(lower).all() & torch.isfinite(upper).all() & torch.all(lower < upper)):
         raise RuntimeError("Could not derive finite tabletop support bounds.")
     return lower, upper
-
-
-class _GeneratorEnv(FrankaPourEnv):
-    """One-world scene that skips the artifact loader and RL managers."""
-
-    def load_managers(self) -> None:
-        self._bind_scene_assets()
-        self.command_manager = None
-        self.reward_manager = None
-        self.termination_manager = None
-        self.curriculum_manager = None
-        self.recorder_manager = None
-        self.action_manager = None
-        self.observation_manager = None
 
 
 _TABLE_TEST_BODIES = {
@@ -502,7 +489,7 @@ class _CollisionScreen:
             ["ResetCandidate/" in label for label in shape_labels], device=device, dtype=torch.int32
         )
         prototype_table = torch.tensor(
-            ["/Table/" in label or label.endswith("/Table") for label in shape_labels],
+            [_table_shape(label) for label in shape_labels],
             device=device,
             dtype=torch.int32,
         )
@@ -603,20 +590,19 @@ class _CollisionScreen:
 class _Generator:
     """Create a side-balanced connected reset distribution."""
 
-    def __init__(self, env: _GeneratorEnv, cfg: GeneratorCfg):
-        self.env = env
-        self.task_cfg = env.cfg
+    def __init__(self, scene: InteractiveScene, task_cfg: FrankaPourEnvCfg, cfg: GeneratorCfg):
+        self.task_contract = task_cfg.reset_contract()
         self.cfg = cfg
-        self.device = torch.device(env.device)
+        self.device = torch.device(scene.device)
         self.random = torch.Generator(device=self.device).manual_seed(cfg.seed)
         self.attempt_counts = {_NON_GRASPING: 0, _GRASPING: 0}
         self.rejection_counts: dict[int, dict[str, int]] = {
             _NON_GRASPING: defaultdict(int),
             _GRASPING: defaultdict(int),
         }
-        self._build_context()
+        self._build_context(scene, task_cfg)
 
-    def _build_context(self) -> None:
+    def _build_context(self, scene: InteractiveScene, task_cfg: FrankaPourEnvCfg) -> None:
         from isaaclab_newton.controllers.ik import (
             NewtonIKJointLimitObjectiveCfg,
             NewtonIKPoseObjectiveCfg,
@@ -626,27 +612,28 @@ class _Generator:
 
         from isaaclab import cloner
 
-        plan = self.env.sim.get_clone_plan()
+        robot = scene["robot"]
+        plan = scene.clone_plan
         sources = cloner.path.get_asset_prototype_paths(plan)
-        asset_ids = cloner.path.get_asset_prototypes(plan, self.env._robot.cfg.prim_path)
-        source_path = next(sources[index] for index in asset_ids if sources[index] is not None)
-        source_builder = copy_newton_clone_source(source_path, sim=self.env.sim)
-        prototype_xform = wp.transform(wp.vec3(*(-self.env.env_origins[0]).tolist()), wp.quat_identity())
-        self.prototype = newton.ModelBuilder(up_axis=source_builder.up_axis)
-        self.prototype.add_builder(source_builder, xform=prototype_xform)
-        if not any("/Table/" in str(label) or str(label).endswith("/Table") for label in self.prototype.shape_label):
-            asset_ids = cloner.path.get_asset_prototypes(plan, self.env.scene["table"].cfg.prim_path)
-            table_source = next(sources[index] for index in asset_ids if sources[index] is not None)
-            self.prototype.add_builder(copy_newton_clone_source(table_source, sim=self.env.sim), xform=prototype_xform)
-        if not any("/Table/" in str(label) or str(label).endswith("/Table") for label in self.prototype.shape_label):
+        prototype_xform = wp.transform(wp.vec3(*(-scene.env_origins[0]).tolist()), wp.quat_identity())
+
+        def clone_source(name: str) -> newton.ModelBuilder:
+            asset_ids = cloner.path.get_asset_prototypes(plan, scene[name].cfg.prim_path)
+            path = next(sources[index] for index in asset_ids if sources[index] is not None)
+            return copy_newton_clone_source(path, xform=prototype_xform, sim=scene.sim)
+
+        prototype = clone_source("robot")
+        if not any(_table_shape(str(label)) for label in prototype.shape_label):
+            prototype.add_builder(clone_source("table"))
+        if not any(_table_shape(str(label)) for label in prototype.shape_label):
             raise RuntimeError("The reset generator requires the SeattleLab table collision geometry.")
-        self.support_lower, self.support_upper = _tabletop_bounds(self.env)
-        self.ik_model = self.prototype.finalize(device=str(self.device))
+        self.support_lower, self.support_upper = _tabletop_bounds(scene)
+        self.ik_model = prototype.finalize(device=str(self.device))
 
         body_names = [str(label).rsplit("/", 1)[-1] for label in self.ik_model.body_label]
-        hand_matches = [index for index, name in enumerate(body_names) if name == self.task_cfg.tcp_body_name]
+        hand_matches = [index for index, name in enumerate(body_names) if name == task_cfg.tcp_body_name]
         if len(hand_matches) != 1:
-            raise RuntimeError(f"Expected one IK body named {self.task_cfg.tcp_body_name!r}.")
+            raise RuntimeError(f"Expected one IK body named {task_cfg.tcp_body_name!r}.")
         self.hand_id = hand_matches[0]
         joint_names = [str(label).rsplit("/", 1)[-1] for label in self.ik_model.joint_label]
         joint_q_start = wp.to_torch(self.ik_model.joint_q_start).to(device=self.device, dtype=torch.long)
@@ -658,19 +645,21 @@ class _Generator:
             return int(joint_q_start[matches[0]].item())
 
         self.arm_coordinate_ids = torch.tensor(
-            [coordinate_id(name) for name in _ARM_JOINT_NAMES], device=self.device, dtype=torch.long
+            [coordinate_id(name) for name in ARM_JOINT_NAMES], device=self.device, dtype=torch.long
         )
         self.finger_coordinate_ids = torch.tensor(
-            [coordinate_id(name) for name in _FINGER_JOINT_NAMES], device=self.device, dtype=torch.long
+            [coordinate_id(name) for name in FINGER_JOINT_NAMES], device=self.device, dtype=torch.long
         )
-        self.arm_limits = self.env._joint_pos_limits_t[0, self.env._arm_joint_ids].to(self.device)
-        finger_limits = self.env._joint_pos_limits_t[0, self.env._finger_joint_ids].to(self.device)
-        self.finger_range = (float(finger_limits[:, 0].max()), float(finger_limits[:, 1].min()))
-        arm_home = tuple(self.task_cfg.scene.robot.init_state.joint_pos[name] for name in _ARM_JOINT_NAMES)
+        arm_ids, _ = robot.find_joints(ARM_JOINT_NAMES, preserve_order=True)
+        self.arm_limits = robot.data.joint_pos_limits.torch[0, arm_ids]
+        arm_home = tuple(task_cfg.scene.robot.init_state.joint_pos[name] for name in ARM_JOINT_NAMES)
         self.arm_home = torch.tensor(arm_home, device=self.device)
-        self.gripper_open_position = float(self.task_cfg.scene.robot.init_state.joint_pos["panda_finger_joint.*"])
-        self.tcp_offset_position = torch.tensor(self.task_cfg.tcp_offset_pos, device=self.device)
-        self.tcp_offset_quaternion = torch.tensor(self.task_cfg.tcp_offset_rot, device=self.device)
+        gripper = task_cfg.task.actions.gripper_action.params
+        self.gripper_open_position = task_cfg.scene.robot.init_state.joint_pos["panda_finger_joint.*"]
+        self.gripper_close_position = gripper["close_position"]
+        self.gripper_alpha = gripper["alpha"]
+        self.tcp_offset_position = torch.tensor(task_cfg.tcp_offset_pos, device=self.device)
+        self.tcp_offset_quaternion = torch.tensor(task_cfg.tcp_offset_rot, device=self.device)
         self.base_grasp_quaternion = torch.tensor(CUP_GRASP_TCP_QUAT_C, device=self.device)
         self.joint_seed = wp.to_torch(self.ik_model.joint_q).to(self.device).repeat(self.cfg.batch_size, 1)
         self.joint_seed[:, self.arm_coordinate_ids] = self.arm_home
@@ -678,10 +667,10 @@ class _Generator:
         objective_name = "reset_dataset_tcp"
         objectives = [
             NewtonIKPoseObjectiveCfg(
-                body_name=self.task_cfg.tcp_body_name,
+                body_name=task_cfg.tcp_body_name,
                 name=objective_name,
-                body_offset_pos=self.task_cfg.tcp_offset_pos,
-                body_offset_rot=self.task_cfg.tcp_offset_rot,
+                body_offset_pos=task_cfg.tcp_offset_pos,
+                body_offset_rot=task_cfg.tcp_offset_rot,
                 position_weight=100.0,
                 rotation_weight=5.0,
             ),
@@ -711,21 +700,20 @@ class _Generator:
         self.cup_grasp_offset = torch.tensor((0.0, 0.0, CUP_GRASP_HEIGHT), device=self.device)
         self.source_mouth_offset = torch.tensor((0.0, 0.0, SOURCE_CUP_GEOMETRY.rim_height), device=self.device)
         self.source_mouth_from_center_height = float(self.source_mouth_offset[2] - self.cup_center_offset[2])
-        nominal_source = torch.tensor(self.task_cfg.scene.source_cup.init_state.pos, device=self.device)
-        self.source_region_center = nominal_source + self.cup_center_offset
+        source_pose = scene["source_cup"].data.default_root_pose.torch[0].clone()
+        self.source_region_center = source_pose[:3] + self.cup_center_offset
         self.target_half = torch.tensor(TARGET_CUP_GEOMETRY.outer_half_extents, device=self.device)
         self.target_rim_height = 2.0 * float(self.target_half[2])
 
-        default_particle_state = self.env._media.data.default_particle_state_w.torch[0, :, :3]
-        self.local_particles = (default_particle_state - self.env.env_origins[0] - nominal_source).to(torch.float32)
-        source_lower = torch.tensor(self.env._source_inner_lo, device=self.device)
-        source_upper = torch.tensor(self.env._source_inner_hi, device=self.device)
-        if not bool(((self.local_particles >= source_lower) & (self.local_particles <= source_upper)).all()):
-            raise RuntimeError("The generated MPM layout is outside the source-cup cavity.")
+        workspace = task_cfg.task.quantities.media.params
+        self.workspace_lower = torch.tensor(workspace["lower"], device=self.device)
+        self.workspace_upper = torch.tensor(workspace["upper"], device=self.device)
+        source_pose[:3] += scene.env_origins[0]
+        self.local_particles, self.local_velocity = particle_layout(scene["media"], source_pose)
         self.collision_screen = _CollisionScreen(
-            self.prototype,
+            prototype,
             self.cfg,
-            self.task_cfg.collider_margin,
+            task_cfg.collider_margin,
             str(self.device),
         )
 
@@ -754,9 +742,8 @@ class _Generator:
         permutation = torch.randperm(len(states["category"]), device=self.device, generator=self.random)
         cpu_states = {name: states[name][permutation].detach().cpu().contiguous() for name in RESET_DATASET_STATE_NAMES}
 
-        task_contract = _reset_dataset_task_contract(self.task_cfg)
         metadata = {
-            "task_contract": task_contract,
+            "task_contract": self.task_contract,
             "generator_cfg": asdict(self.cfg),
             "phase_names": _PHASE_NAMES,
             "phase_counts": torch.tensor(counts, dtype=torch.int64),
@@ -774,21 +761,20 @@ class _Generator:
                 for reason in sorted(set(self.rejection_counts[_NON_GRASPING]) | set(self.rejection_counts[_GRASPING]))
             },
         }
-        local = self.local_particles.detach().cpu().contiguous()
         payload: dict[str, Any] = {
             "format": FRANKA_POUR_RESET_DATASET_FORMAT,
             "schema_version": FRANKA_POUR_RESET_DATASET_SCHEMA_VERSION,
             "metadata": metadata,
             "states": cpu_states,
             "particle_layouts": {
-                "local_position": local.unsqueeze(0),
-                "local_velocity": torch.zeros_like(local).unsqueeze(0),
+                "local_position": self.local_particles.cpu().contiguous().unsqueeze(0),
+                "local_velocity": self.local_velocity.cpu().contiguous().unsqueeze(0),
             },
         }
         payload["content_sha256"] = reset_dataset_content_digest(payload)
         reset_dataset_validate_runtime(
             payload,
-            expected_task_contract=task_contract,
+            expected_task_contract=self.task_contract,
         )
         return payload
 
@@ -879,7 +865,7 @@ class _Generator:
             )
             tcp_position = grasp_position - math_utils.quat_apply(tcp_quaternion, tcp_seating_offset)
             finger_position.fill_(float(self.source_half[1]))
-            finger_target = torch.full_like(finger_position, float(self.task_cfg.actions.gripper_action.close_position))
+            finger_target = torch.full_like(finger_position, self.gripper_close_position)
         else:
             radius_attr, cone_attr, rotation_attr = _TCP_SAMPLING[phase]
             radius_range = getattr(self.cfg, radius_attr)
@@ -901,11 +887,8 @@ class _Generator:
                         self.gripper_open_position,
                     )
                 )
-                finger_target = torch.full_like(
-                    finger_position, float(self.task_cfg.actions.gripper_action.close_position)
-                )
+                finger_target = torch.full_like(finger_position, self.gripper_close_position)
             elif finger_mode == "capture":
-                gripper_cfg = self.task_cfg.actions.gripper_action
                 steps = torch.randint(
                     self.cfg.capture_filter_step_range[0],
                     self.cfg.capture_filter_step_range[1] + 1,
@@ -913,10 +896,10 @@ class _Generator:
                     device=self.device,
                     generator=self.random,
                 )
-                close = float(gripper_cfg.close_position)
+                close = self.gripper_close_position
                 opened = self.gripper_open_position
                 filtered = close + (opened - close) * torch.pow(
-                    finger_position.new_tensor(1.0 - float(gripper_cfg.alpha)), steps
+                    finger_position.new_tensor(1.0 - self.gripper_alpha), steps
                 )
                 filtered.clamp_(
                     min=min(float(self.source_half[1]) + self.cfg.contact_finger_clearance, opened),
@@ -1224,9 +1207,7 @@ class _Generator:
         quaternion = source_pose[:, None, 3:7].expand(-1, particle_count, -1).reshape(-1, 4)
         local = self.local_particles.expand(count, -1, -1).reshape(-1, 3)
         world = source_pose[:, None, :3] + math_utils.quat_apply(quaternion, local).reshape(count, particle_count, 3)
-        lower = torch.tensor(self.task_cfg.particle_workspace_lower_bound, device=self.device)
-        upper = torch.tensor(self.task_cfg.particle_workspace_upper_bound, device=self.device)
-        return ((world >= lower) & (world <= upper)).all(-1).all(-1)
+        return ((world >= self.workspace_lower) & (world <= self.workspace_upper)).all(-1).all(-1)
 
     def _reject(self, current: torch.Tensor, check: torch.Tensor, category: int, reason: str) -> torch.Tensor:
         self.rejection_counts[category][reason] += int((current & ~check).sum())
@@ -1508,29 +1489,36 @@ def main() -> None:
     add_launcher_args(parser)
     args = parser.parse_args()
 
-    env_cfg = resolve_presets(FrankaPourResetDatasetEnvCfg())
+    generator_cfg = GeneratorCfg(
+        grasping_count=args.grasping_count,
+        non_grasping_count=args.non_grasping_count,
+        batch_size=args.batch_size,
+        seed=args.seed,
+        max_attempt_multiplier=args.max_attempt_multiplier,
+    )
+    env_cfg = resolve_presets(FrankaPourEnvCfg())
     env_cfg.scene.num_envs = 1
     env_cfg.seed = args.seed
+    # Build just the scene. Binding the MDP2 reset event would require the dataset we are creating.
     with launch_simulation(env_cfg, args):
-        env = _GeneratorEnv(env_cfg)
-        try:
-            generator_cfg = GeneratorCfg(
-                grasping_count=args.grasping_count,
-                non_grasping_count=args.non_grasping_count,
-                batch_size=args.batch_size,
-                seed=args.seed,
-                max_attempt_multiplier=args.max_attempt_multiplier,
-            )
-            payload = _Generator(env, generator_cfg).generate()
-            _save_atomic(payload, args.output)
-        finally:
-            env.close()
+        configure_seed(env_cfg.seed)
+        env_cfg.configure_media()
+        with (
+            build_simulation_context(sim_cfg=env_cfg.sim) as sim,
+            newton_builder_world_hook(PourWorldBuilder(env_cfg)),
+            use_stage(sim.stage),
+        ):
+            scene = InteractiveScene(env_cfg.scene, sim)
+            sim.register_interactive_scene(scene)
+            sim.reset()
+            payload = _Generator(scene, env_cfg, generator_cfg).generate()
 
+    _save_atomic(payload, args.output)
     output = args.output.expanduser().resolve()
     print(f"[INFO] Wrote {len(payload['states']['category'])} reset states to {output}.")
     print(f"[INFO] Content SHA-256: {payload['content_sha256']}")
     print("[INFO] Optional reproducibility pin:")
-    print(f"       env.reset_dataset_content_sha256={payload['content_sha256']}")
+    print(f"       env.task.events.reset.params.source.content_sha256={payload['content_sha256']}")
 
 
 if __name__ == "__main__":

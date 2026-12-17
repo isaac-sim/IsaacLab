@@ -10,7 +10,7 @@ from __future__ import annotations
 import warp as wp
 from isaaclab_experimental.mdp2 import State, Term
 
-from isaaclab_tasks.contrib.franka_pour.geometry import CUP_GRASP_HEIGHT, CUP_GRASP_TCP_QUAT_C
+from .geometry import CUP_GRASP_HEIGHT, CUP_GRASP_TCP_QUAT_C
 
 _GRASP_POINT = wp.constant(wp.vec3f(0.0, 0.0, CUP_GRASP_HEIGHT))
 _GRASP_QUAT = wp.constant(wp.quatf(*CUP_GRASP_TCP_QUAT_C))

@@ -12,35 +12,38 @@ from dataclasses import dataclass
 import torch
 import warp as wp
 from isaaclab_experimental.mdp2 import Term, TermContext
+from isaaclab_newton.assets import MPMObject
 
-from isaaclab_tasks.contrib.franka_pour.pour_env import (
-    ARM_JOINTS,
-    FINGER_JOINTS,
-    GRASPING_CATEGORY,
-    load_pour_states,
-    pour_particle_layout,
-)
-from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import FRANKA_POUR_RESET_DATASET_ASSET_ID
+from isaaclab.utils import math as math_utils
+
+from .geometry import SOURCE_CUP_GEOMETRY
+from .reset_dataset_io import reset_dataset_validate_runtime, resolve_reset_dataset_path
+from .scene import ARM_JOINT_NAMES, FINGER_JOINT_NAMES, RESET_DATASET_PATH
+
+_GRASPING_CATEGORY = 1
 
 
 @dataclass
 class FromPourDataset:
     """Validated starts for :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`."""
 
-    path: str = FRANKA_POUR_RESET_DATASET_ASSET_ID
+    path: str = RESET_DATASET_PATH
     content_sha256: str | None = None
     contract: dict[str, object] | None = None
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
         if groups is not None or self.contract is None:
             raise ValueError("Franka pour needs shared reset states and a resolved scene contract.")
-        states = load_pour_states(self.path, self.content_sha256, self.contract, ctx.rng.device)
+        payload = torch.load(resolve_reset_dataset_path(self.path), map_location="cpu", weights_only=True)
+        _, states, _ = reset_dataset_validate_runtime(
+            payload, expected_content_sha256=self.content_sha256, expected_task_contract=self.contract
+        )
         # The USD joint order can differ from the generator's arm-then-fingers order.
         robot = ctx.entity("joint_pos")
-        ids, _ = robot.find_joints(ARM_JOINTS + FINGER_JOINTS, preserve_order=True)
+        ids, _ = robot.find_joints([*ARM_JOINT_NAMES, *FINGER_JOINT_NAMES], preserve_order=True)
         if len(ids) != robot.num_joints or len(ids) != 9:
             raise ValueError("The reset dataset requires the seven Panda arm and two finger joints.")
-        order = torch.argsort(torch.as_tensor(ids, device=ctx.rng.device))
+        order = torch.argsort(torch.as_tensor(ids))
 
         def joints(arm: str, fingers: str) -> torch.Tensor:
             return torch.cat((states[arm], states[fingers]), dim=1)[:, order]
@@ -48,8 +51,8 @@ class FromPourDataset:
         difficulty = states["difficulty"]
         milestones = difficulty.new_tensor((0.20, 0.32, 0.50, 0.75, 0.95, 1.00))
         next_goal = torch.searchsorted(milestones, difficulty + 1.0e-6).clamp_max(len(milestones) - 1)
-        grasping = states["category"] == GRASPING_CATEGORY
-        return {
+        grasping = states["category"] == _GRASPING_CATEGORY
+        rows = {
             "joint_pos": joints("arm_joint_position", "finger_joint_position"),
             "joint_vel": joints("arm_joint_velocity", "finger_joint_velocity"),
             "joint_pos_target": joints("arm_joint_position", "finger_joint_target"),
@@ -59,6 +62,7 @@ class FromPourDataset:
             "target_vel": states["target_root_velocity"],
             "reset_info": torch.stack((milestones[next_goal], grasping.float()), dim=1),
         }
+        return {name: value.to(ctx.rng.device, non_blocking=True) for name, value in rows.items()}
 
 
 @wp.func
@@ -71,11 +75,32 @@ def _reset_info(world: int, command: wp.array2d(dtype=float)):
 reset_info = Term(warp=_reset_info, shape=("worlds", 2))
 
 
+def particle_layout(media: MPMObject, source_pose_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the initial particle positions [m] and velocities [m/s] in the source frame."""
+    default_state = media.data.default_particle_state_w
+    if default_state is None:
+        raise RuntimeError("Franka Pour media has no default particle state after physics initialization.")
+    particle_state_w = default_state.torch[0]
+    source_quat = source_pose_w[None, 3:7].expand(particle_state_w.shape[0], -1)
+    pos = math_utils.quat_apply_inverse(
+        source_quat,
+        particle_state_w[:, :3] - source_pose_w[None, :3],
+    )
+    vel = math_utils.quat_apply_inverse(source_quat, particle_state_w[:, 3:])
+    if not bool(torch.isfinite(pos).all() & torch.isfinite(vel).all()):
+        raise RuntimeError("Franka Pour generated a non-finite source-cup particle layout.")
+    source_lower = torch.as_tensor(SOURCE_CUP_GEOMETRY.inner_bounds[0], device=particle_state_w.device)
+    source_upper = torch.as_tensor(SOURCE_CUP_GEOMETRY.inner_bounds[1], device=particle_state_w.device)
+    if not bool(((pos >= source_lower) & (pos <= source_upper)).all()):
+        raise RuntimeError("Franka Pour generated particles outside the source-cup cavity.")
+    return pos, vel
+
+
 def _layout(ctx: TermContext) -> None:
     # The cup may already have moved when the task is rebuilt on a running scene.
     pose = ctx.entity("source_pose").data.default_root_pose.torch[0].clone()
     pose[:3] += ctx.scene_data.data("scene", "env_origins").torch[0]
-    pos, vel = pour_particle_layout(ctx.entity("positions"), pose)
+    pos, vel = particle_layout(ctx.entity("positions"), pose)
     ctx.cache["position"] = wp.from_torch(pos.contiguous(), dtype=wp.vec3f)
     ctx.cache["velocity"] = wp.from_torch(vel.contiguous(), dtype=wp.vec3f)
 

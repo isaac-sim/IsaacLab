@@ -5,26 +5,39 @@
 
 """Franka pours granular media from a grasped cup into a stationary receiver."""
 
+import numpy as np
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import NewtonCfg
 
+import isaaclab.sim as sim_utils
 from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateSamplerCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.contrib.franka_pour.pour_env_cfg import (
-    FRANKA_POUR_TCP_OFFSET,
-    PourSceneCfg,
-    PourWorldCfg,
-    pour_media,
-    pour_physics,
-)
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from ... import mdp as pour
 from ... import media, progress
 from ... import reset as starts
+from ...geometry import (
+    CUP_GRASP_HEIGHT,
+    CUP_GRASP_TCP_QUAT_C,
+    MPM_COLLIDER_MARGIN,
+    SOURCE_CUP_GEOMETRY,
+    TARGET_CUP_GEOMETRY,
+)
+from ...scene import (
+    DEFAULT_FILL_LEVEL,
+    MPM_ENTRY,
+    ROBOT_ASSET_PATH,
+    ROBOT_PHYSICS_PAYLOAD_SHA256,
+    TCP_BODY_NAME,
+    TCP_OFFSET,
+    PourPhysicsCfg,
+    PourSceneCfg,
+    fill_bounds,
+)
 from .policy_cfg import (
     EPISODE_LENGTH_S,
     HAND,
@@ -74,7 +87,7 @@ class QuantitiesCfg:
         },
         params={
             **WORKSPACE,
-            "tcp_offset": FRANKA_POUR_TCP_OFFSET,
+            "tcp_offset": TCP_OFFSET,
             "clearance": 0.001,
             "joint_margin": 0.05,
             "max_joint_speed": 20.0,
@@ -110,7 +123,7 @@ class QuantitiesCfg:
             "episode_length": mdp2.episode_length,
             "reset_info": mdp2.commands.reset_info,
         },
-        params={"tcp_offset": FRANKA_POUR_TCP_OFFSET, "contact_min_deflection": 0.001, "step_dt": mdp2.step_dt},
+        params={"tcp_offset": TCP_OFFSET, "contact_min_deflection": 0.001, "step_dt": mdp2.step_dt},
         record="Curriculum/local_progress",
     )
 
@@ -212,22 +225,36 @@ class FrankaPourTaskCfg(mdp2.TaskCfg):
 
 
 @configclass
-class PourPhysicsCfg(PresetCfg):
-    newton_mjwarp: NewtonCfg = pour_physics(mpm_substeps=1)
-    default: NewtonCfg = newton_mjwarp
-
-
-@configclass
-class FrankaPourEnvCfg(PourWorldCfg, MDP2RLEnvCfg):
+class FrankaPourEnvCfg(MDP2RLEnvCfg):
     """PPO from validated starts with adaptive replay and a sparse transfer reward."""
 
-    # The 70% fill occupies 5 x 5 x 10 particles. Reserve one sparse cell per particle, rounded up to 256.
-    scene: PourSceneCfg = PourSceneCfg(num_envs=2, env_spacing=2.5, media=pour_media(particles_per_cell=2.0))
+    scene: PourSceneCfg = PourSceneCfg(num_envs=2, env_spacing=2.5)
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
+        visualizer_cfgs=VisualizerCfg(
+            eye=(1.4, 1.4, 0.9),
+            lookat=(0.5, 0.0, 0.1),
+            backend=MultiBackendVisualizerCfg(),
+            cameras=[TrackingCameraCfg(eye=(1.4, 1.4, 0.9), lookat=(0.5, 0.0, 0.1))],
+        )
+    )
+    tcp_body_name: str = TCP_BODY_NAME
+    tcp_offset_pos: tuple[float, float, float] = TCP_OFFSET
+    tcp_offset_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    grasp_contact_ke: float = 1.0e5
+    grasp_contact_kd: float = 5.0e2
+    grasp_contact_kf: float = 1.0e3
+    collider_margin: float = 0.002
+
+    source_fill_level: float = DEFAULT_FILL_LEVEL
+    """Initial source-cup fill height as a fraction of the usable cavity height."""
+
+    particle_max_velocity: float = 10.0
     mpm_cell_capacity_alignment: int = 256
+    mpm_cell_cap_override: int | None = None
     task: FrankaPourTaskCfg = FrankaPourTaskCfg()
     decimation: int = 4
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.sim.dt = 1.0 / 120.0
         self.sim.render_interval = self.decimation
         self.sim.use_newton_actuators = True
@@ -237,3 +264,58 @@ class FrankaPourEnvCfg(PourWorldCfg, MDP2RLEnvCfg):
         super().play_mode()
         self.scene.num_envs = 1
         self.task.events.reset.params["sampler"] = None
+
+    def configure_media(self) -> None:
+        """Apply scene and particle overrides before Newton allocates the sparse grid."""
+        cup = self.scene.source_cup.init_state
+        media = self.scene.media
+        media.init_state.pos, media.init_state.rot = cup.pos, cup.rot
+        grid = media.spawn
+        grid.lower, grid.upper = fill_bounds(self.source_fill_level)
+        (solver,) = (entry.solver_cfg for entry in self.sim.physics.solver_cfg.entries if entry.name == MPM_ENTRY)
+        capacity = self.mpm_cell_cap_override
+        if capacity is None:
+            if solver.grid_type != "sparse":
+                return
+            alignment = self.mpm_cell_capacity_alignment
+            if alignment <= 0:
+                raise ValueError("mpm_cell_capacity_alignment must be positive.")
+            # One active cell per particle at most. The default 5 x 5 x 10 fill takes 256 cells per world.
+            extent = np.asarray(grid.upper, dtype=np.float32) - np.asarray(grid.lower, dtype=np.float32)
+            counts = np.maximum(np.ceil(grid.particles_per_cell * extent / grid.voxel_size), 1)
+            if grid.particle_placement == "boundary":
+                counts += 1
+            per_world = (int(np.prod(counts)) + alignment - 1) // alignment * alignment
+            capacity = per_world * self.scene.num_envs
+        if capacity <= 0:
+            raise ValueError("The MPM active-cell capacity must be positive.")
+        solver.max_active_cell_count = capacity
+
+    def reset_contract(self, task: FrankaPourTaskCfg | None = None) -> dict[str, object]:
+        """Describe the robot, cups and grasp settings used to interpret rigid reset rows."""
+        if task is None:
+            task = self.task
+        close_position = task.actions.gripper_action.params["close_position"]
+        contact_min_deflection = task.quantities.learning.params["contact_min_deflection"]
+        source_half = tuple(float(np.float32(value)) for value in SOURCE_CUP_GEOMETRY.outer_half_extents)
+        target_half = tuple(float(np.float32(value)) for value in TARGET_CUP_GEOMETRY.outer_half_extents)
+        gripper_open_pos = self.scene.robot.init_state.joint_pos["panda_finger_joint.*"]
+
+        return {
+            "robot_asset": ROBOT_ASSET_PATH,
+            "robot_physics_payload_sha256": ROBOT_PHYSICS_PAYLOAD_SHA256,
+            "source_box_half": source_half,
+            "source_mouth_height": SOURCE_CUP_GEOMETRY.rim_height,
+            "target_box_half": target_half,
+            "target_rim_height": float(2.0 * target_half[2]),
+            "cup_grasp_tcp_quat_c": CUP_GRASP_TCP_QUAT_C,
+            "cup_grasp_height": CUP_GRASP_HEIGHT,
+            "tcp_body_name": str(self.tcp_body_name),
+            "tcp_offset_pos": tuple(float(value) for value in self.tcp_offset_pos),
+            "tcp_offset_rot": tuple(float(value) for value in self.tcp_offset_rot),
+            "gripper_open_pos": float(gripper_open_pos),
+            "gripper_grasp_reset_target": float(close_position),
+            "gripper_contact_min_deflection": float(contact_min_deflection),
+            "collider_margin": float(self.collider_margin),
+            "mpm_collider_margin": MPM_COLLIDER_MARGIN,
+        }

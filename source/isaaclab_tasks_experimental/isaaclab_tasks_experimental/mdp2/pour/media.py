@@ -10,7 +10,7 @@ from __future__ import annotations
 import warp as wp
 from isaaclab_experimental.mdp2 import Term
 
-from isaaclab_tasks.contrib.franka_pour.geometry import MPM_COLLIDER_MARGIN, SOURCE_CUP_GEOMETRY, TARGET_CUP_GEOMETRY
+from .geometry import MPM_COLLIDER_MARGIN, SOURCE_CUP_GEOMETRY, TARGET_CUP_GEOMETRY
 
 _SOURCE_LO, _SOURCE_HI = (wp.constant(wp.vec3f(*v)) for v in SOURCE_CUP_GEOMETRY.inner_bounds)
 _TARGET_LO, _TARGET_HI = (wp.constant(wp.vec3f(*v)) for v in TARGET_CUP_GEOMETRY.inner_bounds)
