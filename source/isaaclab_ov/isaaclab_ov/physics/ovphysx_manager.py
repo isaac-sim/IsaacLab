@@ -329,9 +329,6 @@ class OvPhysxBackend:
         if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
             ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
-        cache_dir = cfg.cooked_collider_cache_dir
-        if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
-            cache_dir = _prepare_default_cache_dir(cache_dir)
         carbonite_overrides = {
             "/physics/physxDispatcher": True,
             "/physics/updateToUsd": False,
@@ -341,14 +338,22 @@ class OvPhysxBackend:
         }
         if is_gpu:
             carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
-        if hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir"):
+
+        cache_in_config = hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir")
+        cache_key = GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
+        cache_dir = cfg.cooked_collider_cache_dir
+        # An existing process cache takes precedence. Do not prepare a directory the runtime will ignore.
+        if not cache_in_config and cache_dir is not None and ovphysx.get_global_config(cache_key) is not None:
+            cache_dir = None
+        if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
+            cache_dir = _prepare_default_cache_dir(cache_dir)
+        if cache_in_config:
             config = ovphysx.PhysXConfig(
                 num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
             )
         else:
             # OvPhysX 1.0 defaults to eight solver threads and fixes the process cache at first startup.
-            cache_key = GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
-            if cache_dir is not None and ovphysx.get_global_config(cache_key) is None:
+            if cache_dir is not None:
                 ovphysx.set_global_config(cache_key, cache_dir)
             config = ovphysx.PhysXConfig(carbonite_overrides=carbonite_overrides)
         # CPU scenes select CPU dynamics through their scene attributes (see _set_scene_dynamics_device).

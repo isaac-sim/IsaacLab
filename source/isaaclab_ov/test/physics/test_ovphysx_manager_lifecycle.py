@@ -33,7 +33,7 @@ _CUDA_DEVICES = test_devices(DeviceScope.CUDA)
 class _FakePhysXConfig:
     num_threads: int | None = None
     cooked_collider_cache_dir: str | None = None
-    carbonite_overrides: dict | None = None
+    carbonite_overrides: dict[str, bool] | None = None
 
 
 class _FakePhysX:
@@ -685,11 +685,13 @@ def test_construct_physx_forwards_cooked_collider_cache_dir(monkeypatch, manager
 
 
 def test_process_cache_is_configured_before_first_physx_instance(monkeypatch, manager_module, tmp_path):
-    """OvPhysX 1.0 fixes the cache directory at startup, even when another backend requests a different one."""
+    """OvPhysX 1.0 keeps the first cache without preparing an unused default for a later backend."""
     from isaaclab_ov.physics import OvPhysxBackendCfg
     from ovphysx.types import GlobalConfigKey
 
     cache_dir = str(tmp_path / "cache")
+    unused_default = tmp_path / "unused_default"
+    monkeypatch.setattr(manager_module, "DEFAULT_COOKED_COLLIDER_CACHE_DIR", str(unused_default))
     settings = {}
     runtime = _fake_ovphysx_module(lambda: None)
     runtime.get_global_config = settings.get
@@ -707,7 +709,8 @@ def test_process_cache_is_configured_before_first_physx_instance(monkeypatch, ma
     runtime.PhysXConfig = ScopedConfig
     runtime.PhysX = create_physx
     manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache_dir))
-    manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=str(tmp_path / "other")))
+    manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=str(unused_default)))
+    assert not unused_default.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and mode semantics")

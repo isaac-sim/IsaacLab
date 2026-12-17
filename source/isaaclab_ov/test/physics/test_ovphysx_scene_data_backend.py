@@ -116,7 +116,7 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
     class PinnedConfig:
         num_threads: int | None = None
         cooked_collider_cache_dir: str | None = None
-        carbonite_overrides: dict | None = None
+        carbonite_overrides: dict[str, bool] | None = None
 
     runtime = SimpleNamespace(PhysX=PinnedPhysX, PhysXConfig=PinnedConfig, bootstrap=lambda: None)
     monkeypatch.setattr(module, "ovphysx", runtime)
