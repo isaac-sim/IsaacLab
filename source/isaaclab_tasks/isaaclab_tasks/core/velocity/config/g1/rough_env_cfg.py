@@ -534,6 +534,11 @@ class G1RoughTeacherEnvCfg(LocomotionVelocityRoughEnvCfg):
     commands.base_velocity.ranges.lin_vel_y = (-0.0, 0.0)
     commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
 
+    def __post_init__(self):
+        super().__post_init__()
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(pelvis|torso_link|.*_ankle_roll_link)"
+
 
 @configclass
 class G1RoughDepthStudentEnvCfg(G1RoughTeacherEnvCfg):
