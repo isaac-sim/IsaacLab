@@ -271,7 +271,6 @@ RenderData = NewtonCameraRenderData
 class NewtonWarpRenderer(BaseRenderer):
     """Newton tiled camera renderer, ray traced with Warp or, for :class:`NewtonOptixRendererCfg`, OptiX."""
 
-    NewtonCameraRenderData = NewtonCameraRenderData
     RenderData = NewtonCameraRenderData
 
     def __init__(self, cfg: NewtonWarpRendererCfg, *, sim: SimulationContext):
