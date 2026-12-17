@@ -13,10 +13,8 @@ from isaaclab_mimic.locomanipulation_sdg.data_classes import LocomanipulationSDG
 from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import OccupancyMap
 from isaaclab_mimic.locomanipulation_sdg.scene_utils import HasPose, SceneBody, SceneFixture
 
-from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg import (
-    prepare_locomanipulation_g1_for_ovphysx,
-)
 from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
+from isaaclab_tasks.contrib.teleop_physics_cfg import prepare_humanoid_teleop_environment
 
 from .g1_locomanipulation_sdg_env_cfg import G1LocomanipulationSDGEnvCfg as G1LocomanipulationSDGEnvCfg
 from .g1_locomanipulation_sdg_env_cfg import (
@@ -52,8 +50,7 @@ class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
     def __init__(self, cfg: G1LocomanipulationSDGEnvCfg, **kwargs):
         if cfg.scene.robot_pov_cam is not None and not cfg.sim.device.startswith("cuda"):
             raise ValueError("The OVRTX robot camera requires a CUDA device. Use --device cuda:0.")
-        # SDG constructs the environment directly, bypassing the teleoperation factory.
-        prepare_locomanipulation_g1_for_ovphysx(cfg)
+        prepare_humanoid_teleop_environment(cfg)
         configure_packing_table_collisions(cfg.scene.packing_table_2, physx_offsets=True)
         if cfg.background_usd_path is not None:
             self._num_forklifts = 0
