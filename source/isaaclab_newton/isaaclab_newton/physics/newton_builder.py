@@ -21,8 +21,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux
 from isaaclab.utils import checked_apply
 
 # Register the BAM USD schema even when Newton builds only the visual model for another physics backend.
-import isaaclab_newton.actuators.bam  # noqa: F401
-
+from ..actuators import bam  # noqa: F401
 from .newton_manager_cfg import NewtonCfg, NewtonShapeCfg, NewtonSolverCfg
 
 logger = logging.getLogger(__name__)
