@@ -71,7 +71,6 @@ class HumanoidPhysicsCfg(PresetCfg):
     """Physics backend presets for the Humanoid environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=80,

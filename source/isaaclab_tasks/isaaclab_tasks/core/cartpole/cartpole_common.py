@@ -29,7 +29,6 @@ class CartpolePhysicsCfg(PresetCfg):
     """Physics backend presets for the cartpole environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=5,

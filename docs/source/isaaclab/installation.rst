@@ -1158,6 +1158,6 @@ Next steps
 ----------
 
 Continue with the :doc:`quickstart </source/isaaclab/quickstart>` to run a task and train a policy.
-For asset caching, Nucleus migration, and regional asset services, see
+For a local asset root or a regional asset service, see
 :doc:`/source/how-to/manage_asset_downloads`. For setup, launch, and performance problems, use the
 :doc:`troubleshooting reference </source/refs/troubleshooting>`.

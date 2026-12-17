@@ -68,7 +68,7 @@ class DrLegsPhysicsCfg(PresetCfg):
 
     default: NewtonCfg = _kamino_newton_cfg()
     newton_kamino: NewtonCfg = _kamino_newton_cfg()
-    physx: OvPhysxCfg = OvPhysxCfg()
+    ovphysx: OvPhysxCfg = OvPhysxCfg()
 
 
 def dr_legs_robot_cfg() -> ArticulationCfg:
@@ -125,7 +125,7 @@ class DrLegsActionsCfg(PresetCfg):
 
     default: ActionsCfg = ActionsCfg()
     newton_kamino: ActionsCfg = ActionsCfg()
-    physx: ActionsCfg = _physx_actions_cfg()
+    ovphysx: ActionsCfg = _physx_actions_cfg()
 
 
 @configclass
@@ -247,7 +247,7 @@ class DrLegsEventCfg(PresetCfg):
 
     default: EventCfg = _newton_event_cfg()
     newton_kamino: EventCfg = _newton_event_cfg()
-    physx: EventCfg = EventCfg()
+    ovphysx: EventCfg = EventCfg()
 
 
 @configclass

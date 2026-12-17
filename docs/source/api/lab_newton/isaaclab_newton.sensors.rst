@@ -10,6 +10,9 @@
     NewtonRaycastSensor
     NewtonRaycastSensorCfg
     NewtonRaycastSensorData
+    TactileSensor
+    TactileSensorCfg
+    TactileSensorData
     LegacyRayCaster
     LegacyRayCasterCamera
     LegacyMultiMeshRayCaster
@@ -30,6 +33,23 @@ Ray Caster
   :exclude-members: __init__
 
 .. autoclass:: NewtonRaycastSensorData
+  :members:
+  :show-inheritance:
+
+Tactile Sensor
+--------------
+
+.. autoclass:: TactileSensor
+  :members:
+  :inherited-members:
+  :show-inheritance:
+
+.. autoclass:: TactileSensorCfg
+  :members:
+  :show-inheritance:
+  :exclude-members: __init__
+
+.. autoclass:: TactileSensorData
   :members:
   :show-inheritance:
 
