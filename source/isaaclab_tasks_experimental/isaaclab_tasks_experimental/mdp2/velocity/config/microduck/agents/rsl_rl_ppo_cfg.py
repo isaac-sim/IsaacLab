@@ -3,20 +3,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""MicroDuck walking rsl_rl_ppo_cfg."""
+"""PPO runner configuration for MicroDuck velocity tracking."""
 
 from isaaclab.utils.configclass import configclass
 
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
-from ..mdp import MICRODUCK_STEPS_PER_ITERATION
+from .. import STEPS_PER_ROLLOUT
 
 
 @configclass
 class MicroDuckPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     """PPO runner for the MicroDuck velocity-tracking tasks."""
 
-    num_steps_per_env = MICRODUCK_STEPS_PER_ITERATION
+    num_steps_per_env = STEPS_PER_ROLLOUT
     max_iterations = 3500
     save_interval = 250
     experiment_name = "microduck_mdp2"

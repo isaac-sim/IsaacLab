@@ -7,7 +7,6 @@
 """Flat-ground MicroDuck velocity tracking with Newton BAM servos or OVPhysX position drives."""
 
 from isaaclab_experimental import mdp2
-from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
@@ -21,8 +20,15 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_assets.robots.microduck import MICRODUCK_CFG
 
-from ...velocity_env_cfg import VELOCITY_TASK, FlatVelocitySceneCfg, PresetCfg
-from . import mdp as servo
+from ...velocity_env_cfg import (
+    VELOCITY_TASK,
+    FlatVelocityEnvCfg,
+    FlatVelocitySceneCfg,
+    PresetCfg,
+    contact_forces,
+    scene,
+)
+from . import mdp as microduck
 
 robot = mdp2.Entity("robot")
 q = mdp2.quantities
@@ -39,16 +45,24 @@ def _vector(fn, width, init=None, **kwargs):
 
 
 def _read(field, width):
-    return mdp2.Observation(_vector(servo.identity, width), inputs={"value": field})
+    return mdp2.Observation(_vector(microduck.identity, width), inputs={"value": field})
 
 
-def _contact(field, width):
-    return mdp2.Quantity(_vector(servo.foot_sensor, width, servo.feet), params={"field": field})
+def _contact(field, shape):
+    return mdp2.Quantity(
+        mdp2.Term(torch=microduck.foot_sensor, shape=("worlds", 2, *shape), init=microduck.feet),
+        inputs={"value": field},
+    )
 
 
 def _com(body_ids, max_offset=0.01):
     return mdp2.Event(
-        replace(mdp.randomize_rigid_body_com, torch=servo.randomize_com),
+        mdp2.Term(
+            torch=microduck.randomize_com,
+            init=microduck.init_com,
+            random=True,
+            state={"com": mdp2.State(("worlds", "body_ids", 7), persistent=True)},
+        ),
         inputs={"asset": robot, "body_ids": body_ids, "steps": mdp2.steps},
         params={"max_offset": max_offset},
     )
@@ -56,35 +70,36 @@ def _com(body_ids, max_offset=0.01):
 
 COMMANDS = {
     "base_velocity": mdp2.Command(
-        _vector(servo.sample_velocity, 3, random=True), inputs=command_inputs, resampling_time_range=(3.0, 8.0)
+        _vector(microduck.sample_velocity, 3, random=True), inputs=command_inputs, resampling_time_range=(3.0, 8.0)
     ),
     "head_pose": mdp2.Command(
-        _vector(servo.sample_head, 4, servo.head_bounds, random=True),
+        _vector(microduck.sample_head, 4, microduck.head_bounds, random=True),
         inputs=command_inputs,
         resampling_time_range=(2.0, 5.0),
     ),
-    "body_pose": mdp2.Command(_vector(servo.sample_body, 6, random=True), resampling_time_range=(2.0, 5.0)),
+    "body_pose": mdp2.Command(_vector(microduck.sample_body, 6, random=True), resampling_time_range=(2.0, 5.0)),
 }
 QUANTITIES = {
-    "position": mdp2.Quantity(_vector(servo.encoders, 14, servo.servos), inputs={"robot": robot}),
+    "position": mdp2.Quantity(_vector(microduck.encoders, 14, microduck.servos), inputs={"robot": robot}),
     "head_error": mdp2.Quantity(
-        _vector(servo.head_error, 4), inputs={"pos": q.position, "goal": mdp2.commands.head_pose}
+        _vector(microduck.head_error, 4), inputs={"pos": q.position, "goal": mdp2.commands.head_pose}
     ),
-    "moving": mdp2.Quantity(mdp2.Term(torch=servo.moving), inputs={"command": velocity}),
-    "height": mdp2.Quantity(_vector(servo.foot_height, 2, servo.feet)),
-    "speed": mdp2.Quantity(_vector(servo.foot_speed, 2, servo.feet)),
-    "air": _contact("current_air_time", 2),
-    "contact": _contact("current_contact_time", 2),
-    "forces": mdp2.Quantity(
-        mdp2.Term(torch=servo.foot_sensor, shape=("worlds", 2, 3), init=servo.feet), params={"field": "net_forces_w"}
+    "moving": mdp2.Quantity(mdp2.Term(torch=microduck.moving), inputs={"command": velocity}),
+    "height": mdp2.Quantity(
+        _vector(microduck.foot_height, 2, microduck.feet),
+        inputs={"value": robot.body_link_pose_w, "origins": scene.env_origins},
     ),
-    "action_penalty": mdp2.Quantity(mdp2.Term(torch=servo.action_penalty), inputs=command_inputs),
-    "bias_penalty": mdp2.Quantity(mdp2.Term(torch=servo.bias_penalty), inputs=command_inputs),
+    "speed": mdp2.Quantity(_vector(microduck.foot_speed, 2, microduck.feet), inputs={"robot": robot}),
+    "air": _contact(contact_forces.current_air_time, ()),
+    "contact": _contact(contact_forces.current_contact_time, ()),
+    "forces": _contact(contact_forces.net_forces_w, (3,)),
+    "action_penalty": mdp2.Quantity(mdp2.Term(torch=microduck.action_penalty), inputs=command_inputs),
+    "bias_penalty": mdp2.Quantity(mdp2.Term(torch=microduck.bias_penalty), inputs=command_inputs),
 }
 IMU = _vector(
-    mdp2.Implementation(servo.imu, update=servo.update_imu, reset=servo.reset_imu),
+    mdp2.Implementation(microduck.imu, update=microduck.update_imu, reset=microduck.reset_imu),
     6,
-    servo.mount,
+    microduck.mount,
     random=True,
     state={
         "mounting": mdp2.State(("worlds", 4), persistent=True),
@@ -99,17 +114,17 @@ POSE = {
     "body_pose_commands": _read(mdp2.commands.body_pose, 6),
 }
 POLICY = {
-    "imu": mdp2.Observation(IMU, inputs={"robot": robot, "age": mdp2.episode_length}),
+    "imu": mdp2.Observation(IMU, params={"noise": True}, inputs={"robot": robot, "age": mdp2.episode_length}),
     "joint_pos": mdp2.Observation(
-        _vector(servo.encoders, 14, servo.servos),
+        _vector(microduck.encoders, 14, microduck.servos),
         inputs={"robot": robot, "bias": bias},
         noise=mdp2.UniformNoise(-0.001, 0.001),
     ),
     "joint_vel": mdp2.Observation(
         _vector(
-            mdp2.Implementation(servo.delayed_velocity, update=servo.remember_velocity),
+            mdp2.Implementation(microduck.delayed_velocity, update=microduck.remember_velocity),
             14,
-            servo.servos,
+            microduck.servos,
             state={"previous": mdp2.State(("worlds", 14))},
         ),
         inputs={"robot": robot, "age": mdp2.episode_length},
@@ -120,52 +135,61 @@ POLICY = {
     **POSE,
 }
 CRITIC = {
-    "base_lin_vel": mdp2.Observation(_vector(servo.base_lin_vel, 3), inputs={"robot": robot}),
-    "base_ang_vel": mdp2.Observation(_vector(servo.base_ang_vel, 3), inputs={"robot": robot}),
-    "projected_gravity": mdp2.Observation(_vector(servo.projected_gravity, 3), inputs={"robot": robot}),
+    "base_lin_vel": mdp2.Observation(_vector(microduck.base_lin_vel, 3), inputs={"robot": robot}),
+    "base_ang_vel": mdp2.Observation(_vector(microduck.base_ang_vel, 3), inputs={"robot": robot}),
+    "projected_gravity": mdp2.Observation(_vector(microduck.projected_gravity, 3), inputs={"robot": robot}),
     "joint_pos": _read(q.position, 14),
-    "joint_vel": mdp2.Observation(_vector(servo.velocity, 14, servo.servos), inputs={"robot": robot}),
+    "joint_vel": mdp2.Observation(_vector(microduck.velocity, 14, microduck.servos), inputs={"robot": robot}),
     "actions": ACTIONS,
     "velocity_commands": _read(velocity, 3),
     "foot_height": _read(q.height, 2),
     "foot_air_time": _read(q.air, 2),
-    "foot_contact": mdp2.Observation(_vector(servo.foot_contact, 2), inputs={"forces": q.forces}),
-    "foot_contact_forces": mdp2.Observation(_vector(servo.foot_contact_forces, 6), inputs={"forces": q.forces}),
+    "foot_contact": mdp2.Observation(_vector(microduck.foot_contact, 2), inputs={"forces": q.forces}),
+    "foot_contact_forces": mdp2.Observation(_vector(microduck.foot_contact_forces, 6), inputs={"forces": q.forces}),
     **POSE,
 }
 REWARDS = {
     "track_lin_vel": mdp2.Reward(
-        mdp2.Term(torch=servo.track_xy), inputs={"command": velocity, "robot": robot}, weight=4.0
+        mdp2.Term(torch=microduck.track_xy), inputs={"command": velocity, "robot": robot}, weight=4.0
     ),
     "track_ang_vel": mdp2.Reward(
-        mdp2.Term(torch=servo.track_yaw), inputs={"command": velocity, "robot": robot}, weight=4.0
+        mdp2.Term(torch=microduck.track_yaw), inputs={"command": velocity, "robot": robot}, weight=4.0
     ),
-    "upright": mdp2.Reward(mdp2.Term(torch=servo.upright), inputs={"robot": robot}, weight=2.0),
+    "upright": mdp2.Reward(mdp2.Term(torch=microduck.upright), inputs={"robot": robot}, weight=2.0),
     "pose": mdp2.Reward(
-        mdp2.Term(torch=servo.pose, init=servo.pose_scales), inputs={"command": velocity, "position": q.position}
+        mdp2.Term(torch=microduck.pose, init=microduck.pose_scales),
+        inputs={"command": velocity, "position": q.position},
     ),
-    "body_ang_vel": mdp2.Reward(mdp2.Term(torch=servo.body_ang_vel), inputs={"robot": robot}, weight=-0.05),
-    "dof_pos_limits": mdp2.Reward(mdp2.Term(torch=servo.dof_pos_limits, init=servo.bind), weight=-1.0),
+    "body_ang_vel": mdp2.Reward(mdp2.Term(torch=microduck.body_ang_vel), inputs={"robot": robot}, weight=-0.05),
+    "dof_pos_limits": mdp2.Reward(
+        mdp2.Term(torch=microduck.dof_pos_limits),
+        inputs={"pos": robot.joint_pos, "limits": robot.soft_joint_pos_limits},
+        weight=-1.0,
+    ),
     "action_rate_l2": mdp2.Reward(
         mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1.0, scale=q.action_penalty
     ),
-    "air_time": mdp2.Reward(mdp2.Term(torch=servo.air_time), inputs={"air": q.air, "moving": q.moving}, weight=3.0),
+    "air_time": mdp2.Reward(mdp2.Term(torch=microduck.air_time), inputs={"air": q.air, "moving": q.moving}, weight=3.0),
     "foot_clearance": mdp2.Reward(
-        mdp2.Term(torch=servo.foot_clearance),
+        mdp2.Term(torch=microduck.foot_clearance),
         inputs={"height": q.height, "speed": q.speed, "moving": q.moving},
         weight=-2.0,
     ),
     "foot_slip": mdp2.Reward(
-        mdp2.Term(torch=servo.foot_slip),
+        mdp2.Term(torch=microduck.foot_slip),
         inputs={"speed": q.speed, "contact": q.contact, "moving": q.moving},
         weight=-0.1,
     ),
-    "self_collisions": mdp2.Reward(mdp2.Term(torch=servo.collision, init=servo.bind), weight=-1.0),
+    "self_collisions": mdp2.Reward(
+        mdp2.Term(torch=microduck.collision),
+        inputs={"force": mdp2.Entity("self_collision").force_matrix_w},
+        weight=-1.0,
+    ),
     "head_pose_tracking": mdp2.Reward(
-        mdp2.Term(torch=servo.head_pose_tracking), inputs={"error": q.head_error}, weight=2.0
+        mdp2.Term(torch=microduck.head_pose_tracking), inputs={"error": q.head_error}, weight=2.0
     ),
     "head_pose_bias": mdp2.Reward(
-        mdp2.Term(torch=servo.head_bias, state={"ema": mdp2.State(("worlds", 4))}),
+        mdp2.Term(torch=microduck.head_bias, state={"ema": mdp2.State(("worlds", 4))}),
         inputs={"error": q.head_error},
         weight=-1.0,
         scale=q.bias_penalty,
@@ -173,7 +197,9 @@ REWARDS = {
 }
 EVENTS = {
     "encoder_bias": mdp2.Event(
-        mdp2.Term(torch=servo.calibrate, state={"bias": mdp2.State(("worlds", 14), persistent=True)}, capturable=False),
+        mdp2.Term(
+            torch=microduck.calibrate, state={"bias": mdp2.State(("worlds", 14), persistent=True)}, capturable=False
+        ),
         mode=mdp2.EventMode.STARTUP,
     ),
     "foot_friction": mdp2.Event(
@@ -198,7 +224,7 @@ EVENTS = {
     "reset_robot_joints": replace(base["reset_robot_joints"], params={"offset": ((0.0, 0.0), (0.0, 0.0))}),
     "randomize_com": _com(trunk, max_offset=0.015),
     "randomize_head_com": _com(robot.bodies("neck", "neck_pitch(_[0-9]+)?", "yaw_roll_motion", "jaw_soft")),
-    "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=servo.friction, random=True), inputs={"robot": robot}),
+    "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=microduck.friction, random=True), inputs={"robot": robot}),
     "randomize_armature": mdp2.Event(
         mdp.randomize_joint_parameters,
         inputs={"asset": robot, "joint_ids": robot.joints(".*")},
@@ -213,7 +239,7 @@ EVENTS = {
 TASK = mdp2.TaskCfg(
     actions={
         "joint_pos": mdp2.Action(
-            _vector(servo.apply, 14, servo.servos),
+            _vector(microduck.apply, 14, microduck.servos),
             inputs={"robot": robot, "bias": bias},
             outputs={"target": robot.joint_pos_target},
         )
@@ -225,14 +251,25 @@ TASK = mdp2.TaskCfg(
     events=EVENTS,
     terminations={
         "time_out": mdp2.TimeLimit(episode_length_s=20.0),
-        "fell_over": mdp2.Termination(mdp2.Term(torch=servo.fell_over), inputs={"robot": robot}),
-        "nan_state": mdp2.Termination(mdp2.Term(torch=servo.nan_state, init=servo.bind)),
+        "fell_over": mdp2.Termination(mdp2.Term(torch=microduck.fell_over), inputs={"robot": robot}),
+        "nan_state": mdp2.Termination(
+            mdp2.Term(torch=microduck.nan_state),
+            inputs={
+                "pos": robot.joint_pos,
+                "vel": robot.joint_vel,
+                "pose": robot.root_link_pose_w,
+                "twist": robot.root_com_vel_w,
+                "forces": contact_forces.net_forces_w,
+            },
+        ),
     },
 )
 
 
 @configclass
 class MicroDuckSceneCfg(FlatVelocitySceneCfg):
+    """Flat terrain with ankle contacts and a filtered foot-to-foot collision sensor."""
+
     robot = MICRODUCK_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
     contact_forces = ContactSensorCfg(
         update_period=0.005,
@@ -249,7 +286,9 @@ class MicroDuckSceneCfg(FlatVelocitySceneCfg):
 
 
 @configclass
-class SceneCfg(PresetCfg):
+class MicroDuckScenePresetCfg(PresetCfg):
+    """Select the actuator and sensor setup for each backend."""
+
     default = MicroDuckSceneCfg(num_envs=4096, env_spacing=2.0)
     ovphysx = replace(
         default,
@@ -273,25 +312,17 @@ class SceneCfg(PresetCfg):
 
 
 @configclass
-class TaskCfg(PresetCfg):
+class MicroDuckTaskCfg(PresetCfg):
+    """Select gait rewards and randomization for the active drive model."""
+
     default = TASK
     ovphysx = replace(
         TASK,
-        # OVPhysX refreshes link poses and velocities on the host, including after resets.
-        quantities={
-            **QUANTITIES,
-            "height": mdp2.Quantity(_vector(servo.foot_height, 2, servo.feet, capturable=False)),
-            "speed": mdp2.Quantity(_vector(servo.foot_speed, 2, servo.feet, capturable=False)),
-        },
-        terminations={
-            **TASK.terminations,
-            "nan_state": mdp2.Termination(mdp2.Term(torch=servo.nan_state, init=servo.bind, capturable=False)),
-        },
         rewards={
             **REWARDS,
-            # Air time alone let the robot hop with one foot permanently in front.
+            # Require sustained support from the opposite foot to discourage hopping.
             "air_time": mdp2.Reward(
-                mdp2.Term(torch=servo.supported_swing),
+                mdp2.Term(torch=microduck.supported_swing),
                 inputs={"air": q.air, "contact": q.contact, "moving": q.moving},
                 weight=3.0,
             ),
@@ -304,7 +335,9 @@ class TaskCfg(PresetCfg):
 
 
 @configclass
-class MicroDuckPhysicsCfg(PresetCfg):
+class MicroDuckSimCfg(PresetCfg):
+    """Run four 5 ms physics steps per action, using MJWarp by default."""
+
     newton_mjwarp = SimulationCfg(
         dt=0.005,
         render_interval=4,
@@ -333,9 +366,16 @@ class MicroDuckPhysicsCfg(PresetCfg):
 
 
 @configclass
-class MicroDuckVelocityFlatEnvCfg(MDP2RLEnvCfg):
-    sim: SimulationCfg = MicroDuckPhysicsCfg()
-    scene: MicroDuckSceneCfg = SceneCfg()
+class MicroDuckVelocityFlatEnvCfg(FlatVelocityEnvCfg):
+    """Track planar velocity at 50 Hz with Newton BAM servos or OVPhysX implicit drives."""
+
+    sim: SimulationCfg = MicroDuckSimCfg()
+    scene: MicroDuckSceneCfg = MicroDuckScenePresetCfg()
     decimation: int = 4
-    task: mdp2.TaskCfg = TaskCfg()
+    task: mdp2.TaskCfg = MicroDuckTaskCfg()
     backend: mdp2.Backend = mdp2.Backend.TORCH
+
+    def play_mode(self) -> None:
+        """Disable pushes and additive sensor noise while retaining hardware latency."""
+        super().play_mode()
+        self.task.observations["policy"]["imu"].params = {"noise": False}

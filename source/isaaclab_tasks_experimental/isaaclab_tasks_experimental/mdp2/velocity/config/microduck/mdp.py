@@ -6,96 +6,150 @@
 
 """MicroDuck servo, IMU, command and gait terms for MDP2."""
 
+from __future__ import annotations
+
 import math
+from typing import TYPE_CHECKING, Any
 
 import torch
 import warp as wp
+from isaaclab_experimental.mdp2.config import Entity
 from isaaclab_experimental.mdp2.rng import uniform
 
 from isaaclab.utils import math as math_utils
 
-from isaaclab_assets.robots.microduck import MICRODUCK_JOINT_NAMES
+from isaaclab_assets.robots.microduck import MICRODUCK_HEAD_JOINT_NAMES, MICRODUCK_JOINT_NAMES
 
-MICRODUCK_STEPS_PER_ITERATION = 24
+if TYPE_CHECKING:
+    from isaaclab_experimental.mdp2.eager import TermContext
+
+    from isaaclab.assets import Articulation
+
+from . import STEPS_PER_ROLLOUT
+
+FOOT_TARGET_HEIGHT = 0.0425
+FALL_THRESHOLD = -math.cos(math.radians(70.0))
+HEAD = slice(
+    MICRODUCK_JOINT_NAMES.index(MICRODUCK_HEAD_JOINT_NAMES[0]),
+    MICRODUCK_JOINT_NAMES.index(MICRODUCK_HEAD_JOINT_NAMES[-1]) + 1,
+)
 
 
-def bind(ctx, **params):
-    ctx.cache["scene"] = ctx.scene_data
-
-
-def servos(ctx):
-    # The deployed order interleaves the head between the two legs.
+def servos(ctx: TermContext) -> None:
+    """Cache the joint indices in the deployed policy's order."""
     indices, _ = ctx.entity("robot").find_joints(MICRODUCK_JOINT_NAMES, preserve_order=True)
     ctx.cache["ids"] = torch.as_tensor(indices, device=ctx.scene_data.scene.device)
 
 
-def calibrate(mask, bias):
+def calibrate(mask: torch.Tensor, bias: torch.Tensor) -> None:
+    """Sample a fixed encoder bias in radians for each world and servo at startup."""
     bias.uniform_(-0.015, 0.015)
 
 
-def apply(mask, action, cache, robot, target, bias):
+def apply(
+    mask: torch.Tensor,
+    action: torch.Tensor,
+    cache: dict[str, Any],
+    robot: Articulation,
+    target: torch.Tensor,
+    bias: torch.Tensor,
+) -> None:
+    """Write 14 relative commands into absolute joint targets in radians, compensating for encoder bias."""
     ids = cache["ids"]
     target[:, ids] = robot.data.default_joint_pos.torch[:, ids] + action - bias
 
 
-def encoders(robot, cache, bias=None):
+def encoders(robot: Articulation, cache: dict[str, Any], bias: torch.Tensor | None = None) -> torch.Tensor:
+    """Return relative positions in policy order, optionally adding the encoder bias in radians."""
     ids = cache["ids"]
     pos = robot.data.joint_pos.torch[:, ids] - robot.data.default_joint_pos.torch[:, ids]
     return pos if bias is None else pos + bias
 
 
-def velocity(robot, cache):
+def velocity(robot: Articulation, cache: dict[str, Any]) -> torch.Tensor:
+    """Return relative joint velocities in policy order in rad/s."""
     ids = cache["ids"]
     return robot.data.joint_vel.torch[:, ids] - robot.data.default_joint_vel.torch[:, ids]
 
 
-def delayed_velocity(previous, robot, cache, age):
+def delayed_velocity(
+    previous: torch.Tensor, robot: Articulation, cache: dict[str, Any], age: torch.Tensor
+) -> torch.Tensor:
+    """Read the previous joint velocities, using current values on the first step after reset."""
     return torch.where((age == 0)[:, None], velocity(robot, cache), previous)
 
 
-def remember_velocity(previous, robot, cache):
+def remember_velocity(previous: torch.Tensor, robot: Articulation, cache: dict[str, Any]) -> None:
+    """Store joint velocities for the next observation."""
     previous.copy_(velocity(robot, cache))
 
 
-def mount(ctx):
+def mount(ctx: TermContext, noise: bool) -> None:
+    """Sample a fixed IMU mounting rotation of up to six degrees per world."""
     axis = torch.nn.functional.normalize(torch.randn(ctx.num_worlds, 3, device=ctx.state["mounting"].device), dim=-1)
     angle = torch.rand(ctx.num_worlds, device=axis.device) * math.radians(6.0)
     ctx.state["mounting"].copy_(math_utils.quat_from_angle_axis(angle, axis))
 
 
-def reset_imu(mask, phase, lag, previous, rng):
+def reset_imu(
+    mask: torch.Tensor, phase: torch.Tensor, lag: torch.Tensor, previous: torch.Tensor, rng: torch.Tensor
+) -> None:
+    """Clear the lag buffers and stagger the two IMU sampling clocks for reset worlds."""
     phase.copy_(torch.where(mask[:, None], uniform(rng, 0, 64, (2,)).floor(), phase))
     lag.masked_fill_(mask[:, None], 0)
     previous.masked_fill_(mask[:, None, None], 0)
 
 
-def reading(robot, mounting):
+def reading(robot: Articulation, mounting: torch.Tensor) -> torch.Tensor:
+    """Rotate body angular velocity and projected gravity into the mounted IMU frame."""
     vectors = torch.stack((robot.data.root_ang_vel_b.torch, robot.data.projected_gravity_b.torch), dim=1)
     return math_utils.quat_apply(mounting[:, None, :].expand(-1, 2, -1), vectors)
 
 
-def imu(robot, mounting, previous, lag, age, rng):
+def imu(
+    robot: Articulation,
+    mounting: torch.Tensor,
+    previous: torch.Tensor,
+    lag: torch.Tensor,
+    age: torch.Tensor,
+    rng: torch.Tensor,
+    noise: bool,
+) -> torch.Tensor:
+    """Return delayed IMU angular rates (rad/s) followed by unit gravity, with optional training noise."""
     delayed = (lag.bool() & (age[:, None] > 0)).unsqueeze(-1)
     signal = torch.where(delayed, previous, reading(robot, mounting)).flatten(1)
-    noise = uniform(rng, -0.01, 0.01, (6,))
-    noise[:, :3] *= 3
-    return signal + noise
+    if not noise:
+        return signal
+    jitter = uniform(rng, -0.01, 0.01, (6,))
+    jitter[:, :3] *= 3
+    return signal + jitter
 
 
-def update_imu(robot, mounting, previous, phase, lag, age, rng):
+def update_imu(
+    robot: Articulation,
+    mounting: torch.Tensor,
+    previous: torch.Tensor,
+    phase: torch.Tensor,
+    lag: torch.Tensor,
+    age: torch.Tensor,
+    rng: torch.Tensor,
+) -> None:
+    """Save both IMU vectors and resample their independent one-step delays every 64 control steps."""
     previous.copy_(reading(robot, mounting))
     due = (age[:, None] + phase) % 64 == 0
     lag.copy_(torch.where(due, uniform(rng, 0, 2, (2,), offset=6).floor(), lag))
 
 
-def schedule(steps, initial, stages):
+def schedule(steps: torch.Tensor, initial: float, stages: tuple[tuple[int, float], ...]) -> torch.Tensor:
+    """Return the per-world curriculum value at the given control step."""
     value = torch.full_like(steps, initial, dtype=torch.float32)
     for iteration, target in stages:
-        value = torch.where(steps >= iteration * MICRODUCK_STEPS_PER_ITERATION, target, value)
+        value = torch.where(steps >= iteration * STEPS_PER_ROLLOUT, target, value)
     return value
 
 
-def sample_velocity(command, mask, steps, rng):
+def sample_velocity(command: torch.Tensor, mask: torch.Tensor, steps: torch.Tensor, rng: torch.Tensor) -> None:
+    """Resample masked heading-frame planar commands (m/s) and world yaw rates (rad/s)."""
     draw = uniform(rng, 0, 1, (7,))
     x, y, yaw = (2 * draw[:, :3] - 1).unbind(1)
     forward = draw[:, 3] < 0.2
@@ -109,7 +163,8 @@ def sample_velocity(command, mask, steps, rng):
     command.copy_(torch.where(mask[:, None], sample, command))
 
 
-def head_bounds(ctx):
+def head_bounds(ctx: TermContext) -> None:
+    """Cache the five stages of head joint command limits in radians."""
     ctx.cache["bounds"] = torch.tensor(
         [
             [0.05, 0.05, 0.07, 0.015],
@@ -122,18 +177,23 @@ def head_bounds(ctx):
     )
 
 
-def sample_head(command, mask, steps, rng, cache):
-    stage = (steps // (500 * MICRODUCK_STEPS_PER_ITERATION)).clamp(max=4)
+def sample_head(
+    command: torch.Tensor, mask: torch.Tensor, steps: torch.Tensor, rng: torch.Tensor, cache: dict[str, Any]
+) -> None:
+    """Resample four head angles within the current curriculum bounds."""
+    stage = (steps // (500 * STEPS_PER_ROLLOUT)).clamp(max=4)
     command.copy_(torch.where(mask[:, None], uniform(rng, -1, 1, (4,)) * cache["bounds"][stage], command))
 
 
-def sample_body(command, mask, rng):
+def sample_body(command: torch.Tensor, mask: torch.Tensor, rng: torch.Tensor) -> None:
+    """Resample body translations (m) and rotations (rad) for selected worlds."""
     sample = uniform(rng, -0.05, 0.05, (6,))
     sample[:, :3] *= 0.1
     command.copy_(torch.where(mask[:, None], sample, command))
 
 
-def friction(mask, robot, rng):
+def friction(mask: torch.Tensor, robot: Articulation, rng: torch.Tensor) -> None:
+    """Randomize the BAM friction multiplier for reset worlds."""
     from isaaclab.actuators.newton import read_group_parameter, write_group_parameter  # noqa: PLC0415
 
     current = read_group_parameter(robot.actuators, "servos", "drive", "friction_scale")
@@ -141,164 +201,207 @@ def friction(mask, robot, rng):
     write_group_parameter(robot.actuators, "servos", "drive", "friction_scale", scales)
 
 
-def track_xy(command, robot):
+def track_xy(command: torch.Tensor, robot: Articulation) -> torch.Tensor:
+    """Reward heading-frame planar velocity tracking with a 0.15 m/s tolerance."""
     actual = math_utils.quat_apply_inverse(
         math_utils.yaw_quat(robot.data.root_link_quat_w.torch), robot.data.root_link_lin_vel_w.torch
     )
     return torch.exp(-((command[:, :2] - actual[:, :2]) / 0.15).square().sum(1)).nan_to_num()
 
 
-def track_yaw(command, robot):
+def track_yaw(command: torch.Tensor, robot: Articulation) -> torch.Tensor:
+    """Reward world yaw-rate tracking with a 0.35 rad/s tolerance."""
     return torch.exp(-((command[:, 2] - robot.data.root_link_ang_vel_w.torch[:, 2]) / 0.35).square()).nan_to_num()
 
 
-def speed(command):
+def speed(command: torch.Tensor) -> torch.Tensor:
+    """Combine planar speed and absolute yaw rate for the standing test."""
     return command[:, :2].norm(dim=1) + command[:, 2].abs()
 
 
-def pose_scales(ctx):
+def pose_scales(ctx: TermContext) -> None:
+    """Cache per-leg pose tolerances in radians for walking and standing."""
     ctx.cache["std"] = torch.tensor(
         [[0.3, 0.05, 0.4, 0.4, 0.25] * 2, [0.1, 0.05, 0.15, 0.15, 0.1] * 2], device=ctx.scene_data.scene.device
     )
 
 
-def pose(command, position, cache):
-    leg = torch.cat((position[:, :5], position[:, 9:]), dim=1)
+def pose(command: torch.Tensor, position: torch.Tensor, cache: dict[str, Any]) -> torch.Tensor:
+    """Regularize the legs around the nominal pose more tightly at rest than in motion."""
+    leg = torch.cat((position[:, : HEAD.start], position[:, HEAD.stop :]), dim=1)
     std = cache["std"][(speed(command) < 0.01).long()]
     return torch.exp(-(leg / std).square().mean(1)).nan_to_num()
 
 
-def head_bias(error, ema):
-    ema.lerp_(error.nan_to_num(), 0.02)
-    return ema.abs().mean(1).nan_to_num()
+def head_bias(error: torch.Tensor, ema: torch.Tensor) -> torch.Tensor:
+    """Update the signed tracking error average and penalize persistent head offsets."""
+    ema.lerp_(error.nan_to_num(posinf=0.0, neginf=0.0), 0.02)
+    return ema.abs().mean(1).nan_to_num(posinf=0.0)
 
 
-def feet(ctx, **params):
-    for name in ("robot", "contact_forces"):
-        asset = ctx.scene_data.scene[name]
-        ctx.cache[name] = torch.as_tensor(
-            [asset.body_names.index(foot) for foot in ("ankle_left", "ankle_right")], device=ctx.scene_data.scene.device
-        )
-    bind(ctx)
+def feet(ctx: TermContext) -> None:
+    """Align articulation and contact fields in the policy's left-to-right ankle order."""
+    selector = ctx.selectors["robot" if "robot" in ctx.selectors else "value"]
+    entity = selector.name if isinstance(selector, Entity) else selector.entity
+    names = ctx.scene_data.schema.entities[entity].names["bodies"]
+    ctx.cache["ids"] = torch.tensor(
+        [names.index("ankle_left"), names.index("ankle_right")], device=ctx.scene_data.scene.device
+    )
 
 
-def foot_height(cache):
-    scene = cache["scene"].scene
-    return (scene["robot"].data.body_link_pos_w.torch[:, cache["robot"], 2] - scene.env_origins[:, 2:3]).nan_to_num()
+def foot_height(value: torch.Tensor, origins: torch.Tensor, cache: dict[str, Any]) -> torch.Tensor:
+    """Return ankle link heights above each environment origin in metres."""
+    height = value[:, cache["ids"], 2] - origins[:, 2:3]
+    return height.nan_to_num(posinf=0.0, neginf=0.0)
 
 
-def foot_speed(cache):
-    return cache["scene"].scene["robot"].data.body_link_lin_vel_w.torch[:, cache["robot"], :2].norm(dim=-1).nan_to_num()
+def foot_speed(robot: Articulation, cache: dict[str, Any]) -> torch.Tensor:
+    """Return horizontal speeds at the ankle link origins in m/s."""
+    velocity = robot.data.body_link_lin_vel_w.torch[:, cache["ids"], :2]
+    return velocity.norm(dim=-1).nan_to_num(posinf=0.0)
 
 
-def foot_sensor(cache, field):
-    return getattr(cache["scene"].scene["contact_forces"].data, field).torch[:, cache["contact_forces"]].nan_to_num()
+def foot_sensor(value: torch.Tensor, cache: dict[str, Any]) -> torch.Tensor:
+    """Gather the two ankles and zero invalid timing or force samples."""
+    return value[:, cache["ids"]].nan_to_num(posinf=0.0, neginf=0.0)
 
 
-def collision(cache):
-    force = cache["scene"].scene["self_collision"].data.force_matrix_w.torch
+def collision(force: torch.Tensor) -> torch.Tensor:
+    """Count feet with a filtered self-contact force above 1 N."""
     return (force.norm(dim=-1) > 1.0).any(dim=-1).sum(dim=1).float()
 
 
-def identity(value):
+def identity(value: torch.Tensor) -> torch.Tensor:
+    """Forward a bound field unchanged as an observation."""
     return value
 
 
-def head_error(pos, goal):
-    return pos[:, 5:9] - goal
+def head_error(pos: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
+    """Return the four signed head joint errors in radians."""
+    return pos[:, HEAD] - goal
 
 
-def moving(command):
+def moving(command: torch.Tensor) -> torch.Tensor:
+    """Flag worlds commanded to translate or turn."""
     return (speed(command) > 0.01).float()
 
 
-def action_penalty(steps):
-    iteration = steps / MICRODUCK_STEPS_PER_ITERATION
+def action_penalty(steps: torch.Tensor) -> torch.Tensor:
+    """Ramp the action-change penalty from 0.1 to 1 over the second half of training."""
+    iteration = steps / STEPS_PER_ROLLOUT
     return 0.1 + 0.9 * ((iteration - 1500) / 2000).clamp(0, 1)
 
 
-def bias_penalty(steps):
+def bias_penalty(steps: torch.Tensor) -> torch.Tensor:
+    """Increase the penalty for persistent head error as the command range expands."""
     return schedule(steps, 0.0, ((600, 1.0), (1000, 2.0), (1500, 3.0)))
 
 
-def base_lin_vel(robot):
+def base_lin_vel(robot: Articulation) -> torch.Tensor:
+    """Return body-frame linear velocity in m/s."""
     return robot.data.root_lin_vel_b.torch
 
 
-def base_ang_vel(robot):
+def base_ang_vel(robot: Articulation) -> torch.Tensor:
+    """Return body-frame angular velocity in rad/s."""
     return robot.data.root_ang_vel_b.torch
 
 
-def projected_gravity(robot):
+def projected_gravity(robot: Articulation) -> torch.Tensor:
+    """Return the unit gravity vector in the body frame."""
     return robot.data.projected_gravity_b.torch
 
 
-def foot_contact(forces):
+def foot_contact(forces: torch.Tensor) -> torch.Tensor:
+    """Flag each foot with nonzero net contact force."""
     return (forces.norm(dim=-1) > 0).float()
 
 
-def foot_contact_forces(forces):
+def foot_contact_forces(forces: torch.Tensor) -> torch.Tensor:
+    """Flatten signed, log-compressed contact forces in left-to-right order."""
     return (forces.sign() * forces.abs().log1p()).flatten(1)
 
 
-def upright(robot):
+def upright(robot: Articulation) -> torch.Tensor:
+    """Reward alignment of the trunk with gravity."""
     return torch.exp(-robot.data.projected_gravity_b.torch[:, :2].square().sum(1) / 0.05).nan_to_num()
 
 
-def body_ang_vel(robot):
-    return robot.data.root_ang_vel_b.torch[:, :2].square().sum(1).nan_to_num()
+def body_ang_vel(robot: Articulation) -> torch.Tensor:
+    """Penalize local roll and pitch rates, including during tilted turns."""
+    return robot.data.root_ang_vel_b.torch[:, :2].square().sum(1).nan_to_num(posinf=0.0)
 
 
-def dof_pos_limits(cache):
-    data = cache["scene"].scene["robot"].data
-    pos = data.joint_pos.torch
-    lower, upper = data.soft_joint_pos_limits.torch.unbind(-1)
+def dof_pos_limits(pos: torch.Tensor, limits: torch.Tensor) -> torch.Tensor:
+    """Sum joint excursions outside soft limits in radians."""
+    lower, upper = limits.unbind(-1)
     return ((lower - pos).relu() + (pos - upper).relu()).sum(dim=1).nan_to_num(posinf=0.0)
 
 
-def supported_swing(air, contact, moving):
+def supported_swing(air: torch.Tensor, contact: torch.Tensor, moving: torch.Tensor) -> torch.Tensor:
     """Reward a swing only while the opposite foot has sustained ground contact."""
     return ((air > 0.125) & (air < 0.3) & (contact.flip(1) > 0.125)).any(1).float() * moving
 
 
-def air_time(air, moving):
+def air_time(air: torch.Tensor, moving: torch.Tensor) -> torch.Tensor:
+    """Count moving feet in the desired 125–300 ms swing interval."""
     return ((air > 0.125) & (air < 0.3)).float().sum(1) * moving
 
 
-def foot_clearance(height, speed, moving):
-    return ((height - 0.0425).abs() * speed).sum(1) * moving
+def foot_clearance(height: torch.Tensor, speed: torch.Tensor, moving: torch.Tensor) -> torch.Tensor:
+    """Weight absolute clearance error by horizontal ankle speed during motion."""
+    return (((height - FOOT_TARGET_HEIGHT).abs() * speed).sum(1) * moving).nan_to_num(posinf=0.0)
 
 
-def foot_slip(speed, contact, moving):
-    return (speed.square() * (contact > 0)).sum(1) * moving
+def foot_slip(speed: torch.Tensor, contact: torch.Tensor, moving: torch.Tensor) -> torch.Tensor:
+    """Penalize squared horizontal speed of planted feet during motion."""
+    return ((speed.square() * (contact > 0)).sum(1) * moving).nan_to_num(posinf=0.0)
 
 
-def head_pose_tracking(error):
+def head_pose_tracking(error: torch.Tensor) -> torch.Tensor:
+    """Reward head tracking within a 0.5 rad tolerance."""
     return torch.exp(-(error / 0.5).square()).mean(1).nan_to_num()
 
 
-def fell_over(robot):
-    return robot.data.projected_gravity_b.torch[:, 2] > -0.3420201433
+def fell_over(robot: Articulation) -> torch.Tensor:
+    """Terminate worlds tilted more than 70 degrees from upright."""
+    return robot.data.projected_gravity_b.torch[:, 2] > FALL_THRESHOLD
 
 
-def nan_state(cache):
-    scene = cache["scene"].scene
-    data = scene["robot"].data
-    is_broken = ~torch.isfinite(data.joint_pos.torch).all(dim=1)
-    is_broken |= ~torch.isfinite(data.joint_vel.torch).all(dim=1)
-    is_broken |= ~torch.isfinite(data.root_link_pos_w.torch).all(dim=1)
-    is_broken |= ~torch.isfinite(data.root_link_quat_w.torch).all(dim=1)
-    is_broken |= ~torch.isfinite(data.root_link_lin_vel_w.torch).all(dim=1)
-    is_broken |= ~torch.isfinite(data.root_link_ang_vel_w.torch).all(dim=1)
-    forces = scene["contact_forces"].data.net_forces_w.torch
-    return is_broken | ~torch.isfinite(forces).flatten(1).all(dim=1)
+def nan_state(
+    pos: torch.Tensor, vel: torch.Tensor, pose: torch.Tensor, twist: torch.Tensor, forces: torch.Tensor
+) -> torch.Tensor:
+    """Terminate worlds with non-finite joint, root or contact data."""
+    valid = torch.isfinite(pos).all(1) & torch.isfinite(vel).all(1)
+    valid &= torch.isfinite(pose).all(1) & torch.isfinite(twist).all(1)
+    return ~(valid & torch.isfinite(forces).flatten(1).all(1))
 
 
-def randomize_com(mask, rng, asset, body_ids, com, steps, cache, max_offset):
+def init_com(ctx: TermContext, max_offset: float) -> None:
+    """Cache the body selection and store its startup COM poses for subsequent resets."""
+    asset = ctx.entity("asset")
+    ids = ctx.inputs["body_ids"].long()
+    ctx.cache["ids"] = ids
+    ctx.cache["body_mask"] = wp.from_torch(
+        torch.zeros(asset.num_bodies, device=ids.device, dtype=torch.bool).index_fill_(0, ids, True)
+    )
+    ctx.state["com"].copy_(asset.data.body_com_pose_b.torch[:, ids])
+
+
+def randomize_com(
+    mask: torch.Tensor,
+    rng: torch.Tensor,
+    asset: Articulation,
+    body_ids: torch.Tensor,
+    com: torch.Tensor,
+    steps: torch.Tensor,
+    cache: dict[str, Any],
+    max_offset: float,
+) -> None:
     """Widen the reset distribution while retaining each link's startup pose."""
     radius = schedule(steps, 0.003, ((500, 0.005), (1000, 0.01), (1500, max_offset)))
     offset = uniform(rng, -1.0, 1.0, (3,)) * radius[:, None]
     poses = asset.data.body_com_pose_b.torch.clone()
-    poses[:, body_ids.long()] = com
-    poses[:, body_ids.long(), :3] += offset[:, None]
+    poses[:, cache["ids"]] = com
+    poses[:, cache["ids"], :3] += offset[:, None]
     asset.set_coms_mask(coms=poses, body_mask=cache["body_mask"], env_mask=wp.from_torch(mask))

@@ -3,11 +3,14 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Register Isaac-Velocity-Flat-MicroDuck with MDP2."""
+"""Register Isaac-Velocity-Flat-MicroDuck-MDP2."""
 
 import gymnasium as gym
 
 from . import agents
+
+# Curriculum milestones use per-world control steps calibrated for one GPU and the default PPO horizon.
+STEPS_PER_ROLLOUT = 24
 
 gym.register(
     id="Isaac-Velocity-Flat-MicroDuck-MDP2",
