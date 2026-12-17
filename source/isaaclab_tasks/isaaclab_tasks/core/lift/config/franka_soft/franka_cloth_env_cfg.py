@@ -90,7 +90,6 @@ class PhysicsCfg(PresetCfg):
 
     ovphysx: OvPhysxCfg = OvPhysxCfg(disable_compiled_stage_cache=True, gpu_found_lost_pairs_capacity=2**22)
 
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -156,7 +155,6 @@ class DeformableCfg(PresetCfg):
         ),
     )
 
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -194,7 +192,6 @@ class FrankaClothScenePresetCfg(PresetCfg):
 
     ovphysx: FrankaClothSceneCfg = FrankaClothSceneCfg(num_envs=2048, env_spacing=2.0)
 
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -211,7 +208,6 @@ class FrankaClothCameraScenePresetCfg(PresetCfg):
 
     newton_mjwarp_vbd_proxy: FrankaClothCameraSceneCfg = FrankaClothCameraSceneCfg(num_envs=128, env_spacing=2.5)
     ovphysx: FrankaClothCameraSceneCfg = FrankaClothCameraSceneCfg(num_envs=128, env_spacing=2.5)
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 

@@ -17,7 +17,7 @@ inputs:
     description: >
       Base image repository. Dockerfile.kitless builds from it joined with isaacsim-version
       (BASE_IMAGE_ARG); the Isaac Sim Dockerfiles take it as ISAACSIM_BASE_IMAGE_ARG.
-    default: 'ubuntu'
+    default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:
     description: 'Base image tag (passed as ISAACSIM_VERSION_ARG build-arg).'

@@ -64,6 +64,14 @@ if TYPE_CHECKING:
 __all__ = ["OvPhysxManager", "OvPhysxSceneDataBackend"]
 
 
+def _wait_for_completion(physx: ovphysx.PhysX, receipt: Any) -> None:
+    """Wait for an OvPhysX 1.0 operation or a task from an earlier runtime."""
+    if hasattr(physx, "wait_op"):
+        physx.wait_op(receipt)
+    else:
+        physx.wait_task(receipt)
+
+
 @contextmanager
 def _compiled_stage_cache_for_attach(disable: bool) -> Iterator[None]:
     """Scope the runtime's process-wide cache mode to attach submission."""
@@ -321,9 +329,6 @@ class OvPhysxBackend:
         if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
             ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
-        cache_dir = cfg.cooked_collider_cache_dir
-        if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
-            cache_dir = _prepare_default_cache_dir(cache_dir)
         carbonite_overrides = {
             "/physics/physxDispatcher": True,
             "/physics/updateToUsd": False,
@@ -333,12 +338,28 @@ class OvPhysxBackend:
         }
         if is_gpu:
             carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
+
+        cache_in_config = hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir")
+        cache_key = GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
+        cache_dir = cfg.cooked_collider_cache_dir
+        # An existing process cache takes precedence. Do not prepare a directory the runtime will ignore.
+        if not cache_in_config and cache_dir is not None and ovphysx.get_global_config(cache_key) is not None:
+            cache_dir = None
+        if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
+            cache_dir = _prepare_default_cache_dir(cache_dir)
+        if cache_in_config:
+            config = ovphysx.PhysXConfig(
+                num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
+            )
+        else:
+            # OvPhysX 1.0 defaults to eight solver threads and fixes the process cache at first startup.
+            if cache_dir is not None:
+                ovphysx.set_global_config(cache_key, cache_dir)
+            config = ovphysx.PhysXConfig(carbonite_overrides=carbonite_overrides)
         # CPU scenes select CPU dynamics through their scene attributes (see _set_scene_dynamics_device).
         # OVPhysX's process-wide CPU-only mode is irreversible and would block later CUDA scenes.
         self.physx = ovphysx.PhysX(
-            config=ovphysx.PhysXConfig(
-                num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
-            ),
+            config=config,
             active_cuda_gpus=cfg.device.removeprefix("cuda:") if is_gpu else None,
         )
         self.scene = scene
@@ -358,7 +379,7 @@ class OvPhysxBackend:
                 self.rigid_body_view.destroy()
                 self.rigid_body_view = None
             OvPhysxView._close_all_for(self.physx)
-            self.physx.wait_task(self.physx.detach_ovstage())
+            _wait_for_completion(self.physx, self.physx.detach_ovstage())
             self.scene.reset()
             self.stage = None
         if self.scene is None:
@@ -370,7 +391,7 @@ class OvPhysxBackend:
                 operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
                 # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
                 self.stage = self.scene.stage
-            self.physx.wait_task(operation)
+            _wait_for_completion(self.physx, operation)
         except Exception:
             if self.owns_scene and self.stage is None:
                 self.scene.close()
@@ -396,7 +417,7 @@ class OvPhysxBackend:
                 OvPhysxView._close_all_for(physx)
             finally:
                 try:
-                    physx.wait_task(physx.detach_ovstage())
+                    _wait_for_completion(physx, physx.detach_ovstage())
                 finally:
                     try:
                         physx.destroy()
@@ -621,11 +642,13 @@ class OvPhysxManager(PhysicsManager):
         before replacing the attached stage so listeners discard stale bindings.
         """
         if not soft:
-            # A recording restores poses and velocities, but not solver contacts.
-            # Forward-only projections at the same physics step share a single reload.
-            step = self._sim.get_physics_step_count() if self._sim is not None else 0
-            if self._last_reset_step is not None and self._last_reset_step != step:
-                self._request_stage_reload()
+            # Ordinary resets must preserve live contacts and camera leases. Replay
+            # restores poses and velocities but needs fresh solver contacts.
+            if self._cfg.reload_stage_on_reset and self._sim is not None:
+                step = self._sim.get_physics_step_count()
+                if self._last_reset_step is not None and self._last_reset_step != step:
+                    self._request_stage_reload()
+                self._last_reset_step = step
             if not self._warmup_done:
                 if self.backend is not None and self.backend.stage is not None:
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
@@ -633,7 +656,6 @@ class OvPhysxManager(PhysicsManager):
             elif not self.backend.owns_scene:
                 self._initialize_physics_consumers()
             self.dispatch_event(PhysicsEvent.PHYSICS_READY, payload={})
-            self._last_reset_step = step
         self.kinematics_dirty = True
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1
@@ -770,7 +792,7 @@ class OvPhysxManager(PhysicsManager):
             ).wait()
             scene.commit()
             operation = self.backend.physx.update_from_ovstage(ordinal, ordinal)
-            self.backend.physx.wait_task(operation)
+            _wait_for_completion(self.backend.physx, operation)
 
         # Publish only after successful completion; a failed native update need not be atomic.
         self._gravity = gravity_value
@@ -851,7 +873,8 @@ class OvPhysxManager(PhysicsManager):
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
-            self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
+            operation = self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids)
+            _wait_for_completion(self.backend.physx, operation)
 
         # Pinned runtimes need explicit warmup before metadata and binding access, including on CPU.
         # Newer runtimes finish construction and DirectGPU upload in the attach/clone tasks above.
