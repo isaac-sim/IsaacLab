@@ -152,7 +152,9 @@ class ScheduleEntry:
         params = {**self.cfg.term.params, **self.cfg.params}
         tunables = [tunable(str(self), name) for name, value in params.items() if isinstance(value, Tunable)]
         tunables += [self.when] if isinstance(self.cfg.when, Tunable) else []
-        return (*(selector for selector in self.writes if not selector.scene), *state, *tunables)
+        # An event can restore a command, but only the command defines its field and shape.
+        values = self.writes if isinstance(self.cfg, (Command, Quantity)) else ()
+        return (*values, *state, *tunables)
 
 
 @dataclass(frozen=True)
@@ -673,7 +675,10 @@ class MDPBuilder:
         providers = {selector: entry.path for entry in schedule for selector in entry.provides}
         # A use's when is read at the start of a step, which no use of its phase needs to run before.
         reads = {
-            path: {providers[selector] for selector in (*entry.reads, entry.when) if selector in providers} - {path}
+            path: {
+                providers[selector] for selector in (*entry.reads, *entry.writes, entry.when) if selector in providers
+            }
+            - {path}
             for path, entry in entries.items()
         }
         try:

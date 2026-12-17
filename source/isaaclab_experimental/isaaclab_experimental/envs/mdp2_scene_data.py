@@ -35,8 +35,8 @@ class InteractiveSceneData:
 
     - ``root_link_pose_w``, ``default_root_pose``: ``wp.transformf`` per world, in the world frame and in the
       frame of the world's environment origin respectively;
-    - ``root_com_vel_w``, ``default_root_vel``: ``wp.spatial_vectorf`` per world, linear [m/s] then angular
-      [rad/s], in the world frame;
+    - ``root_link_vel_w``, ``root_com_vel_w``, ``default_root_vel``: ``wp.spatial_vectorf`` per world, linear [m/s]
+      then angular [rad/s], in the world frame;
     - ``body_link_pose_w``: ``wp.transformf`` per world and body, in the world frame.
 
     Rigid objects spawned with several mesh variants also provide ``mesh_variant_ids`` on Newton: the variant of each
@@ -46,11 +46,15 @@ class InteractiveSceneData:
     Articulations provide ``body_com_vel_w`` (a world-frame ``wp.spatial_vectorf`` per world and body, linear [m/s]
     then angular [rad/s]). They also provide ``joint_pos``, ``joint_vel``, ``joint_acc`` [rad/s^2 or m/s^2],
     ``default_joint_pos``, ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target``,
-    ``applied_effort`` [N·m or N], ``joint_vel_limits`` (the solver's), ``soft_joint_vel_limits``, and
-    ``soft_joint_pos_limits`` (``wp.vec2f``), per world and joint. The ``scene`` entity provides ``env_origins`` [m]
-    and ``gravity_w`` (``wp.vec3f``, with magnitude) [m/s^2] per world. With a generated terrain, it also provides
-    ``level_origins`` [m] per world and terrain level: the origins of the world's terrain type at each level, which
-    events may move ``env_origins`` between.
+    ``applied_effort`` [N·m or N], ``joint_vel_limits`` (the solver's), ``soft_joint_vel_limits``,
+    ``joint_pos_limits`` and ``soft_joint_pos_limits`` (``wp.vec2f``), per world and joint.
+
+    The ``scene`` entity has ``env_origins`` [m] and ``gravity_w`` (``wp.vec3f``, with magnitude) [m/s^2] per world.
+    With a generated terrain, it also provides ``level_origins`` [m] per world and terrain level, between which
+    events may move ``env_origins``.
+
+    Newton MPM objects provide writable ``particle_pos_w`` [m] and ``particle_vel_w`` [m/s] in the world frame
+    (``wp.vec3f`` per world and particle). Use separate MPM grids per world for independent resets.
 
     Contact sensors provide ``net_forces_w`` [N] and their histories ``net_forces_w_history`` and
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
@@ -68,9 +72,9 @@ class InteractiveSceneData:
     pixel column, and channel, with the dimensions ``height``, ``width``, and ``<data type>_channels``. The
     environment renders them once per control step, after the physics. Their fields are read-only.
 
-    Events and actions write fields in place, and :meth:`commit` passes the writes to the joint and root state of the
-    masked worlds to the simulation through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own
-    data as input, and then invalidates what each asset derives from them, once. The default state, the joint
+    Events and actions write fields in place. :meth:`commit` applies joint, root and particle state in the masked
+    worlds through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own data as input, and
+    invalidates derived data once per asset. The default state, the joint
     targets, and ``env_origins`` are plain buffers that need no commit. A commit of ``gravity_w`` sets the gravity of
     the masked worlds; on backends with one gravity for the scene, such as OvPhysX, it sets every world's to that of
     the first masked world. Derived and sensor fields are read-only.
@@ -131,11 +135,16 @@ class InteractiveSceneData:
         for name, asset in assets.items():
             reads = _ARTICULATION_READS if name in scene.articulations else _ROOT_READS
             views = {field: read(asset) for field, read in reads.items()}
+            # These fields require a gather even on Newton. Bind and refresh only those the task uses.
+            self._reads[name] = {"root_link_vel_w": lambda asset: asset.data.root_link_vel_w}
             if not self.writes_capturable:
-                self._reads[name] = reads
+                self._reads[name].update(reads)
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
                 "root_com_vel_w": FieldSchema((), wp.spatial_vectorf, writable=True),
+                "root_link_vel_w": FieldSchema(
+                    (), wp.spatial_vectorf, derived_from=("root_link_pose_w", "root_com_vel_w")
+                ),
                 "default_root_pose": FieldSchema((), wp.transformf, writable=True),
                 "default_root_vel": FieldSchema((), wp.spatial_vectorf, writable=True),
                 # Forward kinematics computes it from the root and joint state.
@@ -185,7 +194,8 @@ class InteractiveSceneData:
                     ),
                     FieldSchema(("joints",), writable=True),
                 )
-                fields["soft_joint_pos_limits"] = FieldSchema(("joints",), wp.vec2f)
+                self._reads[name]["joint_pos_limits"] = lambda asset: asset.data.joint_pos_limits
+                fields["joint_pos_limits"] = fields["soft_joint_pos_limits"] = FieldSchema(("joints",), wp.vec2f)
                 fields["body_com_vel_w"] = FieldSchema(("bodies",), wp.spatial_vectorf)
                 names["joints"] = tuple(asset.joint_names)
                 state |= {
@@ -212,6 +222,30 @@ class InteractiveSceneData:
             self._writers |= {FieldSelector(name, field): writer for field, writer in state.items()}
             entities[name] = EntitySchema(names=names, fields=fields)
             self._views[name] = views
+
+        self._mpm_world_mask = None
+        for name, asset in scene.deformable_objects.items():
+            from isaaclab_newton.assets import MPMObject  # noqa: PLC0415
+
+            if not isinstance(asset, MPMObject):
+                continue
+            if self._mpm_world_mask is None:
+                # Newton's last mask entry selects global particles, which never reset with an episode.
+                self._mpm_world_mask = wp.zeros(scene.num_envs + 1, dtype=wp.bool, device=scene.device)
+            self._reads[name] = {
+                "particle_pos_w": lambda asset: asset.data.particle_pos_w,
+                "particle_vel_w": lambda asset: asset.data.particle_vel_w,
+            }
+            entities[name] = EntitySchema(
+                names={"particles": tuple(map(str, range(asset.particles_per_object)))},
+                fields=dict.fromkeys(self._reads[name], FieldSchema(("particles",), wp.vec3f, writable=True)),
+            )
+            self._views[name] = {field: read(asset) for field, read in self._reads[name].items()}
+            for field, writer in (
+                ("particle_pos_w", asset.write_particle_pos_to_sim_mask),
+                ("particle_vel_w", asset.write_particle_velocity_to_sim_mask),
+            ):
+                self._writers[FieldSelector(name, field)] = functools.partial(writer, self._views[name][field])
 
         for name, sensor in scene.sensors.items():
             if isinstance(sensor, BaseJointWrenchSensor):
@@ -317,6 +351,10 @@ class InteractiveSceneData:
             self._writers[FieldSelector("scene", "gravity_w")] = self._write_gravity
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
+        # Newton checks the mask on the host to promote the only world to a full grid reset.
+        self._single_mpm_world = self._mpm_world_mask is not None and scene.num_envs == 1
+        if self._single_mpm_world:
+            self.writes_capturable = False
         self.schema = SceneSchema(
             num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=self.writes_capturable
         )
@@ -326,7 +364,10 @@ class InteractiveSceneData:
         current."""
         read = self._reads.get(entity, {}).get(field)
         if read is not None:
-            self._refreshes[entity, field] = functools.partial(read, self._assets[entity])
+            refresh = functools.partial(read, self.scene[entity])
+            self._refreshes[entity, field] = refresh
+            if field not in self._views[entity]:
+                self._views[entity][field] = refresh()
         return self._views[entity][field]
 
     def entity(self, name: str) -> Any:
@@ -336,7 +377,12 @@ class InteractiveSceneData:
     @property
     def physics_capturable(self) -> bool:
         """Whether a CUDA graph can capture :meth:`simulate`: the backend captures its step and every actuator."""
-        return self.sim.backend_manager.supports_step_capture() and self.actuators_capturable
+        # A coupled step can run forward kinematics and read the single-world MPM reset mask on the host.
+        return (
+            not self._single_mpm_world
+            and self.sim.backend_manager.supports_step_capture()
+            and self.actuators_capturable
+        )
 
     def capture(
         self, work: Sequence[tuple[bool, Callable[[], None]]], pool: torch.cuda.MemPool
@@ -363,22 +409,38 @@ class InteractiveSceneData:
             runs.append(functools.partial(wp.capture_launch, self.sim.backend_manager.capture(run_all)))
         return runs
 
-    def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
-        """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to
-        capture in a CUDA graph on Newton."""
+    def commit(self, mask: wp.array, fields: Collection[FieldSelector], *, reset_mask: wp.array | None = None) -> None:
+        """Apply writes and update derived state. Only reset solver history in worlds starting an episode.
+
+        Args:
+            mask: Worlds with state writes, including interval events.
+            fields: Fields to commit.
+            reset_mask: Worlds starting an episode. Omit for intermediate commits within a reset.
+        """
         written = [selector for selector in fields if selector in self._writers]
         for selector in written:
             self._writers[selector](mask)
         for name in dict.fromkeys(selector.entity for selector in written if selector.entity in self._assets):
             self._assets[name].invalidate_state_mask(env_mask=mask)
         self.sim.forward()
+        if self._mpm_world_mask is not None and reset_mask is not None:
+            from isaaclab_newton.physics import reset_mpm_solver_state  # noqa: PLC0415
+            from newton import StateFlags  # noqa: PLC0415
+
+            # MPM records the colliders' new poses, so clear its history after forward kinematics.
+            wp.copy(self._mpm_world_mask, reset_mask, count=self.scene.num_envs)
+            reset_mpm_solver_state(
+                self.sim.backend_manager.backend,
+                world_mask=self._mpm_world_mask,
+                flags=StateFlags.BODY | StateFlags.PARTICLE,
+            )
         self.refresh()
 
     def _write_gravity(self, mask: wp.array) -> None:
         """Set the gravity of the masked worlds, which Newton's view already holds. Where the scene has one gravity,
         as on OvPhysX, it becomes that of the first masked world, which every world's view then holds."""
         manager = self.sim.backend_manager
-        if self.schema.capturable_commit:
+        if manager.supports_write_capture():
             from newton import ModelFlags  # noqa: PLC0415
 
             manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
@@ -393,6 +455,9 @@ class InteractiveSceneData:
         """Reset the assets and sensors of the masked worlds, such as actuator delays, external wrenches, and contact
         histories, before reset events write their state."""
         self.scene.reset(env_mask=mask)
+        if self._mpm_world_mask is not None:
+            # MPM objects restore their default particles before the reset events read or modify them.
+            self.refresh()
 
     def simulate(self, before_physics: Callable[[], None] | None = None) -> None:
         """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
