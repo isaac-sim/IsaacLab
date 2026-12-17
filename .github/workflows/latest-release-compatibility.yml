@@ -29,4 +29,7 @@ jobs:
     with:
       config_ref: release/3.0.0
       ci_image_repository: isaac-lab-release-compat
-    secrets: inherit
+    secrets:
+      NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
+      ISAACLAB_BLOB_READ_URL: ${{ secrets.ISAACLAB_BLOB_READ_URL }}
+      ISAACLAB_BLOB_URL: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && secrets.ISAACLAB_BLOB_URL || '' }}

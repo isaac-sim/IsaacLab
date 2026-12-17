@@ -22,6 +22,13 @@ on:
       - 'release/**'
   workflow_dispatch:
   workflow_call:
+    secrets:
+      NGC_API_KEY:
+        required: false
+      ISAACLAB_BLOB_READ_URL:
+        required: false
+      ISAACLAB_BLOB_URL:
+        required: false
     inputs:
       config_ref:
         description: 'Git ref whose .github/workflows/config.yaml supplies the CI image pins'
@@ -40,12 +47,7 @@ concurrency:
   # preserves the post-merge runs that ``github.event_name == 'pull_request'`` used to protect.
   cancel-in-progress: ${{ github.event.action == 'synchronize' || github.event.label.name == 'ci:run-docker' || github.event.label.name == 'ci:run-ovstage' }}
 
-permissions:
-  contents: read
-  actions: read
-  pull-requests: write
-  checks: write
-  issues: read
+permissions: {}
 
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
@@ -113,6 +115,8 @@ jobs:
           ^\.github/test-subsets/ :: CI test subset config
 
   config:
+    permissions:
+      contents: read
     name: Load Config
     runs-on: ubuntu-latest
     outputs:
@@ -242,6 +246,8 @@ jobs:
           return true;
 
   test-dockerfile-contract:
+    permissions:
+      contents: read
     name: dockerfile-contract
     runs-on: ubuntu-latest
     steps:
@@ -265,6 +271,8 @@ jobs:
           docker/test/test_dockerfile_nonroot.py docker/test/test_security_dependencies.py
 
   build:
+    permissions:
+      contents: read
     name: Build Base Docker Image
     # Skipping every required check would let an untested PR merge.
     runs-on: ${{ fromJSON(needs.changes.outputs.activated == 'true' && '["self-hosted", "gpu"]' || '["ubuntu-latest"]') }}
@@ -299,6 +307,8 @@ jobs:
         verify-test-path: docker/test/test_image_invariants.py
 
   build-curobo:
+    permissions:
+      contents: read
     name: Build cuRobo Docker Image
     runs-on: [self-hosted, gpu]
     needs: [changes, config]
@@ -323,6 +333,8 @@ jobs:
         cache-tag: cache-curobo
 
   test-isaaclab-tasks:
+    permissions:
+      contents: read
     name: isaaclab_tasks [1/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -351,6 +363,8 @@ jobs:
         container-name: isaac-lab-tasks-1-test
 
   test-isaaclab-tasks-2:
+    permissions:
+      contents: read
     name: isaaclab_tasks [2/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -379,6 +393,8 @@ jobs:
         container-name: isaac-lab-tasks-2-test
 
   test-isaaclab-tasks-3:
+    permissions:
+      contents: read
     name: isaaclab_tasks [3/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -407,6 +423,8 @@ jobs:
         container-name: isaac-lab-tasks-3-test
 
   test-isaaclab-core:
+    permissions:
+      contents: read
     name: isaaclab (core) [1/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -434,6 +452,8 @@ jobs:
         container-name: isaac-lab-core-1-test
 
   test-isaaclab-core-2:
+    permissions:
+      contents: read
     name: isaaclab (core) [2/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -461,6 +481,8 @@ jobs:
         container-name: isaac-lab-core-2-test
 
   test-isaaclab-core-3:
+    permissions:
+      contents: read
     name: isaaclab (core) [3/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -489,6 +511,8 @@ jobs:
 
   # Separate jobs preserve required check names when skipped; a matrix leaves the names unexpanded.
   test-standalone-demos-kit:
+    permissions:
+      contents: read
     name: standalone demos (headless, Kit)
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -522,6 +546,8 @@ jobs:
         omni-github-test-type: standalone-demo
 
   test-standalone-demos-non-kit:
+    permissions:
+      contents: read
     name: standalone demos (headless, non-Kit)
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -559,6 +585,8 @@ jobs:
   # process isolation and the same four-slot budget within each combined job.
   # RL stays separate because it installs extra dependencies the other suites do not need.
   test-isaaclab-rl:
+    permissions:
+      contents: read
     name: isaaclab_rl
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -583,6 +611,8 @@ jobs:
         container-name: isaac-lab-rl-test
 
   test-isaaclab-visualizers:
+    permissions:
+      contents: read
     name: isaaclab_visualizers
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -607,6 +637,8 @@ jobs:
         container-name: isaac-lab-visualizers-test
 
   test-isaaclab-assets:
+    permissions:
+      contents: read
     name: isaaclab_assets
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -677,6 +709,8 @@ jobs:
       run: test "$RESULT" = success
 
   test-isaaclab-newton:
+    permissions:
+      contents: read
     name: isaaclab_newton
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -701,6 +735,8 @@ jobs:
         container-name: isaac-lab-newton-test
 
   test-isaaclab-isaacsim:
+    permissions:
+      contents: read
     # The main/develop ruleset requires this check name, so it keeps the old package name.
     name: isaaclab_physx
     runs-on: [self-hosted, gpu]
@@ -726,6 +762,8 @@ jobs:
         container-name: isaac-lab-physx-test
 
   test-isaaclab-ov:
+    permissions:
+      contents: read
     name: isaaclab_ov
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -772,6 +810,8 @@ jobs:
         fi
 
   test-curobo:
+    permissions:
+      contents: read
     name: test-curobo
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -814,6 +854,8 @@ jobs:
   # No contributed environment needs cuRobo, so this job uses the base image and
   # does not wait for the cuRobo image build.
   test-contrib-environments:
+    permissions:
+      contents: read
     name: test-contrib-environments
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -845,6 +887,8 @@ jobs:
         container-name: isaac-lab-contrib-environments-test
 
   test-record-video:
+    permissions:
+      contents: read
     name: "record-video"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -870,6 +914,8 @@ jobs:
         omni-github-test-type: video-e2e
 
   test-rendering-correctness:
+    permissions:
+      contents: read
     name: "rendering-correctness"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -902,6 +948,8 @@ jobs:
 
   # Separate jobs preserve the required legacy check name when skipped and let ovstage use its own trigger.
   test-rendering-correctness-kitless-legacy:
+    permissions:
+      contents: read
     name: "rendering-correctness-kitless (legacy)"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -948,6 +996,8 @@ jobs:
 
   # Post-merge by default; pull requests opt in per run with ``run-ci ovstage``.
   test-rendering-correctness-kitless-ovstage:
+    permissions:
+      contents: read
     name: "rendering-correctness-kitless (ovstage)"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -990,6 +1040,9 @@ jobs:
         omni-github-test-type: "rendering-correctness-kitless-ovstage"
 
   performance-regression:
+    permissions:
+      contents: read
+      actions: read
     name: ${{ matrix.role == 'baseline' && 'performance-regression-baseline' || 'performance-regression-benchmarks' }}
     strategy:
       fail-fast: false
@@ -1244,8 +1297,9 @@ jobs:
         set -euo pipefail
         venv="${RUNNER_TEMP}/performance-regression-venv"
         uv venv --python 3.12 "$venv"
-        uv pip install --python "$venv/bin/python" \
-          -r tools/performance_regression/requirements.txt
+        uv pip sync --require-hashes --only-binary :all: \
+          --python "$venv/bin/python" tools/performance_regression/requirements-ci.txt
+        uv pip check --python "$venv/bin/python"
         echo "python=$venv/bin/python" >> "$GITHUB_OUTPUT"
 
     # This step runs PR code, so it receives only read access to stored baselines.
@@ -1444,6 +1498,8 @@ jobs:
           core.info(`PR comparison check: ${check.html_url}`);
 
   warm-warp-cache:
+    permissions:
+      contents: read
     name: "warp-cache-warm"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -1496,6 +1552,8 @@ jobs:
 
   # Publish outside PR runs so base-branch jobs do not inherit caches written by PR code.
   warm-ovrtx-cache:
+    permissions:
+      contents: read
     name: "ovrtx-cache-warm"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
