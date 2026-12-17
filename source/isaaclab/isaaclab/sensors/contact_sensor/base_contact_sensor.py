@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import warnings
 from abc import abstractmethod
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
 
     from .contact_sensor_cfg import ContactSensorCfg
+
+logger = logging.getLogger(__name__)
 
 
 class BaseContactSensor(SensorBase):
@@ -310,6 +313,29 @@ class BaseContactSensor(SensorBase):
     @abstractmethod
     def _initialize_impl(self):
         super()._initialize_impl()
+        self._warn_bodies_without_colliders()
+
+    def _warn_bodies_without_colliders(self):
+        """Warn about sensor bodies without an enabled collider: they can never report a contact."""
+        if self.cfg.sensor_shape_prim_expr:
+            return
+        *parents, leaf = sim_utils.split_path_expr(self.cfg.prim_path)
+        try:
+            name = re.compile(leaf)
+        except re.error:
+            return  # (a group spanning path segments has no leaf-name expression to check)
+        bodies = sim_utils.resolve_matching_prims_from_source(
+            "/".join(parents),
+            lambda prim: bool(name.fullmatch(prim.GetName())) and prim.HasAPI(UsdPhysics.RigidBodyAPI),
+            raise_if_no_matches=False,
+        )
+        missing = [prim.GetName() for prim, _ in bodies if not _has_enabled_collider(prim)]
+        if missing:
+            logger.warning(
+                f"Contact sensor at '{self.cfg.prim_path}' senses {len(missing)} of {len(bodies)} bodies without an"
+                f" enabled collider, which always report zero contact: {missing}. Restrict 'prim_path' to the"
+                " bodies with colliders to skip their per-step updates."
+            )
 
     @abstractmethod
     def _create_buffers(self):
@@ -343,3 +369,14 @@ class BaseContactSensor(SensorBase):
             stacklevel=2,
         )
         return self.find_sensors(name_keys, preserve_order)
+
+
+def _has_enabled_collider(body: Usd.Prim) -> bool:
+    """Whether a rigid body owns an enabled collider, excluding the colliders of nested rigid bodies."""
+    prims = iter(Usd.PrimRange(body, Usd.TraverseInstanceProxies()))
+    for prim in prims:
+        if prim != body and prim.HasAPI(UsdPhysics.RigidBodyAPI):
+            prims.PruneChildren()
+        elif prim.HasAPI(UsdPhysics.CollisionAPI) and prim.GetAttribute("physics:collisionEnabled").Get() is not False:
+            return True
+    return False

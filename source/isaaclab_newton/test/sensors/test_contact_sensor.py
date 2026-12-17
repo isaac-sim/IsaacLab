@@ -958,6 +958,26 @@ def test_sensor_metadata(device: str):
         assert shape_sensor.filter_object_names == []
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_warns_on_bodies_without_colliders(device: str, caplog):
+    """Warn about sensor bodies without an enabled collider, and only about those."""
+    sim_cfg = make_sim_cfg(use_mujoco_contacts=False, device=device, gravity=(0.0, 0.0, -9.81))
+    with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
+        scene_cfg = _make_two_box_scene_cfg(2)
+        scene_cfg.object_b.spawn.collision_props = sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)
+        scene_cfg.contact_sensor_a = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Box[^/]*", update_period=0.0)
+        scene_cfg.contact_sensor_b = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/BoxA", update_period=0.0)
+        scene = InteractiveScene(scene_cfg, sim)
+        with caplog.at_level("WARNING", logger="isaaclab.sensors.contact_sensor.base_contact_sensor"):
+            sim.reset()
+            scene.reset()
+        warnings = [r.getMessage() for r in caplog.records if "enabled collider" in r.getMessage()]
+        assert len(warnings) == 1
+        assert "Box[^/]*" in warnings[0]
+        assert "1 of 2 bodies" in warnings[0]
+        assert "['BoxB']" in warnings[0]
+
+
 # ===================================================================
 # Selector patterns
 # ===================================================================
