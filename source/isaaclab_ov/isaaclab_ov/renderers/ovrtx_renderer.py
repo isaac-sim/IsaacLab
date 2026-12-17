@@ -133,8 +133,6 @@ _FAILED_FRAME_NOTE = (
 )
 _OTHER_FIXES = "A smaller image size, fewer path-tracing samples per pixel or fewer environments can avoid the failure."
 _MAX_SMALLER_LAYOUTS = 4
-# Bound the native bindings and GPU buffers retained for each source across different sensor rates.
-_MAX_TRANSFORM_BATCHES_PER_SOURCE = 4
 _PER_PRODUCT_ATTRIBUTES = frozenset({"camera", "orderedVars", "resolution", "usd-path"})
 _GPU_CAMERA_TRANSFORMS_ATTRIBUTE = "omni:rtx:scene:hydra:readGPUCameraTransformsFromFabricInRenderDelegate"
 _LDR_COLOR_VAR = "LdrColor"
@@ -2359,12 +2357,13 @@ class OVRTXRenderer(BaseRenderer):
         if batch is not None:
             batches.move_to_end(sources)
             return batch
-        # Independent cameras can each keep their own batch, even with many cameras in the scene.
-        if len(batches) >= _MAX_TRANSFORM_BATCHES_PER_SOURCE:
-            for source in sources:
-                layouts = [key for key in batches if source in key]
-                if len(layouts) == _MAX_TRANSFORM_BATCHES_PER_SOURCE:
-                    batches.pop(layouts[0]).close()
+        # Each source owns at most one solo batch. For a joint capture, keep one previous
+        # layout per participating source so a fast camera can pair with each slower camera.
+        if len(sources) > 1:
+            joint = [key for key in batches if len(key) > 1]
+            participants = set(sources).union(*joint)
+            for key in joint[: -len(participants)]:
+                batches.pop(key).close()
         batch = _TransformBatch(self, sources)
         batches[sources] = batch
         return batch

@@ -3412,7 +3412,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     positions = wp.array([[1, 2, 3], [4, 5, 6]], dtype=wp.vec3f, device="cpu")
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
-    second_path, slower_path = tuple(renderer._camera_render_data)[1:3]
+    first_path, second_path, slower_path, shared_path = renderer._camera_render_data
     quats = wp.array(rotations, dtype=wp.quatf, device="cpu")
     bind = renderer.backend.renderer.bind_attribute
     bind.side_effect = None
@@ -3455,10 +3455,10 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         for row, binding in enumerate(cameras[1].intrinsic_bindings):
             assert binding.write_async.call_args.args[0].ptr == parameters[row].ptr
 
-    # A second camera is due every other capture. Only the first joint capture needs a new binding.
+    # Five layouts share one camera. Only the first pass should need new bindings, even if pose arrays change.
     bound = renderer.scene.paths.create_path_list_from_strings if use_ovstage else bind
-    initial_bindings = bound.call_count
-    for row in (1, 0):
+    for row, new_bindings in ((1, 4), (0, 0)):
+        initial_bindings = bound.call_count
         renderer.update_camera(second_path, ProxyArray(positions), ProxyArray(quats), None)
         renderer.update_camera(slower_path, ProxyArray(positions[row:]), ProxyArray(quats[row:]), None)
         renderer.render(second_path, slower_path)
@@ -3466,7 +3466,11 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         renderer.update_camera(second_path, ProxyArray(positions), ProxyArray(quats), None)
         renderer.render(second_path)
         np.testing.assert_allclose(written_matrices(), expected, atol=1e-6, rtol=0)
-    assert bound.call_count == initial_bindings + 1
+        for others in ((first_path,), (shared_path,), (first_path, slower_path)):
+            for path in (second_path, *others):
+                renderer.update_camera(path, ProxyArray(positions), ProxyArray(quats), None)
+            renderer.render(second_path, *others)
+        assert bound.call_count == initial_bindings + new_bindings
 
     # Each sensor alone reads its pose arrays directly. Together they still submit one write.
     path_ids["/Scan_0"] = 12
