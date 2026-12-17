@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 
-from pxr import Gf, Plug, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
+from pxr import Ar, Gf, Plug, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
 
 from ... import cloner
 from ...utils.assets import check_file_path, retrieve_file_path, unmirror_file_path
@@ -325,13 +325,17 @@ class BaseUsdExporter(ABC):
         self._apply_edits(stage, self.compute_diff(stage))
         # The conversion reads the drive force limits the edits above wrote.
         self._apply_edits(stage, self._compute_pd_drive_edits(stage))
-        # The file names remote assets, or downloads of them, where the stage composed their cached copies; no stage
-        # composes this copy.
+        # The file names remote assets where the stage composed their cached copies; no stage composes this copy.
         exported = Sdf.Layer.CreateAnonymous(".usda")
         exported.TransferContent(layer)
         self._make_asset_paths_portable(exported, path, localize_assets)
         if not exported.Export(path):
             raise RuntimeError(f"Could not write USD to '{path}'.")
+        if localize_assets:
+            # Local layers are read in the scene's resolver context, as spawning them did.
+            with Ar.ResolverContextBinder(self.scene.stage.GetPathResolverContext()):
+                folder = os.path.splitext(os.path.abspath(path))[0] + "_files"
+                os.replace(retrieve_file_path(path, download_dir=folder), path)
         return path
 
     @abstractmethod
@@ -483,34 +487,20 @@ class BaseUsdExporter(ABC):
         return result
 
     def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, localize_assets: bool):
-        """Reference the source of the run's copies of assets, or copies of them next to the export, and keep files
-        the run wrote to the temporary directory."""
-        if localize_assets:
-            folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
-            UsdUtils.ModifyAssetPaths(layer, functools.partial(self._localize_asset, folder=folder))
-        else:
-            # The run's copies of assets exist only on this machine; reference their source instead.
-            UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
+        """Reference the source of the run's copies of assets, and keep files the run wrote to the temporary
+        directory. Unless the export is localized, warn about the remote assets it references."""
+        # A local layer the run rewrote to read downloads references the remote assets itself.
+        sources = {unmirror_file_path(asset) for asset in layer.GetCompositionAssetDependencies()} - {""}
+        # The run's copies of assets exist only on this machine; reference their source instead.
+        UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
-        remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset})
-        if remote:
+        remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset} | sources)
+        if remote and not localize_assets:
             logger.warning(
-                "The export references remote assets; an import opens them only with a resolver that fetches them, such"
-                f" as Isaac Sim's, or after they are copied locally, as export_usd_localize_assets does: {remote}."
+                "The export references remote assets, or local layers that reference them; an import opens them only"
+                " with a resolver that fetches them, such as Isaac Sim's, or after they are copied locally, as"
+                f" export_usd_localize_assets does: {remote}."
             )
-
-    @staticmethod
-    def _localize_asset(asset: str, folder: str) -> str:
-        """Reference a copy in ``folder``, with the remote files it references, of a remote asset or of an asset the
-        run copied, which the run's cache may not outlive. Other local files stay. An MDL module keeps its URL, since
-        it reads files next to it that a download would miss."""
-        source = unmirror_file_path(asset) or asset
-        if source.endswith(".mdl") or (source == asset and "://" not in asset):
-            return source
-        try:
-            return retrieve_file_path(source, download_dir=folder)
-        except (FileNotFoundError, RuntimeError):
-            return source
 
     @staticmethod
     def _copy_temporary_file(asset: str, export_path: str) -> str:
@@ -521,13 +511,9 @@ class BaseUsdExporter(ABC):
         asset converter wrote to its default temporary folder, or a rewritten copy of a layer, raises instead.
         """
         temporary = os.path.realpath(tempfile.gettempdir())
-        folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
         source = os.path.realpath(asset) if os.path.isabs(asset) else None
         # Path.is_relative_to, unlike os.path.commonpath, accepts paths on different Windows drives.
         if source is None or not os.path.isfile(source) or not Path(source).is_relative_to(temporary):
-            return asset
-        # Files already next to the export, such as downloads of remote assets, stay where they are.
-        if Path(source).is_relative_to(os.path.realpath(folder)):
             return asset
         if Sdf.FileFormat.FindByExtension(source):
             # Default output folder of AssetConverterBase, and retrieve_file_path's rewritten layer copies.
@@ -540,6 +526,7 @@ class BaseUsdExporter(ABC):
                 " copy (convert assets with a persistent 'usd_dir')."
             )
         directory = os.path.dirname(os.path.abspath(export_path))
+        folder = os.path.splitext(os.path.abspath(export_path))[0] + "_files"
         os.makedirs(folder, exist_ok=True)
         # Files of the same name with other contents, e.g. from other folders, get copies of their own.
         stem, extension = os.path.splitext(os.path.basename(source))

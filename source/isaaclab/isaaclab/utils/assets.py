@@ -380,9 +380,8 @@ def _remote_fingerprint(url: str) -> dict | None:
     return _REMOTE_FINGERPRINTS[url]
 
 
-def _write_mirror_fingerprint(url: str, mirrored: str) -> None:
+def _write_mirror_fingerprint(fingerprint: dict | None, mirrored: str) -> None:
     """Record the remote revision a freshly cached copy was taken from."""
-    fingerprint = _remote_fingerprint(url)
     if fingerprint is None:
         return
     try:
@@ -390,7 +389,7 @@ def _write_mirror_fingerprint(url: str, mirrored: str) -> None:
             json.dump(fingerprint, f)
     except OSError as exc:
         # a copy we cannot annotate is simply re-fetched on the next run
-        logger.debug("Unable to record the asset cache fingerprint for '%s': %s", url, exc)
+        logger.debug("Unable to record the asset cache fingerprint for '%s': %s", mirrored, exc)
 
 
 def _mirror_is_current(url: str, mirrored: str) -> bool:
@@ -463,7 +462,7 @@ def _store_mirror(url: str, data: bytes) -> None:
             finally:
                 with contextlib.suppress(OSError):
                     os.remove(temporary_path)
-            _write_mirror_fingerprint(url, mirrored)
+            _write_mirror_fingerprint(_remote_fingerprint(url), mirrored)
     except OSError as exc:
         logger.debug("Unable to cache the asset '%s' locally: %s", url, exc)
 
@@ -613,6 +612,8 @@ def _download_file(source: str, download_dir: str | None, force_download: bool) 
     os.makedirs(os.path.dirname(target), exist_ok=True)
     with FileLock(target + ".lock"):
         if force_download or not _usable_mirror(source, download_dir):
+            # Read before the transfer, so that a refresh during it cannot label this copy with a later revision.
+            fingerprint = _remote_fingerprint(source)
             temporary_path = f"{target}.{uuid.uuid4().hex}.partial"
             try:
                 # A current copy in the default cache serves another download directory without a download.
@@ -622,7 +623,7 @@ def _download_file(source: str, download_dir: str | None, force_download: bool) 
                 else:
                     _remote_copy(source, temporary_path)
                 os.replace(temporary_path, target)
-                _write_mirror_fingerprint(source, target)
+                _write_mirror_fingerprint(fingerprint, target)
             finally:
                 with contextlib.suppress(OSError):
                     os.remove(temporary_path)
