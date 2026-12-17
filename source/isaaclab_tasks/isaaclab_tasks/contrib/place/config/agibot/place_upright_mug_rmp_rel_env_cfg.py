@@ -8,14 +8,7 @@ import os
 from isaaclab.controllers.config.rmp_flow import AGIBOT_LEFT_ARM_RMPFLOW_CFG
 from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
 
-# Keep configuration imports from the original task module working.
-from .place_toy2box_env_cfg import ActionsCfg  # noqa: F401
-from .place_upright_mug_env_cfg import (  # noqa: F401
-    AgibotPlaceUprightMugEnvCfg,
-    EventCfgPlaceUprightMug,
-    ObservationsCfg,
-    TerminationsCfg,
-)
+from .place_upright_mug_env_cfg import AgibotPlaceUprightMugEnvCfg
 
 
 class RmpFlowAgibotPlaceUprightMugEnvCfg(AgibotPlaceUprightMugEnvCfg):
@@ -32,6 +25,6 @@ class RmpFlowAgibotPlaceUprightMugEnvCfg(AgibotPlaceUprightMugEnvCfg):
             body_name="gripper_center",
             controller=AGIBOT_LEFT_ARM_RMPFLOW_CFG,
             scale=1.0,
-            body_offset=RMPFlowActionCfg.OffsetCfg(rot=[0.0, -0.7071, 0.0, 0.7071]),
+            body_offset=RMPFlowActionCfg.OffsetCfg(rot=self.scene.ee_frame.target_frames[0].offset.rot),
             use_relative_mode=self.use_relative_mode,
         )

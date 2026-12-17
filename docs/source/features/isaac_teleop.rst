@@ -280,8 +280,8 @@ For right-arm suction stacking on Galbot without Isaac Sim, use
 
 .. note::
 
-   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks and the AgiBot toy and mug
-   placement IK tasks enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Differential IK leaves joint targets unbounded by default. Tasks with ``clip_to_soft_joint_limits``
+   enabled constrain commanded positions to the soft limits. Joint-limit avoidance is configured separately.
    Actual joint positions can still deviate from these targets while the drives track them.
    RMPFlow enforces limits while solving IK and can stop the arm at an unreachable target.
 
