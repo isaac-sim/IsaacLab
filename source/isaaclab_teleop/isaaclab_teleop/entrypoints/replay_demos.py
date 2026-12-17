@@ -291,11 +291,9 @@ def main():
             f"Got num_envs={num_envs}. Use --num_envs 1 or disable --reset_sim_buffer_each_episode."
         )
 
-    if env_name not in gym.registry and importlib.util.find_spec("isaaclab_mimic") is not None:
-        if env_name == "Isaac-G1-SteeringWheel-Locomanipulation":
-            importlib.import_module("isaaclab_mimic.locomanipulation_sdg.envs")
-        elif gym.envs.registration.parse_env_id(env_name)[1].endswith(("-Mimic", "-Skillgen")):
-            importlib.import_module("isaaclab_mimic.envs")
+    if importlib.util.find_spec("isaaclab_mimic") is not None:
+        importlib.import_module("isaaclab_mimic.envs")
+        importlib.import_module("isaaclab_mimic.locomanipulation_sdg.envs")
 
     env_cfg, _ = resolve_task_config(env_name, "")
     env_cfg.scene.num_envs = num_envs

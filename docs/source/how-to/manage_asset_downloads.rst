@@ -10,71 +10,46 @@
 Manage Asset Downloads
 ======================
 
-Isaac Lab assets are hosted on AWS S3 and are downloaded as a workflow needs them. Use this guide
-to use a local asset root, migrate an existing Nucleus setup, or select the regional asset
-service for mainland China.
+Isaac Lab downloads assets from AWS S3 as needed. If you have a local copy, you can point
+Isaac Lab to it before starting a simulation. You can also :ref:`select a regional asset
+service <installation-asset-region-profiles>` for mainland China.
 
 
 Use a local asset root
 ----------------------
 
-.. dropdown:: Local asset root and Nucleus migration notes
+Set ``ISAACSIM_ASSET_ROOT`` to the versioned directory that contains the ``Isaac`` and ``NVIDIA``
+folders. Replace ``X.Y`` with your asset version. Set the variable before launching Python because
+:mod:`isaaclab.utils.assets` resolves the paths when you first import it.
 
-   .. rubric:: Using a Local Asset Root
+.. tab-set::
+   :sync-group: os
 
-   Machines that are air-gapped or otherwise unable to reach the AWS S3 buckets can point Isaac Lab at a
-   local or self-hosted copy of the assets. Set the ``ISAACSIM_ASSET_ROOT`` environment variable before
-   launching:
+   .. tab-item:: :icon:`fa-brands fa-linux` Linux
+      :sync: linux
 
-   .. tab-set::
-      :sync-group: os
+      .. code:: bash
 
-      .. tab-item:: :icon:`fa-brands fa-linux` Linux
-         :sync: linux
+         export ISAACSIM_ASSET_ROOT=/path/to/Assets/Isaac/X.Y
 
-         .. code:: bash
+   .. tab-item:: :icon:`fa-brands fa-windows` Windows
+      :sync: windows
 
-            export ISAACSIM_ASSET_ROOT=/path/to/Assets/Isaac/X.Y
+      .. code:: batch
 
-      .. tab-item:: :icon:`fa-brands fa-windows` Windows
-         :sync: windows
+         set ISAACSIM_ASSET_ROOT=C:\path\to\Assets\Isaac\X.Y
 
-         .. code:: batch
+Check the resolved path in the same terminal.
 
-            set ISAACSIM_ASSET_ROOT=C:\path\to\Assets\Isaac\X.Y
+.. code-block:: bash
 
-   The variable must point at the versioned asset root, that is the directory containing ``Isaac`` and
-   ``NVIDIA``. It takes precedence over the value shipped in the experience files, and it always applies to
-   the Isaac Lab asset paths such as :attr:`~isaaclab.utils.assets.ISAAC_NUCLEUS_DIR`.
+   uv run python -c "from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR; print(ISAAC_NUCLEUS_DIR)"
 
-   Isaac Lab supports the ``ISAACSIM_ASSET_ROOT`` and ``ISAACSIM_ASSET_REGION_PROFILE`` environment variables
-   for runtime asset selection. It resolves asset paths once, when :mod:`isaaclab.utils.assets` is imported, so setting
-   ``persistent.isaac.asset_root.default`` on the command line or changing it at runtime does not move them.
-   Editing ``persistent.isaac.asset_root.default`` in the
-   experience file does work, because that is the value Isaac Lab reads when the variable is unset.
+The printed path should end in ``Isaac`` under the directory you selected.
+A local Nucleus mirror works the same way: point ``ISAACSIM_ASSET_ROOT`` at it.
 
-   .. note::
-      If you previously redirected Isaac Lab assets by editing ``persistent.isaac.asset_root.cloud`` in an
-      experience file, that edit no longer has any effect. Isaac Lab now reads
-      ``persistent.isaac.asset_root.default`` first, and the shipped experiences leave it pointing at the
-      cloud. Set ``ISAACSIM_ASSET_ROOT`` instead, or edit ``persistent.isaac.asset_root.default``.
-
-   For instructions on downloading the asset pack, see the
-   `Isaac Sim asset documentation <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_faq.html#isaac-sim-setup-assets-content-pack>`__.
-
-   .. rubric:: Nucleus
-
-
-   Before Isaac Sim 4.5, assets were accessed via the Omniverse Nucleus server, including setups with local Nucleus instances.
-
-   .. warning::
-      Starting with Isaac Sim 4.5, the Omniverse Nucleus server and Omniverse Launcher are deprecated.
-      Existing Nucleus setups will continue to work, so if you have a local Nucleus server already configured,
-      you may continue to use it.
-
-Omniverse Nucleus and Omniverse Launcher are deprecated starting with Isaac Sim 4.5. Existing local
-Nucleus installations continue to work.
-
+For instructions on downloading the asset pack, see the
+`Isaac Sim asset documentation <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_faq.html#isaac-sim-setup-assets-content-pack>`__.
 
 .. _installation-asset-region-profiles:
 

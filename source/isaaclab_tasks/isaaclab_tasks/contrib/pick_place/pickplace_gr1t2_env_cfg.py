@@ -438,8 +438,8 @@ class ActionsCfg:
         asset_name="robot",
         # Configuration for the IK controller
         # The frames names are the ones present in the URDF file
-        # The urdf has to be generated from the USD that is being used in the scene
         controller=PinkIKControllerCfg(
+            urdf_path=os.path.join(os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"),
             articulation_name="robot",
             base_link_name="base_link",
             num_hand_joints=22,
@@ -772,9 +772,6 @@ def _use_bounded_pink_action_term(env_cfg: ManagerBasedRLEnvCfg) -> GR1T2Bounded
         settings = {name: value for name, value in vars(action_cfg).items() if name != "class_type"}
         action_cfg = GR1T2BoundedPinkIKActionCfg(**settings)
         env_cfg.actions.upper_body_ik = action_cfg
-    action_cfg.controller.urdf_path = os.path.join(
-        os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"
-    )
     return action_cfg
 
 

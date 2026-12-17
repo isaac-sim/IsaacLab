@@ -35,12 +35,7 @@ class IKAgibotPlaceUprightMugMimicEnvCfg(IKRelAgibotPlaceUprightMugEnvCfg, Mimic
         # Allow replaying full Mimic trajectories (source + 2 subtask interpolations can exceed 10 s).
         self.episode_length_s = 15.0
         self.datagen_config.name = "demo_src_place_upright_mug_task_D0"
-        self.datagen_config.generation_guarantee = True
         self.datagen_config.generation_keep_failed = True
-        self.datagen_config.generation_num_trials = 10
-        self.datagen_config.generation_select_src_per_subtask = False
-        self.datagen_config.generation_transform_first_robot_pose = False
-        self.datagen_config.generation_interpolate_from_last_target_pose = True
 
         self.subtask_configs["agibot"] = [
             SubTaskConfig(

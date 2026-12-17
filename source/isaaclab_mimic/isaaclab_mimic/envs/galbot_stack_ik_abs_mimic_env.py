@@ -7,6 +7,7 @@ import torch
 
 import isaaclab.utils.math as PoseUtils
 
+from .franka_stack_ik_abs_mimic_env import FrankaCubeStackIKAbsMimicEnv
 from .galbot_stack_ik_rel_mimic_env import IKGalbotCubeStackRelMimicEnv
 
 
@@ -29,7 +30,4 @@ class IKGalbotCubeStackAbsMimicEnv(IKGalbotCubeStackRelMimicEnv):
         pos, quat = PoseUtils.apply_delta_pose(pos, PoseUtils.quat_from_matrix(rot), delta[None, :6])
         return torch.cat((pos[0], quat[0], delta[-1:]), dim=-1)
 
-    def action_to_target_eef_pose(self, action: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Read the absolute position and orientation directly from the action."""
-        target = PoseUtils.make_pose(action[:, :3], PoseUtils.matrix_from_quat(action[:, 3:7]))
-        return {next(iter(self.cfg.subtask_configs)): target}
+    action_to_target_eef_pose = FrankaCubeStackIKAbsMimicEnv.action_to_target_eef_pose

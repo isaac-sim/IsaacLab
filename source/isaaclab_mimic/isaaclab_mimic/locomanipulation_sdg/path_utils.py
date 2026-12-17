@@ -88,18 +88,6 @@ class ParameterizedPath:
     def _segment_start(self, distance: float | torch.Tensor) -> torch.Tensor:
         return torch.searchsorted(self._point_distances[1:], distance, right=True).clamp(max=len(self.points) - 2)
 
-    def get_segment_by_distance(self, distance: float) -> tuple[int, int]:
-        """Find path segment containing given distance.
-
-        Args:
-            distance (float): Distance along path from start.
-
-        Returns:
-            Tuple[int, int]: Indices of segment endpoints.
-        """
-        i = int(self._segment_start(distance))
-        return (i, i + 1)
-
     def get_point_by_distance(self, distance: float | torch.Tensor) -> torch.Tensor:
         """Sample point at specified arc length parameter.
 
@@ -118,34 +106,12 @@ class ParameterizedPath:
         u = torch.clip(u, 0.0, 1.0)
         return a + u * (b - a)
 
-    def _project(self, point: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        nearest, distances = nearest_point_on_segment(self.points[:-1], self.points[1:], point)
-        squared_distances = (point - nearest).square().sum(dim=-1)
-        i = squared_distances.argmin()
-        along = (self._point_distances[:-1] + distances).gather(0, i)
-        return nearest, along, i, squared_distances
-
     def lookahead_point(self, point: torch.Tensor, offset: float) -> torch.Tensor:
-        """Sample ahead of the nearest projection without reading a CUDA segment index on the host."""
-        _, distance, _, _ = self._project(point)
-        return self.get_point_by_distance(distance + offset)
-
-    def find_nearest(self, point: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, tuple[int, int], torch.Tensor]:
-        """Find nearest point on path to query point.
-
-        Args:
-            point (torch.Tensor): The query point as a 2D tensor.
-
-        Returns:
-            Tuple containing:
-            - torch.Tensor: The nearest point on the path to the query point
-            - torch.Tensor: Distance along the path from the start to the nearest point
-            - Tuple[int, int]: Indices of the segment containing the nearest point
-            - torch.Tensor: Euclidean distance from the query point to the nearest point on path
-        """
-        nearest, distance, index, squared_distances = self._project(point)
-        i = int(index)
-        return nearest[i], distance, (i, i + 1), squared_distances[i].sqrt()
+        """Project an XY point onto the path and sample offset meters ahead, clamped to its ends."""
+        nearest, distances = nearest_point_on_segment(self.points[:-1], self.points[1:], point)
+        index = (point - nearest).square().sum(dim=-1).argmin()
+        along = (self._point_distances[:-1] + distances).gather(0, index)
+        return self.get_point_by_distance(along + offset)
 
 
 def plan_path(
@@ -163,6 +129,9 @@ def plan_path(
         torch.Tensor: A tensor of shape (N, 2) representing the planned path as a
                      sequence of 2D waypoints, or None if no free path exists.
     """
+
+    if not math.isfinite(clearance) or clearance < 0:
+        raise ValueError("Path clearance must be finite and non-negative.")
 
     # The NumPy occupancy grid is planned once per episode. Copy both endpoints
     # together and keep the subsequent path-following calculations on the robot device.

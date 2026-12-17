@@ -11,10 +11,8 @@ import json
 import math
 import os
 import shutil
-from contextlib import ExitStack
 from fractions import Fraction
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
 
 import av
 import h5py
@@ -91,21 +89,31 @@ def compute_relative_pose(target_pose: np.ndarray, base_pose: np.ndarray) -> np.
 def create_directory_structure(output_path: str, video_key: str = "observation.images.ego_view") -> None:
     """Create the required directory structure for GNx LeRobot format.
 
-    Creates meta/, data/chunk-000/, and videos/chunk-000/<video_key>/ under output_path.
+    Replaces meta/, data/ and videos/ under output_path, so a re-export leaves no stale episodes or cached
+    meta/stats.json. Files outside those folders are kept.
 
     Args:
         output_path: Root path for the converted dataset.
         video_key: Key used for the video subfolder (e.g. "observation.images.ego_view").
+
+    Raises:
+        FileExistsError: If output_path has those folders but no meta/info.json, so it is not a LeRobot export.
     """
     base_path = Path(output_path)
+    folders = [base_path / name for name in ("meta", "data", "videos")]
+    if not (base_path / "meta/info.json").is_file() and any(folder.exists() for folder in folders):
+        raise FileExistsError(
+            f"Refusing to replace folders in an unrecognized dataset at {output_path}. "
+            "Move or remove the existing data, videos and meta folders, or choose an empty output directory."
+        )
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
 
     (base_path / "meta").mkdir(parents=True, exist_ok=True)
 
     chunk_name = "chunk-000"
     (base_path / "data" / chunk_name).mkdir(parents=True, exist_ok=True)
     (base_path / "videos" / chunk_name / video_key).mkdir(parents=True, exist_ok=True)
-
-    print(f"Created directory structure at {output_path}")
 
 
 def _encoded_image_shape(shape: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -119,33 +127,23 @@ def extract_video_from_images(images: np.ndarray, output_path: str, fps: float =
 
     Args:
         images: RGB frames of shape (S, H, W, 3), uint8 or float in [0, 1].
-        output_path: MP4 path in the staging directory.
+        output_path: MP4 path.
         fps: Frames per second.
-
-    Raises:
-        ValueError: If the frames are empty or not RGB.
-        RuntimeError: If the number of decoded frames differs from the input.
     """
     if len(images.shape) != 4:  # Expected: [S, H, W, C]
         raise ValueError(f"Expected 4D image array [S, H, W, C], got shape {images.shape}")
 
-    S, H, W, C = images.shape
-
-    if not S or not H or not W or C != 3:
-        raise ValueError(f"Expected nonempty RGB frames, got {images.shape}")
+    _, H, W, C = images.shape
 
     if images.dtype != np.uint8:
-        if images.dtype in [np.float32, np.float64]:
-            if images.max() <= 1.0:
-                images = (images * 255).astype(np.uint8)
-            else:
-                images = np.clip(images, 0, 255).astype(np.uint8)
-        else:
-            images = np.clip(images, 0, 255).astype(np.uint8)
+        if images.dtype in [np.float32, np.float64] and images.max() <= 1.0:
+            images = images * 255
+        images = np.clip(images, 0, 255).astype(np.uint8)
 
     height, width, _ = _encoded_image_shape((H, W, C))
     with av.open(output_path, "w") as container:
-        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001))
+        # Limit how many frames GR00T has to decode when sampling shuffled timesteps.
+        stream = container.add_stream("libx264", rate=Fraction(fps).limit_denominator(1001), options={"g": "12"})
         stream.codec_context.width = width
         stream.codec_context.height = height
         stream.codec_context.pix_fmt = "yuv420p"
@@ -156,9 +154,6 @@ def extract_video_from_images(images: np.ndarray, output_path: str, fps: float =
             rgb = av.VideoFrame.from_ndarray(np.ascontiguousarray(frame), format="rgb24")
             container.mux(stream.encode(rgb))
         container.mux(stream.encode())
-    with av.open(output_path) as container:
-        if sum(1 for _ in container.decode(video=0)) != S:
-            raise RuntimeError(f"Incomplete video export for {output_path}")
 
 
 def create_modality_json(state: dict, action: dict) -> dict:
@@ -266,8 +261,8 @@ def create_info_json(
     return info
 
 
-def _convert_dataset(input_dir: str, output_path: str) -> None:
-    """Encode all eligible episodes and their metadata in a staging directory."""
+def convert_dataset(input_dir: str, output_path: str | Path) -> None:
+    """Encode all eligible episodes and their metadata into a LeRobot dataset at output_path."""
     create_directory_structure(output_path)
     dataset_paths = glob.glob(os.path.join(input_dir, "*.hdf5"))
 
@@ -400,37 +395,7 @@ def _convert_dataset(input_dir: str, output_path: str) -> None:
     with open(os.path.join(output_path, "meta", "tasks.jsonl"), "w") as f:
         for task in tasks_data:
             f.write(json.dumps(task) + "\n")
-
-
-def convert_dataset(input_dir: str, destination: Path) -> None:
-    """Stage a LeRobot export and replace only the three dataset folders, rolling back failed moves."""
-    destination.mkdir(parents=True, exist_ok=True)
-    folders = ("data", "videos", "meta")
-    if not (destination / "meta/info.json").is_file() and any((destination / name).exists() for name in folders):
-        raise FileExistsError(f"Refusing to replace folders in an unrecognized dataset at {destination}")
-
-    with TemporaryDirectory(dir=destination) as staging:
-        _convert_dataset(input_dir, staging)
-        # Keep the backup outside staging so a failed rollback cannot discard the previous recordings.
-        backup = Path(mkdtemp(dir=destination))
-        try:
-            with ExitStack() as rollback:
-                for name in folders:
-                    target = destination / name
-                    if target.exists() or target.is_symlink():
-                        target.replace(backup / name)
-                        rollback.callback((backup / name).replace, target)
-                for name in folders:
-                    source = Path(staging) / name
-                    source.replace(destination / name)
-                    rollback.callback((destination / name).replace, source)
-                rollback.pop_all()
-        except OSError:
-            if not any(backup.iterdir()):
-                backup.rmdir()
-            raise
-        shutil.rmtree(backup)
-    print(f"Wrote LeRobot dataset to {destination}")
+    print(f"Wrote LeRobot dataset to {output_path}")
 
 
 if __name__ == "__main__":
@@ -441,4 +406,4 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    convert_dataset(args.input_dir, Path(args.output_path))
+    convert_dataset(args.input_dir, args.output_path)

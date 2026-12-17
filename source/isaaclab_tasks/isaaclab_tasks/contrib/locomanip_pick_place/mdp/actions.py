@@ -75,7 +75,7 @@ class AgileBasedLowerBodyAction(ActionTerm):
         return self._processed_actions
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
-        """Clear the previous walking command before computing the reset observation."""
+        """Clear the previous locomotion policy joint outputs before computing the reset observation."""
         index_fill_(self._raw_actions, env_ids, 0.0)
         index_fill_(self._processed_actions, env_ids, 0.0)
 

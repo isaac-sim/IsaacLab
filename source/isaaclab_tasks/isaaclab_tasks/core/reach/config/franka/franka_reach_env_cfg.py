@@ -183,9 +183,7 @@ class FrankaReachEnvCfg(ReachEnvCfg):
             "panda_joint[5-6]": 15.0,
             "panda_joint7": 12.0,
         }
-        self.scene.robot.spawn.variants["Physics"] = preset(
-            default="mujoco", physx="physx", ovphysx="physx", newton_steel="physx"
-        )
+        self.scene.robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
         steel_solver = self.sim.physics.newton_steel.solver_cfg
         steel_solver.iterations = 4
         steel_solver.update_mass_matrix_interval = 4

@@ -36,6 +36,7 @@ from .common import (
     apply_env_overrides,
     apply_video_recording,
     close_env,
+    enable_cameras_for_video,
     normalize_task_name,
     pre_launch_video_config,
     video_playback_steps,
@@ -255,5 +256,6 @@ def _parse_args(argv: list[str] | None, policy: PolicyName) -> argparse.Namespac
     add_video_args(parser, action=f"the {policy} agent run")
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
+    enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + hydra_args
     return args_cli

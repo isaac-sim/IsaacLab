@@ -41,13 +41,9 @@ class IKAgibotPlaceToy2BoxMimicEnvCfg(IKRelAgibotPlaceToy2BoxEnvCfg, MimicEnvCfg
         )
 
         self.datagen_config.name = "demo_src_place_toy2box_task_D0"
-        self.datagen_config.generation_guarantee = True
         self.datagen_config.generation_keep_failed = True
-        self.datagen_config.generation_num_trials = 10
         self.datagen_config.generation_select_src_per_subtask = True
         self.datagen_config.generation_select_src_per_arm = True
-        self.datagen_config.generation_transform_first_robot_pose = False
-        self.datagen_config.generation_interpolate_from_last_target_pose = True
 
         # Complete the initial lift relative to the truck before moving into the box frame.
         self.subtask_configs["agibot"] = [

@@ -1,0 +1,427 @@
+<robot name="g1_29dof_rev_1_0">
+  <link name="pelvis" />
+  <link name="left_hip_pitch_link" />
+  <joint name="left_hip_pitch_joint" type="revolute">
+    <parent link="pelvis" />
+    <child link="left_hip_pitch_link" />
+    <origin xyz="0 0.0644519999623 -0.102700002491" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2.530699718516441" upper="2.879799923693369" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_hip_roll_joint" type="revolute">
+    <parent link="left_hip_pitch_link" />
+    <child link="left_hip_roll_link" />
+    <origin xyz="0 0.0520000010729 -0.0304649993777" rpy="0 -0.174899987693 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.5235999407312758" upper="2.9670996758067116" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_hip_yaw_joint" type="revolute">
+    <parent link="left_hip_roll_link" />
+    <child link="left_hip_yaw_link" />
+    <origin xyz="0.025001000613 0 -0.124119997025" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.757599978126756" upper="2.757599978126756" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_knee_joint" type="revolute">
+    <parent link="left_hip_yaw_link" />
+    <child link="left_knee_link" />
+    <origin xyz="-0.078272998333 0.00214889994822 -0.177340000868" rpy="0 0.174899987693 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.0872669952319345" upper="2.879799923693369" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_ankle_pitch_joint" type="revolute">
+    <parent link="left_knee_link" />
+    <child link="left_ankle_pitch_link" />
+    <origin xyz="0 -9.44450002862e-05 -0.300009995699" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.872669952319345" upper="0.5235999407312758" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_ankle_roll_joint" type="revolute">
+    <parent link="left_ankle_pitch_link" />
+    <child link="left_ankle_roll_link" />
+    <origin xyz="0 0 -0.0175579991192" rpy="0 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.2617999703656379" upper="0.2617999703656379" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_hip_pitch_joint" type="revolute">
+    <parent link="pelvis" />
+    <child link="right_hip_pitch_link" />
+    <origin xyz="0 -0.0644519999623 -0.102700002491" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2.530699718516441" upper="2.879799923693369" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_hip_roll_joint" type="revolute">
+    <parent link="right_hip_pitch_link" />
+    <child link="right_hip_roll_link" />
+    <origin xyz="0 -0.0520000010729 -0.0304649993777" rpy="0 -0.174899987693 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-2.9670996758067116" upper="0.5235999407312758" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_hip_yaw_joint" type="revolute">
+    <parent link="right_hip_roll_link" />
+    <child link="right_hip_yaw_link" />
+    <origin xyz="0.025001000613 0 -0.124119997025" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.757599978126756" upper="2.757599978126756" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_knee_joint" type="revolute">
+    <parent link="right_hip_yaw_link" />
+    <child link="right_knee_link" />
+    <origin xyz="-0.078272998333 -0.00214889994822 -0.177340000868" rpy="0 0.174899987693 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.0872669952319345" upper="2.879799923693369" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_ankle_pitch_joint" type="revolute">
+    <parent link="right_knee_link" />
+    <child link="right_ankle_pitch_link" />
+    <origin xyz="0 9.44450002862e-05 -0.300009995699" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.872669952319345" upper="0.5235999407312758" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_ankle_roll_joint" type="revolute">
+    <parent link="right_ankle_pitch_link" />
+    <child link="right_ankle_roll_link" />
+    <origin xyz="0 0 -0.0175579991192" rpy="0 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.2617999703656379" upper="0.2617999703656379" effort="0" velocity="0" />
+  </joint>
+  <joint name="waist_yaw_joint" type="revolute">
+    <parent link="pelvis" />
+    <child link="waist_yaw_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.6180000032620017" upper="2.6180000032620017" effort="0" velocity="0" />
+  </joint>
+  <joint name="waist_roll_joint" type="revolute">
+    <parent link="waist_yaw_link" />
+    <child link="waist_roll_link" />
+    <origin xyz="-0.00396349979565 0 0.0439999997616" rpy="0 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.5199999461487339" upper="0.5199999461487339" effort="0" velocity="0" />
+  </joint>
+  <joint name="waist_pitch_joint" type="revolute">
+    <parent link="waist_roll_link" />
+    <child link="torso_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.5199999461487339" upper="0.5199999461487339" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_shoulder_pitch_joint" type="revolute">
+    <parent link="torso_link" />
+    <child link="left_shoulder_pitch_link" />
+    <origin xyz="0.00395630020648 0.100220002234 0.247779995203" rpy="0.279309991509 5.49490004607e-05 -0.000191590006466" />
+    <axis xyz="0 1 0" />
+    <limit lower="-3.0891997528324464" upper="2.6703998282381827" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_shoulder_roll_joint" type="revolute">
+    <parent link="left_shoulder_pitch_link" />
+    <child link="left_shoulder_roll_link" />
+    <origin xyz="0 0.0379999987781 -0.0138309998438" rpy="-0.27925001743 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-1.5881999513605098" upper="2.251499768786932" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_shoulder_yaw_joint" type="revolute">
+    <parent link="left_shoulder_roll_link" />
+    <child link="left_shoulder_yaw_link" />
+    <origin xyz="0 0.00624000001699 -0.103200003505" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.6180000032620017" upper="2.6180000032620017" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_elbow_joint" type="revolute">
+    <parent link="left_shoulder_yaw_link" />
+    <child link="left_elbow_link" />
+    <origin xyz="0.0157830007374 0 -0.0805179998279" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.0471998814625516" upper="2.094399762925103" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_wrist_roll_joint" type="revolute">
+    <parent link="left_elbow_link" />
+    <child link="left_wrist_roll_link" />
+    <origin xyz="0.10000000149 0.00188790995162 -0.00999999977648" rpy="0 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-1.9722219215955379" upper="1.9722219215955379" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_wrist_pitch_joint" type="revolute">
+    <parent link="left_wrist_roll_link" />
+    <child link="left_wrist_pitch_link" />
+    <origin xyz="0.0379999987781 0 0" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6144295580947547" upper="1.6144295580947547" effort="0" velocity="0" />
+  </joint>
+  <joint name="left_wrist_yaw_joint" type="revolute">
+    <parent link="left_wrist_pitch_link" />
+    <child link="left_wrist_yaw_link" />
+    <origin xyz="0.0460000000894 0 0" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.6144295580947547" upper="1.6144295580947547" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_index_proximal_joint" type="revolute">
+    <parent link="left_wrist_yaw_link" />
+    <child link="L_index_proximal" />
+    <origin xyz="0.178030014038 0.00328531372361 0.0322680026293" rpy="-0.0349069974447 -1.54257051577e-10 1.57079624249" />
+    <axis xyz="0 0 -1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_index_intermediate_joint" type="revolute">
+    <parent link="L_index_proximal" />
+    <child link="L_index_intermediate" />
+    <origin xyz="-0.00242289993912 -0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_middle_proximal_joint" type="revolute">
+    <parent link="left_wrist_yaw_link" />
+    <child link="L_middle_proximal" />
+    <origin xyz="0.178599998355 0.00328531372361 0.0129500012845" rpy="0 0 1.5707962425" />
+    <axis xyz="0 0 -1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_middle_intermediate_joint" type="revolute">
+    <parent link="L_middle_proximal" />
+    <child link="L_middle_intermediate" />
+    <origin xyz="-0.00242289993912 -0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_pinky_proximal_joint" type="revolute">
+    <parent link="left_wrist_yaw_link" />
+    <child link="L_pinky_proximal" />
+    <origin xyz="0.177210003138 0.00328531395644 -0.0254880040884" rpy="0.104720003208 -8.49534220748e-10 1.57079624234" />
+    <axis xyz="0 0 -1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_pinky_intermediate_joint" type="revolute">
+    <parent link="L_pinky_proximal" />
+    <child link="L_pinky_intermediate" />
+    <origin xyz="-0.00242289993912 -0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_ring_proximal_joint" type="revolute">
+    <parent link="left_wrist_yaw_link" />
+    <child link="L_ring_proximal" />
+    <origin xyz="0.17841000855 0.00328531372361 -0.00628720037639" rpy="0.0523599955495 -4.26718438362e-10 1.57079624246" />
+    <axis xyz="0 0 -1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_ring_intermediate_joint" type="revolute">
+    <parent link="L_ring_proximal" />
+    <child link="L_ring_intermediate" />
+    <origin xyz="-0.00242289993912 -0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_thumb_proximal_yaw_joint" type="revolute">
+    <parent link="left_wrist_yaw_link" />
+    <child link="L_thumb_proximal_base" />
+    <origin xyz="0.110600009561 -0.0139600075781 0.0204500015825" rpy="-1.57079455663 -1.57079270217 -1.57079455663" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.09999999284490206" upper="1.2999998487270779" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_thumb_proximal_pitch_joint" type="revolute">
+    <parent link="L_thumb_proximal_base" />
+    <child link="L_thumb_proximal" />
+    <origin xyz="0.00998669955879 0.00982419960201 -0.00889999978244" rpy="-1.57079996473 -3.09778647178e-09 0.169389989738" />
+    <axis xyz="0 0 -1" />
+    <limit lower="0.0" upper="0.4999999725468887" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_thumb_intermediate_joint" type="revolute">
+    <parent link="L_thumb_proximal" />
+    <child link="L_thumb_intermediate" />
+    <origin xyz="0.0440700016916 -0.0345529988408 -0.00079999997979" rpy="0 0 0" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.1599999885518433" upper="0.9599999313110598" effort="0" velocity="0" />
+  </joint>
+  <joint name="L_thumb_distal_joint" type="revolute">
+    <parent link="L_thumb_intermediate" />
+    <child link="L_thumb_distal" />
+    <origin xyz="0.0202479995787 -0.010156000033 -0.001200000057" rpy="0 0 0" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.23999999947252176" upper="1.4399999635456169" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_shoulder_pitch_joint" type="revolute">
+    <parent link="torso_link" />
+    <child link="right_shoulder_pitch_link" />
+    <origin xyz="0.00395630020648 -0.100210003555 0.247779995203" rpy="-0.279309991509 5.49490004607e-05 0.000191590006466" />
+    <axis xyz="0 1 0" />
+    <limit lower="-3.0891997528324464" upper="2.6703998282381827" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_shoulder_roll_joint" type="revolute">
+    <parent link="right_shoulder_pitch_link" />
+    <child link="right_shoulder_roll_link" />
+    <origin xyz="0 -0.0379999987781 -0.0138309998438" rpy="0.27925001743 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-2.251499768786932" upper="1.5881999513605098" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_shoulder_yaw_joint" type="revolute">
+    <parent link="right_shoulder_roll_link" />
+    <child link="right_shoulder_yaw_link" />
+    <origin xyz="0 -0.00624000001699 -0.103200003505" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.6180000032620017" upper="2.6180000032620017" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_elbow_joint" type="revolute">
+    <parent link="right_shoulder_yaw_link" />
+    <child link="right_elbow_link" />
+    <origin xyz="0.0157830007374 0 -0.0805179998279" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.0471998814625516" upper="2.094399762925103" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_wrist_roll_joint" type="revolute">
+    <parent link="right_elbow_link" />
+    <child link="right_wrist_roll_link" />
+    <origin xyz="0.10000000149 -0.00188790995162 -0.00999999977648" rpy="0 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-1.9722219215955379" upper="1.9722219215955379" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_wrist_pitch_joint" type="revolute">
+    <parent link="right_wrist_roll_link" />
+    <child link="right_wrist_pitch_link" />
+    <origin xyz="0.0379999987781 0 0" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6144295580947547" upper="1.6144295580947547" effort="0" velocity="0" />
+  </joint>
+  <joint name="right_wrist_yaw_joint" type="revolute">
+    <parent link="right_wrist_pitch_link" />
+    <child link="right_wrist_yaw_link" />
+    <origin xyz="0.0460000000894 0 0" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.6144295580947547" upper="1.6144295580947547" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_index_proximal_joint" type="revolute">
+    <parent link="right_wrist_yaw_link" />
+    <child link="R_index_proximal" />
+    <origin xyz="0.178030014038 -0.00328543176875 0.0322679951787" rpy="0.0348927085892 2.53384712678e-06 -1.57079636689" />
+    <axis xyz="0 0 1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_index_intermediate_joint" type="revolute">
+    <parent link="R_index_proximal" />
+    <child link="R_index_intermediate" />
+    <origin xyz="-0.00261380011216 0.0320260003209 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_middle_proximal_joint" type="revolute">
+    <parent link="right_wrist_yaw_link" />
+    <child link="R_middle_proximal" />
+    <origin xyz="0.178600028157 -0.00328538706526 0.0129499994218" rpy="-7.23998052754e-06 2.53518167082e-06 -1.5707964111" />
+    <axis xyz="0 0 1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_middle_intermediate_joint" type="revolute">
+    <parent link="R_middle_proximal" />
+    <child link="R_middle_intermediate" />
+    <origin xyz="-0.00242289993912 0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_pinky_proximal_joint" type="revolute">
+    <parent link="right_wrist_yaw_link" />
+    <child link="R_pinky_proximal" />
+    <origin xyz="0.177210018039 -0.00328528275713 -0.0254880022258" rpy="-0.104692613243 2.52975748882e-06 -1.57079637493" />
+    <axis xyz="0 0 1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_pinky_intermediate_joint" type="revolute">
+    <parent link="R_pinky_proximal" />
+    <child link="R_pinky_intermediate" />
+    <origin xyz="-0.00242289993912 0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_ring_proximal_joint" type="revolute">
+    <parent link="right_wrist_yaw_link" />
+    <child link="R_ring_proximal" />
+    <origin xyz="0.17841000855 -0.00328532746062 -0.00628720037639" rpy="-0.0523926333621 2.53363502134e-06 -1.5707964775" />
+    <axis xyz="0 0 1" />
+    <limit lower="0.0" upper="1.6999999865542543" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_ring_intermediate_joint" type="revolute">
+    <parent link="R_ring_proximal" />
+    <child link="R_ring_intermediate" />
+    <origin xyz="-0.00242289993912 0.0320409983397 -0.0010000000475" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.34000001728455903" upper="2.040000037128327" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_thumb_proximal_yaw_joint" type="revolute">
+    <parent link="right_wrist_yaw_link" />
+    <child link="R_thumb_proximal_base" />
+    <origin xyz="0.110599994659 0.0139599423856 0.0204500444233" rpy="1.58449241145 1.57079017119 1.58448870094" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-0.09999999284490206" upper="1.2999998487270779" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_thumb_proximal_pitch_joint" type="revolute">
+    <parent link="R_thumb_proximal_base" />
+    <child link="R_thumb_proximal" />
+    <origin xyz="-0.00880989991128 0.0108920000494 -0.00925000011921" rpy="1.57079998801 -1.60145452455e-10 2.85870002739" />
+    <axis xyz="0 0 1" />
+    <limit lower="0.0" upper="0.4999999725468887" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_thumb_intermediate_joint" type="revolute">
+    <parent link="R_thumb_proximal" />
+    <child link="R_thumb_intermediate" />
+    <origin xyz="0.0440700016916 0.0345529988408 -0.00079999997979" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.1599999885518433" upper="0.9599999313110598" effort="0" velocity="0" />
+  </joint>
+  <joint name="R_thumb_distal_joint" type="revolute">
+    <parent link="R_thumb_intermediate" />
+    <child link="R_thumb_distal" />
+    <origin xyz="0.0202479995787 0.010156000033 -0.001200000057" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.23999999947252176" upper="1.4399999635456169" effort="0" velocity="0" />
+  </joint>
+  <link name="left_hip_roll_link" />
+  <link name="left_hip_yaw_link" />
+  <link name="left_knee_link" />
+  <link name="left_ankle_pitch_link" />
+  <link name="left_ankle_roll_link" />
+  <link name="right_hip_pitch_link" />
+  <link name="right_hip_roll_link" />
+  <link name="right_hip_yaw_link" />
+  <link name="right_knee_link" />
+  <link name="right_ankle_pitch_link" />
+  <link name="right_ankle_roll_link" />
+  <link name="waist_yaw_link" />
+  <link name="waist_roll_link" />
+  <link name="torso_link" />
+  <link name="left_shoulder_pitch_link" />
+  <link name="left_shoulder_roll_link" />
+  <link name="left_shoulder_yaw_link" />
+  <link name="left_elbow_link" />
+  <link name="left_wrist_roll_link" />
+  <link name="left_wrist_pitch_link" />
+  <link name="left_wrist_yaw_link" />
+  <link name="L_index_proximal" />
+  <link name="L_index_intermediate" />
+  <link name="L_middle_proximal" />
+  <link name="L_middle_intermediate" />
+  <link name="L_pinky_proximal" />
+  <link name="L_pinky_intermediate" />
+  <link name="L_ring_proximal" />
+  <link name="L_ring_intermediate" />
+  <link name="L_thumb_proximal_base" />
+  <link name="L_thumb_proximal" />
+  <link name="L_thumb_intermediate" />
+  <link name="L_thumb_distal" />
+  <link name="right_shoulder_pitch_link" />
+  <link name="right_shoulder_roll_link" />
+  <link name="right_shoulder_yaw_link" />
+  <link name="right_elbow_link" />
+  <link name="right_wrist_roll_link" />
+  <link name="right_wrist_pitch_link" />
+  <link name="right_wrist_yaw_link" />
+  <link name="R_index_proximal" />
+  <link name="R_index_intermediate" />
+  <link name="R_middle_proximal" />
+  <link name="R_middle_intermediate" />
+  <link name="R_pinky_proximal" />
+  <link name="R_pinky_intermediate" />
+  <link name="R_ring_proximal" />
+  <link name="R_ring_intermediate" />
+  <link name="R_thumb_proximal_base" />
+  <link name="R_thumb_proximal" />
+  <link name="R_thumb_intermediate" />
+  <link name="R_thumb_distal" />
+</robot>

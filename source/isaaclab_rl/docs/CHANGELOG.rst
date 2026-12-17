@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+5.8.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Preserved the final TensorBoard metrics when a Ray Tune training process exited between polling intervals.
+
+
 5.8.1 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~
 

@@ -166,7 +166,7 @@ gym.register(
 # Galbot right arm with suction and differential IK
 ##
 gym.register(
-    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic-v0",
+    id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic",
     entry_point=f"{__name__}.galbot_stack_ik_rel_mimic_env:IKGalbotCubeStackRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": (
@@ -177,7 +177,7 @@ gym.register(
 )
 
 gym.register(
-    id="Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic-v0",
+    id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic",
     entry_point=f"{__name__}.galbot_stack_ik_abs_mimic_env:IKGalbotCubeStackAbsMimicEnv",
     kwargs={
         "env_cfg_entry_point": (

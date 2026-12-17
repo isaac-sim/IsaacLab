@@ -90,23 +90,14 @@ directory.
 Designing the scene
 -------------------
 
-Similarly to the previous tutorial, we populate the scene with a ground plane and a distant light. Then, we spawn
-an articulation from its USD file. This time a pick-and-place robot is spawned. The pick-and-place robot is a simple
-robot with 3 driven axes, its gantry allows it to move along the x and y axes, as well as up and down along the z-axis.
-Furthermore, the robot end-effector is outfitted with a surface gripper.
-The USD file for the pick-and-place robot contains the robot's geometry, joints, and other physical properties
-as well as the surface gripper. Before implementing a similar gripper on your own robot, we recommend to
-check out the USD file for the gripper found on Isaaclab's Nucleus.
+The scene contains a ground plane, a dome light and two environments. In each environment,
+the gantry moves along three axes. Its USD asset defines a surface gripper on the end effector.
+Newton places a suction cup at each attachment point on the gripper.
 
-For the pick-and-place robot, we use its pre-defined configuration object, you can find out more about it in the
-:ref:`how-to-write-articulation-config` tutorial. Below each gripper we place a box for its suction cups to grab.
-For the surface gripper, we also need to create a configuration object. Instantiate
-:class:`~isaaclab.assets.SurfaceGripperCfg` and point ``prim_path`` at the robot's surface-gripper prim.
-Newton places one suction cup at each attachment point of that prim. ``target_prim_path`` restricts which bodies
-the gripper may grab; a payload must have exactly one box collider.
-
-Unlike the previous tutorial, we declare the assets in an :class:`scene.InteractiveSceneCfg`. The scene clones
-one robot, box and gripper into each of two environments, and creates the gripper on the active physics backend.
+The script adds the robot, a box and the gripper to :class:`scene.InteractiveSceneCfg`.
+The gripper's ``prim_path`` identifies the tool on the robot. Its ``target_prim_path`` limits
+the gripper to the box in the same environment. For more on the robot configuration, see
+:ref:`how-to-write-articulation-config`.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
@@ -117,18 +108,17 @@ one robot, box and gripper into each of two environments, and creates the grippe
 Running the simulation loop
 ---------------------------
 
-Continuing from the previous tutorial, we reset the simulation at regular intervals, set commands to the articulation,
-step the simulation, and update the articulation's internal buffers.
-
 Resetting the simulation
 """"""""""""""""""""""""
 
-Call :meth:`~isaaclab.assets.SurfaceGripper.reset` to release the payload and open the gripper.
+At startup and every 500 steps, the script resets the robot and calls
+:meth:`~isaaclab.assets.SurfaceGripper.reset` to release the payload. It then restores the
+box's pose and velocity so the next cycle starts with the box under the gripper.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_surface_gripper.py
    :language: python
    :start-at: # Opens the gripper and makes sure the gripper is in the open state
-   :end-at: surface_gripper.reset()
+   :end-at: cube.reset()
 
 Stepping the simulation
 """""""""""""""""""""""
@@ -184,7 +174,7 @@ To stop the simulation, you can either close the window, or press ``Ctrl+C`` in 
 .. figure:: ../_static/tutorials/tutorial_run_surface_gripper.jpg
     :align: center
     :figwidth: 100%
-    :alt: result of run_surface_gripper.py
+    :alt: Two gantry robots with surface grippers mounted on their end effectors.
 
 In this tutorial, we learned how to create and interact with a surface gripper. We saw how to set commands and
 query the gripper state. We also saw how to update its buffers to read the latest state from the simulation.
