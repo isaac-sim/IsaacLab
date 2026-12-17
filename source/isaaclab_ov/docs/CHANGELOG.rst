@@ -3,6 +3,62 @@ Changelog
 
 .. towncrier release notes start
 
+14.0.1 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed renderer startup with OVRTX 1.0 builds that select the simulation's CUDA device through global initialization.
+
+
+14.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``OVRTXRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+* **Breaking:** Replaced ``create_lidar_render_data(cfg, paths, num_envs)`` with
+  ``create_render_data(spec, data_path=path)`` for OVRTX lidar registration. Pass a ``SensorRenderSpec`` with a
+  lidar configuration and use the registered path for ``update_lidar``, ``render_lidar``, and ``cleanup``.
+* Updated OVRTX camera registration to use ``SensorRenderSpec`` and its ``prim_paths`` field.
+
+Fixed
+^^^^^
+
+* Fixed the OVRTX renderer hanging on the first frame when dense debug markers, such as ray-caster hits, are
+  visible. Marker instances were authored one prim at a time, which recomposed the stage on every prim; they are
+  now written in one USD change block.
+* Fixed :class:`~isaaclab_ov.assets.RigidObject` and :class:`~isaaclab_ov.assets.RigidObjectCollection`
+  raising a ``Long`` tensor error on the first reset when :attr:`~isaaclab.sim.SimulationCfg.gravity`
+  held integer components such as ``(0, 0, 0)``.
+* Skip direct velocity writes to kinematic bodies in OVPhysX rigid objects and collections, including native replicas.
+
+
+13.4.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_ov.renderers.OVRTXLidarCfg.return_processing_mode` for the LidarWpm return processing pipeline.
+
+Fixed
+^^^^^
+
+* Fixed an OVRTX lidar issue where lidars in one render product shared a Vulkan storage buffer that could exceed
+  the shader-access range of about 4 GiB by splitting them into smaller groups before the first capture.
+* Fixed slow OVPhysX startup with ray casters and other frame views. A frame view now binds only the bodies it
+  tracks. Previously it mapped into the scene-data publication, which named every body in every environment.
+* Fixed OVPhysX views re-reading every environment's path from the previous binding, and re-checking its order,
+  for each further binding of the same body family.
+* Fixed slow OVPhysX startup at high environment counts. The exported stage now has environment isolation
+  groups only for the worlds OVPhysX imports from USD; native copies keep their source's group and stay
+  apart by environment ID.
+
+
 13.3.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

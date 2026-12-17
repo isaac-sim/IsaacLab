@@ -186,8 +186,9 @@ The ``B`` / ``P`` / ``R`` start/pause/reset keys work with every pipeline, inclu
 and gamepad ones: :class:`~isaaclab_teleop.IsaacTeleopDevice` reads them from the focused visualizer
 window.
 
-Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow tasks load Isaac Sim's
-``lula`` library, and suction-gripper tasks run only on Isaac Sim PhysX.
+Tasks marked **Requires Isaac Sim** use Isaac Sim's ``lula`` library for RMPFlow or its PhysX surface gripper.
+For right-arm suction stacking on Galbot without Isaac Sim, use
+``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel`` on Newton.
 
 .. list-table::
    :header-rows: 1
@@ -231,6 +232,10 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - Keyboard, SpaceMouse
      - **Arm:** end-effector pose via RMPFlow.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative IK end-effector control on Newton.
+       **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor``
 
        **Requires Isaac Sim.**
@@ -259,14 +264,10 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - **Arm:** right-arm end-effector pose via RMPFlow.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - Same as long-suction UR10 above with a shorter suction cup.
    * - ``Isaac-Reach-Franka`` with ``presets=diffik``
@@ -405,7 +406,9 @@ The workflow is:
 #. Run ``isaaclab teleop record`` with the task and any selectors it needs.
 #. For XR tasks, connect your headset and press **Play**. For keyboard or SpaceMouse, click the
    viewer window and use the device directly.
-#. Successful demonstrations are written to the HDF5 file. OVXR recordings are state-only.
+#. Successful demonstrations are written to the HDF5 file. OVXR recordings include the task's
+   camera observations; cameras that render with OVRTX need a CUDA device, so ``--device cpu``
+   records without them (see :ref:`ovxr-teleoperation-record`).
 #. Generate more demonstrations and train a policy with :ref:`teleoperation-imitation-learning`.
 
 
@@ -687,22 +690,27 @@ Prerequisites
      cd /path/to/IsaacCapture
      ./install/plugins/so101_leader/so101_leader_plugin calibrate /dev/ttyACM0 so101_leader.calib
 
-  It runs two interactive steps (hold the arm at mid-range, then sweep every joint through its full
-  range) and writes the calibration file, which the plugin reads at startup to map raw encoder
-  values to joint angles. An existing LeRobot calibration ``.json`` can be passed instead. Running
-  without calibration produces incorrect joint mappings and the follower arm will not track the
-  leader.
+  It runs two interactive steps (hold the arm at mid-range with the gripper fully closed, then sweep
+  every joint through its full range) and writes the calibration file, which the plugin reads at
+  startup to map raw encoder values to joint angles. Running without calibration produces incorrect
+  joint mappings and the follower arm will not track the leader.
 
   .. figure:: ../_static/teleop/so101-leader-calibration-pose.jpg
      :width: 60%
-     :alt: SO-101 leader arm held in the mid-range calibration pose
+     :alt: SO-101 leader arm held in the mid-range calibration pose with the gripper fully closed
 
-     SO-101 leader arm in the mid-range pose used for the first calibration step.
+     SO-101 leader arm in the mid-range pose used for the first calibration step, with the gripper
+     fully closed.
 
-  .. tip::
+  .. important::
 
-     In the mid-range step, also set the gripper to the midpoint of its travel, as pictured.
-     Leaving it fully open or closed can produce an incorrect gripper mapping.
+     Close the gripper fully in the mid-range step, even though the plugin's prompt asks for the
+     middle of every joint's range. The task maps the leader's closed gripper onto the follower's
+     closed stop, so the leader's full travel opens and closes the follower's jaw.
+     A calibration taken with the gripper at mid travel or open keeps the follower's jaw closed for
+     part of the leader's travel and stops it short of fully open; recalibrate if your file was made
+     that way. A LeRobot calibration ``.json`` sets the gripper's zero at the middle of its range, so
+     use the plugin's ``calibrate`` subcommand for this task.
 
 Run the simulation
 ^^^^^^^^^^^^^^^^^^

@@ -3,6 +3,131 @@ Changelog
 
 .. towncrier release notes start
 
+58.1.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_localize_assets` to download the remote assets of a
+  USD export into ``<name>_files/`` next to it and reference the downloads, so that an import that reads local
+  files only, such as Newton's, opens the export on the machine that wrote it.
+* Added :attr:`~isaaclab.sim.schemas.MassCfg.diagonal_inertia` and :attr:`~isaaclab.sim.schemas.MassCfg.center_of_mass`
+  to author ``physics:diagonalInertia`` and ``physics:centerOfMass``.
+
+Changed
+^^^^^^^
+
+* Changed :func:`~isaaclab.utils.assets.unmirror_file_path` to also map a temporary rewritten copy of a local USD
+  layer back to that layer, instead of returning ``""``.
+
+Fixed
+^^^^^
+
+* Fixed the USD export failing when a local USD layer the scene spawned references remote assets; the export
+  references that layer instead of its temporary rewritten copy.
+* Created private, unique output directories for asset conversions without an explicit USD directory.
+* Fixed :func:`~isaaclab.envs.mdp.rewards.body_ang_vel_xy_l2` returning a ``(num_envs, 3)`` tensor of mixed body
+  rates when more than one body is selected, including with the default ``SceneEntityCfg("robot")``. The term now
+  returns one value per environment, the squared roll and pitch rates summed over the selected bodies.
+* Fixed :func:`~isaaclab.envs.mdp.rewards.joint_pos_target_l2` wrapping the joint positions to ``[-pi, pi]`` instead of
+  their deviations from ``target``, which made the penalty jump when a joint crossed pi for targets other than zero.
+  It now wraps each deviation, as the MDP2 term does; the result for ``target=0`` is unchanged.
+
+
+58.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit` to set the Newton gripper's
+  per-pad force limit for a single cup. Multiple cups share this limit. Pad stiffness and damping scale with it.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``BaseRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+  Pass the path positionally if a caller previously used ``render(render_data=path)``.
+  Custom renderers must implement ``render(self, *render_data: str)`` to accept any number of paths.
+* **Breaking:** The multi-mesh ray-caster camera now uses OVPhysX. The PPISP camera runs without Isaac Sim
+  and downloads remote input scenes before opening them. The URDF and MJCF converters now require the
+  standalone importers. Run the scripts with ``uv run --extra importers``.
+* Changed :class:`~isaaclab.sensors.ExposureCfg` to also set the exposure Newton renderers apply to scene-authored
+  dome and distant lights: RTX's default exposure (1/1250), or none when the camera prim has the neutral exposure
+  ``mode="neutral"`` authors. PPISP on the deprecated ``CameraCfg.isp_cfg`` path now selects neutral exposure on
+  every renderer.
+* Changed the ``pick-and-place`` demo to use the Newton surface gripper, so it no longer needs Isaac Sim.
+* **Breaking:** Renamed ``CameraRenderSpec`` to ``SensorRenderSpec`` and widened its ``cfg`` field to ``SensorBaseCfg``.
+  Import ``SensorRenderSpec`` from ``isaaclab.renderers`` and use ``prim_paths`` for the authored prim paths.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.controllers.DifferentialIKController` with ``ik_method="dls"`` or ``"adaptive_dls"``
+  raising for the whole batch when one environment's Jacobian grew large enough to swamp the damping in float32.
+  That environment now holds its current joint positions.
+* Fixed slow parsing of malformed slice strings in task configurations.
+
+
+57.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added configured camera dimensions and actual output buffer widths and heights to benchmark
+  KPI metadata and benchmark schema version 1.6. Runtime, startup, training, and play benchmarks
+  now write camera validation diagnostics and fail when output sizes differ from configuration
+  or a configured camera output is unavailable. Validation reads cached shapes after timing.
+* Added optional ``clip_to_soft_joint_limits`` to ``DifferentialInverseKinematicsActionCfg`` to bound the solved
+  joint targets to the articulation's soft limits. Existing tasks leave clipping disabled by default.
+* Added the ``worlds`` argument to :func:`isaaclab.physics.usd_collision_filter.author_environment_isolation`
+  so that a backend can isolate only the worlds its stage holds.
+* Added :attr:`~isaaclab.managers.ObservationManager.group_obs_term_layout`, the position of each value of each
+  observation term in its group's output, including history samples and time-major ordering.
+* Added :attr:`~isaaclab.managers.ActionTerm.action_names`, the names of a term's action components in the order of
+  its action vector, or None when the term leaves them unnamed. :class:`~isaaclab.envs.mdp.actions.JointAction`,
+  :class:`~isaaclab.envs.mdp.actions.JointPositionToLimitsAction` and
+  :class:`~isaaclab.envs.mdp.actions.FixedTendonPositionAction` name them by their resolved joints or tendons, as the
+  task-space terms already name their coordinates.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.sim.converters.MeshConverter` to read meshes with trimesh instead of Kit's asset
+  converter, so mesh files convert without Isaac Sim. The meshes in a file are merged into one, and their vertex,
+  face or material colors become display colors. ``scripts/tools/convert_mesh.py`` previews the result on OvPhysX,
+  and ``scripts/tools/convert_instanceable.py`` starts Kit only to convert URDFs without the standalone importers.
+  USD preview materials retain diffuse colors, base color textures, roughness and metallic factors.
+  Each output USD has its own prototype and textures when several assets share an output directory.
+* **Breaking:** :class:`~isaaclab.sim.converters.MeshConverter` no longer converts FBX files or complete material
+  definitions such as normal maps and transparency. Export FBX assets to glTF or OBJ first.
+* Changed the ``tactile-sensor`` example to run on OVPhysX with an OVRTX camera, so it needs the ``ov`` extra instead
+  of Isaac Sim. It twists the contact object with 1e-4 N·m instead of 10 N·m, which threw the nut off the pad and left
+  the tactile outputs at zero.
+* Changed :func:`~isaaclab.utils.leapp.joint_names_resolver` to read only the public ``joint_names`` of the data
+  object. LEAPP write interception passes the selected joint names instead of private ``_joint_names`` and
+  ``_joint_ids`` attributes. Data objects whose joint tensors LEAPP labels must expose ``joint_names``.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_rigid_body_inertia` modifying its cached default inertia when called
+  for all environments and bodies, which made repeated randomizations accumulate instead of starting from the defaults.
+* Fixed :class:`~isaaclab.envs.mdp.actions.PinkInverseKinematicsAction` taking the whole action tensor as hand
+  joint targets when the controller has no hand joints (``num_hand_joints=0``).
+* Fixed the RSL-RL training benchmark running with ``torch.backends.cudnn.benchmark`` off, which slowed
+  convolutional policies. Environment seeding used to turn it on implicitly; the benchmark now enables it explicitly,
+  as the regular trainer does, and ``--deterministic`` still disables it.
+* Fixed :meth:`~isaaclab.managers.ObservationManager.get_active_iterable_terms` reporting values from other terms
+  for groups with ``history_order="time"``. Each term's values are now read through
+  :attr:`~isaaclab.managers.ObservationManager.group_obs_term_layout`, oldest history sample first.
+* Fixed slow collision filtering at high environment counts. Groups shared by every environment no longer
+  name each environment's group, so their USD relationships stay constant as environments grow.
+
+
 57.0.0 (2026-12-13)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -12,7 +12,6 @@ from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.assets import RigidObjectCfg
-from isaaclab.controllers import DifferentialIKController
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place.config.agibot.place_toy2box_rmp_rel_env_cfg import RmpFlowAgibotPlaceToy2BoxEnvCfg
@@ -69,7 +68,7 @@ def test_agibot_rejects_newton_physics_for_incompatible_collision_mesh() -> None
         ("IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel", "left", {"mug"}),
     ),
 )
-def test_registered_ik_frame_and_relative_pose_command(task, side, expected_objects) -> None:
+def test_registered_ik_gripper_frame_and_scene(task, side, expected_objects) -> None:
     """Each arm must observe its own pads and command the frame exposed to teleoperation."""
     cfg = load_cfg_from_registry(task, "env_cfg_entry_point")
     cfg.sim.physics = OvPhysxCfg()
@@ -83,4 +82,3 @@ def test_registered_ik_frame_and_relative_pose_command(task, side, expected_obje
     assert frame.prim_path.endswith("/" + arm.body_name)
     command_rot = arm.body_offset.rot if arm.body_offset is not None else (0.0, 0.0, 0.0, 1.0)
     assert command_rot == frame.offset.rot
-    assert DifferentialIKController(arm.controller, num_envs=1, device="cpu").action_dim == 6

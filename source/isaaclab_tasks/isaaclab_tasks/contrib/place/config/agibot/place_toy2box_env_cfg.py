@@ -222,17 +222,7 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = ovphysx
     default = ovphysx
-
-
-def raise_if_unsupported_newton_physics(env_cfg: ManagerBasedRLEnvCfg) -> None:
-    """Reject Newton physics while the Agibot collision mesh cannot compile."""
-    if isinstance(env_cfg.sim.physics, NewtonCfg):
-        raise ValueError(
-            "The Agibot A2D asset contains a generated convex collision mesh whose volume is too small for "
-            "Newton MJWarp. Re-run this task with physics=ovphysx (the default)."
-        )
 
 
 @configclass
@@ -264,8 +254,12 @@ class PlaceToy2BoxEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(1.5, -1.0, 1.5), lookat=(0.5, 0.0, 0.0))
 
     def validate_config(self):
-        """Reject backend combinations that the configured robot cannot run on."""
-        raise_if_unsupported_newton_physics(self)
+        """Reject Newton physics while the Agibot collision mesh cannot compile."""
+        if isinstance(self.sim.physics, NewtonCfg):
+            raise ValueError(
+                "The Agibot A2D asset contains a generated convex collision mesh whose volume is too small for "
+                "Newton MJWarp. Re-run this task with physics=ovphysx (the default)."
+            )
 
 
 class AgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
