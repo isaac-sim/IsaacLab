@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import newton
 import numpy as np
 from isaaclab_newton.physics import NewtonBackendCfg
+from newton._src.viewer.utils import to_numpy
 from newton.viewer import ViewerViser
 
 from isaaclab.scene_data import SceneDataFormat
@@ -157,12 +158,12 @@ class NewtonViewerViser(ViewerViser):
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        xforms_np = self._to_numpy(xforms)
+        xforms_np = to_numpy(xforms)
         if xforms_np is None or len(xforms_np) == 0:
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        scales_np = self._to_numpy(scales) if scales is not None else None
+        scales_np = to_numpy(scales) if scales is not None else None
         signature = (
             float(plane_info["width"]),
             float(plane_info["length"]),
