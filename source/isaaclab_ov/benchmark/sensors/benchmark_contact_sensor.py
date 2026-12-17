@@ -23,7 +23,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("ovphysx",),
     default_physics_variant="ovphysx",
-    add_device=True,
 )
 args_cli = parser.parse_args()
 

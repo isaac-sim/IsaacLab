@@ -62,7 +62,7 @@ def test_microbenchmark_backend_support() -> None:
     factory = MicrobenchmarkFactory()
     for physics in MicrobenchmarkFactory.physics_variants():
         for component in MicrobenchmarkFactory.components():
-            if physics == "physx" and component not in {"articulation", "rigid_object", "rigid_object_collection"}:
+            if component not in factory._PHYSICS[physics].components:
                 with pytest.raises(ValueError, match="physics=ovphysx"):
                     factory.build_command(physics, component, [])
                 continue
