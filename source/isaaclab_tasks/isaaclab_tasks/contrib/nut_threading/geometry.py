@@ -347,4 +347,4 @@ def advance_screw_turns(
     depth_turns = (axial_depth_m - depth_baseline_m) / pitch_m.unsqueeze(0)
     turns = torch.where(engaged, torch.minimum(depth_turns, yaw_turns), turns)
     turns_gain = (turns - turns_best).clamp(min=0.0)
-    return depth_baseline_m, turns, turns_best + turns_gain, turns_gain, nut_quat_xyzw, yaw_turns
+    return depth_baseline_m, turns, turns_best + turns_gain, turns_gain, nut_quat_xyzw.clone(), yaw_turns
