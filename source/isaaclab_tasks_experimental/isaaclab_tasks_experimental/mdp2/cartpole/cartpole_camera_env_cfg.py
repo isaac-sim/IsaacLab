@@ -12,8 +12,7 @@ from isaaclab_experimental.mdp2 import mdp
 from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
-from isaaclab.sensors import CameraCfg, ExposureCfg
+from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
@@ -24,7 +23,7 @@ from .cartpole_env_cfg import CartpoleEnvCfg, CartpoleSceneCfg, pole, reset_join
 
 IMAGE_SIZE = 96
 FRAMES = 2
-MEAN = (0.018, 0.016, 0.011)
+MEAN = (0.019, 0.016, 0.011)
 
 camera = mdp2.Entity("camera")
 
@@ -32,12 +31,6 @@ camera = mdp2.Entity("camera")
 @configclass
 class CartpoleCameraSceneCfg(CartpoleSceneCfg):
     ground = None
-    # Neutral exposure renders linear radiance, so the light is far dimmer than for RTX's default exposure.
-    distant_light = AssetBaseCfg(
-        prim_path="/World/DistantLight",
-        init_state=AssetBaseCfg.InitialStateCfg(rot=(-0.1464466, -0.3535534, -0.3535534, 0.8535534)),
-        spawn=sim_utils.DistantLightCfg(intensity=1.5),
-    )
     camera: CameraCfg = CameraCfg(
         prim_path="{ENV_REGEX_NS}/Camera",
         offset=CameraCfg.OffsetCfg(pos=(-5.0, 0.0, 2.0), convention="world"),
@@ -46,7 +39,6 @@ class CartpoleCameraSceneCfg(CartpoleSceneCfg):
         width=IMAGE_SIZE,
         height=IMAGE_SIZE,
         background_color=(0.0, 0.0, 0.0),
-        exposure=ExposureCfg(mode="neutral"),
         render_settings={
             "omni:rtx:rendermode": ("Token", RtxRenderMode.MINIMAL.value),
             "omni:rtx:minimal:mode": ("Int", int(RtxMinimalShadingMode.FULL_MDL)),

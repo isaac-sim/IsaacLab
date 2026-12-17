@@ -18,6 +18,7 @@ from isaaclab_tasks.contrib.place.config.agibot.place_toy2box_rmp_rel_env_cfg im
 from isaaclab_tasks.contrib.place.config.agibot.place_upright_mug_rmp_rel_env_cfg import (
     RmpFlowAgibotPlaceUprightMugEnvCfg,
 )
+from isaaclab_tasks.utils import load_cfg_from_registry
 
 
 @pytest.mark.parametrize(
@@ -58,3 +59,10 @@ def test_agibot_rejects_newton_physics_for_incompatible_collision_mesh() -> None
 
     with pytest.raises(ValueError, match=r"generated convex collision mesh.*physics=ovphysx"):
         env_cfg.validate_config()
+
+
+def test_registered_toy_ik_frame_and_relative_pose_command() -> None:
+    """The registered IK controller targets the observed gripper frame."""
+    cfg = load_cfg_from_registry("IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel", "env_cfg_entry_point")
+    arm = cfg.actions.arm_action
+    assert cfg.scene.ee_frame.target_frames[0].prim_path.endswith("/" + arm.body_name)

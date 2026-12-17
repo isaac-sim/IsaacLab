@@ -39,7 +39,7 @@ def _external_specification(tmp_path: Path, initial_content: str = "cartpole") -
         "authors": ["Test Author", "Example Organization"],
         "initial_content": initial_content,
         "isaaclab_version": "3.0.0",
-        "isaaclab_optional_extras": ["all", "isaacsim", "ov", "ovphysx", "ovrtx", "rerun", "viser"],
+        "isaaclab_optional_extras": ["all", "ov", "ovphysx", "ovrtx", "rerun", "viser"],
         "task_name": "place_vial",
         "robot_name": "so101",
         "workflows": [{"name": "manager-based", "type": "single-agent"}] if initial_content != "blank" else [],
@@ -231,8 +231,7 @@ def test_generated_project_matches_canonical_uv_layout(tmp_path):
     ]
     assert project_config["project"]["entry-points"]["isaaclab.tasks"] == {"test_project": "test_project.tasks"}
     assert project_config["project"]["optional-dependencies"] == {
-        extra: [f"isaaclab[{extra}]~=3.0.0"]
-        for extra in ("all", "isaacsim", "ov", "ovphysx", "ovrtx", "rerun", "viser")
+        extra: [f"isaaclab[{extra}]~=3.0.0"] for extra in ("all", "ov", "ovphysx", "ovrtx", "rerun", "viser")
     }
     assert project_config["dependency-groups"]["dev"] == [
         "codespell>=2.4",

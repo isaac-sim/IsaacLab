@@ -42,6 +42,8 @@ class GalbotRightArmCubeStackEnvCfg(GalbotLeftArmCubeStackEnvCfg):
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
+        # Suction attachment uses PhysX scene queries, including with a non-Kit visualizer.
+        self.sim.enable_scene_query_support = True
         # SurfaceGripper still uses Isaac Sim's GripperView.
         physics = SURFACE_GRIPPER_PHYSX_CFG.copy()
         self.sim.physics = preset(default=physics, physx=physics)

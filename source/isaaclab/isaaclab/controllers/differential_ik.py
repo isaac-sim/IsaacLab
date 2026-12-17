@@ -218,6 +218,8 @@ class DifferentialIKController:
         delta_joint_pos = self._compute_delta_joint_pos(delta_pose=task_error, jacobian=task_jacobian)
         # add an optional null-space joint-limit-avoidance bias (a no-op when joint_limit_avoidance_gain == 0)
         delta_joint_pos = delta_joint_pos + self._joint_limit_avoidance(joint_pos, task_jacobian)
+        # an environment whose solve failed holds its current joints
+        delta_joint_pos = torch.where(torch.isfinite(delta_joint_pos).all(dim=-1, keepdim=True), delta_joint_pos, 0.0)
         # return the desired joint positions
         return joint_pos + delta_joint_pos
 
@@ -256,7 +258,10 @@ class DifferentialIKController:
             delta_joint_pos = params["k_val"] * jacobian_T @ delta_pose
         elif self.cfg.ik_method == "dls":  # damped least squares
             lambda_matrix = (params["lambda_val"] ** 2) * torch.eye(n=jacobian.shape[1], device=self._device)
-            delta_joint_pos = jacobian_T @ torch.inverse(jacobian @ jacobian_T + lambda_matrix) @ delta_pose
+            # large Jacobian entries can swamp the damping in float32 and make the system singular; solve_ex
+            # leaves that environment's step to the hold in compute() instead of raising for the whole batch
+            system = jacobian @ jacobian_T + lambda_matrix
+            delta_joint_pos = jacobian_T @ torch.linalg.solve_ex(system, delta_pose, check_errors=False).result
         elif self.cfg.ik_method == "adaptive_dls":  # manipulability-aware damped least squares
             lambda_min, lambda_max = params["lambda_min"], params["lambda_max"]
             # per-environment squared damping: lambda_min^2 away from singularities, ramping
@@ -267,7 +272,8 @@ class DifferentialIKController:
             ratio = (sigma_min / params["sigma_thresh"]).clamp(max=1.0)
             lambda_sq = lambda_min**2 + (1.0 - ratio**2) * (lambda_max**2 - lambda_min**2)  # (N,)
             lambda_matrix = lambda_sq.view(-1, 1, 1) * torch.eye(n=jacobian.shape[1], device=self._device)
-            delta_joint_pos = jacobian_T @ torch.linalg.solve(jacobian @ jacobian_T + lambda_matrix, delta_pose)
+            system = jacobian @ jacobian_T + lambda_matrix
+            delta_joint_pos = jacobian_T @ torch.linalg.solve_ex(system, delta_pose, check_errors=False).result
         else:
             raise ValueError(f"Unsupported inverse-kinematics method: {self.cfg.ik_method}")
 

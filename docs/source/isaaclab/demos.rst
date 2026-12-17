@@ -50,7 +50,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
                data-demo-physics="newton_mjwarp"
                data-demo-visualizers="newton,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton,rerun,viser"
-               data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
+               data-demo-description="Animate an arm, biped, quadruped, and dexterous hand alongside rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
          <span>Zoo</span>
        </button>
@@ -85,7 +85,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="NIST" data-demo-id="nist"
-               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true"
+               data-demo-physics="newton_mjwarp,newton_steel"
                data-demo-visualizers="newton"
                data-demo-extras="ovrtx"
                data-demo-description="Assemble ten randomized NIST parts using an automatically downloaded TorchScript policy.">
@@ -94,8 +94,8 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
-               data-demo-extras="isaacsim,teleop"
+               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true" data-demo-visualizers="newton"
+               data-demo-extras="teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
          <span>Pick and Place</span>
@@ -147,7 +147,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </aside>
        <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
          <p class="admonition-title">Pick and place</p>
-         <p>Pick and place uses Isaac Capture keyboard controls on Linux. Its surface gripper requires Isaac Sim physics.</p>
+         <p>Pick and place uses Isaac Capture keyboard controls on Linux. Press N to center each head over its cube before lowering with E.</p>
        </aside>
      <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
        <p class="admonition-title">Coffee assets</p>
