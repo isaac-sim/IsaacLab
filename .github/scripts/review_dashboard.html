@@ -1,0 +1,1034 @@
+<!doctype html>
+<!--
+Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+All rights reserved.
+
+SPDX-License-Identifier: BSD-3-Clause
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+:root {
+  --bg: #f6f7fa; --surface: #ffffff; --raise: #f3f4f8; --ink: #101218; --sub: #535b69; --faint: #8a919d; --line: #e4e6ed;
+  --accent: #178a57; --on-accent: #ffffff; --accent-soft: #e3f5ec; --glow: 0 6px 18px rgba(23, 138, 87, .25);
+  --late: #d1335f; --late-soft: #fde8ee; --due: #a8660b; --due-soft: #fdf1dc; --ok: #178a57; --ok-soft: #e3f5ec;
+  --bar: #6d7ef0; --chip: #eef0f5; --track: #eceef4; --s1: #178a57; --s2: #6d7ef0; --s3: #c2560e; --grid: #eceef3;
+  --grad: linear-gradient(90deg, #0c5c38, #178a57 45%, #2fae76);
+  --wash: radial-gradient(900px 420px at 0% -10%, rgba(23, 168, 110, .10), transparent 60%),
+          radial-gradient(800px 480px at 100% 0%, rgba(134, 87, 236, .09), transparent 60%);
+  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 2px 8px rgba(16, 24, 40, .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0d11; --surface: rgba(255, 255, 255, .035); --raise: rgba(255, 255, 255, .07); --ink: #f1f3f6; --sub: #a4acb9;
+    --faint: #6c7482; --line: rgba(255, 255, 255, .085);
+    --accent: #8ee3b8; --on-accent: #06200f; --accent-soft: rgba(142, 227, 184, .12); --glow: 0 0 26px rgba(142, 227, 184, .30);
+    --late: #ff8fa3; --late-soft: rgba(255, 143, 163, .13); --due: #f5c77e; --due-soft: rgba(245, 199, 126, .13);
+    --ok: #8ee3b8; --ok-soft: rgba(142, 227, 184, .12); --bar: #a5b4fc; --chip: rgba(255, 255, 255, .06); --track: rgba(255, 255, 255, .06); --s1: #33ab78; --s2: #7a8af0; --s3: #d9773a; --grid: rgba(255, 255, 255, .07);
+    --grad: linear-gradient(90deg, #d8f8e6, #8ee3b8 45%, #4cc98f);
+    --wash: radial-gradient(1000px 520px at 0% -10%, rgba(110, 231, 183, .11), transparent 60%),
+            radial-gradient(900px 600px at 100% 0%, rgba(167, 139, 250, .11), transparent 60%);
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+    --bg: #0b0d11; --surface: rgba(255, 255, 255, .035); --raise: rgba(255, 255, 255, .07); --ink: #f1f3f6; --sub: #a4acb9;
+    --faint: #6c7482; --line: rgba(255, 255, 255, .085);
+    --accent: #8ee3b8; --on-accent: #06200f; --accent-soft: rgba(142, 227, 184, .12); --glow: 0 0 26px rgba(142, 227, 184, .30);
+    --late: #ff8fa3; --late-soft: rgba(255, 143, 163, .13); --due: #f5c77e; --due-soft: rgba(245, 199, 126, .13);
+    --ok: #8ee3b8; --ok-soft: rgba(142, 227, 184, .12); --bar: #a5b4fc; --chip: rgba(255, 255, 255, .06); --track: rgba(255, 255, 255, .06); --s1: #33ab78; --s2: #7a8af0; --s3: #d9773a; --grid: rgba(255, 255, 255, .07);
+    --grad: linear-gradient(90deg, #d8f8e6, #8ee3b8 45%, #4cc98f);
+    --wash: radial-gradient(1000px 520px at 0% -10%, rgba(110, 231, 183, .11), transparent 60%),
+            radial-gradient(900px 600px at 100% 0%, rgba(167, 139, 250, .11), transparent 60%);
+    --shadow: none;
+}
+* { box-sizing: border-box; }
+html { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+.theme { width: 36px; height: 36px; padding: 0; justify-content: center; }
+body { margin: 0; color: var(--ink); background: var(--wash), var(--bg); background-attachment: fixed;
+  font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, select, input { font: inherit; color: inherit; }
+svg { flex: none; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+
+/* Top bar */
+.top { position: sticky; top: 0; z-index: 5; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--bg) 72%, transparent); border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 14px; height: 60px; }
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; margin-right: auto; letter-spacing: -.01em; }
+.mark { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; color: var(--accent); }
+.me { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 13px; }
+select, input[type=search] { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; }
+.primary { display: inline-flex; align-items: center; gap: 8px; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 10px;
+  padding: 9px 16px; font-weight: 600; cursor: pointer; box-shadow: var(--glow); white-space: nowrap; }
+.primary:hover { filter: brightness(1.05); text-decoration: none; }
+.ghost { display: inline-flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
+.ghost:hover { border-color: var(--faint); }
+
+/* Hero */
+.hero { padding-top: 34px; padding-bottom: 8px; }
+.hero h1 { font-size: clamp(30px, 4.4vw, 46px); line-height: 1.05; font-weight: 800; letter-spacing: -.035em; margin: 0; }
+.grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero p { color: var(--sub); margin: 10px 0 0; font-size: 15px; }
+.hero p a { color: var(--ink); font-weight: 500; }
+.seg { display: inline-flex; gap: 4px; padding: 4px; margin: 22px 0 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); flex-wrap: wrap; }
+.seg a { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 10px; color: var(--sub); font-weight: 600; }
+.seg a:hover { color: var(--ink); text-decoration: none; }
+.seg a.on { color: var(--ink); background: var(--raise); }
+.seg a.on::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--grad); }
+.seg .count { font-size: 12px; font-weight: 600; color: var(--sub); background: var(--chip); border-radius: 999px; padding: 0 7px; }
+
+main { padding-top: 18px; padding-bottom: 64px; }
+section[hidden] { display: none; }
+h2 { font-size: 15px; font-weight: 700; margin: 30px 0 10px; letter-spacing: -.01em; }
+h2 small { color: var(--faint); font-weight: 400; font-size: 13px; margin-left: 6px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+
+/* Stats */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px; }
+.stat { padding: 16px 18px; cursor: pointer; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); transition: border-color .15s, transform .15s; }
+.stat:hover { border-color: var(--accent); transform: translateY(-1px); }
+.stat { position: relative; }
+.stat .emo { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 10px; background: var(--chip);
+  display: grid; place-items: center; font-size: 17px; line-height: 1; color: initial; }
+.stat b, .stat > span:last-child { padding-right: 34px; }
+.stat b { display: block; font-size: 30px; font-weight: 800; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--sub); font-size: 13px; }
+.stat.bad b { color: var(--late); }
+.stat.static { cursor: default; }
+.stat.static:hover { border-color: var(--line); transform: none; }
+
+/* Charts */
+.charts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.chart { padding: 16px 18px 12px; position: relative; }
+.chart.wide { grid-column: 1 / -1; }
+.chart .keys em.soon { font-style: normal; color: var(--faint); }
+.lede { color: var(--sub); margin: 4px 0 14px; max-width: 760px; }
+.lede code { font-size: 12px; background: var(--chip); border-radius: 5px; padding: 1px 5px; }
+.tri { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 12px 18px; border-top: 1px solid var(--line); }
+.tri:first-child { border-top: 0; }
+.tri.picked { background: var(--accent-soft); }
+.tri .ctl { display: flex; align-items: center; gap: 6px; }
+.tri .hint { color: var(--faint); font-size: 12px; margin-right: 4px; white-space: nowrap; }
+.pick { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 4px 10px; font-weight: 700; font-size: 12px; cursor: pointer; color: var(--sub); }
+.pick:hover { border-color: var(--faint); }
+.pick.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.tri select { max-width: 260px; }
+.cmds { position: sticky; bottom: 12px; margin-top: 14px; padding: 14px 18px; box-shadow: var(--shadow); }
+.cmds[hidden] { display: none; }
+.cmds .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cmds .head b { margin-right: auto; }
+.cmds pre { margin: 10px 0 0; max-height: 180px; overflow: auto; font-size: 12px; background: var(--chip); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; word-break: break-all; }
+.prio-bar { display: flex; gap: 3px; height: 14px; border-radius: 999px; overflow: hidden; background: var(--track); margin: 10px 0 12px; }
+.prio-bar i { height: 100%; }
+.prio-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 18px; }
+.prio-rows div { display: flex; gap: 10px; align-items: baseline; }
+.prio-rows b { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.prio-rows span { color: var(--sub); font-size: 12px; }
+.prio-rows .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; align-self: center; }
+.chart h3 { font-size: 14px; margin: 0; font-weight: 700; }
+.chart .sub { color: var(--sub); font-size: 12px; margin: 2px 0 8px; }
+.chart .keys { display: flex; gap: 14px; color: var(--sub); font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
+.chart .keys i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.chart .keys i.line { height: 2px; width: 14px; border-radius: 1px; vertical-align: 3px; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart svg text { fill: var(--faint); font-size: 11px; font-family: inherit; }
+.chart svg + svg { margin-top: 4px; }
+.chart svg .cap { fill: var(--sub); font-weight: 600; }
+.chart .hit { fill: transparent; cursor: default; }
+.chart .hover { fill: var(--raise); }
+.tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px;
+  font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); min-width: 150px; z-index: 3; }
+.tip[hidden] { display: none; }
+#hovertip { position: fixed; z-index: 50; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12px; line-height: 1.35;
+  padding: 5px 9px; border-radius: 7px; max-width: 320px; box-shadow: 0 6px 18px rgba(0, 0, 0, .22); }
+#hovertip[hidden] { display: none; }
+.tip .d { color: var(--sub); margin-bottom: 4px; }
+.tip .r { display: flex; align-items: center; gap: 8px; }
+.tip .r b { min-width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+.tip .r i { width: 12px; height: 2px; border-radius: 1px; }
+.chart details { margin-top: 6px; color: var(--sub); font-size: 12px; }
+.chart details summary { cursor: pointer; }
+.chart details table { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.chart details td, .chart details th { padding: 2px 10px 2px 0; text-align: right; }
+.chart details th:first-child, .chart details td:first-child { text-align: left; }
+.chart .scroll { max-height: 220px; overflow: auto; }
+
+/* Team load */
+.legend { display: flex; gap: 16px; color: var(--sub); font-size: 12px; margin: 0 0 10px; flex-wrap: wrap; align-items: center; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.legend .sort { margin-left: auto; }
+.people .row, .people .head { display: grid; grid-template-columns: minmax(140px, 180px) 1fr 84px 1.35fr; gap: 18px; align-items: center; padding: 11px 18px; border-top: 1px solid var(--line); cursor: pointer; }
+.people .head { border-top: 0; padding-block: 9px; cursor: default; color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.people .row:first-child { border-top: 0; }
+.people .row:hover { background: var(--raise); }
+.who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.av { width: 26px; height: 26px; border-radius: 50%; background: var(--chip); flex: none; object-fit: cover; }
+.av.sm { width: 22px; height: 22px; }
+.av.lg { width: 52px; height: 52px; }
+.load { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.track { flex: 1; height: 8px; background: var(--track); border-radius: 999px; overflow: hidden; display: flex; gap: 2px; }
+.track i { height: 100%; border-radius: 999px; }
+.load em { font-style: normal; color: var(--sub); font-size: 12px; white-space: nowrap; min-width: 112px; }
+.load em b { color: var(--ink); font-weight: 600; }
+.work em { min-width: 150px; }
+.legend .sep { width: 1px; height: 14px; background: var(--line); }
+.num { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+.num b { color: var(--ink); font-weight: 600; }
+.late-txt { color: var(--late); font-weight: 600; }
+.nm[title] { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; }
+.hello .alias { color: var(--sub); font-size: 13px; margin-top: 2px; }
+.spark { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; color: var(--faint); font-size: 11px; }
+.group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 18px 0 8px; font-size: 13px; font-weight: 600; }
+.group:first-child { margin-top: 0; }
+.group small { color: var(--sub); font-weight: 400; font-size: 12px; }
+
+/* Queue */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 13px; cursor: pointer; color: var(--sub); font-weight: 500; }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dot, var(--faint)); }
+.chip b { color: var(--ink); font-weight: 700; }
+.chip:hover { border-color: var(--faint); }
+.chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.search { position: relative; margin-left: auto; }
+.search input { min-width: 260px; padding-left: 32px; }
+.search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); }
+.pr { display: grid; grid-template-columns: 40px minmax(0, 1fr) 210px 76px; gap: 16px; align-items: center; padding: 13px 18px; border-top: 1px solid var(--line); }
+.pr:first-child { border-top: 0; }
+.pr:hover { background: var(--raise); }
+.prio { font-size: 12px; font-weight: 700; border-radius: 7px; padding: 2px 0; text-align: center; background: var(--chip); color: var(--sub); }
+.prio.p0 { background: var(--late-soft); color: var(--late); }
+.prio.p2 { color: var(--faint); }
+.title { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.n { color: var(--faint); font-weight: 500; margin-right: 6px; }
+.meta { color: var(--sub); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; }
+.tag { font-size: 11px; border-radius: 6px; padding: 0 7px; background: var(--chip); color: var(--sub); font-weight: 600; }
+.tag.ext { background: var(--due-soft); color: var(--due); }
+.revs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rv { display: inline-flex; --ring: var(--bar); margin: 3px; }
+.rv .av { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring); }
+.rv.late { --ring: var(--late); }
+.rv.done { --ring: var(--ok); }
+.rv.said { --ring: var(--due); }
+.none { color: var(--late); font-size: 12px; font-weight: 600; }
+.team { font-size: 11px; color: var(--sub); background: var(--chip); border-radius: 999px; padding: 1px 9px; }
+.age { justify-self: end; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 3px 10px; background: var(--chip); color: var(--sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.age.due { background: var(--due-soft); color: var(--due); }
+.age.late { background: var(--late-soft); color: var(--late); }
+.key { display: flex; gap: 16px; color: var(--sub); font-size: 12px; margin: 0 0 12px; flex-wrap: wrap; }
+.key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; margin-right: 6px; vertical-align: -1px; }
+.empty { padding: 30px 18px; color: var(--sub); text-align: center; }
+.more { display: block; width: 100%; padding: 11px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--sub); cursor: pointer; border-radius: 0 0 14px 14px; font-weight: 600; }
+.more:hover { background: var(--raise); color: var(--ink); }
+
+/* You */
+.hello { display: flex; align-items: center; gap: 16px; margin: 6px 0 20px; }
+.hello h3 { font-size: 22px; font-weight: 800; margin: 0; letter-spacing: -.02em; }
+.hello p { margin: 2px 0 0; color: var(--sub); }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.cols h4 { font-size: 13px; margin: 0; padding: 13px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.cols h4 span { font-size: 12px; color: var(--sub); background: var(--chip); border-radius: 999px; padding: 0 8px; }
+.item { padding: 11px 18px; border-top: 1px solid var(--line); }
+.cols h4 + .item { border-top: 0; }
+.item .t { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .m { color: var(--sub); font-size: 12px; margin-top: 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.item .m .age { margin-left: auto; }
+.act { font-weight: 600; color: var(--ink); }
+.act.late { color: var(--late); }
+
+/* Random pick */
+.toast { position: fixed; right: 20px; bottom: 20px; width: min(440px, calc(100vw - 32px)); padding: 18px; z-index: 10;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, .28); }
+.toast[hidden] { display: none; }
+.toast .k { display: inline-flex; align-items: center; gap: 8px; color: var(--sub); font-size: 12px; padding-right: 24px; }
+.toast .k .new { font-size: 11px; font-weight: 700; color: var(--on-accent); background: var(--accent); border-radius: 999px; padding: 1px 8px; }
+.toast .t { font-weight: 700; font-size: 16px; margin: 8px 0 4px; letter-spacing: -.01em; }
+.toast .m { color: var(--sub); font-size: 13px; }
+.toast .acts { display: flex; gap: 8px; margin-top: 14px; }
+.x { position: absolute; top: 10px; right: 12px; border: 0; background: transparent; color: var(--faint); font-size: 20px; cursor: pointer; line-height: 1; }
+.foot { color: var(--faint); font-size: 12px; margin-top: 22px; }
+
+@media (max-width: 820px) {
+  .charts { grid-template-columns: 1fr; }
+  .bar { height: auto; flex-wrap: wrap; padding: 10px 0; gap: 8px; }
+  .logo { flex-basis: 100%; }
+  .me { flex: 1; min-width: 0; }
+  .me select { width: 100%; min-width: 0; }
+  .me span { display: none; }
+  .bar .primary span, #repo span { display: none; }
+  .people .row { grid-template-columns: 1fr; gap: 6px; }
+  .people .head { display: none; }
+  .tri { grid-template-columns: 1fr; }
+  .hello { flex-wrap: wrap; }
+  .spark { margin-left: 0; align-items: flex-start; }
+  .work em { min-width: 0; }
+  .pr { grid-template-columns: 36px minmax(0, 1fr); }
+  .pr .revs, .pr .age { grid-column: 2; justify-self: start; }
+  .cols { grid-template-columns: 1fr; }
+  .search { margin-left: 0; width: 100%; }
+  .search input { min-width: 0; width: 100%; }
+  .legend .sort { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="wrap bar">
+    <div class="logo"><span class="mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6"/></svg></span><span id="brand"></span></div>
+    <a class="ghost" id="repo" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>IsaacLab</span></a>
+    <button class="ghost theme" id="theme" type="button" aria-label="Switch theme"></button>
+    <label class="me"><span>You</span><select id="me"><option value="">Choose yourself</option></select></label>
+    <button class="primary" id="pick" type="button" title="Shortcut: r"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg><span>Review a random PR</span></button>
+  </div>
+</div>
+
+<div class="wrap hero">
+  <h1 id="title"></h1>
+  <p id="updated"></p>
+  <nav class="seg" id="tabs"></nav>
+</div>
+
+<main class="wrap">
+  <section id="v-team">
+    <div class="stats" id="stats"></div>
+    <div class="charts">
+      <div class="card chart" id="c-daily"></div>
+      <div class="card chart" id="c-age"></div>
+    </div>
+    <h2>Team load <small>pending reviews and review work per person; click a person for their list</small></h2>
+    <div class="legend">
+      <span><i style="background: var(--late)"></i>past target</span>
+      <span><i style="background: var(--due)"></i>to review</span>
+      <span><i style="background: var(--bar)"></i>re-review after new commits</span>
+      <span class="sep"></span>
+      <span><i style="background: var(--s1)"></i>reviews given</span>
+      <span><i style="background: var(--s2)"></i>comments given</span>
+      <span class="sort">Sort <select id="sort">
+        <option value="late">most past target</option><option value="load">most to review</option>
+        <option value="shep">most shepherded</option><option value="active">most active</option></select></span>
+    </div>
+    <div id="people"></div>
+    <p class="foot" id="foot"></p>
+  </section>
+
+  <section id="v-queue" hidden>
+    <div class="filters" id="chips"></div>
+    <div class="key">
+      <span><i style="border-color: var(--late)"></i>reviewer past target</span>
+      <span><i style="border-color: var(--due)"></i>commented, no review</span>
+      <span><i style="border-color: var(--bar)"></i>requested</span>
+      <span><i style="border-color: var(--ok)"></i>reviewed</span>
+    </div>
+    <div class="card" id="queue"></div>
+  </section>
+
+  <section id="v-you" hidden></section>
+
+  <section id="v-triage" hidden>
+    <p class="lede">Grade open PRs and issues with a priority, and give issues a delivery milestone. Pick below; the page
+      writes the <code>gh</code> commands to apply your picks, which you copy and run. Picks stay in this browser until you clear them.</p>
+    <div class="filters" id="tchips"></div>
+    <div class="card" id="tlist"></div>
+    <div class="card cmds" id="cmds" hidden></div>
+  </section>
+
+  <section id="v-analytics" hidden>
+    <h2>Pull requests</h2>
+    <div class="stats" id="a-stats"></div>
+    <div class="charts"><div class="card chart wide" id="c-prio"></div><div class="card chart wide" id="c-backlog"></div></div>
+    <h2>Issues</h2>
+    <div class="stats" id="i-stats"></div>
+    <div class="charts"><div class="card chart wide" id="c-issues"></div></div>
+  </section>
+</main>
+
+<div class="card toast" id="toast" hidden></div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const days = v => v < 1 ? `${Math.round(v * 24)} h` : `${v.toFixed(v < 10 ? 1 : 0)} d`;
+// Instant hover labels. Browsers show title tooltips late, and embedded previews not at all, so the page draws its own:
+// the first hover moves an element's title into data-tip, which also stops the native tooltip from doubling it.
+const hoverTip = Object.assign(document.createElement("div"), {id: "hovertip", hidden: true});
+document.body.appendChild(hoverTip);
+addEventListener("mouseover", e => {
+  const el = e.target.closest?.("[title], [data-tip]");
+  if (el?.hasAttribute("title")) { el.dataset.tip = el.title; el.removeAttribute("title"); }
+  if (!el?.dataset.tip) { hoverTip.hidden = true; return; }
+  hoverTip.textContent = el.dataset.tip;
+  hoverTip.hidden = false;
+  const r = el.getBoundingClientRect(), w = hoverTip.offsetWidth, h = hoverTip.offsetHeight;
+  hoverTip.style.left = `${Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8)}px`;
+  hoverTip.style.top = `${r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8}px`;
+});
+addEventListener("scroll", () => { hoverTip.hidden = true; }, true);
+
+// Who someone is, for hover labels: GitHub profile name and NVIDIA alias when known.
+const whois = login => {
+  const [name, alias] = (D.who || {})[login] || [];
+  return [name && name.toLowerCase() !== login.toLowerCase() ? name : "", alias ? `${alias} (NVIDIA)` : ""].filter(Boolean).join(" · ");
+};
+const nm = login => { const w = whois(login); return w ? `<span class="nm" title="${esc(w)}">${esc(login)}</span>` : esc(login); };
+const av = (login, cls = "", tip = true) => `<img class="av ${cls}"${tip ? ` title="${esc([login, whois(login)].filter(Boolean).join(" · "))}"` : ""} src="https://github.com/${encodeURIComponent(login)}.png?size=64" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`;
+const store = {get: k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } },
+               set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
+const FAILING = new Set(["FAILURE", "ERROR"]);
+const svg = d => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  team: svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 14.2c2.3.3 4 1.9 4.5 4.8"/>'),
+  queue: svg('<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'),
+  triage: svg('<path d="M3 12V4h8l9 9-8 8-9-9z"/><circle cx="7.5" cy="7.5" r="1.3"/>'),
+  analytics: svg('<path d="M4 19h16"/><path d="M5 15l4.5-5 4 3L19 6"/>'),
+  you: svg('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/>'),
+  search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>'),
+  diff: svg('<path d="M14 3h7v7M21 3l-9 9M19 14v6H4V5h6"/>'),
+  shuffle: svg('<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>'),
+};
+// Theme: follow the system until someone picks dark or light.
+const SUN = svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>');
+const MOON = svg('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>');
+const isDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+function paintTheme() { $("theme").innerHTML = isDark() ? SUN : MOON; $("theme").title = isDark() ? "Switch to light" : "Switch to dark"; }
+const savedTheme = store.get("review-dashboard-theme");
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+$("theme").onclick = () => { const t = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = t; store.set("review-dashboard-theme", t); paintTheme(); };
+paintTheme();
+const DOTS = {waiting: "var(--accent)", unreviewed: "var(--bar)", late: "var(--late)", noreviewer: "var(--late)",
+              noshepherd: "var(--due)", external: "var(--due)", drafts: "var(--faint)", all: "var(--faint)"};
+
+// Derived lists.
+const late = p => p.requested.some(w => w.overdue) || p.rereviews.some(w => w.overdue);
+const ageClass = (v, target) => v > target ? "late" : v > target / 2 ? "due" : "";
+const FILTERS = [
+  ["waiting", "Waiting on review", p => !p.draft && p.waiting_reason],
+  ["unreviewed", "No review yet", p => !p.draft && p.waiting_reason === "no review yet"],
+  ["late", "Past target", p => !p.draft && late(p)],
+  ["noreviewer", "No reviewer", p => !p.draft && p.waiting_reason && !p.requested.length && !p.team_requests.length],
+  ["noshepherd", "No shepherd", p => !p.draft && !p.shepherds.length],
+  ["external", "External", p => !p.draft && !p.internal],
+  ["drafts", "Drafts", p => p.draft],
+  ["all", "All open", p => true],
+];
+const count = key => D.prs.filter(FILTERS.find(f => f[0] === key)[2]).length;
+
+// People.
+const people = {};
+const none = {reviews: 0, comments: 0};
+const person = l => people[l] ??= {login: l, shepherd: [], review: [], rereview: [], ...(D.activity[l] || none)};
+for (const p of D.prs) {
+  if (p.draft) continue;
+  p.shepherds.forEach(s => person(s).shepherd.push(p));
+  p.requested.forEach(w => person(w.reviewer).review.push({p, w}));
+  p.rereviews.forEach(w => person(w.reviewer).rereview.push({p, w}));
+}
+Object.keys(D.activity).forEach(person);
+const core = new Set(D.core || []);
+const known = new Set(Object.keys(people).map(l => l.toLowerCase()));
+core.forEach(l => known.has(l) || person(l));
+for (const x of Object.values(people)) {
+  x.late = [...x.review, ...x.rereview].filter(r => r.w.overdue).length;
+  x.load = x.review.length + x.rereview.length;
+}
+
+// Header.
+const generated = new Date(D.generated_at);
+const minutes = Math.max(0, Math.round((Date.now() - generated) / 60000));
+const repoName = D.repo.split("/")[1], name = D.name || repoName;
+$("brand").textContent = `${name} reviews`;
+const repoUrl = `https://github.com/${D.repo}`;
+$("repo").href = repoUrl;
+$("repo").querySelector("span").textContent = repoName;
+$("repo").title = `${D.repo} on GitHub`;
+document.title = `${name} reviews`;
+$("title").innerHTML = `${esc(name)} <span class="grad">reviews, right now.</span>`;
+$("updated").innerHTML = `<a href="${esc(repoUrl)}" target="_blank" rel="noopener">${esc(D.repo)}</a> · <a href="${esc(repoUrl)}/pulls" target="_blank" rel="noopener">pull requests</a> · updated ${minutes < 90 ? `${minutes} min ago` : generated.toLocaleString()} · ${D.prs.length} open PRs, ${count("waiting")} waiting on a reviewer`;
+const me = $("me");
+[...new Set([...D.prs.map(p => p.author), ...Object.keys(people)])].sort((a, b) => a.localeCompare(b))
+  .forEach(l => me.insertAdjacentHTML("beforeend", `<option>${esc(l)}</option>`));
+me.value = store.get("review-dashboard-me");
+me.onchange = () => { store.set("review-dashboard-me", me.value); if (route().view === "you") location.hash = me.value ? `you/${encodeURIComponent(me.value)}` : "you"; else render(); };
+
+// Routing: #team, #queue/<filter>, #you/<login>, #triage/<mode>, #analytics.
+const VIEWS = ["team", "queue", "you", "triage", "analytics"];
+function route() {
+  const [view = "team", arg = ""] = location.hash.slice(1).split("/");
+  return {view: VIEWS.includes(view) ? view : "team", arg: decodeURIComponent(arg)};
+}
+function render() {
+  const {view, arg} = route();
+  const you = (view === "you" && arg) || me.value;
+  $("tabs").innerHTML = [
+    ["team", "Team", "", ICONS.team],
+    ["queue", "Queue", count("waiting"), ICONS.queue],
+    ["you", you ? (you === me.value ? "You" : you) : "You", you ? (people[you]?.load || 0) : "", ICONS.you],
+    ["triage", "Triage", D.prs.filter(p => !p.draft && !p.priority_set).length + (D.open_issues || []).filter(i => !i.priority).length, ICONS.triage],
+    ["analytics", "Analytics", "", ICONS.analytics],
+  ].map(([k, label, n, icon]) => `<a href="#${k}${k === "you" && you ? "/" + encodeURIComponent(you) : ""}" class="${view === k ? "on" : ""}">${icon}${esc(label)}${n !== "" ? `<span class="count">${n}</span>` : ""}</a>`).join("");
+  for (const k of VIEWS) $(`v-${k}`).hidden = view !== k;
+  if (view === "team") renderTeam();
+  if (view === "queue") renderQueue(arg || "waiting");
+  if (view === "you") renderYou(you);
+  if (view === "triage") renderTriage(arg || "prs");
+  if (view === "analytics") { renderBacklog(); renderPriority(); renderIssues(); }
+}
+addEventListener("hashchange", () => { shown = 40; render(); });
+
+// Team view.
+function renderTeam() {
+  const lat = D.latency;
+  const stats = [
+    [count("waiting"), "PRs waiting on a review", "waiting", false, "⏳"],
+    [count("unreviewed"), "with no review yet", "unreviewed", false, "👀"],
+    [count("late"), "with a review past target", "late", true, "⏰"],
+    [count("noshepherd"), "ready PRs with no shepherd", "noshepherd", true, "🐑"],
+    [`${lat.median_hours ?? "–"} h`, `median first review, p90 ${lat.p90_hours ?? "–"} h (last ${lat.days} d)`, "", false, "⚡"],
+  ];
+  $("stats").innerHTML = stats.map(([v, label, f, bad, emoji]) =>
+    `<button class="stat${bad && v > 0 ? " bad" : ""}${f ? "" : " static"}" ${f ? `data-f="${f}"` : "disabled"}><span class="emo" aria-hidden="true">${emoji}</span><b>${esc(v)}</b><span>${esc(label)}</span></button>`).join("");
+  $("stats").querySelectorAll("[data-f]").forEach(b => b.onclick = () => location.hash = `queue/${b.dataset.f}`);
+  renderDaily();
+  renderAge();
+
+  const key = $("sort").value;
+  const order = {late: x => [x.late, x.load], load: x => [x.load, x.late], shep: x => [x.shepherd.length, x.load],
+                 active: x => [x.reviews + x.comments, x.load]}[key];
+  const isCore = x => core.has(x.login.toLowerCase());
+  const rows = Object.values(people).filter(x => isCore(x) || x.load || x.shepherd.length || x.reviews || x.comments)
+    .sort((a, b) => { const [a1, a2] = order(a), [b1, b2] = order(b); return b1 - a1 || b2 - a2 || a.login.localeCompare(b.login); });
+  const max = Math.max(1, ...rows.map(x => x.load));
+  // Review work bars are shares of everyone's review work over the window, so they add up to 100%.
+  const work = x => x.reviews + x.comments;
+  const plural = (n, word) => n === 1 ? word : `${word}s`;
+  const total = Math.max(1, Object.values(D.activity).reduce((n, a) => n + a.reviews + a.comments, 0));
+  const share = n => { const v = 100 * n / total; return !n ? "0%" : v < 1 ? "<1%" : `${Math.round(v)}%`; };
+  const row = x => {
+    const onTime = x.review.filter(r => !r.w.overdue).length, re = x.rereview.filter(r => !r.w.overdue).length;
+    const seg = (n, color) => n ? `<i style="width:${100 * n / max}%;background:${color}"></i>` : "";
+    const wseg = (n, color) => n ? `<i style="width:${100 * n / total}%;background:${color}"></i>` : "";
+    return `<div class="row" data-l="${esc(x.login)}">
+      <div class="who">${av(x.login)}<b>${nm(x.login)}</b></div>
+      <div class="load"><div class="track">${seg(x.late, "var(--late)")}${seg(onTime, "var(--due)")}${seg(re, "var(--bar)")}</div>
+        <em>${x.load ? `${x.load} pending${x.late ? `, <span class="late-txt">${x.late} late</span>` : ""}` : "nothing pending"}</em></div>
+      <div class="num"><b>${x.shepherd.length}</b> PRs</div>
+      <div class="load work"><div class="track">${wseg(x.reviews, "var(--s1)")}${wseg(x.comments, "var(--s2)")}</div>
+        <em><b>${x.reviews}</b> ${plural(x.reviews, "review")}, <b>${x.comments}</b> ${plural(x.comments, "comment")} · ${share(work(x))}</em></div></div>`;
+  };
+  const head = `<div class="head"><span>Person</span><span>Pending reviews</span><span>Shepherding</span><span>Review work, last ${D.activity_days} days, share of all</span></div>`;
+  // Core reviewers first, then everyone else; one bar scale for both so the groups compare.
+  const group = (name, list) => {
+    const sum = k => list.reduce((n, x) => n + (typeof x[k] === "number" ? x[k] : x[k].length), 0);
+    const late = sum("late");
+    return `<h3 class="group">${name}<small>${list.length} ${list.length === 1 ? "person" : "people"} · ${sum("load")} pending` +
+      `${late ? `, <span class="late-txt">${late} late</span>` : ""} · ${sum("shepherd")} shepherded · ` +
+      `${sum("reviews")} reviews, ${sum("comments")} comments (${share(sum("reviews") + sum("comments"))} of review work)</small></h3>` +
+      `<div class="card people">${head}${list.map(row).join("") || `<div class="empty">No review activity.</div>`}</div>`;
+  };
+  $("people").innerHTML = core.size
+    ? group("Core team", rows.filter(isCore)) + group("Everyone else", rows.filter(x => !isCore(x)))
+    : `<div class="card people">${head}${rows.map(row).join("") || `<div class="empty">No review activity.</div>`}</div>`;
+  $("people").querySelectorAll(".row").forEach(r => r.onclick = () => location.hash = `you/${encodeURIComponent(r.dataset.l)}`);
+  $("foot").textContent = `Reviews and comments: last ${D.activity_days} days, once per PR per day, on other people's PRs. ` +
+    `Waits are business days against the targets ${Object.entries(D.targets).map(([k, v]) => `${k} ${v} d`).join(", ")}; ` +
+    "a comment after a review request counts as a response.";
+}
+$("sort").onchange = renderTeam;
+
+// Charts: plain SVG, one axis each, hover readouts, and a table view for the daily series.
+const NS = "http://www.w3.org/2000/svg";
+const fmtDay = iso => new Date(iso + "T12:00:00Z").toLocaleDateString(undefined, {month: "short", day: "numeric", timeZone: "UTC"});
+// A clean axis: a round tick step with at most five ticks above zero.
+const niceAxis = v => { const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(s => v / s <= 5) || Math.ceil(v / 5000) * 1000;
+  return {max: Math.max(step, Math.ceil(v / step) * step), step}; };
+const topRounded = (x, y, w, h, r) => { r = Math.min(r, w / 2, h); return h <= 0 ? "" :
+  `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
+// Triage: grade PRs and issues with a priority and give issues a milestone. The page cannot write to GitHub, so it
+// turns picks into gh commands to copy. Picks are kept per repository in this browser.
+const TRIAGE_KEY = `review-dashboard-triage:${D.repo}`;
+let picks = {};
+try { picks = JSON.parse(store.get(TRIAGE_KEY) || "{}"); } catch (e) { picks = {}; }
+const savePicks = () => store.set(TRIAGE_KEY, JSON.stringify(picks));
+const PRIO_LABELS = {P0: ["B60205", "Urgent: blocks a release or users. First review within 1 business day."],
+                     P1: ["FBCA04", "Normal priority, the default. First review within 2 business days."],
+                     P2: ["0E8A16", "Can wait. First review within 5 business days."]};
+const generatedAt = Date.parse(D.generated_at);
+const milestones = ((D.planning || {}).milestones || []).slice().sort((a, b) => (a.due ? Date.parse(a.due) : Infinity) - (b.due ? Date.parse(b.due) : Infinity));
+const msLabel = m => `${m.title}${m.due ? ` (due ${fmtDay(m.due.slice(0, 10))}${Date.parse(m.due) < generatedAt ? ", past" : ""})` : ""}`;
+const issues = () => D.open_issues || [];
+const TRIAGE = [
+  ["prs", "PRs to grade", () => D.prs.filter(p => !p.draft && !p.priority_set).sort((a, b) => b.waiting_days - a.waiting_days), "pr"],
+  ["issues", "Issues to grade", () => issues().filter(i => !i.priority).sort((a, b) => Date.parse(b.created) - Date.parse(a.created)), "issue"],
+  ["schedule", "Issues with no milestone", () => issues().filter(i => !i.milestone).sort((a, b) => (a.priority || "P9").localeCompare(b.priority || "P9") || Date.parse(a.created) - Date.parse(b.created)), "issue"],
+  ["late", "Past their milestone", () => issues().filter(i => i.due && Date.parse(i.due) < generatedAt).sort((a, b) => Date.parse(a.due) - Date.parse(b.due)), "issue"],
+];
+
+function renderTriage(mode) {
+  const [key, , list, kind] = TRIAGE.find(t => t[0] === mode) || TRIAGE[0];
+  $("tchips").innerHTML = TRIAGE.map(([k, label, f]) =>
+    `<button class="chip${k === key ? " on" : ""}" data-t="${k}" style="--dot: ${k === "late" ? "var(--late)" : k === "prs" ? "var(--s1)" : "var(--s3)"}">${esc(label)}<b>${f().length}</b></button>`).join("");
+  $("tchips").querySelectorAll(".chip").forEach(c => c.onclick = () => location.hash = `triage/${c.dataset.t}`);
+  const scheduling = key === "schedule" || key === "late";
+  const items = list();
+  $("tlist").innerHTML = items.map(x => {
+    const id = `${kind}:${x.number}`, pick = picks[id] || {};
+    const age = Math.round((generatedAt - Date.parse(kind === "pr" ? x.updated : x.created)) / 864e5);
+    const meta = kind === "pr"
+      ? `<span>by ${nm(x.author)}</span><span>${x.size} lines</span><span>${x.waiting_reason ? `waiting ${days(x.waiting_days)}` : esc(x.decision || "")}</span>`
+      : `<span>by ${nm(x.author)}</span><span>opened ${age} d ago</span>${x.priority ? `<span>${esc(x.priority)}</span>` : ""}` +
+        `${x.milestone ? `<span>${esc(x.milestone)}${x.due ? `, due ${fmtDay(x.due.slice(0, 10))}` : ""}</span>` : ""}` +
+        `${x.responded ? "" : '<span class="tag ext">no response</span>'}${x.labels.slice(0, 3).map(l => `<span class="tag">${esc(l)}</span>`).join("")}`;
+    const ctl = scheduling
+      ? `<select data-id="${id}" data-k="milestone"><option value="">Milestone…</option>${milestones.map(m => `<option${pick.milestone === m.title ? " selected" : ""} value="${esc(m.title)}">${esc(msLabel(m))}</option>`).join("")}</select>`
+      : `${x.proposed ? `<span class="hint">bot suggests ${esc(x.proposed)}</span>` : ""}${["P0", "P1", "P2"].map(v => `<button class="pick${pick.priority === v ? " on" : ""}" data-id="${id}" data-k="priority" data-v="${v}">${v}</button>`).join("")}`;
+    return `<div class="tri${pick.priority || pick.milestone ? " picked" : ""}"><div><a class="title" href="${esc(x.url)}" target="_blank" rel="noopener"><span class="n">#${x.number}</span>${esc(x.title)}</a>
+      <div class="meta">${meta}</div></div><div class="ctl">${ctl}</div></div>`;
+  }).join("") || `<div class="empty">${scheduling ? (milestones.length ? "Every open issue has a milestone." : "No open milestones in this repository.") : "Nothing left to grade."}</div>`;
+  const set = (id, k, v) => { picks[id] = {...picks[id], [k]: picks[id]?.[k] === v ? undefined : v}; if (!picks[id].priority && !picks[id].milestone) delete picks[id]; savePicks(); renderTriage(key); };
+  $("tlist").querySelectorAll(".pick").forEach(b => b.onclick = () => set(b.dataset.id, "priority", b.dataset.v));
+  $("tlist").querySelectorAll("select").forEach(sel => sel.onchange = () => set(sel.dataset.id, "milestone", sel.value || picks[sel.dataset.id]?.milestone));
+  renderCommands();
+}
+
+// The gh commands for every pick, creating any priority label the repository does not have yet.
+function renderCommands() {
+  const box = $("cmds"), ids = Object.keys(picks);
+  if (!ids.length) { box.hidden = true; return; }
+  const R = D.repo, have = new Set((D.planning || {}).priority_labels || []), q = v => `"${v.replace(/(["\\$`])/g, "\\$1")}"`;
+  const used = [...new Set(ids.map(id => picks[id].priority).filter(Boolean))].sort();
+  const lines = used.filter(p => !have.has(`priority:${p}`))
+    .map(p => `gh label create ${q(`priority:${p}`)} --repo ${R} --color ${PRIO_LABELS[p][0]} --description ${q(PRIO_LABELS[p][1])}`);
+  for (const id of ids.sort((a, b) => a.localeCompare(b, undefined, {numeric: true}))) {
+    const [kind, n] = id.split(":"), pick = picks[id];
+    const item = kind === "pr" ? D.prs.find(p => String(p.number) === n) : issues().find(i => String(i.number) === n);
+    let args = "";
+    if (pick.priority) args += ` --add-label ${q(`priority:${pick.priority}`)}${item?.proposed ? ` --remove-label ${q(`priority:proposed:${item.proposed}`)}` : ""}`;
+    if (pick.milestone) args += ` --milestone ${q(pick.milestone)}`;
+    lines.push(`gh ${kind} edit ${n} --repo ${R}${args}`);
+  }
+  box.hidden = false;
+  box.innerHTML = `<div class="head"><b>${ids.length} ${ids.length === 1 ? "pick" : "picks"} to apply</b>
+    <button class="ghost" id="ccopy">Copy commands</button><button class="ghost" id="cclear">Clear picks</button></div><pre id="cpre">${esc(lines.join("\n"))}</pre>`;
+  $("ccopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(lines.join("\n")); $("ccopy").textContent = "Copied"; }
+    catch (e) { const r = document.createRange(); r.selectNodeContents($("cpre")); getSelection().removeAllRanges(); getSelection().addRange(r); $("ccopy").textContent = "Selected, press Cmd+C"; }
+  };
+  $("cclear").onclick = () => { if (confirm(`Clear all ${ids.length} picks?`)) { picks = {}; savePicks(); render(); } };
+}
+
+// Open PRs that still need to merge, split by priority, and how many of them are approved and only need the merge.
+function renderPriority() {
+  const card = $("c-prio"), ready = D.prs.filter(p => !p.draft);
+  const P = [["P0", "var(--late)"], ["P1", "var(--s3)"], ["P2", "var(--s2)"]];
+  const rows = P.map(([k, c]) => {
+    const list = ready.filter(p => p.priority === k);
+    return {k, c, n: list.length, approved: list.filter(p => p.decision === "APPROVED").length, target: D.targets[k]};
+  });
+  const total = Math.max(1, ready.length), pct = n => `${Math.round(100 * n / total)}%`;
+  const labelled = ready.filter(p => p.priority !== "P1").length;
+  card.innerHTML = `<h3>Open PRs waiting to merge, by priority</h3>
+    <p class="sub">${ready.length} ready PRs (drafts left out). Priority comes from the priority:P0/P1/P2 labels; PRs without one count as P1${labelled ? "" : ", which is every PR today"}.</p>
+    <div class="prio-bar">${rows.filter(r => r.n).map(r => `<i title="${r.k}: ${r.n} PRs, ${pct(r.n)}" style="width:${100 * r.n / total}%;background:${r.c}"></i>`).join("")}</div>
+    <div class="prio-rows">${rows.map(r => `<div><i class="dot" style="background:${r.c}"></i><b>${r.n}</b>
+      <span><strong>${r.k}</strong> · ${pct(r.n)} of ready PRs · ${r.approved} approved, ready to merge · target ${r.target} business ${r.target === 1 ? "day" : "days"}</span></div>`).join("")}</div>`;
+}
+
+// Issues: today's counts, open issues over time, and issues opened against closed per day.
+function renderIssues() {
+  const I = D.issues, card = $("c-issues");
+  if (!I) { $("i-stats").innerHTML = ""; card.innerHTML = `<div class="empty">No issue data in this build.</div>`; return; }
+  const hist = (D.history || []).filter(h => h.issues_open != null), now = hist[hist.length - 1];
+  const target = now ? new Date(Date.parse(now.date) - 30 * 864e5).toISOString().slice(0, 10) : "";
+  const then = hist.find(h => h.date >= target);
+  const delta = then && then !== now ? `, ${now.issues_open - then.issues_open > 0 ? "+" : ""}${now.issues_open - then.issues_open} since ${fmtDay(then.date)}` : "";
+  const sum = k => I.daily.reduce((n, d) => n + d[k], 0);
+  const cards = [
+    [I.open, `open issues${delta}`, "🐞"],
+    [I.no_response, "open issues nobody but the author has commented on", "💬"],
+    [I.unlabeled, `open issues with no label, ${I.unassigned} with no assignee`, "🏷️"],
+    [sum("opened") ? (sum("closed") / sum("opened")).toFixed(2) : "–", `issues closed per issue opened, last ${I.daily.length} d (${sum("opened")} opened, ${sum("closed")} closed)`, "⚖️"],
+  ];
+  $("i-stats").innerHTML = cards.map(([v, label, emoji]) =>
+    `<div class="stat static"><span class="emo" aria-hidden="true">${emoji}</span><b>${esc(v)}</b><span>${esc(label)}</span></div>`).join("");
+  const avg = list => list.map((_, i) => i < 6 || i === list.length - 1 ? null : list.slice(i - 6, i + 1).reduce((a, b) => a + b, 0) / 7);
+  const opened = avg(I.daily.map(d => d.opened)), closed = avg(I.daily.map(d => d.closed));
+  const flow = I.daily.map((d, i) => ({date: d.date, opened: opened[i], closed: closed[i], opened_n: d.opened, closed_n: d.closed}));
+  card.innerHTML = `<h3>Issues over time</h3><p class="sub">Open issues at the end of each day (UTC); dashed days are rebuilt from issue timestamps. Below, issues opened and closed per day, 7-day average.</p>
+    <div class="keys"><span><i class="line" style="background:var(--ink)"></i>Open issues</span><span><i class="line" style="background:var(--s3)"></i>Opened, 7-day average</span><span><i class="line" style="background:var(--s1)"></i>Closed, 7-day average</span></div>`;
+  linePanel(card, hist, [["issues_open", "open issues", "var(--ink)"]], {H: 170, label: "Open issues", dashed: h => !h.issues_no_response && h.issues_no_response !== 0});
+  linePanel(card, flow, [["opened", "opened, 7-day avg", "var(--s3)"], ["closed", "closed, 7-day avg", "var(--s1)"]],
+    {H: 150, label: "Opened and closed per day, 7-day average", digits: 1, extra: d => `${d.opened_n} opened, ${d.closed_n} closed that day`});
+}
+
+// One line panel with a shared hover readout. rows: [{date, ...}]; series: [[key, label, color]].
+function linePanel(card, rows, series, {H, label, dashed = () => false, digits = 0, extra = null}) {
+  if (rows.length < 2) { card.insertAdjacentHTML("beforeend", `<div class="empty">${esc(label)}: not enough days yet.</div>`); return; }
+  const W = Math.max(320, card.clientWidth - 36), L = 30, T = 16, B = 22, pw = W - L, ph = H - T - B;
+  const slot = pw / rows.length, cx = i => L + i * slot + slot / 2;
+  const axis = niceAxis(Math.max(1, ...rows.flatMap(r => series.map(([k]) => r[k] ?? 0)))), y = v => T + ph - v / axis.max * ph;
+  let g = `<text x="${L}" y="10">${esc(label)}</text>`;
+  for (let v = 0; v <= axis.max; v += axis.step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  g += `<rect class="hover band" x="0" y="${T}" width="${slot}" height="${ph}" opacity="0"/>`;
+  for (const [k, , c] of series) {
+    // Dashed while rows are rebuilt, solid after; the solid part starts at the last dashed point so they join.
+    let dash = "", solid = "", lastDashed = null;
+    rows.forEach((r, i) => {
+      if (r[k] == null) return;
+      const pt = `${cx(i)},${y(r[k])}`;
+      if (dashed(r)) { dash += `${dash ? "L" : "M"}${pt}`; lastDashed = pt; return; }
+      if (!solid && lastDashed) solid = `M${lastDashed}`;
+      solid += `${solid ? "L" : "M"}${pt}`;
+    });
+    if (dash) g += `<path d="${dash}" fill="none" stroke="${c}" stroke-width="1.6" stroke-dasharray="4 3" opacity=".75"/>`;
+    if (solid) g += `<path d="${solid}" fill="none" stroke="${c}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  const every = Math.max(1, Math.round(rows.length / 6));
+  g += rows.map((r, i) => (i % every === 0 && rows.length - 1 - i >= every / 2) || i === rows.length - 1
+    ? `<text x="${cx(i)}" y="${H - 6}" text-anchor="middle">${fmtDay(r.date)}</text>` : "").join("");
+  g += `<rect class="hit" x="${L}" y="${T}" width="${pw}" height="${ph}"/>`;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.innerHTML = g;
+  card.appendChild(svg);
+  const band = svg.querySelector(".band"), hit = svg.querySelector(".hit");
+  hit.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(rows.length - 1, Math.floor((sx - L) / slot))), row = rows[i];
+    band.setAttribute("x", L + i * slot); band.setAttribute("opacity", 1);
+    const c = card.getBoundingClientRect();
+    tipShow(card, `<div class="d">${fmtDay(row.date)}${dashed(row) ? " (rebuilt)" : ""}</div>` +
+      series.filter(([k]) => row[k] != null).map(([k, lab, col]) => `<div class="r"><i style="background:${col}"></i><b>${row[k].toFixed(digits)}</b><span>${lab}</span></div>`).join("") +
+      (extra ? `<div class="d">${extra(row)}</div>` : ""),
+      cx(i) * r.width / W + (r.left - c.left), r.top - c.top + T);
+  });
+  hit.addEventListener("pointerleave", () => { band.setAttribute("opacity", 0); tipHide(card); });
+}
+
+// Headline trends for the Analytics tab: today against 30 days ago, and throughput over the daily window.
+function renderTrendStats(hist, since) {
+  const now = hist[hist.length - 1], target = new Date(Date.parse(now.date) - 30 * 864e5).toISOString().slice(0, 10);
+  const then = hist.find(h => h.date >= target) || hist[0];
+  const delta = k => now[k] == null || then[k] == null || then === now ? "" : `, ${now[k] - then[k] > 0 ? "+" : ""}${now[k] - then[k]} since ${fmtDay(then.date)}`;
+  const sum = k => (D.daily || []).reduce((n, d) => n + (d[k] || 0), 0), opened = sum("opened"), done = sum("merged") + sum("closed");
+  const cards = [
+    [now.ready, `ready PRs open${delta("ready")}`, "📦"],
+    [now.unreviewed, `with no review yet${delta("unreviewed")}`, "👀"],
+    [opened ? (done / opened).toFixed(2) : "–", `PRs merged or closed per PR opened, last ${(D.daily || []).length} d (above 1 shrinks the queue)`, "⚖️"],
+    [since || "–", since ? "full daily snapshots since; earlier days are rebuilt" : "no tracked days yet", "📅"],
+  ];
+  $("a-stats").innerHTML = cards.map(([v, label, emoji]) =>
+    `<div class="stat static"><span class="emo" aria-hidden="true">${emoji}</span><b>${esc(v)}</b><span>${esc(label)}</span></div>`).join("");
+}
+
+// Queue size per day from the saved snapshots; the first days may be rebuilt from GitHub and approximate.
+function renderBacklog() {
+  const card = $("c-backlog"), hist = D.history || [];
+  if (hist.length < 2) { card.innerHTML = `<div class="empty">Not enough history yet: it grows by one day per day.</div>`; return; }
+  const S = [["ready", "Ready PRs open", "var(--ink)"], ["waiting", "Waiting on a review", "var(--s1)"],
+             ["unreviewed", "No review yet", "var(--s3)"], ["late", "With a review past target", "var(--s2)"]];
+  const live = hist.findIndex(h => !h.approx), approxN = live < 0 ? hist.length : live;
+  const points = k => hist.filter(h => h[k] != null).length;
+  const since = live < 0 ? "" : fmtDay(hist[live].date);
+  renderTrendStats(hist, since);
+  card.innerHTML = `<h3>Review backlog over time</h3>
+    <p class="sub">Ready PRs at the end of each day (UTC).${approxN ? ` Dashed lines are rebuilt from GitHub timestamps and approximate; tracking${since ? ` started ${since}` : " has not started yet"}.` : ""}</p>
+    <div class="keys">${S.map(([k, label, c]) => `<span><i class="line" style="background:${c}"></i>${label}${points(k) < 2 && since ? ` <em class="soon">(tracked from ${since})</em>` : ""}</span>`).join("")}</div>`;
+  const W = Math.max(320, card.clientWidth - 36), H = 280, L = 30, T = 18, B = 22, pw = W - L, ph = H - T - B;
+  const slot = pw / hist.length, cx = i => L + i * slot + slot / 2;
+  const axis = niceAxis(Math.max(1, ...hist.flatMap(h => S.map(([k]) => h[k] ?? 0)))), y = v => T + ph - v / axis.max * ph;
+  let g = "";
+  for (let v = 0; v <= axis.max; v += axis.step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  g += `<rect class="hover band" x="0" y="${T}" width="${slot}" height="${ph}" opacity="0"/>`;
+  if (approxN && live >= 0) {
+    const x = L + live * slot;
+    g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${T + ph}" stroke="var(--faint)" stroke-dasharray="2 3"/>` +
+      `<text x="${x - 6}" y="${T - 6}" text-anchor="end">tracking starts</text>`;
+  }
+  // Approximate days dashed, tracked days solid; the solid part starts at the last approximate point so they join.
+  const path = (k, from, to) => {
+    let d = "", pen = false;
+    for (let i = from; i <= to; i++) { const v = hist[i][k]; if (v == null) { pen = false; continue; } d += `${pen ? "L" : "M"}${cx(i)},${y(v)}`; pen = true; }
+    return d;
+  };
+  for (const [k, , c] of S) {
+    const end = hist.length - 1, cut = live < 0 ? end : live;
+    const dashed = path(k, 0, cut), solid = live < 0 ? "" : path(k, Math.max(0, live - 1), end);
+    if (dashed) g += `<path d="${dashed}" fill="none" stroke="${c}" stroke-width="1.6" stroke-dasharray="4 3" opacity=".75" stroke-linejoin="round"/>`;
+    if (solid) g += `<path d="${solid}" fill="none" stroke="${c}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    let last = -1; hist.forEach((h, i) => { if (h[k] != null) last = i; });
+    if (points(k) === 1 && last >= 0) g += `<circle cx="${cx(last)}" cy="${y(hist[last][k])}" r="3.5" fill="${c}"/>`;
+  }
+  const every = Math.max(1, Math.round(hist.length / 6));
+  g += hist.map((h, i) => (i % every === 0 && hist.length - 1 - i >= every / 2) || i === hist.length - 1
+    ? `<text x="${cx(i)}" y="${H - 6}" text-anchor="middle">${fmtDay(h.date)}</text>` : "").join("");
+  g += `<rect class="hit" x="${L}" y="${T}" width="${pw}" height="${ph}"/>`;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.innerHTML = g;
+  card.appendChild(svg);
+  const band = svg.querySelector(".band"), hit = svg.querySelector(".hit");
+  hit.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(hist.length - 1, Math.floor((sx - L) / slot))), h = hist[i];
+    band.setAttribute("x", L + i * slot); band.setAttribute("opacity", 1);
+    const c = card.getBoundingClientRect();
+    tipShow(card, `<div class="d">${fmtDay(h.date)}${h.approx ? " (approximate)" : ""}</div>` +
+      S.filter(([k]) => h[k] != null).map(([k, label, col]) => `<div class="r"><i style="background:${col}"></i><b>${h[k]}</b><span>${label.replace(/^[A-Z][a-z]/, m => m.toLowerCase())}</span></div>`).join(""),
+      cx(i) * r.width / W + (r.left - c.left), r.top - c.top + T);
+  });
+  hit.addEventListener("pointerleave", () => { band.setAttribute("opacity", 0); tipHide(card); });
+  const cell = v => `<td>${v ?? "–"}</td>`;
+  const det = document.createElement("details");
+  det.innerHTML = `<summary>Show as table</summary><div class="scroll"><table><tr><th>Day</th><th>Open</th><th>Ready</th><th>Waiting</th><th>No review yet</th><th>Past target</th><th>No shepherd</th></tr>` +
+    hist.map(h => `<tr><td>${fmtDay(h.date)}${h.approx ? "*" : ""}</td>${["open", "ready", "waiting", "unreviewed", "late", "noshepherd"].map(k => cell(h[k])).join("")}</tr>`).reverse().join("") +
+    `</table></div>${approxN ? "<p>* rebuilt from GitHub timestamps, approximate.</p>" : ""}`;
+  card.appendChild(det);
+}
+
+function tipShow(card, html, x, y) {
+  let t = card.querySelector(".tip");
+  if (!t) { t = document.createElement("div"); t.className = "tip"; card.appendChild(t); }
+  t.innerHTML = html; t.hidden = false;
+  const box = card.getBoundingClientRect(), w = t.offsetWidth;
+  t.style.left = `${Math.min(Math.max(8, x - w / 2), box.width - w - 8)}px`;
+  t.style.top = `${Math.max(8, y - t.offsetHeight - 12)}px`;
+}
+const tipHide = card => { const t = card.querySelector(".tip"); if (t) t.hidden = true; };
+
+function renderDaily() {
+  const card = $("c-daily");
+  const days = D.daily || [];
+  if (!days.length) { card.innerHTML = ""; card.hidden = true; return; }
+  const total = days.map(d => d.reviews + d.comments), opened = days.map(d => d.opened || 0), merged = days.map(d => d.merged || 0), closed = days.map(d => d.closed || 0);
+  // Trailing 7-day averages; today is partial, so it is left out.
+  const trail = list => list.map((_, i) => i < 6 || i === days.length - 1 ? null : list.slice(i - 6, i + 1).reduce((a, b) => a + b, 0) / 7);
+  const avgOpen = trail(opened), avgMerged = trail(merged), avgClosed = trail(closed);
+  const sum = k => days.reduce((a, d) => a + (d[k] || 0), 0);
+  card.innerHTML = `<h3>Review work, and PRs opened against merged and closed</h3>
+    <p class="sub">Last ${days.length} days: ${sum("opened")} PRs opened, ${sum("merged")} merged, ${sum("closed")} closed without merging. Today is partial.</p>
+    <div class="keys"><span><i style="background: var(--s1)"></i>Reviews</span><span><i style="background: var(--s2)"></i>Comments</span>
+      <span><i class="line" style="background: var(--s3)"></i>PRs opened, 7-day average</span>
+      <span><i class="line" style="background: var(--ink)"></i>PRs merged, 7-day average</span>
+      <span><i class="line" style="background: repeating-linear-gradient(90deg, var(--sub) 0 4px, transparent 4px 7px)"></i>PRs closed without merging, 7-day average</span></div>`;
+  const W = Math.max(320, card.clientWidth - 36), L = 30, pw = W - L, slot = pw / days.length;
+  const bw = Math.min(24, Math.max(2, slot - 2)), cx = i => L + i * slot + slot / 2;
+  const panel = (H, B, top, label, draw) => {
+    const T = 16, ph = H - B - T, axis = niceAxis(Math.max(top, 1)), y = v => T + ph - (v / axis.max) * ph;
+    let g = `<text x="${L}" y="10">${label}</text>`;
+    for (let v = 0; v <= axis.max; v += axis.step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+    g += `<rect class="hover band" x="0" y="${T}" width="${slot}" height="${ph}" opacity="0"/>` + draw(y, T, ph);
+    g += `<rect class="hit" x="${L}" y="${T}" width="${pw}" height="${ph}"/>`;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.innerHTML = g;
+    card.appendChild(svg);
+    return {svg, H, y};
+  };
+  const work = panel(150, 6, Math.max(...total), "Reviews and comments per day", (y, T, ph) => days.map((d, i) => {
+    const x = cx(i) - bw / 2, base = T + ph, hr = base - y(d.reviews), hc = base - y(d.comments), gap = d.reviews && d.comments ? 2 : 0;
+    return (d.reviews ? `<path d="${d.comments ? `M${x},${base}V${base - hr}H${x + bw}V${base}Z` : topRounded(x, base - hr, bw, hr, 4)}" fill="var(--s1)"/>` : "") +
+      (d.comments ? `<path d="${topRounded(x, base - hr - hc - gap, bw, hc, 4)}" fill="var(--s2)"/>` : "");
+  }).join(""));
+  const flow = panel(140, 22, Math.max(...avgOpen.filter(v => v != null), ...avgMerged.filter(v => v != null), ...avgClosed.filter(v => v != null)), "PRs opened, merged and closed, 7-day average", (y) => {
+    const line = (series, color, dash = "") => {
+      const pts = series.map((v, i) => v == null ? null : [cx(i), y(v)]).filter(Boolean);
+      return pts.length > 1 ? `<path d="M${pts.map(p => p.join(",")).join("L")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>` : "";
+    };
+    const dates = days.map((d, i) => (i % 14 === 0 && days.length - 1 - i >= 7) || i === days.length - 1
+      ? `<text x="${cx(i)}" y="${140 - 6}" text-anchor="middle">${fmtDay(d.date)}</text>` : "").join("");
+    return line(avgClosed, "var(--sub)", "4 3") + line(avgOpen, "var(--s3)") + line(avgMerged, "var(--ink)") + dates;
+  });
+  const row = (c, v, label) => `<div class="r"><i style="background:${c}"></i><b>${v}</b><span>${label}</span></div>`;
+  const show = (panelInfo, ev) => {
+    const r = panelInfo.svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(days.length - 1, Math.floor((sx - L) / slot))), d = days[i];
+    for (const p of [work, flow]) { const band = p.svg.querySelector(".band"); band.setAttribute("x", L + i * slot); band.setAttribute("opacity", 1); }
+    const c = card.getBoundingClientRect();
+    tipShow(card, `<div class="d">${fmtDay(d.date)}${i === days.length - 1 ? " (so far)" : ""}</div>` +
+      row("var(--s1)", d.reviews, "reviews") + row("var(--s2)", d.comments, "comments") +
+      row("var(--s3)", opened[i], "PRs opened") + row("var(--ink)", merged[i], "PRs merged") + row("var(--sub)", closed[i], "closed without merging") +
+      (avgOpen[i] != null ? row("var(--s3)", avgOpen[i].toFixed(1), "opened, 7-day avg") + row("var(--ink)", avgMerged[i].toFixed(1), "merged, 7-day avg") +
+        row("var(--sub)", avgClosed[i].toFixed(1), "closed, 7-day avg") : ""),
+      cx(i) * r.width / W + (r.left - c.left), r.top - c.top);
+  };
+  for (const p of [work, flow]) {
+    const hit = p.svg.querySelector(".hit");
+    hit.addEventListener("pointermove", ev => show(p, ev));
+    hit.addEventListener("pointerleave", () => { for (const q of [work, flow]) q.svg.querySelector(".band").setAttribute("opacity", 0); tipHide(card); });
+  }
+  const det = document.createElement("details");
+  det.innerHTML = `<summary>Show as table</summary><div class="scroll"><table><tr><th>Day</th><th>Reviews</th><th>Comments</th><th>Opened</th><th>Merged</th><th>Closed unmerged</th><th>Opened, 7-day avg</th><th>Merged, 7-day avg</th><th>Closed, 7-day avg</th></tr>` +
+    days.map((d, i) => `<tr><td>${fmtDay(d.date)}</td><td>${d.reviews}</td><td>${d.comments}</td><td>${opened[i]}</td><td>${merged[i]}</td><td>${d.closed || 0}</td>` +
+      `<td>${avgOpen[i] == null ? "–" : avgOpen[i].toFixed(1)}</td><td>${avgMerged[i] == null ? "–" : avgMerged[i].toFixed(1)}</td><td>${avgClosed[i] == null ? "–" : avgClosed[i].toFixed(1)}</td></tr>`).reverse().join("") + "</table></div>";
+  card.appendChild(det);
+}
+
+function renderAge() {
+  const card = $("c-age");
+  const waiting = D.prs.filter(p => !p.draft && p.waiting_reason);
+  const buckets = [["up to 2", 0, 2], ["3–5", 2, 5], ["6–10", 5, 10], ["11–20", 10, 20], ["over 20", 20, Infinity]]
+    .map(([label, lo, hi]) => ({label, n: waiting.filter(p => p.waiting_days > lo - (lo === 0 ? 1 : 0) && p.waiting_days <= hi).length}));
+  card.innerHTML = `<h3>How long PRs have waited</h3><p class="sub">${waiting.length} ready PRs waiting on a review, by business days. Click a column for the list.</p>`;
+  const W = Math.max(240, card.clientWidth - 36), H = 290, B = 22, T = 18;
+  const max = Math.max(...buckets.map(b => b.n), 1), ph = H - B - T, slot = W / buckets.length, bw = Math.min(24, slot * .55);
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
+  let g = `<line x1="0" x2="${W}" y1="${T + ph}" y2="${T + ph}" stroke="var(--grid)"/>`;
+  buckets.forEach((b, i) => {
+    const h = (b.n / max) * ph, x = i * slot + (slot - bw) / 2;
+    g += `<g class="col" data-i="${i}"><rect class="hit" x="${i * slot}" y="0" width="${slot}" height="${H}"/>
+      <path d="${topRounded(x, T + ph - h, bw, h, 4)}" fill="var(--s2)"/>
+      <text class="cap" x="${x + bw / 2}" y="${T + ph - h - 6}" text-anchor="middle">${b.n}</text>
+      <text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${b.label}</text></g>`;
+  });
+  svg.innerHTML = g;
+  card.appendChild(svg);
+  svg.querySelectorAll(".col").forEach(c => {
+    const b = buckets[c.dataset.i];
+    c.style.cursor = "pointer";
+    c.addEventListener("pointermove", ev => tipShow(card, `<div class="d">${b.label} business days</div><div class="r"><b>${b.n}</b><span>PRs waiting</span></div>`,
+      ev.clientX - card.getBoundingClientRect().left, ev.clientY - card.getBoundingClientRect().top));
+    c.addEventListener("pointerleave", () => tipHide(card));
+    c.addEventListener("click", () => { location.hash = "queue/waiting"; });
+  });
+}
+// Charts are drawn at their card's width, so redraw them whenever the page's width changes. Watching the layout
+// rather than the window also catches embedding panes that resize without a window resize event.
+let resizeTimer, lastWidth = 0;
+new ResizeObserver(([entry]) => {
+  const width = Math.round(entry.contentRect.width);
+  if (width === lastWidth) return;
+  lastWidth = width;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const v = route().view;
+    if (v === "team") { renderDaily(); renderAge(); }
+    if (v === "analytics") { renderBacklog(); renderIssues(); }
+  }, 150);
+}).observe(document.querySelector("main"));
+
+// Queue view.
+let shown = 40;
+function prRow(p) {
+  const reviewer = w => {
+    const cls = w.overdue ? "late" : w.commented ? "said" : "";
+    return `<span class="rv ${cls}" title="${esc(w.reviewer)}${whois(w.reviewer) ? ` · ${esc(whois(w.reviewer))}` : ""}: requested ${days(w.waiting)} ago${w.commented ? ", commented" : ""}${w.overdue ? ", past target" : ""}">${av(w.reviewer, "sm", false)}</span>`;
+  };
+  const done = p.reviewers_done.filter(r => !p.requested.some(w => w.reviewer === r))
+    .map(r => `<span class="rv done" title="${esc(r)}${whois(r) ? ` · ${esc(whois(r))}` : ""}: reviewed">${av(r, "sm", false)}</span>`);
+  const revs = p.requested.map(reviewer).join("") + done.join("") + p.team_requests.map(t => `<span class="team">${esc(t)}</span>`).join("");
+  const age = p.draft ? p.age_days : p.waiting_days;
+  return `<div class="pr">
+    <span class="prio ${p.priority.toLowerCase()}">${esc(p.priority)}</span>
+    <div><a class="title" href="${esc(p.url)}" target="_blank" rel="noopener"><span class="n">#${p.number}</span>${esc(p.title)}</a>
+      <div class="meta"><span>by ${nm(p.author)}</span>${p.internal ? "" : '<span class="tag ext">external</span>'}
+        ${p.draft ? '<span class="tag">draft</span>' : ""}
+        <span>${p.shepherds.length ? `shepherd ${esc(p.shepherds.join(", "))}` : '<span class="none">no shepherd</span>'}</span>
+        ${p.waiting_reason ? `<span>${esc(p.waiting_reason)}</span>` : ""}
+        <span>${p.size} lines</span>${FAILING.has(p.ci) ? '<span class="late-txt">CI failing</span>' : ""}</div></div>
+    <div class="revs">${revs || (p.draft ? "" : '<span class="none">no reviewer</span>')}</div>
+    <span class="age ${p.draft ? "" : ageClass(age, p.target)}" title="${p.draft ? "open for" : "waiting for"} ${days(age)}">${days(age)}</span></div>`;
+}
+function renderQueue(filter) {
+  const q = ($("q")?.value || "").toLowerCase();
+  $("chips").innerHTML = FILTERS.map(([k, label]) =>
+    `<button class="chip${k === filter ? " on" : ""}" data-f="${k}" style="--dot: ${DOTS[k]}">${esc(label)}<b>${count(k)}</b></button>`).join("") +
+    `<label class="search">${ICONS.search}<input id="q" type="search" placeholder="Search title, number or person  ( / )" value="${esc(q)}"></label>`;
+  $("chips").querySelectorAll(".chip").forEach(c => c.onclick = () => location.hash = `queue/${c.dataset.f}`);
+  $("q").oninput = () => { shown = 40; renderQueue(filter); $("q").focus(); $("q").setSelectionRange(9e9, 9e9); };
+  const test = (FILTERS.find(f => f[0] === filter) || FILTERS[0])[2];
+  const involved = p => [p.number, p.title, p.author, ...p.shepherds, ...p.requested.map(w => w.reviewer), ...p.reviewers_done].join(" ").toLowerCase();
+  const list = D.prs.filter(p => test(p) && (!q || involved(p).includes(q)))
+    .sort((a, b) => (b.draft ? b.age_days : b.waiting_days) - (a.draft ? a.age_days : a.waiting_days));
+  $("queue").innerHTML = list.length
+    ? list.slice(0, shown).map(prRow).join("") + (list.length > shown ? `<button class="more" id="more">Show ${list.length - shown} more</button>` : "")
+    : `<div class="empty">No PRs match.</div>`;
+  if ($("more")) $("more").onclick = () => { shown += 60; renderQueue(filter); };
+}
+
+// You view.
+function shepherdAction(p) {
+  if (!p.requested.length && !p.team_requests.length && !p.reviewers_done.length) return ["Request reviewers", true];
+  if (p.decision === "CHANGES_REQUESTED" && !p.waiting_reason) return ["Address review feedback", false];
+  if (FAILING.has(p.ci)) return ["Fix failing CI", true];
+  if (p.decision === "APPROVED") return ["Approved, ready to merge", false];
+  if (late(p)) return ["Reviewers past target: nudge or reassign", true];
+  return ["Waiting on reviewers", false];
+}
+function renderYou(login) {
+  const view = $("v-you");
+  if (!login) {
+    view.innerHTML = `<div class="card empty">Choose yourself in the header to see what is waiting on you.</div>`;
+    return;
+  }
+  const x = people[login] || {login, shepherd: [], review: [], rereview: [], ...(D.activity[login] || none), late: 0, load: 0};
+  const item = (p, sub, right = "") => `<div class="item"><a class="t" href="${esc(p.url)}" target="_blank" rel="noopener"><span class="n">#${p.number}</span>${esc(p.title)}</a>
+    <div class="m">${sub}${right}</div></div>`;
+  const waitTag = w => `<span class="age ${w.overdue ? "late" : w.commented ? "due" : ""}">${days(w.waiting)}${w.commented ? " · commented" : ""}</span>`;
+  const col = (title, items, empty) => `<div class="card"><h4>${title}<span>${items.length}</span></h4>${items.join("") || `<div class="empty">${empty}</div>`}</div>`;
+  const review = [...x.review].sort((a, b) => b.w.overdue - a.w.overdue || b.w.waiting - a.w.waiting)
+    .map(({p, w}) => item(p, `<span>by ${nm(p.author)}</span><span>${p.size} lines</span><span>${esc(p.priority)}</span>`, waitTag(w)));
+  const rereview = [...x.rereview].sort((a, b) => b.w.waiting - a.w.waiting)
+    .map(({p, w}) => item(p, `<span>by ${nm(p.author)}</span><span>new commits</span>`, waitTag(w)));
+  const shep = x.shepherd.map(p => { const [a, bad] = shepherdAction(p); return {p, a, bad}; })
+    .sort((a, b) => b.bad - a.bad || b.p.waiting_days - a.p.waiting_days)
+    .map(({p, a, bad}) => item(p, `<span class="act${bad ? " late" : ""}">${esc(a)}</span>`));
+  view.innerHTML = `<div class="hello">${av(login, "lg")}<div><h3>${esc(login)}</h3>${whois(login) ? `<div class="alias">${esc(whois(login))}</div>` : ""}
+      <p>${x.load ? `${x.load} reviews pending${x.late ? `, <span class="late-txt">${x.late} past target</span>` : ""}` : "No reviews pending"} ·
+      ${x.shepherd.length} shepherded · ${x.reviews} reviews and ${x.comments} comments in ${D.activity_days} d</p></div>${spark(login)}</div>
+    <div class="cols">${col("To review", review, "Nothing requested from you.")}${col("Re-review after new commits", rereview, "Nothing to re-review.")}
+    ${col("You shepherd", shep, "No ready PRs assigned to you.")}</div>`;
+}
+
+// Pending reviews per tracked day for one person, from the saved snapshots.
+function spark(login) {
+  const rows = (D.history || []).filter(h => h.people);
+  if (rows.length < 2) return "";
+  const vals = rows.map(h => (h.people[login] || [0, 0])), W = 160, H = 36;
+  const max = Math.max(1, ...vals.map(v => v[0])), x = i => 2 + i * (W - 4) / (rows.length - 1), y = v => H - 3 - v / max * (H - 6);
+  const line = k => vals.map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v[k])}`).join("");
+  return `<div class="spark" title="Pending reviews per day since tracking started"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+    <path d="${line(0)}" fill="none" stroke="var(--ink)" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="${line(1)}" fill="none" stroke="var(--late)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    <span>pending and <span class="late-txt">late</span>, last ${rows.length} days</span></div>`;
+}
+
+// Random pick among ready PRs with no review, skipping your own.
+function pick() {
+  const pool = D.prs.filter(p => !p.draft && p.waiting_reason === "no review yet" && p.author !== me.value);
+  const t = $("toast");
+  t.hidden = false;
+  if (!pool.length) {
+    t.innerHTML = `<button class="x" id="tx" aria-label="Close">×</button><div class="t">Every ready PR has a review.</div>`;
+  } else {
+    const p = pool[Math.floor(Math.random() * pool.length)];
+    t.innerHTML = `<button class="x" id="tx" aria-label="Close">×</button><div class="k"><span class="new">Pick</span>${pool.length} ready PRs have no review yet</div>
+      <div class="t"><span class="n">#${p.number}</span>${esc(p.title)}</div>
+      <div class="m">by ${nm(p.author)}${p.internal ? "" : " (external)"} · ${p.size} lines · ${esc(p.priority)} · waiting ${days(p.waiting_days)}</div>
+      <div class="acts"><a class="primary" href="${esc(p.url)}/files" target="_blank" rel="noopener">${ICONS.diff}Open the diff</a>
+        <button class="ghost" id="again">${ICONS.shuffle}Another one</button></div>`;
+    $("again").onclick = pick;
+  }
+  $("tx").onclick = () => t.hidden = true;
+}
+$("pick").onclick = pick;
+addEventListener("keydown", e => {
+  if (e.target.matches("input, select, textarea")) return;
+  if (e.key === "r") pick();
+  if (e.key === "Escape") $("toast").hidden = true;
+  if (e.key === "/") { e.preventDefault(); if (route().view !== "queue") location.hash = "queue/waiting"; setTimeout(() => $("q")?.focus(), 0); }
+});
+
+render();
+</script>
+</body>
+</html>

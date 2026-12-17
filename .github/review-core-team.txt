@@ -1,0 +1,13 @@
+# Isaac Lab core reviewers. The review dashboard lists them as their own group under team load,
+# always shown even with nothing pending. Everyone else who reviews is listed below them.
+# One GitHub login per line; text after # is ignored.
+AntoineRichard
+BigTailFox
+hujc7
+kellyguo11
+matthewtrepte
+maxkra15
+mmichelis
+ooctipus
+rubendsa
+StafaH
