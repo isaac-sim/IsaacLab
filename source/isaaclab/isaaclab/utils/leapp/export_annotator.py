@@ -37,6 +37,7 @@ import logging
 from collections.abc import Callable
 from contextlib import suppress
 from functools import partial, wraps
+from types import MethodType
 from typing import TYPE_CHECKING, Any
 
 import leapp
@@ -290,6 +291,7 @@ class ExportPatcher:
         )
 
         unwrapped.export_patcher = self
+        unwrapped.step = MethodType(step_for_export, unwrapped)
         self._patch_observation_manager(unwrapped.observation_manager, proxy_env)
         self._patch_history_buffers(unwrapped.observation_manager)
         self._patch_action_manager(
@@ -713,8 +715,8 @@ class ExportPatcher:
 def step_for_export(env: ManagerBasedRLEnv, action: torch.Tensor):
     """Trace policy outputs once, then advance each physics substep with fresh state reads.
 
-    Selected through ``step_fn`` before constructing the environment. The export workflow
-    disables training terms in config and installs ``export_patcher`` before the first step.
+    :meth:`ExportPatcher.setup` binds it as the environment's ``step``. The export workflow
+    disables training terms in config before constructing the environment.
     Actions stay outside the physics graph because annotation executes in Python.
 
     Args:

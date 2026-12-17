@@ -205,8 +205,6 @@ class WarpFrontend:
 
         if isinstance(cfg, MDP2EnvCfg):
             raise FrontendIncompatibleError(f"{label} is an MDP2 task: it runs on MDP2Env, not the warp managers.")
-        if isinstance(cfg, ManagerBasedRLEnvCfg) and cfg.step_fn is not None:
-            raise FrontendIncompatibleError(f"{label}: custom steps require the torch frontend.")
         cls._require_newton_physics(cfg, label)
         cls._promote_scene_entity_cfgs(cfg)
         cls._swap_mdp(cfg, label)

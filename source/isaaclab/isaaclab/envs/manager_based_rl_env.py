@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import math
-from types import MethodType
 from typing import Any, ClassVar
 
 import gymnasium as gym
@@ -65,7 +64,13 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     """Configuration for the environment."""
 
     def __init__(
-        self, cfg: ManagerBasedRLEnvCfg, render_mode: str | None = None, *, compute_final_obs: bool = False, **kwargs
+        self,
+        cfg: ManagerBasedRLEnvCfg,
+        render_mode: str | None = None,
+        *,
+        compute_final_obs: bool = False,
+        auto_reset: bool = True,
+        **kwargs,
     ):
         """Initialize the environment.
 
@@ -74,8 +79,11 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
             compute_final_obs: Capture terminal observations before resets for the rollout consumer.
+            auto_reset: Reset terminated, truncated and visualizer-requested environments inside :meth:`step`.
+                Recording workflows pass False so they can capture and export an episode before resetting it.
         """
         self.compute_final_obs = compute_final_obs
+        self.auto_reset = auto_reset
         # -- counter for curriculum
         self.common_step_counter = 0
 
@@ -93,9 +101,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         #    produced video matches the simulation
         self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
-        if self.cfg.step_fn is not None:
-            self.step = MethodType(self.cfg.step_fn, self)
-            # A custom step owns resets; the default step's Gym metadata no longer applies.
+        if not auto_reset:
             self.metadata.pop("autoreset_mode", None)
         logger.info("Completed setting up the environment...")
 
@@ -224,7 +230,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # External truncations belong to the transition, not the task outcomes used during reset.
         truncated = self.reset_time_outs
         # Resolve automatic and visualizer-requested resets before capturing or changing state.
-        if self.sim.consume_reset_request():
+        if not self.auto_reset:
+            reset_env_ids = []
+        elif self.sim.consume_reset_request():
             truncated = truncated | ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
         else:

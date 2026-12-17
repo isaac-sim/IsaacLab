@@ -14,62 +14,10 @@ import numpy as np
 import pytest
 import torch
 
-from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv, ManagerBasedRLEnv, ManagerBasedRLEnvCfg
+from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedRLEnv
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
-from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.utils import configclass, replace, to_dict, update_from_dict
 
 pytestmark = pytest.mark.unit
-
-
-def configured_step(self, action):
-    self.common_step_counter += 1
-    return {"policy": action}, action.sum(dim=-1), self.reset_buf, self.reset_buf, {}
-
-
-@configclass
-class ConfiguredStepCfg(ManagerBasedRLEnvCfg):
-    step_fn = configured_step
-
-
-def test_configured_step_owns_execution_per_environment(monkeypatch):
-    """A configured step receives its environment and bypasses the default stepping pipeline."""
-
-    def initialize_base(env, cfg):
-        env.cfg = cfg
-        env._is_closed = True
-        env.sim = SimpleNamespace(get_setting=lambda path: False)
-
-    monkeypatch.setattr(ManagerBasedEnv, "__init__", initialize_base)
-
-    cfg = ConfiguredStepCfg(decimation=2, scene=InteractiveSceneCfg(num_envs=2, env_spacing=1.0))
-    reference = to_dict(cfg)["step_fn"]
-    cfg = replace(cfg, step_fn=None)
-    update_from_dict(cfg, {"step_fn": reference})
-    cfg.sim.device = "cpu"
-    env = ManagerBasedRLEnv(cfg)
-    default_cfg = replace(cfg, step_fn=None)
-    default_env = ManagerBasedRLEnv(default_cfg)
-
-    action = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
-    observations, rewards, terminated, truncated, extras = env.step(action)
-
-    assert observations["policy"] is action
-    torch.testing.assert_close(rewards, torch.tensor([3.0, 7.0]))
-    assert not terminated.any() and not truncated.any()
-    assert extras == {}
-    assert env.common_step_counter == 1
-    assert default_env.common_step_counter == 0
-    assert default_env.step.__func__ is ManagerBasedRLEnv.step
-    assert "autoreset_mode" not in env.metadata
-    assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
-    assert not hasattr(ManagerBasedRLEnv, "step_without_reset")
-    assert "autoreset" not in to_dict(cfg)
-    assert "compute_final_obs" not in to_dict(cfg)
-    from functools import partial
-
-    with pytest.raises(ValueError, match="module-level"):
-        replace(cfg, step_fn=partial(configured_step)).validate_config()
 
 
 def _make_env_with_policy_obs_terms(
@@ -167,6 +115,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     env = object.__new__(cls)
     env._is_closed = True
     env.compute_final_obs = True
+    env.auto_reset = True
     env.cfg = SimpleNamespace(
         decimation=1,
         sim=SimpleNamespace(render_interval=1, dt=0.01),
@@ -334,3 +283,13 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.reset_to({}, None)
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
+        # without automatic resets, the workflow sees the ended episode and owns the pending reset request
+        env.auto_reset = False
+        done[:] = torch.tensor([True, False])
+        timeout[:] = False
+        manual_reset_requested.append(True)
+        calls.clear()
+        _, _, terminated, truncated, extras = env.step(actions)
+        assert "reset" not in calls and manual_reset_requested == [True]
+        assert terminated.tolist() == [True, False] and not truncated.any()
+        assert "final_obs" not in extras

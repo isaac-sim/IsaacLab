@@ -235,8 +235,5 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         self.scene.pixels.random_(0, 256, generator=self._generator)
         self.scene["robot"].data.positions.add_(0.01)
 
-    def step(self, actions):
-        return self.cfg.step_fn(self, actions)
-
     def close(self):
         pass

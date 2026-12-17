@@ -282,7 +282,5 @@ def test_incompatible_step_contracts_do_not_adapt_for_warp():
     cfg, _ = resolve_task_config("Isaac-Cartpole-MDP2", "", overrides=("physics=newton_mjwarp",))
     assert "MDP2" in WarpFrontend.check_compatibility(cfg)
     cfg, _ = resolve_task_config("Isaac-Cartpole", "", overrides=("physics=newton_mjwarp",))
-    cfg.step_fn = "isaaclab.envs.manager_based_rl_env:ManagerBasedRLEnv.step"
-    assert "custom steps" in WarpFrontend.check_compatibility(cfg)
     with pytest.raises(FrontendIncompatibleError, match="Terminal observations"):
         WarpFrontend.build_env(cfg, "Isaac-Cartpole", compute_final_obs=True)
