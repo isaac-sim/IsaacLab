@@ -83,7 +83,7 @@ def main():
             warmup_steps=args_cli.warmup_steps,
             decimation=args_cli.decimation,
             expected_contacts=args_cli.num_envs,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt),
             read=lambda: getattr(sensor, "data"),
             count_contacts=lambda: int((sensor.data.net_normal_forces_w.torch.norm(dim=-1) > 0.1).sum().item()),

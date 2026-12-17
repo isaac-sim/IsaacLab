@@ -25,6 +25,7 @@ __all__ = [
     "RslRlRNNModelCfg",
     "RslRlRndCfg",
     "RslRlSymmetryCfg",
+    "compile_symmetry",
     "RslRlVecEnvWrapper",
 ]
 
@@ -50,5 +51,6 @@ from .supermimic_cfg import (
     RslRlSuperMimicTaskCfg,
     RslRlWorldModelCfg,
 )
+from .symmetry import compile_symmetry
 from .symmetry_cfg import RslRlSymmetryCfg
 from .vecenv_wrapper import RslRlVecEnvWrapper

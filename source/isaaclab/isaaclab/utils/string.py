@@ -69,13 +69,15 @@ def string_to_slice(s: str):
     Returns:
         The slice object.
     """
-    # extract the content inside the slice()
-    match = re.fullmatch(r"slice\((.*),(.*),(.*)\)", s.strip())
-    if not match:
+    text = s.strip()
+    if not (text.startswith("slice(") and text.endswith(")")) or "\n" in text:
         raise ValueError(f"Invalid slice string format: {s}")
 
-    # extract start, stop, and step values
-    start_str, stop_str, step_str = (part.strip() for part in match.groups())
+    # Split at most three times so an extra field is detected without splitting the entire input.
+    parts = text[6:-1].split(",", 3)
+    if len(parts) != 3:
+        raise ValueError(f"Invalid slice string format: {s}")
+    start_str, stop_str, step_str = (part.strip() for part in parts)
 
     # convert 'None' to None and other strings to integers
     start = None if start_str == "None" else int(start_str)

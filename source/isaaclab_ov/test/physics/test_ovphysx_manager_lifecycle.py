@@ -13,6 +13,7 @@ import subprocess
 import sys
 import textwrap
 from contextlib import closing, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -28,11 +29,11 @@ _CPU_DEVICES = test_devices(DeviceScope.CPU)
 _CUDA_DEVICES = test_devices(DeviceScope.CUDA)
 
 
+@dataclass(kw_only=True)
 class _FakePhysXConfig:
-    def __init__(self, num_threads=None, cooked_collider_cache_dir=None, carbonite_overrides=None):
-        self.num_threads = num_threads
-        self.cooked_collider_cache_dir = cooked_collider_cache_dir
-        self.carbonite_overrides = carbonite_overrides or {}
+    num_threads: int | None = None
+    cooked_collider_cache_dir: str | None = None
+    carbonite_overrides: dict[str, bool] | None = None
 
 
 class _FakePhysX:
@@ -228,24 +229,24 @@ def test_atexit_cleanup_logs_and_swallows_active_close_failure(monkeypatch, mana
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_stage_reuse_drains_bindings_before_reset(monkeypatch, manager_module, manager, fails):
+    """OvPhysX 1.0 must finish detaching before the stage can be reused."""
     events = []
 
     class FakePhysX:
         def attach_ovstage(self, stage, *, read_ordinal):
             events.append(("attach", stage, read_ordinal))
-            return receipt
+            return attach
 
         def detach_ovstage(self):
             events.append("reset")
-            return receipt
+            return detach
 
-        def wait_task(self, task):
-            assert task is receipt
-            events.append(("wait", task))
-            if fails:
+        def wait_op(self, operation):
+            events.append(("wait", operation))
+            if fails and operation is detach:
                 raise RuntimeError("detach failed")
 
-    receipt = object()
+    attach, detach = object(), object()
     physx = FakePhysX()
     manager.backend.physx = physx
     monkeypatch.setattr(
@@ -262,9 +263,9 @@ def test_stage_reuse_drains_bindings_before_reset(monkeypatch, manager_module, m
     stage = manager.backend.stage
     with pytest.raises(RuntimeError, match="detach failed") if fails else nullcontext():
         manager.backend.load("#usda 1.0")
-    assert events == ["destroy_view", ("close_views", physx), "reset", ("wait", receipt)] + (
-        [] if fails else ["destroy_stage", ("populate", "#usda 1.0"), ("attach", scene.stage, 1)]
-    ) + ([("wait", receipt)] if not fails else [])
+    assert events == ["destroy_view", ("close_views", physx), "reset", ("wait", detach)] + (
+        [] if fails else ["destroy_stage", ("populate", "#usda 1.0"), ("attach", scene.stage, 1), ("wait", attach)]
+    )
     assert manager.backend.rigid_body_view is None
     assert manager.backend.stage is (stage if fails else scene.stage)
 
@@ -521,7 +522,7 @@ def test_live_ovd_recording(tmp_path):
                 UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
                 UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
                 sim.reset()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 manager = sim.backend_manager
                 physx = manager.get_physx_instance()
                 if physics.ovd_recording_capable is not True:
@@ -537,10 +538,10 @@ def test_live_ovd_recording(tmp_path):
                     constructor.assert_not_called()
                 physx.start_recording(ovphysx.OmniPvdDestination.file(capture))
                 for _ in range(3):
-                    sim.step(render=False)
+                    sim.step(visualize=False)
                 physx.stop_recording()
                 stopped_at = manager.get_simulation_time()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 assert manager.get_simulation_time() > stopped_at
             # A live owner permits both a matching request and an inherited setting before stage attachment.
             capable = default.replace(ovd_recording_capable=True)
@@ -681,6 +682,35 @@ def test_construct_physx_forwards_cooked_collider_cache_dir(monkeypatch, manager
     for cache_dir in (DEFAULT_COOKED_COLLIDER_CACHE_DIR, str(tmp_path / "configured_cache"), None):
         backend = manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache_dir))
         assert backend.physx.config.cooked_collider_cache_dir == cache_dir
+
+
+def test_process_cache_is_configured_before_first_physx_instance(monkeypatch, manager_module, tmp_path):
+    """OvPhysX 1.0 keeps the first cache without preparing an unused default for a later backend."""
+    from isaaclab_ov.physics import OvPhysxBackendCfg
+    from ovphysx.types import GlobalConfigKey
+
+    cache_dir = str(tmp_path / "cache")
+    unused_default = tmp_path / "unused_default"
+    monkeypatch.setattr(manager_module, "DEFAULT_COOKED_COLLIDER_CACHE_DIR", str(unused_default))
+    settings = {}
+    runtime = _fake_ovphysx_module(lambda: None)
+    runtime.get_global_config = settings.get
+    runtime.set_global_config = settings.__setitem__
+    monkeypatch.setattr(manager_module, "ovphysx", runtime)
+
+    class ScopedConfig:
+        def __init__(self, *, carbonite_overrides):
+            assert carbonite_overrides["/physics/physxDispatcher"]
+
+    def create_physx(*, config, active_cuda_gpus):
+        assert settings[GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY] == cache_dir
+        return _FakePhysX(active_cuda_gpus, config)
+
+    runtime.PhysXConfig = ScopedConfig
+    runtime.PhysX = create_physx
+    manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=cache_dir))
+    manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cpu", cooked_collider_cache_dir=str(unused_default)))
+    assert not unused_default.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and mode semantics")

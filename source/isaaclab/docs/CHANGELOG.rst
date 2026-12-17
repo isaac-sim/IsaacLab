@@ -3,6 +3,74 @@ Changelog
 
 .. towncrier release notes start
 
+58.1.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_localize_assets` to download the remote assets of a
+  USD export into ``<name>_files/`` next to it and reference the downloads, so that an import that reads local
+  files only, such as Newton's, opens the export on the machine that wrote it.
+* Added :attr:`~isaaclab.sim.schemas.MassCfg.diagonal_inertia` and :attr:`~isaaclab.sim.schemas.MassCfg.center_of_mass`
+  to author ``physics:diagonalInertia`` and ``physics:centerOfMass``.
+
+Changed
+^^^^^^^
+
+* Changed :func:`~isaaclab.utils.assets.unmirror_file_path` to also map a temporary rewritten copy of a local USD
+  layer back to that layer, instead of returning ``""``.
+
+Fixed
+^^^^^
+
+* Fixed the USD export failing when a local USD layer the scene spawned references remote assets; the export
+  references that layer instead of its temporary rewritten copy.
+* Created private, unique output directories for asset conversions without an explicit USD directory.
+* Fixed :func:`~isaaclab.envs.mdp.rewards.body_ang_vel_xy_l2` returning a ``(num_envs, 3)`` tensor of mixed body
+  rates when more than one body is selected, including with the default ``SceneEntityCfg("robot")``. The term now
+  returns one value per environment, the squared roll and pitch rates summed over the selected bodies.
+* Fixed :func:`~isaaclab.envs.mdp.rewards.joint_pos_target_l2` wrapping the joint positions to ``[-pi, pi]`` instead of
+  their deviations from ``target``, which made the penalty jump when a joint crossed pi for targets other than zero.
+  It now wraps each deviation, as the MDP2 term does; the result for ``target=0`` is unchanged.
+
+
+58.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit` to set the Newton gripper's
+  per-pad force limit for a single cup. Multiple cups share this limit. Pad stiffness and damping scale with it.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``BaseRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+  Pass the path positionally if a caller previously used ``render(render_data=path)``.
+  Custom renderers must implement ``render(self, *render_data: str)`` to accept any number of paths.
+* **Breaking:** The multi-mesh ray-caster camera now uses OVPhysX. The PPISP camera runs without Isaac Sim
+  and downloads remote input scenes before opening them. The URDF and MJCF converters now require the
+  standalone importers. Run the scripts with ``uv run --extra importers``.
+* Changed :class:`~isaaclab.sensors.ExposureCfg` to also set the exposure Newton renderers apply to scene-authored
+  dome and distant lights: RTX's default exposure (1/1250), or none when the camera prim has the neutral exposure
+  ``mode="neutral"`` authors. PPISP on the deprecated ``CameraCfg.isp_cfg`` path now selects neutral exposure on
+  every renderer.
+* Changed the ``pick-and-place`` demo to use the Newton surface gripper, so it no longer needs Isaac Sim.
+* **Breaking:** Renamed ``CameraRenderSpec`` to ``SensorRenderSpec`` and widened its ``cfg`` field to ``SensorBaseCfg``.
+  Import ``SensorRenderSpec`` from ``isaaclab.renderers`` and use ``prim_paths`` for the authored prim paths.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.controllers.DifferentialIKController` with ``ik_method="dls"`` or ``"adaptive_dls"``
+  raising for the whole batch when one environment's Jacobian grew large enough to swamp the damping in float32.
+  That environment now holds its current joint positions.
+* Fixed slow parsing of malformed slice strings in task configurations.
+
+
 57.1.0 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~~
 

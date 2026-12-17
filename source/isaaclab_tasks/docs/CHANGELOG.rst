@@ -3,6 +3,58 @@ Changelog
 
 .. towncrier release notes start
 
+37.1.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Franka Pour task and the Rizon-Sharpa coffee demo to declare which colliders touch the MPM media with
+  scene :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter` groups, and to author their MPM margins and
+  friction with :class:`~isaaclab_newton.sim.schemas.MPMCollisionCfg` on the scene spawns, instead of rewriting shape
+  flags, margins and friction in Newton builder hooks.
+* Added ``CoffeeDemoEnvCfg.container_margin_voxels`` for the coffee demo's container margin, which was fixed at
+  0.3 voxels.
+
+Fixed
+^^^^^
+
+* Fixed Isaac Sim 6.3 SimReady object, sky, and material paths used by manipulation tasks,
+  and replaced an unavailable air-filter prop with a single-body beverage can within the existing
+  size and mass limits.
+* Fixed ``IsaacContrib-Keyboard-SO101`` so ``presets=ovphysx`` selects the same OvPhysX solver,
+  partitioned keyboard, and robot USD variant as ``presets=physx``.
+
+
+37.1.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the lights of ``IsaacContrib-TableTop-PickPlace-Franka`` to RTX-scale intensities, which Newton cameras
+  now expose like RTX, so its images stay as before.
+* **Breaking:** ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel`` and
+  ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel`` now require Newton and run on the default device.
+  The tasks use 4.7 cm boxes to avoid tilted block colliders. To resize the cubes, set
+  ``scene.cube_1.spawn.size`` and the equivalent fields for cubes 2 and 3. The ``cube_scale`` field was removed.
+
+Fixed
+^^^^^
+
+* Fixed ``Isaac-Lift-Soft-Franka`` and ``Isaac-Lift-Cloth-Franka`` diverging to NaN mid-grasp, which crashed the
+  soft-lift state machine and was silent in multi-environment runs. The passive mimic finger was undamped and capped
+  at 1 N, so it rang against the soft-body contact feedback; it now has damping and the asset's default effort limit.
+* Fixed the packing table missing from the Newton visualizer in the GR1T2 pick-place and G1 pick-place tasks on
+  OVPhysX and Newton. The table's meshes stay visual-only, and guide-purpose copies of them carry the collision,
+  because the Newton visualizer hides colliders on bodies that also have visual geometry.
+* Fixed the missing Rizon Sharpa bundle error to explain how to use the public asset or a local bundle.
+* Fixed the SO-101 leader-arm task ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` keeping the follower's gripper
+  closed for half of the leader's travel and never opening it fully. The leader is now calibrated with its gripper
+  fully closed, and the task maps that zero onto the follower's -10 deg closed stop. Recalibrate a leader whose
+  calibration was taken with the gripper at mid travel.
+
+
 37.1.0 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~~
 

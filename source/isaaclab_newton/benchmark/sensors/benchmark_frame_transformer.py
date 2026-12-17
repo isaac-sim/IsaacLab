@@ -105,14 +105,14 @@ def main() -> None:
         sensor = scene["frame_transformer"]
 
         for _ in range(args_cli.warmup_steps):
-            sim.step(render=False)
+            sim.step(visualize=False)
             sensor.update(sim_dt, force_recompute=True)
         wp.synchronize_device(sim.device)
 
         synchronize_device = partial(wp.synchronize_device, sim.device)
         samples = collect_sensor_latency_samples(
             num_steps=args_cli.num_steps,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt, force_recompute=True),
             synchronize=synchronize_device,
         )
