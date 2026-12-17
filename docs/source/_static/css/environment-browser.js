@@ -108,7 +108,6 @@
             ["IsaacContrib-Forge-GearMesh-Direct", "rl_games", "", "", "", "environment-previews/gear_mesh.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Forge-NutThread-Direct", "rl_games", "", "", "", "environment-previews/nut_thread.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Forge-PegInsert-Direct", "rl_games", "", "", "", "environment-previews/peg_insert.jpg", {}, {}, {"||": ["ovphysx"]}],
-            ["IsaacContrib-Franka-Pour", "rsl_rl", "", "", "", "environment-previews/franka_pour.jpg", {}, {}, {"||": []}],
             ["IsaacContrib-G1-Terrain", "", "newton_mjwarp", "", "granular,platforms,ramps", "", {}, {}, {"newton_mjwarp||": [], "newton_mjwarp||granular": [], "newton_mjwarp||platforms": [], "newton_mjwarp||ramps": [], "||": [], "||granular": [], "||platforms": [], "||ramps": []}],
             ["IsaacContrib-Humanoid-AMP-Dance-Direct", "skrl", "", "", "", "environment-previews/humanoid_amp.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Humanoid-AMP-Run-Direct", "skrl", "", "", "", "environment-previews/humanoid_amp.jpg", {}, {}, {"||": ["ovphysx"]}],

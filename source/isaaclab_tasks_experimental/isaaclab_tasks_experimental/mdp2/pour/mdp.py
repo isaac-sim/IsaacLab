@@ -10,8 +10,7 @@ from __future__ import annotations
 import warp as wp
 from isaaclab_experimental.mdp2 import Term
 
-from isaaclab_tasks.contrib.franka_pour.geometry import SOURCE_CUP_GEOMETRY, TARGET_CUP_GEOMETRY
-
+from .geometry import SOURCE_CUP_GEOMETRY, TARGET_CUP_GEOMETRY
 from .media import inside
 from .policy import tcp_pose
 

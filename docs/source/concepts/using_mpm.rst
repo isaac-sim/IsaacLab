@@ -75,46 +75,48 @@ default. Pass ``--device cuda:N`` to select a different GPU.
 Franka Pour
 ^^^^^^^^^^^
 
-The ``IsaacContrib-Franka-Pour`` task restores episodes from a reset artifact
-containing the connected 14-phase reset distribution. The canonical 20,000-row
-artifact downloads from the standard Isaac Lab asset root on first use, so
-training needs no artifact setup:
+In ``Isaac-Pour-Franka-MDP2``, a Franka arm has 12 seconds to pour at least
+70% of the particles into a second cup. MJWarp simulates the arm and cups,
+and the Newton MPM solver advances the particles. Run a short PPO check on
+a CUDA device.
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --num_envs 2048
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+     --num_envs 8 --device cuda:0 --max_iterations 2 physics=newton_mjwarp
 
-The checked-in generator remains the executable reference for reproducing or
-customizing the distribution. It takes about two minutes on an L40S-class GPU
-and writes a local artifact that can be selected explicitly:
+On first use, the task downloads 20,000 starting states from the Isaac Lab
+asset root. Set ``ISAACSIM_ASSET_ROOT`` to use a local or self-hosted asset
+tree. Each reset restores the robot and both cups, then refills the source
+cup. The default fill uses a 5 × 5 × 10 particle lattice on a 15 mm MPM grid.
 
-.. code-block:: bash
-
-   uv run python scripts/tools/generate_franka_pour_reset_dataset.py
-   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --num_envs 2048 \
-     env.reset_dataset_path=datasets/franka_pour/reset_dataset.pt
-
-The task validates the payload's stored content digest automatically. Setting
-``ISAACSIM_ASSET_ROOT`` redirects the canonical artifact to a compatible local
-or self-hosted asset tree. Digest pinning remains available for custom
-reproducible experiments.
-
-The source uses a non-colliding analytic fill volume whose height is controlled
-by ``env.source_fill_level`` in ``(0, 1]``. The default ``0.70`` fills roughly
-70% of the cup height; the particle count follows the requested fill level
-while voxel size and particle spacing stay fixed.
-``env.pour_target_frac`` independently controls the fraction of that live
-payload that must reach the receiver.
-
-Play a checkpoint with the canonical task configuration; no external
-callback or particle override is required:
+``env.source_fill_level`` sets the fraction of the source cup height to fill
+(default 0.70). The transfer target applies to the resulting particle count.
+For example, start half full and require 80% delivery.
 
 .. code-block:: bash
 
-   uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --checkpoint /path/to/model.pt --num_envs 1 --visualizer newton
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+     --num_envs 8 --device cuda:0 \
+     env.source_fill_level=0.50 env.task.commands.target.params.fraction=0.80
+
+To generate a custom set of starts, run the generator and pass the local
+path to the reset event. The task checks the dataset's content digest and
+scene settings at startup.
+
+.. code-block:: bash
+
+   uv run python scripts/tools/generate_franka_pour_reset_dataset.py --device cuda:0
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+     --num_envs 8 --device cuda:0 \
+     env.task.events.reset.params.source.path=datasets/franka_pour/reset_dataset.pt
+
+Playback samples starting states uniformly in one world.
+
+.. code-block:: bash
+
+   uv run isaaclab play --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+     --checkpoint /path/to/model.pt --device cuda:0 --viz newton
 
 
 Coupling with rigid bodies
