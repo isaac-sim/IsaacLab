@@ -149,7 +149,7 @@ class _CaptureInput:
         if events.should_reset:
             # The step runs with this frame, also for an operator who has paused: the reset takes effect where the
             # next step starts.
-            self.resets.ask(post, waited_for=True)
+            self.resets.ask(post)
             post(lambda env: device.reset())
         elif not self._active:
             return None
