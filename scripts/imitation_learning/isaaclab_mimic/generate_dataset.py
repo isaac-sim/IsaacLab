@@ -152,7 +152,7 @@ def generate(env_name: str, env_cfg):
         env_cfg.datagen_config.max_num_failures = args_cli.max_num_failures
 
     # Create environment
-    env = gym.make(env_name, cfg=env_cfg).unwrapped
+    env = gym.make(env_name, cfg=env_cfg, auto_reset=False).unwrapped
 
     if not isinstance(env, ManagerBasedRLMimicEnv):
         raise ValueError("The environment should be derived from ManagerBasedRLMimicEnv")

@@ -179,24 +179,6 @@ if TYPE_CHECKING:
     from isaaclab_mimic.locomanipulation_sdg.scene_utils import RelativePose
 
 
-def generation_step(env: LocomanipulationSDGEnv, action: torch.Tensor) -> tuple:
-    """Advance generated motion; the generation loop classifies and exports the episode."""
-    env.step_physics(action)
-    env.episode_length_buf += 1
-    env.common_step_counter += 1
-    env.reset_buf = env.termination_manager.compute()
-    env.reset_terminated = env.termination_manager.terminated
-    env.reset_time_outs = env.termination_manager.time_outs
-    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-    env.command_manager.compute(dt=env.step_dt)
-    if "interval" in env.event_manager.active_terms:
-        env.event_manager.apply(mode="interval", dt=env.step_dt)
-    for recorder in env.video_recorders:
-        recorder.step()
-    env.obs_buf = env.observation_manager.compute(update_history=True)
-    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
-
-
 class LocomanipulationSDGDataGenerationState(enum.IntEnum):
     """States for the locomanipulation SDG data generation state machine."""
 
@@ -1057,7 +1039,6 @@ if __name__ == "__main__":
     if env_name is None:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
-    env_cfg.step_fn = generation_step
     with torch.no_grad(), launch_simulation(env_cfg, args_cli):
         env_cfg.sim.device = "cpu"
         recorder_cfg = EpisodeRecorderCfg(
@@ -1082,7 +1063,7 @@ if __name__ == "__main__":
 
         env_cfg.high_res_video = args_cli.high_res_video
 
-        env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        env = gym.make(args_cli.task, cfg=env_cfg, auto_reset=False).unwrapped
         recorder = EpisodeRecorder(
             recorder_cfg, env.num_envs, env.device, env_name=env_name, env_metadata=get_episode_metadata(env)
         )

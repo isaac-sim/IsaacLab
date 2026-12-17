@@ -47,7 +47,7 @@ import torch
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
-from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnv, ManagerBasedRLEnvCfg
+from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
@@ -103,24 +103,6 @@ logger = logging.getLogger(__name__)
 
 args_cli: argparse.Namespace
 """Parsed command line, set by :func:`_parse_args`."""
-
-
-def recording_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> tuple:
-    """Advance teleoperation; the recording loop exports the transition before resetting."""
-    env.step_physics(action)
-    env.episode_length_buf += 1
-    env.common_step_counter += 1
-    env.reset_buf = env.termination_manager.compute()
-    env.reset_terminated = env.termination_manager.terminated
-    env.reset_time_outs = env.termination_manager.time_outs
-    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-    env.command_manager.compute(dt=env.step_dt)
-    if "interval" in env.event_manager.active_terms:
-        env.event_manager.apply(mode="interval", dt=env.step_dt)
-    for recorder in env.video_recorders:
-        recorder.step()
-    env.obs_buf = env.observation_manager.compute(update_history=True)
-    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -466,7 +448,6 @@ def create_environment_config(
     recorder_cfg.dataset_filename = output_file_name
     recorder_cfg.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
 
-    env_cfg.step_fn = recording_step
     return env_cfg, success_term, teleop_cfg, selected_cameras, recorder_cfg
 
 
@@ -961,7 +942,7 @@ def record_demos(
 
     # Create environment
     try:
-        env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        env = gym.make(args_cli.task, cfg=env_cfg, auto_reset=False).unwrapped
     except Exception as e:
         logger.error(f"Failed to create environment: {e}")
         exit(1)
@@ -1010,7 +991,7 @@ def _record_ovxr_demos(
             renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
         )
         try:
-            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+            env = gym.make(args_cli.task, cfg=env_cfg, auto_reset=False).unwrapped
         except Exception:
             # Cleanup below keeps this error; the command must not report success.
             logger.exception("Failed to create environment")

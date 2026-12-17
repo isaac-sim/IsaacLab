@@ -371,9 +371,8 @@ Recording workflows create :class:`isaaclab.utils.datasets.EpisodeRecorder` and 
 functions at the required points. Storage accepts batched tensors and nested dictionaries;
 it has no environment reference, term registry, or lifecycle dispatch.
 
-Define the step in the recording workflow and select it through ``env_cfg.step_fn`` before construction.
-This example advances managers and observations before capture, then exports and resets in the caller.
-``step_physics`` retains the environment's action and physics batching:
+Construct the environment with ``auto_reset=False`` so each step returns the completed transition
+before the caller exports and resets it:
 
 .. code-block:: python
 
@@ -381,24 +380,7 @@ This example advances managers and observations before capture, then exports and
     from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step
     from isaaclab.utils.datasets import EpisodeRecorder, EpisodeRecorderCfg
 
-    def recording_step(env, action):
-        env.step_physics(action)
-        env.episode_length_buf += 1
-        env.common_step_counter += 1
-        env.reset_buf = env.termination_manager.compute()
-        env.reset_terminated = env.termination_manager.terminated
-        env.reset_time_outs = env.termination_manager.time_outs
-        env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-        env.command_manager.compute(dt=env.step_dt)
-        if "interval" in env.event_manager.active_terms:
-            env.event_manager.apply(mode="interval", dt=env.step_dt)
-        for recorder in env.video_recorders:
-            recorder.step()
-        env.obs_buf = env.observation_manager.compute(update_history=True)
-        return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
-
-    env_cfg.step_fn = recording_step
-    env = ManagerBasedRLEnv(env_cfg)
+    env = ManagerBasedRLEnv(env_cfg, auto_reset=False)
     recorder = EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)
 
     env.reset()
