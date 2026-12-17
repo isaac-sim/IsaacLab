@@ -9,6 +9,7 @@ queries."""
 from __future__ import annotations
 
 import gc
+import importlib.util
 import logging
 import threading
 import weakref
@@ -1443,6 +1444,32 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
         renderer.render("/Render/Camera")
         assert len(refits) == expected
     backend.close()
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_mixed_bvh_refit_replays_both_trees(device):
+    """An outer capture must refit the two independent trees on every replay."""
+    builder = newton.ModelBuilder()
+    builder.add_shape_sphere(builder.add_body(), radius=0.5)
+    builder.add_particle(pos=wp.vec3(), vel=wp.vec3(), mass=1.0, radius=0.25)
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=object(), device=device), builder)
+    try:
+        backend.refit_bvh(1, use_cuda_graph=False)
+        with wp.ScopedDevice(device), wp.ScopedCapture(device=device) as capture:
+            # Even the current timestamp must record work for future replays.
+            backend.refit_bvh(1)
+            if importlib.util.find_spec("warp.tasks") is not None:
+                assert len(wp.capture_get_dependencies(device=device)) == 2
+
+        state = backend.state_0
+        state.body_q.fill_(wp.transform(wp.vec3(2.0, 0.0, 0.0), wp.quat_identity()))
+        wp.capture_launch(capture.graph)
+        np.testing.assert_allclose(backend.model.bvh_shapes.lowers.numpy()[0], [1.5, -0.5, -0.5])
+        state.particle_q.fill_(wp.vec3(0.0, 0.0, 4.0))
+        wp.capture_launch(capture.graph)
+        np.testing.assert_allclose(backend.model.bvh_particles.lowers.numpy()[0], [-0.25, -0.25, 3.75])
+    finally:
+        backend.close()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
