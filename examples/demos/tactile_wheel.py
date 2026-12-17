@@ -8,7 +8,7 @@
 A fixed horizontal 5-ring tactile wheel sits in front of a Flexiv Rizon 4s + Sharpa Wave robot holding
 a pointing pose with the **index fingertip flat on the active ring**. Switch rings to explore five
 robotic tactile sensing applications on a live 240x240 :class:`~isaaclab_newton.sensors.TactileSensor`
-deformation map (adding a ring only requires appending to :data:`RING_SPECS`):
+deformation map:
 
 - **Ring 0 (Pattern decoding)**: raised ``ISAAC LAB 3`` embossed text (cf. Schneider et al., NeurIPS 2026).
 - **Ring 1 (Holes & gaps)**: blind pits, axial keyway slots, and circumferential grooves.
@@ -38,6 +38,7 @@ adjust press depth, ``s``/``a`` toggle spin, ``r`` resets press depth.
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 import time
 from collections.abc import Callable
@@ -47,6 +48,8 @@ from pathlib import Path
 import numpy as np
 
 from isaaclab.app import add_launcher_args, launch_simulation
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_PRESS_MM = 2.8
 WHEEL_SDF_RESOLUTION = 192  # ~0.40 mm voxel pitch across the 78 mm ring diameter for sub-mm micro-patterns
@@ -64,15 +67,24 @@ parser.add_argument(
 parser.add_argument("--ring_speed_deg_s", type=float, default=36.0, help="Starting angular speed of rings [deg/s].")
 parser.add_argument("--no_spin", action="store_true", help="Start with all rings stationary.")
 parser.add_argument("--show_patch", action="store_true", help="Enable Newton hydroelastic contact surface output.")
-parser.add_argument("--auto_demo", action="store_true", help="Cycle the index finger across all five spinning rings.")
+parser.add_argument("--auto_demo", action="store_true", help="Cycle the index finger across all five rings.")
 parser.add_argument("--cycle_sec", type=float, default=10.5, help="Seconds per ring in --auto_demo.")
 parser.add_argument("--log_interval", type=int, default=60, help="Steps between terminal peak-depth summaries.")
-parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
+parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; -1 runs forever.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
-if args_cli.sdf_res < 16 or args_cli.log_interval < 1 or args_cli.max_steps == 0 or args_cli.max_steps < -1:
-    parser.error("--sdf_res must be >= 16, --log_interval >= 1, and --max_steps positive or -1.")
+if (
+    args_cli.sdf_res < 16
+    or not math.isfinite(args_cli.cycle_sec)
+    or args_cli.cycle_sec <= 0.0
+    or args_cli.log_interval < 1
+    or args_cli.max_steps == 0
+    or args_cli.max_steps < -1
+):
+    parser.error(
+        "--sdf_res must be >= 16, --cycle_sec finite and > 0, --log_interval >= 1, and --max_steps positive or -1."
+    )
 
 import newton
 import newton.utils
@@ -119,7 +131,7 @@ PAD_KH = 2.0e7  # Compliant elastomer pad pressure gradient [Pa/m] (~2 N at 1 mm
 WHEEL_KH = 1.0e9  # Rigid wheel rings [Pa/m]
 KH_RATIO_MIN, KH_RATIO_MAX = 1.0, 500.0
 HYDRO_GAP = 0.001  # Contact gap [m]
-REFERENCE_SEARCH = 0.002  # SensorTactile undeformed surface search [m]
+REFERENCE_SEARCH = 0.002  # TactileSensorCfg undeformed surface search [m]
 
 # Demo-specific MJWarp contact impedance override for hydroelastic pad/wheel pairs (default MuJoCo
 # solimp is (0.9, 0.95, 0.001, 0.5, 2.0)). Keeping d_max=0.95 on soft multi-contact hydroelastic
@@ -227,12 +239,18 @@ def _build_pattern_decoding_ring(text: str = "ISAAC LAB 3") -> trimesh.Trimesh:
     img = Image.new("L", (w_px, h_px), 0)
     draw = ImageDraw.Draw(img)
     phrase = f"{text}   ·   {text}   ·   "
-    try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 112)
-        while draw.textbbox((0, 0), phrase, font=font)[2] > int(w_px * 0.96):
-            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", font.size - 4)
-    except OSError:
-        font = ImageFont.load_default()
+
+    def _load_emboss_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+        try:
+            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
+        except OSError:
+            return ImageFont.load_default(size=size)
+
+    font_size = 112
+    font = _load_emboss_font(font_size)
+    while font_size > 24 and draw.textbbox((0, 0), phrase, font=font)[2] > int(w_px * 0.96):
+        font_size -= 4
+        font = _load_emboss_font(font_size)
     x0, y0, x1, y1 = draw.textbbox((0, 0), phrase, font=font)
     draw.text(((w_px - (x1 - x0)) / 2.0 - x0, (h_px - (y1 - y0)) / 2.0 - y0), phrase, fill=255, font=font)
 
@@ -532,7 +550,17 @@ def _spawn_fixed_tactile_wheel(
     rigid_sdf = _sdf(spawn_cfg.sdf_resolution)
     material = UsdPhysicsRigidBodyMaterialCfg(static_friction=0.12, dynamic_friction=0.12)
 
-    def _spawn_part(path, mesh, colour, mass, pos=None, sdf=None, *, roughness=0.28, metallic=0.45):
+    def _spawn_part(
+        path: str,
+        mesh: trimesh.Trimesh,
+        colour: tuple[float, float, float],
+        mass: float,
+        pos: tuple[float, float, float] | None = None,
+        sdf: NewtonSDFCollisionCfg | None = None,
+        *,
+        roughness: float = 0.28,
+        metallic: float = 0.45,
+    ) -> Usd.Prim:
         part_cfg = MeshCfg(
             collision_props=base_col,
             mesh_collision_props=rigid_sdf if sdf is None else sdf,
@@ -543,7 +571,15 @@ def _spawn_fixed_tactile_wheel(
         )
         return _spawn_mesh_geom_from_mesh(path, part_cfg, mesh, translation=pos, stage=stage)
 
-    def _joint(cls, name, body0, body1, pos0, axis=None, limits=None):
+    def _joint(
+        cls: type[UsdPhysics.Joint],
+        name: str,
+        body0: str,
+        body1: str,
+        pos0: tuple[float, float, float],
+        axis: str | None = None,
+        limits: tuple[float, float] | None = None,
+    ) -> None:
         j = cls.Define(stage, f"{prim_path}/joints/{name}")
         j.CreateBody0Rel().SetTargets([body0])
         j.CreateBody1Rel().SetTargets([body1])
@@ -624,23 +660,21 @@ class IndexFingertipIK:
     def __init__(self, asset_dir: Path, layouts: dict[str, np.ndarray]) -> None:
         builder = newton.ModelBuilder()
         builder.add_usd(str(asset_dir / "usd_structured" / "rizon4s_sharpa_wave.usda"), floating=False)
-        self._model = builder.finalize(device="cpu")
-        self._state = self._model.state()
+        model = builder.finalize(device="cpu")
+        state = model.state()
 
-        self._pad_body_id = next(
-            i for i, lbl in enumerate(builder.body_label) if str(lbl).endswith("right_index_elastomer")
-        )
+        pad_body_id = next(i for i, lbl in enumerate(builder.body_label) if str(lbl).endswith("right_index_elastomer"))
         joint_map = {
-            str(lbl).split("/")[-1]: int(self._model.joint_q_start.numpy()[i])
+            str(lbl).split("/")[-1]: int(model.joint_q_start.numpy()[i])
             for i, lbl in enumerate(builder.joint_label)
             if "/" in str(lbl)
         }
-        self._arm_q_idx = [joint_map[f"joint{k}"] for k in range(1, 8)]
-        self._lo = self._model.joint_limit_lower.numpy()[self._arm_q_idx]
-        self._hi = self._model.joint_limit_upper.numpy()[self._arm_q_idx]
-        self._q_base = self._model.joint_q.numpy().copy()
+        arm_q_idx = [joint_map[f"joint{k}"] for k in range(1, 8)]
+        lo = model.joint_limit_lower.numpy()[arm_q_idx]
+        hi = model.joint_limit_upper.numpy()[arm_q_idx]
+        q_base = model.joint_q.numpy().copy()
         for name, val in POINTING_HAND_RAD.items():
-            self._q_base[joint_map[name]] = val
+            q_base[joint_map[name]] = val
 
         # Centre & tangent frame of the flat palmar face of right_index_elastomer (c=120..210).
         grid_pts = np.full((MAP_SIZE, MAP_SIZE, 3), np.nan, dtype=np.float64)
@@ -648,50 +682,50 @@ class IndexFingertipIK:
         grid_pts[layouts["finger_mask"]] = layouts["finger_points"]
         grid_nrm[layouts["finger_mask"]] = layouts["finger_normals"]
         r0, c0 = 120, 165
-        self._pad_center_local = grid_pts[r0, c0].copy()
+        pad_center_local = grid_pts[r0, c0].copy()
         n_local = grid_nrm[r0, c0] / np.linalg.norm(grid_nrm[r0, c0])
         col_local = grid_pts[r0, c0 + 15] - grid_pts[r0, c0 - 15]
         col_local = col_local - np.dot(col_local, n_local) * n_local
         col_local /= np.linalg.norm(col_local)
         R_pad_in_body = np.column_stack([col_local, np.cross(n_local, col_local), n_local])
         # Map (col_local, row_local, n_local) -> (-X_world, +Y_world, -Z_world) so pad lies flat on wheel top.
-        self._R_body_target = Rotation.from_matrix(np.diag([-1.0, 1.0, -1.0]) @ R_pad_in_body.T)
-        self._q_seed = np.radians([0.0, 20.0, 0.0, 100.0, 0.0, 60.0, 0.0])
+        R_body_target = Rotation.from_matrix(np.diag([-1.0, 1.0, -1.0]) @ R_pad_in_body.T)
+        lo_b, hi_b = lo + 0.06, hi - 0.06
+
+        def _eval_pad(q_arm: np.ndarray) -> tuple[np.ndarray, Rotation]:
+            q = q_base.copy()
+            q[arm_q_idx] = q_arm
+            state.joint_q.assign(q)
+            newton.eval_fk(model, state.joint_q, state.joint_qd, state)
+            tf = state.body_q.numpy()[pad_body_id]
+            R = Rotation.from_quat(tf[3:])
+            return tf[:3] + R.apply(pad_center_local), R
+
+        def _solve_one(target_pad_pos_w: np.ndarray, q_seed: np.ndarray) -> np.ndarray:
+            q_pref = np.clip(q_seed, lo_b + 1e-3, hi_b - 1e-3)
+
+            def _res(q_arm: np.ndarray, reg: float) -> np.ndarray:
+                pos, R = _eval_pad(q_arm)
+                err = np.concatenate([(pos - target_pad_pos_w) * 60.0, (R_body_target * R.inv()).as_rotvec() * 6.0])
+                return np.concatenate([err, (q_arm - q_pref) * reg]) if reg > 0.0 else err
+
+            sol = least_squares(lambda q: _res(q, 0.02), q_pref, bounds=(lo_b, hi_b), diff_step=1e-4)
+            sol = least_squares(lambda q: _res(q, 0.0), sol.x, bounds=(lo_b, hi_b), diff_step=1e-4)
+            return sol.x.astype(np.float64)
 
         # Pre-solve hover (+8 mm) and deep press (-4 mm) per ring; linear interpolation stays flat within <0.05 mm.
         z_top = float(WHEEL_CENTER_W[2] + WHEEL_RING_RADIUS_M)
+        q_seed = np.radians([0.0, 20.0, 0.0, 100.0, 0.0, 60.0, 0.0])
         self._ring_hover_q: list[np.ndarray] = []
         self._ring_press_q: list[np.ndarray] = []
         for x_c in _ring_axial_centers_m():
             y_ring = float(WHEEL_CENTER_W[1] - x_c)
-            q_hover = self._solve_one(np.array([WHEEL_CENTER_W[0], y_ring, z_top + HOVER_CLEARANCE_MM * 1e-3]))
-            self._q_seed = q_hover
+            q_hover = _solve_one(np.array([WHEEL_CENTER_W[0], y_ring, z_top + HOVER_CLEARANCE_MM * 1e-3]), q_seed)
+            q_seed = q_hover
             self._ring_hover_q.append(q_hover)
             self._ring_press_q.append(
-                self._solve_one(np.array([WHEEL_CENTER_W[0], y_ring, z_top - PRESS_MAX_MM * 1e-3]))
+                _solve_one(np.array([WHEEL_CENTER_W[0], y_ring, z_top - PRESS_MAX_MM * 1e-3]), q_seed)
             )
-
-    def _eval_pad(self, q_arm: np.ndarray) -> tuple[np.ndarray, Rotation]:
-        q = self._q_base.copy()
-        q[self._arm_q_idx] = q_arm
-        self._state.joint_q.assign(q)
-        newton.eval_fk(self._model, self._state.joint_q, self._state.joint_qd, self._state)
-        tf = self._state.body_q.numpy()[self._pad_body_id]
-        R = Rotation.from_quat(tf[3:])
-        return tf[:3] + R.apply(self._pad_center_local), R
-
-    def _solve_one(self, target_pad_pos_w: np.ndarray) -> np.ndarray:
-        lo_b, hi_b = self._lo + 0.06, self._hi - 0.06
-        q_pref = np.clip(self._q_seed, lo_b + 1e-3, hi_b - 1e-3)
-
-        def _res(q_arm: np.ndarray, reg: float) -> np.ndarray:
-            pos, R = self._eval_pad(q_arm)
-            err = np.concatenate([(pos - target_pad_pos_w) * 60.0, (self._R_body_target * R.inv()).as_rotvec() * 6.0])
-            return np.concatenate([err, (q_arm - q_pref) * reg]) if reg > 0.0 else err
-
-        sol = least_squares(lambda q: _res(q, 0.02), q_pref, bounds=(lo_b, hi_b), diff_step=1e-4)
-        sol = least_squares(lambda q: _res(q, 0.0), sol.x, bounds=(lo_b, hi_b), diff_step=1e-4)
-        return sol.x.astype(np.float64)
 
     def arm_target_rad(self, ring_idx: int, press_mm: float) -> np.ndarray:
         """Return 7-DoF arm joint targets [rad] for ``ring_idx`` at ``press_mm`` (negative = hover)."""
@@ -755,7 +789,9 @@ def _make_robot_cfg(asset_dir: Path, init_arm_rad: np.ndarray) -> ArticulationCf
     )
 
 
-def _make_world_builder_hook(pads_dir: Path):
+def _make_world_builder_hook(
+    pads_dir: Path,
+) -> Callable[[newton.ModelBuilder, int, np.ndarray, np.ndarray], None]:
     """Attach the pre-baked hydroelastic index pad SDF and isolate tactile collision pairs."""
     with np.load(pads_dir / "4f_mesh.npz") as data:
         vertices, faces = data["vertices"], data["faces"]
@@ -927,10 +963,11 @@ class TactileWheelController:
             for i, lbl in enumerate(self._model.shape_label)
             if "/Wheel/" in str(lbl) and "/core_base/" not in str(lbl)
         ]
-        self._arm_ids = [list(robot.joint_names).index(f"joint{k}") for k in range(1, 8)]
+        arm_ids = [list(robot.joint_names).index(f"joint{k}") for k in range(1, 8)]
+        self._arm_ids_t = torch.tensor(arm_ids, dtype=torch.long, device=robot.device)
+        self._arm_target_buf = robot.data.default_joint_pos.torch.clone()
         self._ring_ids = [wheel.joint_names.index(f"ring_{k}_spin") for k in range(len(RING_SPECS))]
         self._pulse_id = [wheel.joint_names.index("ring_4_pulse")]
-        self._hand_default = robot.data.default_joint_pos.torch[0].cpu().numpy().copy()
 
         self.active_ring = self._transit_from_ring = self._transit_to_ring = start_ring
         self.press_mm = float(np.clip(start_press_mm, PRESS_MIN_MM, PRESS_MAX_MM))
@@ -941,16 +978,32 @@ class TactileWheelController:
 
         self._ring_targets = wheel.data.joint_pos.torch[:, self._ring_ids].clone()
         self._pulse_target = torch.zeros((1, 1), dtype=torch.float32, device=wheel.device)
+        self._q_arm = ik.arm_target_rad(start_ring, self.press_mm).copy()
+        self._lift_q_start: np.ndarray | None = None
+        self._glide_q_start: np.ndarray | None = None
         self._pulse_time_s, self._transit_t, self._ring4_flip_t = 0.0, 1.0, 1.0
         self._ring4_flip_from = self._ring4_flip_to = 0.0
         self._key_latch: dict[str, bool] = {}
 
     def select_ring(self, ring_idx: int) -> None:
-        """Smoothly lift, glide over, and lower onto ``ring_idx``."""
+        """Smoothly lift, glide over, and lower onto ``ring_idx`` without jumping on mid-glide retargets."""
         ring_idx = int(np.clip(ring_idx, 0, len(RING_SPECS) - 1))
-        if ring_idx != self._transit_to_ring:
-            self._ring4_flip_t = 1.0
-            self._transit_from_ring, self._transit_to_ring, self._transit_t = self.active_ring, ring_idx, 0.0
+        if ring_idx == self._transit_to_ring:
+            return
+        u = self._transit_t if self._transit_t < 1.0 else self._ring4_flip_t
+        self._ring4_flip_t = 1.0
+        if 0.25 <= u < 0.75:
+            # Already lifted at hover clearance: glide directly from the current pose to the new ring.
+            self._lift_q_start = None
+            self._glide_q_start = self._q_arm.copy()
+            self._transit_t = 0.25
+        else:
+            # Pressing, lifting, or lowering: lift smoothly from the current pose before gliding.
+            self._transit_from_ring = self._transit_from_ring if u < 0.25 else self._transit_to_ring
+            self._lift_q_start = self._q_arm.copy()
+            self._glide_q_start = None
+            self._transit_t = 0.0
+        self._transit_to_ring = ring_idx
 
     def ring4_on_fingerprint(self) -> bool:
         """Return ``True`` when Ring 4 is closer to the fingerprint side (180 deg) than the pulse side (0 deg)."""
@@ -962,7 +1015,15 @@ class TactileWheelController:
         cur = float(self._wheel.data.joint_pos.torch[0, self._ring_ids[4]].item())
         target_mod = 0.0 if self.ring4_on_fingerprint() else math.pi
         delta = ((target_mod - cur + math.pi) % (2.0 * math.pi)) - math.pi
-        self._ring4_flip_from, self._ring4_flip_to, self._ring4_flip_t = cur, cur + delta, 0.0
+        self._ring4_flip_from, self._ring4_flip_to = cur, cur + delta
+        if 0.25 <= self._ring4_flip_t < 0.75:
+            self._lift_q_start = None
+            self._glide_q_start = self._q_arm.copy()
+            self._ring4_flip_t = 0.25
+        else:
+            self._lift_q_start = self._q_arm.copy()
+            self._glide_q_start = None
+            self._ring4_flip_t = 0.0
 
     def set_kh_ratio(self, ratio: float) -> None:
         """Update wheel hydroelastic stiffness ``wheel_kh = PAD_KH * ratio`` in-place on GPU."""
@@ -971,22 +1032,13 @@ class TactileWheelController:
         for shape_idx in self._wheel_shape_ids:
             wp.copy(self._model.shape_material_kh, val, dest_offset=shape_idx, src_offset=0, count=1)
 
-    def _edge_pressed(self, vis: NewtonGLVisualizer, key: str) -> bool:
-        down, was = vis.is_key_down(key), self._key_latch.get(key, False)
-        self._key_latch[key] = down
-        return down and not was
-
-    def _set_ring_spin(self, ring_idx: int, active: bool) -> None:
-        if not active:
-            self._ring_targets[:, ring_idx] = self._wheel.data.joint_pos.torch[:, self._ring_ids[ring_idx]]
-        self.spinning[ring_idx] = active
-
     def apply_arm_target(self, q_arm: np.ndarray) -> None:
         """Send 7-DoF arm joint targets while holding the default pointing hand posture."""
-        full_target = self._hand_default.copy()
-        full_target[self._arm_ids] = q_arm
-        target_t = torch.as_tensor(full_target, dtype=torch.float32, device=self._robot.device).unsqueeze(0)
-        self._robot.actuators.target_command.set_position_index(value=target_t)
+        self._q_arm = np.asarray(q_arm, dtype=np.float64).copy()
+        self._arm_target_buf[0, self._arm_ids_t] = torch.as_tensor(
+            self._q_arm, dtype=self._arm_target_buf.dtype, device=self._arm_target_buf.device
+        )
+        self._robot.actuators.target_command.set_position_index(value=self._arm_target_buf)
 
     def poll_keyboard(self, vis: NewtonGLVisualizer, dt: float) -> None:
         """Handle ring selection, press depth, and spin toggles from the Newton GL window."""
@@ -1013,38 +1065,16 @@ class TactileWheelController:
         if delta != 0.0:
             self.press_mm = float(np.clip(self.press_mm + delta, PRESS_MIN_MM, PRESS_MAX_MM))
 
-    def _lift_move_lower(self, u: float, r0: int, r1: int, on_mid: Callable[[float], None] | None = None) -> np.ndarray:
-        if u < 0.25:
-            s = u / 0.25
-            return self._ik.arm_target_rad(r0, (1.0 - s) * self.press_mm - s * HOVER_CLEARANCE_MM)
-        if u < 0.75:
-            s = 0.5 - 0.5 * math.cos(math.pi * (u - 0.25) / 0.50)
-            if on_mid is not None:
-                on_mid(s)
-            return (1.0 - s) * self._ik.arm_target_rad(r0, -HOVER_CLEARANCE_MM) + s * self._ik.arm_target_rad(
-                r1, -HOVER_CLEARANCE_MM
-            )
-        self.active_ring = r1
-        if on_mid is not None:
-            on_mid(1.0)
-        s = (u - 0.75) / 0.25
-        return self._ik.arm_target_rad(r1, -(1.0 - s) * HOVER_CLEARANCE_MM + s * self.press_mm)
-
     def step(self, dt: float) -> None:
         """Advance ring-transit interpolation, send arm/hand targets, and spin active wheel rings."""
         if self._transit_t < 1.0:
             self._transit_t = min(1.0, self._transit_t + dt / TRANSIT_DURATION_S)
-            q_arm = self._lift_move_lower(self._transit_t, self._transit_from_ring, self._transit_to_ring)
+            q_arm, _ = self._lift_move_lower(self._transit_t, self._transit_from_ring, self._transit_to_ring)
         elif self._ring4_flip_t < 1.0 and self.active_ring == 4:
             self._ring4_flip_t = min(1.0, self._ring4_flip_t + dt / 1.1)
-            q_arm = self._lift_move_lower(
-                self._ring4_flip_t,
-                4,
-                4,
-                lambda s: self._ring_targets.__setitem__(
-                    (slice(None), 4), (1.0 - s) * self._ring4_flip_from + s * self._ring4_flip_to
-                ),
-            )
+            q_arm, mid_frac = self._lift_move_lower(self._ring4_flip_t, 4, 4)
+            if mid_frac is not None:
+                self._ring_targets[:, 4] = (1.0 - mid_frac) * self._ring4_flip_from + mid_frac * self._ring4_flip_to
         else:
             self.active_ring = self._transit_to_ring
             q_arm = self._ik.arm_target_rad(self.active_ring, self.press_mm)
@@ -1120,13 +1150,40 @@ class TactileWheelController:
             if imgui.button(f"{int(preset_ratio)}:1##kh_{int(preset_ratio)}"):
                 self.set_kh_ratio(preset_ratio)
 
+    def _edge_pressed(self, vis: NewtonGLVisualizer, key: str) -> bool:
+        down, was = vis.is_key_down(key), self._key_latch.get(key, False)
+        self._key_latch[key] = down
+        return down and not was
+
+    def _set_ring_spin(self, ring_idx: int, active: bool) -> None:
+        if not active:
+            self._ring_targets[:, ring_idx] = self._wheel.data.joint_pos.torch[:, self._ring_ids[ring_idx]]
+        self.spinning[ring_idx] = active
+
+    def _lift_move_lower(self, u: float, r0: int, r1: int) -> tuple[np.ndarray, float | None]:
+        if u < 0.25:
+            s = u / 0.25
+            q0 = self._ik.arm_target_rad(r0, self.press_mm) if self._lift_q_start is None else self._lift_q_start
+            return (1.0 - s) * q0 + s * self._ik.arm_target_rad(r0, -HOVER_CLEARANCE_MM), None
+        self._lift_q_start = None
+        if u < 0.75:
+            s = 0.5 - 0.5 * math.cos(math.pi * (u - 0.25) / 0.50)
+            q0 = (
+                self._ik.arm_target_rad(r0, -HOVER_CLEARANCE_MM) if self._glide_q_start is None else self._glide_q_start
+            )
+            return (1.0 - s) * q0 + s * self._ik.arm_target_rad(r1, -HOVER_CLEARANCE_MM), s
+        self.active_ring = r1
+        self._glide_q_start = None
+        s = (u - 0.75) / 0.25
+        return self._ik.arm_target_rad(r1, -(1.0 - s) * HOVER_CLEARANCE_MM + s * self.press_mm), 1.0
+
 
 def _apply_studio_lighting(gl_vis: NewtonGLVisualizer) -> None:
     """Tune Newton GL shadow frustum and hemispherical fill for dramatic dark-obsidian close-up lighting."""
     if gl_vis._viewer is None or gl_vis._viewer.renderer is None:
         return
     r = gl_vis._viewer.renderer
-    r._shadow_extents, r._shadow_radius, r._diffuse_scale, r._specular_scale, r._exposure = 0.50, 1.5, 1.25, 1.50, 1.45
+    r.shadow_extents, r.shadow_radius, r.diffuse_scale, r.specular_scale, r.exposure = 0.50, 1.5, 1.25, 1.50, 1.45
     r.ambient_sky, r.ambient_ground = (0.24, 0.27, 0.34), (0.05, 0.06, 0.09)
 
 
@@ -1231,9 +1288,11 @@ def main() -> None:
             step += 1
             scene.update(SIM_DT)
 
-            deform_m = tactile.data.deformation_map.torch[0, 0].cpu().numpy()
-            valid_map = tactile.data.valid_map.torch[0, 0].cpu().numpy()
-            latest_peak_mm = float(np.where(valid_map, deform_m, 0.0).max() * 1.0e3)
+            should_log = step % args_cli.log_interval == 0
+            if gl_vis is not None or should_log:
+                deform_m = tactile.data.deformation_map.torch[0, 0].cpu().numpy()
+                valid_map = tactile.data.valid_map.torch[0, 0].cpu().numpy()
+                latest_peak_mm = float(np.where(valid_map, deform_m, 0.0).max() * 1.0e3)
 
             if gl_vis is not None:
                 name = RING_SPECS[controller.active_ring].name
@@ -1244,11 +1303,14 @@ def main() -> None:
                     time.sleep(rem)
                 next_wall = max(next_wall + SIM_DT, time.perf_counter() + SIM_DT)
 
-            if step % args_cli.log_interval == 0:
-                print(
-                    f"[INFO] step={step} ring={controller.active_ring} ({RING_SPECS[controller.active_ring].name}) "
-                    f"press={controller.press_mm:.1f} mm peak={latest_peak_mm:.2f} mm",
-                    flush=True,
+            if should_log:
+                logger.info(
+                    "step=%d ring=%d (%s) press=%.1f mm peak=%.2f mm",
+                    step,
+                    controller.active_ring,
+                    RING_SPECS[controller.active_ring].name,
+                    controller.press_mm,
+                    latest_peak_mm,
                 )
 
 
