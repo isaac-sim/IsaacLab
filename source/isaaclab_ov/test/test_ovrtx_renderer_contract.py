@@ -2436,6 +2436,61 @@ def _add_live_camera(
 
 @pytest.mark.integration
 @pytest.mark.rendering
+@pytest.mark.parametrize("use_ovstage", [False, True], ids=["legacy", "ovstage"])
+def test_ovrtx_camera_capture_rates(monkeypatch, use_ovstage):
+    """Camera update periods control native captures while every product stays selected."""
+    import ovrtx
+
+    from pxr import UsdGeom
+
+    if not use_ovstage and ovrtx_compat.requires_ovstage():
+        pytest.skip("OVRTX 1.0 requires OVStage")
+    results = []
+    native_step = ovrtx.Renderer.step
+
+    def record_step(native_renderer, *args, **kwargs):
+        assert kwargs["render_products"] == renderer.backend.render_products
+        result = native_step(native_renderer, *args, **kwargs)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(ovrtx.Renderer, "step", record_step)
+    SimulationContext.instance().device = "cuda:0"
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
+    stage, renderer = _make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg())
+    camera_paths = tuple(f"/World/envs/env_0/cam{i}" for i in range(2))
+    for path in camera_paths:
+        UsdGeom.Camera.Define(stage, path)
+    cameras = []
+    try:
+        renderer.prepare_stage(stage, 1)
+        for path, period in zip(camera_paths, (0.0, 3 * _RENDERING_DT), strict=True):
+            cfg = _make_camera_cfg(["rgb"])
+            cfg.update_period = period
+            cameras.append(_add_live_camera(renderer, cfg, (path,), torch.tensor([[0.0, 0.0, 5.0]], device="cuda:0")))
+        capture_times = [[], []]
+        products = renderer.backend.render_products.copy()
+        for _ in range(9):
+            renderer.render(*(path for path, _ in cameras))
+            outputs = results[-1]
+            assert set(outputs) <= products
+            for index, (path, data) in enumerate(cameras):
+                render_data = renderer._camera_render_data[path]
+                product_path = render_data.render_product_paths[0]
+                if product_path in outputs:
+                    capture_times[index].extend(frame.end_time for frame in outputs[product_path].frames)
+                renderer.read_output(path, data)
+        assert len(set(capture_times[0])) == 9
+        assert len(set(capture_times[1])) == 3
+    finally:
+        renderer.close()
+        SimulationContext.instance().close_backend(renderer.backend)
+        if use_ovstage:
+            SimulationContext.instance().close_backend(renderer.scene)
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
 @pytest.mark.parametrize(
     "use_ovstage, colorize_semantic, colorize_instance, simple_shading_types",
     [

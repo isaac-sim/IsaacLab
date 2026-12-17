@@ -805,6 +805,10 @@ class OVRTXRenderer(BaseRenderer):
     def prepare_stage(self, stage: Usd.Stage, num_envs: int) -> None:
         """Load, clone, and bind the shared scene before any camera products are registered."""
         logger.info("Preparing stage (%d envs)...", num_envs)
+        # Population must discover OmniSensorAPI before runtime capture rates are written.
+        for prim in stage.Traverse():
+            if prim.IsA(UsdGeom.Camera):
+                prim.AddAppliedSchema("OmniSensorAPI")
         env_paths = self._env_paths = self.scene.clone_env_paths
         light_partitions = _resolve_env_light_partitions(stage, env_paths, copies=self.scene.clone_copies)
         if self.cfg.temp_usd_dir is not None or not self.backend.cfg.use_ovstage or not self.scene.ordinal:
@@ -1458,10 +1462,18 @@ class OVRTXRenderer(BaseRenderer):
         )
         try:
             self._add_render_products(render_data, spec)
+            frame_rate = (1.0, spec.cfg.update_period) if spec.cfg.update_period > 0.0 else (0.0, 1.0)
+            frame_rates = np.tile(np.asarray(frame_rate, dtype=np.float64), (spec.num_instances, 1))
+            frame_rate_attr = "omni:sensor:frameRateHz" if uses_ovrtx_08() else "omni:sensor:frameRate"
             if self.backend.cfg.use_ovstage:
                 render_data.camera_xform_binding = render_data.resources.enter_context(self.scene.query(camera_paths))
+                self.scene.stage.write_attribute(
+                    render_data.camera_xform_binding, frame_rate_attr, ordinal=self.scene.ordinal,
+                    tensors=frame_rates, is_array=False,
+                ).wait()  # fmt: skip
                 self._camera_poses.initialize_binding(self.scene, render_data, camera_partitions)
             else:
+                self.backend.renderer.write_attribute(camera_paths, frame_rate_attr, frame_rates)
                 render_data.camera_xform_binding = self.backend.renderer.bind_attribute(
                     prim_paths=camera_paths,
                     attribute_name="omni:xform",
@@ -1965,7 +1977,13 @@ class OVRTXRenderer(BaseRenderer):
     def _process_render_products(
         self, render_data: Sequence[OVRTXCameraRenderData], products: RenderProductSetOutputs
     ) -> None:
-        """Populate camera outputs only after every requested product returned a frame."""
+        """Keep previous images between scheduled captures; validate every tile of a new capture."""
+        render_data = [
+            data
+            for data in render_data
+            if data.spec.cfg.update_period <= 0.0
+            or any(path in products and products[path].frames for path in data.render_product_paths)
+        ]
         for data in render_data:
             for path in data.render_product_paths:
                 if path not in products or not products[path].frames:
@@ -2372,8 +2390,7 @@ class OVRTXRenderer(BaseRenderer):
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
         products = self.backend.render_products.copy()
-        # OVRTX uses the step delta only for temporal effects such as motion blur and motion
-        # vectors, so it must match the simulated time between rendered frames.
+        # Advance the sensor clock as well as temporal effects such as motion blur and motion vectors.
         delta_time = self._sim.get_rendering_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
