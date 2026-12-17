@@ -329,13 +329,20 @@ class BaseUsdExporter(ABC):
         exported = Sdf.Layer.CreateAnonymous(".usda")
         exported.TransferContent(layer)
         self._make_asset_paths_portable(exported, path, localize_assets)
-        if not exported.Export(path):
-            raise RuntimeError(f"Could not write USD to '{path}'.")
+        stem, extension = os.path.splitext(os.path.abspath(path))
+        # A localized export is staged next to the path and replaces it once complete, so that a failure leaves an
+        # earlier export there as it was.
+        staged = f"{stem}.partial{extension}" if localize_assets else path
+        if not exported.Export(staged):
+            raise RuntimeError(f"Could not write USD to '{staged}'.")
         if localize_assets:
-            # Local layers are read in the scene's resolver context, as spawning them did.
-            with Ar.ResolverContextBinder(self.scene.stage.GetPathResolverContext()):
-                folder = os.path.splitext(os.path.abspath(path))[0] + "_files"
-                os.replace(retrieve_file_path(path, download_dir=folder), path)
+            try:
+                # Local layers are read in the scene's resolver context, as spawning them did.
+                with Ar.ResolverContextBinder(self.scene.stage.GetPathResolverContext()):
+                    os.replace(retrieve_file_path(staged, download_dir=stem + "_files"), path)
+            finally:
+                if os.path.isfile(staged):
+                    os.remove(staged)
         return path
 
     @abstractmethod

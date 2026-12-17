@@ -597,6 +597,25 @@ def test_an_export_with_localized_assets_opens_after_the_runs_cache_is_gone(tmp_
     assert all(f"@{url}@" in exported.read_text() for url in kept)
 
 
+def test_a_failed_localized_export_leaves_an_earlier_export_as_it_was(tmp_path, monkeypatch):
+    """A localization that fails leaves the file an earlier export wrote at the path, and nothing staged beside it."""
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/World/Robot", "Xform")
+    exported = _export_as_is(stage, tmp_path / "export.usda")
+    earlier = exported.read_text()
+    stage.DefinePrim("/World/Other", "Xform")
+
+    def fail(path: str, download_dir: str) -> str:
+        raise RuntimeError("download failed")
+
+    monkeypatch.setattr("isaaclab.sim.usd_export.base_usd_exporter.retrieve_file_path", fail)
+    with pytest.raises(RuntimeError, match="download failed"):
+        _export_as_is(stage, tmp_path / "export.usda", localize_assets=True)
+
+    assert exported.read_text() == earlier
+    assert [path.name for path in tmp_path.iterdir()] == ["export.usda"]
+
+
 def test_assets_are_read_from_the_exported_environments_row_or_their_one_row():
     """An asset in the environments has one engine row per environment, of which the exported one's is read; an asset
     outside the environment namespace has one row, whichever environment is exported. Other row counts are refused."""
