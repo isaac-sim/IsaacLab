@@ -290,9 +290,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
         agent_help: Help text for the ``--agent`` argument.
     """
     add_video_args(parser, action="play")
-    parser.add_argument(
-        "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-    )
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
@@ -342,9 +339,8 @@ Environment configuration.
 def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """Apply the common environment overrides from the command line.
 
-    ``--disable_fabric`` (play parsers only) and ``--export_io_descriptors`` (train parsers only) are read
-    with a default, since each parser defines only one of them. The ``--device`` override is applied by
-    :func:`~isaaclab.app.launch_simulation`.
+    The training parser also accepts ``--export_io_descriptors``.
+    :func:`~isaaclab.app.launch_simulation` applies the ``--device`` override.
 
     Args:
         args_cli: Parsed command-line arguments.
@@ -352,8 +348,6 @@ def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """
     if args_cli.num_envs is not None:
         env_cfg.scene.num_envs = args_cli.num_envs
-    if getattr(args_cli, "disable_fabric", False):
-        env_cfg.sim.use_fabric = False
     if getattr(args_cli, "export_io_descriptors", False):
         if isinstance(env_cfg, ManagerBasedRLEnvCfg):
             env_cfg.export_io_descriptors = True

@@ -284,7 +284,7 @@ def test_simple_agents_leave_the_device_to_the_launch(
 
     class _Cfg:
         scene = SimpleNamespace(num_envs=1)
-        sim = SimpleNamespace(device="cpu", use_fabric=True)
+        sim = SimpleNamespace(device="cpu")
 
         def validate(self) -> None:
             pass
@@ -292,7 +292,6 @@ def test_simple_agents_leave_the_device_to_the_launch(
     args = SimpleNamespace(
         num_envs=None,
         device=cli_device,
-        disable_fabric=False,
         task="Cpu-Task",
     )
 
@@ -314,12 +313,12 @@ def test_zero_agent_rejects_invalid_config_before_launch(monkeypatch: pytest.Mon
 
     class _InvalidCfg:
         scene = SimpleNamespace(num_envs=1)
-        sim = SimpleNamespace(device="cpu", use_fabric=True)
+        sim = SimpleNamespace(device="cpu")
 
         def validate(self) -> None:
             raise ValueError("unsupported physics backend")
 
-    args = SimpleNamespace(num_envs=None, device=None, disable_fabric=False, task="Invalid-Task")
+    args = SimpleNamespace(num_envs=None, device=None, task="Invalid-Task")
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (_InvalidCfg(), None))
     monkeypatch.setattr(
@@ -343,7 +342,7 @@ def test_random_agent_closes_environment_after_keyboard_interrupt(monkeypatch, i
 
     cfg = SimpleNamespace(
         scene=SimpleNamespace(num_envs=1),
-        sim=SimpleNamespace(device="cpu", use_fabric=True),
+        sim=SimpleNamespace(device="cpu"),
         validate=lambda: None,
     )
     env = SimpleNamespace(
@@ -393,7 +392,7 @@ def test_simple_agent_video_step_budget(
     ]
     cfg = SimpleNamespace(
         scene=SimpleNamespace(num_envs=1),
-        sim=SimpleNamespace(device="cpu", use_fabric=True),
+        sim=SimpleNamespace(device="cpu"),
         video_recorders=recorders,
         validate=lambda: [recorder.validate() for recorder in recorders],
     )

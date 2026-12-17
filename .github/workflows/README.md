@@ -11,16 +11,16 @@ and `push:` triggers use the event branch normally.
 Installation checks use the environments already prepared by Docker + Tests,
 ARM CI, Windows CI, and Kit-less Docker Image. Build PIP Wheel checks workspace
 lock consistency and unlocked dependency resolution, dry-runs wheel extras
-resolution (including Isaac Sim on Windows and Linux aarch64), and installs the
+resolution on Linux x86_64, Linux aarch64 and Windows, and installs the
 built base wheel into a fresh environment outside the checkout. It reuses the
 installation suite's import, CLI, and packaged-resource
 probe on a Linux CPU runner. There is no separate Installation Tests workflow.
 
 This removes three GPU-runner jobs and their repeated fresh environments and
 wheel builds, at the cost of one base-wheel install in the existing CPU wheel job.
-It deliberately drops automatic validation of fresh ARM/Windows wheel installs,
-fresh Isaac Sim wheel installs, minimal workspace installs, and training from an
-installed wheel. Existing architecture jobs retain runtime and training coverage.
+The cross-platform dry runs only resolve dependencies. Fresh ARM and Windows
+wheel installs, minimal workspace installs and training from an installed wheel
+are outside this job. Architecture jobs retain runtime and training coverage.
 
 The isolated installation suite remains available for packaging and release work:
 

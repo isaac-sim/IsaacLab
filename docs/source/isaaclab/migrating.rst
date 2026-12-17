@@ -3646,6 +3646,9 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
   core :mod:`isaaclab.assets` and :mod:`isaaclab.sensors` classes run on OVPhysX and Newton
 * ``AppLauncher``, ``KitLauncher`` and the ``--experience``, ``--kit_args`` and ``require_kit`` launch
   options; use :func:`isaaclab.app.launch_simulation`
+* Remove ``--disable_fabric`` from commands and ``use_fabric`` from ``SimulationCfg`` and
+  ``parse_env_cfg()`` calls. Pass task overrides as ``overrides=[...]``. The standalone backends
+  manage scene updates directly. These options did not switch them to USD.
 * The RMPflow controller and ``RMPFlowActionCfg``; use :class:`~isaaclab.controllers.DifferentialIKControllerCfg`
 * USD-to-URDF conversion in Pink IK (``PinkIKControllerCfg.usd_path`` and ``urdf_output_dir``); set
   ``PinkIKControllerCfg.urdf_path``

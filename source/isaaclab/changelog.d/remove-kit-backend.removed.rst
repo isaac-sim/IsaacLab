@@ -15,3 +15,5 @@
 * Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
   :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
   on the USD stage.
+* **Breaking:** Removed ``SimulationCfg.use_fabric``. Omit this setting when creating the simulation
+  configuration.

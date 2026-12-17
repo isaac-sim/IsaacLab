@@ -14,7 +14,6 @@ on:
       - main
       - develop
       - 'release/**'
-      - 'feature/isaacsim-6-0'
   # Allow manual trigger
   workflow_dispatch:
   # Run weekly to catch external links that break over time

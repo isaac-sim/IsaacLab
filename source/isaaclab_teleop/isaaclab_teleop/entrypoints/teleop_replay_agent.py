@@ -148,7 +148,6 @@ Stats output:
               "dt": 0.016666...,
               "render_interval": 2,
               "device": "cuda:0",
-              "use_fabric": true,
               "antialiasing_mode": "DLSS"
             },
             "derived": {
@@ -772,7 +771,6 @@ def _extract_env_perf_cfg(env_cfg) -> dict:
             "dt": sim_dt,
             "render_interval": render_interval,
             "device": _safe(sim, "device", str),
-            "use_fabric": _safe(sim, "use_fabric", bool),
             "antialiasing_mode": _safe(render, "antialiasing_mode"),
         },
         "derived": {
