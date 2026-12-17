@@ -11,9 +11,9 @@ owners:
 
 ## When To Use
 
-Use this skill when a developer wants to know what is waiting on them in review today: PRs to review, PRs to re-review after new commits, and their own PRs that need an action. Also use it to set up a scheduled daily run of the same list.
+Use this skill when an Isaac Lab core-team member wants to know what is waiting on them in review today: PRs to review, PRs to re-review after new commits, and the PRs they shepherd that need an action. Also use it to set up a scheduled daily run of the same list.
 
-The list follows the team's review rules: each PR's assignee is its shepherd, the person who moves it to merge and requests its reviewers. Each review has a response target in business days by priority (P0: 1, P1: 2, P2: 5). Priority comes from a `priority:P0`, `priority:P1` or `priority:P2` label on the PR, then from the review bot's `priority:proposed:P<n>` label, and defaults to P1.
+It is a core-team tool and follows the core team's review rules, which are written down here until the team publishes them: each PR's assignee is its shepherd, the person who moves it to merge and requests its reviewers. Each review has a response target by priority (P0: 1, P1: 2, P2: 5 business days, counted on UTC weekdays). Priority comes from a `priority:P0`, `priority:P1` or `priority:P2` label on the PR, then from the review bot's `priority:proposed:P<n>` label, and defaults to P1.
 
 ## Workflow
 
@@ -27,13 +27,13 @@ The list follows the team's review rules: each PR's assignee is its shepherd, th
 
    | Section | Meaning |
    |---|---|
-   | Reviews to give | The developer is a requested reviewer. |
-   | Re-reviews after new commits | The developer commented or requested changes, and the author pushed since. |
-   | PRs you shepherd | Ready PRs assigned to the developer as shepherd (their own, or an external PR they were round-robined onto) that have no individual reviewer, have changes requested, fail CI, are approved with passing CI, or wait on reviewers past the target. |
+   | Reviews to give | The developer is a requested reviewer. The clock starts at the later of the request and the PR becoming ready. |
+   | Re-reviews after new commits | The developer submitted a review with comments or requested changes, and new commits arrived since. GitHub records no push time, so the clock starts at the later of that review and the head commit's date. An approval, even one followed by a comment review, or a dismissed review ends the loop. |
+   | PRs you shepherd | Ready PRs assigned to the developer as shepherd (their own, or an external PR they were round-robined onto), and their own ready PRs with no assignee yet. Each needs one action: request reviewers when nobody is pending and the PR is not approved, address feedback or ask the reviewers to look again after a fix, fix failing CI, check that an approved PR with passing CI merges cleanly, or nudge the named reviewers who are past their own target. Only that last action carries a clock. |
 
    Lead with one line that says how many items are overdue. Keep the order: overdue first, then by priority and waiting time. Do not drop items or reorder by your own judgment.
 
-3. Offer the next step, and act only on the developer's choice: open a PR with `gh pr view NUMBER --repo isaac-sim/IsaacLab --web`, check it out with `gh pr checkout NUMBER --repo isaac-sim/IsaacLab`, or start a review with the repository's review workflow.
+3. Offer the next step, and act only on the developer's choice: open a PR with `gh pr view NUMBER --repo isaac-sim/IsaacLab --web`, or check it out with `gh pr checkout NUMBER --repo isaac-sim/IsaacLab`.
 
    Post review feedback as a GitHub review, never as a plain PR comment: `gh pr review NUMBER --repo isaac-sim/IsaacLab --comment --body "..."`, or `--approve` and `--request-changes`. Only a submitted review clears the review request, so a PR answered with a plain `gh pr comment` stays on the list.
 
@@ -41,25 +41,24 @@ The list follows the team's review rules: each PR's assignee is its shepherd, th
 
 The script is the same for interactive and scheduled use, so any scheduler can run it.
 
-- **Any agent or none.** A cron entry writes the list to a file each weekday morning, and any agent can read that file. Use absolute paths, since cron starts with a minimal environment and `gh` must be on its `PATH`:
+- **Cron.** A cron entry writes the list to a file each weekday morning. Cron starts with `PATH=/usr/bin:/bin`, so set a `PATH` that contains `gh` and use absolute paths:
 
   ```cron
-  0 8 * * 1-5 /usr/bin/python3 /path/to/IsaacLab/skills/developer/review-todo/review_todo.py --output $HOME/review-todo.md
+  PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+  0 8 * * 1-5 python3 /path/to/IsaacLab/skills/developer/review-todo/review_todo.py --output $HOME/review-todo.md
   ```
 
-- **Claude Code.** Run it headless from cron with `claude -p "Use the isaaclab-listing-review-todo skill and give me today's review list"`, or schedule the same prompt with the app's scheduled tasks.
-- **Codex.** Run it headless from cron with `codex exec "Use the isaaclab-listing-review-todo skill and give me today's review list"`.
-- **Other agents.** Point the agent at the file written by cron, or ask it to run the script directly.
+- **Agents.** Point any agent at the file cron writes. To have the agent run the list itself, start it from an Isaac Lab checkout so it discovers this skill, for example with a scheduled task in the Claude Code app.
 
-Run the agent from an Isaac Lab checkout so it discovers this skill. A scheduled run only reads GitHub; it never comments, approves or assigns.
+A scheduled run only reads GitHub; it never comments, approves or assigns.
 
 ## Validation
 
-Run the script once interactively and check that the PRs it lists match the developer's review requests on GitHub:
+Run the script once interactively and check that its "Reviews to give" section lists the same PRs as GitHub's search for personal review requests on ready PRs:
 
 ```bash
 uv run --no-project python skills/developer/review-todo/review_todo.py
-gh search prs --review-requested @me --state open --repo isaac-sim/IsaacLab
+gh search prs "user-review-requested:@me" --repo isaac-sim/IsaacLab --state open --draft=false --limit 100
 ```
 
 If skills changed, run:
@@ -70,7 +69,7 @@ uv run --no-project python tools/skills/cli.py check
 
 ## Maintenance
 
-Keep the response targets and the priority default in `skills/developer/review-todo/review_todo.py` in line with the team's review policy.
+Keep the response targets and the priority default in `skills/developer/review-todo/review_todo.py` in line with the review rules in When To Use.
 
 ## References
 

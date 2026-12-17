@@ -9,8 +9,8 @@ Needs a logged-in GitHub CLI (``gh auth login``) and only the standard library.
 
 Examples::
 
-    uv run --no-project python review_todo.py
-    uv run --no-project python review_todo.py --output ~/review-todo.md
+    uv run --no-project python skills/developer/review-todo/review_todo.py
+    uv run --no-project python skills/developer/review-todo/review_todo.py --output ~/review-todo.md
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ query($q: String!, $cursor: String) {
       labels(first: 20) { nodes { name } }
       reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       latestReviews(first: 30) { nodes { author { login __typename } state submittedAt commit { oid } } }
+      latestOpinionatedReviews(first: 30) { nodes { author { login } state } }
       commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
       timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
         nodes {
@@ -55,7 +56,10 @@ query($q: String!, $cursor: String) {
 
 
 def gh(args: list[str]) -> str:
-    result = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
+    try:
+        result = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"gh {' '.join(args[:2])} failed: {error}")
     if result.returncode:
         sys.exit(f"gh {' '.join(args[:2])} failed: {result.stderr.strip()}")
     return result.stdout
@@ -105,16 +109,12 @@ def head(pr: dict) -> dict:
 
 def human_reviews(pr: dict) -> list[dict]:
     return [
-        r
-        for r in pr["latestReviews"]["nodes"]
-        if r["submittedAt"]
-        and (r["author"] or {}).get("__typename") == "User"
-        and not r["author"]["login"].endswith("bot")
+        r for r in pr["latestReviews"]["nodes"] if r["submittedAt"] and (r["author"] or {}).get("__typename") == "User"
     ]
 
 
 def waiting_since(pr: dict, reviewer: str | None = None) -> datetime:
-    """Latest review request to ``reviewer`` (anyone if None), else when the PR became ready."""
+    """Later of the latest review request to ``reviewer`` (anyone if None) and the PR becoming ready."""
     events = pr["timelineItems"]["nodes"]
     requested = [
         e["createdAt"]
@@ -123,11 +123,12 @@ def waiting_since(pr: dict, reviewer: str | None = None) -> datetime:
         and (reviewer is None or (e.get("requestedReviewer") or {}).get("login") == reviewer)
     ]
     ready = [e["createdAt"] for e in events if e["__typename"] == "ReadyForReviewEvent"]
-    return parse_time(max(requested or ready or [pr["createdAt"]]))
+    return parse_time(max([max(requested, default=pr["createdAt"]), *ready]))
 
 
-def entry(pr: dict, since: datetime, now: datetime, action: str = "") -> dict:
-    prio, waited = priority(pr), business_days(since, now)
+def entry(pr: dict, since: datetime | None, now: datetime, action: str = "") -> dict:
+    prio = priority(pr)
+    waited = round(business_days(since, now), 1) if since else None
     return {
         "number": pr["number"],
         "title": pr["title"],
@@ -135,7 +136,7 @@ def entry(pr: dict, since: datetime, now: datetime, action: str = "") -> dict:
         "author": (pr["author"] or {}).get("login", "ghost"),
         "priority": prio,
         "waited": waited,
-        "overdue": waited > TARGET_DAYS[prio],
+        "overdue": waited is not None and waited > TARGET_DAYS[prio],
         "size": pr["additions"] + pr["deletions"],
         "ci": (head(pr).get("statusCheckRollup") or {}).get("state"),
         "action": action,
@@ -150,7 +151,9 @@ def collect(me: str, now: datetime) -> dict[str, list[dict]]:
     for pr in search("reviewed-by:@me -author:@me"):
         mine = [r for r in human_reviews(pr) if r["author"]["login"] == me]
         last = max(mine, key=lambda r: r["submittedAt"], default=None)
-        if pr["url"] in seen or not last or last["state"] == "APPROVED":
+        opinion = {r["author"]["login"]: r["state"] for r in pr["latestOpinionatedReviews"]["nodes"] if r["author"]}
+        # An approval stays GitHub's opinion even when a later comment review becomes the latest review.
+        if pr["url"] in seen or not last or last["state"] == "DISMISSED" or opinion.get(me) == "APPROVED":
             continue
         if (last["commit"] or {}).get("oid") == head(pr).get("oid"):
             continue
@@ -160,41 +163,52 @@ def collect(me: str, now: datetime) -> dict[str, list[dict]]:
 
     shepherd = []
     for pr in search("assignee:@me") + search("author:@me no:assignee"):
-        author = (pr["author"] or {}).get("login")
-        reviews = [r for r in human_reviews(pr) if r["author"]["login"] != author]
-        since = waiting_since(pr)
-        item = entry(pr, since, now)
-        requested = [
-            n for n in pr["reviewRequests"]["nodes"] if (n["requestedReviewer"] or {}).get("login") not in (None, me)
+        pending = [
+            n["requestedReviewer"]["login"]
+            for n in pr["reviewRequests"]["nodes"]
+            if (n["requestedReviewer"] or {}).get("login") not in (None, me)
         ]
-        if not requested and not reviews:
+        # Each pending reviewer is late against their own request, not the PR's newest one.
+        late = {login: entry(pr, waiting_since(pr, login), now) for login in pending}
+        late = {login: e for login, e in late.items() if e["overdue"]}
+        changes = [r for r in human_reviews(pr) if r["state"] == "CHANGES_REQUESTED"]
+        item = entry(pr, None, now)
+        if not pending and pr["reviewDecision"] not in ("APPROVED", "CHANGES_REQUESTED"):
             item["action"] = "request reviewers"
         elif pr["reviewDecision"] == "CHANGES_REQUESTED":
-            item["action"] = "address review feedback"
+            # GitHub keeps the decision until the reviewer looks again, even after the fix is pushed.
+            if changes and all((r["commit"] or {}).get("oid") != head(pr).get("oid") for r in changes):
+                names = ", ".join(f"@{r['author']['login']}" for r in changes)
+                item["action"] = f"new commits since changes were requested, ask {names} to re-review"
+            else:
+                item["action"] = "address review feedback"
         elif item["ci"] in FAILING:
             item["action"] = "fix failing CI"
         elif pr["reviewDecision"] == "APPROVED" and item["ci"] == "SUCCESS":
-            item["action"] = "approved, ready to merge"
-        elif item["overdue"] and not any(parse_time(r["submittedAt"]) >= since for r in reviews):
-            item["action"] = "reviewers are past the target, nudge or reassign them"
+            item["action"] = "approved with passing CI, check that it merges cleanly"
+        elif late:
+            item = max(late.values(), key=lambda e: e["waited"])
+            item["action"] = f"{', '.join('@' + login for login in late)} past the target, nudge or reassign"
         else:
             continue
         shepherd.append(item)
 
     for items in (review, rereview, shepherd):
-        items.sort(key=lambda e: (not e["overdue"], e["priority"], -e["waited"]))
+        items.sort(key=lambda e: (not e["overdue"], e["priority"], -(e["waited"] or 0)))
     return {"Reviews to give": review, "Re-reviews after new commits": rereview, "PRs you shepherd": shepherd}
 
 
 def line(e: dict) -> str:
-    flags = [f"P{e['priority']}", f"waiting {e['waited']:.1f} of {TARGET_DAYS[e['priority']]} business days"]
+    flags = [f"P{e['priority']}"]
+    if e["waited"] is not None:
+        flags.append(f"waiting {e['waited']:.1f} of {TARGET_DAYS[e['priority']]} business days")
     if e["overdue"]:
         flags.insert(0, "OVERDUE")
     if e["ci"] in FAILING:
         flags.append("CI failing")
     flags.append(f"{e['size']} lines")
     text = f"- [ ] [#{e['number']}]({e['url']}) {e['title']} (@{e['author']}): {', '.join(flags)}"
-    return f"{text}. {e['action'].capitalize()}." if e["action"] else text
+    return f"{text}. {e['action'][0].upper()}{e['action'][1:]}." if e["action"] else text
 
 
 def main() -> None:
