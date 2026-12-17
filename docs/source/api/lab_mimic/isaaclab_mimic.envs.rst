@@ -75,7 +75,7 @@ Galbot Environments
 -------------------
 
 Galbot Right Arm Suction with Differential IK
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Record and annotate on ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic``.
 Each relative action has six pose increments followed by suction. Use this dataset to generate
