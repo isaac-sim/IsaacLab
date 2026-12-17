@@ -959,7 +959,7 @@ def test_sensor_metadata(device: str):
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_warns_on_bodies_without_colliders(device: str, caplog):
+def test_warns_on_bodies_without_colliders(device: str):
     """Warn about sensor bodies without an enabled collider, and only about those."""
     sim_cfg = make_sim_cfg(use_mujoco_contacts=False, device=device, gravity=(0.0, 0.0, -9.81))
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
@@ -968,14 +968,14 @@ def test_warns_on_bodies_without_colliders(device: str, caplog):
         scene_cfg.contact_sensor_a = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Box[^/]*", update_period=0.0)
         scene_cfg.contact_sensor_b = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/BoxA", update_period=0.0)
         scene = InteractiveScene(scene_cfg, sim)
-        with caplog.at_level("WARNING", logger="isaaclab.sensors.contact_sensor.base_contact_sensor"):
+        with pytest.warns(UserWarning, match="enabled collider") as record:
             sim.reset()
             scene.reset()
-        warnings = [r.getMessage() for r in caplog.records if "enabled collider" in r.getMessage()]
-        assert len(warnings) == 1
-        assert "Box[^/]*" in warnings[0]
-        assert "1 of 2 bodies" in warnings[0]
-        assert "['BoxB']" in warnings[0]
+        messages = [str(w.message) for w in record if "enabled collider" in str(w.message)]
+        assert len(messages) == 1
+        assert "Box[^/]*" in messages[0]
+        assert "1 of 2 bodies" in messages[0]
+        assert "['BoxB']" in messages[0]
 
 
 # ===================================================================

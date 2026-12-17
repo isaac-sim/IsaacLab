@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import warnings
 from abc import abstractmethod
@@ -29,8 +28,6 @@ if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
 
     from .contact_sensor_cfg import ContactSensorCfg
-
-logger = logging.getLogger(__name__)
 
 
 class BaseContactSensor(SensorBase):
@@ -315,26 +312,23 @@ class BaseContactSensor(SensorBase):
         super()._initialize_impl()
         self._warn_bodies_without_colliders()
 
-    def _warn_bodies_without_colliders(self):
+    def _warn_bodies_without_colliders(self) -> None:
         """Warn about sensor bodies without an enabled collider: they can never report a contact."""
         if self.cfg.sensor_shape_prim_expr:
             return
-        *parents, leaf = sim_utils.split_path_expr(self.cfg.prim_path)
-        try:
-            name = re.compile(leaf)
-        except re.error:
-            return  # (a group spanning path segments has no leaf-name expression to check)
-        bodies = sim_utils.resolve_matching_prims_from_source(
-            "/".join(parents),
-            lambda prim: bool(name.fullmatch(prim.GetName())) and prim.HasAPI(UsdPhysics.RigidBodyAPI),
-            raise_if_no_matches=False,
-        )
-        missing = [prim.GetName() for prim, _ in bodies if not _has_enabled_collider(prim)]
+        bodies = [
+            prim
+            for prim, _ in sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path, raise_if_no_matches=False)
+            if prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        ]
+        missing = [prim.GetName() for prim in bodies if not _has_enabled_collider(prim)]
         if missing:
-            logger.warning(
+            warnings.warn(
                 f"Contact sensor at '{self.cfg.prim_path}' senses {len(missing)} of {len(bodies)} bodies without an"
                 f" enabled collider, which always report zero contact: {missing}. Restrict 'prim_path' to the"
-                " bodies with colliders to skip their per-step updates."
+                " bodies with colliders to skip their per-step updates.",
+                UserWarning,
+                stacklevel=2,
             )
 
     @abstractmethod
