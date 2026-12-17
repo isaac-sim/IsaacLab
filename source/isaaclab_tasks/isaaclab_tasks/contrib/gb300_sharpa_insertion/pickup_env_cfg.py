@@ -28,7 +28,7 @@ class PickupEnvCfg(GB300SharpaInsertionEnvCfg, ManagerBasedRLEnvCfg):
     class ActionsCfg:
         pickup = ActionTermCfg(class_type=pickup_env.PickupAction, asset_name="robot")
 
-    class_type = pickup_env.PickupEnv
+    class_type: type | str = "{DIR}.pickup_env:PickupEnv"
     actions = ActionsCfg()
     observations = {"policy": PolicyCfg()}
     # RewardManager integrates over dt. Preserve per-action bonuses at 30 Hz.
