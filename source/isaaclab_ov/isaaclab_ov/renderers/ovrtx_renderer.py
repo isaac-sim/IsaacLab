@@ -744,7 +744,6 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref: weakref.ReferenceType[OVRTXVisualMaterialWriter] | None = None
 
         # Clone preparation resolves scene ownership before acquiring native resources.
-        self._needs_transform_initialization = False
         self.scene: OvstageBackend | OVRTXBackend | None = None
         self.backend: OVRTXBackend | None = None
         """Native engine borrowed from the simulation registry after clone preparation."""
@@ -878,7 +877,6 @@ class OVRTXRenderer(BaseRenderer):
             self.scene.resources.callback(self._sim.render_context.reset_stage_prepare_flag)
             self.scene.resources.callback(self.close)
         self._initialized_scene = True
-        self._needs_transform_initialization = not self.backend.cfg.use_ovstage and self.backend.cfg.read_gpu_transforms
 
     def _setup_xform_bindings(self, stage: Usd.Stage) -> None:
         """Bind SDP body paths and preserve their authored scales when writing world poses."""
@@ -1192,18 +1190,13 @@ class OVRTXRenderer(BaseRenderer):
 
         delta_time = render_data.sample_dt
 
-        # The first step initializes GPU transforms from authored poses and must not advance any
-        # lidar clock. The capture itself includes only the lidar whose pose was just written.
+        # Advance only the lidar whose pose was just written.
         requested = set(render_data.render_product_paths)
 
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
                 material_writer.publish()
-            if self._needs_transform_initialization:
-                products = {path for lidar in self._lidar_render_data.values() for path in lidar.render_product_paths}
-                self.backend.renderer.step(render_products=products, delta_time=0.0)
-                self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
                 ordinal = self.scene.commit()
             else:
@@ -2379,12 +2372,6 @@ class OVRTXRenderer(BaseRenderer):
         try:
             if material_writer is not None:
                 material_writer.publish()
-            if self._needs_transform_initialization:
-                # OVRTX 0.6 initializes GPU world transforms on its first step using
-                # authored poses. Flush that initialization before capturing runtime
-                # camera poses, without advancing the sensor simulation clock.
-                self.backend.renderer.step(render_products=products, delta_time=0.0)
-                self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
                 self._camera_poses.flush(self.scene)
                 ordinal = self.scene.commit()
