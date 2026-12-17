@@ -433,10 +433,18 @@ names, so the task scales, clips and applies the operator's action as it does a 
    }
 
 Any program that steps the task then runs the teleoperation, such as ``isaaclab zero_agent`` or ``isaaclab play``.
-The step waits, without advancing the physics, while the operator has paused or the device has no frame, and the
-operator's reset starts new episodes in every world. Steps start no faster than real time, so that the operator sees
+The step waits, without advancing the physics, while the operator has paused or the device has no frame, or, with
+``start_active=False``, until the operator engages. Steps start no faster than real time, so that the operator sees
 the task at its own speed; ``real_time=False`` steps as fast as the device gives frames. ``retarget`` turns the
 device's action into the task's action space; without it, every world gets the device's action as it is.
+
+The operator's reset resets every world where the next step starts. For the program that steps the task to see the
+episodes end, and for an episode budget to record them, add :func:`~isaaclab_teleop.requested_reset` to the task's
+terminations: the episodes then end, as time-outs, in the step in which the operator asks.
+
+.. code-block:: python
+
+   terminations = {**terminations, "operator_reset": requested_reset(actions["teleop"])}
 
 ``scripts/environments/teleoperation/teleop_franka_reach_mdp2.py`` moves the hand of ``Isaac-Reach-Franka-MDP2`` from
 the keyboard this way:
