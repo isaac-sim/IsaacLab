@@ -55,8 +55,8 @@ def teleop_action(
     :func:`~isaaclab_teleop.requested_reset`. The step of a reset runs at once, with the action that the task last
     got, also when the device pauses with it. Steps start no faster than real time, so that the operator sees the
     task at its own speed. The device starts with the first step, on the visualizers of the task's simulation, and
-    closes with the environment. Keyboard, gamepad and SpaceMouse devices are supported; a device that needs an XR
-    presentation is not.
+    closes with the environment, so an action serves one environment or task group at a time: build one for each.
+    Keyboard, gamepad and SpaceMouse devices are supported; a device that needs an XR presentation is not.
 
     Args:
         cfg: The Isaac Capture pipeline, such as :func:`~isaaclab_teleop.se3_keyboard_teleop_cfg`.
@@ -120,7 +120,12 @@ class _CaptureInput:
 
     def start(self) -> None:
         """Create the device and start its session. A task config keeps its terms, so every environment of the
-        config starts this object anew."""
+        config starts this object anew, one after another: the object holds one device."""
+        if self._device is not None:
+            raise RuntimeError(
+                "This teleop action already runs in another environment or task group. Build one action, with"
+                " 'teleop_action', for each of them."
+            )
         self._active, self._reset_step, self._due = self._cfg.teleoperation_active_default, -1, 0.0
         self._last = None
         self._device = create_isaac_teleop_device(

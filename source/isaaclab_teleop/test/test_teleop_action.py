@@ -95,7 +95,7 @@ def frame(*values: float) -> torch.Tensor:
 def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
     """The step waits while the device has no frame or the operator has paused; the task's action then scales the
     operator's as it does a policy's. The device runs on the simulation's device and visualizers, closes with the
-    environment, and starts anew for a second environment of the same action."""
+    environment, and starts anew for a second environment of the same action, but not for two at once."""
     teleop = teleop_action(CFG, {"cart": mdp2.actions.joint_effort})
     device = Device([(None, RUNNING), (frame(0.25), PAUSED), (frame(0.5), ENGAGED)])
     env, options = make_env(monkeypatch, device, teleop)
@@ -107,6 +107,8 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
         assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert options["sim_device"] == env.device and options["visualizers"] is env.sim.visualizers
         assert device.calls == ["enter", "start", "notify_reset"]  # The episodes that the reset started
+        with pytest.raises(RuntimeError, match="Build one action"):
+            teleop.term.start()  # As a second task group that uses the same action would
     finally:
         env.close()
     assert device.calls[-1] == "exit"
