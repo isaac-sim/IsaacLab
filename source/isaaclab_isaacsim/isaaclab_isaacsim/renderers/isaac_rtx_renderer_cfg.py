@@ -89,9 +89,7 @@ class IsaacRtxRendererGlobalSettingsCfg:
     show_all_partitions_by_default: bool | None = None
     """Optionally show partitioned content in cameras without a partition token.
 
-    ``None`` preserves the launch-time setting. :class:`~isaaclab_isaacsim.app.KitLauncher`
-    enables the all-environment spectator view before RTX startup when video recording
-    and camera rendering are both enabled. Environments must be spatially separated when this setting is enabled.
+    ``None`` preserves the launch-time setting. Environments must be spatially separated when this setting is enabled.
     """
 
     carb_settings: dict[str, Any] | None = None

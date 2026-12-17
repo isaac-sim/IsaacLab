@@ -32,7 +32,7 @@ The tutorial corresponds to the ``add_sensors_on_robot.py`` script in the
 
    .. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
       :language: python
-      :emphasize-lines: 79-102, 153-166, 186-187
+      :emphasize-lines: 77-100, 151-164, 184-185
       :linenos:
 
 
@@ -82,6 +82,9 @@ and ``"front_cam"`` is the name of the prim associated with the camera sensor.
    :language: python
    :start-at: camera = CameraCfg(
    :end-before: height_scanner = RayCasterCfg(
+
+The camera uses ``OVRTXRendererCfg`` to render images even when no visualizer is open.
+The script passes both the simulation and scene configurations to :func:`~app.launch_simulation`.
 
 Height scanner
 --------------
