@@ -58,7 +58,6 @@ class AntPhysicsCfg(PresetCfg):
     """Physics backend presets for the Ant environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=45,
