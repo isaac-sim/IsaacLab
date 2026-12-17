@@ -67,9 +67,10 @@ check before changing the API key or model. Do not assume a self-hosted runner i
 
 The resolver sends the source commit message, full patch, and the source/release versions of each
 conflicted file to the configured NVIDIA models. Models return replacements for numbered conflict
-blocks. The script preserves all text outside those blocks, checks Python syntax, and rejects removal
+blocks. The script preserves all text outside those blocks, compiles Python without executing it, and rejects removal
 of release test definitions unless the source patch explicitly removes them. Invalid proposals get one
-repair attempt with validation feedback before falling back to the next model. Add/delete and other
+repair attempt with validation feedback before falling back to the next model. An empty resolutions
+array requests manual resolution and immediately stops inference without repair or fallback. Add/delete and other
 structural conflicts stop for manual resolution. These checks do not prove semantic equivalence or
 prevent disabling test bodies; review the draft's adaptations and wait for behavioral CI.
 

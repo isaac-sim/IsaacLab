@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import logging
 import os
 import re
 import stat
@@ -20,6 +21,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _NVIDIA_CHAT_COMPLETIONS_URL = "https://inference-api.nvidia.com/v1/chat/completions"
 _DEFAULT_MODELS = ("azure/openai/gpt-5.6-sol", "azure/anthropic/claude-opus-5")
@@ -85,7 +88,9 @@ def collect_conflict_context(source_parent: str, source: str, target: str, cherr
                 "source_after": source_after,
                 "target_before": target_before,
                 "current_conflict": current,
-                "hunks": [{"id": index, "conflict": match.group()} for index, match in enumerate(hunks)],
+                "hunks": [
+                    {"id": index, "start": match.start(), "end": match.end()} for index, match in enumerate(hunks)
+                ],
             }
         )
 
@@ -115,13 +120,15 @@ def request_resolutions(context: dict[str, Any], api_key: str, models: tuple[str
                 output = _extract_completion_output(response)
             except (ConflictResolutionError, OSError, ValueError) as error:
                 failures.append(f"{model}: {error}")
-                print(f"Warning: conflict resolution with {model} failed: {error}", file=sys.stderr, flush=True)
+                logger.warning("Conflict resolution with %s failed: %s", model, error)
                 break
+            if output == {"resolutions": []}:
+                raise ConflictResolutionError(f"{model} requested manual resolution; stopping inference")
             try:
                 return validate_resolutions(output, context)
             except ConflictResolutionError as error:
                 failures.append(f"{model}: {error}")
-                print(f"Warning: rejected resolution from {model}: {error}", file=sys.stderr, flush=True)
+                logger.warning("Rejected resolution from %s: %s", model, error)
                 if attempt == 0:
                     payload["messages"].extend(
                         [
@@ -164,17 +171,20 @@ def validate_resolutions(output: dict[str, Any], context: dict[str, Any]) -> lis
             if replacement and conflicts[index].end() < len(current) and not replacement.endswith("\n"):
                 raise ConflictResolutionError(f"hunk replacement in {path!r} must end with a newline")
             replacements[index] = replacement
-        content = current
-        for index in reversed(range(len(conflicts))):
-            match = conflicts[index]
-            content = content[: match.start()] + replacements[index] + content[match.end() :]
+        spans = []
+        offset = 0
+        for index, match in enumerate(conflicts):
+            spans.extend((current[offset : match.start()], replacements[index]))
+            offset = match.end()
+        spans.append(current[offset:])
+        content = "".join(spans)
         if len(content) > _MAX_FILE_CHARS:
             raise ConflictResolutionError(f"model returned more than {_MAX_FILE_CHARS:,} characters for {path!r}")
         if _CONFLICT_MARKER.search(content):
             raise ConflictResolutionError(f"unresolved conflict markers remain in {path!r}")
         if path.endswith(".py"):
             try:
-                ast.parse(content, filename=path)
+                compile(content, path, "exec", dont_inherit=True)
                 metadata = expected[path]
                 removed_by_source = _test_names(metadata["source_before"]["content"]) - _test_names(
                     metadata["source_after"]["content"]
@@ -200,24 +210,6 @@ def validate_resolutions(output: dict[str, Any], context: dict[str, Any]) -> lis
     return validated
 
 
-def _test_names(content: str) -> set[str]:
-    """Find test definitions by qualified name without importing the test's dependencies."""
-    names = set()
-
-    def visit(node, parents=()):
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                qualified = (*parents, child.name)
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test_"):
-                    names.add(".".join(qualified))
-                visit(child, qualified)
-            else:
-                visit(child, parents)
-
-    visit(ast.parse(content))
-    return names
-
-
 def apply_resolutions(resolutions: list[dict[str, str]], context: dict[str, Any]) -> None:
     """Write and stage only the validated conflicted paths."""
     metadata = {item["path"]: item for item in context["conflicted_files"]}
@@ -238,6 +230,24 @@ def apply_resolutions(resolutions: list[dict[str, str]], context: dict[str, Any]
         raise ConflictResolutionError(
             "paths remain unresolved after applying model output: " + ", ".join(repr(path) for path in remaining)
         )
+
+
+def _test_names(content: str) -> set[str]:
+    """Find test definitions by qualified name without importing the test's dependencies."""
+    names = set()
+
+    def visit(node: ast.AST, parents: tuple[str, ...] = ()) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                qualified = (*parents, child.name)
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test_"):
+                    names.add(".".join(qualified))
+                visit(child, qualified)
+            else:
+                visit(child, parents)
+
+    visit(ast.parse(content))
+    return names
 
 
 def _completion_payload(model: str, context: dict[str, Any]) -> dict[str, Any]:
@@ -277,7 +287,8 @@ never copy neighboring features from the default branch merely because they appe
 Preserve release-only behavior, imports, APIs, and test coverage. Adapt to existing release helpers and APIs rather
 than importing unrelated prerequisites. Never delete or disable tests to make a merge or check pass.
 
-The current_conflict field is Git's current worktree representation. For EACH numbered hunk return only the UTF-8
+The current_conflict field is Git's current worktree representation. Hunk start/end locations are zero-based character
+offsets into current_conflict.content, with end exclusive. For EACH numbered hunk return only the UTF-8
 text replacing that entire conflict block, including its marker lines. An empty string removes the block. Include
 a final newline for nonempty replacements. Resolve every hunk exactly once. Do not return complete files: the
 script preserves every byte outside the conflict blocks. Do not add cleanup or changes unrelated to the source
@@ -351,7 +362,7 @@ def _extract_completion_output(response: dict[str, Any] | list[Any]) -> dict[str
     choices = response.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ConflictResolutionError("NVIDIA inference response contained no completion choice")
-    if choices[0].get("finish_reason") not in {None, "stop"}:
+    if choices[0].get("finish_reason") != "stop":
         raise ConflictResolutionError(f"NVIDIA inference did not complete: {choices[0].get('finish_reason')}")
     message = choices[0].get("message")
     if not isinstance(message, dict):

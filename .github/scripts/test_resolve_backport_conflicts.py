@@ -10,7 +10,9 @@ import io
 import json
 import subprocess
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 
@@ -19,12 +21,15 @@ resolver = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(resolver)
 
 
+_Conflict = tuple[dict[str, Any], Path, Callable[..., str], str]
+
+
 @pytest.fixture
-def conflict(tmp_path, monkeypatch):
+def conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Conflict:
     """Make a real cherry-pick conflict with release-only coverage outside the conflict."""
     monkeypatch.chdir(tmp_path)
 
-    def git(*args, check=True):
+    def git(*args: str, check: bool = True) -> str:
         return subprocess.run(["git", *args], check=check, capture_output=True, text=True).stdout.strip()
 
     git("init")
@@ -33,6 +38,7 @@ def conflict(tmp_path, monkeypatch):
     git("config", "commit.gpgsign", "false")
     git("config", "core.hooksPath", "/dev/null")
     path = tmp_path / "example.py"
+    (tmp_path / "unrelated.txt").write_text("original\n")
     initial = 'def value():\n    return "base"\n' + "\n# Separate unchanged code\n" * 20
     path.write_text(initial)
     git("add", ".")
@@ -51,12 +57,14 @@ def conflict(tmp_path, monkeypatch):
     return context, path, git, retained
 
 
-def _proposal(content='    return "source"\n'):
+def _proposal(content: str = '    return "source"\n') -> dict[str, Any]:
     return {"resolutions": [{"path": "example.py", "hunks": [{"id": 0, "content": content}]}]}
 
 
-def test_hunk_resolution_preserves_release_coverage_and_stages_only_the_conflict(conflict):
+def test_hunk_resolution_preserves_release_coverage_and_stages_only_the_conflict(conflict: _Conflict) -> None:
     context, path, git, retained = conflict
+    unrelated = path.with_name("unrelated.txt")
+    unrelated.write_text("unrelated unstaged change\n")
     resolutions = resolver.validate_resolutions(_proposal(), context)
     resolver.apply_resolutions(resolutions, context)
     namespace = {}
@@ -66,10 +74,12 @@ def test_hunk_resolution_preserves_release_coverage_and_stages_only_the_conflict
     assert path.read_text().endswith(retained)
     assert git("diff", "--name-only", "--diff-filter=U") == ""
     assert git("diff", "--cached", "--name-only") == "example.py"
+    assert git("diff", "--name-only") == "unrelated.txt"
+    assert git("show", ":unrelated.txt") == "original"
     assert git("rev-parse", "CHERRY_PICK_HEAD") == context["source_commit"]
 
 
-def test_whole_file_replacement_cannot_drop_release_only_tests(conflict):
+def test_whole_file_replacement_cannot_drop_release_only_tests(conflict: _Conflict) -> None:
     context, path, git, retained = conflict
     before = path.read_bytes()
     destructive = {
@@ -82,7 +92,9 @@ def test_whole_file_replacement_cannot_drop_release_only_tests(conflict):
 
 
 @pytest.mark.parametrize("source_removes_test", [False, True])
-def test_large_conflict_keeps_release_tests_unless_source_explicitly_removed_them(conflict, source_removes_test):
+def test_large_conflict_keeps_release_tests_unless_source_explicitly_removed_them(
+    conflict: _Conflict, source_removes_test: bool
+) -> None:
     context, path, _, retained = conflict
     metadata = context["conflicted_files"][0]
     before = path.read_bytes()
@@ -103,8 +115,10 @@ def test_large_conflict_keeps_release_tests_unless_source_explicitly_removed_the
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("content", ["    return (\n", "<<<<<<< unresolved\n", '    return "source"'])
-def test_invalid_hunk_is_rejected_before_writing(conflict, content):
+@pytest.mark.parametrize(
+    "content", ["    return (\n", "<<<<<<< unresolved\n", '    return "source"', "    return 1\n\nreturn 1\n"]
+)
+def test_invalid_hunk_is_rejected_before_writing(conflict: _Conflict, content: str) -> None:
     context, path, _, _ = conflict
     before = path.read_bytes()
     with pytest.raises(resolver.ConflictResolutionError):
@@ -112,11 +126,14 @@ def test_invalid_hunk_is_rejected_before_writing(conflict, content):
     assert path.read_bytes() == before
 
 
-def test_invalid_proposal_gets_one_repair_before_staging(conflict, monkeypatch):
+def test_invalid_proposal_gets_one_repair_before_staging(conflict: _Conflict, monkeypatch: pytest.MonkeyPatch) -> None:
     context, path, _, retained = conflict
-    responses = iter([_proposal("    return (\n"), _proposal()])
+    rejected = _proposal("    return (\n")
+    responses = iter([rejected, _proposal()])
+    requests = []
 
-    def complete(payload, api_key):
+    def complete(payload: dict[str, Any], api_key: str) -> dict[str, Any]:
+        requests.append(json.loads(json.dumps(payload)))
         return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(next(responses))}}]}
 
     monkeypatch.setattr(resolver, "_request_json", complete)
@@ -124,9 +141,34 @@ def test_invalid_proposal_gets_one_repair_before_staging(conflict, monkeypatch):
     resolver.apply_resolutions(resolutions, context)
     assert path.read_text().endswith(retained)
     assert 'return "source"' in path.read_text()
+    assert len(requests) == 2
+    feedback = requests[1]["messages"]
+    assert feedback[:-2] == requests[0]["messages"]
+    assert json.loads(feedback[-2]["content"]) == rejected
+    assert feedback[-1]["role"] == "user"
+    assert "not valid Python" in feedback[-1]["content"]
 
 
-def test_multiple_hunks_are_reassembled_by_id_without_touching_the_gap(conflict):
+def test_manual_resolution_signal_stops_without_repair_or_fallback(
+    conflict: _Conflict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context, path, git, _ = conflict
+    before = path.read_bytes()
+    calls = []
+
+    def complete(payload: dict[str, Any], api_key: str) -> dict[str, Any]:
+        calls.append(payload["model"])
+        return {"choices": [{"finish_reason": "stop", "message": {"content": '{"resolutions": []}'}}]}
+
+    monkeypatch.setattr(resolver, "_request_json", complete)
+    with pytest.raises(resolver.ConflictResolutionError, match="requested manual resolution"):
+        resolver.request_resolutions(context, "test-key", ("primary", "fallback"))
+    assert calls == ["primary"]
+    assert path.read_bytes() == before
+    assert git("diff", "--name-only", "--diff-filter=U") == "example.py"
+
+
+def test_multiple_hunks_are_reassembled_by_id_without_touching_the_gap(conflict: _Conflict) -> None:
     context, _, _, _ = conflict
     metadata = context["conflicted_files"][0]
     gap = "\n# Release-only context between conflicts\n"
@@ -138,7 +180,7 @@ def test_multiple_hunks_are_reassembled_by_id_without_touching_the_gap(conflict)
     assert 'return "source"' in content
 
 
-def test_modify_delete_conflict_requires_manual_resolution(conflict):
+def test_modify_delete_conflict_requires_manual_resolution(conflict: _Conflict) -> None:
     context, _, git, _ = conflict
     git("cherry-pick", "--abort")
     git("checkout", "-b", "delete", context["source_parent"])
@@ -152,8 +194,8 @@ def test_modify_delete_conflict_requires_manual_resolution(conflict):
     assert git("diff", "--name-only", "--diff-filter=U") == "example.py"
 
 
-def test_gateway_html_403_reports_access_failure_without_exposing_response(monkeypatch):
-    def denied(*args, **kwargs):
+def test_gateway_html_403_reports_access_failure_without_exposing_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(*args: Any, **kwargs: Any) -> NoReturn:
         raise urllib.error.HTTPError(
             "https://inference-api.nvidia.com",
             403,
@@ -169,8 +211,29 @@ def test_gateway_html_403_reports_access_failure_without_exposing_response(monke
     assert "test-key" not in str(error.value)
 
 
-def test_truncated_completion_is_not_accepted_even_with_valid_json():
-    with pytest.raises(resolver.ConflictResolutionError, match="did not complete"):
-        resolver._extract_completion_output(
-            {"choices": [{"finish_reason": "length", "message": {"content": '{"resolutions": []}'}}]}
-        )
+@pytest.mark.parametrize("finish_reason", ["length", None, [], {}])
+def test_incomplete_completion_uses_model_fallback(
+    conflict: _Conflict, monkeypatch: pytest.MonkeyPatch, finish_reason: Any
+) -> None:
+    context, path, git, _ = conflict
+    before = path.read_bytes()
+    calls = []
+
+    def complete(payload: dict[str, Any], api_key: str) -> dict[str, Any]:
+        model = payload["model"]
+        calls.append(model)
+        return {
+            "choices": [
+                {
+                    "finish_reason": finish_reason if model == "primary" else "stop",
+                    "message": {"content": json.dumps(_proposal())},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(resolver, "_request_json", complete)
+    resolutions = resolver.request_resolutions(context, "test-key", ("primary", "fallback"))
+    assert calls == ["primary", "fallback"]
+    assert 'return "source"' in resolutions[0]["content"]
+    assert path.read_bytes() == before
+    assert git("diff", "--name-only", "--diff-filter=U") == "example.py"
