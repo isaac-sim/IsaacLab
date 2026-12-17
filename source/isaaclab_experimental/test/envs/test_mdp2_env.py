@@ -797,7 +797,8 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         env.close()
 
 
-def test_repeating_tasks_record_each_time_they_were_done():
+@pytest.mark.parametrize("record_step_results", [False, True], ids=["history", "history-and-step"])
+def test_repeating_tasks_record_each_time_they_were_done(record_step_results):
     """Under an episode budget that runs a second episode in one world, a repeating task records a row per time it was
     done, on the first and the last step of an episode too, joined to its episode's record: as many as its count, the
     first at its done step. A repeating subtask of a repeating task records the time it was done in the step its
@@ -818,7 +819,7 @@ def test_repeating_tasks_record_each_time_they_were_done():
     )
     cfg.episode_budget = NUM_ENVS + 1
     cfg.record_episode_events = True
-    cfg.record_step_results = True
+    cfg.record_step_results = record_step_results
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
@@ -827,7 +828,8 @@ def test_repeating_tasks_record_each_time_they_were_done():
             if step == env.max_episode_length:
                 # All worlds finished, but only the first has another episode to run.
                 assert env.completed_episode_records()["world"].tolist() == list(range(NUM_ENVS))
-                assert env.step_events()["ticks"].tolist() == [step] * NUM_ENVS
+                if record_step_results:
+                    assert env.step_events()["ticks"].tolist() == [step] * NUM_ENVS
                 assert (
                     env.episode_reset_mask.tolist()
                     == env.active_episode_mask.tolist()
@@ -835,7 +837,8 @@ def test_repeating_tasks_record_each_time_they_were_done():
                 )
             elif step == env.max_episode_length + 1:
                 assert env.completed_episode_records()["world"].numel() == 0
-                assert env.step_events()["ticks"].tolist() == [1] + [0] * (NUM_ENVS - 1)
+                if record_step_results:
+                    assert env.step_events()["ticks"].tolist() == [1] + [0] * (NUM_ENVS - 1)
             if env.episodes_completed == cfg.episode_budget:
                 break
         assert env.completed_episode_records()["episode"].tolist() == [1]
@@ -861,10 +864,14 @@ def test_step_results_survive_auto_reset_without_an_episode_budget():
     cfg = cartpole_cfg()
     cfg.record_step_results = True
     cfg.episode_streams = True
-    cfg.task.terminations = {"limit": mdp2.TimeLimit(episode_length_s=3 / 60)}
+    cfg.verify_capture = 5
+    # A subtask's time limit must not overwrite the cart's position limit.
+    cfg.task.terminations = {"limit": cfg.task.terminations["cart_out_of_bounds"]}
+    goal = mdp2.compose(first=stage(1), second=replace(stage(2), hold=3))
+    goal.terminations = {"limit": mdp2.TimeLimit(episode_length_s=3 / 60)}
     cfg.task = mdp2.compose(
         cfg.task,
-        goal=mdp2.compose(first=stage(1), second=replace(stage(2), hold=3)),
+        goal=goal,
         tick=replace(stage(3), tracked=True, repeat=True),
     )
     env = MDP2RLEnv(cfg)
@@ -880,7 +887,8 @@ def test_step_results_survive_auto_reset_without_an_episode_budget():
         rows = env.completed_episode_records()
         assert rows["world"].tolist() == [0] and rows["episode"].item() == 0
         assert rows["episode_number"].item() == 42
-        assert rows["termination/limit"].item() == rows["truncated"].item() == 1
+        assert rows["termination/limit"].item() == 0
+        assert rows["termination/goal.limit"].item() == rows["truncated"].item() == 1
         assert rows["length"].item() == 3 and rows["progress/goal/score"].item() == 0.5
         assert rows["progress/goal.second/streak"].item() == 2
         assert env.step_events()["tick"].tolist() == [3] + [0] * (NUM_ENVS - 1)

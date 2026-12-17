@@ -569,7 +569,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.obs_buf: VecEnvObs = {}
         # Per-world indices survive a task update that continues the current episodes.
-        self._episode_index = None
+        self._episode_index: torch.Tensor | None = None
         if self._budgeted or cfg.record_step_results:
             self._episode_index = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self._bind()
@@ -606,8 +606,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._reward_names = [op.name.split(".", 1)[1] for op in self.mdp.ops[mdp2.Phase.REWARDS]]
         self._termination_names = [op.name.split(".", 1)[1] for op in self.mdp.ops[mdp2.Phase.TERMINATIONS]]
         # The time limit is not an op: whether it ended the last episode of each world is logged under its name.
-        time_limits = [name for name, term in _terminations(cfg.task) if isinstance(term, mdp2.TimeLimit)]
-        self._time_limit = time_limits[0] if time_limits else None
+        self._time_limit = _time_limit_name(cfg.task)
         if self._budgeted or cfg.record_step_results:
             self._init_episode_records(cfg.episode_budget)
         self._bind_logs()
@@ -673,7 +672,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 columns.append(f"wp.where({flags}[world, {k}], {share(op.worlds)!r}, 0.0)")
         if self._time_limit is not None:
             length = argument(self.state.episode_length, wp.array(dtype=self.state.episode_length.warp.dtype))
-            names.append(f"Episode_Termination/{self._time_limit}")
+            # Preserve existing log tags unless the short name would hide another termination.
+            name = self._time_limit.rsplit(".", 1)[-1]
+            names.append(f"Episode_Termination/{self._time_limit if name in self._termination_names else name}")
             columns.append(f"wp.where({length}[world] >= {int(self.max_episode_length)}, {share(None)!r}, 0.0)")
         # Recorded quantities, averaged over the worlds that compute them.
         for op in self.mdp.ops[mdp2.Phase.QUANTITIES]:
@@ -721,18 +722,30 @@ class MDP2RLEnv(MDP2Env, gym.Env):
                 *(f"    {last}[{k}, world] = {column}" for k, column in enumerate(columns)),
                 *restarted,
             )
-        if self.cfg.episode_budget is not None and self._events is not None and self._event_paths:
-            ended = argument(self._ended, wp.array(dtype=wp.bool))
-            active = argument(self._active, wp.array(dtype=wp.bool))
-            episode = argument(self._episode_index, wp.array(dtype=wp.int64))
+        history = self._budgeted and self.cfg.record_episode_events
+        if (history or self.cfg.record_step_results) and self._event_paths:
             length = argument(self.state.episode_length, wp.array(dtype=self.state.episode_length.warp.dtype))
-            events = argument(self._events, wp.array3d(dtype=wp.int32))
-            totals = argument(self._num_events, wp.array(dtype=wp.int32))
+            if self._budgeted:
+                ended = argument(self._ended, wp.array(dtype=wp.bool))
+                active = argument(self._active, wp.array(dtype=wp.bool))
+            if history:
+                episode = argument(self._episode_index, wp.array(dtype=wp.int64))
+                events = argument(self._events, wp.array3d(dtype=wp.int32))
+                totals = argument(self._num_events, wp.array(dtype=wp.int32))
             lines = []
             for k, path in enumerate(self._event_paths):
                 occurred = argument(self.state.arrays[mdp2.progress_field(path, "occurred")], wp.array(dtype=wp.bool))
+                fired = f"{occurred}[world]"
+                if self._budgeted:
+                    # Include the last event of a world that just finished, but none while it is idle.
+                    fired = f"({ended}[world] or {active}[world]) and {fired}"
+                if self.cfg.record_step_results:
+                    steps = argument(self._step_events[path or "task"], wp.array(dtype=wp.int32))
+                    lines.append(f"{steps}[world] = wp.where({fired}, {length}[world], 0)")
+                if not history:
+                    continue
                 lines += [
-                    f"if ({ended}[world] or {active}[world]) and {occurred}[world]:",
+                    f"if {fired}:",
                     f"    row{k} = wp.atomic_add({totals}, {k}, 1)",
                     f"    {events}[{k}, row{k}, 0] = world",
                     # The budget counted the episodes that ended this step already.
@@ -761,6 +774,41 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     def episode_length_buf(self, value: torch.Tensor) -> None:
         # Copy in place: captured graphs hold the buffer's address.
         self.state.episode_length.torch.copy_(value)
+
+    @property
+    def active_episode_mask(self) -> torch.Tensor:
+        """Worlds that need actions on the next step, a live boolean view [num_envs].
+
+        Without an episode budget all worlds remain active. A world that finished its final episode is inactive
+        even though its last transition still reports that it ended.
+        """
+        return self._active if self._budgeted else self._all_envs.torch
+
+    @property
+    def episode_reset_mask(self) -> torch.Tensor:
+        """Worlds that started another episode on the last step, a live boolean view [num_envs]."""
+        return self._resets.torch
+
+    @property
+    def episode_index(self) -> torch.Tensor:
+        """Zero-based episode index in each world for the next action, a live integer view [num_envs].
+
+        Counts episodes completed since reset, including in worlds now inactive. Independent of the global
+        episode numbers used by episode streams. Requires an episode budget or ``record_step_results``.
+        """
+        if self._episode_index is None:
+            raise RuntimeError("Set 'episode_budget' or 'record_step_results' to track episode indices.")
+        return self._episode_index
+
+    @property
+    def step_episode_index(self) -> torch.Tensor:
+        """Per-world indices [num_envs] of the episodes that produced the last transition, before automatic resets."""
+        return self.episode_index - self.transition.done.torch.long()
+
+    @property
+    def episodes_completed(self) -> int:
+        """Episodes that ended since reset, with an episode budget or ``record_step_results``. Waits for the device."""
+        return int(self._completed.item()) if self._budgeted else int(self.episode_index.sum().item())
 
     @staticmethod
     def seed(seed: int = -1) -> int:
@@ -834,41 +882,6 @@ class MDP2RLEnv(MDP2Env, gym.Env):
 
         return read
 
-    @property
-    def active_episode_mask(self) -> torch.Tensor:
-        """Worlds that need actions on the next step, a live boolean view [num_envs].
-
-        Without an episode budget all worlds remain active. A world that finished its final episode is inactive
-        even though its last transition still reports that it ended.
-        """
-        return self._active if self._budgeted else self._all_envs.torch
-
-    @property
-    def episode_reset_mask(self) -> torch.Tensor:
-        """Worlds that started another episode on the last step, a live boolean view [num_envs]."""
-        return self._resets.torch
-
-    @property
-    def episode_index(self) -> torch.Tensor:
-        """Zero-based episode index in each world for the next action, a live integer view [num_envs].
-
-        Counts episodes completed since reset, including in worlds now inactive. Independent of the global
-        episode numbers used by episode streams. Requires an episode budget or ``record_step_results``.
-        """
-        if self._episode_index is None:
-            raise RuntimeError("Set 'episode_budget' or 'record_step_results' to track episode indices.")
-        return self._episode_index
-
-    @property
-    def step_episode_index(self) -> torch.Tensor:
-        """Per-world indices [num_envs] of the episodes that produced the last transition, before automatic resets."""
-        return self.episode_index - self.transition.done.torch.long()
-
-    @property
-    def episodes_completed(self) -> int:
-        """Episodes that ended since reset, with an episode budget or ``record_step_results``. Waits for the device."""
-        return int(self._completed.item()) if self._budgeted else int(self.episode_index.sum().item())
-
     def episode_records(self) -> dict[str, torch.Tensor]:
         """Return a row per completed episode, with an episode budget, as columns by name, in the order they ended.
 
@@ -883,7 +896,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
 
         With ``record_step_results``, the columns also include the time limit as ``termination/<name>``,
         subtask scores as ``progress/<path>/score`` and consecutive steps toward multi-step holds as
-        ``progress/<path>/streak``.
+        ``progress/<path>/streak``. Each column has shape ``(episodes_completed,)``. Except for the computed
+        time limit, columns are views into the history. Clone them before writing or keeping them across resets.
         """
         if not self._budgeted:
             raise RuntimeError("Set 'episode_budget' for episode history or use completed_episode_records() per step.")
@@ -892,10 +906,9 @@ class MDP2RLEnv(MDP2Env, gym.Env):
     def completed_episode_records(self) -> dict[str, torch.Tensor]:
         """Return only the episodes that finished on the last step, in world order. Waits for the device.
 
-        Columns match :meth:`episode_records` and are empty after reset or a step with no completions.
-        With ``record_step_results``, both methods also report the named time limit, each subtask's score
-        and the consecutive steps of each hold. Without a budget, enable this option and read after every
-        step: the environment keeps no history.
+        Each column described in :meth:`episode_records` has one value per completion and is empty after
+        reset or a step with no completions. With a budget, the same history views are returned. Without
+        a budget, enable ``record_step_results`` and read after each step. The returned tensors are copies.
         """
         if self._budgeted:
             end = self.episodes_completed
@@ -905,15 +918,6 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         else:
             raise RuntimeError("Set 'episode_budget' or 'record_step_results' to read completed episodes.")
         return self._episode_columns(rows)
-
-    def _episode_columns(self, rows: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Report the time limit under its configured name, just like the other termination terms."""
-        columns = {name: rows[:, k] for k, name in enumerate(self._record_columns)}
-        if self.cfg.record_step_results and self._time_limit is not None:
-            # A termination on the last allowed step takes precedence over truncation.
-            expired = columns["truncated"].bool() & (columns["length"] >= self.max_episode_length)
-            columns[f"termination/{self._time_limit}"] = expired.double()
-        return columns
 
     def step_events(self) -> dict[str, torch.Tensor]:
         """Return the episode step of each repeating task's occurrence on the last step, zero where it did not occur.
@@ -943,6 +947,15 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             events[path or "task"] = {name: rows[:, j] for j, name in enumerate(("world", "episode", "step"))}
         return events
 
+    def _episode_columns(self, rows: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Report the time limit under its configured name, just like the other termination terms."""
+        columns = {name: rows[:, k] for k, name in enumerate(self._record_columns)}
+        if self.cfg.record_step_results and self._time_limit is not None:
+            # A termination on the last allowed step takes precedence over truncation.
+            expired = columns["truncated"].bool() & (columns["length"] >= self.max_episode_length)
+            columns[f"termination/{self._time_limit}"] = expired.double()
+        return columns
+
     def _init_episode_records(self, budget: int | None) -> None:
         """Bind terminal values once for both full history and last-step recording."""
         device = self.device
@@ -953,7 +966,6 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             self._active = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
             self._ended = torch.zeros_like(self._active)
         self._worlds = torch.arange(self.num_envs, device=device)
-        # Keep names and their live source tensors together, including optional columns.
         columns = {
             "world": self._worlds,
             "episode": self.episode_index,
@@ -1057,13 +1069,6 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             # Compact on read so the captured step never has to wait for the number of completions.
             self._episode_values(out=self._records)
             self._episode_index.add_(self.transition.done.torch)
-        if self.cfg.record_step_results and self._step_events:
-            # Include the last event of a world that just ran out of episodes, but none while it is idle.
-            ran = self.active_episode_mask | self.transition.done.torch
-            for path in self._event_paths:
-                occurred = self.state.arrays[mdp2.progress_field(path, "occurred")].torch
-                steps = self._step_events[path or "task"]
-                torch.mul(self.state.episode_length.torch, ran & occurred, out=steps)
         for kernel in self._log_kernels:
             kernel(None)
         torch.sum(self._last_episodes, dim=1, out=self._log_values)
@@ -1073,18 +1078,30 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._log_sums.add_(self._log_values)
 
     def step_buffers(self) -> dict[str, torch.Tensor]:
-        return {
+        buffers = {
             "episode_rewards": self._episode_rewards,
             "last_episodes": self._last_episodes,
             "log_values": self._log_values,
             "log_sums": self._log_sums,
         }
+        if self.cfg.record_step_results:
+            buffers["episode_index"] = self.episode_index
+            buffers.update({f"step_events/{path}": steps for path, steps in self._step_events.items()})
+            if not self._budgeted:
+                buffers["step_records"] = self._records
+        return buffers
 
 
-def _terminations(task: mdp2.TaskCfg) -> list[tuple[str, Any]]:
-    """Return the terminations of a task and of its subtasks, by name."""
-    subtasks = [_terminations(subtask) for subtask in task.subtasks.values()]
-    return [*task.terminations.items(), *(item for terminations in subtasks for item in terminations)]
+def _time_limit_name(task: mdp2.TaskCfg) -> str | None:
+    """Follow the builder's termination names, including the shared names of tasks in a split."""
+    for name, term in task.terminations.items():
+        if isinstance(term, mdp2.TimeLimit):
+            return name
+    for name, child in task.subtasks.items():
+        limit = _time_limit_name(child)
+        if limit is not None:
+            return limit if task.mode is mdp2.TaskMode.SPLIT else f"{name}.{limit}"
+    return None
 
 
 def _clone(observations: VecEnvObs) -> VecEnvObs:
