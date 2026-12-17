@@ -16,7 +16,6 @@ import torch
 from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
-from isaaclab_ov.renderers.ovrtx_compat import OVRTX_VERSION
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
 from rendering_scene_cfgs import make_rendering_scene_spec
@@ -50,7 +49,7 @@ def run_rendering_case(
     case: RenderCase,
     request: Any,
     *,
-    stage_variant: str | None = None,
+    artifact_namespace: str | None = None,
 ) -> None:
     """Capture the declared scene state and all compatible camera outputs."""
     configure_seed(42, torch_deterministic=True)
@@ -128,10 +127,6 @@ def run_rendering_case(
             runtime.step(render=(step + 1) % 4 == 0)
         if case.scene in ("rendering_scene", "kuka_materials"):
             runtime.stabilize_camera()
-        elif case.scene == "cartpole" and stage_variant == "ovstage":
-            # Legacy OVRTX consumes the first native sample initializing GPU transforms. Capture
-            # the same second sample on OVStage without advancing the static Cartpole pose.
-            runtime.stabilize_camera(render_updates=2)
         if case.scene == "kuka_materials":
             before = runtime.camera.data.output["rgb"].torch.clone()
             materials = tuple(runtime.scene.visual_materials.values())
@@ -183,9 +178,9 @@ def run_rendering_case(
         failures = []
         for aov in case.golden_aovs:
             image_max_diff_pct, min_ssim = scene.image_tolerance(case.renderer, aov)
-            golden_filename = case.golden_filename(aov, ovrtx_version=OVRTX_VERSION)
+            golden_filename = case.golden_filename(aov)
             artifact_label = "-".join(
-                part for part in (case.scene, stage_variant, golden_filename.removesuffix(".png")) if part
+                part for part in (case.scene, artifact_namespace, golden_filename.removesuffix(".png")) if part
             )
             golden_path = _GOLDEN_ROOT / case.scene / golden_filename
             output = outputs[aov]
@@ -221,7 +216,7 @@ def run_kitless_rendering_case(stage_variant: str, case: RenderCase, request: An
     """Apply the ``stage_variant`` setting and run one kitless rendering case."""
     monkeypatch.delenv("ISAAC_LAB_SHARE_OVSTAGE", raising=False)
     monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(stage_variant == "ovstage")))
-    run_rendering_case(case, request, stage_variant=stage_variant)
+    run_rendering_case(case, request, artifact_namespace=stage_variant)
 
 
 def validate_segmentation(
