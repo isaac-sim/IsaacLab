@@ -113,7 +113,7 @@ def main() -> None:
                         raise RuntimeError(f"Non-finite {field} after replay.")
                     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6, equal_nan=False)
             serial_us, parallel_us = map(statistics.median, samples)
-            print(f"Two backends, {args.worlds} worlds each")
+            print(f"Two backends, worlds per backend = {args.worlds}")
             print(f"Sequential {serial_us:.2f} us per batch, tasks {parallel_us:.2f} us per batch")
             print(
                 f"Throughput {2 * args.worlds * 1e6 / parallel_us:.0f} world steps/s ({serial_us / parallel_us:.2f}x)"
