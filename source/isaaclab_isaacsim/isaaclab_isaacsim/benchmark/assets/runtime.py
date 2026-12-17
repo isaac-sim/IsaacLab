@@ -20,11 +20,6 @@ from isaaclab_isaacsim.assets.articulation.actuator_control import PhysxActuator
 args = SimpleNamespace(no_shape_checks=False)
 
 
-def _initialize_mock_asset(asset) -> None:
-    for name in ("_initialize_handle", "_invalidate_initialize_handle", "_prim_deletion_handle", "_debug_vis_handle"):
-        object.__setattr__(asset, name, None)
-
-
 def _load_runtime_symbols() -> None:
     global Articulation, ArticulationCfg, ArticulationData, MockArticulationViewWarp
     global MockRigidBodyViewWarp, WrenchComposer, PhysxManager, RigidObject, RigidObjectCfg
@@ -87,7 +82,6 @@ def create_test_articulation(
     body_names = [f"body_{i}" for i in range(num_bodies)]
 
     articulation = object.__new__(Articulation)
-    _initialize_mock_asset(articulation)
 
     articulation.cfg = ArticulationCfg(
         prim_path="/World/Robot",
@@ -205,7 +199,6 @@ def create_test_rigid_object(
 ) -> tuple[RigidObject, MockRigidBodyViewWarp, MagicMock]:
     """Create a test RigidObject instance with mocked dependencies."""
     rigid_object = object.__new__(RigidObject)
-    _initialize_mock_asset(rigid_object)
 
     rigid_object.cfg = RigidObjectCfg(
         prim_path="/World/Object",
@@ -245,7 +238,6 @@ def create_test_collection(
     object_names = [f"object_{i}" for i in range(num_bodies)]
 
     collection = object.__new__(RigidObjectCollection)
-    _initialize_mock_asset(collection)
 
     # Create a minimal config with dummy rigid objects
     from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg

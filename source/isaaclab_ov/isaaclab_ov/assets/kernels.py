@@ -560,6 +560,7 @@ def set_body_com_velocity_to_sim(
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
     from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_state_w: wp.array2d(dtype=vec13f),
@@ -577,6 +578,7 @@ def set_body_com_velocity_to_sim(
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
         from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the fused velocity binding.
         body_com_velocity_w: Output array where body COM velocities are written.
             Shape is (num_envs, num_bodies).
         body_acc_w: Output array where body accelerations are zeroed.
@@ -589,6 +591,8 @@ def set_body_com_velocity_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
+    if write_mask and not write_mask[body_id, env_id]:
+        return
     if from_mask:
         body_com_velocity_w[env_id, body_id] = data[env_id, body_id]
         if body_state_w:
@@ -617,6 +621,7 @@ def set_body_link_velocity_to_sim(
     env_ids: wp.array(dtype=Any),
     body_ids: wp.array(dtype=Any),
     from_mask: bool,
+    write_mask: wp.array2d(dtype=wp.bool),
     body_link_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
@@ -640,6 +645,7 @@ def set_body_link_velocity_to_sim(
         env_ids: Input array of environment indices to write to. Shape is (num_selected_envs,).
         body_ids: Input array of body indices to write to. Shape is (num_selected_bodies,).
         from_mask: Input flag indicating whether to use masked indexing.
+        write_mask: Optional body-major selection shared with the fused velocity binding.
         body_link_velocity_w: Output array where body link velocities are written.
             Shape is (num_envs, num_bodies).
         body_com_velocity_w: Output array where body COM velocities (derived from link)
@@ -656,6 +662,8 @@ def set_body_link_velocity_to_sim(
     i, j = wp.tid()
     env_id = wp.int32(env_ids[i])
     body_id = wp.int32(body_ids[j])
+    if write_mask and not write_mask[body_id, env_id]:
+        return
     if from_mask:
         body_link_velocity_w[env_id, body_id] = data[env_id, body_id]
         if body_link_state_w:
@@ -949,14 +957,19 @@ def set_body_com_velocity_to_sim_mask(
     data: wp.array2d(dtype=wp.spatial_vectorf),
     env_mask: wp.array(dtype=wp.bool),
     body_mask: wp.array(dtype=wp.bool),
+    dynamic_mask: wp.array2d(dtype=wp.bool),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
 ):
-    """Mask-scatter body COM velocities into the cache and zero the body accelerations."""
+    """Mask-scatter body COM velocities into the cache and zero the body accelerations; an optional body-major
+    ``dynamic_mask`` also skips the kinematic bodies."""
     env_id, body_id = wp.tid()
-    if env_mask[env_id] and body_mask[body_id]:
-        body_com_velocity_w[env_id, body_id] = data[env_id, body_id]
-        body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if not (env_mask[env_id] and body_mask[body_id]):
+        return
+    if dynamic_mask and not dynamic_mask[body_id, env_id]:
+        return
+    body_com_velocity_w[env_id, body_id] = data[env_id, body_id]
+    body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @wp.kernel
@@ -966,18 +979,23 @@ def set_body_link_velocity_to_sim_mask(
     body_link_pose_w: wp.array2d(dtype=wp.transformf),
     env_mask: wp.array(dtype=wp.bool),
     body_mask: wp.array(dtype=wp.bool),
+    dynamic_mask: wp.array2d(dtype=wp.bool),
     body_link_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_com_velocity_w: wp.array2d(dtype=wp.spatial_vectorf),
     body_acc_w: wp.array2d(dtype=wp.spatial_vectorf),
 ):
-    """Mask-scatter body link velocities into the cache, derive the COM velocities and zero the accelerations."""
+    """Mask-scatter body link velocities into the cache, derive the COM velocities and zero the accelerations; an
+    optional body-major ``dynamic_mask`` also skips the kinematic bodies."""
     env_id, body_id = wp.tid()
-    if env_mask[env_id] and body_mask[body_id]:
-        body_link_velocity_w[env_id, body_id] = data[env_id, body_id]
-        body_com_velocity_w[env_id, body_id] = get_link_velocity_in_com_frame_func(
-            data[env_id, body_id], body_link_pose_w[env_id, body_id], body_com_pose_b[env_id, body_id]
-        )
-        body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    if not (env_mask[env_id] and body_mask[body_id]):
+        return
+    if dynamic_mask and not dynamic_mask[body_id, env_id]:
+        return
+    body_link_velocity_w[env_id, body_id] = data[env_id, body_id]
+    body_com_velocity_w[env_id, body_id] = get_link_velocity_in_com_frame_func(
+        data[env_id, body_id], body_link_pose_w[env_id, body_id], body_com_pose_b[env_id, body_id]
+    )
+    body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @wp.kernel
@@ -985,15 +1003,19 @@ def reshape_data_to_view_mask(
     data: wp.array2d(dtype=Any),
     env_mask: wp.array(dtype=wp.bool),
     body_mask: wp.array(dtype=wp.bool),
+    dynamic_mask: wp.array2d(dtype=wp.bool),
     view_data: wp.array(dtype=Any),
     view_mask: wp.array(dtype=wp.bool),
 ):
     """Mask variant of ``RigidObjectCollection.reshape_data_to_view_2d``: copy the selected (env, body) entries of the
     instance-major ``data`` to their body-major view rows ``view_id = body_id * num_envs + env_id``, and mark those rows
-    in ``view_mask``; the other rows are unmarked."""
+    in ``view_mask``; the other rows, and the kinematic bodies an optional body-major ``dynamic_mask`` clears, are
+    unmarked."""
     env_id, body_id = wp.tid()
     view_id = body_id * data.shape[0] + env_id
     selected = env_mask[env_id] and body_mask[body_id]
+    if dynamic_mask:
+        selected = selected and dynamic_mask[body_id, env_id]
     view_mask[view_id] = selected
     if selected:
         view_data[view_id] = data[env_id, body_id]

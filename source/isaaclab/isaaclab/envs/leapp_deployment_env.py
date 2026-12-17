@@ -180,7 +180,7 @@ class LeappDeploymentEnv:
             torch.cuda.set_device(self.sim.device)
 
         with use_stage(self.sim.stage):
-            self.scene = InteractiveScene(cfg.scene)
+            self.scene = InteractiveScene(cfg.scene, self.sim)
         with use_stage(self.sim.stage):
             self.sim.reset()
         self.scene.update(dt=self.physics_dt)

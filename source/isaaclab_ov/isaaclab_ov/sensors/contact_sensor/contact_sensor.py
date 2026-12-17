@@ -32,6 +32,8 @@ from .kernels import (
 )
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .contact_sensor_cfg import ContactSensorCfg
 
 logger = logging.getLogger(__name__)
@@ -70,13 +72,14 @@ class ContactSensor(BaseContactSensor):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the contact sensor."""
 
-    def __init__(self, cfg: ContactSensorCfg):
+    def __init__(self, cfg: ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Validate detailed-contact options after initializing handles needed by teardown.
         self._data: ContactSensorData = ContactSensorData()

@@ -26,7 +26,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place import mdp as place_mdp
-from isaaclab_tasks.contrib.place.config.agibot import place_toy2box_rmp_rel_env_cfg
+from isaaclab_tasks.contrib.place.config.agibot import place_toy2box_env_cfg
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
 
@@ -152,7 +152,7 @@ Env to Place Upright Mug with AgiBot Left Arm using RMPFlow
 """
 
 
-class RmpFlowAgibotPlaceUprightMugEnvCfg(place_toy2box_rmp_rel_env_cfg.PlaceToy2BoxEnvCfg):
+class RmpFlowAgibotPlaceUprightMugEnvCfg(place_toy2box_env_cfg.PlaceToy2BoxEnvCfg):
     """Configuration for the Agibot Place Upright Mug RMP Rel Environment."""
 
     def __post_init__(self):

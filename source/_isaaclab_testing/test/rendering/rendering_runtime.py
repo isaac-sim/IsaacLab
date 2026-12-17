@@ -100,7 +100,7 @@ def build_rendering_scene(
         launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg)),
         build_simulation_context(sim_cfg=sim_cfg) as sim,
     ):
-        runtime = RenderingScene(sim, instantiate(scene_cfg))
+        runtime = RenderingScene(sim, instantiate(scene_cfg, sim))
         if on_scene_created is not None:
             on_scene_created(runtime.scene)
         sim.reset()

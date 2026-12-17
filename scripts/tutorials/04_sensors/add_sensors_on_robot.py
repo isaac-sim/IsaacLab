@@ -182,7 +182,7 @@ def main():
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
         # Design scene
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

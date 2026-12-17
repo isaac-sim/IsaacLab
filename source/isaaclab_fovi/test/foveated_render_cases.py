@@ -173,7 +173,7 @@ def ground_scene(backend: tuple) -> Iterator[GroundScene]:
         rot = _look_at(CAM_EYE, CAM_TARGET)
         scene_cfg.camera.offset = FoveatedCameraCfg.OffsetCfg(pos=CAM_EYE, rot=rot, convention="opengl")
         scene_cfg.spawned = scene_cfg.camera.replace(prim_path="{ENV_REGEX_NS}/Spawned", **SPAWNED_CAMERA)
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         for name in ("camera", "spawned"):
             assert isinstance(scene[name], camera_class)
         sim.reset()

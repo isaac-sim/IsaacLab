@@ -145,7 +145,7 @@ class ManagerBasedEnvWarp:
         with Timer("[INFO]: Time taken for scene creation", "scene_creation"):
             # set the stage context for scene creation steps which use the stage
             with use_stage(self.sim.stage):
-                self.scene = InteractiveScene(self.cfg.scene)
+                self.scene = InteractiveScene(self.cfg.scene, self.sim)
                 # attach_stage_to_usd_context()
         logger.info(f"Scene manager: {self.scene}")
 

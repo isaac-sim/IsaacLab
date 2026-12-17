@@ -32,7 +32,6 @@ VISUALIZER_CFG = VisualizerCfg(
 TERRAIN_CFG = TerrainImporterCfg(
     prim_path="/World/ground",
     terrain_type="plane",
-    collision_group=-1,
     physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
         friction_combine_mode="average",
         restitution_combine_mode="average",
@@ -59,7 +58,6 @@ class AntPhysicsCfg(PresetCfg):
     """Physics backend presets for the Ant environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=45,
@@ -78,7 +76,6 @@ class AntPhysicsCfg(PresetCfg):
     )
     newton_kamino: NewtonCfg = NewtonCfg(
         solver_cfg=KaminoSCCSolverCfg(
-            integrator="euler",
             sparse_jacobian=True,
             sparse_dynamics=True,
             dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),

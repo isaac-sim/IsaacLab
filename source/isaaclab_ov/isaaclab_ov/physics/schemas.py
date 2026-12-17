@@ -8,6 +8,9 @@
 import importlib.metadata
 from pathlib import Path
 
+PHYSX_INVERT_COLLISION_GROUPS = "physxScene:invertCollisionGroupFilter"
+"""PhysX scene attribute that reads every collision group's filtered groups as an allow-list."""
+
 
 def physx_schema_paths() -> list[Path]:
     """Locate the external PhysX schemas without importing the external USD plugin provider.

@@ -86,7 +86,7 @@ def main() -> None:
         else:
             scene_cfg.pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Body")
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         scene.reset()
         sensor = scene[args_cli.sensor]

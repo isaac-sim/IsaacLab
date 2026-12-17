@@ -29,7 +29,7 @@ from .config import (
     UniformNoise,
     progress_field,
 )
-from .terms import State
+from .terms import ExternalTerm, State
 
 if TYPE_CHECKING:
     from isaaclab.utils.warp import ProxyArray
@@ -115,13 +115,16 @@ class TermOp:
     capturable: bool = True  # Whether its hooks may run inside a CUDA graph
     torch_hooks: bool = False  # Whether a Warp MDP runs the term's Torch hooks, for a term without Warp ones
     init: Callable | None = None  # Eager ``fn(ctx, **params)`` that fills the state once, before the startup events
+    init_after_startup: bool = False  # Whether ``init`` runs after the startup events and their commit instead
     # Reset events: whether the scene commits the earlier events' writes before it runs, None to infer it
     commit: bool | None = False
     start: bool = False  # Events: a start event, which runs once its task starts, after the progress restarts
-    record: bool = False  # Quantities: whether the environment records it at the end of every episode
+    record: str | None = None  # Quantities: the tag that the environment logs it under, None if it is not recorded
     columns: slice | None = None  # Actions: the columns of the action that the term takes
     worlds: tuple[int, ...] | None = None  # Worlds where the op is active, None for every world
     slot: str = ""  # Actions: the name of its columns of the action, which the actions of the same name share
+    external: ExternalTerm | None = None  # The term of an external term's op, which its worker runs
+    supplies: tuple[str, ...] = ()  # External actions: the names of the actions whose columns its result replaces
     rate: ActionRate = ActionRate.PHYSICS  # Actions: how often it applies in a control step
     # Names of the elements of an output of one dimension after the worlds, such as joint names, where its inputs name
     # them: the elements of a subset or of an entity dimension. None otherwise.
@@ -294,6 +297,7 @@ class Step:
     op: ActionOp | TermOp | tuple[TaskTree, ...] | ObservationSlot | tuple[TunedValue, ...] | tuple[TermOp, ...]
     entry: bool = False  # Whether it runs for the worlds whose task of the op just started, rather than for the mask
     capturable_commit: bool = True  # Whether a CUDA graph can capture the scene's commit, for a COMMIT step
+    writes: frozenset[FieldSelector] = frozenset()  # Scene fields that a COMMIT step commits
 
     @property
     def capturable(self) -> bool:
@@ -417,7 +421,8 @@ def build_plan(
     for kind, event_ops in (("reset", reset_events), ("start", start_events)):
         for op in event_ops:
             if op.commit or op.commit is None and pending and _reads_stale(op, pending, schema):
-                events[kind].append(Step(StepKind.COMMIT, op, capturable_commit=schema.capturable_commit))
+                capturable = schema.capturable_commit
+                events[kind].append(Step(StepKind.COMMIT, op, capturable_commit=capturable, writes=frozenset(pending)))
                 pending.clear()
             events[kind].append(Step(StepKind.COMPUTE, op))
             pending.update(selector for selector in op.writes if selector.scene)
@@ -491,7 +496,7 @@ class Call:
     mask: ProxyArray | None = None
     transition: Transition | None = None
     observations: dict[str, ProxyArray] | None = None
-    commit: Callable[[], None] | None = None  # Commits the scene writes of the reset events, see StepKind.COMMIT
+    commit: Callable[[frozenset[FieldSelector]], None] | None = None  # Commits scene fields, see StepKind.COMMIT
 
 
 @dataclass(frozen=True)

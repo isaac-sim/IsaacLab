@@ -32,7 +32,6 @@ VISUALIZER_CFG = VisualizerCfg(
 TERRAIN_CFG = TerrainImporterCfg(
     prim_path="/World/ground",
     terrain_type="plane",
-    collision_group=-1,
     physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
         friction_combine_mode="average",
         restitution_combine_mode="average",
@@ -72,7 +71,6 @@ class HumanoidPhysicsCfg(PresetCfg):
     """Physics backend presets for the Humanoid environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=80,

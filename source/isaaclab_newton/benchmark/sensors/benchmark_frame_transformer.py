@@ -99,7 +99,7 @@ def main() -> None:
                 for index in range(args_cli.num_target_frames)
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

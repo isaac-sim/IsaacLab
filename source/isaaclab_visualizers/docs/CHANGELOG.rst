@@ -3,6 +3,72 @@ Changelog
 
 .. towncrier release notes start
 
+6.0.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Restricted Viser and Rerun listeners to loopback. Remove wildcard or remote addresses
+  from viewer configurations and use secure port forwarding for remote access.
+
+Fixed
+^^^^^
+
+* Fixed Viser ground-plane rendering with Newton's shared array conversion helper, preserving grid caching and pose updates.
+* Fixed relocated Isaac Sim 6.3 sky texture paths in the Newton RTX appearance controls.
+
+
+5.0.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's RTX view showing a frozen frame in scripts that never call
+  :meth:`~isaaclab.scene.InteractiveScene.update`. The window now renders its own OVRTX viewer camera for each
+  presented frame; scene sensors keep the scene's cadence.
+* Fixed scene-camera views freezing in loops that render without stepping physics, such as
+  ``examples/demos/microduck_warehouse.py``. The view cached its image by physics step, which such loops never
+  advance.
+
+
+5.0.2 (2026-12-13)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's keyboard handling, which failed every frame after Newton removed
+  ``ViewerGui.is_keyboard_capturing``; it now reads ``ViewerGui.ui.is_capturing_keyboard()``.
+
+
+5.0.1 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Newton-family visualizers losing visualization marker meshes after a hard simulation reset rebinds the
+  viewer to a new model, which removed the Newton GL visualizer and ended teleoperation recording sessions.
+
+
+5.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the Kit visualizer: ``KitVisualizer``, ``KitVisualizerCfg``, ``KitBackendCfg`` and ``KitKeyEventSource``.
+  :mod:`isaaclab_visualizers.kit` keeps only the Kit backend of :class:`~isaaclab.markers.VisualizationMarkers`.
+* Removed the Kit USD mesh path of the Newton particle surface; surfaces render in the Newton visualizer.
+
+Fixed
+^^^^^
+
+* Corrected headless Kit visualizers to report that they do not update Kit during their simulation step.
+
+
 4.3.4 (2026-12-10)
 ~~~~~~~~~~~~~~~~~~
 

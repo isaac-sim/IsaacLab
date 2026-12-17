@@ -129,7 +129,8 @@ conventions:
    * - Name
      - Meaning
    * - ``physx``
-     - PhysX physics. Selects OvPhysX, which cannot run with Kit.
+     - PhysX physics. Another name for ``ovphysx``: a preset that declares ``ovphysx`` also
+       answers to ``physx``, so tasks declare only ``ovphysx``.
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver.
    * - ``newton_kamino``
@@ -224,7 +225,6 @@ For a multi-backend task, the preset wrapper belongs in
    @configclass
    class PhysicsCfg(PresetCfg):
        ovphysx = OvPhysxCfg()
-       physx = ovphysx
        default = PhysxCfg()
        newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
 
@@ -284,7 +284,7 @@ They select a backend key, then locate its implementation by module path:
 
 .. code-block:: text
 
-    User code: Articulation(cfg)
+    User code: Articulation(cfg, sim)
         │
         ▼
     FactoryBase.__new__()

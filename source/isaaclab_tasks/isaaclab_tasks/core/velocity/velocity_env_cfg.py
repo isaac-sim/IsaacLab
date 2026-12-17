@@ -54,7 +54,6 @@ class RoughPhysicsCfg(PresetCfg):
     """Shared backend presets for locomotion velocity environments."""
 
     ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=1000,
@@ -108,7 +107,6 @@ class MySceneCfg(InteractiveSceneCfg):
         terrain_type="generator",
         terrain_generator=ROUGH_TERRAINS_CFG,
         max_init_terrain_level=5,
-        collision_group=-1,
         physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
             friction_combine_mode="multiply",
             restitution_combine_mode="multiply",

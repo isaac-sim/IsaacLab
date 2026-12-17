@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -326,11 +327,12 @@ class ArticulationActuatorControl(ActuatorControl):
     APIs differ.
 
     Args:
-        articulation: Articulation object that owns backend simulation handles.
+        articulation: Articulation object that owns backend simulation handles. The articulation owns its control,
+            so the control holds it weakly and the pair forms no reference cycle.
     """
 
     def __init__(self, articulation):
-        self._articulation = articulation
+        self._articulation = weakref.proxy(articulation)
         self._native_actuator_path_active = False
 
     @property

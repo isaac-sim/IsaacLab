@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from .camera_render_spec import CameraRenderSpec
 from .output_contract import RenderBufferKind, RenderBufferSpec
+from .sensor_render_spec import SensorRenderSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -39,6 +39,11 @@ class VisualMaterialBatch:
 
 class BaseRenderer(ABC):
     """Abstract base class for renderer implementations."""
+
+    is_graphable: ClassVar[bool] = False
+    """Whether :meth:`render` runs on the device without host work, so that a CUDA graph can record it."""
+    is_reset_graphable: ClassVar[bool] = False
+    """Whether :meth:`reset` runs on the device without host work, so that a CUDA graph can record it."""
 
     def __init__(self, cfg: RendererCfg, *, sim: SimulationContext) -> None:
         """Bind this renderer to its owning simulation.
@@ -89,16 +94,17 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
-        """Create render data for the given camera :class:`CameraRenderSpec`.
+    def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
+        """Create render data for the given sensor specification.
 
         Args:
-            spec: Immutable description of the tiled camera (paths, config, device).
+            spec: Immutable description of the tiled sensor (paths, config, device).
             data_path: Absolute path to register on this renderer, such as ``/Sensor/Wrist``.
-                Pass it to subsequent camera operations. Cleanup makes it available for reuse.
+                Pass it to subsequent sensor operations. Cleanup makes it available for reuse.
 
         Raises:
             FileExistsError: If the path is already registered on this renderer.
+            TypeError: If this renderer does not support the sensor configuration type.
         """
         pass
 
@@ -187,27 +193,16 @@ class BaseRenderer(ABC):
         raise NotImplementedError(f"{type(self).__name__} does not support runtime camera calibration.")
 
     @abstractmethod
-    def render(self, render_data: str) -> None:
-        """Submit a capture; :meth:`read_output` publishes its camera's available observation.
+    def render(self, *render_data: str) -> None:
+        """Submit captures after all camera poses and shared scene state have been prepared.
+
+        Call :meth:`read_output` for each requested camera to publish its available observation.
 
         Args:
-            render_data: The capture data path from :meth:`create_render_data`.
+            render_data: Distinct capture paths registered with this renderer.
+                Pass one positional argument per camera.
         """
         pass
-
-    def render_batch(self, render_data: Sequence[str]) -> None:
-        """Submit captures for a collection of cameras.
-
-        All camera poses and shared scene state must be prepared before calling this method.
-        An empty sequence is a no-op. Each path must belong to this renderer and appear once.
-        The default implementation calls :meth:`render` for each camera; subclasses may override
-        this method to submit all cameras together.
-
-        Args:
-            render_data: Capture data paths from :meth:`create_render_data`.
-        """
-        for data in render_data:
-            self.render(data)
 
     @abstractmethod
     def read_output(self, render_data: str, camera_data: CameraData) -> None:

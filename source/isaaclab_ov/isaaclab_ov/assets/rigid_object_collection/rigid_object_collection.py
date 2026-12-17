@@ -34,6 +34,7 @@ from .rigid_object_collection_data import RigidObjectCollectionData
 
 if TYPE_CHECKING:
     from isaaclab.assets.rigid_object_collection.rigid_object_collection_cfg import RigidObjectCollectionCfg
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObjectCollection(BaseRigidObjectCollection):
@@ -64,17 +65,19 @@ class RigidObjectCollection(BaseRigidObjectCollection):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCollectionCfg):
+    def __init__(self, cfg: RigidObjectCollectionCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
         # Note: We never call the parent constructor as it tries to call its own spawning which we don't want.
         # check that the config is valid
         validate(cfg)
         # store inputs
         self.cfg = clone(cfg)
+        self._sim = sim
         # flag for whether the asset is initialized
         self._is_initialized = False
         # spawn the rigid objects
@@ -99,7 +102,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         # register various callback functions
         self._register_callbacks()
-        self._debug_vis_handle = None
 
     """
     Properties
@@ -319,6 +321,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """Set the body velocity over selected environment and body indices into the simulation.
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
+        Kinematic bodies retain their simulated and cached velocities.
 
         .. note::
             This sets the velocity of the body's center of mass rather than the body's frame.
@@ -349,6 +352,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """Set the body velocity over selected environment and body masks into the simulation.
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
+        Kinematic bodies retain their simulated and cached velocities.
 
         .. note::
             This sets the velocity of the body's center of mass rather than the body's frame.
@@ -550,6 +554,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """Set the body center of mass velocity over selected environment and body indices into the simulation.
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
+        Kinematic bodies retain their simulated and cached velocities.
 
         .. note::
             This sets the velocity of the body's center of mass rather than the body's frame.
@@ -565,30 +570,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        env_ids = self._resolve_env_ids(env_ids)
-        body_ids = self._resolve_body_ids(body_ids)
-        self.assert_shape_and_dtype(
-            body_velocities, (env_ids.shape[0], body_ids.shape[0]), wp.spatial_vectorf, "body_velocities"
+        self._write_body_velocity(
+            body_velocities, env_ids, body_ids, from_mask=False, link_frame=False, skip_forward=skip_forward
         )
-        wp.launch(
-            shared_kernels.set_body_com_velocity_to_sim_kernel(env_ids, body_ids),
-            dim=(env_ids.shape[0], body_ids.shape[0]),
-            inputs=[body_velocities, env_ids, body_ids, False],
-            outputs=[
-                self.data._body_com_vel_w.data,
-                self.data._body_com_acc_w.data,
-                self.data._body_state_w.data,
-                self.data._body_com_state_w.data,
-            ],
-            device=self._device,
-        )
-        # Mark the COM velocity fresh so reads within the same step return the
-        # kernel-written value rather than re-fetching the pre-step OVPhysX state.
-        self.data._body_com_vel_w.timestamp = self.data._sim_timestamp
-        if not skip_forward:
-            self.data._reset_velocity()
-        # set into simulation
-        self._write_to_view_index(TT.LINK_VELOCITY, self.data._body_com_vel_w.data, env_ids=env_ids)
 
     def write_body_com_velocity_to_sim_mask(
         self,
@@ -601,6 +585,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """Set the body center of mass velocity over selected environment and body masks into the simulation.
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
+        Kinematic bodies retain their simulated and cached velocities.
 
         .. note::
             This sets the velocity of the body's center of mass rather than the body's frame.
@@ -616,21 +601,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        env_mask = self._resolve_env_mask(env_mask)
-        body_mask = self._resolve_body_mask(body_mask)
-        self.assert_shape_and_dtype_mask(body_velocities, (env_mask, body_mask), wp.spatial_vectorf, "body_velocities")
-        wp.launch(
-            shared_kernels.set_body_com_velocity_to_sim_mask,
-            dim=(env_mask.shape[0], body_mask.shape[0]),
-            inputs=[body_velocities, env_mask, body_mask],
-            outputs=[self.data._body_com_vel_w.data, self.data._body_com_acc_w.data],
-            device=self._device,
+        self._write_body_velocity(
+            body_velocities, env_mask, body_mask, from_mask=True, link_frame=False, skip_forward=skip_forward
         )
-        # Invalidate dependent timestamps
-        if not skip_forward:
-            self.data._reset_velocity()
-        # set into simulation
-        self._write_to_view_mask(TT.LINK_VELOCITY, self.data._body_com_vel_w.data, env_mask, body_mask)
 
     def write_body_link_velocity_to_sim_index(
         self,
@@ -643,6 +616,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """Set the body link velocity over selected environment and body indices into the simulation.
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
+        Kinematic bodies retain their simulated and cached velocities.
 
         .. note::
             This sets the velocity of the body's frame rather than the body's center of mass.
@@ -658,37 +632,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        env_ids = self._resolve_env_ids(env_ids)
-        body_ids = self._resolve_body_ids(body_ids)
-        self.assert_shape_and_dtype(
-            body_velocities, (env_ids.shape[0], body_ids.shape[0]), wp.spatial_vectorf, "body_velocities"
+        self._write_body_velocity(
+            body_velocities, env_ids, body_ids, from_mask=False, link_frame=True, skip_forward=skip_forward
         )
-        wp.launch(
-            shared_kernels.set_body_link_velocity_to_sim_kernel(env_ids, body_ids),
-            dim=(env_ids.shape[0], body_ids.shape[0]),
-            inputs=[
-                body_velocities,
-                self.data.body_com_pose_b,
-                self.data.body_link_pose_w,
-                env_ids,
-                body_ids,
-                False,
-            ],
-            outputs=[
-                self.data._body_link_vel_w.data,
-                self.data._body_com_vel_w.data,
-                self.data._body_com_acc_w.data,
-                self.data._body_link_state_w.data,
-                self.data._body_state_w.data,
-                self.data._body_com_state_w.data,
-            ],
-            device=self._device,
-        )
-        # Invalidate dependent timestamps
-        if not skip_forward:
-            self.data._reset_velocity(from_com=False)
-        # set into simulation
-        self._write_to_view_index(TT.LINK_VELOCITY, self.data._body_com_vel_w.data, env_ids=env_ids)
 
     def write_body_link_velocity_to_sim_mask(
         self,
@@ -701,6 +647,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """Set the body link velocity over selected environment and body masks into the simulation.
 
         The velocity comprises linear velocity (x, y, z) and angular velocity (x, y, z) in that order.
+        Kinematic bodies retain their simulated and cached velocities.
 
         .. note::
             This sets the velocity of the body's frame rather than the body's center of mass.
@@ -716,21 +663,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             skip_forward: Whether to skip invalidating cached data after the write. When True, the caller
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
-        env_mask = self._resolve_env_mask(env_mask)
-        body_mask = self._resolve_body_mask(body_mask)
-        self.assert_shape_and_dtype_mask(body_velocities, (env_mask, body_mask), wp.spatial_vectorf, "body_velocities")
-        wp.launch(
-            shared_kernels.set_body_link_velocity_to_sim_mask,
-            dim=(env_mask.shape[0], body_mask.shape[0]),
-            inputs=[body_velocities, self.data.body_com_pose_b, self.data.body_link_pose_w, env_mask, body_mask],
-            outputs=[self.data._body_link_vel_w.data, self.data._body_com_vel_w.data, self.data._body_com_acc_w.data],
-            device=self._device,
+        self._write_body_velocity(
+            body_velocities, env_mask, body_mask, from_mask=True, link_frame=True, skip_forward=skip_forward
         )
-        # Invalidate dependent timestamps
-        if not skip_forward:
-            self.data._reset_velocity(from_com=False)
-        # set into simulation
-        self._write_to_view_mask(TT.LINK_VELOCITY, self.data._body_com_vel_w.data, env_mask, body_mask)
 
     """
     Operations - Setters.
@@ -1070,6 +1005,13 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         )
 
         self._create_buffers()
+        dynamic = self._backend_manager._dynamic_body_flags(self._root_view.prim_paths)
+        self._is_kinematic = not dynamic.any()
+        if not self._is_kinematic and not dynamic.all():
+            # Fused bindings enumerate all environments of one body before the next body.
+            self._dynamic_mask = wp.array(dynamic.reshape(self._num_bodies, self._num_instances), device=self._device)
+            self._velocity_env_mask = wp.empty_like(self._ALL_TRUE_ENV_MASK)
+            self._velocity_body_mask = wp.empty_like(self._ALL_TRUE_BODY_MASK)
         self._process_cfg()
         self.update(0.0)
         self._data.is_primed = True
@@ -1079,6 +1021,8 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         N = self._num_instances
         B = self._num_bodies
 
+        self._is_kinematic = False
+        self._dynamic_mask: wp.array | None = None
         self._ALL_ENV_INDICES = wp.array(np.arange(N), dtype=wp.int32, device=self._device)
         self._ALL_BODY_INDICES = wp.array(np.arange(B), dtype=wp.int32, device=self._device)
         self._sim_env_ids = wp.empty(N, dtype=wp.int32, device=self._device)
@@ -1316,7 +1260,12 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._root_view.set_attribute(tensor_type, view, indices=view_ids)
 
     def _write_to_view_mask(
-        self, tensor_type: int, instance_major_data: wp.array, env_mask: wp.array, body_mask: wp.array
+        self,
+        tensor_type: int,
+        instance_major_data: wp.array,
+        env_mask: wp.array,
+        body_mask: wp.array,
+        dynamic_mask: wp.array | None = None,
     ) -> None:
         """Write the selected (env, body) entries of an instance-major ``(N, B)`` buffer to a fused binding by mask.
 
@@ -1330,6 +1279,8 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             instance_major_data: The written cache, shape ``(num_instances, num_bodies)``.
             env_mask: Selected environments, shape ``(num_instances,)``, on ``self._device``.
             body_mask: Selected bodies, shape ``(num_bodies,)``, on ``self._device``.
+            dynamic_mask: Body-major ``(num_bodies, num_instances)`` mask of the dynamic bodies of a mixed group, whose
+                kinematic bodies stay unwritten; None writes every selected body.
         """
         view_buf = self._view_bufs.get(tensor_type)
         if view_buf is None:
@@ -1338,7 +1289,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         wp.launch(
             shared_kernels.reshape_data_to_view_mask,
             dim=(env_mask.shape[0], body_mask.shape[0]),
-            inputs=[instance_major_data, env_mask, body_mask],
+            inputs=[instance_major_data, env_mask, body_mask, dynamic_mask],
             outputs=[view_buf, self._view_mask],
             device=self._device,
         )
@@ -1347,6 +1298,86 @@ class RigidObjectCollection(BaseRigidObjectCollection):
     """
     Internal helper.
     """
+
+    def _write_body_velocity(
+        self,
+        values: wp.array | torch.Tensor,
+        envs: Sequence[int] | wp.array | torch.Tensor | None,
+        bodies: Sequence[int] | wp.array | torch.Tensor | None,
+        *,
+        from_mask: bool,
+        link_frame: bool,
+        skip_forward: bool,
+    ) -> None:
+        """Apply the same selection to the environment-major cache and body-major binding."""
+        if from_mask:
+            env_mask, body_mask = self._resolve_env_mask(envs), self._resolve_body_mask(bodies)
+            self.assert_shape_and_dtype_mask(values, (env_mask, body_mask), wp.spatial_vectorf, "body_velocities")
+        else:
+            env_ids, body_ids = self._resolve_env_ids(envs), self._resolve_body_ids(bodies)
+            self.assert_shape_and_dtype(
+                values, (env_ids.shape[0], body_ids.shape[0]), wp.spatial_vectorf, "body_velocities"
+            )
+        if self._is_kinematic:
+            return
+
+        data = self.data
+        dynamic = self._dynamic_mask
+        if from_mask:
+            dim = (env_mask.shape[0], body_mask.shape[0])
+            if link_frame:
+                kernel = shared_kernels.set_body_link_velocity_to_sim_mask
+                inputs = [values, data.body_com_pose_b, data.body_link_pose_w, env_mask, body_mask, dynamic]
+                outputs = [data._body_link_vel_w.data, data._body_com_vel_w.data, data._body_com_acc_w.data]
+            else:
+                kernel = shared_kernels.set_body_com_velocity_to_sim_mask
+                inputs = [values, env_mask, body_mask, dynamic]
+                outputs = [data._body_com_vel_w.data, data._body_com_acc_w.data]
+        else:
+            dim = (env_ids.shape[0], body_ids.shape[0])
+            if link_frame:
+                kernel = shared_kernels.set_body_link_velocity_to_sim_kernel(env_ids, body_ids)
+                inputs = [values, data.body_com_pose_b, data.body_link_pose_w, env_ids, body_ids, False, dynamic]
+                outputs = [
+                    data._body_link_vel_w.data,
+                    data._body_com_vel_w.data,
+                    data._body_com_acc_w.data,
+                    data._body_link_state_w.data,
+                    data._body_state_w.data,
+                    data._body_com_state_w.data,
+                ]
+            else:
+                kernel = shared_kernels.set_body_com_velocity_to_sim_kernel(env_ids, body_ids)
+                inputs = [values, env_ids, body_ids, False, dynamic]
+                outputs = [
+                    data._body_com_vel_w.data,
+                    data._body_com_acc_w.data,
+                    data._body_state_w.data,
+                    data._body_com_state_w.data,
+                ]
+        wp.launch(kernel, dim=dim, inputs=inputs, outputs=outputs, device=self._device)
+        # A mixed write leaves untouched rows in the cache. Keep a stale timestamp stale
+        # so the next read also fetches the velocities PhysX derived for kinematic bodies.
+        if dynamic is None and not link_frame and not from_mask:
+            data._body_com_vel_w.timestamp = data._sim_timestamp
+        if not skip_forward:
+            data._reset_velocity(from_com=not link_frame)
+        if not from_mask and dynamic is None:
+            self._write_to_view_index(TT.LINK_VELOCITY, data._body_com_vel_w.data, env_ids=env_ids)
+            return
+        if not from_mask:
+            # Kinematic rows must stay unwritten, so a mixed index write selects its rows by mask on device.
+            env_mask = resolve_1d_mask(
+                ids=None if env_ids is self._ALL_ENV_INDICES else env_ids,
+                all_mask=self._ALL_TRUE_ENV_MASK,
+                scratch_mask=self._velocity_env_mask,
+            )
+            body_mask = resolve_1d_mask(
+                ids=None if body_ids is self._ALL_BODY_INDICES else body_ids,
+                all_mask=self._ALL_TRUE_BODY_MASK,
+                scratch_mask=self._velocity_body_mask,
+            )
+        self._write_to_view_mask(TT.LINK_VELOCITY, data._body_com_vel_w.data, env_mask, body_mask, dynamic)
 
     def _resolve_env_ids(self, env_ids=None, env_mask: wp.array | None = None) -> wp.array | torch.Tensor:
         """Resolve environment indices on ``self._device``.

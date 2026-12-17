@@ -35,7 +35,8 @@ except ImportError:
     hierarchy = None
 
 import isaaclab.sim as sim_utils
-from isaaclab.physics import CallbackHandle, PhysicsEvent, PhysicsManager
+from isaaclab import cloner
+from isaaclab.physics import PhysicsEvent, PhysicsManager
 from isaaclab.scene_data import SceneDataBackend, SceneDataFormat
 from isaaclab.scene_data.deformable_discovery import (
     deformable_geometry_batches,
@@ -60,6 +61,9 @@ if TYPE_CHECKING:
 __all__ = ["IsaacEvents", "PhysxManager"]
 
 logger = logging.getLogger(__name__)
+
+_PHYSX_INVERT_COLLISION_GROUPS = "physxScene:invertCollisionGroupFilter"
+"""PhysX scene attribute that reads every collision group's filtered groups as an allow-list."""
 
 
 class IsaacEvents(Enum):
@@ -328,6 +332,21 @@ class PhysxManager(PhysicsManager):
         def __getattr__(self, name: str) -> Callable[..., Any]:
             return lambda *a, **kw: None
 
+    def apply_collision_filter(self, plan, policy) -> None:
+        from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
+
+        stage, scene_path = self._sim.stage, self._sim.cfg.physics_prim_path
+        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        if cause is None:
+            usd_collision_filter.author_environment_isolation(stage, scene_path, plan, _PHYSX_INVERT_COLLISION_GROUPS)
+            return
+        logger.warning("%s disables native PhysX replication, which slows startup.", cause)
+        # PhysX parses the compiled per-collider groups from USD, so copy destinations only native replication creates.
+        missing = usd_collision_filter.assets_missing_usd_destinations(stage, plan)
+        if missing:
+            cloner.UsdReplicateContext(self._sim).replicate(plan, missing)
+        usd_collision_filter.author_collider_groups(stage, scene_path, plan, policy, _PHYSX_INVERT_COLLISION_GROUPS)
+
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager."""
         from isaaclab_isaacsim import _patch_isaacsim_simulation_manager, _subscribe_to_simulation_manager_enable
@@ -337,6 +356,8 @@ class PhysxManager(PhysicsManager):
 
         from isaaclab.sim.utils.stage import get_current_stage_id
 
+        # SimulationApp may have been started without KitLauncher connecting the native settings.
+        sim_context.settings.set_backend(carb.settings.get_settings())
         super().initialize(sim_context)
         self._stage_id = get_current_stage_id()
 
@@ -585,29 +606,11 @@ class PhysxManager(PhysicsManager):
             self._callback_exception = None
             raise exc
 
-    def register_callback(
-        self,
-        callback: Callable,
-        event: PhysicsEvent | IsaacEvents,
-        order: int = 0,
-        name: str | None = None,
-        wrap_weak_ref: bool = True,
-    ) -> CallbackHandle:
-        """Register a callback. Accepts both PhysicsEvent and IsaacEvents."""
-        if isinstance(event, IsaacEvents):
-            cid = self._callback_id
-            self._callback_id += 1
-            cb = self._wrap_weak_ref(callback) if wrap_weak_ref else callback
-            sub = self._subscribe_isaac(cb, event, order, name)
-            self._callbacks[cid] = (event, cb, order, name, sub)
-            return CallbackHandle(cid, self)
-        return super().register_callback(callback, event, order, name, wrap_weak_ref)
-
     def _subscribe_to_event(
         self, callback_id: int, callback: Callable, event: PhysicsEvent, order: int, name: str | None
     ) -> Any:
         """Subscribe to PhysX events. Maps PhysicsEvent → IsaacEvents."""
-        isaac_event = _PHYSICS_EVENT_TO_ISAAC_EVENT.get(event)
+        isaac_event = event if isinstance(event, IsaacEvents) else _PHYSICS_EVENT_TO_ISAAC_EVENT.get(event)
         if isaac_event is None:
             isaac_event = _PHYSICS_EVENT_VALUE_TO_ISAAC_EVENT.get(getattr(event, "value", event))
         return self._subscribe_isaac(callback, isaac_event, order, name) if isaac_event else None
@@ -618,7 +621,14 @@ class PhysxManager(PhysicsManager):
             subscription.unsubscribe()
 
     def _subscribe_isaac(self, callback: Callable, event: IsaacEvents, order: int, name: str | None) -> Any:
-        """Subscribe to an IsaacEvents event."""
+        """Subscribe to an IsaacEvents event; carb swallows callback exceptions, so they are stored for later."""
+
+        def invoke(*args) -> None:
+            try:
+                callback(*args)
+            except Exception as exception:
+                self.store_callback_exception(exception)
+
         if event in (
             IsaacEvents.PHYSICS_WARMUP,
             IsaacEvents.PHYSICS_READY,
@@ -626,16 +636,16 @@ class PhysxManager(PhysicsManager):
             IsaacEvents.SIMULATION_VIEW_CREATED,
             IsaacEvents.PRIM_DELETION,
         ):
-            return self._event_bus.observe_event(event_name=event.value, order=order, on_event=callback)
+            return self._event_bus.observe_event(event_name=event.value, order=order, on_event=invoke)
         elif event in (IsaacEvents.PRE_PHYSICS_STEP, IsaacEvents.POST_PHYSICS_STEP):
             return omni.physx.get_physx_interface().subscribe_physics_on_step_events(
-                lambda dt: callback(dt) if self._view_created else None,
+                lambda dt: invoke(dt) if self._view_created else None,
                 pre_step=event == IsaacEvents.PRE_PHYSICS_STEP,
                 order=order,
             )
         elif event == IsaacEvents.TIMELINE_STOP:
             return self._timeline.get_timeline_event_stream().create_subscription_to_pop_by_type(
-                int(omni.timeline.TimelineEventType.STOP), callback, order=order, name=name
+                int(omni.timeline.TimelineEventType.STOP), invoke, order=order, name=name
             )
         return None
 

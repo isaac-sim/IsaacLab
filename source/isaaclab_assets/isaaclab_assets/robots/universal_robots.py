@@ -15,7 +15,7 @@ The following configuration parameters are available:
 Reference: https://github.com/ros-industrial/universal_robot
 """
 
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
@@ -109,7 +109,12 @@ UR10e_CFG = ArticulationCfg(
 UR10_LONG_SUCTION_CFG = clone(UR10_CFG)
 UR10_LONG_SUCTION_CFG.spawn.usd_path = f"{ISAAC_NUCLEUS_DIR}/Robots/UniversalRobots/ur10/ur10.usd"
 UR10_LONG_SUCTION_CFG.spawn.variants = {"Gripper": "Long_Suction"}
-UR10_LONG_SUCTION_CFG.spawn.rigid_props.disable_gravity = True
+# PhysX switches gravity off per body, while Newton reads gravity switches only on the physics scene, so MuJoCo Warp
+# compensates gravity on the bodies instead.
+UR10_LONG_SUCTION_CFG.spawn.rigid_props = [
+    PhysxRigidBodyCfg(disable_gravity=True, max_depenetration_velocity=5.0),
+    MujocoRigidBodyCfg(gravcomp=1.0),
+]
 UR10_LONG_SUCTION_CFG.init_state.joint_pos = {
     "shoulder_pan_joint": 0.0,
     "shoulder_lift_joint": -1.5707,

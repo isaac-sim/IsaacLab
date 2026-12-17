@@ -307,7 +307,7 @@ def _capture(args: argparse.Namespace) -> None:
     clone_plan = cloner.clone_plan_from_env_0(
         cloner.CloneCfg(), (scene_cfg,), 1, 0.0, positions=np.zeros((1, 3), dtype=np.float32)
     )
-    instantiate(scene_cfg)
+    instantiate(scene_cfg, sim)
     cloner.replicate(clone_plan)
     camera = _create_camera_and_reset(
         args.renderer_backend,
@@ -320,7 +320,8 @@ def _capture(args: argparse.Namespace) -> None:
                 data_types=list(data_types),
                 spawn=None,
                 renderer_cfg=_make_renderer_cfg(args.renderer_backend, enable_shadows=args.newton_shadows),
-            )
+            ),
+            sim,
         ),
         sim.reset,
     )

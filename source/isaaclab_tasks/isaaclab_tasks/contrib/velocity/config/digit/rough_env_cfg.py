@@ -51,7 +51,6 @@ class DigitPhysicsCfg(PresetCfg):
         gpu_found_lost_pairs_capacity=2**23,
         gpu_total_aggregate_pairs_capacity=2**23,
     )
-    physx = ovphysx
     newton_mjwarp = replace(
         _ROUGH_NEWTON_MJWARP,
         solver_cfg=replace(_ROUGH_NEWTON_MJWARP.solver_cfg, njmax=5000, nconmax=2000),

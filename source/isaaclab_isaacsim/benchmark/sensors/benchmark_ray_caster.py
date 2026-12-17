@@ -155,7 +155,7 @@ def main() -> None:
                 ),
             )
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

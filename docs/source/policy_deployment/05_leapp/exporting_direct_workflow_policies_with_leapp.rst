@@ -28,7 +28,7 @@ annotation pattern to your own Direct RL environment.
 This export flow requires ``leapp``. ``leapp`` is a specialized optional extra (it is not
 part of ``--extra all``). Select extras the same way as ``isaaclab train``: add
 ``--extra leapp`` on every ``uv run``, and add the backend extra that matches your task
-(``isaacsim``, ``ovphysx``, or none for kitless Newton). See
+(``ovphysx``, or none for Newton). See
 :ref:`uv-run-training` and
 :doc:`/source/policy_deployment/05_leapp/exporting_policies_with_leapp`.
 
@@ -67,10 +67,8 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: bash
 
-         # Newton:     uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
-         # OV PhysX:   uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         # Isaac Sim:
-         OMNI_KIT_ACCEPT_EULA=Y ACCEPT_EULA=Y uv run --extra isaacsim --extra leapp isaaclab leapp export --rl_library rsl_rl \
+         # OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
+         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl \
              --task <TASK_NAME> \
              --checkpoint <PATH_TO_CHECKPOINT> \
              --export_save_path <EXPORT_PATH>
@@ -80,12 +78,8 @@ For example, on Isaac Sim PhysX:
 
       .. code-block:: batch
 
-         :: Newton:   uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=newton_mjwarp
          :: OV PhysX: uv run --extra ovphysx --extra leapp isaaclab leapp export --rl_library rsl_rl ... physics=ovphysx
-         :: Isaac Sim:
-         set OMNI_KIT_ACCEPT_EULA=Y
-         set ACCEPT_EULA=Y
-         uv run --extra isaacsim --extra leapp isaaclab leapp export --rl_library rsl_rl ^
+         uv run --extra leapp isaaclab leapp export --rl_library rsl_rl ^
              --task <TASK_NAME> ^
              --checkpoint <PATH_TO_CHECKPOINT> ^
              --export_save_path <EXPORT_PATH>
@@ -186,10 +180,11 @@ the command that will be applied to the robot. In this example, that happens in
 part of the pipeline. As with input annotations, the call uses ``self.spec.id``
 together with a dictionary that maps tensor names to tensors.
 
-The ``export_with`` argument restricts an output annotation to specific
-export backends. The supported backend names are ``onnx-dynamo``, ``onnx-torchscript``,
-``jit-script``, and ``jit-trace``. This argument is needed to actually generate the IR
-based on the tracing.
+The ``export_with`` argument selects the export backend for an output annotation.
+Use ``onnx`` for ONNX export, ``pt2`` for a PyTorch ExportedProgram, or another backend
+supported by LEAPP. See the
+`LEAPP export guide <https://nvidia-isaac.github.io/leapp/guides/export.html>`__
+for available backends and configuration options.
 
 Unlike ``annotate.input_tensors()``, output annotation should happen once for the
 final outputs of the pipeline stage. In this example, ``processed_actions`` is

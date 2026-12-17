@@ -356,7 +356,7 @@ class RenderContext:
             groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
 
         for renderer, cameras in groups.values():
-            renderer.render_batch([render_data for render_data, _ in cameras])
+            renderer.render(*(render_data for render_data, _ in cameras))
             for render_data, camera_data in cameras:
                 renderer.read_output(render_data, camera_data)
 

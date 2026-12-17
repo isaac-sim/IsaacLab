@@ -25,7 +25,6 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_assets.robots.shadow_hand import (
-    SHADOW_HAND_FRICTION_REPLACEMENTS,
     SHADOW_HAND_NEWTON_CFG,
     SHADOW_HAND_PHYSX_CFG,
 )
@@ -163,7 +162,6 @@ class ShadowHandRobotCfg(PresetCfg):
 
     newton_mjwarp = replace(SHADOW_HAND_NEWTON_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     ovphysx = replace(SHADOW_HAND_PHYSX_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -220,9 +218,5 @@ class PhysicsCfg(PresetCfg):
         ),
         num_substeps=2,
     )
-    ovphysx = OvPhysxCfg(
-        # Both driven and tendon joints use these measured 0.6 runtime efforts.
-        legacy_joint_friction_replacements=SHADOW_HAND_FRICTION_REPLACEMENTS,
-    )
-    physx = ovphysx
+    ovphysx = OvPhysxCfg()
     default = newton_mjwarp

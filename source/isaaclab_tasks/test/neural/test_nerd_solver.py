@@ -246,7 +246,7 @@ def test_step_without_an_environment(checkpoint: Path, device: str):
     with simulation(env_cfg):
         sim = SimulationContext(env_cfg.sim)
         with use_stage(sim.stage):
-            sim.register_interactive_scene(InteractiveScene(env_cfg.scene))
+            sim.register_interactive_scene(InteractiveScene(env_cfg.scene, sim))
             sim.reset()
         manager = sim.backend_manager
         # A step of a paused simulation advances nothing, so it is no mistake.

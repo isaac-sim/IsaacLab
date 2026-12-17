@@ -29,7 +29,6 @@ class CartpolePhysicsCfg(PresetCfg):
     """Physics backend presets for the cartpole environments."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=5,
@@ -49,7 +48,6 @@ class CartpolePhysicsCfg(PresetCfg):
     )
     newton_kamino: NewtonCfg = NewtonCfg(
         solver_cfg=KaminoSCCSolverCfg(
-            integrator="euler",
             sparse_jacobian=False,
             dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         ),

@@ -68,7 +68,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
-from ._instruction_display import InstructionDisplay, show_subtask_instructions
+from ._instruction_display import InstructionDisplay, log_teleop_controls, show_subtask_instructions
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -179,9 +179,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help=(
-            "Disable external camera rendering. External cameras render by default for teleoperation;"
-            " pass this flag to strip camera sensors from the environment (e.g. to reduce GPU contention"
-            " and improve XR performance)."
+            "Disable external camera rendering. External cameras render by default for teleoperation and"
+            " are recorded with the demonstrations, including under --ovxr on a CUDA device; pass this flag to"
+            " strip camera sensors from the environment (e.g. to reduce GPU contention and improve XR"
+            " performance)."
         ),
     )
     parser.add_argument(
@@ -304,8 +305,8 @@ class RateLimiter:
 def setup_output_directories() -> tuple[str, str]:
     """Set up output directories for saving demonstrations.
 
-    Creates the output directory if it doesn't exist and extracts the file name
-    from the dataset file path.
+    Splits the dataset file path into the export directory and file name. The dataset file
+    handler creates the directory when it writes the dataset.
 
     Returns:
         tuple[str, str]: A tuple containing:
@@ -315,12 +316,6 @@ def setup_output_directories() -> tuple[str, str]:
     # get directory path and file name (without extension) from cli arguments
     output_dir = os.path.dirname(args_cli.dataset_file)
     output_file_name = os.path.splitext(os.path.basename(args_cli.dataset_file))[0]
-
-    # create directory if it does not exist
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-        print(f"Created output directory: {output_dir}")
-
     return output_dir, output_file_name
 
 
@@ -389,7 +384,14 @@ def create_environment_config(
             selected_cameras = resolve_ovxr_camera_feeds(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
-        env_cfg = prepare_ovxr_launch(env_cfg, env_cfg.scene.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+        # The launch applies --device to the simulation config later, so pass the requested device here.
+        env_cfg = prepare_ovxr_launch(
+            env_cfg,
+            env_cfg.scene.num_envs,
+            keep=tuple(args_cli.ovxr_camera_feed or ()),
+            recording_device=None if args_cli.disable_external_cameras else args_cli.device or env_cfg.sim.device,
+            active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus,
+        )
 
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
@@ -493,6 +495,8 @@ def handle_reset(
     instruction_display: InstructionDisplay,
     label_text: str,
     teleop_interface: object | None = None,
+    *,
+    success_reset: bool = False,
 ) -> int:
     """Handle resetting the environment.
 
@@ -506,6 +510,9 @@ def handle_reset(
         label_text: Text to display showing current recording status.
         teleop_interface: Optional teleop device to reset (resets XR anchor
             and retargeter cross-step state).
+        success_reset: Whether the recorder resets after task success rather than for an operator
+            request. A device that supports ``notify_reset`` is then only notified, as the teleop
+            agent does for automatic resets.
 
     Returns:
         Reset success step count (0).
@@ -515,7 +522,10 @@ def handle_reset(
         env.sim.reset()
     env.recorder_manager.reset()
     env.reset()
-    if teleop_interface is not None and hasattr(teleop_interface, "reset"):
+    # reset() sends RESET through the control channel, which returns it as an operator reset; after
+    # a success reset that echo would start another reset, so notify_reset() below covers this case.
+    notify_only = success_reset and hasattr(teleop_interface, "notify_reset")
+    if teleop_interface is not None and hasattr(teleop_interface, "reset") and not notify_only:
         teleop_interface.reset()
     if teleop_interface is not None and hasattr(teleop_interface, "notify_reset"):
         # An operator RESET was already processed by the control channel, so reset() cannot
@@ -655,7 +665,7 @@ def run_simulation_loop(  # noqa: C901
 
     if use_isaac_teleop and not args_cli.using_ovxr:
         # the device reads these from the focused visualizer window, which OVXR does not open
-        print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+        log_teleop_controls(teleop_cfg)
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
     instruction_display = InstructionDisplay()
@@ -815,7 +825,12 @@ def run_simulation_loop(  # noqa: C901
                 reset_applied = should_reset_recording_instance or auto_reset
                 if should_reset_recording_instance:
                     success_step_count = handle_reset(
-                        env, success_step_count, instruction_display, label_text, teleop_interface
+                        env,
+                        success_step_count,
+                        instruction_display,
+                        label_text,
+                        teleop_interface,
+                        success_reset=success_reset_needed,
                     )
                     should_reset_recording_instance = False
                 if reset_applied:

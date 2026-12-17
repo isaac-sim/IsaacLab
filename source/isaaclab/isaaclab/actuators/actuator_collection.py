@@ -11,6 +11,7 @@ import copy
 import itertools
 import logging
 import warnings
+import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING
 
@@ -90,8 +91,9 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         resolved_cfgs = {name: clone(cfg) for name, cfg in actuator_cfgs.items()}
         resolved_group_joints = self._resolve_group_joints(resolved_cfgs)
         self._allocate_buffers()
-        self._target_command = ActuatorTargetCommand(self)
-        self._output_command = ActuatorOutputCommand(self)
+        # the collection owns its command views; weak proxies keep them out of a reference cycle
+        self._target_command = ActuatorTargetCommand(weakref.proxy(self))
+        self._output_command = ActuatorOutputCommand(weakref.proxy(self))
         self._native_group_names = self._control.prepare_native_actuators(self, resolved_cfgs)
         if self._control.native_actuator_path_active and any(
             isinstance(cfg, DelayedImplicitActuatorCfg) for cfg in resolved_cfgs.values()
