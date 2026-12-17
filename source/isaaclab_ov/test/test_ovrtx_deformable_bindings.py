@@ -16,7 +16,9 @@ import numpy as np
 import pytest
 import warp as wp
 
+from isaaclab.renderers import SensorRenderSpec
 from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationContext
 
 _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx", "pxr")
@@ -29,7 +31,7 @@ pytestmark = [
 if not _MISSING_MODULES:
     import isaaclab_ov.renderers.ovrtx_renderer as ovrtx_renderer_module
     from isaaclab_ov.renderers import OVRTXRendererCfg
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXCameraRenderData, OVRTXRenderer
     from isaaclab_ov.stage import OvstageBackend
     from ovrtx import DataAccess
 
@@ -39,15 +41,31 @@ if not _MISSING_MODULES:
 @pytest.fixture(autouse=True)
 def _simulation(monkeypatch):
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: None)
+        SimulationContext,
+        "_instance",
+        SimpleNamespace(device="cpu", get_scene_data_provider=lambda: None, get_rendering_dt=lambda: 1.0 / 60.0),
     )
 
 
 def _make_renderer_without_backend() -> tuple[OVRTXRenderer, MagicMock]:
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
-    renderer.backend = SimpleNamespace(renderer=MagicMock(), cfg=SimpleNamespace(use_ovstage=False))
+    cfg = CameraCfg(prim_path="/Camera", height=1, width=1, data_types=[])
+    spec = SensorRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
+    camera = OVRTXCameraRenderData(spec, "RenderCamera", [cfg.prim_path], "all")
+    renderer._camera_render_data["/Render/Camera"] = camera
+    renderer._initialized_scene = True
+    renderer._process_render_frames = MagicMock()
+    native = MagicMock()
+    native.step.return_value = {camera.render_product_paths[0]: SimpleNamespace(frames=[object()])}
+    renderer.backend = SimpleNamespace(
+        renderer=native,
+        cfg=SimpleNamespace(use_ovstage=False),
+        render_products=set(camera.render_product_paths),
+        unrendered={},
+    )
     renderer.scene = renderer.backend
     renderer.scene.query = OvstageBackend.query.__get__(renderer.scene)
+    renderer.scene.commit = OvstageBackend.commit.__get__(renderer.scene)
     renderer._device = "cpu"
     renderer._warp_device = SimpleNamespace(ordinal=0, stream=SimpleNamespace(cuda_stream=99))
     return renderer, renderer.backend.renderer
@@ -176,10 +194,10 @@ def test_geometry_bindings_follow_mixed_sdp_points_and_pointer_swaps(mode):
 
 @pytest.mark.parametrize("mode, scaled", [("sync", False), ("async", True), ("ovstage", True)])
 def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatch, mode, scaled):
-    """Borrow synchronous publications or convert directly into retained asynchronous write buffers."""
+    """Publish changed body matrices before capture, retaining asynchronous snapshots until writes finish."""
     from isaaclab.scene_data import SceneDataFormat, SceneDataProvider
 
-    renderer, _ = _make_renderer_without_backend()
+    renderer, native = _make_renderer_without_backend()
     renderer.cfg.async_rendering = mode == "async"
     use_ovstage = mode == "ovstage"
     paths = ["/World/Shared", "/World/envs/env_1/Object"]
@@ -203,26 +221,31 @@ def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatc
         )
         renderer.scene.stage = SimpleNamespace(
             query_from_path_list=contextlib.nullcontext,
+            advance_write_floor=lambda **kwargs: SimpleNamespace(wait=lambda: None),
             write_attribute=lambda query, attribute, **kwargs: (
                 writes.append((query, attribute, kwargs)) or SimpleNamespace(wait=lambda: None)
             ),
         )
         monkeypatch.setattr(ovrtx_renderer_module, "xform_tensor_from_warp", lambda matrices: matrices)
         renderer._setup_xform_bindings(stage)
-        assert renderer._object_xform_binding == paths
         writes.clear()
     else:
         renderer._setup_xform_bindings(stage)
-        assert renderer.backend.renderer.bind_attribute.call_args.kwargs["prim_paths"] == paths
-        renderer._object_xform_binding.write = lambda matrices, **kwargs: writes.append((None, matrices, kwargs))
+        binding = native.bind_attribute.return_value
+        binding.write = lambda matrices, **kwargs: writes.append((None, matrices, kwargs))
         operation = MagicMock()
-        renderer._object_xform_binding.write_async = lambda matrices, **kwargs: (
-            writes.append((None, matrices, kwargs)) or operation
-        )
+        binding.write_async = lambda matrices, **kwargs: (writes.append((None, matrices, kwargs)) or operation)
 
     renderer.update_transforms()
     renderer.update_transforms()
+    assert not writes
+    renderer.render("/Render/Camera")
+    renderer.render("/Render/Camera")
     assert len(writes) == 1
+    if use_ovstage:
+        assert writes[0][0] == paths
+    else:
+        assert native.bind_attribute.call_args.kwargs["prim_paths"] == paths
     matrices = writes[0][2]["tensors"] if use_ovstage else writes[0][1]
     expected = np.tile(np.eye(4), (2, 1, 1))
     if scaled:
@@ -241,12 +264,14 @@ def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatc
         other.scene.clone_copies = renderer.scene.clone_copies
         other._setup_xform_bindings(stage)
         other.update_transforms()
+        other.render("/Render/Camera")
         assert native.bind_attribute.return_value.write.call_args.args[0] is matrices
 
     poses[:, 0] += 10
     transforms.transforms.assign(poses)
     backend.transforms_timestamp += 1
     renderer.update_transforms()
+    renderer.render("/Render/Camera")
     assert len(writes) == 2
     updated = writes[1][2]["tensors"] if use_ovstage else writes[1][1]
     assert (updated is matrices) == (mode != "async")
@@ -258,5 +283,6 @@ def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatc
         operation.wait.assert_not_called()
         backend.transforms_timestamp += 1
         renderer.update_transforms()
+        renderer.render("/Render/Camera")
         operation.wait.assert_called_once_with()
         assert writes[2][1] is matrices
