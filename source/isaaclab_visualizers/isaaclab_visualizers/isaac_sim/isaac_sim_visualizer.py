@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import importlib.util
 import logging
 import os
@@ -289,8 +290,9 @@ class IsaacSimVisualizer(BaseVisualizer):
 
         def viewport(index: int) -> ViewportSpec:
             # The host counts every viewport it ever opened, so a client that reconnects or remounts its viewport asks
-            # for a new index. Reuse the declared cameras; the host refuses a camera another open viewport still uses.
-            return specs[index % len(specs)]
+            # for a new index. Reuse the declared cameras under that index, which the host keys the viewport's demand
+            # and state by; it refuses a camera that another open viewport still uses.
+            return dataclasses.replace(specs[index % len(specs)], index=index)
 
         from isaacsim.common.interfaces import Query
 
