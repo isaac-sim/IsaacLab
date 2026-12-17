@@ -2328,8 +2328,16 @@ class OVRTXRenderer(BaseRenderer):
         """Borrow world poses until submission. The last update wins for a shared prim."""
         pos = pos.warp
         quat = quat.warp
-        if min(len(pos), len(quat)) < len(paths) or str(pos.device) != self._device or quat.device != pos.device:
-            raise ValueError(f"Expected at least {len(paths)} sensor poses on {self._device}.")
+        if min(len(pos), len(quat)) < len(paths):
+            raise ValueError(
+                f"Too few sensor poses. Expected at least {len(paths)} per array,"
+                f" got positions={len(pos)} and orientations={len(quat)}."
+            )
+        if str(pos.device) != self._device or quat.device != pos.device:
+            raise ValueError(
+                f"Expected both sensor pose arrays on {self._device},"
+                f" got positions on {pos.device} and orientations on {quat.device}."
+            )
         # Warp validates each field on assignment. Reject the entire pose if the second field fails.
         previous_positions = source.positions
         source.positions = pos
