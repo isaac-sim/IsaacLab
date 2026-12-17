@@ -100,14 +100,17 @@ def env_origins(device: str, num_envs: int = NUM_ENVS) -> torch.Tensor:
 
 
 def spawn_assets(
-    asset_cfgs: Mapping[str, ArticulationCfg | RigidObjectCfg | RigidObjectCollectionCfg], num_envs: int = NUM_ENVS
+    sim: SimulationContext,
+    asset_cfgs: Mapping[str, ArticulationCfg | RigidObjectCfg | RigidObjectCollectionCfg],
+    num_envs: int = NUM_ENVS,
 ) -> dict[str, Any]:
-    """Plan, construct, and replicate assets into ``/World/Env_*`` of the active simulation.
+    """Plan, construct, and replicate assets into ``/World/Env_*`` of ``sim``.
 
     Call this inside a simulation context and before :meth:`~isaaclab.sim.SimulationContext.reset`.
     Each configuration's ``prim_path`` must address one asset per environment.
 
     Args:
+        sim: The simulation the assets belong to.
         asset_cfgs: Asset configurations keyed by a name the caller uses to look the asset up.
         num_envs: Number of environments.
 
@@ -126,14 +129,14 @@ def spawn_assets(
     assets = {}
     for name, cfg in asset_cfgs.items():
         if isinstance(cfg, ArticulationCfg):
-            assets[name] = Articulation(cfg)
+            assets[name] = Articulation(cfg, sim)
         elif isinstance(cfg, RigidObjectCollectionCfg):
-            assets[name] = RigidObjectCollection(cfg)
+            assets[name] = RigidObjectCollection(cfg, sim)
         elif isinstance(cfg, RigidObjectCfg):
-            assets[name] = RigidObject(cfg)
+            assets[name] = RigidObject(cfg, sim)
         else:
             raise TypeError(f"Unsupported asset configuration for '{name}': {type(cfg).__name__}.")
-    replicate(SimulationContext.instance().get_clone_plan())
+    replicate(sim.get_clone_plan())
     return assets
 
 

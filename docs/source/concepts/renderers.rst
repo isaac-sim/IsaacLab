@@ -109,6 +109,10 @@ use case.
    - **Output coverage:** Provides RTX Minimal and photo-real rendering with geometry, motion, and
      label outputs, plus :ref:`asynchronous rendering <renderers-async-data-flow>`.
    - **Configuration:** :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
+   - **Renderer messages:** The renderer writes its native messages to the log file at
+     :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path` and prints only fatal messages to the terminal.
+     Set :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to ``True`` to print all of them to the
+     terminal.
    - **Best for:** RTX image quality without running Isaac Sim.
 
 Installing the OVRTX renderer
@@ -284,7 +288,7 @@ motion vectors, while Newton Warp does not. The :ref:`renderer visual comparison
 .. note::
 
    Visualization markers are debug overlays provided by visualizers, not camera outputs. Their
-   support is independent of the camera renderer: the Kit, Newton, Rerun, and Viser visualizers
+   support is independent of the camera renderer: the Newton, Rerun, and Viser visualizers
    support markers, in both OpenGL and RTX rendering for Newton. See
    :doc:`/source/concepts/visualization` for the visualizer support matrix.
 
@@ -406,19 +410,18 @@ For RTX renderer settings, see
 Batching camera renders
 -----------------------
 
-:meth:`~isaaclab.renderers.BaseRenderer.render_batch` accepts a sequence of capture paths
+:meth:`~isaaclab.renderers.BaseRenderer.render` accepts zero or more capture paths
 registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
-rendering, then read each camera's output. An empty sequence performs no rendering.
+rendering, then read each camera's output. Calling ``renderer.render()`` performs no rendering.
 
 .. code-block:: python
 
-   renderer.render_batch([first_path, second_path])
+   renderer.render(first_path, second_path)
    renderer.read_output(first_path, first_camera_data)
    renderer.read_output(second_path, second_camera_data)
 
-:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path.
-The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
-registered render products together and publishes the requested cameras' observations.
+Pass a single path with ``renderer.render(first_path)`` or unpack a collection with ``renderer.render(*paths)``.
+OVRTX steps all registered render products together and publishes the requested cameras' observations.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

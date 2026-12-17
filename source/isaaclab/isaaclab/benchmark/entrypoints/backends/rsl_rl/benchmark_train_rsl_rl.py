@@ -137,6 +137,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
     from isaaclab.benchmark.distributed import DistributedContext
     from isaaclab.benchmark.metrics import RL_LIBRARY_DESCRIPTORS, parse_tf_logs
     from isaaclab.benchmark.schema import StartupTime
+    from isaaclab.utils.seed import configure_seed
 
     from isaaclab_rl.entrypoints.backends.runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner
     from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
@@ -176,7 +177,8 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                     cuda_matmul_allow_tf32=True,
                     cudnn_allow_tf32=True,
                     cudnn_deterministic=False,
-                    cudnn_benchmark=False,
+                    # Autotune like the regular trainer; --deterministic turns it off via configure_seed.
+                    cudnn_benchmark=True,
                 )
             )
             app_t1 = time.perf_counter_ns()
@@ -246,6 +248,8 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 
             runner = create_rsl_rl_runner(env, agent_cfg, log_dir=log_dir)
+            if args_cli.deterministic:
+                configure_seed(env_cfg.seed, torch_deterministic=True)
             _disable_code_state_capture(runner)
             if resume_path is not None:
                 # map to this process's device; the checkpoint's tensors otherwise land on the GPU that saved them
@@ -365,7 +369,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 ),
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
             benchmark.add_measurement("train", success_measurements(tracker))
 
             output_paths = benchmark.finalize()

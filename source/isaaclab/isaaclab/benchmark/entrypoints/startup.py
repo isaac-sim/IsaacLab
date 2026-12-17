@@ -379,7 +379,7 @@ def run(argv: list[str]) -> BenchmarkResult | None:
                 whitelist=args.whitelist_config,
                 extra=extra,
             )
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
             output_paths = benchmark.finalize()
             result = BenchmarkResult(bundle=bundle, output_paths=output_paths)
             console.print_startup_report(bundle, output_paths, env_creation_detail)

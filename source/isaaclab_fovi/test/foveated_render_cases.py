@@ -173,7 +173,7 @@ def ground_scene(backend: tuple) -> Iterator[GroundScene]:
         rot = _look_at(CAM_EYE, CAM_TARGET)
         scene_cfg.camera.offset = FoveatedCameraCfg.OffsetCfg(pos=CAM_EYE, rot=rot, convention="opengl")
         scene_cfg.spawned = scene_cfg.camera.replace(prim_path="{ENV_REGEX_NS}/Spawned", **SPAWNED_CAMERA)
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         for name in ("camera", "spawned"):
             assert isinstance(scene[name], camera_class)
         sim.reset()
@@ -330,7 +330,6 @@ def hybrid_gaze_turns_the_head_onto_the_fixation(backend: tuple):
         scene = SceneCfg(num_envs=1, env_spacing=5.0)
         actions = ActionsCfg()
         observations = ObservationsCfg()
-        ui_window_class_type = None
         sim = SimulationCfg(dt=1 / 120, physics=physics_cfg, device=DEVICE)
 
     sim_utils.create_new_stage()
@@ -430,7 +429,6 @@ def binocular_gaze_fixates_a_near_point_with_both_eyes(backend: tuple):
         scene = SceneCfg(num_envs=1, env_spacing=5.0)
         actions = ActionsCfg()
         observations = ObservationsCfg()
-        ui_window_class_type = None
         sim = SimulationCfg(dt=1 / 120, render_interval=4, physics=physics_cfg, device=DEVICE)
 
     sim_utils.create_new_stage()

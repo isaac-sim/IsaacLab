@@ -237,9 +237,11 @@ def test_image_is_verified_before_it_is_published():
 
     assert names.index("Verify freshly built image") < names.index("Push to ECR") < names.index("Push deps tag")
 
-    build = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "license-check.yaml").read_text(encoding="utf-8"))
     (base_build,) = [
-        step for step in build["jobs"]["build"]["steps"] if step.get("uses") == "./.github/actions/ecr-build-push-pull"
+        step
+        for step in workflow["jobs"]["docker-license-check"]["steps"]
+        if step.get("uses") == "./.github/actions/ecr-build-push-pull"
     ]
 
     assert base_build["with"]["verify-test-path"] == "docker/test/test_image_invariants.py"

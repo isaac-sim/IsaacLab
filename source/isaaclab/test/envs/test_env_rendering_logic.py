@@ -340,7 +340,6 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         env = create_manager_based_env_no_visualizer(render_interval=1)
         # simulate ``--video`` with offscreen render active and rtx_sensors False
         env.sim._has_offscreen_render = True
-        env.sim.set_setting("/isaaclab/video/enabled", True)
 
         env.reset()
 

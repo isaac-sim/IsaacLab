@@ -7,7 +7,7 @@
 
 With Isaac Lab installed, run (Linux with an NVIDIA GPU, git and uv)::
 
-    uv run --with msgpack python scripts/large_models/pi05_evaluate.py \\
+    uv run --with 'msgpack>=1.2.4' python scripts/large_models/pi05_evaluate.py \\
         --num_envs 8 --trials 32 --output logs/pi05/tabletop --viz none
 
 The first run fetches a pinned OpenPI checkout, prepares its Python 3.11 environment and

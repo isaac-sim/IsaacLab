@@ -108,7 +108,7 @@ gym.register(
     entry_point=f"{__name__}.galbot_stack_rmp_rel_mimic_env:RmpFlowGalbotCubeStackRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": (
-            f"{__name__}.galbot_stack_rmp_rel_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
+            f"{__name__}.galbot_suction_stack_rmp_rel_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
         ),
     },
     disable_env_checker=True,
@@ -134,7 +134,7 @@ gym.register(
     entry_point=f"{__name__}.galbot_stack_rmp_abs_mimic_env:RmpFlowGalbotCubeStackAbsMimicEnv",
     kwargs={
         "env_cfg_entry_point": (
-            f"{__name__}.galbot_stack_rmp_abs_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
+            f"{__name__}.galbot_suction_stack_rmp_abs_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
         ),
     },
     disable_env_checker=True,

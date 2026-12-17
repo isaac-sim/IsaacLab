@@ -36,11 +36,11 @@ _SKIPPED_TASKS = {
     "IsaacContrib-AutoMate-Disassembly-Direct": "Requires CUDA support outside the standard environment test runner.",
     "IsaacContrib-Cartpole-Lidar": "Requires OVRTX tiled lidar and CUDA.",
     "IsaacContrib-Cartpole-Lidar-Direct": "Requires OVRTX tiled lidar and CUDA.",
+    "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": "Uses RMPFlow; lula ships only with Isaac Sim.",
 }
 _SKIPPED_TASK_SUBSTRINGS = {
     "RmpFlow": "Uses SingleArticulation, which requires an update.",
     "Skillgen": "Requires cuRobo-specific coverage.",
-    "Suction": "Requires CPU simulation.",
 }
 _COVERED_TASKS = [
     "IsaacContrib-Lift-Cube-Franka",  # Already covered by test_environment_determinism.py
@@ -116,6 +116,6 @@ def num_envs(task_name: str) -> int:
     """Return how many environments the smoke test steps for a task."""
     if task_name == "IsaacContrib-NIST-Franka":
         return 64
-    if task_name in ("IsaacContrib-Franka-Pour", "IsaacContrib-G1-Terrain", "IsaacContrib-UR10-Particle-Push"):
+    if task_name in ("IsaacContrib-Franka-Pour", "IsaacContrib-G1-Terrain"):
         return 1
     return 3 if task_name == "IsaacContrib-Multitask-Manipulation" else 2

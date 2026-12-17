@@ -86,7 +86,7 @@ class FrameTransformerBenchmarkSceneCfg(InteractiveSceneCfg):
 def main() -> None:
     """Run the benchmark and print latency statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, device=args_cli.device, gravity=(0.0, 0.0, 0.0), physics=PhysxCfg())
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, gravity=(0.0, 0.0, 0.0), physics=PhysxCfg())
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
@@ -106,7 +106,7 @@ def main() -> None:
                 for index in range(args_cli.num_target_frames)
             ],
         )
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

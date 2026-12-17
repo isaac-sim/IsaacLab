@@ -32,7 +32,7 @@ The tutorial corresponds to the ``add_sensors_on_robot.py`` script in the
 
    .. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
       :language: python
-      :emphasize-lines: 79-102, 153-166, 187-188
+      :emphasize-lines: 79-102, 153-166, 186-187
       :linenos:
 
 

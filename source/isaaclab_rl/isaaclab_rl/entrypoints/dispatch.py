@@ -56,33 +56,7 @@ def run_train_cli(argv: list[str] | None = None) -> int:
 
 
 def run_play_cli(argv: list[str] | None = None) -> int:
-    """Play the configured teleop source or a selected learned policy."""
-    argv = _normalize_argv(argv)
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--task")
-    parser.add_argument("--rl_library")
-    parser.add_argument("--checkpoint")
-    parser.add_argument("--agent")
-    parser.add_argument("--teleop", action=argparse.BooleanOptionalAction, default=None)
-    args, _ = parser.parse_known_args(argv)
-    if (
-        args.task is not None
-        and args.rl_library is None
-        and args.checkpoint is None
-        and args.agent is None
-        and args.teleop is not False
-        and not any(flag in argv for flag in ("--help", "-h"))
-    ):
-        from .simple_agents import run_teleop_if_configured
-
-        configure_console_logging()
-        load_external_tasks()
-        original_argv = sys.argv
-        try:
-            if run_teleop_if_configured(argv):
-                return 0
-        finally:
-            sys.argv = original_argv
+    """Dispatch unified playback command-line arguments to a backend."""
     return run_cli("play", argv)
 
 
@@ -205,10 +179,13 @@ def _print_selector_help(action: str, backends: list[str]) -> None:
 
 
 def _run_backend(module_name: str, argv: list[str]) -> int | None:
-    """Run a backend module's ``run(argv)`` while isolating its command-line arguments."""
+    """Run a backend module's ``run(argv)`` while isolating its command-line arguments and PyTorch determinism."""
+    from isaaclab.utils.seed import preserve_torch_determinism
+
     module = importlib.import_module(module_name)
     original_argv = sys.argv
     try:
-        return module.run(argv)
+        with preserve_torch_determinism():
+            return module.run(argv)
     finally:
         sys.argv = original_argv

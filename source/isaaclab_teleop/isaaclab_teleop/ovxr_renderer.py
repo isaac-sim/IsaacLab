@@ -32,6 +32,7 @@ import numpy as np
 import ovstage
 import warp as wp
 from isaaclab_ov.cloner import ovstage_replicate
+from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string
 from isaaclab_ov.stage import (
@@ -45,9 +46,10 @@ from isaaclab_ov.stage import (
 from pxr import Gf, Sdf, Usd, UsdGeom
 
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import SceneDataFormat
+from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.renderers import find_camera_capture_path
 
@@ -90,7 +92,7 @@ class _OvxrLeaseState(Enum):
 class _AuxiliaryCamera:
     cfg: Any
     max_fps: float | None
-    spec: CameraRenderSpec | None = None
+    spec: SensorRenderSpec | None = None
     render_data: _OvxrPanelRenderData | None = None
     state: tuple[Any, ...] | None = None
     product_path: str | None = None
@@ -808,9 +810,9 @@ class _OvxrPanelCameras:
             raise ValueError("Auxiliary camera max_fps must be finite and positive [Hz]")
         self.cameras.append(_AuxiliaryCamera(camera_cfg, max_fps))
 
-    def for_spec(self, spec: CameraRenderSpec) -> _AuxiliaryCamera | None:
+    def for_spec(self, spec: SensorRenderSpec) -> _AuxiliaryCamera | None:
         """Return the selected camera that ``spec`` describes, or ``None`` for an ordinary camera."""
-        if not self.cameras or not spec.camera_prim_paths:
+        if not self.cameras or not spec.prim_paths:
             return None
         for camera in self.cameras:
             expected = camera.cfg
@@ -824,15 +826,15 @@ class _OvxrPanelCameras:
                 int(spec.cfg.width) == int(expected.width)
                 and int(spec.cfg.height) == int(expected.height)
                 and tuple(spec.cfg.data_types) == tuple(expected.data_types)
-                and re.fullmatch(f"(?:{pattern})(?:/camera)?", str(spec.camera_prim_paths[0])) is not None
+                and re.fullmatch(f"(?:{pattern})(?:/camera)?", str(spec.prim_paths[0])) is not None
             ):
                 # Only a matched camera is external; other specifications are not panels and are rejected.
-                if spec.num_instances != 1 or spec.view_count != 1 or len(spec.camera_prim_paths) != 1:
+                if spec.num_instances != 1 or spec.view_count != 1 or len(spec.prim_paths) != 1:
                     raise RuntimeError("An external camera requires exactly one camera view")
                 return camera
         return None
 
-    def accept(self, spec: CameraRenderSpec) -> _AuxiliaryCamera | None:
+    def accept(self, spec: SensorRenderSpec) -> _AuxiliaryCamera | None:
         """Return the selected camera for ``spec`` after recording its specification."""
         camera = self.for_spec(spec)
         if camera is None:
@@ -865,11 +867,11 @@ class _OvxrPanelCameras:
         """
         usd = self._author_schedules(usd)
         scene = self._renderer.scene
-        scheduled_paths = [camera.spec.camera_prim_paths[0] for camera in self.cameras if camera.max_fps is not None]
+        scheduled_paths = [camera.spec.prim_paths[0] for camera in self.cameras if camera.max_fps is not None]
         if not scheduled_paths:
             scene.populate(usd)
             return
-        population = ovstage.population
+        population = usd_population()
         description = population.Desc(
             domains=scene.cfg.population_domains,
             selectors=[
@@ -940,7 +942,7 @@ class _OvxrPanelCameras:
         for camera in scheduled:
             if camera.spec is None:
                 raise RuntimeError("Native-rate auxiliary camera was not prepared")
-            path = Sdf.Path(camera.spec.camera_prim_paths[0])
+            path = Sdf.Path(camera.spec.prim_paths[0])
             if layer.GetPrimAtPath(path) is None:
                 # A camera inside a preserved reference has no spec of its own; check the composed export.
                 stage = stage or Usd.Stage.Open(layer)
@@ -1154,13 +1156,15 @@ class OvxrRenderer(BaseRenderer):
 
     # Only the session's camera panels are accepted; this renderer produces no camera images.
 
-    def create_render_data(self, spec: CameraRenderSpec, *, data_path: str) -> None:
+    def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Reserve a camera panel that the lease selected; its product is registered when the Stage is prepared.
 
         Raises:
             ValueError: If the camera does not use the simulation device.
             RuntimeError: If the camera is not a selected camera panel, or its render data already exists.
         """
+        if not isinstance(spec.cfg, CameraCfg):
+            raise TypeError(f"{type(self).__name__} requires CameraCfg, got {type(spec.cfg).__name__}.")
         if data_path in self._camera_render_data:
             raise FileExistsError(f"Capture data path {data_path!r} already exists.")
         if str(wp.get_device(spec.device)) != self._device:
@@ -1204,10 +1208,7 @@ class OvxrRenderer(BaseRenderer):
     def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def render(self, render_data: str) -> None:
-        raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
-
-    def render_batch(self, render_data: Sequence[str]) -> None:
+    def render(self, *render_data: str) -> None:
         """Reject a camera batch; an empty batch performs no work."""
         if render_data:
             raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
@@ -1357,7 +1358,7 @@ class OvxrRenderer(BaseRenderer):
             semantic=ovstage.AttributeSemantic.MATRIX,
         ).wait()
 
-    def _register_panel(self, spec: CameraRenderSpec, render_data: _OvxrPanelRenderData) -> None:
+    def _register_panel(self, spec: SensorRenderSpec, render_data: _OvxrPanelRenderData) -> None:
         """Add a camera panel's render product and pose binding to the populated Stage on the render owner."""
         scene = self.scene
         camera_paths = render_data.camera_paths
@@ -1372,9 +1373,10 @@ class OvxrRenderer(BaseRenderer):
         scope, product_path = render_data.render_scope_name, render_data.render_product_path
         usd = self._panel_product_usd(spec, render_data)
         try:
-            reference = ovstage.population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
+            population = usd_population()
+            reference = population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
             render_data.resources.callback(_remove_usd_reference, scene, reference)
-            ovstage.population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+            population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
             with scene.query([product_path]) as query:
                 # USD references drop external camera targets; author the relationship in Fabric.
                 scene.stage.write_attribute(
@@ -1404,7 +1406,7 @@ class OvxrRenderer(BaseRenderer):
         self.backend.render_products.add(product_path)
         render_data.resources.callback(self.backend.render_products.discard, product_path)
 
-    def _panel_product_usd(self, spec: CameraRenderSpec, render_data: _OvxrPanelRenderData) -> str:
+    def _panel_product_usd(self, spec: SensorRenderSpec, render_data: _OvxrPanelRenderData) -> str:
         """Build a panel's render product, pinned to the simulation GPU when that GPU renders.
 
         A CPU simulation, or rendering GPUs that exclude the simulation GPU, leave the product's GPU choice

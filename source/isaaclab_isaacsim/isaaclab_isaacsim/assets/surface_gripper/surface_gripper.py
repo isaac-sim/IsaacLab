@@ -24,6 +24,8 @@ from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_ids
 if TYPE_CHECKING:
     from isaacsim.robot.surface_gripper import GripperView
 
+    from isaaclab.sim import SimulationContext
+
     from .surface_gripper_cfg import SurfaceGripperCfg
 
 # import logger
@@ -80,27 +82,27 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
         Use `--device cpu` to run the simulation on CPU.
     """
 
-    def __init__(self, cfg: SurfaceGripperCfg, *, sim: sim_utils.SimulationContext | None = None) -> None:
+    def __init__(self, cfg: SurfaceGripperCfg, sim: SimulationContext) -> None:
         """Initialize the surface gripper.
 
         Args:
             cfg: A configuration instance.
-            sim: Simulation context supplied by the scene; the native asset uses its existing lifecycle.
+            sim: The simulation the asset belongs to.
         """
-        if sim is not None and sim is not sim_utils.SimulationContext.instance():
-            raise ValueError("PhysX surface grippers require the current simulation context.")
         defaults = LabSurfaceGripperCfg()
         for name, value, default in (
             ("target_prim_path", cfg.target_prim_path, defaults.target_prim_path),
             ("tool_offset", tuple(cfg.tool_offset), defaults.tool_offset),
             ("pad_spacing", cfg.pad_spacing, defaults.pad_spacing),
             ("pad_radius", cfg.pad_radius, defaults.pad_radius),
+            ("pad_force_limit", cfg.pad_force_limit, defaults.pad_force_limit),
         ):
             if value != default:
                 raise NotImplementedError(f"PhysX surface grippers do not support the Newton property {name!r}.")
 
         # copy the configuration
         self._cfg = clone(cfg)
+        self._sim = sim
 
         # checks for Isaac Sim v5.0 to ensure that the surface gripper is supported
         if has_kit() and get_isaac_sim_version().major < 5:
@@ -111,7 +113,6 @@ class SurfaceGripper(AssetBase, BaseSurfaceGripper):
 
         # flag for whether the sensor is initialized
         self._is_initialized = False
-        self._debug_vis_handle = None
 
         # register various callback functions
         self._register_callbacks()

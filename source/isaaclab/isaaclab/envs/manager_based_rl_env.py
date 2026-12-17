@@ -77,7 +77,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # initialize the episode length buffer BEFORE loading the managers to use it in mdp functions.
         self.episode_length_buf = torch.zeros(cfg.scene.num_envs, device=cfg.sim.device, dtype=torch.long)
         self.reset_buf = torch.zeros(cfg.scene.num_envs, device=cfg.sim.device, dtype=torch.bool)
-        self._requested_reset_buf: torch.Tensor | None = None
 
         # initialize the base class to setup the scene.
         super().__init__(cfg=cfg)
@@ -144,9 +143,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         registered with the simulation context.  In addition to manager terms, registers
         ``episode/mean_reward`` and ``episode/episode_length`` as direct scalar sources so
         that top-level training metrics are always visible alongside per-term breakdowns.
-        For the Kit backend this also populates :attr:`manager_visualizers` with
-        :class:`~isaaclab.ui.widgets.ManagerLiveVisualizer` instances so that
-        :class:`~isaaclab.envs.ui.BaseEnvWindow` can build the omni.ui panels.
         """
         managers = {
             "action_manager": self.action_manager,
@@ -166,32 +162,10 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots(managers, scalars=scalars)
-        # Populate manager_visualizers for the Kit window (BaseEnvWindow reads this attribute).
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     """
     Operations - MDP
     """
-
-    def request_reset(self, env_ids: torch.Tensor | slice | None = slice(None)) -> None:
-        """Queue an operator reset for the next completed environment step.
-
-        Requests join task terminations in the normal reset and recorder lifecycle.
-        Physics and rewards still advance for every environment. Requested rows
-        that did not otherwise finish are marked terminated, matching viewer resets;
-        ``reset_buf`` and individual task termination terms are unchanged. Repeated
-        requests coalesce.
-        An explicit reset also consumes requests for the rows it resets.
-
-        Args:
-            env_ids: Environment indices on the environment device, or a positive-step
-                slice. Defaults to all environments; ``None`` also selects all rows.
-        """
-        if self._requested_reset_buf is None:
-            self._requested_reset_buf = torch.zeros_like(self.reset_buf)
-        index_fill_(self._requested_reset_buf, env_ids, True)
 
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
         """Execute one time-step of the environment's dynamics and reset terminated environments.
@@ -263,17 +237,13 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_post_step()
 
-        # Resolve automatic, operator and visualizer-requested resets before capturing or changing
-        # state. reset_buf keeps reporting task outcomes only, so reset events can tell a finished
-        # episode from a requested one.
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.reset_time_outs
         if self.sim.consume_reset_request():
-            self.request_reset()
-        reset_mask = self.reset_buf
-        if self._requested_reset_buf is not None:
-            self.reset_terminated |= self._requested_reset_buf & ~self.reset_buf
-            reset_mask = self.reset_buf | self._requested_reset_buf
-            self._requested_reset_buf = None
-        reset_env_ids = reset_mask.nonzero(as_tuple=False).squeeze(-1).int()
+            truncated = truncated | ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
             if self.cfg.compute_final_obs:
                 self.extras["final_obs"] = self.observation_manager.compute()
@@ -295,7 +265,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # note: done after reset to get the correct observations for reset envs
         self.obs_buf = self.observation_manager.compute(update_history=True)
 
-        return self.obs_buf, self.reward_buf, self.reset_terminated, self.reset_time_outs, self.extras
+        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.
@@ -343,9 +313,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
     def close(self):
         if not self._is_closed:
-            # Terms may borrow other managers as well as simulation resources.
-            # Keep the complete environment alive if a term cannot close yet.
-            self.action_manager.close()
             # destructor is order-sensitive
             del self.command_manager
             del self.reward_manager
@@ -438,5 +405,3 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.extras["log"].update(info)
 
         index_fill_(self.episode_length_buf, env_ids, 0)
-        if self._requested_reset_buf is not None:
-            index_fill_(self._requested_reset_buf, env_ids, False)

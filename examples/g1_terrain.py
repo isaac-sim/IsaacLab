@@ -86,11 +86,7 @@ def main() -> None:
         try:
             env.reset()
             robot = env.scene["robot"]
-            kit_visualizer = next(
-                (visualizer for visualizer in env.sim.visualizers if visualizer.cfg.backend.visualizer_type == "kit"),
-                None,
-            )
-            env.prepare_view(kit_visualizer)
+            env.prepare_view()
             from isaaclab_tasks.contrib.g1_terrain.agents.depth_policy import DepthStudentPolicy  # noqa: PLC0415
 
             policy = DepthStudentPolicy(cfg.policy)

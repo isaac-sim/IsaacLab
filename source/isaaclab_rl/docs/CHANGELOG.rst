@@ -3,6 +3,77 @@ Changelog
 
 .. towncrier release notes start
 
+5.8.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Preserved the final TensorBoard metrics when a Ray Tune training process exited between polling intervals.
+
+
+5.8.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ray Tune log directory detection for RSL-RL and skrl training runs with a custom run name
+  by logging the experiment name after appending its suffix.
+* Fixed :class:`~isaaclab_rl.rl_games.RlGamesVecEnvWrapper` raising a ``KeyError`` when explicit ``obs_groups``
+  omit ``"states"`` or ``"obs"``. Missing keys now take the defaults used when ``obs_groups`` is None: ``policy`` as
+  observations and ``critic``, when the environment provides it, as states. Unknown keys raise a ``ValueError``.
+
+
+5.8.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added logging of MDP2 environments to the RSL-RL runner: once per iteration, it logs
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_logs` in place of the logs of each step, and the images of
+  :meth:`~isaaclab_experimental.envs.MDP2RLEnv.read_images`.
+
+Fixed
+^^^^^
+
+* Fixed in-process training, playback and export runs leaving PyTorch determinism enabled for the caller after a
+  ``--deterministic`` run; the dispatcher now restores the caller's settings when the run returns.
+
+
+5.7.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed RSL-RL LEAPP TorchScript deployment on CUDA by capturing the policy on the environment device instead of embedding a CPU transfer.
+
+
+5.7.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added short names to ``--agent`` for every RL library: ``--agent sac`` selects
+  ``<library>_sac_cfg_entry_point``. Full entry point keys still work.
+
+Changed
+^^^^^^^
+
+* Changed the RSL-RL, RL-Games, and Stable-Baselines3 command-line overrides to set the agent device only when
+  ``--device`` is given.
+
+Fixed
+^^^^^
+
+* Fixed the RL-Games wrapper bootstrapping episodes that terminated and timed out on the same step, and the
+  Stable-Baselines3 wrapper bootstrapping time-outs of finite-horizon tasks. All wrappers now bootstrap only
+  time-outs that did not terminate, and only for infinite-horizon tasks.
+
+
 5.6.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

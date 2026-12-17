@@ -11,6 +11,8 @@ import torch
 import warp as wp
 
 from isaaclab.envs.reset import (
+    BalancedStrataScore,
+    BalancedStrataScoreCfg,
     BetaSamplingScore,
     BetaSamplingScoreCfg,
     ResetStateSampler,
@@ -144,6 +146,89 @@ def test_named_metrics_and_concentration_control_the_current_distribution():
         metrics={"priority": priorities},
     )
     np.testing.assert_allclose(partitioned.probabilities.warp.numpy(), [0.5, 0.5, 0.25, 0.75], rtol=1e-6)
+
+
+def _balanced_reference(weights: torch.Tensor, strata: torch.Tensor, shape: tuple[int, int], iterations: int):
+    """Marginal balancing as AlphaNIST's MDP1 reset accumulator does it, over two axes."""
+    probabilities = weights / weights.sum()
+    raw = torch.zeros(shape[0] * shape[1], dtype=probabilities.dtype).scatter_add_(0, strata, probabilities)
+    cells = raw.view(shape).clone()
+    tiny = torch.finfo(torch.float32).tiny
+    for _ in range(iterations):
+        cells.div_(cells.sum(dim=1, keepdim=True).clamp_min(tiny) * cells.shape[0])
+        cells.div_(cells.sum(dim=0, keepdim=True).clamp_min(tiny) * cells.shape[1])
+    cells.div_(cells.sum())
+    balanced = probabilities * (cells.flatten() / raw.clamp_min(tiny))[strata]
+    return balanced / balanced.sum(), cells.flatten()
+
+
+@pytest.mark.parametrize("iterations", [0, 1, 4])
+def test_strata_balance_each_axis_as_the_mdp1_accumulator_does(iterations):
+    """Balancing draws each strategy and each object equally often, with weights within a stratum and the scores'
+    Beta kernel as MDP1's: its kernel is the sampler's times a constant, which the uniform weight absorbs."""
+    generator = torch.Generator().manual_seed(0)
+    shape, num_states = (3, 4), 60
+    strata = torch.arange(num_states) % 12
+    strata[:20] = torch.randint(0, 3, (20,), generator=generator)  # Uneven strata
+    rates = torch.rand(num_states, generator=generator)
+    rates[::7] = 0.0
+    target, kappa, eps = 0.66, 1.0, 1e-3
+    peak = target ** (kappa * target) * (1.0 - target) ** (kappa * (1.0 - target))
+    score = BalancedStrataScoreCfg(
+        strata_shape=shape,
+        iterations=iterations,
+        scores=[BetaSamplingScoreCfg(metric="rate", target=target, kappa=kappa, weight=1.0)],
+        uniform_weight=eps / peak,
+    )
+    metrics = {"rate": wp.from_torch(rates.contiguous()), "strata": wp.from_torch(strata.int())}
+    sampler = ResetStateSampler(
+        ResetStateSamplerCfg(scores=[score], uniform_weight=0.0), 4, num_states, "cpu", metrics=metrics
+    )
+
+    mdp1_weights = rates.double() ** (kappa * target) * (1.0 - rates.double()) ** (kappa * (1.0 - target)) + eps
+    expected, expected_strata = _balanced_reference(mdp1_weights, strata, shape, iterations)
+    probabilities = sampler.probabilities.warp.numpy()
+    np.testing.assert_allclose(probabilities, expected.numpy(), rtol=1e-5)
+    stratum_probabilities = np.bincount(strata.numpy(), weights=probabilities, minlength=12)
+    np.testing.assert_allclose(stratum_probabilities, expected_strata.numpy(), rtol=1e-5)
+    if iterations:
+        # The last step equalizes the objects; the strategies converge over the iterations.
+        marginals = expected_strata.view(shape)
+        np.testing.assert_allclose(marginals.sum(dim=0).numpy(), 1 / 4, rtol=1e-6)
+        if iterations == 4:
+            np.testing.assert_allclose(marginals.sum(dim=1).numpy(), 1 / 3, rtol=1e-2)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_strata_balance_inside_a_cuda_graph(device):
+    """The balancing recomputes from the current scores in each replay of a captured score."""
+    rates = wp.zeros(6, dtype=float, device=device)
+    strata = torch.tensor([0, 0, 0, 1, 2, 3], dtype=torch.int32, device=device)
+    score = BalancedStrataScore(
+        BalancedStrataScoreCfg(
+            strata_shape=(2, 2), scores=[BetaSamplingScoreCfg(metric="rate", weight=1.0)], uniform_weight=1e-3
+        )
+    )
+    metrics = {"rate": rates, "strata": wp.from_torch(strata)}
+    probabilities = wp.empty(6, dtype=float, device=device)
+    score.score(metrics, probabilities)  # Read the strata and load the kernels before the capture
+    with wp.ScopedCapture(device=device) as capture:
+        score.score(metrics, probabilities)
+    rates.assign(np.array([0.5, 0.0, 0.0, 0.5, 0.0, 0.0], dtype=np.float32))
+    wp.capture_launch(capture.graph)
+    expected, expected_strata = _balanced_reference(
+        torch.tensor([1.001, 1e-3, 1e-3, 1.001, 1e-3, 1e-3], dtype=torch.float64), strata.cpu().long(), (2, 2), 4
+    )
+    np.testing.assert_allclose(probabilities.numpy(), expected.numpy(), rtol=1e-5)
+    np.testing.assert_allclose(score.stratum_probabilities.warp.numpy(), expected_strata.numpy(), rtol=1e-5)
+
+
+def test_strata_need_valid_shape_and_labels():
+    with pytest.raises(ValueError, match="positive category count"):
+        BalancedStrataScore(BalancedStrataScoreCfg(strata_shape=(2, 0)))
+    cfg = ResetStateSamplerCfg(scores=[BalancedStrataScoreCfg(strata_shape=(2,))], uniform_weight=0.0)
+    with pytest.raises(ValueError, match=r"stratum indices in \[0, 2\)"):
+        ResetStateSampler(cfg, 2, 4, "cpu", metrics={"strata": torch.tensor([0, 1, 2, 0], dtype=torch.int32)})
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))

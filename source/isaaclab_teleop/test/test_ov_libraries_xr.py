@@ -443,7 +443,6 @@ def test_host_smooths_committed_anchor_on_xr_clock_and_reseeds_reset(xr_module, 
 
     from isaaclab.sim.utils.stage import use_stage
 
-    monkeypatch.setattr(xr_anchor_manager, "XRCore", None)
     cfg = XrCfg(
         anchor_prim_path="/World/Robot",
         anchor_rotation_mode=XrAnchorRotationMode.FOLLOW_PRIM_SMOOTHED,

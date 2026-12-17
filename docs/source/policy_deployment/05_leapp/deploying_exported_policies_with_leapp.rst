@@ -92,7 +92,7 @@ Visualization Options
 ^^^^^^^^^^^^^^^^^^^^^
 
 Visualization does not change the policy or its LEAPP inputs. Omit ``--viz`` for headless
-execution, use ``--viz kit`` for the Omniverse Kit viewport, or select ``newton``,
+execution, or select ``newton``,
 ``rerun``, or ``viser`` when those visualizers are installed.
 Use ``--max_visible_envs <COUNT>`` to limit displayed environments. Choose a visualizer compatible with the selected physics and
 renderer backend.

@@ -29,7 +29,7 @@ LOCOMOTION_TASK = mdp2.TaskCfg(
             inputs={"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins},
             params={"target_x": 1000.0, "target_y": 0.0},
         ),
-        "success_rate": mdp2.Quantity(locomotion.survival, inputs={"time_out": mdp2.time_out}, record=True),
+        "success_rate": mdp2.Quantity(mdp.survival, inputs={"time_out": mdp2.time_out}, record=True),
     },
     observations={
         "policy": {

@@ -184,9 +184,12 @@ class UsdExporter(BaseUsdExporter):
                 f"USD does not state the settings of {type(solver_cfg).__name__} beyond Kamino's constraint gains; an"
                 " import runs the solver its consumer builds, with that solver's defaults."
             )
-        # Isaac Lab runs Newton's collision pipeline and Newton actuators once per physics step; MuJoCo's and Kamino's
-        # own contacts are found every solver step.
-        pipeline = not getattr(solver_cfg, "use_mujoco_contacts", getattr(solver_cfg, "use_collision_detector", False))
+        # Isaac Lab runs Newton's collision pipeline and Newton actuators once per physics step; MuJoCo's own contacts
+        # and Kamino's Moreau contacts are found every solver step.
+        pipeline = (
+            not getattr(solver_cfg, "use_mujoco_contacts", False)
+            and getattr(solver_cfg, "integrator", None) != "moreau"
+        )
         once = [name for name, runs in (("collisions", pipeline), ("actuators", bool(model.actuators))) if runs]
         if physics_cfg.num_substeps > 1 and once:
             logger.warning(

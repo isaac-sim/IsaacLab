@@ -236,7 +236,11 @@ class DifferentialInverseKinematicsAction(ActionTerm):
         # compute the delta in joint-space
         jacobian = self._compute_frame_jacobian()
         joint_pos_des = self._ik_controller.compute(ee_pos_curr, ee_quat_curr, jacobian, joint_pos)
-        joint_pos_des = torch.where(ee_quat_curr.norm() != 0, joint_pos_des, joint_pos)
+        # Hold joints in environments whose frame is uninitialized, then bound the final command.
+        joint_pos_des = torch.where(ee_quat_curr.norm(dim=-1, keepdim=True) != 0, joint_pos_des, joint_pos)
+        if self.cfg.clip_to_soft_joint_limits:
+            limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
+            joint_pos_des = joint_pos_des.clamp(limits[..., 0], limits[..., 1])
         # set the joint position command
         self._asset.set_joint_position_target_index(target=joint_pos_des, joint_ids=self._joint_ids)
 
@@ -351,7 +355,7 @@ class OperationalSpaceControllerAction(ActionTerm):
             and self.cfg.controller_cfg.contact_wrench_stiffness_task is not None
         ):
             self._contact_sensor_cfg = ContactSensorCfg(prim_path=self._asset.cfg.prim_path + "/" + self._ee_body_name)
-            self._contact_sensor = ContactSensor(self._contact_sensor_cfg)
+            self._contact_sensor = ContactSensor(self._contact_sensor_cfg, self._env.sim)
             if not self._contact_sensor.is_initialized:
                 self._contact_sensor._initialize_impl()
                 self._contact_sensor._is_initialized = True
@@ -380,7 +384,7 @@ class OperationalSpaceControllerAction(ActionTerm):
                     ),
                 ],
             )
-            self._task_frame_transformer = FrameTransformer(task_frame_transformer_cfg)
+            self._task_frame_transformer = FrameTransformer(task_frame_transformer_cfg, self._env.sim)
             if not self._task_frame_transformer.is_initialized:
                 self._task_frame_transformer._initialize_impl()
                 self._task_frame_transformer._is_initialized = True

@@ -10,8 +10,7 @@ the URDF/MJCF converters set it because they reach a Kit-only importer extension
 standalone importer wheel is absent. The override is additive: it can turn a kitless launch into
 a Kit one, never the reverse.
 
-Kit is never actually started here: the Kit launcher named by the config is faked, and constructing it
-is the signal that the Kit branch was taken. No Kit/GPU required.
+Dispatch tests use a fake launcher. The real launcher rejects Kit startup even when the CLI accepts Kit options.
 """
 
 import argparse
@@ -20,7 +19,6 @@ import signal
 import sys
 import types
 import warnings
-from typing import ClassVar
 
 import isaaclab_isaacsim.app as physx_app
 import pytest
@@ -53,7 +51,7 @@ def kit_branch_taken(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize(
     "launcher_args",
-    [{"require_kit": True}, argparse.Namespace(require_kit=True), {"visualizer": ["kit"], "require_kit": False}],
+    [{"require_kit": True}, argparse.Namespace(require_kit=True), {"experience": "custom.kit", "require_kit": False}],
     ids=["dict", "namespace", "false_preserves_kit_requirement"],
 )
 def test_require_kit_is_additive(kit_branch_taken, launcher_args):
@@ -288,8 +286,8 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
             assert producer.window.size == (128, 96)
 
 
-@pytest.mark.parametrize("visualizers,source", [([], "newton"), (["newton"], "newton"), ([], "kit")])
-def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualizers, source):
+@pytest.mark.parametrize("visualizers", [[], ["newton"]])
+def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualizers):
     """Display and multiple legacy recorders create one producer when none was configured."""
     from types import SimpleNamespace
 
@@ -298,14 +296,13 @@ def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualiz
 
     cfg = SimpleNamespace(
         sim=SimulationCfg(device="cpu", physics=sim_launcher.NewtonCfg()),
-        video_recorders=[VideoRecorderCfg(source=f"viz:{source}"), VideoRecorderCfg(source=f"viz:{source}")],
+        video_recorders=[VideoRecorderCfg(source="viz:newton"), VideoRecorderCfg(source="viz:newton")],
     )
     args = {"visualizer": visualizers}
     with launch_simulation(cfg, args):
         assert len(cfg.sim.visualizer_cfgs) == 1
         assert cfg.sim.visualizer_cfgs[0].headless == (not visualizers)
-        assert args.get("enable_cameras", False) == (source == "kit")
-    assert kit_branch_taken == [True] * (source == "kit")
+    assert kit_branch_taken == []
 
 
 def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
@@ -316,85 +313,12 @@ def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
     assert kit_branch_taken == [True]
 
 
-def test_close_removes_temporary_usd_layers_before_kit_exits(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Kit's close terminates the process without atexit handlers, so temporary layers go first."""
-    from pathlib import Path
+def test_kit_options_still_parse_but_startup_is_disabled():
+    parser = argparse.ArgumentParser()
+    sim_launcher.add_launcher_args(parser)
+    args = parser.parse_args(["--experience", "custom.kit", "--kit_args=--no-window"])
 
-    import isaaclab.utils.assets as assets_utils
-
-    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(tmp_path))
-    temporary = Path(assets_utils._temporary_usd_dir())
-    (temporary / "isaaclab_usd_layer").mkdir(parents=True)
-    existed_at_kit_close = []
-    launcher = physx_app.KitLauncher.__new__(physx_app.KitLauncher)
-    launcher._app = types.SimpleNamespace(
-        update=lambda: None, close=lambda exit_code: existed_at_kit_close.append(temporary.exists())
-    )
-
-    launcher.close()
-
-    assert existed_at_kit_close == [False]
-
-
-@pytest.mark.parametrize("launcher_args", [{"livestream": 1}, {"xr": True}], ids=["livestream", "xr"])
-def test_livestream_and_xr_launch_kit_without_the_deprecation_warning(kit_branch_taken, launcher_args):
-    with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="Running on Isaac Sim")
-        with launch_simulation(
-            SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True, **launcher_args}
-        ):
-            pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_the_xr_environment_variable_launches_kit_without_the_deprecation_warning(kit_branch_taken, monkeypatch):
-    monkeypatch.setenv("XR", "1")
-    with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="Running on Isaac Sim")
-        with launch_simulation(SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True}):
-            pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_dormant_presentation_does_not_launch_its_renderer(kit_branch_taken):
-    """Training and direct Gym construction cannot activate an interactive renderer declaration."""
-    from isaaclab.managers import ObservationPresentationCfg
-    from isaaclab.utils import configclass
-
-    @configclass
-    class RuntimeRendererCfg(RendererCfg):
-        launcher_type: ClassVar[str] = "isaaclab_isaacsim.app:KitLauncher"
-
-    @configclass
-    class PresentationCfg(ObservationPresentationCfg):
-        renderer: RendererCfg = RuntimeRendererCfg()
-
-    with launch_simulation({"sim": SimulationCfg(device="cpu", physics=PhysicsCfg()), "operator": PresentationCfg()}):
-        assert not kit_branch_taken
-    assert not kit_branch_taken
-
-
-@pytest.mark.parametrize("caller_owns_cleanup", [False, True])
-def test_context_cleanup_respects_caller_ownership_after_drain_failure(monkeypatch, caller_owns_cleanup):
-    """Fallback cleanup must not destroy a context its caller retained after an unproved input drain."""
-    from isaaclab.sim import SimulationContext
-
-    context = object()
-    released = []
-    monkeypatch.setattr(SimulationContext, "_instance", None)
-
-    def clear():
-        released.append(SimulationContext.instance())
-        SimulationContext._instance = None
-
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear)
-    options = {"cleanup_context": False} if caller_owns_cleanup else {}
-    with pytest.raises(RuntimeError, match="input drain failed"):
-        with launch_simulation(SimulationCfg(device="cpu", physics=PhysicsCfg()), **options):
-            SimulationContext._instance = context
-            raise RuntimeError("input drain failed")
-
-    assert released == ([] if caller_owns_cleanup else [context])
-    assert SimulationContext.instance() is (context if caller_owns_cleanup else None)
+    assert not physx_app.KitLauncher.is_available()
+    with pytest.warns(FutureWarning), pytest.raises(RuntimeError, match="Kit startup is disabled"):
+        with launch_simulation(SimulationCfg(device="cpu"), args):
+            pytest.fail("A Kit launch reached user code")

@@ -58,13 +58,12 @@ on:
         type: boolean
         default: false
 
-permissions:
-  # Reduced: the App installation token below carries its own write scope.
-  # GITHUB_TOKEN only needs read access for the standard checkout machinery.
-  contents: read
+permissions: {}
 
 jobs:
   resolve-branches:
+    permissions:
+      contents: read
     # Static/manual branches plus supported ``release/*`` refs → JSON array.
     # ``workflow_dispatch`` remains exactly one explicitly requested branch.
     name: Resolve branch list

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +20,6 @@ from isaaclab_newton.physics import NewtonCfg
 from PIL import Image
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
-from isaaclab.managers import ActionInputCfg, ActionTermCfg
 from isaaclab.physics import PhysicsCfg
 from isaaclab.sim import SimulationCfg
 
@@ -202,6 +200,14 @@ def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
     assert args_cli.enable_cameras
 
 
+def test_agent_accepts_short_names() -> None:
+    """``--agent`` expands a short name to the library's entry point key and keeps full keys."""
+    parser = argparse.ArgumentParser()
+    add_common_train_args(parser, agent_default="rsl_rl_cfg_entry_point", agent_help="")
+    assert parser.parse_args(["--agent", "sac"]).agent == "rsl_rl_sac_cfg_entry_point"
+    assert parser.parse_args(["--agent", "x_cfg_entry_point"]).agent == "x_cfg_entry_point"
+
+
 def test_common_train_args_register_frontend_with_torch_default() -> None:
     """Every RL library CLI exposes ``--frontend`` and defaults to the torch runtime."""
     parser = argparse.ArgumentParser()
@@ -211,30 +217,6 @@ def test_common_train_args_register_frontend_with_torch_default() -> None:
     assert parser.parse_args(["--frontend", "warp"]).frontend == "warp"
     with pytest.raises(SystemExit):
         parser.parse_args(["--frontend", "tensorflow"])
-
-
-def test_playback_rejects_explicit_blank_dataset_before_launch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A blank shell-expanded output path must not silently disable requested collection."""
-    parser = argparse.ArgumentParser()
-    rl_common.add_common_play_args(parser, agent_default=None, agent_help="")
-    env_cfg = ManagerBasedRLEnvCfg(actions={})
-    launches = []
-
-    def launch(*args, **kwargs):
-        launches.append(args)
-        return nullcontext()
-
-    monkeypatch.setattr(rl_common, "launch_simulation", launch)
-    with rl_common.launch_playback(env_cfg, parser.parse_args(["--no-teleop"])):
-        pass
-    assert len(launches) == 1
-    launches.clear()
-    for value in ("", " \t "):
-        args_cli = parser.parse_args(["--no-teleop", "--dataset_file", value])
-        with pytest.raises(ValueError, match="--dataset_file must be a non-empty path"):
-            with rl_common.launch_playback(env_cfg, args_cli):
-                pass
-    assert launches == []
 
 
 @pytest.mark.parametrize(
@@ -274,11 +256,11 @@ def test_create_isaaclab_env_uses_registered_torch_env_by_default(monkeypatch: p
 
 
 def test_create_isaaclab_env_uses_selected_warp_frontend(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The factory delegates Warp selection without activating declared action input."""
+    """The shared factory delegates Warp selection to the experimental frontend."""
     import isaaclab_experimental.deprecated.envs.frontend as frontend_module
 
     expected_env = object()
-    env_cfg = ManagerBasedRLEnvCfg(actions={"robot": ActionTermCfg(input=ActionInputCfg(class_type=object))})
+    env_cfg = object()
     calls: list[tuple[Any, ...]] = []
 
     def fake_build_env(cfg: Any, task: str, **kwargs: Any) -> Any:
