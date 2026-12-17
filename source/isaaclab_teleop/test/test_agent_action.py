@@ -202,16 +202,28 @@ def test_episodes_end_by_the_agent_and_by_the_task(ends_episodes: bool):
 
 def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     """Without waiting, the steps go on in real time with the caller's action until the agent's first command, which
-    then holds until the next one. The reply of a command comes when its steps have run with it, the agent's reset
+    then holds until the next one. The reply of a command comes when its steps have run with it, also when its
+    action reaches the task several steps late, and the task keeps to real time over these steps. The agent's reset
     ends the episodes as a termination of the task, and the program ends when its agent disconnects, if the action
-    says so."""
+    says so, also while a command of the agent runs."""
+    slow = []
+
+    def retarget(action: torch.Tensor) -> torch.Tensor:
+        """Give every world the agent's action, more than four control steps late for the first one of 0.75."""
+        if float(action[0]) == 0.75 and not slow:
+            slow.append(True)
+            time.sleep(0.07)
+        return action.repeat(NUM_ENVS, 1)
 
     def script(agent: AgentClient):
         first = agent.status()["step"]
         agent.act([0.5], steps=None, wait=False)
-        return first, agent.act([0.75], steps=6), agent.reset()
+        replaced, asked = agent.act([0.75], steps=6), agent.reset()
+        # The agent goes without waiting for the reply of its last command.
+        agent._connection.sendall(encode_message({"op": "act", "steps": 1000}, {"actions": [0.25]}))
+        return first, replaced, asked
 
-    agent, port = make_agent(on_missing=mdp2.OnMissing.HOLD, stop_on_disconnect=True)
+    agent, port = make_agent(on_missing=mdp2.OnMissing.HOLD, stop_on_disconnect=True, retarget=retarget)
     env = make_env(agent, ends_episodes=True)
     try:
         env.reset()
@@ -239,6 +251,7 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     assert sorted(set(ran), key=ran.index) == [CALLER, 0.5, 0.75]
     assert ran.count(0.75) == replaced["applied_steps"] == 6 and not replaced["reset"]
     assert asked["reset"] and asked["last_episode"]["time_out"] and not asked["last_episode"]["terminated"]
+    assert len(seen) - (asked["step"] - 3) <= 12  # The program ended with the agent, not with its last command
     assert elapsed >= (len(seen) - 1.5) * env.step_dt  # No step started before its time
 
 

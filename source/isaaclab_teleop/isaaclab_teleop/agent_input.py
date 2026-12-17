@@ -92,13 +92,15 @@ def agent_action(
         port: The port to listen on.
         on_missing: With ``WAIT``, a step waits, without advancing the physics, until the agent has a command for
             it, which gives the agent all the time it needs. With ``HOLD``, the steps go on: a command applies from
-            the step after it arrives until the next one replaces it, and a world keeps the caller's action until
-            the first command of its episode.
+            the step after it arrives, or a later one if ``retarget`` takes longer than a step, until the next one
+            replaces it, and a world keeps the caller's action until the first command of its episode. The steps
+            of a command count from the step that takes its action.
         timeout: The longest that a step waits for the agent [s] before it raises; None waits without limit.
         real_time: Whether a task that does not wait for its agent starts its steps no faster than real time, so
             that the agent's commands reach the task at its own speed. A waiting task takes its pace from its agent.
-        stop_on_disconnect: Whether the program that steps the task ends when its agent disconnects, such as for a
-            simulator that the agent's process started. Otherwise the task listens for the next agent.
+        stop_on_disconnect: Whether the program that steps the task ends when its agent disconnects, also while a
+            command of the agent runs, such as for a simulator that the agent's process started. Otherwise the
+            task listens for the next agent.
     """
     server = _AgentServer(
         action_dim,
@@ -131,10 +133,16 @@ class _Command:
     """An ``act`` or ``reset`` request, which spans control steps."""
 
     action: np.ndarray
-    start: int  # The step counter where the first step that applies it starts
-    until: int | None  # The step counter at which it is complete; None until the episode ends or it is replaced
+    # The step counter where the first step that applies it starts; None until a step takes its action
+    start: int | None
+    steps: int | None  # The number of steps that apply it; None until the episode ends or it is replaced
     wait: bool  # Whether its reply waits for its completion, which holds the agent's later requests back
     observe: list[str] | bool = False
+
+    @property
+    def until(self) -> int | None:
+        """The step counter at which it is complete, None while that is open."""
+        return None if self.start is None or self.steps is None else self.start + self.steps
 
 
 def _stop(env: Any) -> None:
@@ -215,6 +223,9 @@ class _AgentServer:
         self._state.update(step=step, episode_step=length)
 
         command = self._command
+        if command is not None and command.start is None:
+            # This call's inputs are of the step that took the action of the call before, which got the command.
+            command.start = step
         if command is not None and (ended or (command.until is not None and step >= command.until)):
             self._command = None
             if command.wait:
@@ -237,7 +248,8 @@ class _AgentServer:
     def close(self) -> None:
         """Tell an agent whose reply is pending that the task stopped, and close the sockets."""
         if self._command is not None and self._command.wait:
-            self._send({"applied_steps": self._step - self._command.start, "reset": False, "stopped": True})
+            start = self._step if self._command.start is None else self._command.start
+            self._send({"applied_steps": self._step - start, "reset": False, "stopped": True})
         for endpoint in (self._connection, self._server):
             if endpoint is not None:
                 endpoint.close()
@@ -258,20 +270,27 @@ class _AgentServer:
         self._resetting = False  # Whether a reset that the agent asked for has not started its episodes yet
         self._inputs: dict[str, Any] = {}
         self._step = 0
-        self._due = 0.0  # The time, on the monotonic clock, before which a paced task does not start a step [s]
+        # A paced task starts step ``n`` no sooner than ``(n - step) * step_dt`` after this time [s] of its step
+        self._pace_origin: tuple[float, int] | None = None
         self._pace_posted = False  # Whether the step that starts next has its pace
         self._episode_start: int | None = None
         self._state: dict[str, Any] = {"step": 0, "episode_step": 0, "episodes": 0, "last_episode": None}
 
     def _pace(self, env: Any) -> None:
         """Hold the step that starts back until its time on a grid of control steps, which starts over after a
-        step that was late by more than one. Posted, so it runs in the thread that steps the task."""
+        step that was late by more than one. Posted, so it runs in the thread that steps the task.
+
+        The grid counts the task's steps, not the calls: steps that started while ``compute`` was busy, and so
+        without this call, are made up for by the next one, and the task keeps to real time over them."""
         self._pace_posted = False
-        wait = self._due - time.monotonic()
-        if wait > 0.0:
-            time.sleep(wait)
-        now = time.monotonic()
-        self._due = self._due + self._step_dt if now - self._due < self._step_dt else now + self._step_dt
+        now, step = time.monotonic(), env.common_step_counter
+        if self._pace_origin is None:
+            self._pace_origin = (now, step)
+        late = now - (self._pace_origin[0] + (step - self._pace_origin[1]) * self._step_dt)
+        if late < 0.0:
+            time.sleep(-late)
+        elif late > self._step_dt:
+            self._pace_origin = (now, step)
 
     def _serve(self, timeout: float) -> None:
         """Accept an agent and handle its requests, up to a command whose reply is pending; wait ``timeout`` [s]
@@ -279,6 +298,9 @@ class _AgentServer:
         while True:
             self._handle_buffered()
             if self._command is not None and self._command.wait:
+                # The agent's later requests wait for the command's reply, but an agent that has gone is noticed.
+                if self._connection is not None and select.select([self._connection], [], [], 0.0)[0]:
+                    self._read()
                 return
             endpoint = self._connection if self._connection is not None else self._server
             if not select.select([endpoint], [], [], timeout)[0]:
@@ -398,10 +420,9 @@ class _AgentServer:
             raise ValueError(f"Actions have shape {action.shape}; expected ({self._action_dim},).")
         if not np.isfinite(action).all():
             raise ValueError("Actions must be finite.")
-        # A waiting step applies the command that it waited for; a holding one takes it where the next step starts.
-        start = self._step if self._waits else self._step + 1
-        until = None if steps is None else start + steps
-        return _Command(action.reshape(self._action_dim), start, until, wait, observe)
+        # A waiting step applies the command that it waited for. A holding one takes it where a later step starts,
+        # the next one unless ``compute`` took longer, which the call after this one sees.
+        return _Command(action.reshape(self._action_dim), self._step if self._waits else None, steps, wait, observe)
 
     def _observations(self, names: Any = None) -> dict[str, np.ndarray]:
         """Return the first world's row of the observations that a request names, or of all of them."""
