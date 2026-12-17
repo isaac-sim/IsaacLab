@@ -267,10 +267,13 @@ class MPMSolver(NewtonSolver):
                 initial = model.state()
                 self._sleeping.pre_step(initial, dt=1.0)
         try:
-            return self.solver_class(model, config, temporary_store=TemporaryStore())
+            solver = self.solver_class(model, config, temporary_store=TemporaryStore())
         finally:
             if initial is not None:
                 self._sleeping.post_step(initial)
+        if initial is not None:
+            solver.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+        return solver
 
     def applies_body_forces(self) -> bool:
         return False
@@ -303,6 +306,7 @@ class MPMSolver(NewtonSolver):
         self.native.step(state_in, state_out, control, contacts, dt)
         if self.cfg.sleeping is not None:
             self._sleeping.post_step(state_out)
+            self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
         if self.cfg.project_outside_colliders:
             self.native.project_outside(state_out, state_out, dt)
 
