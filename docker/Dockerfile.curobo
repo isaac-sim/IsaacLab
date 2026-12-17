@@ -27,8 +27,7 @@ ENV ISAACLAB_PATH=${ISAACLAB_PATH_ARG}
 ENV LANG=C.UTF-8
 ENV DEBIAN_FRONTEND=noninteractive
 ENV UV_HTTP_RETRIES=12
-# The checkout is bind-mounted in CI. Keep the venv outside it and use the
-# same system interpreter in the build and runtime stages.
+# CI bind-mounts the checkout. Keep the venv outside it and build it with Ubuntu's Python.
 ENV VIRTUAL_ENV=${VENV_PATH_ARG}
 ENV UV_PROJECT_ENVIRONMENT=${VENV_PATH_ARG}
 ENV PATH=${VENV_PATH_ARG}/bin:/usr/local/bin:${PATH}
@@ -106,6 +105,8 @@ FROM base AS runtime
 ARG DOCKER_USER_HOME_ARG=/home/isaaclab
 ENV DOCKER_USER_HOME=${DOCKER_USER_HOME_ARG}
 ENV HOME=${DOCKER_USER_HOME}
+# uv pip gives UV_PYTHON priority over VIRTUAL_ENV.
+ENV UV_PYTHON=${VIRTUAL_ENV}/bin/python
 ENV UV_NO_SYNC=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -140,8 +141,8 @@ RUN set -o pipefail \
 
 USER isaaclab
 
-# Check native loading in the final image without nvcc or a GPU.
-RUN python - <<'PY'
+# Check uv's default environment and native loading without nvcc or a GPU.
+RUN uv pip show --no-cache nvidia-curobo && python - <<'PY'
 from importlib.metadata import distributions
 
 import torch
