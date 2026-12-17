@@ -46,7 +46,7 @@ def test_provider_lookup_is_lazy_and_component_specific(monkeypatch) -> None:
     (
         # Unknown exact variants must fail rather than silently normalizing to a family.
         ("newton_unknown", "articulation", "Unsupported asset physics selector"),
-        ("physx", "unknown", "Unsupported asset component"),
+        ("ovphysx", "unknown", "Unsupported asset component"),
     ),
 )
 def test_provider_lookup_rejects_unknown_selection(physics: str, component: str, message: str) -> None:
@@ -58,7 +58,6 @@ def test_provider_lookup_rejects_unknown_selection(physics: str, component: str,
 @pytest.mark.parametrize(
     ("variant", "family"),
     (
-        ("physx", "physx"),
         ("ovphysx", "ovphysx"),
         ("newton_mjwarp", "newton"),
         ("newton_kamino", "newton"),

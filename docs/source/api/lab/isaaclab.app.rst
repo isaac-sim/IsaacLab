@@ -7,7 +7,6 @@
 
    .. autosummary::
 
-      AppLauncher
       LoadingScreen
       SimulationLauncher
 
@@ -31,9 +30,6 @@ Simulation Launcher
 .. autofunction:: add_launcher_args
 
 .. autoclass:: SimulationLauncher
-   :members:
-
-.. autoclass:: AppLauncher
    :members:
 
 

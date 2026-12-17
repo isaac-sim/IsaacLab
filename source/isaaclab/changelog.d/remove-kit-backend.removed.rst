@@ -1,0 +1,17 @@
+* Removed :class:`~isaaclab.app.AppLauncher`, :func:`~isaaclab.app.sim_launcher.fuse_kit_args` and the Kit launcher
+  arguments ``--experience``, ``--kit_args`` and ``--enable_cameras``. ``require_kit`` is no longer accepted by
+  :func:`~isaaclab.app.launch_simulation`, and :func:`~isaaclab.app.validate_launch` now returns only the configs.
+* Removed the ``physx`` (``isaaclab_isaacsim``) backend from the asset, sensor and frame-view factories and from the
+  benchmark physics and asset-suite choices. Use ``newton`` or ``ovphysx``.
+* Removed the Kit extension helpers :func:`~isaaclab.sim.utils.enable_extension`,
+  :func:`~isaaclab.sim.utils.disable_extension` and :func:`~isaaclab.sim.utils.get_extension_path`, and
+  :func:`~isaaclab.utils.version.get_isaac_sim_version`, ``isaaclab.bootstrap_kernel`` and
+  ``SettingsManager.set_backend``.
+* Removed the Kit marker backend of :class:`~isaaclab.markers.VisualizationMarkers`, the Kit prim-deletion callback of
+  assets and sensors, and the Kit stage backend of :class:`~isaaclab.sim.SimulationContext`.
+* Removed the ``frametime_recorders`` argument of :class:`~isaaclab.benchmark.BaseIsaacLabBenchmark`, the
+  ``enable_cameras``, ``experience`` and ``kit_args`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`
+  and the Kit and Isaac Sim entries of the benchmark version metadata.
+* Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
+  :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
+  on the USD stage.
