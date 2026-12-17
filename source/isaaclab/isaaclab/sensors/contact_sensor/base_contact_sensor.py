@@ -193,6 +193,7 @@ class BaseContactSensor(SensorBase):
                 f"Sensor at path '{self.cfg.prim_path}' could not find any bodies with contact reporter API."
                 "\nHINT: Make sure to enable 'activate_contact_sensors' in the corresponding asset spawn configuration."
             )
+        self._warn_bodies_without_colliders([prim for prim, _ in bodies])
         plan = self._sim.get_clone_plan()
         filters = {}
         for expr in self.cfg.filter_prim_paths_expr:
@@ -310,23 +311,22 @@ class BaseContactSensor(SensorBase):
     @abstractmethod
     def _initialize_impl(self):
         super()._initialize_impl()
-        self._warn_bodies_without_colliders()
 
-    def _warn_bodies_without_colliders(self) -> None:
-        """Warn about sensor bodies without an enabled collider: they can never report a contact."""
-        if self.cfg.sensor_shape_prim_expr:
-            return
-        bodies = [
-            prim
-            for prim, _ in sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path, raise_if_no_matches=False)
-            if prim.HasAPI(UsdPhysics.RigidBodyAPI)
+    def _warn_bodies_without_colliders(self, bodies: Sequence[Usd.Prim]) -> None:
+        """Warn about the sensor bodies the backend bound without an enabled collider: they never report a contact."""
+        missing = [
+            str(body.GetPath())
+            for body in bodies
+            if not any(
+                UsdPhysics.CollisionAPI(collider).GetCollisionEnabledAttr().Get()
+                for collider in sim_utils.get_body_colliders(body)
+            )
         ]
-        missing = [prim.GetName() for prim in bodies if not _has_enabled_collider(prim)]
         if missing:
             warnings.warn(
                 f"Contact sensor at '{self.cfg.prim_path}' senses {len(missing)} of {len(bodies)} bodies without an"
                 f" enabled collider, which always report zero contact: {missing}. Restrict 'prim_path' to the"
-                " bodies with colliders to skip their per-step updates.",
+                " bodies with colliders to skip them each time the sensor updates.",
                 UserWarning,
                 stacklevel=2,
             )
@@ -363,14 +363,3 @@ class BaseContactSensor(SensorBase):
             stacklevel=2,
         )
         return self.find_sensors(name_keys, preserve_order)
-
-
-def _has_enabled_collider(body: Usd.Prim) -> bool:
-    """Whether a rigid body owns an enabled collider, excluding the colliders of nested rigid bodies."""
-    prims = iter(Usd.PrimRange(body, Usd.TraverseInstanceProxies()))
-    for prim in prims:
-        if prim != body and prim.HasAPI(UsdPhysics.RigidBodyAPI):
-            prims.PruneChildren()
-        elif prim.HasAPI(UsdPhysics.CollisionAPI) and prim.GetAttribute("physics:collisionEnabled").Get() is not False:
-            return True
-    return False
