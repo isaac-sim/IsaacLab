@@ -182,13 +182,14 @@ rerun = [
 ]
 
 ov = [
+    "msgpack>=1.2.4",  # Temporary H2 NuRec decoder, see https://github.com/isaac-sim/IsaacLab/pull/9689#discussion_r4960049810
     "ovphysx==0.8.1.45833638316",
     "ovrtx==0.7.0.1794596436",
     "ovstage==0.4.0.1794520352",
     "physx-usd-schemas==25.11.2.72696984",
 ]
 ovphysx = ["ovphysx==0.8.1.45833638316", "ovstage==0.4.0.1794520352", "physx-usd-schemas==25.11.2.72696984"]
-ovrtx = ["ovrtx==0.7.0.1794596436", "ovstage==0.4.0.1794520352"]
+ovrtx = ["msgpack>=1.2.4", "ovrtx==0.7.0.1794596436", "ovstage==0.4.0.1794520352"]
 
 mimic = [
     "isaaclab-mimic",

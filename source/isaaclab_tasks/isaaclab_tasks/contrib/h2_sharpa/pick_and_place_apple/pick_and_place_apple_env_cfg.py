@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""H2 + Sharpa Wave env for the pick-and-place apple task (PhysX, rigid apple)."""
+"""H2 + Sharpa Wave env for the pick-and-place apple task (OVPhysX, rigid apple)."""
 
 import math
 import os
@@ -229,7 +229,7 @@ class RewardsCfg:
 
 @configclass
 class PickAndPlaceAppleEnvCfg(ManagerBasedRLEnvCfg):
-    """Unitree H2 + Sharpa Wave pick-and-place apple env (PhysX)."""
+    """Unitree H2 + Sharpa Wave pick-and-place apple env (OVPhysX)."""
 
     scene: PickAndPlaceAppleSceneCfg = PickAndPlaceAppleSceneCfg(
         num_envs=1,

@@ -1726,6 +1726,7 @@ dependencies = [
 all = [
     { name = "aiohttp" },
     { name = "gym" },
+    { name = "msgpack" },
     { name = "ovphysx" },
     { name = "ovrtx" },
     { name = "ovstage" },
@@ -1787,6 +1788,7 @@ optix = [
     { name = "newton", extra = ["optix", "sim"] },
 ]
 ov = [
+    { name = "msgpack" },
     { name = "ovphysx" },
     { name = "ovrtx" },
     { name = "ovstage" },
@@ -1798,6 +1800,7 @@ ovphysx = [
     { name = "physx-usd-schemas" },
 ]
 ovrtx = [
+    { name = "msgpack" },
     { name = "ovrtx" },
     { name = "ovstage" },
 ]
@@ -1806,6 +1809,7 @@ ovxr = [
     { name = "isaaccapture", extra = ["cloudxr", "desktop-mirror", "ovxr", "retargeters", "ui"], marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "isaaclab-mimic", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "isaaclab-teleop", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
+    { name = "msgpack", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "ovphysx", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "ovrtx", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
     { name = "ovstage", marker = "platform_machine == 'x86_64' and sys_platform != 'win32'" },
@@ -1938,6 +1942,8 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.10.3" },
     { name = "meshio", specifier = ">=5.3.5" },
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
+    { name = "msgpack", marker = "extra == 'ov'", specifier = ">=1.2.4" },
+    { name = "msgpack", marker = "extra == 'ovrtx'", specifier = ">=1.2.4" },
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "newton", extras = ["optix"], marker = "extra == 'optix'" },
     { name = "newton", extras = ["sim"], git = "https://github.com/newton-physics/newton.git?rev=7fe30483f6136c5dcc8065f70ff6585f8e09a5d4" },
