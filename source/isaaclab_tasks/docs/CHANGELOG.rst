@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.5 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the lights of ``IsaacContrib-TableTop-PickPlace-Franka`` to RTX-scale intensities, which Newton cameras
+  now expose like RTX, so its images stay as before.
+
+Fixed
+^^^^^
+
+* Fixed Isaac Sim 6.3 SimReady object, sky, and material paths used by manipulation tasks,
+  and replaced an unavailable air-filter prop with a single-body beverage can within the existing
+  size and mass limits.
+
+
 33.0.4 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~~
 
