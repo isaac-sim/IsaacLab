@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+14.0.1 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed renderer startup with OVRTX 1.0 builds that select the simulation's CUDA device through global initialization.
+
+
 14.0.0 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~~
 
