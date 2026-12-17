@@ -202,16 +202,17 @@ def test_episodes_end_by_the_agent_and_by_the_task(ends_episodes: bool):
 
 def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     """Without waiting, the steps go on in real time with the caller's action until the agent's first command, which
-    then holds until the next one. The reply of a command comes when its steps have run with it, and the program
-    ends when its agent disconnects, if the action says so."""
+    then holds until the next one. The reply of a command comes when its steps have run with it, the agent's reset
+    ends the episodes as a termination of the task, and the program ends when its agent disconnects, if the action
+    says so."""
 
     def script(agent: AgentClient):
         first = agent.status()["step"]
         agent.act([0.5], steps=None, wait=False)
-        return first, agent.act([0.75], steps=6)
+        return first, agent.act([0.75], steps=6), agent.reset()
 
     agent, port = make_agent(on_missing=mdp2.OnMissing.HOLD, stop_on_disconnect=True)
-    env = make_env(agent)
+    env = make_env(agent, ends_episodes=True)
     try:
         env.reset()
         for _ in range(3):
@@ -230,12 +231,14 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
         env.close()
     if "error" in outcome:
         raise outcome["error"]
-    first, replaced = outcome["result"]
+    first, replaced, asked = outcome["result"]
     assert first >= 3  # The steps before the agent connected
-    # Each action holds from the step after its command until the next command's.
-    assert sorted(set(seen), key=seen.index) == [CALLER, 0.5, 0.75]
     # Three steps ran before the first that is seen, so these are the steps that had run when the reply came.
-    assert seen[: replaced["step"] - 3].count(0.75) == replaced["applied_steps"] == 6 and not replaced["reset"]
+    ran = seen[: replaced["step"] - 3]
+    # Each action holds from the step after its command until the next command's.
+    assert sorted(set(ran), key=ran.index) == [CALLER, 0.5, 0.75]
+    assert ran.count(0.75) == replaced["applied_steps"] == 6 and not replaced["reset"]
+    assert asked["reset"] and asked["last_episode"]["time_out"] and not asked["last_episode"]["terminated"]
     assert elapsed >= (len(seen) - 1.5) * env.step_dt  # No step started before its time
 
 

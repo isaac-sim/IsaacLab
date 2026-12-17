@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""The reset that the operator of an MDP2 task's input action asks for."""
+"""The reset that the operator or the agent of an MDP2 task's input action asks for."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from isaaclab_experimental import mdp2
 
 
 def requested_reset(action: mdp2.Action) -> mdp2.Termination:
-    """Return a termination of an MDP2 task that ends the episodes whose reset the operator of ``action`` asks
-    for, where ``action`` comes from :func:`~isaaclab_teleop.teleop_action`:
+    """Return a termination of an MDP2 task that ends the episodes whose reset the operator or the agent of
+    ``action`` asks for, where ``action`` comes from :func:`~isaaclab_teleop.teleop_action` or
+    :func:`~isaaclab_teleop.agent_action`:
 
     .. code-block:: python
 
@@ -32,7 +33,7 @@ def requested_reset(action: mdp2.Action) -> mdp2.Termination:
     """
     source = getattr(action.term.compute, "__self__", None)
     if not isinstance(getattr(source, "resets", None), ResetRequest):
-        raise ValueError("'requested_reset' takes an action that 'teleop_action' returned.")
+        raise ValueError("'requested_reset' takes an action that 'teleop_action' or 'agent_action' returned.")
     source.resets.ends_episodes = True
     return mdp2.Termination(mdp2.Term(torch=source.resets.take), time_out=True)
 
@@ -48,12 +49,15 @@ class ResetRequest:
         """Allocate the request of every world of the task, on the task's device."""
         self._asked = torch.zeros(ctx.num_worlds, dtype=torch.bool, device=ctx.scene_data.sim.device)
 
-    def ask(self, post: Callable) -> None:
-        """Ask for a reset of every world, while the step that takes it waits for its caller."""
-        if self.ends_episodes:
+    def ask(self, post: Callable, waited_for: bool = True) -> None:
+        """Ask for a reset of every world. ``waited_for`` says that the step that takes it waits for its caller,
+        which may then write the request itself; a caller that the steps do not wait for posts it."""
+        if not self.ends_episodes:
+            post(lambda env: env.reset())
+        elif waited_for:
             self._asked.fill_(True)
         else:
-            post(lambda env: env.reset())
+            post(lambda env: self._asked.fill_(True))
 
     def take(self) -> torch.Tensor:
         """Return the worlds whose reset was asked for, and forget the request. The hook of the termination."""
