@@ -25,6 +25,9 @@ import warp as wp
 from isaaclab.app import add_launcher_args, launch_simulation
 
 if TYPE_CHECKING:
+    from newton import Contacts, Control, Model, State
+    from newton.solvers import SolverBase, SolverImplicitMPM
+
     from isaaclab.scene import InteractiveSceneCfg
     from isaaclab.sim import SimulationCfg
 
@@ -79,11 +82,20 @@ def create_sim_cfg() -> SimulationCfg:
     from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
     class MovingBallSolver(MPMSolver):
-        def build(self, model, mode, env_template):
+        def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
             self.motion_time = wp.zeros(1, dtype=float, device=model.device)
             return super().build(model, mode, env_template)
 
-        def step(self, state_in, state_out, control, contacts, dt, *, observables=None):
+        def step(
+            self,
+            state_in: State,
+            state_out: State,
+            control: Control,
+            contacts: Contacts | None,
+            dt: float,
+            *,
+            observables: SolverBase.Observables | None = None,
+        ) -> None:
             q = state_in.particle_q
             wp.launch(_move_ball, 1, inputs=[state_in.body_q, state_in.body_qd, self.motion_time, dt], device=q.device)
             if self.particle_wake is not None:
