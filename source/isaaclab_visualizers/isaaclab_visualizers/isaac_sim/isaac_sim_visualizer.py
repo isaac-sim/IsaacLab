@@ -288,9 +288,9 @@ class IsaacSimVisualizer(BaseVisualizer):
             ]
 
         def viewport(index: int) -> ViewportSpec:
-            if index >= len(specs):
-                raise ValueError(f"Isaac Lab declares {len(specs)} viewer camera(s) at launch")
-            return specs[index]
+            # The host counts every viewport it ever opened, so a client that reconnects or remounts its viewport asks
+            # for a new index. Reuse the declared cameras; the host refuses a camera another open viewport still uses.
+            return specs[index % len(specs)]
 
         from isaacsim.common.interfaces import Query
 
