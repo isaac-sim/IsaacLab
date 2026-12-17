@@ -53,6 +53,12 @@ def apply_python_logging_level(level: int) -> None:
     for handler in root_logger.handlers:
         handler.setLevel(level)
 
+    # Keep launcher verbosity from flooding the console with third-party diagnostics.
+    for name in ("websockets", "matplotlib", "h5py"):
+        logger = logging.getLogger(name)
+        if logger.level == logging.NOTSET:
+            logger.setLevel(logging.WARNING)
+
 
 def resolve_python_logging_level(args: dict | None = None) -> int:
     """Return the level requested with ``--verbose`` / ``--info``, also read from ``sys.argv``.
