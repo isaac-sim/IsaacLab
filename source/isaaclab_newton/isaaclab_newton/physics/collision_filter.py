@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Compile backend-neutral collision groups into Newton shape filter pairs."""
+"""Compile backend-neutral collision groups into Newton shape filter pairs and particle contact flags."""
 
 from __future__ import annotations
 
@@ -192,8 +192,15 @@ class NewtonCollisionFilter:
         """Record the offsets already computed by native builder assembly."""
         self._copies.append((source, destination, shape_offset))
 
-    def apply_to_replicated_builder(self, builder: ModelBuilder) -> None:
-        """Add cross-source, global, and path-dependent pairs after native assembly."""
+    def apply_to_replicated_builder(
+        self, builder: ModelBuilder, particle_ranges: Mapping[str, tuple[int, int]] | None = None
+    ) -> None:
+        """Add cross-source, global, and path-dependent pairs after native assembly.
+
+        Args:
+            builder: The assembled builder.
+            particle_ranges: Particle prim paths mapped to their ``(start, count)`` in the builder.
+        """
         final_shapes = dict(self._global_shapes)
         owners = {}
         for owner, (source, destination, offset) in enumerate(self._copies):
@@ -220,6 +227,47 @@ class NewtonCollisionFilter:
                 if not (pair[0] in self._global_shape_indices and pair[1] in self._global_shape_indices)
             ),
         )
+        if particle_ranges:
+            self._filter_particle_contact(builder, final_shapes, particle_ranges)
+
+    def _filter_particle_contact(
+        self,
+        builder: ModelBuilder,
+        collider_shapes: Mapping[str, Sequence[int]],
+        particle_ranges: Mapping[str, tuple[int, int]],
+    ) -> None:
+        """Clear particle contact on shapes whose groups filter the grouped particle prims they can reach.
+
+        Newton enables particle contact per shape, so a shape must filter all or none of those particle prims.
+        Particle prims in no group collide with every particle collider.
+        """
+        particles = [
+            (builder.particle_world[start], groups)
+            for path, (start, count) in particle_ranges.items()
+            if count and (groups := collision_memberships(self._policy, path))
+        ]
+        if not particles:
+            return
+        paths = {index: path for path, indices in collider_shapes.items() for index in indices}
+        collide_particles = int(ShapeFlags.COLLIDE_PARTICLES)
+        for index, flags in enumerate(builder.shape_flags):
+            if not flags & collide_particles:
+                continue
+            world = builder.shape_world[index]
+            path = paths.get(index, str(builder.shape_label[index]))
+            groups = collision_memberships(self._policy, path)
+            filtered = {
+                filters_collision(self._policy, groups, particle_groups)
+                for particle_world, particle_groups in particles
+                if world < 0 or particle_world < 0 or particle_world == world
+            }
+            if filtered == {True}:
+                builder.shape_flags[index] = flags & ~collide_particles
+            elif len(filtered) > 1:
+                raise ValueError(
+                    f"Collision groups filter {path!r} from some particle prims but not others; Newton enables"
+                    " particle contact per shape."
+                )
 
 
 def _colliding_shape_indices(builder: ModelBuilder) -> tuple[int, ...]:

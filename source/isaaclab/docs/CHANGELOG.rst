@@ -3,6 +3,42 @@ Changelog
 
 .. towncrier release notes start
 
+58.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit` to set the Newton gripper's
+  per-pad force limit for a single cup. Multiple cups share this limit. Pad stiffness and damping scale with it.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``BaseRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+  Pass the path positionally if a caller previously used ``render(render_data=path)``.
+  Custom renderers must implement ``render(self, *render_data: str)`` to accept any number of paths.
+* **Breaking:** The multi-mesh ray-caster camera now uses OVPhysX. The PPISP camera runs without Isaac Sim
+  and downloads remote input scenes before opening them. The URDF and MJCF converters now require the
+  standalone importers. Run the scripts with ``uv run --extra importers``.
+* Changed :class:`~isaaclab.sensors.ExposureCfg` to also set the exposure Newton renderers apply to scene-authored
+  dome and distant lights: RTX's default exposure (1/1250), or none when the camera prim has the neutral exposure
+  ``mode="neutral"`` authors. PPISP on the deprecated ``CameraCfg.isp_cfg`` path now selects neutral exposure on
+  every renderer.
+* Changed the ``pick-and-place`` demo to use the Newton surface gripper, so it no longer needs Isaac Sim.
+* **Breaking:** Renamed ``CameraRenderSpec`` to ``SensorRenderSpec`` and widened its ``cfg`` field to ``SensorBaseCfg``.
+  Import ``SensorRenderSpec`` from ``isaaclab.renderers`` and use ``prim_paths`` for the authored prim paths.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.controllers.DifferentialIKController` with ``ik_method="dls"`` or ``"adaptive_dls"``
+  raising for the whole batch when one environment's Jacobian grew large enough to swamp the damping in float32.
+  That environment now holds its current joint positions.
+* Fixed slow parsing of malformed slice strings in task configurations.
+
+
 57.1.0 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~~
 
