@@ -297,6 +297,8 @@ def main():
 
     env_cfg, _ = resolve_task_config(env_name, "")
     env_cfg.scene.num_envs = num_envs
+    if args_cli.reset_sim_buffer_each_episode and hasattr(env_cfg.sim.physics, "reload_stage_on_reset"):
+        env_cfg.sim.physics.reload_stage_on_reset = True
 
     # extract success checking function to invoke in the main loop
     success_term = _prepare_success_term(env_cfg, disable_terminations=True)
