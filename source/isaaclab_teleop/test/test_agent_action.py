@@ -204,8 +204,8 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     """Without waiting, the steps go on in real time with the caller's action until the agent's first command, which
     then holds until the next one. The reply of a command comes when its steps have run with it, also when its
     action reaches the task several steps late, and the task keeps to real time over these steps. The agent's reset
-    ends the episodes as a termination of the task, and the program ends when its agent disconnects, if the action
-    says so, also while a command of the agent runs."""
+    ends the episodes as a termination of the task. An agent that floods the task while a command of its own runs
+    is disconnected, and the program ends when its agent disconnects, if the action says so."""
     slow = []
 
     def retarget(action: torch.Tensor) -> torch.Tensor:
@@ -219,9 +219,13 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
         first = agent.status()["step"]
         agent.act([0.5], steps=None, wait=False)
         replaced, asked = agent.act([0.75], steps=6), agent.reset()
-        # The agent goes without waiting for the reply of its last command.
-        agent._connection.sendall(encode_message({"op": "act", "steps": 1000}, {"actions": [0.25]}))
-        return first, replaced, asked
+        # While its last command runs, the agent sends more than the task queues for it.
+        agent._connection.sendall(encode_message({"op": "act", "steps": 1000}, {"actions": [0.25]}) + bytes(1200000))
+        try:
+            refused = read_message(agent._connection)[0]
+        except OSError:  # The task closed the connection with bytes of the agent unread, which resets it
+            refused = {"ok": False}
+        return first, replaced, asked, refused
 
     agent, port = make_agent(on_missing=mdp2.OnMissing.HOLD, stop_on_disconnect=True, retarget=retarget)
     env = make_env(agent, ends_episodes=True)
@@ -243,7 +247,7 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
         env.close()
     if "error" in outcome:
         raise outcome["error"]
-    first, replaced, asked = outcome["result"]
+    first, replaced, asked, refused = outcome["result"]
     assert first >= 3  # The steps before the agent connected
     # Three steps ran before the first that is seen, so these are the steps that had run when the reply came.
     ran = seen[: replaced["step"] - 3]
@@ -251,7 +255,8 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     assert sorted(set(ran), key=ran.index) == [CALLER, 0.5, 0.75]
     assert ran.count(0.75) == replaced["applied_steps"] == 6 and not replaced["reset"]
     assert asked["reset"] and asked["last_episode"]["time_out"] and not asked["last_episode"]["terminated"]
-    assert len(seen) - (asked["step"] - 3) <= 12  # The program ended with the agent, not with its last command
+    # The task dropped the agent, which ended the program, long before the agent's last command was complete.
+    assert not refused["ok"] and len(seen) - (asked["step"] - 3) <= 12
     assert elapsed >= (len(seen) - 1.5) * env.step_dt  # No step started before its time
 
 

@@ -40,6 +40,9 @@ _WAIT_SLICE_S = 0.05
 _SEND_TIMEOUT_S = 10.0
 """Longest a reply may take before the agent is disconnected [s]."""
 
+_QUEUED_BYTES_MAX = 1 << 20
+"""Most that an agent may send while a command of its own runs, which holds its later requests back [bytes]."""
+
 
 def agent_action(
     outputs: Mapping[str, mdp2.FieldSelector],
@@ -299,8 +302,7 @@ class _AgentServer:
             self._handle_buffered()
             if self._command is not None and self._command.wait:
                 # The agent's later requests wait for the command's reply, but an agent that has gone is noticed.
-                if self._connection is not None and select.select([self._connection], [], [], 0.0)[0]:
-                    self._read()
+                self._queue()
                 return
             endpoint = self._connection if self._connection is not None else self._server
             if not select.select([endpoint], [], [], timeout)[0]:
@@ -310,6 +312,19 @@ class _AgentServer:
                 self._accept()
             else:
                 self._read()
+
+    def _queue(self) -> None:
+        """Take what the agent sent while a command of its own runs, without handling it. An agent that closed its
+        connection, or that sent more than a few requests' worth, is dropped."""
+        while self._connection is not None and select.select([self._connection], [], [], 0.0)[0]:
+            queued = len(self._buffer)
+            if queued > _QUEUED_BYTES_MAX:
+                self._send({"ok": False, "error": "Too many bytes sent while a command runs."})
+                self._drop()
+            else:
+                self._read()
+                if self._connection is not None and len(self._buffer) == queued:
+                    return
 
     def _accept(self) -> None:
         """Take the agent that connects."""
