@@ -468,10 +468,8 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
         ("frame", True, True),
     ],
 )
-def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
-    monkeypatch, use_ovstage, missing_output, batch
-):
-    """A submission covers every registered product, fills each requested camera, and rejects gaps."""
+def test_ovrtx_render_submits_every_product_and_publishes_every_camera(monkeypatch, use_ovstage, missing_output, batch):
+    """A submission covers every registered product, fills every camera, and rejects gaps."""
     renderer = _make_ovrtx_renderer_without_backend()
     renderer.backend.cfg.use_ovstage = use_ovstage
     renderer._initialized_scene = True
@@ -513,20 +511,20 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     monkeypatch.setattr(renderer, "_process_render_frames", lambda *args: processed.append(args))
 
     if missing_output is None:
-        renderer.render(*paths)
+        renderer.render(*paths[:1])
         assert processed == [
             (camera, [products[_single_render_product(camera).path].frames[0]], camera.warp_buffers)
             for camera in cameras
         ]
     else:
         with pytest.raises(RuntimeError, match=_single_render_product(cameras[-1]).path):
-            renderer.render(*paths)
+            renderer.render(*paths[:1])
         assert not processed
 
     assert len(submissions) == 1
     # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
     assert submissions[0]["delta_time"] == _RENDERING_DT
-    # Unrequested products are submitted too, and only the requested cameras are read back.
+    # Products owned by another renderer on the same backend stay selected too.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
         "/Render/UnrequestedCamera",
@@ -1206,12 +1204,6 @@ def test_ovrtx_lidar_tile_override(monkeypatch, caplog, value, groups):
     max_tiles = num_envs if value == "all" else min(num_envs, int(value))
     lidar_render_data = renderer._lidar_render_data[data_path]
     _assert_lidar_product_layout(renderer, lidar_render_data, paths, groups, max_tiles)
-
-
-def test_ovrtx_render_empty_sequence_does_not_require_initialized_backend():
-    """An empty render request has no backend work or initialization precondition."""
-    renderer = OVRTXRenderer.__new__(OVRTXRenderer)
-    renderer.render()
 
 
 @pytest.mark.parametrize("mode", ["sync", "ovstage", "async"])
@@ -2470,8 +2462,9 @@ def test_ovrtx_camera_capture_rates(monkeypatch, use_ovstage):
             cameras.append(_add_live_camera(renderer, cfg, (path,), torch.tensor([[0.0, 0.0, 5.0]], device="cuda:0")))
         capture_times = [[], []]
         products = renderer.backend.render_products.copy()
-        for _ in range(9):
-            renderer.render(*(path for path, _ in cameras))
+        for step in range(9):
+            # Neither an omitted path nor an empty request excludes a camera from the native step.
+            renderer.render(*([cameras[1][0]] if step % 2 else []))
             outputs = results[-1]
             assert set(outputs) <= products
             for index, (path, data) in enumerate(cameras):
@@ -2781,7 +2774,7 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
         SimulationContext.instance().close_backend(renderer.backend)
 
 
-@pytest.mark.parametrize("batch", [False, True], ids=["lazy", "batched"])
+@pytest.mark.parametrize("batch", [False, True], ids=["single-frame", "generated-frames"])
 def test_async_cameras_publish_independently_with_capture_metadata_and_reset(monkeypatch, batch):
     """Real captures match delayed metadata; generated images and other cameras cannot replace them."""
     renderer = _make_ovrtx_renderer_without_backend()
@@ -2827,16 +2820,14 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
         nonlocal ordinal
         ordinal = value
         frame.warp.fill_(value)
-        for index in indices:
+        for index, path in enumerate(paths):
+            if path not in renderer._camera_render_data:
+                continue
             data = camera_data[index]
             data.pos_w.warp.fill_(wp.vec3f(value))
             data.intrinsic_matrices.warp.fill_(wp.mat33f(value))
             renderer.prepare_capture(paths[index], data, frame)
-        if batch:
-            renderer.render(*(paths[index] for index in indices))
-        else:
-            for index in indices:
-                renderer.render(paths[index])
+        renderer.render()
         for index in indices:
             renderer.read_output(paths[index], camera_data[index])
 
@@ -2863,7 +2854,7 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     capture(5, (0, 1))
     assert consume.call_count == 5
     np.testing.assert_array_equal(camera_data[0].output["rgb"].warp.numpy(), 4)
-    np.testing.assert_array_equal(camera_data[1].output["rgb"].warp.numpy(), 2)
+    np.testing.assert_array_equal(camera_data[1].output["rgb"].warp.numpy(), 4)
     renderer.cleanup(paths[0])
 
     monkeypatch.setattr(renderer, "_process_render_frame", MagicMock(side_effect=RuntimeError("output extraction")))

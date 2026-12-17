@@ -2212,28 +2212,23 @@ class OVRTXRenderer(BaseRenderer):
         self.meshes[name].update(*args, **kwargs)
 
     def render(self, *render_data: str) -> None:
-        """Render all requested camera products in one native submission.
-
-        Every registered render product is submitted, not just the requested ones: OVRTX
-        batches products within a step, and naming only a subset makes each product that
-        re-enters the set on a later step far more expensive. Only ``render_data`` is read
-        back, so products left out of the request keep their previous outputs.
+        """Step every registered camera product and publish the captures that are ready.
 
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
         Args:
-            render_data: Cameras whose poses and output buffers have been prepared. Omit all paths to skip rendering.
+            render_data: Accepted for compatibility. Every registered camera participates in each step.
 
         Raises:
-            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
+            RuntimeError: If the scene is uninitialized, if an unscheduled product returns no frame, or if the
                 first frame fails and the search gives up.
             Exception: If a scene write of the search fails.
         """
-        if not render_data:
+        if self.backend.renderer is None or not self._camera_render_data:
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
+        cameras = list(self._camera_render_data.values())
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -2241,13 +2236,11 @@ class OVRTXRenderer(BaseRenderer):
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
-        if self.backend.renderer is None or not self._camera_render_data:
-            return
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
         for num_smaller_layouts in itertools.count():
             try:
-                self._render_batch_once(cameras)
+                self._render_batch_once()
                 break
             except RuntimeError as error:
                 plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
@@ -2387,8 +2380,9 @@ class OVRTXRenderer(BaseRenderer):
                         list(targets), name, np.repeat(value, len(targets), axis=0), semantic=info.semantic
                     )
 
-    def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``."""
+    def _render_batch_once(self) -> None:
+        """Step every registered camera product and read back the captures that are ready."""
+        render_data = tuple(self._camera_render_data.values())
         products = self.backend.render_products.copy()
         # Advance the sensor clock as well as temporal effects such as motion blur and motion vectors.
         delta_time = self._sim.get_rendering_dt()

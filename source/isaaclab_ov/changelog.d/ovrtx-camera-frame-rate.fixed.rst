@@ -1,1 +1,2 @@
-* Fixed OVRTX camera capture scheduling to respect each camera's update period while keeping all camera render products selected.
+* Removed camera request filtering from OVRTX rendering so every call stepped all registered camera products
+  and published ready captures at each camera's configured update period.
