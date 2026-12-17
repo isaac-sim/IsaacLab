@@ -115,6 +115,17 @@ jobs:
         echo "isaacsim_image_tag=$isaacsim_image_tag" >> "$GITHUB_OUTPUT"
         echo "isaaclab_image_name=$isaaclab_image_name" >> "$GITHUB_OUTPUT"
 
+        # Keep registry credentials local to this job, even on reused runners.
+        docker_config=$(mktemp -d "$RUNNER_TEMP/docker.XXXXXXXX")
+        echo "DOCKER_CONFIG=$docker_config" >> "$GITHUB_ENV"
+        echo "BUILDX_CONFIG=$docker_config/buildx" >> "$GITHUB_ENV"
+        if [[ "${{ matrix.image.key }}" == "kitless" ]]; then
+          # Scope Buildx credentials to the output repository so the Ubuntu pull stays anonymous.
+          [[ "$isaaclab_image_name" =~ ^nvcr\.io/([a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*$ ]] || exit 1
+          docker_config="$docker_config/buildx/config/$isaaclab_image_name"
+        fi
+        echo "NGC_CONFIG=$docker_config" >> "$GITHUB_ENV"
+
     - name: Set up QEMU
       uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130  # v3.7.0
       with:
@@ -132,7 +143,7 @@ jobs:
         # Only attempt NGC login if API key is available
         if [ -n "$NGC_API_KEY" ]; then
           echo "🔵 Logging into NGC registry..."
-          if ! echo "$NGC_API_KEY" | docker login -u '$oauthtoken' --password-stdin nvcr.io; then
+          if ! echo "$NGC_API_KEY" | docker --config "$NGC_CONFIG" login -u '$oauthtoken' --password-stdin nvcr.io; then
             echo "🔴 Failed to log into NGC registry"
             exit 1
           fi
@@ -204,7 +215,7 @@ jobs:
         # Skip the (expensive) build when this exact commit was already published.
         # The immutable per-commit tag is the source of truth for "git advanced":
         # if it already exists in the registry, nothing new to build for this branch.
-        if docker manifest inspect "$IMMUTABLE_TAG" >/dev/null 2>&1; then
+        if docker --config "$NGC_CONFIG" manifest inspect "$IMMUTABLE_TAG" >/dev/null 2>&1; then
           echo "🟢 $IMMUTABLE_TAG already exists — $BRANCH_NAME has not advanced since the last publish. Skipping."
           exit 0
         fi
