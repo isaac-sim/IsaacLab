@@ -301,7 +301,7 @@ def test_tactile_sensor_requires_newton_collision_pipeline(device: str):
                 taxel_normals=nrm,
             ),
         )
-        _ = InteractiveScene(scene_cfg, sim)
+        _ = InteractiveScene(scene_cfg)
         with pytest.raises(RuntimeError, match="collision pipeline"):
             sim.reset()
 
@@ -323,7 +323,7 @@ def test_tactile_sensor_rejects_uneven_world_coverage(device: str):
                 taxel_normals=nrm,
             ),
         )
-        scene = InteractiveScene(scene_cfg, sim)
+        scene = InteractiveScene(scene_cfg)
         with pytest.raises(RuntimeError, match="cover every environment equally"):
             sim.reset()
 
@@ -352,7 +352,7 @@ def test_tactile_sensor_multi_env_contact_pooling_and_reset(device: str, use_cud
                 pool_size=2,
             ),
         )
-        scene = InteractiveScene(scene_cfg, sim)
+        scene = InteractiveScene(scene_cfg)
         sim.reset()
 
         sensor: TactileSensor = scene["tactile"]
@@ -458,7 +458,7 @@ def test_tactile_sensor_counterpart_filtering(device: str):
                 taxel_normals=nrm,
             ),
         )
-        scene = InteractiveScene(scene_cfg, sim)
+        scene = InteractiveScene(scene_cfg)
         sim.reset()
 
         # IndenterB is penetrating the pad, while IndenterA is high above -> filtered sensor must read zero.

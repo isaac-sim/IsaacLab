@@ -24,8 +24,6 @@ from isaaclab.sensors.sensor_base import SensorBase
 from .tactile_sensor_data import TactileSensorData
 
 if TYPE_CHECKING:
-    from isaaclab.sim import SimulationContext
-
     from .tactile_sensor_cfg import TactileSensorCfg
 
 logger = logging.getLogger(__name__)
@@ -157,14 +155,13 @@ class TactileSensor(SensorBase):
 
     __backend_name__: ClassVar[str] = "newton"
 
-    def __init__(self, cfg: TactileSensorCfg, sim: SimulationContext) -> None:
+    def __init__(self, cfg: TactileSensorCfg) -> None:
         """Initialize the tactile sensor.
 
         Args:
             cfg: Configuration parameters for the tactile sensor.
-            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg, sim)
+        super().__init__(cfg)
 
         self._data: TactileSensorData = TactileSensorData()
         self._tactile_view: NewtonTactileSensor | None = None
@@ -293,7 +290,7 @@ class TactileSensor(SensorBase):
         if self._backend_manager.backend.solver is not None:
             self._bind_solver()
         else:
-            self._backend_manager.register_solver_init_callback(self._bind_solver, owner=self)
+            self._backend_manager.register_solver_init_callback(self._bind_solver)
 
     def _bind_solver(self) -> None:
         """Construct the Newton tactile sensor once ``init_solver`` has built the collision pipeline."""
