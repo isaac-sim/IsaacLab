@@ -28,31 +28,15 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
 from .locomanipulation_sdg_env_cfg import LocomanipulationSDGEnvCfg, LocomanipulationSDGRecorderManagerCfg
 
 
-def _spawn_table(prim_path, cfg, *args, **kwargs):
-    """Move the bin and the table as one kinematic body when sampling a new layout."""
-    from pxr import UsdPhysics
-
-    prim = sim_utils.spawn_from_usd(prim_path, cfg, *args, **kwargs)
-    # The asset authors a rigid body on the bin alone. A child body would leave
-    # the support meshes static when the table is relocated between episodes.
-    container = prim.GetChild("container_h20")
-    if container and container.HasAPI(UsdPhysics.RigidBodyAPI):
-        container.RemoveAPI(UsdPhysics.RigidBodyAPI)
-    sim_utils.apply_rigid_body_properties(
-        str(prim.GetPath()),
-        [sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True)],
-        stage=prim.GetStage(),
-        create_if_missing=True,
-    )
-    return prim
-
-
 @configclass
 class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
     packing_table = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/PackingTable",
         init_state=RigidObjectCfg.InitialStateCfg(pos=[0.0, 0.55, -0.3]),
-        spawn=UsdFileCfg(usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/PackingTable/packing_table.usd", func=_spawn_table),
+        spawn=UsdFileCfg(
+            usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/PackingTable/packing_table.usd",
+            func="isaaclab_mimic.locomanipulation_sdg.envs.g1_locomanipulation_sdg_env:_spawn_table",
+        ),
     )
     packing_table_2 = packing_table.replace(
         prim_path="{ENV_REGEX_NS}/PackingTable2",
