@@ -406,6 +406,11 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
         mesh_prim_paths=["/World/ground"],
         global_world_only=True,
     )
+    # sense only the bodies with colliders: the others never report a contact
+    contact_forces = replace(
+        velocity_env_cfg.MySceneCfg().contact_forces,
+        prim_path="{ENV_REGEX_NS}/Robot/(pelvis|torso_link|.*_ankle_roll_link)",
+    )
     terrain = velocity_env_cfg.MySceneCfg().terrain
     terrain.terrain_generator = G1_ROUGH_TERRAINS_CFG
 
@@ -533,11 +538,6 @@ class G1RoughTeacherEnvCfg(LocomotionVelocityRoughEnvCfg):
     commands.base_velocity.ranges.lin_vel_x = (0.0, 1.0)
     commands.base_velocity.ranges.lin_vel_y = (-0.0, 0.0)
     commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
-
-    def __post_init__(self):
-        super().__post_init__()
-        # sense only the bodies with colliders: the others never report a contact
-        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(pelvis|torso_link|.*_ankle_roll_link)"
 
 
 @configclass

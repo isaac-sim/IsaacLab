@@ -43,7 +43,7 @@ base_contact = contact_forces.bodies("base")
 def contact_forces_on(bodies: str) -> ContactSensorCfg:
     """The velocity tasks' contact sensor on the robot bodies whose names match ``bodies``.
 
-    Sense only the bodies with colliders: the others never report a contact.
+    Pass a pattern that matches only the bodies with colliders: the others never report a contact.
     """
     return ContactSensorCfg(
         prim_path=f"{{ENV_REGEX_NS}}/Robot/{bodies}", history_length=3, track_air_time=True, update_period=SIM_DT
