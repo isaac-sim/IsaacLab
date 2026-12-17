@@ -341,8 +341,16 @@ Visualizer Overview
       .. important::
 
          A URL is printed before training begins. Set ``open_browser=True`` to open it
-         automatically. For remote access, set ``display_address`` to the machine hostname or IP
-         and ensure the configured ``port`` is reachable from the browser.
+         automatically when running locally. For private remote access, keep
+         ``bind_address="127.0.0.1"`` and ``display_address="localhost"``. From the machine
+         running your browser, forward the configured port through SSH:
+
+         .. code-block:: bash
+
+            ssh -N -L 8080:127.0.0.1:8080 user@remote-host
+
+         Open ``http://localhost:8080`` in your local browser. Replace both port numbers in
+         the SSH command and the browser URL if you configured a port other than 8080.
 
          .. code-block:: text
 
