@@ -20,7 +20,7 @@ The list follows the team's review rules: each PR's assignee is its shepherd, th
 1. Run `skills/developer/review-todo/review_todo.py`. It needs a logged-in GitHub CLI; if it reports an authentication error, ask the developer to run `gh auth login`.
 
    ```bash
-   python3 skills/developer/review-todo/review_todo.py
+   uv run --no-project python skills/developer/review-todo/review_todo.py
    ```
 
 2. Present the result as returned: a checklist with three sections.
@@ -29,7 +29,7 @@ The list follows the team's review rules: each PR's assignee is its shepherd, th
    |---|---|
    | Reviews to give | The developer is a requested reviewer. |
    | Re-reviews after new commits | The developer commented or requested changes, and the author pushed since. |
-   | PRs you shepherd | Ready PRs assigned to the developer as shepherd (their own, or an external PR they were round-robined onto) that have no reviewers, have changes requested, fail CI, are approved and ready to merge, or wait on reviewers past the target. |
+   | PRs you shepherd | Ready PRs assigned to the developer as shepherd (their own, or an external PR they were round-robined onto) that have no individual reviewer, have changes requested, fail CI, are approved with passing CI, or wait on reviewers past the target. |
 
    Lead with one line that says how many items are overdue. Keep the order: overdue first, then by priority and waiting time. Do not drop items or reorder by your own judgment.
 
@@ -58,7 +58,7 @@ Run the agent from an Isaac Lab checkout so it discovers this skill. A scheduled
 Run the script once interactively and check that the PRs it lists match the developer's review requests on GitHub:
 
 ```bash
-python3 skills/developer/review-todo/review_todo.py
+uv run --no-project python skills/developer/review-todo/review_todo.py
 gh search prs --review-requested @me --state open --repo isaac-sim/IsaacLab
 ```
 
@@ -71,16 +71,6 @@ uv run --no-project python tools/skills/cli.py check
 ## Maintenance
 
 Keep the response targets and the priority default in `skills/developer/review-todo/review_todo.py` in line with the team's review policy.
-
-The script reads plain pull request data today. When the review project goes live, switch each input below to the project and update the When To Use section:
-
-| Input | Read today from | Read once the project exists |
-|---|---|---|
-| Priority | A `priority:P<n>` label, then `priority:proposed:P<n>`, default P1 | The project's priority field |
-| Shepherd and reviewers | The assignee is the shepherd; review requests are the reviewers | Unchanged, unless the project adds reviewer fields |
-| Due date | Request time plus the target for the priority | The project's review due field |
-
-Reading project fields needs a token with the `read:project` scope (`gh auth refresh -s read:project`).
 
 ## References
 

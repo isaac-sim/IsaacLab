@@ -9,8 +9,8 @@ Needs a logged-in GitHub CLI (``gh auth login``) and only the standard library.
 
 Examples::
 
-    python3 review_todo.py
-    python3 review_todo.py --output ~/review-todo.md
+    uv run --no-project python review_todo.py
+    uv run --no-project python review_todo.py --output ~/review-todo.md
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ REPO = "isaac-sim/IsaacLab"
 # Business days allowed for a first response or re-review, by priority.
 TARGET_DAYS = {0: 1, 1: 2, 2: 5}
 DEFAULT_PRIORITY = 1
-PRIORITY_RE = re.compile(r"(?i)(?:^|[^a-z0-9])p([0-2])(?:$|[^a-z0-9])")
+PRIORITY_RE = re.compile(r"^priority:(proposed:)?P([0-2])$", re.IGNORECASE)
 FAILING = {"FAILURE", "ERROR"}
 
 SEARCH = """
@@ -38,9 +38,9 @@ query($q: String!, $cursor: String) {
       number title url createdAt additions deletions reviewDecision
       author { login }
       labels(first: 20) { nodes { name } }
-      reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
-      latestReviews(first: 30) { nodes { author { login __typename } state submittedAt } }
-      commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
+      reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
+      latestReviews(first: 30) { nodes { author { login __typename } state submittedAt commit { oid } } }
+      commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
       timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
         nodes {
           __typename
@@ -91,9 +91,9 @@ def business_days(start: datetime, end: datetime) -> float:
 def priority(pr: dict) -> int:
     # A confirmed priority:PN label wins over the review bot's priority:proposed:PN.
     found = [
-        (int("proposed" in label["name"].lower()), int(m.group(1)))
+        (int(bool(m.group(1))), int(m.group(2)))
         for label in pr["labels"]["nodes"]
-        if (m := PRIORITY_RE.search(label["name"]))
+        if (m := PRIORITY_RE.match(label["name"]))
     ]
     return min(found)[1] if found else DEFAULT_PRIORITY
 
@@ -137,7 +137,7 @@ def entry(pr: dict, since: datetime, now: datetime, action: str = "") -> dict:
         "waited": waited,
         "overdue": waited > TARGET_DAYS[prio],
         "size": pr["additions"] + pr["deletions"],
-        "ci_failing": (head(pr).get("statusCheckRollup") or {}).get("state") in FAILING,
+        "ci": (head(pr).get("statusCheckRollup") or {}).get("state"),
         "action": action,
     }
 
@@ -150,28 +150,30 @@ def collect(me: str, now: datetime) -> dict[str, list[dict]]:
     for pr in search("reviewed-by:@me -author:@me"):
         mine = [r for r in human_reviews(pr) if r["author"]["login"] == me]
         last = max(mine, key=lambda r: r["submittedAt"], default=None)
-        pushed = parse_time(head(pr)["committedDate"])
-        if pr["url"] in seen or not last or last["state"] == "APPROVED" or pushed <= parse_time(last["submittedAt"]):
+        if pr["url"] in seen or not last or last["state"] == "APPROVED":
             continue
+        if (last["commit"] or {}).get("oid") == head(pr).get("oid"):
+            continue
+        # A commit can be dated before the review and pushed after it, so the wait starts at the later of the two.
+        pushed = max(parse_time(head(pr)["committedDate"]), parse_time(last["submittedAt"]))
         rereview.append(entry(pr, pushed, now, "new commits since your review"))
 
-    shepherd, shepherded = [], set()
+    shepherd = []
     for pr in search("assignee:@me") + search("author:@me no:assignee"):
-        if pr["url"] in shepherded:
-            continue
-        shepherded.add(pr["url"])
         author = (pr["author"] or {}).get("login")
         reviews = [r for r in human_reviews(pr) if r["author"]["login"] != author]
         since = waiting_since(pr)
         item = entry(pr, since, now)
-        requested = [n for n in pr["reviewRequests"]["nodes"] if (n["requestedReviewer"] or {}).get("login") != me]
+        requested = [
+            n for n in pr["reviewRequests"]["nodes"] if (n["requestedReviewer"] or {}).get("login") not in (None, me)
+        ]
         if not requested and not reviews:
             item["action"] = "request reviewers"
         elif pr["reviewDecision"] == "CHANGES_REQUESTED":
             item["action"] = "address review feedback"
-        elif item["ci_failing"]:
+        elif item["ci"] in FAILING:
             item["action"] = "fix failing CI"
-        elif pr["reviewDecision"] == "APPROVED":
+        elif pr["reviewDecision"] == "APPROVED" and item["ci"] == "SUCCESS":
             item["action"] = "approved, ready to merge"
         elif item["overdue"] and not any(parse_time(r["submittedAt"]) >= since for r in reviews):
             item["action"] = "reviewers are past the target, nudge or reassign them"
@@ -179,18 +181,16 @@ def collect(me: str, now: datetime) -> dict[str, list[dict]]:
             continue
         shepherd.append(item)
 
-    for items in (review, rereview):
+    for items in (review, rereview, shepherd):
         items.sort(key=lambda e: (not e["overdue"], e["priority"], -e["waited"]))
     return {"Reviews to give": review, "Re-reviews after new commits": rereview, "PRs you shepherd": shepherd}
 
 
-def line(e: dict, show_wait: bool) -> str:
-    flags = [f"P{e['priority']}"]
-    if show_wait:
-        flags.append(f"waiting {e['waited']:.1f} of {TARGET_DAYS[e['priority']]} business days")
-        if e["overdue"]:
-            flags.insert(0, "OVERDUE")
-    if e["ci_failing"]:
+def line(e: dict) -> str:
+    flags = [f"P{e['priority']}", f"waiting {e['waited']:.1f} of {TARGET_DAYS[e['priority']]} business days"]
+    if e["overdue"]:
+        flags.insert(0, "OVERDUE")
+    if e["ci"] in FAILING:
         flags.append("CI failing")
     flags.append(f"{e['size']} lines")
     text = f"- [ ] [#{e['number']}]({e['url']}) {e['title']} (@{e['author']}): {', '.join(flags)}"
@@ -206,7 +206,7 @@ def main() -> None:
     out = [f"# Review todo for @{me}", "", f"{REPO}, generated {now:%Y-%m-%d %H:%M} UTC"]
     for title, items in collect(me, now).items():
         out += ["", f"## {title} ({len(items)})", ""]
-        out += [line(e, title != "PRs you shepherd") for e in items] or ["Nothing waiting."]
+        out += [line(e) for e in items] or ["Nothing waiting."]
     text = "\n".join(out) + "\n"
     if args.output:
         args.output.expanduser().write_text(text, encoding="utf-8")
