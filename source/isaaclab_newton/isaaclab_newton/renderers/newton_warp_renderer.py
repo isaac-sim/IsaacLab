@@ -264,10 +264,6 @@ class NewtonCameraRenderData:
         )
 
 
-# Compatibility alias for existing imports.
-RenderData = NewtonCameraRenderData
-
-
 class NewtonWarpRenderer(BaseRenderer):
     """Newton tiled camera renderer, ray traced with Warp or, for :class:`NewtonOptixRendererCfg`, OptiX."""
 
