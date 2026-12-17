@@ -6,7 +6,6 @@
 
 import argparse
 import contextlib
-import importlib.util
 import logging
 import os
 import sys
@@ -290,10 +289,6 @@ def main():
             "--reset_sim_buffer_each_episode is only supported with a single environment (--num_envs 1). "
             f"Got num_envs={num_envs}. Use --num_envs 1 or disable --reset_sim_buffer_each_episode."
         )
-
-    if importlib.util.find_spec("isaaclab_mimic") is not None:
-        importlib.import_module("isaaclab_mimic.envs")
-        importlib.import_module("isaaclab_mimic.locomanipulation_sdg.envs")
 
     env_cfg, _ = resolve_task_config(env_name, "")
     env_cfg.scene.num_envs = num_envs

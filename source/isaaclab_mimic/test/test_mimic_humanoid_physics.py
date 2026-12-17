@@ -79,7 +79,7 @@ def test_gr1t2_mimic_environment_constructs_tasks_without_backend_preparation(mo
 
 
 def test_humanoid_sdg_task_uses_ovphysx() -> None:
-    """The steering wheel environment uses standalone PhysX with the robot camera."""
+    """The steering wheel task selects OVPhysX and rejects unsupported physics presets."""
     from isaaclab_ov.physics import OvPhysxCfg
 
     import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401 -- registers the SDG task ID

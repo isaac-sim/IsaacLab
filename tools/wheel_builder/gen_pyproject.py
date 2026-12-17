@@ -13,6 +13,7 @@ requirements end up in the wheel metadata.
 
 import re
 import sys
+from pathlib import Path
 
 import tomllib
 
@@ -146,6 +147,13 @@ lines.append("]")
 lines.append("")
 lines.append("[project.scripts]")
 lines.append('isaaclab = "isaaclab.__main__:main"')
+lines.append("")
+# The aggregate wheel bundles Mimic without installing its distribution metadata.
+with (Path(root_pyproject_path).parent / "source/isaaclab_mimic/pyproject.toml").open("rb") as f:
+    task_entries = tomllib.load(f)["project"]["entry-points"]["isaaclab.tasks"]
+lines.append('[project.entry-points."isaaclab.tasks"]')
+for name, module in task_entries.items():
+    lines.append(f'{name} = "{module}"')
 lines.append("")
 lines.append("[project.optional-dependencies]")
 for name, dep_list in opt_deps.items():
