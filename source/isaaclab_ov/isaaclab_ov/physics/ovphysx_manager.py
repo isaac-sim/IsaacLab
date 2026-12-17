@@ -642,11 +642,13 @@ class OvPhysxManager(PhysicsManager):
         before replacing the attached stage so listeners discard stale bindings.
         """
         if not soft:
-            # A recording restores poses and velocities, but not solver contacts.
-            # Forward-only projections at the same physics step share a single reload.
-            step = self._sim.get_physics_step_count() if self._sim is not None else 0
-            if self._last_reset_step is not None and self._last_reset_step != step:
-                self._request_stage_reload()
+            # Ordinary resets must preserve live contacts and camera leases. Replay
+            # restores poses and velocities but needs fresh solver contacts.
+            if self._cfg.reload_stage_on_reset and self._sim is not None:
+                step = self._sim.get_physics_step_count()
+                if self._last_reset_step is not None and self._last_reset_step != step:
+                    self._request_stage_reload()
+                self._last_reset_step = step
             if not self._warmup_done:
                 if self.backend is not None and self.backend.stage is not None:
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
@@ -654,7 +656,6 @@ class OvPhysxManager(PhysicsManager):
             elif not self.backend.owns_scene:
                 self._initialize_physics_consumers()
             self.dispatch_event(PhysicsEvent.PHYSICS_READY, payload={})
-            self._last_reset_step = step
         self.kinematics_dirty = True
         self._scene_data_backend.transforms_timestamp += 1
         self._scene_data_backend.geometry_timestamp += 1

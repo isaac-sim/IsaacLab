@@ -129,7 +129,7 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
 
     class_type: type | str = "{DIR}.g1_locomanipulation_sdg_env:G1LocomanipulationSDGEnv"
     # SDG uses OVPhysX for movable table collisions and replay of recorded contacts.
-    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=OvPhysxCfg())
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=OvPhysxCfg(reload_stage_on_reset=True))
 
     # Scene settings
     scene: G1LocomanipulationSDGSceneCfg = G1LocomanipulationSDGSceneCfg(num_envs=1, env_spacing=2.5)

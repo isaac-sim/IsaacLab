@@ -58,6 +58,13 @@ class OvPhysxCfg(PhysicsCfg):
 
     class_type = "{DIR}.ovphysx_manager:OvPhysxManager"
 
+    reload_stage_on_reset: bool = field(default=False, kw_only=True)
+    """Reload the stage on a non-soft reset after physics advances.
+
+    Enable this for independent recording replays to clear solver contact history.
+    Reloading invalidates physics and camera bindings and requires exclusive access to the stage.
+    """
+
     cooked_collider_cache_dir: str | None = DEFAULT_COOKED_COLLIDER_CACHE_DIR
     """Directory for the OVPhysX cooked-collider cache, defaulting to a per-user directory under the
     system temporary directory. Set to ``None`` to use the runtime default.
