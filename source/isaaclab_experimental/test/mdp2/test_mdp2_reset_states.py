@@ -829,22 +829,23 @@ def test_stored_goals_restore_in_subtasks_and_when_their_task_starts():
             assert torch.equal(state.arrays[goal].torch, restored), (backend, path)
 
 
-def test_episodes_that_restore_a_goal_are_credited_with_their_progress():
-    """The outcome is read before the progress of the ended episode restarts, also when a goal is restored."""
+@pytest.mark.parametrize("succeeded", [mdp2.progress.done, mdp2.quantities.success], ids=["progress", "quantity"])
+def test_episodes_that_restore_a_goal_are_credited_with_their_progress(succeeded):
+    """Credit the ended episode before resetting its progress and restoring the next goal."""
     states = {
         "joint_pos": torch.tensor([[0.5], [-0.5]], device=DEVICE),
-        "goal": torch.tensor([1.5, 1.5], device=DEVICE),
+        "goal": torch.tensor([1.0, 0.0], device=DEVICE),
     }
     sampler = ResetStateSamplerCfg(history_length=8, scores=[BetaSamplingScoreCfg(target=1.0)])
     event = mdp2.Event(
         mdp.reset_to_states,
-        inputs={"succeeded": mdp2.progress.done, **ENDED},
+        inputs={"succeeded": succeeded, **ENDED},
         outputs={"joint_pos": robot.joint_pos, "goal": mdp2.commands.goal},
         params={"source": mdp.FromTensors(states), "shared": True, "sampler": sampler},
     )
     task = mdp2.TaskCfg(
         commands={"goal": mdp2.Command(sample_goal)},
-        quantities={"success": mdp2.Quantity(positive, inputs={"joint_pos": robot.joint_pos})},
+        quantities={"success": mdp2.Quantity(mdp.value, inputs={"value": mdp2.commands.goal})},
         terminations={"end": mdp2.Termination(always, inputs={"joint_pos": robot.joint_pos}, time_out=True)},
         events={"reset": event},
         done=mdp2.quantities.success,
