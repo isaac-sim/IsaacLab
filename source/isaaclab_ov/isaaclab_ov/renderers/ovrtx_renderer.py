@@ -2376,6 +2376,7 @@ class OVRTXRenderer(BaseRenderer):
             return
         stream = self._warp_device.stream
         producers = {producer for _, producer, _ in pending.values() if producer != stream}
+        # A Torch stream may still be writing marker poses when Warp queues the conversion kernel.
         for producer in producers:
             stream.wait_stream(producer)
 
@@ -2387,6 +2388,7 @@ class OVRTXRenderer(BaseRenderer):
                 del pending[self._body_transforms]
                 continue
             timestamp = self._sdp.backend.transforms_timestamp if batch.has_bodies else None
+            # Prevent producers from overwriting borrowed poses while the conversion kernel still reads them.
             for producer in producers:
                 producer.wait_stream(stream)
             batch.write(self, matrices, stream)
@@ -2875,6 +2877,7 @@ class _TransformBatch:
         elif self.asynchronous:
             self.writes.submit(self.binding, matrices, stream)
         else:
+            # write() waits for completion. DataAccess.ASYNC lets OVRTX borrow the matrices until then.
             self.binding.write(matrices, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
 
 
