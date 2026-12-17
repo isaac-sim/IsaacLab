@@ -1,1 +1,1 @@
-# Isaac Lab Isaac Sim (Kit) integration (deprecated in 3.1)
+# Isaac Lab Isaac Sim integration (reserved for future use)

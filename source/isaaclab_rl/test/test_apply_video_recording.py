@@ -34,8 +34,6 @@ from isaaclab_rl.entrypoints.common import (
 
 from isaaclab_tasks.utils import setup_preset_cli
 
-_KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
-
 
 @pytest.fixture(autouse=True)
 def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,8 +90,8 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
 
         return FakeLauncher
 
-    for launcher_type in (_KIT_LAUNCHER, OVRTXRendererCfg.launcher_type):
-        monkeypatch.setattr(launcher_type.replace(":", "."), fake_launcher(launcher_type))
+    launcher_type = OVRTXRendererCfg.launcher_type
+    monkeypatch.setattr(launcher_type.replace(":", "."), fake_launcher(launcher_type))
     return started
 
 
@@ -165,7 +163,7 @@ def test_video_source_resolves_against_the_visualizer_selection(launches, cli, e
     # configured visualizer stays as configured for a later launch
     assert all(cfg.eye == view_cfg.eye for cfg in env_cfg.sim.visualizer_cfgs)
     assert not view_cfg.headless
-    # recording from a visualizer starts no Kit or OVRTX runtime
+    # recording from a visualizer starts no OVRTX runtime
     assert not launches
     # a launch with a SimulationCfg leaves no selection behind for configs built afterwards
     assert type(env_cfg.sim)(physics=NewtonCfg()).visualizer_cfgs.backend == []

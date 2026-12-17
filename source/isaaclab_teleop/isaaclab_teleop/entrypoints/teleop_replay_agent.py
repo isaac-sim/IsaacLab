@@ -436,13 +436,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     validate_ovxr_presentation_args(parser, args_cli, using_ovxr=args_cli.ovxr)
     sys.argv = [sys.argv[0]] + hydra_overrides
 
-    # Enable external camera rendering by default so the replay mimics the production teleop env (perf
-    # parity with live camera rendering); ``--disable_external_cameras`` turns it off. The
-    # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher.
-    # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
-    args_cli.enable_cameras = not args_cli.disable_external_cameras
-
     # Resolve CLI profile names once; runtime construction receives a path or None.
     if args_cli.ovxr and args_cli.cloudxr_env is None:
         args_cli.cloudxr_env = "cloudxrjs"
@@ -1108,9 +1101,9 @@ def _prepare_env_cfg(
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
         env_cfg = prepare_ovxr_launch(env_cfg, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
     # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+    configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
+        reject_ovxr_runtime_conflicts(configs)
     elif env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
         raise ValueError(
             f"Task '{task}' sets isaac_teleop.target_frame_prim_path"

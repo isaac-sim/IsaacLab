@@ -6,12 +6,9 @@
 """Backend interface and data formats for the scene data provider.
 
 These types live in :mod:`isaaclab.scene_data` rather than
-:mod:`isaaclab.scene` so that physics backends (``isaaclab_isaacsim``,
-``isaaclab_newton``) can subclass :class:`SceneDataBackend` without pulling
-:mod:`isaaclab.scene` into the Kit launcher pre-launch import chain.
-``KitLauncher._create_app`` pops ``*lab*`` modules from ``sys.modules``
-during Kit init and any submodule imported during that window ends up
-orphaned from its parent's ``__dict__`` after restoration.
+:mod:`isaaclab.scene` so that physics backends (``isaaclab_newton``,
+``isaaclab_ov``) can subclass :class:`SceneDataBackend` without importing
+:mod:`isaaclab.scene`.
 """
 
 from __future__ import annotations

@@ -377,9 +377,7 @@ Visualize the results of the trained policy by running the following command, us
 Demo 3: Data Generation and Policy Training for Humanoid Robot Locomanipulation with Unitree G1
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-This example combines G1 manipulation and navigation. First generate pick-and-place
-data, then add a route between two locations. The robot picks up the object at
-point A, walks to point B, and places it there.
+This example generates G1 pick-and-place data and trains a policy on it.
 
 .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_g1_steering_wheel_pick_place.gif
    :width: 100%
@@ -517,108 +515,35 @@ Visualize the trained policy performance:
    * Behavior Cloning (BC) policy success is typically 75-85% (evaluated on 50 rollouts) when trained on 1000 generated demonstrations for 2000 epochs (default), depending on demonstration quality. Training takes approximately 40 minutes on a RTX ADA 6000.
    * **Recommendation:** Train for 2000 epochs with 1000 generated demonstrations, and **evaluate multiple checkpoints saved between the 1000th and 2000th epochs** to select the best-performing policy. Testing various epochs is essential for finding optimal performance.
 
-.. _generate-the-dataset-with-manipulation-and-point-to-point-navigation:
-
-Generate the dataset with manipulation and point-to-point navigation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-To create a comprehensive locomanipulation dataset that combines both manipulation and navigation capabilities, you can generate a navigation dataset using the manipulation dataset from the previous step as input.
-
-.. tip::
-
-   **Skip data generation:** A pre-made locomanipulation dataset in LeRobot format is available on
-   Hugging Face at `nvidia/g1_locomanip_dataset <https://huggingface.co/datasets/nvidia/g1_locomanip_dataset>`__.
-   Downloading it lets you skip this section and the dataset conversion step, proceeding directly to
-   **Finetune the policy** below.
-
-   Download and unzip the dataset:
-
-   .. code:: bash
-
-      hf download nvidia/g1_locomanip_dataset --repo-type dataset --local-dir ./datasets/g1_locomanip_hf
-      unzip ./datasets/g1_locomanip_hf/*.zip -d ./datasets/
-
-   The archive extracts to ``./datasets/g1_simple_high_var_lerobot/``.
-   Use this path as the ``--dataset-path`` in the finetuning step.
-   Policies trained on this dataset require ``--policy_quat_format wxyz`` at rollout time.
-
-.. list-table::
-   :widths: 50 50
-   :header-rows: 0
-
-   * - .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/g1_locomanip_no_obstacles.gif
-         :height: 260px
-         :align: center
-         :alt: G1 locomanipulation data generation without obstacles
-
-         Default: no obstacles (open scene).
-     - .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/g1_locomanip_with_obstacles.gif
-         :height: 260px
-         :align: center
-         :alt: G1 locomanipulation data generation with forklift obstacles
-
-         With 8 forklift obstacles and ``--randomize_placement`` enabled.
-
-The locomanipulation dataset generation process takes the previously generated manipulation dataset and creates scenarios where the robot must navigate from one location to another while performing manipulation tasks. This creates a more complex dataset that includes both locomotion and manipulation behaviors.
-
-To generate the locomanipulation dataset, use the following command:
-
-.. code:: bash
-
-   uv run python \
-       scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
-       --device cpu \
-       --kit_args="--enable isaacsim.replicator.experimental.mobility_gen" \
-       --task="Isaac-G1-SteeringWheel-Locomanipulation" \
-       --dataset ./datasets/generated_dataset_g1_locomanip.hdf5 \
-       --num_runs 1 \
-       --lift_step 60 \
-       --navigate_step 130 \
-       --output_file ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 \
-       --randomize_placement \
-       --visualizer newton
-
-.. note::
-
-   The input dataset (``--dataset``) should be the manipulation dataset generated in the previous step. You can specify any output filename using the ``--output_file`` parameter.
-
-The key parameters for locomanipulation dataset generation are:
-
-* ``--lift_step 60``: Number of steps for the lifting phase of the manipulation task. This should mark the point immediately after the robot has grasped the object.
-* ``--navigate_step 130``: Number of steps for the navigation phase between locations. This should mark the point where the robot has lifted the object and is ready to walk.
-* ``--output_file``: Name of the output dataset file
-
-.. note::
-
-   You can change the number of obstacles (forklifts and boxes) in the scene by editing the locomanipulation SDG environment configuration. In ``source/isaaclab_mimic/isaaclab_mimic/locomanipulation_sdg/envs/g1_locomanipulation_sdg_env.py``, set the module-level constants ``NUM_FORKLIFTS`` and ``NUM_BOXES`` to the desired counts. Use ``--randomize_placement`` when running :file:`generate_data.py` to randomize obstacle and fixture positions each run.
-
-This process creates a dataset where the robot performs the manipulation task at different locations, requiring it to navigate between points while maintaining the learned manipulation behaviors. The resulting dataset can be used to train policies that combine both locomotion and manipulation capabilities.
-
-.. note::
-
-   You can visualize the robot trajectory results with the following script command:
-
-   .. code:: bash
-
-      uv run python scripts/imitation_learning/locomanipulation_sdg/plot_navigation_trajectory.py --input_file datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 --output_dir /PATH/TO/DESIRED_OUTPUT_DIR
-
-The data generated from this locomanipulation pipeline can also be used to finetune an imitation learning policy using GR00T N1.5.
-The following steps describe how to install GR00T, convert the dataset to LeRobot format, finetune the policy, and run rollouts in Isaac Lab.
 
 .. _finetune-groot-n15-for-locomanipulation:
 
-Finetune GR00T N1.5 policy for locomanipulation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+G1 navigation recordings and GR00T N1.5 tools
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Prerequisites:** Generate the locomanipulation dataset using the command in the previous section (e.g. ``generated_dataset_g1_locomanipulation_sdg.hdf5``).
-The conversion step accepts a directory of SDG HDF5 files, so you may group multiple ``generate_data.py`` outputs together — but the directory must contain **only** SDG outputs, not other HDF5 files from earlier steps (e.g. ``dataset_annotated_g1_locomanip.hdf5`` or ``generated_dataset_g1_locomanip.hdf5``).
+You can plot existing G1 steering-wheel recordings, convert them to LeRobot format and
+serve a policy without launching the simulator. Use HDF5 files from the original
+locomanipulation SDG workflow. The steering-wheel generator and simulator rollout
+are no longer included.
 
-Install GR00T in a separate environment (uv)
-""""""""""""""""""""""""""""""""""""""""""""
+Plot a recorded navigation trajectory
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-GR00T N1.5 and Isaac Lab require incompatible NumPy and Transformers versions. Keep the
-simulator in the Isaac Lab environment and run conversion, training, and policy serving in
-a separate GR00T environment. Rollout communicates with the policy server over localhost.
+Run this command from the Isaac Lab repository root. The plotter only needs h5py and Matplotlib.
+
+.. code:: bash
+
+   uv run --no-project --with h5py --with matplotlib python \
+       scripts/imitation_learning/locomanipulation_sdg/plot_navigation_trajectory.py \
+       --input_file ./datasets/locomanip_sdg/recording.hdf5 --output_dir ./plots
+
+Use ``--demo_filter demo_0`` to select one demonstration.
+
+Install GR00T in a separate environment
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+GR00T N1.5 and Isaac Lab require different NumPy and Transformers versions.
+Use a separate environment for conversion, training and policy serving.
 
 Start from the **IsaacLab repository root**. The following commands create a sibling GR00T
 checkout and save absolute paths for the later steps. Keep these variables in the shell,
@@ -670,29 +595,25 @@ pre-built wheels for both x86_64 and aarch64 systems, including DGX Spark.
 
    Run GR00T commands with ``uv run --no-project --python "$GR00T_PYTHON"`` as shown below.
    ``--no-sync`` alone does not select the GR00T interpreter or bypass install-time overrides.
-   If an earlier shared installation changed Isaac Lab's dependencies, restore that
-   environment with ``uv sync --extra mimic`` before rollout.
 
 The compiled PyTorch3D extension is intentionally disabled here because GR00T N1.5 uses only
 ``pytorch3d.transforms``. This avoids compiling unused CUDA renderers and supports systems where
 the extension cannot be linked, including aarch64 Blackwell systems.
 
-Convert dataset to LeRobot format
-"""""""""""""""""""""""""""""""""
+Convert recordings to LeRobot format
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-GR00T N1.5 expects data in LeRobot format. From the **IsaacLab** repository root, run the conversion script. ``<input_dir>`` is a directory containing one or more SDG ``.hdf5`` files produced by ``generate_data.py`` (and **no other HDF5 files**). ``<output_path>`` is the LeRobot-format output directory (e.g. ``./datasets/datasets_train_200_lerobot``). Episodes with very low object displacement are skipped.
+Put only the SDG recordings in the input directory. The converter skips episodes with very
+little object movement. The converter uses PyAV from Isaac-GR00T to encode H.264 video. Use the same camera resolution
+for all recordings in the input directory. Keep recordings made with ``--high_res_video`` separate.
+The encoder repeats the final row or column for odd image dimensions.
+
+Allow enough free space to stage a full export. Re-exporting replaces the ``data``, ``videos`` and
+``meta`` folders, including old episodes and the cached GR00T normalization file ``meta/stats.json``.
+Files outside those folders are preserved.
 
 .. code:: bash
 
-   uv run --no-project --python "$GR00T_PYTHON" \
-       "$GR00T_SCRIPTS/convert_dataset.py" <input_dir> <output_path>
-
-Example — move the SDG output into its own directory first so the converter only sees SDG files:
-
-.. code:: bash
-
-   mkdir -p ./datasets/locomanip_sdg
-   mv ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 ./datasets/locomanip_sdg/
    uv run --no-project --python "$GR00T_PYTHON" \
        "$GR00T_SCRIPTS/convert_dataset.py" ./datasets/locomanip_sdg ./datasets/datasets_train_200_lerobot
 
@@ -721,7 +642,7 @@ See the GR00T N1.5 repository documentation for additional training options.
 
    **Skip finetuning:** A pre-trained GR00T N1.5 checkpoint for this task is available on
    Hugging Face at `nvidia/g1_locomanip_finetune <https://huggingface.co/nvidia/g1_locomanip_finetune>`__.
-   Downloading it lets you skip the finetuning step and proceed directly to rollout.
+   Downloading it lets you skip the finetuning step and serve the published policy.
 
    Download and unzip the checkpoint:
 
@@ -732,13 +653,12 @@ See the GR00T N1.5 repository documentation for additional training options.
 
    The archive extracts to ``./checkpoints/g1_locomanip_finetune_20260129_231610/``.
    Use ``./checkpoints/g1_locomanip_finetune_20260129_231610/checkpoint-20000`` as the ``--model_path``
-   in the server command below. This checkpoint requires ``--policy_quat_format wxyz`` on the rollout client.
+   in the server command below. For this checkpoint, send pose quaternions in ``wxyz`` order.
 
-Rollout the policy in Isaac Lab
-"""""""""""""""""""""""""""""""
+Serve a policy
+^^^^^^^^^^^^^^
 
-Start the policy server in the **GR00T environment**, supplying an absolute path to your
-finetuned checkpoint. Wait for ``Server is ready and listening`` before starting rollout:
+Start the policy server with an absolute checkpoint path.
 
 .. code:: bash
 
@@ -746,169 +666,22 @@ finetuned checkpoint. Wait for ``Server is ready and listening`` before starting
        "$GR00T_SCRIPTS/serve_policy.py" \
        --model_path <absolute_checkpoint_directory> --embodiment_tag new_embodiment
 
-In a **second terminal**, from the **IsaacLab repository root**, run the simulator with
-the static manipulation dataset (used for scene/demo setup) and the task name. The two
-``--with`` options supply only the lightweight messaging dependencies; the simulator does
-not import GR00T, Transformers, or GR00T's dataset schema through the policy client:
+The server listens on localhost port 5555 by default. Use it only on a trusted local
+connection. In a second terminal at the Isaac Lab repository root, check the server
+with the standalone client. The client needs NumPy, msgpack and pyzmq.
 
 .. code:: bash
 
-   uv run --extra mimic --with msgpack==1.2.3 --with pyzmq==27.2.0 \
-       python scripts/imitation_learning/locomanipulation_sdg/gr00t/rollout_policy.py \
-       --policy_host 127.0.0.1 \
-       --dataset ./datasets/generated_dataset_g1_locomanip.hdf5 \
-       --demo demo_0 \
-       --output_file ./datasets/rollout_output.hdf5 \
-       --task Isaac-G1-SteeringWheel-Locomanipulation \
-       --device cpu \
-       --visualizer newton
+   cd scripts/imitation_learning/locomanipulation_sdg/gr00t
+   uv run --no-project --with numpy --with msgpack==1.2.3 --with pyzmq==27.2.0 \
+       python - <<'PY'
+   from policy_client import PolicyClient
 
-Optional arguments include ``--randomize_placement`` and ``--policy_quat_format wxyz`` (use if your checkpoint was trained with wxyz quaternion format).
-Use ``--max_steps 32`` for a bounded smoke run. ``--policy_port`` defaults to 5555 and
-``--policy_timeout_ms`` defaults to 15000. A timeout raises an error instead of hanging
-the simulator. Stop the server with Ctrl-C when finished. It binds to localhost by default;
-its protocol is intended for a trusted local connection.
+   with PolicyClient() as client:
+       client.ping()
+       print("G1 policy server is ready")
+   PY
 
-The legacy ``--model_path`` rollout option remains available for custom compatible
-environments, but the standard Isaac Lab environment requires the server/client workflow.
-
-.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_sdg_disjoint_nav_groot_policy_4x.gif
-   :width: 100%
-   :align: center
-   :alt: Simulation rollout of GR00T N1.5 policy finetuned for locomanipulation
-   :figclass: align-center
-
-   Simulation rollout of GR00T N1.5 policy finetuned for locomanipulation.
-
-The policy shown above uses the camera image, hand poses, hand joint positions, object pose, and base goal pose as inputs.
-The output of the model is the target base velocity, hand poses, and hand joint positions for the next several timesteps.
-
-Integrating 3D Gaussian Splatting into SDG
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-This section extends
-:ref:`locomanipulation SDG <generate-the-dataset-with-manipulation-and-point-to-point-navigation>`
-by replacing the synthetic background with a 3D Gaussian Splatting (NuRec) scene. The workflow
-takes a manipulation dataset as input and produces a combined navigation and manipulation
-dataset as an HDF5 file. The navigation replay happens in a neurally-reconstructed environment,
-and an ego-centric camera captures the result, producing more realistic training data.
-For more info on NuRec rendering in Isaac Sim, see
-`Neural Volume Rendering <https://docs.isaacsim.omniverse.nvidia.com/latest/assets/usd_assets_nurec.html>`__
-for details.
-
-.. note::
-
-   This section focuses on data generation with a 3DGS background. To train a policy on the
-   generated data, see :ref:`Finetune GR00T N1.5 policy for locomanipulation <finetune-groot-n15-for-locomanipulation>`.
-
-.. note::
-
-   The locomanipulation SDG pipeline currently runs a single environment. Parallel environment
-   support is not yet available for this workflow.
-
-Setup: downloading example assets
-"""""""""""""""""""""""""""""""""
-
-We provide a sample asset, ``hand_hold-voyager-babyboom``, on
-`Hugging Face <https://huggingface.co/datasets/nvidia/PhysicalAI-Robotics-NuRec/tree/main>`__.
-
-Log in to Hugging Face:
-
-.. code:: bash
-
-   hf auth login --token <your_huggingface_access_token>
-
-Download the required USDZ stage file and occupancy maps:
-
-.. code:: bash
-
-   hf download nvidia/PhysicalAI-Robotics-NuRec \
-      hand_hold-voyager-babyboom/particle_sh_optimized.usdz \
-      hand_hold-voyager-babyboom/occupancy_map.png \
-      hand_hold-voyager-babyboom/occupancy_map.yaml \
-      --repo-type dataset \
-      --local-dir <PATH_TO_USD_ASSET>
-
-Asset requirements
-""""""""""""""""""
-
-If you are using custom 3D Gaussian assets, ensure they meet these specifications to be
-compatible with the SDG pipeline:
-
-- The scene has sufficient free space (e.g. 5m x 5m) for asset placement and robot navigation.
-- The ground surface is aligned with the z=0 plane, as the pipeline assumes this elevation for
-  object placement.
-- An occupancy map is required for path planning.
-
-Generating the dataset
-""""""""""""""""""""""
-
-Before proceeding, ensure you have generated a manipulation dataset or downloaded the sample
-dataset provided in the
-:ref:`Generate the manipulation dataset <generate-the-manipulation-dataset>` section.
-
-At runtime, the script adds a ground plane at ``z=0`` to
-the scene. It then proceeds through four stages:
-
-1. **Pick**: The robot picks up an object at the start location by replaying the manipulation
-   trajectory. ``--lift_step`` marks the end of this stage (immediately after grasp).
-2. **Navigate**: The robot travels to the target location using occupancy-map path planning and
-   its locomotion policy. ``--navigate_step`` marks the end of this stage (when the robot is in
-   place to release the object).
-3. **Place**: The robot places the object at the target location, completing the trajectory.
-4. **Record**: Joint states, poses, and the ego-centric video are saved to the HDF5 file
-   specified by ``--output_file``.
-
-Run the generation command:
-
-.. code:: bash
-
-   uv run --extra mimic python scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
-       --device cpu \
-       --kit_args="--enable isaacsim.replicator.experimental.mobility_gen" \
-       --task="Isaac-G1-SteeringWheel-Locomanipulation" \
-       --dataset <DATASET_FOLDER>/dataset_annotated_g1_locomanip.hdf5 \
-       --num_runs 1 \
-       --lift_step 60 \
-       --navigate_step 130 \
-       --output_file <DATASET_FOLDER>/generated_dataset_g1_locomanipulation_sdg_nurec.hdf5 \
-       --background_usd_path <PATH_TO_USD_ASSET>/hand_hold-voyager-babyboom/particle_sh_optimized.usdz \
-       --background_occupancy_yaml_file <PATH_TO_USD_ASSET>/hand_hold-voyager-babyboom/occupancy_map.yaml \
-       --high_res_video
-
-To inspect the run in a window, add ``--viz newton``; adjust the perspective camera, or switch
-the viewport to the robot camera view for clearer visualization.
-
-The key parameters are:
-
-- ``--background_usd_path``: Path to the 3D Gaussian NuRec USD asset.
-- ``--background_occupancy_yaml_file``: Path to the NuRec occupancy map file.
-- Placement randomization is enabled automatically when a NuRec scene is used.
-- ``--high_res_video``: Capture the ego-centric camera at 512×320 instead of the default
-  256×160.
-
-When the run completes successfully, an HDF5 dataset is generated containing camera
-observations. Install FFmpeg-enabled OpenCV, then convert the ego-centric camera view to MP4:
-
-.. code:: bash
-
-   uv pip install opencv-python
-
-   uv run --extra mimic python scripts/tools/hdf5_to_mp4.py \
-      --input_file <DATASET_FOLDER>/generated_dataset_g1_locomanipulation_sdg_nurec.hdf5 \
-      --output_dir <DATASET_FOLDER>/ \
-      --input_keys robot_pov_cam \
-      --video_width 512 \
-      --video_height 320
-
-Set ``--video_width`` and ``--video_height`` to match the resolution captured during
-generation: 512×320 with ``--high_res_video``, or 256×160 without it.
-
-.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_sdg_gaussian_background_2x.webp
-   :width: 100%
-   :align: center
-   :alt: locomanipulation SDG with a 3D Gaussian background
-   :figclass: align-center
-
-The figure above shows recorded ego-centric camera views in the 3D Gaussian background
-when the robot replays the pick and place trajectory and navigates to the target location.
+Use ``PolicyClient`` as a context manager for repeated calls to ``get_action``.
+The G1 data configuration in ``data_config.py`` defines the state, camera and action keys.
+Press Ctrl-C in the server terminal to stop serving.

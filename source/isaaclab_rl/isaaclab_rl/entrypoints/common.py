@@ -45,7 +45,7 @@ RUN_MANIFEST_FILENAME = "run.json"
 RUN_MANIFEST_VERSION = 1
 CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
-_PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
+_PHYSICS_BACKEND_NAMES = {"OvPhysxCfg": "ovphysx"}
 _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
 
@@ -307,18 +307,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
     )
 
 
-def enable_cameras_for_video(args_cli: argparse.Namespace) -> None:
-    """Enable camera rendering when sensor capture is requested.
-
-    Video recording needs no flag: :func:`~isaaclab.app.launch_simulation` enables the rendering its source needs.
-
-    Args:
-        args_cli: Parsed command-line arguments.
-    """
-    if getattr(args_cli, "capture_env_sensors", 0) > 0:
-        args_cli.enable_cameras = True
-
-
 def set_hydra_args(hydra_args: list[str]) -> None:
     """Replace ``sys.argv`` with the arguments intended for Hydra.
 
@@ -371,8 +359,8 @@ def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
             env_cfg.export_io_descriptors = True
         else:
             logger.warning("IO descriptors are only supported for manager-based RL environments; none are exported.")
-    # --deterministic is a Kit launcher flag, so it only reaches carb settings on its own. Record the
-    # request on the resolved physics config; each backend translates and validates it at startup.
+    # Record the --deterministic request on the resolved physics config; each backend translates and
+    # validates it at startup.
     request_determinism(args_cli, env_cfg)
 
 
@@ -505,8 +493,7 @@ def _renderer_name(env_cfg: Any) -> str | None:
 
     Only configs whose class declares ``renderer_cfg`` are read. Probing every attribute with
     :func:`getattr` instead would resolve lazily evaluated config values, notably the
-    ``ResolvableString`` class handles, which imports Kit modules before
-    :class:`~isaaclab_isaacsim.app.KitLauncher` starts and breaks the Isaac Sim runtime.
+    ``ResolvableString`` class handles, which would import backend modules before the simulation runtime starts.
     """
     for container in (env_cfg, getattr(env_cfg, "scene", None)):
         for value in vars(container).values() if container is not None else ():

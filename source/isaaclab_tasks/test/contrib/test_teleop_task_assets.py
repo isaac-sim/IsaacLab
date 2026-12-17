@@ -69,12 +69,37 @@ def test_g1_hand_contact_sensors_resolve_to_rigid_hand_links(task):
     assert matched["left"].isdisjoint(matched["right"])
 
 
-def test_gr1t2_kinematics_urdf_matches_the_spawned_asset():
-    """The vendored Pink URDF must keep the spawned USD's movable joints and limits [rad]."""
-    from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import PickPlaceGR1T2EnvCfg
+@pytest.fixture(params=["gr1t2", "g1_inspire"])
+def pink_asset(request, tmp_path):
+    """Pair each spawned USD with the Pink model used for standalone control."""
+    if request.param == "g1_inspire":
+        from isaaclab_tasks.contrib.pick_place.inspire_kinematics import write_inspire_kinematics
+        from isaaclab_tasks.contrib.pick_place.pickplace_unitree_g1_inspire_hand_env_cfg import (
+            PickPlaceG1InspireFTPEnvCfg,
+        )
 
-    cfg = PickPlaceGR1T2EnvCfg()
-    stage = _open_asset(cfg.scene.robot.spawn.usd_path)
+        cfg = PickPlaceG1InspireFTPEnvCfg()
+        stage = _open_asset(cfg.scene.robot.spawn.usd_path)
+        action = cfg.actions.pink_ik_cfg
+        path = tmp_path / "inspire.urdf"
+        write_inspire_kinematics(stage, path)
+        action.controller.urdf_path = str(path)
+    else:
+        from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import (
+            PickPlaceGR1T2EnvCfg,
+            prepare_gr1t2_for_ovphysx,
+        )
+
+        cfg = PickPlaceGR1T2EnvCfg()
+        prepare_gr1t2_for_ovphysx(cfg)
+        stage = _open_asset(cfg.scene.robot.spawn.usd_path)
+        action = cfg.actions.upper_body_ik
+    return stage, action
+
+
+def test_kinematics_urdf_matches_the_spawned_asset(pink_asset):
+    """The Pink URDF must keep the spawned USD's movable joints and limits [rad]."""
+    stage, action = pink_asset
     usd_limits = {}
     for prim in Usd.PrimRange(stage.GetPseudoRoot(), Usd.TraverseInstanceProxies()):
         if prim.IsA(UsdPhysics.RevoluteJoint):
@@ -86,10 +111,7 @@ def test_gr1t2_kinematics_urdf_matches_the_spawned_asset():
         elif prim.IsA(UsdPhysics.Joint) and not prim.IsA(UsdPhysics.FixedJoint):
             pytest.fail(f"Unexpected non-revolute movable joint {prim.GetPath()}")
 
-    urdf_path = (
-        Path(__import__("isaaclab_tasks").__file__).parent
-        / "contrib/pick_place/assets/GR1T2_fourier_hand_6dof_kinematics.urdf"
-    )
+    urdf_path = action.controller.urdf_path
     urdf_limits = {}
     for joint in ET.parse(urdf_path).getroot().findall("joint"):
         if joint.get("type") == "fixed":
@@ -147,7 +169,7 @@ def test_gr1t2_mimic_conversion_matches_the_kinematics_urdf():
         ), name
 
 
-def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
+def test_kinematics_urdf_reproduces_the_asset_forward_kinematics(pink_asset):
     """Every URDF link must sit where the spawned USD's joint frames place it at an asymmetric pose [m, rad].
 
     Matching joint names and limits would not catch a moved joint origin or a reversed joint axis.
@@ -155,10 +177,7 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
     import numpy as np
 
     pin = pytest.importorskip("pinocchio")
-    from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import PickPlaceGR1T2EnvCfg
-
-    cfg = PickPlaceGR1T2EnvCfg()
-    stage = _open_asset(cfg.scene.robot.spawn.usd_path)
+    stage, action = pink_asset
 
     def joint_frame(position, orientation) -> np.ndarray:
         transform = np.eye(4)
@@ -185,8 +204,8 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
             )
 
     def usd_link_poses(angles: dict[str, float]) -> dict[str, np.ndarray]:
-        """Compose ``parent @ frame0 @ R(axis, angle) @ inv(frame1)`` from ``base_link``."""
-        poses = {"base_link": np.eye(4)}
+        """Compose ``parent @ frame0 @ R(axis, angle) @ inv(frame1)`` from the robot base."""
+        poses = {action.controller.base_link_name: np.eye(4)}
 
         def pose(link: str) -> np.ndarray:
             if link not in poses:
@@ -211,10 +230,7 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
     }
     expected = usd_link_poses(angles)
 
-    urdf_path = (
-        Path(__import__("isaaclab_tasks").__file__).parent
-        / "contrib/pick_place/assets/GR1T2_fourier_hand_6dof_kinematics.urdf"
-    )
+    urdf_path = action.controller.urdf_path
     model = pin.buildModelFromUrdf(str(urdf_path))
     data = model.createData()
     configuration = pin.neutral(model)
@@ -224,7 +240,7 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
         assert joint.nq == 1, name
         configuration[joint.idx_q] = angle
     pin.framesForwardKinematics(model, data, configuration)
-    base_inverse = data.oMf[model.getFrameId("base_link")].inverse()
+    base_inverse = data.oMf[model.getFrameId(action.controller.base_link_name)].inverse()
     for link, usd_pose in expected.items():
         assert model.existFrame(link), link
         urdf_pose = (base_inverse * data.oMf[model.getFrameId(link)]).homogeneous
@@ -232,10 +248,10 @@ def test_gr1t2_kinematics_urdf_reproduces_the_asset_forward_kinematics():
         assert np.linalg.norm(pin.log3(urdf_pose[:3, :3].T @ usd_pose[:3, :3])) < 5.0e-4, link
 
     # The pose must expose a reversed arm axis: negating any one arm joint moves its Pink wrist frame.
-    wrists = cfg.actions.upper_body_ik.target_eef_link_names
+    wrists = action.target_eef_link_names
     for side in ("left", "right"):
         wrist = wrists[f"{side}_wrist"]
-        arm_joints = [name for name in angles if re.fullmatch(rf"{side}_(shoulder|elbow|wrist)_\w+_joint", name)]
+        arm_joints = [name for name in angles if re.fullmatch(rf"{side}_(shoulder|elbow|wrist)(?:_\w+)?_joint", name)]
         assert len(arm_joints) == 7, arm_joints
         for name in arm_joints:
             reversed_pose = usd_link_poses(angles | {name: -angles[name]})[wrist]

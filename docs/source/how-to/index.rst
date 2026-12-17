@@ -50,7 +50,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -60,7 +60,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
    .. container:: guide-group
 
@@ -76,7 +76,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -86,7 +86,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -96,17 +96,17 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
          :doc:`Interacting with a surface gripper </source/how-to/run_surface_gripper>`
 
-         Configure a scene-owned Newton suction tool or operate an authored PhysX gripper.
+         Configure a scene-owned Newton suction tool.
 
          .. container:: guide-metadata
 
-            :guide-tag-newton:`Newton` :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag-newton:`Newton` :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -126,7 +126,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -136,7 +136,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -192,7 +192,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -222,7 +222,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -232,7 +232,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -384,7 +384,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -394,7 +394,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -446,7 +446,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -456,7 +456,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
    .. container:: guide-group
 
@@ -480,7 +480,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag-newton:`Newton` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX` :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -504,7 +504,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -605,10 +605,6 @@ How-to Guides
          :doc:`Mastering Omniverse for robotics </source/how-to/master_omniverse>`
 
          Find Omniverse workflows and resources relevant to Isaac Lab.
-
-         .. container:: guide-metadata
-
-            :guide-tag:`Isaac Sim`
 
       .. container:: guide-entry
 

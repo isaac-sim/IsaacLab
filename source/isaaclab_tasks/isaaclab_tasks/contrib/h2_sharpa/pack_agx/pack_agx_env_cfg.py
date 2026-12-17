@@ -8,7 +8,7 @@
 import math
 import os
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -25,14 +25,12 @@ from isaaclab.utils.tensor_processors import TensorProcessorCfg
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import apply_camera_response, phase_reward
 from isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg import (
-    LEFT_WRIST_CAMERA_CFG,
-    RIGHT_WRIST_CAMERA_CFG,
+    USD_ONLY_CLONING,
     ActionsCfg,
     H2TabletopSceneCfg,
     PolicyStateCfg,
+    spawn_kinematic_table,
 )
-
-from isaaclab_assets.sensors import H2_HEAD_CAMERA_CFG
 
 from .mdp import task_success
 
@@ -53,10 +51,14 @@ YAW_RANGE = math.radians(float(os.environ.get("PACK_AGX_YAW_RANGE_DEG", "10")))
 class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     """Independent H2 scene for packing an AGX Orin."""
 
+    # OVRTX renders the NuRec capture as bright tiles in env_0. Keep the replicated room and lights.
+    background = None
+
     table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(
             usd_path=TABLE_USD,
+            func=spawn_kinematic_table,
             scale=(1.07, 0.92, 1.12),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
             visual_material=sim_utils.PreviewSurfaceCfg(
@@ -95,6 +97,12 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
         prim_path="{ENV_REGEX_NS}/ProtectiveBox",
         spawn=sim_utils.UsdFileCfg(
             usd_path=PROTECTIVE_BOX_USD,
+            # A convex hull misses the thin box floor.
+            mesh_collision_props={
+                "/ProtectiveBox001/Collisions/ProtectiveBox001_Collider9": [
+                    sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="boundingCube")
+                ]
+            },
             visual_material_path=None,
             visual_material=sim_utils.PbrMdlCfg(
                 diffuse_color_constant=None,
@@ -113,6 +121,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     )
 
     overhead_strip = AssetBaseCfg(
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/overhead_strip",
         spawn=sim_utils.CylinderLightCfg(
             color=(1.0, 0.96, 0.90),
@@ -128,6 +137,7 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
     )
 
     table_bounce = AssetBaseCfg(
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/table_bounce",
         spawn=sim_utils.DiskLightCfg(
             color=(1.0, 0.96, 0.92),
@@ -139,10 +149,6 @@ class PackAgxOrinSceneCfg(H2TabletopSceneCfg):
             rot=(0.0, 1.0, 0.0, 0.0),
         ),
     )
-
-    front_camera = H2_HEAD_CAMERA_CFG.replace(height=240, width=320)
-    left_wrist_camera = LEFT_WRIST_CAMERA_CFG.replace(height=240, width=320)
-    right_wrist_camera = RIGHT_WRIST_CAMERA_CFG.replace(height=240, width=320)
 
 
 @configclass
@@ -237,6 +243,9 @@ class TerminationsCfg:
             "lift_hold_steps": 5,
             "align_hold_steps": 5,
             "seat_hold_steps": 5,
+            # MiniPc001's feet are 35.55 mm below its origin and the box floor is 36.04 mm below its origin.
+            "seat_z": 0.03555 - 0.03604,
+            "seat_z_tolerance": 0.002,
         },
     )
 
@@ -258,7 +267,6 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     scene: PackAgxOrinSceneCfg = PackAgxOrinSceneCfg(
         num_envs=1,
         env_spacing=10.0,
-        replicate_physics=False,
     )
     viewer: ViewerCfg = ViewerCfg(
         eye=(0.2, -0.2, 2.2),
@@ -273,7 +281,7 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     curriculum = None
 
-    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=PhysxCfg(gpu_max_num_partitions=32))
+    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=OvPhysxCfg(gpu_max_num_partitions=32))
     decimation = 4
     episode_length_s = 15.0
     # Return camera observations from the reset episode, not the previous one.

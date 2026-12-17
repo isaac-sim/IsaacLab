@@ -26,7 +26,6 @@ from ..common import (
     apply_env_overrides,
     apply_video_recording,
     create_isaaclab_env,
-    enable_cameras_for_video,
     pre_launch_video_config,
 )
 from .runner_rsl_rl import wrap_rsl_rl_env
@@ -55,7 +54,6 @@ def run(argv: list[str]) -> None:
     cfg, agent, checkpoint, checkpoint_path = load_legacy_task(args)
     apply_env_overrides(args, cfg)
     output = str(Path(checkpoint_path).parent)
-    enable_cameras_for_video(args)
     pre_launch_video_config(cfg, args)
     with launch_simulation(cfg, args):
         apply_video_recording(cfg, output, args, subdir="play", checkpoint_path=checkpoint_path)

@@ -16,8 +16,7 @@ runtimes. Choose the combination your task needs. See
 Modular Multi-Backend Physics and Rendering
 -------------------------------------------
 
-Isaac Lab supports two physics backends, with PhysX support available through either a Kit-based
-Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementation.
+Isaac Lab supports two physics backends: Newton and OvPhysX, a standalone PhysX implementation.
 
 .. list-table::
    :header-rows: 1
@@ -33,13 +32,9 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
        paths
      - Task and feature coverage varies by solver, and changing solvers can require retuning
    * - **OvPhysX**
-     - Kit-less PhysX workflows
-     - PhysX SDK available through a standalone runtime and can pair with kit-less OVRTX rendering
-     - Cannot be mixed together with Isaac Sim workflows
-   * - **Isaac Sim PhysX**
-     - Isaac Sim workflows that require full Kit integration
-     - PhysX SDK through Isaac Sim and Kit
-     - Requires the larger Isaac Sim and Kit runtime
+     - PhysX workflows
+     - PhysX SDK available through a standalone runtime and can pair with OVRTX rendering
+     - Requires the optional ``ovphysx`` runtime
 
 .. raw:: html
 
@@ -159,7 +154,7 @@ learning applications on top of a simulator. An analogous example is `RoboSuite`
 built on top of `MuJoCo`_ for fixed-base manipulation. Other examples include
 `MuJoCo Playground`_ (built on `MJX`_) and Isaac Gym (built on `PhysX`_).
 
-Isaac Lab's shared interfaces cover the Newton, Kit-based PhysX, and OvPhysX backends without
+Isaac Lab's shared interfaces cover the Newton and OvPhysX backends without
 requiring environment code to import backend-specific modules directly.
 
 The framework addresses a recurring problem with standalone task implementations: because each
@@ -197,9 +192,9 @@ Concretely, Isaac Lab offers:
 
 * **Two authoring patterns** — manager-based for modular research and direct for rapid
   prototyping — with a shared :class:`~isaaclab.scene.InteractiveScene` and sensor stack.
-* **Multi-backend simulation** — select Newton, Kit-based PhysX or OvPhysX from the command
-  line when the task provides the corresponding preset. Additionally, choose from Newton rendering sensor,
-  Kit-based RTX, or OvRTX for rendering pipelines.
+* **Multi-backend simulation** — select Newton or OvPhysX from the command
+  line when the task provides the corresponding preset. Additionally, choose from Newton rendering sensor
+  or OvRTX for rendering pipelines.
 * **Rich sensor suite** — cameras, ray-casters, contact sensors, IMU,
   frame transformers, joint-wrench sensors, and visuo-tactile sensors.
 * **Imitation learning tooling** — ``isaaclab_mimic`` (deprecated) provides cuRobo-based planners
@@ -213,9 +208,6 @@ Concretely, Isaac Lab offers:
 * **RL library integrations** — wrappers for RSL-RL, skrl, Stable Baselines 3, and RL Games
   ship in ``isaaclab_rl``. Additionally, integration of RLinf provides RL post-training capabilities
   for fine-tuning large foundation models.
-* **Kit-less deployment** — run policies and simulations using the Newton backend without a
-  full Isaac Sim installation. URDF and MJCF command-line conversion can also run kit-less
-  when the standalone ``isaacsim-asset-isolated`` importer wheel is installed.
 
 
 Applications built on Isaac Lab
