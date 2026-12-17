@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.2 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_isaacsim.assets.SurfaceGripper` to reject the Newton-only
+  :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit`, like the other Newton pad settings.
+
+
 21.0.1 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~~
 

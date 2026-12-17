@@ -3,17 +3,25 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""OVRTX version compatibility without importing the optional native runtime."""
+"""OVRTX version compatibility with lazy imports of the optional native runtime."""
 
 from __future__ import annotations
 
 import importlib.metadata
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
+from typing import TYPE_CHECKING
 
 from packaging.version import InvalidVersion, Version
 
 from ..ovstage_compat import check_wheel_requirements, installed_version, require_1_0, usd_population
+
+if TYPE_CHECKING:
+    from ovrtx import RendererConfig
+
+    from .ovrtx_renderer_cfg import OVRTXBackendCfg
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +58,46 @@ def uses_ovrtx_08() -> bool:
 def requires_ovstage() -> bool:
     """Return whether OVRTX only renders from an attached OVStage."""
     return OVRTX_VERSION is not None and OVRTX_VERSION.major >= 1
+
+
+@contextmanager
+def ovrtx_1_0_renderer_config(cfg: OVRTXBackendCfg, active_cuda_gpus: str | None) -> Iterator[RendererConfig | None]:
+    """Initialize process-wide OVRTX 1.0 settings while the caller creates a renderer.
+
+    The renderer retains the runtime after the startup reference is released. Global
+    settings are released when the last renderer is destroyed.
+
+    Args:
+        cfg: Configuration of the backend creating the renderer.
+        active_cuda_gpus: Simulation CUDA ordinal as a string, or None for OVRTX's default.
+
+    Yields:
+        Per-renderer configuration for the initialized runtime, or None for the combined configuration API.
+    """
+    if not requires_ovstage():
+        yield None
+        return
+
+    from ovrtx import GlobalConfig, RendererConfig, TextureStreamingMode, initialize, shutdown
+
+    native_cfg = RendererConfig(motion_bvh=cfg.motion_bvh, suppress_deprecation_warnings=True)
+    initialize(
+        GlobalConfig(
+            active_cuda_gpus=active_cuda_gpus,
+            log_file_path=cfg.log_file_path,
+            log_level=cfg.log_level,
+            read_gpu_transforms=cfg.read_gpu_transforms,
+            keep_system_alive=False,
+            texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
+            enable_minimal=True,
+            enable_realtimepathtracing=not cfg._minimal_only,
+            enable_pathtracing=not cfg._minimal_only,
+        )
+    )
+    try:
+        yield native_cfg
+    finally:
+        shutdown()
 
 
 def validate_ovrtx_stage_route(*, use_ovstage: bool, share_ovstage: bool = False) -> None:

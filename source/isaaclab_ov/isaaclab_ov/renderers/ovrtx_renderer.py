@@ -108,7 +108,13 @@ from isaaclab_ov.stage import (
 )
 
 from ..ovstage_compat import usd_population
-from .ovrtx_compat import requires_ovstage, uses_ovrtx_08, validate_ovrtx_installation, validate_ovrtx_stage_route
+from .ovrtx_compat import (
+    ovrtx_1_0_renderer_config,
+    requires_ovstage,
+    uses_ovrtx_08,
+    validate_ovrtx_installation,
+    validate_ovrtx_stage_route,
+)
 
 # OVRTX 1.0 drops renderer-owned scene bindings; it renders only from an attached OVStage.
 if TYPE_CHECKING or not requires_ovstage():
@@ -342,21 +348,6 @@ class OVRTXBackend:
         if dependency.exists():
             with contextlib.suppress(OSError):
                 ctypes.CDLL(str(dependency))
-        # Select the simulation's CUDA device for rendering, matching Kit's ``activeCudaGpus`` setting.
-        sim_device = wp.get_device(cfg.device)
-        native_cfg = RendererConfig(
-            active_cuda_gpus=str(sim_device.ordinal) if sim_device.is_cuda else None,
-            log_file_path=cfg.log_file_path,
-            log_level=cfg.log_level,
-            motion_bvh=cfg.motion_bvh,
-            read_gpu_transforms=cfg.read_gpu_transforms,
-            keep_system_alive=True,
-            suppress_deprecation_warnings=True,
-            texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
-            enable_minimal=True,
-            enable_realtimepathtracing=not cfg._minimal_only,
-            enable_pathtracing=not cfg._minimal_only,
-        )
         self.next_camera_id = 0
         if not cfg.use_ovstage:
             # Prepared by clone dispatch, consumed after camera overrides are authored.
@@ -364,21 +355,42 @@ class OVRTXBackend:
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
-        started = _started_native_cfg
-        if started is not None and any(
-            getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
-        ):
-            # OVRTX keeps an earlier engine's modes after it closes. A renderer that omits the modes inherits them,
-            # and destroying it without keep-alive releases them.
-            release_cfg = dataclasses.replace(started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS))
-            Renderer(release_cfg).destroy()
-        # Redirection may initialize the native library and must use the same settings.
-        redirect_shader_cache(native_cfg)
-        if not cfg.log_to_terminal:
-            # OVRTX reads the terminal level once, when the first renderer of the process starts.
-            acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
-        self.renderer = Renderer(native_cfg)
-        _started_native_cfg = native_cfg
+        # Select the simulation's CUDA device for rendering. CPU simulations use OVRTX's default.
+        sim_device = wp.get_device(cfg.device)
+        active_cuda_gpus = str(sim_device.ordinal) if sim_device.is_cuda else None
+        with ovrtx_1_0_renderer_config(cfg, active_cuda_gpus) as native_cfg:
+            uses_combined_config = native_cfg is None
+            if uses_combined_config:
+                native_cfg = RendererConfig(
+                    active_cuda_gpus=active_cuda_gpus,
+                    log_file_path=cfg.log_file_path,
+                    log_level=cfg.log_level,
+                    motion_bvh=cfg.motion_bvh,
+                    read_gpu_transforms=cfg.read_gpu_transforms,
+                    keep_system_alive=True,
+                    suppress_deprecation_warnings=True,
+                    texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
+                    enable_minimal=True,
+                    enable_realtimepathtracing=not cfg._minimal_only,
+                    enable_pathtracing=not cfg._minimal_only,
+                )
+                started = _started_native_cfg
+                if started is not None and any(
+                    getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
+                ):
+                    # A renderer that omits the modes inherits them. Destroying it without keep-alive releases them.
+                    release_cfg = dataclasses.replace(
+                        started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS)
+                    )
+                    Renderer(release_cfg).destroy()
+            # On older wheels the settings extension initializes the native library using this config.
+            redirect_shader_cache(native_cfg)
+            if not cfg.log_to_terminal:
+                # OVRTX reads the terminal level once, when the first renderer of the process starts.
+                acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
+            self.renderer = Renderer(native_cfg)
+            if uses_combined_config:
+                _started_native_cfg = native_cfg
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
