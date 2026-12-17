@@ -6,9 +6,9 @@
 """Manager-based RL environment for a Franka pouring MPM media between two cups.
 
 The visible dynamic source cup and kinematic receiving cup are scene-owned rigid objects loaded
-from one authored USD asset; their MPM materials and the scene's collision groups are config. A narrow
-per-world Newton hook adds the receiver's analytic rigid box and a particle-only spill floor, aligns
-the tabletop, and tunes the grasp contacts.
+from one authored USD asset. A narrow per-world Newton hook assigns the authored bowls their
+particle-collision roles, replaces the receiver's rigid mesh with an analytic box, and adds a
+particle-only spill floor.
 
 A Newton :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` advances the robot and both cups
 in the ``arm`` MJWarp entry and the particles and spill floor in the implicit ``media`` entry. Proxy
@@ -20,7 +20,6 @@ symmetric finger command; all observable and reset state flows through the scene
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -43,19 +42,19 @@ from .geometry import (
     TARGET_CUP_GEOMETRY,
     points_inside_box,
 )
-from .pour_env_cfg import configure_mpm_capacities
+from .pour_env_cfg import _reset_dataset_task_contract, configure_mpm_capacities
 from .reset_dataset_io import RESET_DATASET_STATE_NAMES, reset_dataset_validate_runtime
 
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _RESET_DATASET_GENERATOR_COMMAND = "uv run python scripts/tools/generate_franka_pour_reset_dataset.py --device cuda:0"
-_RESET_DATASET_LOCAL_OVERRIDE = "env.reset_dataset_path=datasets/franka_pour/reset_dataset.pt"
+_RESET_DATASET_LOCAL_PATH = "datasets/franka_pour/reset_dataset.pt"
 
 if TYPE_CHECKING:
     from isaaclab_newton.assets import MPMObject
 
-    from .pour_env_cfg import FrankaPourResetDatasetEnvCfg
+    from .pour_env_cfg import FrankaPourResetDatasetEnvCfg, PourWorldCfg
 
 ARM_JOINTS = [f"panda_joint{i}" for i in range(1, 8)]
 FINGER_JOINTS = ["panda_finger_joint1", "panda_finger_joint2"]
@@ -66,6 +65,7 @@ _SEATTLELAB_TABLETOP_COLLISION_INSET = 0.003
 # Newton exposes force-space shape gains through the numeric ``mujoco:solref_mode``
 # builder attribute but does not currently publish the corresponding enum.
 _MJWARP_SOLREF_MODE_FORCE_SPACE = 0
+_SOURCE_CUP_PARTICLE_FRICTION = 0.9
 
 
 def _resolve_reset_dataset_path(configured_path: str) -> Path:
@@ -76,8 +76,9 @@ def _resolve_reset_dataset_path(configured_path: str) -> Path:
         except (FileNotFoundError, RuntimeError) as exc:
             raise FileNotFoundError(
                 f"Franka Pour reset dataset unavailable: {configured_path}. Generate a local artifact from the "
-                f"Isaac Lab repository root with: {_RESET_DATASET_GENERATOR_COMMAND}. Then select it in the launch "
-                f"command with: {_RESET_DATASET_LOCAL_OVERRIDE}"
+                f"Isaac Lab repository root with {_RESET_DATASET_GENERATOR_COMMAND}. Set "
+                f"env.task.events.reset.params.source.path={_RESET_DATASET_LOCAL_PATH} for MDP2 "
+                f"or env.reset_dataset_path={_RESET_DATASET_LOCAL_PATH} for the manager-based task."
             ) from exc
 
     cache_path = Path(configured_path).expanduser()
@@ -104,79 +105,52 @@ def _set_mjwarp_force_space_solref_mode(builder: newton.ModelBuilder, shape_id: 
     solref_mode.values[shape_id] = _MJWARP_SOLREF_MODE_FORCE_SPACE
 
 
-class FrankaPourEnv(ManagerBasedRLEnv):
-    """Franka grasping a dynamic cup of MPM media (Newton proxy-coupled MPM), pouring by tilting."""
+class PourWorldBuilder:
+    """Configure Newton collision geometry for each newly imported pouring world."""
 
-    cfg: FrankaPourResetDatasetEnvCfg
-
-    def __init__(self, cfg: FrankaPourResetDatasetEnvCfg, render_mode: str | None = None, **kwargs):
-        configure_mpm_capacities(cfg)
-        self._prepare_newton_extras(cfg)
-        with newton_builder_world_hook(self._add_pour_world_to_builder):
-            super().__init__(cfg, render_mode, **kwargs)
-
-    def load_managers(self) -> None:
-        self._setup_after_physics()
-        super().load_managers()
-
-    def _prepare_newton_extras(self, cfg: FrankaPourResetDatasetEnvCfg) -> None:
-        """Cache task geometry bounds and Newton contact values from the resolved config.
-
-        Runs before ``super().__init__`` so the per-world builder hook has the
-        contact values available while the authored scene is imported.
-        """
-        self._source_inner_lo, self._source_inner_hi = SOURCE_CUP_GEOMETRY.inner_bounds
-        self._target_inner_lo, self._target_inner_hi = TARGET_CUP_GEOMETRY.inner_bounds
-
-        self._grasp_contact_ke = float(cfg.grasp_contact_ke)
-        self._grasp_contact_kd = float(cfg.grasp_contact_kd)
-        self._grasp_contact_kf = float(cfg.grasp_contact_kf)
+    def __init__(self, cfg: PourWorldCfg):
+        self.cfg = cfg
         self._grasp_contact_mu = float(cfg.scene.source_cup.spawn.physics_material.static_friction)
-
         self._target_cup_friction = float(cfg.scene.target_cup.spawn.physics_material.static_friction)
-        self._rigid_contact_margin = float(cfg.collider_margin)
-        self._mpm_collider_margin = MPM_COLLIDER_MARGIN
-        self._particle_max_velocity = float(cfg.particle_max_velocity)
-        self._spill_floor_height = float(cfg.scene.plane.init_state.pos[2])
 
-    def _add_pour_world_to_builder(self, builder, env_id: int, position, quaternion) -> None:
+    def __call__(self, builder, env_id: int, position, quaternion) -> None:
         """Add only solver-specific collision representations to one imported scene world."""
-        builder.particle_max_velocity = self._particle_max_velocity
+        builder.particle_max_velocity = self.cfg.particle_max_velocity
         env_root = self.cfg.scene.clone_cfg.clone_template.format(env_id)
         body_ids = self._current_world_range(builder, "body", env_id)
         shape_ids = self._current_world_range(builder, "shape", env_id)
-        self._configure_finger_contact_material(builder, body_ids, shape_ids)
+        self._configure_robot_colliders(builder, body_ids, shape_ids)
+
+        def cup_shape(body: int, suffix: str) -> int:
+            matches = [
+                i for i in shape_ids if builder.shape_body[i] == body and builder.shape_label[i].endswith(suffix)
+            ]
+            if len(matches) != 1:
+                raise RuntimeError(
+                    f"Expected one shape ending in {suffix!r} on body {body} in Newton world {env_id}, found {matches}."
+                )
+            return matches[0]
 
         source_body = self._find_world_body(builder, body_ids, env_id, "SourceCup")
         target_body = self._find_world_body(builder, body_ids, env_id, "TargetCup")
         self._add_kinematic_rigid_object_articulation(builder, target_body)
-        grasp_proxy = self._find_world_shape(
-            builder,
-            shape_ids,
-            env_id,
-            "/SourceCup/geometry/grasp_proxy",
-            body_id=source_body,
-        )
-        self._configure_grasp_proxy(builder, grasp_proxy)
+        self._configure_grasp_proxy(builder, cup_shape(source_body, "/SourceCup/geometry/grasp_proxy"))
+        source_bowl = cup_shape(source_body, "/SourceCup/geometry/bowl")
+        target_bowl = cup_shape(target_body, "/TargetCup/geometry/bowl")
+        self._configure_particle_collider(builder, source_bowl, friction=_SOURCE_CUP_PARTICLE_FRICTION)
+        self._configure_particle_collider(builder, target_bowl, friction=self._target_cup_friction)
+        target_rigid_collider = cup_shape(target_body, "/TargetCup/geometry/rigid_collider")
+        self._set_shape_roles(builder, target_rigid_collider, rigid=False, particles=False, visible=False)
         target_half_x, target_half_y, target_half_z = TARGET_CUP_GEOMETRY.outer_half_extents
-        builder.add_shape_box(
+        target_rigid_box = builder.add_shape_box(
             body=target_body,
             xform=wp.transform(wp.vec3(0.0, 0.0, target_half_z), wp.quat_identity()),
             hx=target_half_x,
             hy=target_half_y,
             hz=target_half_z,
-            cfg=replace(
-                builder.default_shape_cfg,
-                margin=self._rigid_contact_margin,
-                ke=self._grasp_contact_ke,
-                kd=self._grasp_contact_kd,
-                kf=self._grasp_contact_kf,
-                mu=self._target_cup_friction,
-                has_particle_collision=False,
-                is_visible=False,
-            ),
             label=f"{env_root}/TargetCup/geometry/rigid_box",
         )
+        self._configure_rigid_collider(builder, target_rigid_box, friction=self._target_cup_friction)
         table_colliders = [
             shape_id
             for shape_id in shape_ids
@@ -204,7 +178,7 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._configure_mjwarp_force_space_shape(builder, table_collider)
 
         world_xform = wp.transform(
-            wp.vec3(float(position[0]), float(position[1]), self._spill_floor_height),
+            wp.vec3(float(position[0]), float(position[1]), self.cfg.scene.plane.init_state.pos[2]),
             wp.quat_identity(),
         )
         spill_floor = builder.add_body(
@@ -215,21 +189,21 @@ class FrankaPourEnv(ManagerBasedRLEnv):
             lock_inertia=True,
             label=f"{env_root}/SpillFloor",
         )
-        builder.add_shape_plane(
+        spill_shape = builder.add_shape_plane(
             body=spill_floor,
             xform=wp.transform_identity(),
             width=0.0,
             length=0.0,
             cfg=newton.ModelBuilder.ShapeConfig(
                 mu=0.8,
-                margin=self._mpm_collider_margin,
+                margin=MPM_COLLIDER_MARGIN,
                 has_shape_collision=False,
                 has_particle_collision=True,
-                is_visible=False,
             ),
             color=(0.3, 0.3, 0.3),
             label=f"{env_root}/SpillFloor/Collision",
         )
+        self._set_shape_roles(builder, spill_shape, rigid=False, particles=True, visible=False)
 
     @staticmethod
     def _current_world_range(builder, prefix: str, env_id: int) -> range:
@@ -245,7 +219,8 @@ class FrankaPourEnv(ManagerBasedRLEnv):
             raise RuntimeError(f"Newton builder contains no {prefix} entries for open world {env_id}.")
         return range(start, stop)
 
-    def _find_world_body(self, builder, body_ids: range, env_id: int, body_name: str) -> int:
+    @staticmethod
+    def _find_world_body(builder, body_ids: range, env_id: int, body_name: str) -> int:
         """Resolve exactly one imported body by Newton world and exact final path component."""
         matches = [body_id for body_id in body_ids if str(builder.body_label[body_id]).rsplit("/", 1)[-1] == body_name]
         if len(matches) != 1:
@@ -282,56 +257,125 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         builder.body_inertia[body_id] = wp.mat33()
         builder.body_inv_inertia[body_id] = wp.mat33()
 
-    def _find_world_shape(self, builder, shape_ids: range, env_id: int, label_suffix: str, *, body_id: int) -> int:
-        """Resolve exactly one imported shape by owning body and exact scene-relative path."""
-        matches = [
-            shape_id
-            for shape_id in shape_ids
-            if int(builder.shape_body[shape_id]) == body_id
-            and str(builder.shape_label[shape_id]).endswith(label_suffix)
-        ]
-        if len(matches) != 1:
-            labels = [str(builder.shape_label[index]) for index in matches]
-            raise RuntimeError(
-                f"Expected exactly one shape ending in {label_suffix!r} on body {body_id} "
-                f"in Newton world {env_id}, found ids={matches}, labels={labels}."
-            )
-        return matches[0]
-
     def _configure_grasp_proxy(self, builder, shape_id: int) -> None:
-        """Tune the imported grasp proxy's contacts."""
+        """Keep the imported grasp proxy rigid-only, invisible, and contact-tuned."""
+        self._set_shape_roles(builder, shape_id, rigid=True, particles=False, visible=False)
         # The source cup starts in physical contact with the aligned tabletop. A contact margin
         # here would make its resting support margin-only and destabilize the contact manifold.
         builder.shape_margin[shape_id] = 0.0
         self._configure_mjwarp_force_space_shape(builder, shape_id)
-        builder.shape_material_kf[shape_id] = self._grasp_contact_kf
+        builder.shape_material_kf[shape_id] = self.cfg.grasp_contact_kf
         builder.shape_material_mu[shape_id] = self._grasp_contact_mu
 
     def _configure_mjwarp_force_space_shape(self, builder, shape_id: int) -> None:
         """Make MJWarp consume the configured Newton contact gains for one imported shape."""
-        builder.shape_material_ke[shape_id] = self._grasp_contact_ke
-        builder.shape_material_kd[shape_id] = self._grasp_contact_kd
+        builder.shape_material_ke[shape_id] = self.cfg.grasp_contact_ke
+        builder.shape_material_kd[shape_id] = self.cfg.grasp_contact_kd
         _set_mjwarp_force_space_solref_mode(builder, shape_id)
 
-    def _configure_finger_contact_material(self, builder, body_ids: range, shape_ids: range) -> None:
-        """Set explicit contact gains and friction on the two finger shapes.
+    def _configure_particle_collider(self, builder, shape_id: int, *, friction: float) -> None:
+        """Configure an authored visible bowl mesh as a particle-only collider."""
+        self._set_shape_roles(builder, shape_id, rigid=False, particles=True, visible=True)
+        builder.shape_margin[shape_id] = MPM_COLLIDER_MARGIN
+        builder.shape_material_mu[shape_id] = friction
 
-        This preserves the imported MJWarp ``solref`` interpretation mode. The
-        grasp proxy is separately configured for force-space interpretation.
-        """
-        finger_suffixes = ("/panda_leftfinger", "/panda_rightfinger")
+    def _configure_rigid_collider(self, builder, shape_id: int, *, friction: float) -> None:
+        """Configure the analytic receiver proxy as an invisible rigid-only collider."""
+        self._set_shape_roles(builder, shape_id, rigid=True, particles=False, visible=False)
+        builder.shape_margin[shape_id] = self.cfg.collider_margin
+        builder.shape_material_ke[shape_id] = self.cfg.grasp_contact_ke
+        builder.shape_material_kd[shape_id] = self.cfg.grasp_contact_kd
+        builder.shape_material_kf[shape_id] = self.cfg.grasp_contact_kf
+        builder.shape_material_mu[shape_id] = friction
+
+    @staticmethod
+    def _set_shape_roles(builder, shape_id: int, *, rigid: bool, particles: bool, visible: bool) -> None:
+        flags = int(builder.shape_flags[shape_id])
+        assignments = (
+            (newton.ShapeFlags.COLLIDE_SHAPES, rigid),
+            (newton.ShapeFlags.COLLIDE_PARTICLES, particles),
+            (newton.ShapeFlags.VISIBLE, visible),
+        )
+        for flag, enabled in assignments:
+            if enabled:
+                flags |= int(flag)
+            else:
+                flags &= ~int(flag)
+        builder.shape_flags[shape_id] = flags
+
+    def _configure_robot_colliders(self, builder, body_ids: range, shape_ids: range) -> None:
+        """Disable particle contact on the robot and tune finger contact without changing its MJWarp solref mode."""
+        collide_particles = int(newton.ShapeFlags.COLLIDE_PARTICLES)
         for shape_id in shape_ids:
             body_id = int(builder.shape_body[shape_id])
             if body_id not in body_ids:
                 continue
-            if str(builder.body_label[body_id]).endswith(finger_suffixes):
-                builder.shape_material_ke[shape_id] = self._grasp_contact_ke
-                builder.shape_material_kd[shape_id] = self._grasp_contact_kd
-                builder.shape_material_kf[shape_id] = self._grasp_contact_kf
+            body_label = str(builder.body_label[body_id])
+            if "/Robot/" in body_label or body_label.endswith("/Robot"):
+                builder.shape_flags[shape_id] &= ~collide_particles
+
+            if body_label.endswith(("/panda_leftfinger", "/panda_rightfinger")):
+                builder.shape_material_ke[shape_id] = self.cfg.grasp_contact_ke
+                builder.shape_material_kd[shape_id] = self.cfg.grasp_contact_kd
+                builder.shape_material_kf[shape_id] = self.cfg.grasp_contact_kf
                 builder.shape_material_mu[shape_id] = self._grasp_contact_mu
+
+
+def load_pour_states(
+    path: str, content_sha256: str | None, task_contract: dict[str, object], device: str | torch.device
+) -> dict[str, torch.Tensor]:
+    """Validate the shared pour dataset before staging rigid reset rows on the simulation device."""
+    cache_path = _resolve_reset_dataset_path(path)
+    payload = torch.load(cache_path, map_location="cpu", weights_only=True)
+    _, states, _ = reset_dataset_validate_runtime(
+        payload, expected_content_sha256=content_sha256, expected_task_contract=task_contract
+    )
+    logger.info(
+        "Loaded reset dataset %s (%s) with %d rows.", cache_path, payload["content_sha256"], len(states["category"])
+    )
+    return {name: states[name].to(device=device, non_blocking=True) for name in RESET_DATASET_STATE_NAMES}
+
+
+def pour_particle_layout(media: MPMObject, source_pose_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the initial particle positions [m] and velocities [m/s] in the source frame."""
+    default_state = media.data.default_particle_state_w
+    if default_state is None:
+        raise RuntimeError("Franka Pour media has no default particle state after physics initialization.")
+    particle_state_w = default_state.torch[0]
+    source_quat = source_pose_w[None, 3:7].expand(particle_state_w.shape[0], -1)
+    local_position = math_utils.quat_apply_inverse(
+        source_quat,
+        particle_state_w[:, :3] - source_pose_w[None, :3],
+    )
+    local_velocity = math_utils.quat_apply_inverse(source_quat, particle_state_w[:, 3:])
+    if not bool(torch.isfinite(local_position).all() & torch.isfinite(local_velocity).all()):
+        raise RuntimeError("Franka Pour generated a non-finite source-cup particle layout.")
+    source_lower = torch.as_tensor(SOURCE_CUP_GEOMETRY.inner_bounds[0], device=particle_state_w.device)
+    source_upper = torch.as_tensor(SOURCE_CUP_GEOMETRY.inner_bounds[1], device=particle_state_w.device)
+    if not bool(((local_position >= source_lower) & (local_position <= source_upper)).all()):
+        raise RuntimeError("Franka Pour generated particles outside the source-cup cavity.")
+    return local_position, local_velocity
+
+
+class FrankaPourEnv(ManagerBasedRLEnv):
+    """Franka grasping a dynamic cup of MPM media (Newton proxy-coupled MPM), pouring by tilting."""
+
+    cfg: FrankaPourResetDatasetEnvCfg
+
+    def __init__(self, cfg: FrankaPourResetDatasetEnvCfg, render_mode: str | None = None, **kwargs):
+        configure_mpm_capacities(cfg)
+        with newton_builder_world_hook(PourWorldBuilder(cfg)):
+            super().__init__(cfg, render_mode, **kwargs)
+
+    def load_managers(self) -> None:
+        self._setup_after_physics()
+        super().load_managers()
 
     def _bind_scene_assets(self) -> None:
         """Resolve the scene assets and indices shared by runtime and offline sampling."""
+        self._source_inner_lo, self._source_inner_hi = SOURCE_CUP_GEOMETRY.inner_bounds
+        self._target_inner_lo, self._target_inner_hi = TARGET_CUP_GEOMETRY.inner_bounds
+
         self._robot = self.scene["robot"]
         self._source_cup = self.scene["source_cup"]
         self._target_cup = self.scene["target_cup"]
@@ -343,29 +387,9 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._joint_pos_limits_t = self._robot.data.joint_pos_limits.torch.clone()
         self.env_origins = self.scene.env_origins.to(device=self.device, dtype=torch.float32)
         self._num_particles = int(self._media.particles_per_object)
-        self._capture_reset_particle_layout()
-
-    def _capture_reset_particle_layout(self) -> None:
-        """Cache the configured fill lattice in the source-cup frame for every reset row."""
-        default_state = self._media.data.default_particle_state_w
-        if default_state is None:
-            raise RuntimeError("Franka Pour media has no default particle state after physics initialization.")
-        particle_state_w = default_state.torch[0]
-        source_pose_w = self._source_cup.data.root_link_pose_w.torch[0]
-        source_quat = source_pose_w[None, 3:7].expand(self._num_particles, -1)
-        local_position = math_utils.quat_apply_inverse(
-            source_quat,
-            particle_state_w[:, :3] - source_pose_w[None, :3],
+        self._reset_particle_local_position, self._reset_particle_local_velocity = pour_particle_layout(
+            self._media, self._source_cup.data.root_link_pose_w.torch[0]
         )
-        local_velocity = math_utils.quat_apply_inverse(source_quat, particle_state_w[:, 3:])
-        if not bool(torch.isfinite(local_position).all() & torch.isfinite(local_velocity).all()):
-            raise RuntimeError("Franka Pour generated a non-finite source-cup particle layout.")
-        source_lower = torch.as_tensor(self._source_inner_lo, device=self.device)
-        source_upper = torch.as_tensor(self._source_inner_hi, device=self.device)
-        if not bool(((local_position >= source_lower) & (local_position <= source_upper)).all()):
-            raise RuntimeError("Franka Pour generated particles outside the source-cup cavity.")
-        self._reset_particle_local_position = local_position.clone()
-        self._reset_particle_local_velocity = local_velocity.clone()
 
     def _setup_after_physics(self) -> None:
         """Bind runtime state and load the externally generated reset dataset."""
@@ -395,7 +419,12 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         )
         if not self.cfg.reset_dataset_path:
             raise ValueError("The Pour task requires reset_dataset_path.")
-        self._load_reset_dataset(self.cfg.reset_dataset_path)
+        self._reset_dataset_states = load_pour_states(
+            self.cfg.reset_dataset_path,
+            self.cfg.reset_dataset_content_sha256,
+            _reset_dataset_task_contract(self.cfg),
+            dev,
+        )
 
         self.reset_dataset_row_id = torch.full((self.num_envs,), -1, device=dev, dtype=torch.long)
         self.pour_target_frac = torch.full((self.num_envs,), float(self.cfg.pour_target_frac), device=dev)
@@ -411,28 +440,6 @@ class FrankaPourEnv(ManagerBasedRLEnv):
         self._particle_region_cache_step = -1
         self._particle_pos_e_cache: torch.Tensor | None = None
         self._particle_pos_e_cache_step = -1
-
-    def _load_reset_dataset(self, configured_path: str) -> None:
-        """Load and stage a validated direct-state dataset on the simulation device."""
-        from .pour_env_cfg import _reset_dataset_task_contract
-
-        cache_path = _resolve_reset_dataset_path(configured_path)
-        payload = torch.load(cache_path, map_location="cpu", weights_only=True)
-        _, states, _ = reset_dataset_validate_runtime(
-            payload,
-            expected_content_sha256=self.cfg.reset_dataset_content_sha256,
-            expected_task_contract=_reset_dataset_task_contract(self.cfg),
-        )
-
-        self._reset_dataset_states = {
-            name: states[name].to(device=self.device, non_blocking=True) for name in RESET_DATASET_STATE_NAMES
-        }
-        logger.info(
-            "Loaded reset dataset %s (%s) with %d rows.",
-            cache_path,
-            payload["content_sha256"],
-            len(states["category"]),
-        )
 
     def _pose_w_to_e(self, pose_w: torch.Tensor) -> torch.Tensor:
         """Convert a public world-frame pose view to a finite environment-frame pose."""
