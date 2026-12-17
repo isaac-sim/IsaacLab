@@ -152,7 +152,7 @@ class MPMSolverCfg(NewtonSolverCfg):
     sleeping: MPMSleepingCfg | None = None
     """Opt into Newton's experimental sleeping helper for standalone, settled PIC material.
 
-    The helper owns particle flags and masses. Use sparse or fixed grids with grid-based
+    The helper restores flags and masses after each substep. Use sparse or fixed grids with grid-based
     strain and contacts. Leave disabled for coupled solvers and unsettled initial states.
     """
 
@@ -160,5 +160,5 @@ class MPMSolverCfg(NewtonSolverCfg):
     """Total active and support particle slots across all worlds, or -1 for full evaluation.
 
     A positive capacity requires rebuildable sparse PIC with grid-based strain and contacts.
-    All particle state remains allocated. Reserve enough slots for peak activity.
+    All particle state remains allocated. Reserve enough slots for peak activity, up to the model's particle count.
     """

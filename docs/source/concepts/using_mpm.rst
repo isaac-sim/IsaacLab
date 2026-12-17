@@ -306,11 +306,13 @@ The helper also wakes patches for moving particles and external forces. Start wi
 and check forces against full evaluation before reducing the wake region.
 See ``examples/mpm/newton_mpm_sleeping.py`` for a captured sphere controller.
 
-Use standalone PIC with grid-based strain and contact. Sleeping owns flags and masses and
-cannot be combined with coupled solvers or projection. The optional particle capacity requires
+Use standalone PIC with grid-based strain and contact. Sleeping restores the original flags and
+masses after each substep so settled material stays visible. Coupled solvers and projection
+are unsupported with sleeping. The optional particle capacity requires
 a rebuildable sparse grid and Newton's ``Config.max_active_particle_count``. Include support particles
 and allow for peak activity across all environments. Leave the limit at ``-1`` for full evaluation.
-Discard a rollout on overflow and perform a full reset. A masked reset retains the particle error.
+Check for overflow before resetting and discard the affected rollout. A full solver reset or a
+solver reset selecting any world clears the shared error. An empty selection leaves it set.
 
 Resets
 ^^^^^^

@@ -17,6 +17,7 @@ from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
 from isaaclab.sim import SimulationContext
+from isaaclab.utils import to_dict
 
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_solver import NewtonSolver
@@ -247,6 +248,7 @@ class MPMSolver(NewtonSolver):
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
         """Construct implicit MPM from the configuration authored on the active physics scene."""
         config = mpm_solver_config(self.cfg)
+        initial = None
         if self.cfg.sleeping is not None:
             if self.cfg.project_outside_colliders:
                 raise ValueError("Sleeping requires project_outside_colliders=False to preserve inactive particles.")
@@ -257,15 +259,18 @@ class MPMSolver(NewtonSolver):
                     "Particle sleeping requires Newton with experimental.mpm_activity.ParticleSleeping."
                 ) from exc
 
-            self._sleeping = ParticleSleeping(model, config, **self.cfg.sleeping.to_dict())
+            self._sleeping = ParticleSleeping(model, config, **to_dict(self.cfg.sleeping))
             self.particle_wake = wp.zeros(model.particle_count, dtype=wp.bool, device=model.device)
             if 0 < self.cfg.max_active_particle_count < model.particle_count:
                 # Newton sizes the initial grid from the flags. Timers start fully settled,
                 # so the initial classification is independent of the positive step duration.
                 initial = model.state()
                 self._sleeping.pre_step(initial, dt=1.0)
+        try:
+            return self.solver_class(model, config, temporary_store=TemporaryStore())
+        finally:
+            if initial is not None:
                 self._sleeping.post_step(initial)
-        return self.solver_class(model, config, temporary_store=TemporaryStore())
 
     def applies_body_forces(self) -> bool:
         return False
