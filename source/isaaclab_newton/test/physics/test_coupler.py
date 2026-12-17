@@ -39,7 +39,7 @@ from isaaclab_newton.physics.coupling import (
     CouplerProxyMappingCfg,
     CouplerSolver,
     coupler,
-    proxy_body_forces,
+    coupling_body_wrenches,
 )
 from isaaclab_newton.physics.newton_builder import create_builder, register_builder_attributes, usd_schema_resolvers
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub, solver_driver
@@ -818,19 +818,13 @@ def test_admm_build_auto_detects_symmetric_contact_pairs_by_default(monkeypatch)
     assert list(solver.coupling.contact_pairs) == []
 
 
-def test_proxy_body_forces_reads_one_direction():
-    forces = wp.zeros(2, dtype=wp.spatial_vector, device="cpu")
-    mappings = [
-        SimpleNamespace(src_name="robot", dst_name="sand", coupling_forces=forces),
-        SimpleNamespace(src_name="robot", dst_name="cloth", coupling_forces=None),
-    ]
+def test_coupling_body_wrenches_reads_newton_or_the_proxy_feedback():
+    wrenches = wp.zeros(2, dtype=wp.spatial_vector, device="cpu")
 
-    assert proxy_body_forces(SimpleNamespace(_proxy_mappings=mappings), "robot", "sand") == [forces]
-    assert proxy_body_forces(SimpleNamespace(_proxy_mappings=mappings), "robot", "cloth") == []
-    assert proxy_body_forces(SimpleNamespace(_proxy_mappings=mappings), "sand", "robot") == []
+    assert coupling_body_wrenches(SimpleNamespace(get_coupling_body_wrenches=lambda: wrenches)) == [wrenches]
 
-    public = SimpleNamespace(
-        get_proxy_body_forces=lambda source, destination: forces if destination == "sand" else None
-    )
-    assert proxy_body_forces(public, "robot", "sand") == [forces]
-    assert proxy_body_forces(public, "robot", "cloth") == []
+    proxy = SimpleNamespace(_proxy_mappings=[SimpleNamespace(coupling_forces=wrenches)])
+    assert coupling_body_wrenches(proxy) == [wrenches]
+
+    with pytest.raises(RuntimeError, match="get_coupling_body_wrenches"):
+        coupling_body_wrenches(SimpleNamespace())

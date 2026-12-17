@@ -51,7 +51,7 @@ Coupler Solver
   :members:
   :show-inheritance:
 
-Proxy Feedback
---------------
+Coupling Wrenches
+-----------------
 
-.. autofunction:: proxy_body_forces
+.. autofunction:: coupling_body_wrenches

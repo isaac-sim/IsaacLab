@@ -251,32 +251,34 @@ def _validate_no_cross_entry_proxy_joints(model: Model, entries: dict[str, _Reso
 # ----- Solver ----------------------------------------------------------------------------
 
 
-def proxy_body_forces(solver: SolverCoupledProxy, source: str, destination: str) -> list[wp.array]:
-    """Return the feedback wrenches of one proxy direction on its source bodies.
+def coupling_body_wrenches(solver: SolverCoupled) -> list[wp.array]:
+    """Return the wrenches that the coupling put on the model's bodies in the last step.
 
-    These are the wrenches the destination solver's last step produced on the bodies it sees as proxies. The
-    coupled solver applies them to the bodies on the source solver's next step.
+    This is the wrench a body received from the entries that do not own it: proxy feedback for a proxy
+    coupler, and the contacts between entries for an ADMM coupler. Contacts that an entry resolves among
+    its own bodies and shapes are not part of it.
 
     Args:
-        solver: Newton's proxy-coupled solver.
-        source: Name of the entry that owns the bodies.
-        destination: Name of the entry that sees the bodies as proxies.
+        solver: Newton's coupled solver.
 
     Returns:
-        Arrays of world-frame wrenches [N, N·m], each of shape ``(body_count,)`` and indexed by the model's body
-        index; the wrench on a body is their sum. Empty if the direction has no body proxies or has not been
-        stepped yet.
+        Arrays of world-frame wrenches [N, N·m], each of shape ``(body_count,)`` and indexed by the model's
+        body index; the wrench on a body is their sum.
+
+    Raises:
+        RuntimeError: If the installed Newton cannot report the wrenches of this coupler.
     """
-    if hasattr(solver, "get_proxy_body_forces"):
-        forces = solver.get_proxy_body_forces(source, destination)
-        return [] if forces is None else [forces]
-    # Newton before newton-physics/newton#6121 keeps the wrenches in a private field only. Isaac Lab's proxy
-    # bodies are the source bodies themselves, so the field is indexed by the model's body index.
-    return [
-        mapping.coupling_forces
-        for mapping in solver._proxy_mappings
-        if mapping.src_name == source and mapping.dst_name == destination and mapping.coupling_forces is not None
-    ]
+    if hasattr(solver, "get_coupling_body_wrenches"):
+        return [solver.get_coupling_body_wrenches()]
+    if hasattr(solver, "_proxy_mappings"):
+        # Newton before newton-physics/newton#6121 keeps the proxy feedback in a private field only. Isaac
+        # Lab's proxy bodies are the source bodies themselves, so the field is indexed by the model's body
+        # index.
+        return [mapping.coupling_forces for mapping in solver._proxy_mappings]
+    raise RuntimeError(
+        f"The installed Newton does not report coupling wrenches for {type(solver).__name__};"
+        " it needs 'SolverCoupled.get_coupling_body_wrenches'."
+    )
 
 
 class CouplerSolver(NewtonSolver):

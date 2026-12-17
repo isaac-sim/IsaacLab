@@ -3,15 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for the contact sensor that also reports the force of a coupled solver's material."""
+"""Tests for the contact sensor that reports the force the other solvers of a coupled solver put on bodies."""
 
 import pytest
 import torch
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, VBDSolverCfg
-from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
+from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.sensors import CoupledContactSensorCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
+from newton.solvers.experimental.coupled import SolverCoupledADMM
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, CableObjectCfg, RigidObjectCfg
@@ -204,3 +205,30 @@ def test_coupled_sensor_reports_each_body_it_covers():
         masses = {"Box_light": BOX_MASS, "Box_heavy": 2.0 * BOX_MASS}
         weights = torch.tensor([masses[name] * GRAVITY for name in sensor.body_names], device=sim.device).expand(2, 2)
         torch.testing.assert_close(force, weights, rtol=0.05, atol=0.0)
+
+
+@pytest.mark.skipif(
+    not hasattr(SolverCoupledADMM, "get_coupling_body_wrenches"),
+    reason="The installed Newton does not report the coupling wrenches of an ADMM coupler.",
+)
+def test_coupled_sensor_reports_a_box_landing_on_a_cable_under_admm():
+    """Under an ADMM coupler the sensor reads the contact force between the box and the VBD cable."""
+    sim_cfg = _coupled_sim_cfg(*_material_cases()[1].values[1:])
+    proxy_cfg = sim_cfg.physics.solver_cfg
+    sim_cfg.physics.solver_cfg = CouplerAdmmCfg(entries=proxy_cfg.entries, contact_pairs=[("rigid", "cable")], rho=20.0)
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(_BoxOnCableSceneCfg(num_envs=2, env_spacing=2.0, lazy_sensor_update=False), sim)
+        sim.reset()
+        scene.reset()
+
+        sensor = scene["contact"]
+        forces = []
+        for _ in range(120):
+            scene.write_data_to_sim()
+            sim.step(render=False)
+            scene.update(sim.cfg.dt)
+            forces.append(sensor.data.net_forces_w.torch[:, 0].clone())
+        forces = torch.stack(forces)
+
+        assert torch.all(forces[0] == 0.0)
+        assert torch.all(forces[..., 2].amax(dim=0) > BOX_MASS * GRAVITY)
