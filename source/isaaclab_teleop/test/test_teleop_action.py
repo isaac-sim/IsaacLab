@@ -5,6 +5,7 @@
 
 """Tests for an Isaac Capture device as the input of an MDP2 task, on Cartpole with a stand-in device."""
 
+import time
 from typing import Any
 
 import gymnasium as gym
@@ -110,7 +111,7 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
 
 def test_operator_reset_resets_every_world_where_the_next_step_starts(monkeypatch):
     """The step in which the operator asks for a reset still runs; the next one starts new episodes, of which the
-    device is told once."""
+    device is told once. The steps start no faster than real time."""
     device = Device([(frame(0.5), RUNNING), (frame(0.5), RESET), (frame(0.5), RUNNING)])
     env, _ = make_env(monkeypatch, device)
     try:
@@ -121,6 +122,11 @@ def test_operator_reset_resets_every_world_where_the_next_step_starts(monkeypatc
             lengths.append(env.episode_length_buf.tolist())
         assert lengths == [[1, 1], [2, 2], [1, 1]]
         assert device.calls == ["enter", "start", "notify_reset", "reset", "notify_reset"]
+        # These steps replay as a graph in a fraction of the time they last, so they take that long only by waiting.
+        start = time.monotonic()
+        for _ in range(8):
+            env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert time.monotonic() - start >= 6.5 * env.step_dt
     finally:
         env.close()
 
