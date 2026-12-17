@@ -77,7 +77,6 @@ ENV PATH="/opt/tests/bin:${PATH}"
 ARG ISAACLAB_PATH=/workspace/isaaclab
 ENV ISAACLAB_PATH=${ISAACLAB_PATH}
 COPY pyproject.toml uv.lock VERSION LICENSE LICENSE-mimic README.md conftest.py ${ISAACLAB_PATH}/
-COPY apps/ ${ISAACLAB_PATH}/apps/
 COPY docs/licenses/ ${ISAACLAB_PATH}/docs/licenses/
 COPY examples/ ${ISAACLAB_PATH}/examples/
 COPY scripts/ ${ISAACLAB_PATH}/scripts/

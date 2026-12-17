@@ -44,7 +44,6 @@ jobs:
           # branch-protection checks are always reported. The build steps below
           # run only when inputs that can affect the wheel have changed.
           patterns=(
-            $'^apps/\tStandalone apps packaged in the wheel'
             $'^examples/\tDemos and examples packaged in the wheel'
             $'^scripts/\tScripts packaged in the wheel'
             $'^pyproject\.toml$\tWheel dependency metadata and resolver overrides'
