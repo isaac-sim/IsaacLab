@@ -2329,15 +2329,9 @@ class OVRTXRenderer(BaseRenderer):
         pos = pos.warp
         quat = quat.warp
         if min(len(pos), len(quat)) < len(paths):
-            raise ValueError(
-                f"Too few sensor poses. Expected at least {len(paths)} per array,"
-                f" got positions={len(pos)} and orientations={len(quat)}."
-            )
+            raise ValueError(f"Expected at least {len(paths)} poses (positions={len(pos)}, orientations={len(quat)}).")
         if str(pos.device) != self._device or quat.device != pos.device:
-            raise ValueError(
-                f"Expected both sensor pose arrays on {self._device},"
-                f" got positions on {pos.device} and orientations on {quat.device}."
-            )
+            raise ValueError(f"Expected poses on {self._device} (positions={pos.device}, orientations={quat.device}).")
         # Warp validates each field on assignment. Reject the entire pose if the second field fails.
         previous_positions = source.positions
         source.positions = pos
