@@ -13,6 +13,7 @@ Developer skills:
 - `developer/issue-audit/`: check one issue against current code and draft an evidence-backed resolution.
 - `developer/issue-backlog-triage/`: triage multiple issues and draft closing comments.
 - `developer/isaaclab-updating-environment-docs/`: synchronize the environment browser with registrations and presets.
+- `developer/review-todo/`: list the pull requests waiting on you in review, overdue first, interactively or on a schedule.
 
 User skills:
 
