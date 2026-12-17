@@ -57,7 +57,7 @@ def _gripper(
     close_position: float,
     alpha: float,
 ) -> None:
-    # The reset event restores the finger command from the dataset, including any grasp preload.
+    # The reset event restores the finger command, including any grasp preload.
     previous = joint_pos_target[world, joint_ids[0]]
     command = wp.where(action[world, 0] < 0.0, close_position, open_position)
     target = wp.lerp(previous, command, alpha)

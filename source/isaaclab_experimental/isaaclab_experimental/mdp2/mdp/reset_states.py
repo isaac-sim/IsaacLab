@@ -188,7 +188,12 @@ class StateGenerator:
             *evaluation,
             (True, functools.partial(self._rejected.logical_or_, terminated)),
         ]
-        self._capture = capture and hasattr(scene_data, "capture") and wp.get_device(device).is_cuda
+        self._capture = (
+            capture
+            and hasattr(scene_data, "capture")
+            and getattr(scene_data, "generator_capturable", True)
+            and wp.get_device(device).is_cuda
+        )
         self._pool = torch.cuda.MemPool() if self._capture else None  # Torch memory that the graphs use
         self._runs: tuple[list[Callable[[], None]], list[Callable[[], None]]] | None = None
         self._rolled = False

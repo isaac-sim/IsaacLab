@@ -3,88 +3,171 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Shared rigid starts and a single cup-local particle lattice for all reset rows."""
+"""Propose reachable cup poses and refill the source in its local frame."""
 
 from __future__ import annotations
-
-from dataclasses import dataclass
 
 import torch
 import warp as wp
 from isaaclab_experimental.mdp2 import Term, TermContext
-from isaaclab_newton.assets import MPMObject
 
 from isaaclab.utils import math as math_utils
 
-from .geometry import SOURCE_CUP_GEOMETRY
-from .reset_dataset_io import reset_dataset_validate_runtime, resolve_reset_dataset_path
-from .scene import ARM_JOINT_NAMES, FINGER_JOINT_NAMES, RESET_DATASET_PATH
+from .geometry import CUP_GRASP_HEIGHT, CUP_GRASP_TCP_QUAT_C, SOURCE_CUP_GEOMETRY
+from .mdp import cups_overlap
+from .policy import tcp_pose
+from .scene import TCP_OFFSET
 
-_GRASPING_CATEGORY = 1
-
-
-@dataclass
-class FromPourDataset:
-    """Validated starts for :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`."""
-
-    path: str = RESET_DATASET_PATH
-    content_sha256: str | None = None
-    contract: dict[str, object] | None = None
-
-    def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
-        if groups is not None or self.contract is None:
-            raise ValueError("Franka pour needs shared reset states and a resolved scene contract.")
-        payload = torch.load(resolve_reset_dataset_path(self.path), map_location="cpu", weights_only=True)
-        _, states, _ = reset_dataset_validate_runtime(
-            payload, expected_content_sha256=self.content_sha256, expected_task_contract=self.contract
-        )
-        # The USD joint order can differ from the generator's arm-then-fingers order.
-        robot = ctx.entity("joint_pos")
-        ids, _ = robot.find_joints([*ARM_JOINT_NAMES, *FINGER_JOINT_NAMES], preserve_order=True)
-        if len(ids) != robot.num_joints or len(ids) != 9:
-            raise ValueError("The reset dataset requires the seven Panda arm and two finger joints.")
-        order = torch.argsort(torch.as_tensor(ids))
-
-        def joints(arm: str, fingers: str) -> torch.Tensor:
-            return torch.cat((states[arm], states[fingers]), dim=1)[:, order]
-
-        difficulty = states["difficulty"]
-        milestones = difficulty.new_tensor((0.20, 0.32, 0.50, 0.75, 0.95, 1.00))
-        next_goal = torch.searchsorted(milestones, difficulty + 1.0e-6).clamp_max(len(milestones) - 1)
-        grasping = states["category"] == _GRASPING_CATEGORY
-        rows = {
-            "joint_pos": joints("arm_joint_position", "finger_joint_position"),
-            "joint_vel": joints("arm_joint_velocity", "finger_joint_velocity"),
-            "joint_pos_target": joints("arm_joint_position", "finger_joint_target"),
-            "source_pose": states["source_root_pose"],
-            "source_vel": states["source_root_velocity"],
-            "target_pose": states["target_root_pose"],
-            "target_vel": states["target_root_velocity"],
-            "reset_info": torch.stack((milestones[next_goal], grasping.float()), dim=1),
-        }
-        return {name: value.to(ctx.rng.device, non_blocking=True) for name, value in rows.items()}
+# Joint angles [rad] at two reaches (0.40 and 0.65 m) for a horizontal grasp, on the table and 0.176 m up.
+# The base sweeps the workspace. Rolling the last joint tilts the cup about the tool axis.
+_Arm = wp.types.vector(7, wp.float32)
+_TABLE_NEAR = wp.constant(_Arm(-0.98936, 0.59900, 0.38190, -2.64926, 1.72641, 1.76980, 0.68283))
+_TABLE_FAR = wp.constant(_Arm(-0.64091, 0.98130, 0.36825, -1.69999, 1.37158, 1.80884, 1.31094))
+_HIGH_NEAR = wp.constant(_Arm(-0.88174, -0.15277, 0.35377, -2.86979, 1.77691, 1.60453, 1.20250))
+_HIGH_FAR = wp.constant(_Arm(-0.75815, 0.47652, 0.52170, -2.06825, 1.73476, 1.96527, 1.36285))
+_TCP = wp.constant(wp.vec3f(*TCP_OFFSET))
+_GRASP = wp.constant(wp.quatf(*CUP_GRASP_TCP_QUAT_C))
+_UP = wp.constant(wp.vec3f(0.0, 0.0, 1.0))
+_HALF_WIDTH = wp.constant(SOURCE_CUP_GEOMETRY.outer_half_extents[1])
+_MOUTH = wp.constant(SOURCE_CUP_GEOMETRY.rim_height)
 
 
 @wp.func
-def _reset_info(world: int, command: wp.array2d(dtype=float)):
-    # reset_to_states restores this command after command resampling.
-    command[world, 0] = 1.0
-    command[world, 1] = 0.0
+def _arm(
+    world: int,
+    joint_pos: wp.array2d(dtype=float),
+    joint_vel: wp.array2d(dtype=float),
+    joint_pos_target: wp.array2d(dtype=float),
+    lift: wp.vec2f,
+    roll: wp.vec2f,
+    opening: float,
+    target: float,
+    rng: wp.int32,
+):
+    seed = wp.rand_init(rng)
+    reach = wp.randf(seed)
+    height = wp.randf(seed, lift[0], lift[1])
+    q = wp.lerp(wp.lerp(_TABLE_NEAR, _TABLE_FAR, reach), wp.lerp(_HIGH_NEAR, _HIGH_FAR, reach), height)
+    q[0] += wp.randf(seed, -0.55, 0.55)
+    q[6] -= wp.radians(wp.randf(seed, roll[0], roll[1]))
+    noise = 0.008 + 0.05 * height
+    for j in range(9):
+        position = opening
+        if j < 7:
+            position = q[j] + wp.randf(seed, -noise, noise)
+        joint_pos[world, j] = position
+        joint_vel[world, j] = 0.0
+        joint_pos_target[world, j] = wp.where(j < 7, position, target)
 
 
-reset_info = Term(warp=_reset_info, shape=("worlds", 2))
+arm = Term(warp=_arm, random=True)
 
 
-def particle_layout(media: MPMObject, source_pose_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the initial particle positions [m] and velocities [m/s] in the source frame."""
-    default_state = media.data.default_particle_state_w
+@wp.func
+def _cups(
+    world: int,
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    body_ids: wp.array(dtype=int),
+    env_origins: wp.array(dtype=wp.vec3f),
+    source_pose: wp.array(dtype=wp.transformf),
+    source_vel: wp.array(dtype=wp.spatial_vectorf),
+    target_pose: wp.array(dtype=wp.transformf),
+    target_vel: wp.array(dtype=wp.spatial_vectorf),
+    approach: wp.vec3f,
+    radius: wp.vec2f,
+    held: bool,
+    rng: wp.int32,
+):
+    seed = wp.rand_init(rng)
+    tool = tcp_pose(body_link_pose_w[world, body_ids[0]], _TCP)
+    origin = env_origins[world]
+    forward = wp.transform_vector(tool, _UP)
+    rotation = wp.transform_get_rotation(tool) * wp.quat_inverse(_GRASP)
+    grasp = wp.transform_get_translation(tool)
+    if not held:
+        # Table starts approach a side of the upright square cup with an open gripper.
+        rotation = wp.quat_from_axis_angle(_UP, wp.atan2(forward[1], forward[0]))
+        grasp += forward * wp.randf(seed, approach[0], approach[1])
+        grasp += wp.cross(_UP, forward) * wp.randf(seed, -approach[2], approach[2])
+        grasp[2] = origin[2] + CUP_GRASP_HEIGHT
+    side = wp.randi(seed, 0, 4)
+    rotation = rotation * wp.quat_from_axis_angle(_UP, float(side) * 0.5 * wp.pi)
+    axis = wp.quat_rotate(rotation, _UP)
+    base = grasp - axis * CUP_GRASP_HEIGHT
+    source_pose[world] = wp.transformf(base, rotation)
+    source_vel[world] = wp.spatial_vectorf()
+    # At delivery the receiver is under the mouth. At pickup leave the arm a clear approach.
+    center = base + axis * _MOUTH
+    angle = wp.randf(seed, -wp.pi, wp.pi)
+    distance = wp.randf(seed, radius[0], radius[1])
+    receiver = center + wp.vec3f(distance * wp.cos(angle), distance * wp.sin(angle), 0.0)
+    receiver[2] = origin[2]
+    target_pose[world] = wp.transformf(receiver, wp.quat_identity())
+    target_vel[world] = wp.spatial_vectorf()
+
+
+cups = Term(warp=_cups, random=True)
+
+
+@wp.func
+def _invalid(
+    world: int,
+    source: wp.array(dtype=wp.transformf),
+    target: wp.array(dtype=wp.transformf),
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    body_ids: wp.array(dtype=int),
+    env_origins: wp.array(dtype=wp.vec3f),
+    held: bool,
+) -> bool:
+    origin = env_origins[world]
+    base = wp.transform_get_translation(source[world]) - origin
+    receiver = wp.transform_get_translation(target[world]) - origin
+    if receiver[0] < 0.18 or receiver[0] > 0.90 or wp.abs(receiver[1]) > 0.37:
+        return True
+    if base[0] < 0.25 or base[0] > 0.85 or wp.abs(base[1]) > 0.40 or cups_overlap(source[world], target[world], 0.005):
+        return True
+    tool = tcp_pose(body_link_pose_w[world, body_ids[0]], _TCP)
+    tcp = wp.transform_get_translation(tool) - origin
+    if held:
+        # Project the entire cup onto the table normal, including the mouth when inverted.
+        vertical = wp.quat_rotate_inv(wp.transform_get_rotation(source[world]), _UP)
+        lowest = base[2] + wp.min(0.0, _MOUTH * vertical[2])
+        if lowest < _HALF_WIDTH * (wp.abs(vertical[0]) + wp.abs(vertical[1])) + 0.002:
+            return True
+    elif tcp[2] < CUP_GRASP_HEIGHT - 0.012:
+        return True
+    # Near the table, reserve the horizontal sweep of the wrist and fingers plus the receiver half-diagonal.
+    forward = wp.transform_vector(tool, _UP)
+    direction = wp.normalize(wp.vec2f(forward[0], forward[1]))
+    offset = wp.vec2f(receiver[0] - tcp[0], receiver[1] - tcp[1])
+    nearest = direction * wp.clamp(wp.dot(offset, direction), -0.35, 0.0)
+    return tcp[2] < 0.18 and wp.length(offset - nearest) < 0.23
+
+
+invalid = Term(warp=_invalid)
+
+
+@wp.func
+def _reset_info(world: int, command: wp.array2d(dtype=float), goal: float, held: bool):
+    command[world, 0] = goal
+    command[world, 1] = float(held)
+
+
+reset_info = Term(warp=_reset_info, shape=("worlds", 2), params={"goal": 1.0, "held": False})
+
+
+def _layout(ctx: TermContext) -> None:
+    # The cup may already have moved when the task is rebuilt on a running scene.
+    pose = ctx.entity("source_pose").data.default_root_pose.torch[0].clone()
+    pose[:3] += ctx.scene_data.data("scene", "env_origins").torch[0]
+    default_state = ctx.entity("positions").data.default_particle_state_w
     if default_state is None:
         raise RuntimeError("Franka Pour media has no default particle state after physics initialization.")
     particle_state_w = default_state.torch[0]
-    source_quat = source_pose_w[None, 3:7].expand(particle_state_w.shape[0], -1)
+    source_quat = pose[None, 3:7].expand(particle_state_w.shape[0], -1)
     pos = math_utils.quat_apply_inverse(
         source_quat,
-        particle_state_w[:, :3] - source_pose_w[None, :3],
+        particle_state_w[:, :3] - pose[None, :3],
     )
     vel = math_utils.quat_apply_inverse(source_quat, particle_state_w[:, 3:])
     if not bool(torch.isfinite(pos).all() & torch.isfinite(vel).all()):
@@ -93,14 +176,6 @@ def particle_layout(media: MPMObject, source_pose_w: torch.Tensor) -> tuple[torc
     source_upper = torch.as_tensor(SOURCE_CUP_GEOMETRY.inner_bounds[1], device=particle_state_w.device)
     if not bool(((pos >= source_lower) & (pos <= source_upper)).all()):
         raise RuntimeError("Franka Pour generated particles outside the source-cup cavity.")
-    return pos, vel
-
-
-def _layout(ctx: TermContext) -> None:
-    # The cup may already have moved when the task is rebuilt on a running scene.
-    pose = ctx.entity("source_pose").data.default_root_pose.torch[0].clone()
-    pose[:3] += ctx.scene_data.data("scene", "env_origins").torch[0]
-    pos, vel = particle_layout(ctx.entity("positions"), pose)
     ctx.cache["position"] = wp.from_torch(pos.contiguous(), dtype=wp.vec3f)
     ctx.cache["velocity"] = wp.from_torch(vel.contiguous(), dtype=wp.vec3f)
 

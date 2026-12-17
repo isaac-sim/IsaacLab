@@ -351,6 +351,9 @@ class InteractiveSceneData:
             self._writers[FieldSelector("scene", "gravity_w")] = self._write_gravity
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
+        # Capturing generator writes makes Newton reset the grid before its first physics graph has
+        # populated the warm-start partition. Generate MPM starts eagerly, then capture the environment step.
+        self.generator_capturable = self._mpm_world_mask is None
         # Newton checks the mask on the host to promote the only world to a full grid reset.
         self._single_mpm_world = self._mpm_world_mask is not None and scene.num_envs == 1
         if self._single_mpm_world:

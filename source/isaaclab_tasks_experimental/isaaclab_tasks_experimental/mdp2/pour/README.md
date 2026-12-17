@@ -14,39 +14,52 @@ uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
 ```
 
 Omit `--max_iterations` for the default 3,000 updates. Scale `--num_envs` to GPU memory.
-The 32-GPU training run used 768 worlds per GPU, 96 steps per rollout, seed 42 and
-`--max_iterations 6000`. Playback samples starting states uniformly in one world.
+Playback samples uniformly from 32 `reach` starts in one world. The cup starts on the
+table, so the policy must perform the full task.
 
 ```bash
 uv run isaaclab play --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
     --checkpoint /path/to/model.pt --device cuda:0 --viz newton
 ```
 
-## Reset dataset
+## Starting states
 
-The first run downloads 20,000 starting states from `Contrib/MPM/Pour/reset_dataset.pt`
-under the Isaac Lab asset root. Set `ISAACSIM_ASSET_ROOT` to use a local or self-hosted
-asset tree. To override individual assets, point `ISAACLAB_FRANKA_POUR_CUPS_USD_PATH`
-or `ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH` at a compatible USD file.
+Training generates 2,048 starts once at startup and shares them across all worlds.
+No reset dataset download is required. Each of the eight stages in
+[reset_cfg.py](config/franka/reset_cfg.py) contributes 256 starts by default.
 
-To create a new dataset, run the generator and pass its output to the reset event.
+- `reach`, `approach`, `align` and `close` start with the source cup on the table.
+- `lift`, `carry`, `tip` and `pour` start with the cup in the gripper.
+
+Each generator samples the arm joints, places the cups using forward kinematics and
+rejects invalid placements. The adaptive sampler draws from the combined set during
+training. A training success rate therefore includes starts partway through the task.
+
+Every reset restores the joints, gripper targets, both cups and the stage's progress
+goal. The refill event places the current particle lattice in the restored cup frame.
+Only the resetting worlds clear their MPM history.
+
+### Reuse the same starts
+
+To compare runs on identical starts, save an MDP2 reset file and pass its path to
+training or playback. This example uses 128 worlds to generate 20,000 shared starts.
+The `source.num_states` setting controls the total across all stages.
 
 ```bash
-uv run python scripts/tools/generate_franka_pour_reset_dataset.py --device cuda:0
+uv run python scripts/tools/generate_reset_states.py --task Isaac-Pour-Franka-MDP2 \
+    --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42 env.task.events.reset.params.source.num_states=20000
 uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
-    --num_envs 8 --device cuda:0 \
-    env.task.events.reset.params.source.path=datasets/franka_pour/reset_dataset.pt
+    --num_envs 8 --device cuda:0 env.task.events.reset.params.source.path=pour.pt
 ```
 
-The generator uses Newton IK and collision checks to create starts across 14 phases,
-from reaching for the cup to pouring. Relative paths resolve from the repository root.
-The task checks the dataset's content digest and scene settings at startup. To require a
-specific dataset, set `env.task.events.reset.params.source.content_sha256` to the digest
-printed by the generator.
+A file takes precedence over generation. Playback samples uniformly from **all** starts
+in the file, which can include cups already in the gripper. Relative input paths resolve
+from the Isaac Lab root. To verify the file, also set
+`env.task.events.reset.params.source.sha256` to its SHA-256 digest (for example,
+the first field of `sha256sum pour.pt`). Omit both overrides to generate fresh starts.
 
-Each reset restores the joints, finger preload and both cups, then transforms one shared
-particle lattice into the restored source frame. Only the resetting worlds clear their MPM
-history. Changing the fill height reuses the same rigid starts.
+To override the cup or robot USD, set `ISAACLAB_FRANKA_POUR_CUPS_USD_PATH` or
+`ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH` to a compatible local file.
 
 ## Fill and delivery
 
