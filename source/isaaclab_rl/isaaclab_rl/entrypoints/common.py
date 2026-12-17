@@ -244,12 +244,6 @@ def add_common_train_args(
         help="Export environment 0 as USD to the run's log directory before startup events (rank 0 only).",
     )
     parser.add_argument(
-        "--localize_assets",
-        action="store_true",
-        default=False,
-        help="With --export_deployment_usd, download remote assets next to the export, for Newton's import.",
-    )
-    parser.add_argument(
         "--ray-proc-id",
         "-rid",
         type=int,
@@ -555,8 +549,6 @@ def create_isaaclab_env(
             if not env_cfg.log_dir:
                 raise ValueError("Deployment USD export requires the training run's log_dir.")
             env_cfg.scene.export_usd_path = str(Path(env_cfg.log_dir).resolve() / "deployment.usda")
-            if getattr(args_cli, "localize_assets", False):
-                env_cfg.scene.export_usd_localize_assets = True
     if args_cli.frontend == "torch":
         env = gym.make(task, cfg=env_cfg)
     else:

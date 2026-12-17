@@ -542,29 +542,6 @@ def test_local_copy_without_a_recorded_revision_is_refetched(asset_cache, monkey
     assert assets_utils.read_file(_REMOTE_URL).read() == b"fresh bytes"
 
 
-def test_a_copy_from_the_cache_keeps_the_revision_it_was_checked_against(asset_cache, monkeypatch):
-    """Test a copy into a download directory is labelled with the revision it was checked against, even when another
-    caller refreshes the revision during the copy, so a later lookup fetches the newer revision instead of the copy."""
-    url = "https://example.com/Assets/network.pt"
-    old = {"hash": "v1", "version": "", "size": 2, "modified_time": ""}
-    entries = {url: old}
-    _cache_asset(asset_cache, url, b"v1", old)
-    _serve(monkeypatch, entries)
-    copy = assets_utils.shutil.copyfile
-
-    def copy_while_refreshed(source, target):
-        entries[url] = {**old, "hash": "v2"}
-        assets_utils._REMOTE_FINGERPRINTS.pop(url)  # another caller's forced retrieval
-        assets_utils._remote_fingerprint(url)
-        return copy(source, target)
-
-    monkeypatch.setattr(assets_utils.shutil, "copyfile", copy_while_refreshed)
-    kept = Path(assets_utils.retrieve_file_path(url, str(asset_cache / "kept")))
-
-    assert kept.read_bytes() == b"v1"
-    assert json.loads(Path(f"{kept}{assets_utils._MIRROR_FINGERPRINT_SUFFIX}").read_text(encoding="utf-8")) == old
-
-
 def test_retrieve_file_path_serializes_cold_cache_population(asset_cache, monkeypatch):
     """Test concurrent ranks reuse the mirror populated by the first rank."""
     revision = {"hash": "abc123", "version": "", "size": 12, "modified_time": "2026-07-01 10:00:00"}

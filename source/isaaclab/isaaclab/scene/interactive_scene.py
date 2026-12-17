@@ -466,8 +466,7 @@ class InteractiveScene:
         initial state that articulation joints and volume deformables reset to. Call it after asset
         initialization and before the first physics step. Other state, events after initialization, and
         controllers are not exported. On PhysX and OvPhysX, the scene must be created with
-        :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_path` set. Remote assets keep their URL unless
-        :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_localize_assets` is set.
+        :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_path` set.
 
         Args:
             path: Destination USD file.

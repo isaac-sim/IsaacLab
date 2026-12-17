@@ -13,6 +13,7 @@ import math
 import os
 import shutil
 import tempfile
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Collection
 from pathlib import Path
@@ -330,9 +331,8 @@ class BaseUsdExporter(ABC):
         exported.TransferContent(layer)
         self._make_asset_paths_portable(exported, path, localize_assets)
         stem, extension = os.path.splitext(os.path.abspath(path))
-        # A localized export is staged next to the path and replaces it once complete, so that a failure leaves an
-        # earlier export there as it was.
-        staged = f"{stem}.partial{extension}" if localize_assets else path
+        # A localized export replaces the path once complete, so that a failure leaves an earlier export as it was.
+        staged = f"{stem}.{uuid.uuid4().hex}.partial{extension}" if localize_assets else path
         if not exported.Export(staged):
             raise RuntimeError(f"Could not write USD to '{staged}'.")
         if localize_assets:
@@ -494,19 +494,17 @@ class BaseUsdExporter(ABC):
         return result
 
     def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, localize_assets: bool):
-        """Reference the source of the run's copies of assets, and keep files the run wrote to the temporary
-        directory. Unless the export is localized, warn about the remote assets it references."""
+        """Reference the source of cached remote assets, and keep files the run wrote to the temporary directory."""
         # A local layer the run rewrote to read downloads references the remote assets itself.
         sources = {unmirror_file_path(asset) for asset in layer.GetCompositionAssetDependencies()} - {""}
-        # The run's copies of assets exist only on this machine; reference their source instead.
+        # Cached copies of remote assets exist only on this machine; reference their source instead.
         UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
         remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset} | sources)
         if remote and not localize_assets:
             logger.warning(
-                "The export references remote assets, or local layers that reference them; an import opens them only"
-                " with a resolver that fetches them, such as Isaac Sim's, or after they are copied locally, as"
-                f" export_usd_localize_assets does: {remote}."
+                "The export references remote assets, or local layers that reference them, which an import reads only"
+                f" with a resolver that fetches them, such as Isaac Sim's; see export_usd_localize_assets: {remote}."
             )
 
     @staticmethod
