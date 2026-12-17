@@ -244,8 +244,8 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
             env.step(torch.ones(1, 1, device=env.device))
 
         renders = []
-        monkeypatch.setattr(SimulationContext, "is_rendering", property(lambda sim: True))
-        monkeypatch.setattr(env.sim, "render", lambda: renders.append(env.common_step_counter))
+        monkeypatch.setattr(SimulationContext, "needs_visualization_step", property(lambda sim: True))
+        monkeypatch.setattr(env.sim, "step_visualization", lambda: renders.append(env.common_step_counter))
         ended = torch.zeros(NUM_ENVS, dtype=torch.bool, device=env.device)
         for _ in range(env.max_episode_length):
             observations, rewards, terminated, truncated, extras = env.step(torch.ones(NUM_ENVS, 1, device=env.device))

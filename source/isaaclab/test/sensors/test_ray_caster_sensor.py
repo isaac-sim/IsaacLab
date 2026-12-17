@@ -331,7 +331,7 @@ def test_ray_caster_tracks_physics_body_parent_motion(sim_ground):
     assert abs(hit_z) < 0.5, f"downward ray should hit near z=0, got z={hit_z}"
 
     for _ in range(100):
-        sim.step(render=False)
+        sim.step(visualize=False)
         sensor.update(dt)
 
     sensor.update(dt, force_recompute=True)
