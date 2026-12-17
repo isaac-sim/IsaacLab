@@ -9,7 +9,7 @@ Measures the cold end-to-end time to construct environment configs — the real
 user-facing cost that includes gym registry walking, lazy_export stub parsing,
 fallback resolution, module imports, and config class instantiation.
 
-Each iteration fully purges task modules and gym registrations so
+Each iteration fully purges task modules and the gym registration guard so
 that the next ``import isaaclab_tasks`` re-walks every task package and
 re-registers every gym environment, matching a fresh-process cold start.
 
@@ -29,6 +29,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import builtins
 import importlib
 import io
 import logging
@@ -60,11 +61,13 @@ _REPRESENTATIVE_TASKS = [
 
 
 def _purge_all() -> None:
-    """Fully purge task modules and gym registrations."""
+    """Fully purge task modules, gym registrations, and the registration guard."""
     to_delete = [k for k in sys.modules if k.startswith("isaaclab_tasks.")]
     for k in to_delete:
         del sys.modules[k]
     del sys.modules["isaaclab_tasks"]
+
+    builtins._isaaclab_tasks_registered = False
 
     isaac_ids = [name for name in gymnasium.registry if name.startswith("Isaac-")]
     for name in isaac_ids:
