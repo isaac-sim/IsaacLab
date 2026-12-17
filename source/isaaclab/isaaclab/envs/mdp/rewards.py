@@ -192,10 +192,10 @@ def pelvis_height_deficit_l2(
 
 
 def body_ang_vel_xy_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """Squared world-frame roll/pitch angular velocity of a named body."""
+    """Penalize the squared world-frame x/y angular velocity [rad/s] of the selected bodies, summed over them."""
     asset = env.scene[asset_cfg.name]
-    omega = asset.data.body_ang_vel_w.torch[:, asset_cfg.body_ids, :].squeeze(1)
-    return torch.sum(torch.square(omega[:, :2]), dim=1)
+    omega_xy = asset.data.body_ang_vel_w.torch[:, asset_cfg.body_ids, :2]
+    return torch.sum(torch.square(omega_xy), dim=(1, 2))
 
 
 def body_lin_acc_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
