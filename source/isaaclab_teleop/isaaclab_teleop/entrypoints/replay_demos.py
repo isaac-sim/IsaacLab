@@ -6,7 +6,6 @@
 
 import argparse
 import contextlib
-import importlib.util
 import logging
 import os
 import sys
@@ -386,8 +385,6 @@ def run_replay_demos_cli(argv: list[str] | None = None) -> int:
     """
     # tasks from installed downstream projects, including for the script and ``isaaclab teleop``
     load_external_tasks()
-    if importlib.util.find_spec("isaaclab_mimic") is not None:
-        importlib.import_module("isaaclab_mimic.envs")
     original_argv = sys.argv
     try:
         _parse_args(argv)
