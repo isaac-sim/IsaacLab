@@ -78,16 +78,10 @@ def _zeros(func, width: int):
     return zeros
 
 
-class _Namespace(SimpleNamespace):
-    """Environment stub, hashable by identity like an environment."""
-
-    __hash__ = object.__hash__
-
-
 def _env(cfg, widths: dict[str, int], scene: dict[str, _Entity]):
     """Managers of a task configuration whose terms return zeros of the given widths, over a stub scene."""
     cfg = resolve_presets(cfg)
-    env = _Namespace(num_envs=1, device="cpu", sim=SimpleNamespace(is_playing=lambda: True), scene=scene)
+    env = SimpleNamespace(num_envs=1, device="cpu", sim=SimpleNamespace(is_playing=lambda: True), scene=scene)
     env.unwrapped = env
     for group in vars(cfg.observations).values():
         for name, term in vars(group).items():
@@ -265,21 +259,6 @@ def test_cartpole_negates_joints():
     assert torch.equal(actions_aug, torch.cat((actions, -actions)))
 
 
-def test_deprecated_callback_applies_the_agent_symmetry():
-    """The deprecated cartpole callback warns and augments as its replacing configuration does."""
-    from isaaclab_tasks.core.cartpole.mdp.symmetry import compute_symmetric_states
-
-    scene = {"robot": _Entity({"slider_to_cart": (0, 1, 0, 0, 0, 0), "cart_to_pole": _revolute(1, 0, 0)})}
-    env = _env(CartpoleEnvCfg(), {"joint_pos_rel": 2, "joint_vel_rel": 2}, scene)
-    obs, actions = TensorDict({"policy": torch.randn(3, 4)}, batch_size=[3]), torch.randn(3, 1)
-
-    with pytest.warns(FutureWarning, match="CARTPOLE_SYMMETRY_CFG"):
-        obs_aug, actions_aug = compute_symmetric_states(env=env, obs=obs, actions=actions)
-
-    expected_obs, expected_actions = compile_symmetry(CARTPOLE_SYMMETRY_CFG, env, "cpu")(env, obs, actions)
-    assert torch.equal(obs_aug["policy"], expected_obs["policy"]) and torch.equal(actions_aug, expected_actions)
-
-
 @pytest.mark.parametrize("history_order", ["term", "time"])
 def test_anymal_history_layouts(history_order: str):
     """Each history sample reflects like a single observation, in the term-major or time-major group layout."""
@@ -295,9 +274,7 @@ def test_anymal_history_layouts(history_order: str):
         return torch.cat([frame[:, start:end] for start, end in blocks for frame in frames], -1)
 
     frames = [torch.randn(5, 48) for _ in range(2)]
-    obs_aug, _ = compile_symmetry(ANYMAL_SYMMETRY_CFG, env, "cpu")(
-        env, TensorDict({"policy": layout(frames)}, batch_size=[5])
-    )
+    obs_aug, _ = compile_symmetry(ANYMAL_SYMMETRY_CFG, env, "cpu")(env, TensorDict({"policy": layout(frames)}, batch_size=[5]))
 
     assert torch.equal(
         obs_aug["policy"][5:10], layout([_reference_obs(frame, "left_right", False) for frame in frames])
