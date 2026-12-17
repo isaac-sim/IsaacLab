@@ -13,6 +13,8 @@ __all__ = [
     "MPMObject",
     "MPMObjectCfg",
     "MPMObjectData",
+    "ParticleCacheCfg",
+    "StreamingCfg",
     "RigidObject",
     "RigidObjectData",
     "RigidObjectCollection",
@@ -25,5 +27,5 @@ from .cable_object import CableObject, CableObjectData
 from .rigid_object import RigidObject, RigidObjectData
 from .rigid_object_collection import RigidObjectCollection, RigidObjectCollectionData
 from .deformable_object import DeformableObject, DeformableObjectData
-from .mpm_object import MPMObject, MPMObjectCfg, MPMObjectData
+from .mpm_object import MPMObject, MPMObjectCfg, MPMObjectData, ParticleCacheCfg, StreamingCfg
 from .surface_gripper import SurfaceGripper

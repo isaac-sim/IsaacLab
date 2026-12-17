@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import warp as wp
@@ -19,6 +19,15 @@ if TYPE_CHECKING:
     from newton.geometry import ParticleSurface
 
     from isaaclab.visualizers.base_visualizer import BaseVisualizer
+
+
+@wp.kernel
+def _mask_particle_flags(
+    flags: wp.array(dtype=wp.int32), mask: wp.array(dtype=wp.bool), masked_flags: wp.array(dtype=wp.int32)
+):
+    """Keep the flags of the selected particles and clear those of the others."""
+    i = wp.tid()
+    masked_flags[i] = wp.where(mask[i], flags[i], 0)
 
 
 class ParticleSurfaceRenderer:
@@ -40,6 +49,8 @@ class ParticleSurfaceRenderer:
         roughness: float = 0.1,
         use_cuda_graph: bool = True,
         backend_manager: NewtonManager | None = None,
+        static_surface: ParticleSurface | None = None,
+        particle_mask: wp.array | None = None,
     ) -> None:
         """Allocate reusable extraction storage and optionally capture its CUDA graph.
 
@@ -53,6 +64,10 @@ class ParticleSurfaceRenderer:
             use_cuda_graph: Capture extraction on CUDA when enabled.
             backend_manager: Newton manager whose particle state is reconstructed. Defaults to the active
                 simulation's manager (deprecated; pass it explicitly).
+            static_surface: Separate one-world extractor for :meth:`update_static`. The extractor of the
+                moving particles cannot serve both: its storage is bound to the captured graph.
+            particle_mask: Particles to reconstruct, one boolean per particle of the model. None reconstructs
+                all particles.
 
         Raises:
             RuntimeError: If no Newton GL or RTX visualizer is active.
@@ -70,6 +85,8 @@ class ParticleSurfaceRenderer:
         self._model = backend_manager.backend.model
         self._state = backend_manager.backend.state_0
         self._surface = surface
+        self._particle_mask = particle_mask
+        self._masked_flags = None if particle_mask is None else wp.zeros_like(self._model.particle_flags)
         self._path = path
         self._color = color
         self._opacity = opacity
@@ -79,6 +96,11 @@ class ParticleSurfaceRenderer:
         self._empty_normals = wp.empty(0, dtype=wp.vec3, device=self._model.device)
         self._surface_mesh = None
         self._surface_graph = None
+        self._static_surface = static_surface
+        self.finish: Callable | None = None
+        """Called by :meth:`update` with the surface's vertex positions, triangle indices and normals before
+        they are staged, to adjust them in place. None stages the surface as extracted."""
+        self._static_revisions: dict[int, int] = {}
         if use_cuda_graph and self._model.device.is_cuda:
             self._surface_mesh = self._extract_surface()
             with wp.ScopedCapture(device=self._model.device) as capture:
@@ -99,6 +121,8 @@ class ParticleSurfaceRenderer:
             vertices = self._empty_points
             indices = self._empty_indices
             normals = self._empty_normals
+        elif self.finish is not None:
+            self.finish(vertices, indices, normals)
 
         for visualizer in self._visualizers:
             visualizer.log_mesh(
@@ -116,11 +140,69 @@ class ParticleSurfaceRenderer:
             )
         return triangle_count
 
+    def static_revision(self, world: int) -> int | None:
+        """Return the revision of the surface staged by :meth:`update_static` for a world, or None."""
+        return self._static_revisions.get(world)
+
+    def update_static(
+        self, world: int, revision: int, positions: wp.array, radii: wp.array, finish: Callable | None = None
+    ) -> None:
+        """Stage the surface of particles that do not move, rebuilding it only when ``revision`` changes.
+
+        Use it for material that is kept but not simulated, such as the sand a streaming pool has left
+        behind. The surface stays in the viewers until a call with another revision replaces it.
+
+        Args:
+            world: World the particles belong to; each world keeps one such surface.
+            revision: Value identifying the particles' current state.
+            positions: World-space particle positions [m].
+            radii: Particle radii [m].
+            finish: Called with the surface's vertex positions, triangle indices and normals before they are
+                staged, to adjust them in place.
+        """
+        if self._static_revisions.get(world) == revision:
+            return
+        self._static_revisions[world] = revision
+        vertices, indices, normals = self._empty_points, self._empty_indices, self._empty_normals
+        if self._static_surface is None:
+            raise RuntimeError("Static particle surfaces need the renderer's static_surface extractor.")
+        if positions.shape[0]:
+            extracted = self._static_surface.extract(positions, radii).to_arrays()
+            if extracted[0] is not None and extracted[0].shape[0]:
+                # The extractor reuses its storage for the next surface.
+                vertices, indices, normals = (wp.clone(array) for array in extracted)
+                if finish is not None:
+                    finish(vertices, indices, normals)
+        for visualizer in self._visualizers:
+            visualizer.log_mesh(
+                f"{self._path}_static_{world}",
+                vertices,
+                indices,
+                normals=normals,
+                hidden=vertices.shape[0] == 0,
+                backface_culling=False,
+                color=self._color,
+                roughness=self._roughness,
+                metallic=0.0,
+                dynamic=True,
+                opacity=self._opacity,
+            )
+
     def _extract_surface(self):
         """Extract the surface from the current Newton particle state."""
+        flags = self._model.particle_flags
+        if self._particle_mask is not None:
+            wp.launch(
+                _mask_particle_flags,
+                dim=flags.shape[0],
+                inputs=[flags, self._particle_mask],
+                outputs=[self._masked_flags],
+                device=self._model.device,
+            )
+            flags = self._masked_flags
         return self._surface.extract(
             self._state.particle_q,
             self._model.particle_radius,
-            particle_flags=self._model.particle_flags,
+            particle_flags=flags,
             particle_world=self._model.particle_world if self._surface.world_count > 1 else None,
         )
