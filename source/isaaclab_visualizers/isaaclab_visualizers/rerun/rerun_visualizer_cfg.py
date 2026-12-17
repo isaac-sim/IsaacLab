@@ -42,13 +42,10 @@ class RerunBackendCfg(VisualizerBackendCfg):
     grpc_port: int = 9876
     """Port of the rerun gRPC server (used when serving web viewer externally)."""
 
-    bind_address: str | None = "0.0.0.0"
-    """Host used for endpoint formatting and reuse checks.
+    bind_address: str | None = "127.0.0.1"
+    """Loopback address for the viewer. Forward both ports through a secure tunnel for remote access.
 
-    Notes:
-    - If an existing rerun server is reachable on ``grpc_port``, it is reused.
-    - New server startup is managed by ``newton.viewer.ViewerRerun`` via the rerun Python SDK.
-    - Local browser links normalize common loopback/wildcard hosts to ``127.0.0.1``.
+    An existing local gRPC server is reused. Otherwise the bundled Rerun CLI serves both ports.
     """
 
     open_browser: bool = False

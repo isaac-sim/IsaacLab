@@ -98,7 +98,6 @@ class CabinetPhysicsCfg(PresetCfg):
     """Physics backend presets for the cabinet environment."""
 
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: OvPhysxCfg = ovphysx
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(njmax=90, nconmax=100, cone="pyramidal", integrator="implicitfast", impratio=1),
         num_substeps=1,
@@ -113,7 +112,7 @@ class CabinetPhysicsCfg(PresetCfg):
 
 
 CABINET_SIM_CFG = SimulationCfg(
-    dt=preset(default=1 / 600, ovphysx=1 / 60, physx=1 / 60, newton_steel=1 / 60),
+    dt=preset(default=1 / 600, ovphysx=1 / 60, newton_steel=1 / 60),
     render_interval=1,
     visualizer_cfgs=VisualizerCfg(
         eye=(-2.0, 2.0, 2.0),
@@ -134,7 +133,6 @@ class CabinetDecimationCfg(PresetCfg):
     """
 
     ovphysx: int = 1
-    physx: int = ovphysx
     newton_mjwarp: int = 10
     newton_steel: int = 1
     default: int = newton_mjwarp

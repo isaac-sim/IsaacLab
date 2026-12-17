@@ -10,18 +10,17 @@
 Manage Asset Downloads
 ======================
 
-Isaac Lab assets are hosted on AWS S3 and are downloaded as a workflow needs them. Use this guide
-to cache frequently used assets, migrate an existing Nucleus setup, or select the regional asset
-service for mainland China.
+Isaac Lab downloads assets from AWS S3 as needed. If you have a local copy, you can point
+Isaac Lab to it before starting a simulation. You can also :ref:`select a regional asset
+service <installation-asset-region-profiles>` for mainland China.
 
 
-Cache remote assets
--------------------
+Use a local asset root
+----------------------
 
-Enable Hub Workstation Cache when repeated downloads are slow or the workstation has intermittent
-network access.
-
-Launch Isaac Sim:
+Set ``ISAACSIM_ASSET_ROOT`` to the versioned directory that contains the ``Isaac`` and ``NVIDIA``
+folders. Replace ``X.Y`` with your asset version. Set the variable before launching Python because
+:mod:`isaaclab.utils.assets` resolves the paths when you first import it.
 
 .. tab-set::
    :sync-group: os
@@ -29,113 +28,28 @@ Launch Isaac Sim:
    .. tab-item:: :icon:`fa-brands fa-linux` Linux
       :sync: linux
 
-      .. code-block:: bash
+      .. code:: bash
 
-         uv run isaaclab -s
+         export ISAACSIM_ASSET_ROOT=/path/to/Assets/Isaac/X.Y
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
-      .. code-block:: batch
+      .. code:: batch
 
-         uv run isaaclab -s
+         set ISAACSIM_ASSET_ROOT=C:\path\to\Assets\Isaac\X.Y
 
-Select the ``CACHE:`` message in the upper-right corner and enable `Hub Workstation Cache
-<https://docs.omniverse.nvidia.com/utilities/latest/cache/hub-workstation.html>`__. The first load
-still downloads each asset; later runs use the local cache.
+Check the resolved path in the same terminal.
 
-.. figure:: /source/_static/setup/asset_caching.jpg
-   :align: center
-   :figwidth: 100%
-   :alt: Isaac Sim cache status message.
+.. code-block:: bash
 
-.. dropdown:: Detailed asset caching and Nucleus migration notes
+   uv run python -c "from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR; print(ISAAC_NUCLEUS_DIR)"
 
-   .. rubric:: Asset Caching
+The printed path should end in ``Isaac`` under the directory you selected.
+A local Nucleus mirror works the same way: point ``ISAACSIM_ASSET_ROOT`` at it.
 
-   Assets used in Isaac Lab are hosted on AWS S3 buckets on the cloud.
-   Asset loading time can depend on your network connection and geographical location.
-   In some cases, it is possible that asset loading times can be long when assets are pulled from the AWS servers.
-
-   If you run into cases where assets take a few minutes to load for each run,
-   we recommend enabling asset caching following the below steps.
-
-   Launch Isaac Sim with ``uv run isaaclab -s`` as shown above.
-
-   On the top right of the Isaac Lab or Isaac Sim app, look for the icon labeled ``CACHE:``.
-   You may see a message such as ``HUB NOT DETECTED`` or ``NEW VERSION DETECTED``.
-
-   Click the message to enable `Hub <https://docs.omniverse.nvidia.com/utilities/latest/cache/hub-workstation.html>`_.
-   Hub automatically manages local caching for Isaac Lab assets, so subsequent runs will use cached files instead of
-   downloading from AWS each time.
-
-   .. figure:: /source/_static/setup/asset_caching.jpg
-       :align: center
-       :figwidth: 100%
-       :alt: Simulator with cache messaging.
-
-   Hub provides better control and management of cached assets, making workflows faster and more reliable, especially
-   in environments with limited or intermittent internet access.
-
-   .. note::
-      The first time you run Isaac Lab, assets will still need to be pulled from the cloud, which could lead
-      to longer loading times.  Once cached, loading times will be significantly reduced on subsequent runs.
-
-   .. rubric:: Using a Local Asset Root
-
-   Machines that are air-gapped or otherwise unable to reach the AWS S3 buckets can point Isaac Lab at a
-   local or self-hosted copy of the assets. Set the ``ISAACSIM_ASSET_ROOT`` environment variable before
-   launching:
-
-   .. tab-set::
-      :sync-group: os
-
-      .. tab-item:: :icon:`fa-brands fa-linux` Linux
-         :sync: linux
-
-         .. code:: bash
-
-            export ISAACSIM_ASSET_ROOT=/path/to/Assets/Isaac/X.Y
-
-      .. tab-item:: :icon:`fa-brands fa-windows` Windows
-         :sync: windows
-
-         .. code:: batch
-
-            set ISAACSIM_ASSET_ROOT=C:\path\to\Assets\Isaac\X.Y
-
-   Point ``ISAACSIM_ASSET_ROOT`` at the versioned directory containing ``Isaac`` and ``NVIDIA``.
-   It takes precedence over ``ISAACSIM_ASSET_REGION_PROFILE`` and the default root in
-   ``apps/isaaclab.python.kit``. This experience loads ``isaacsim.storage.native``, so Isaac Sim
-   uses the same root. A custom experience without that extension may still use the cloud.
-
-   Isaac Lab resolves paths such as :attr:`~isaaclab.utils.assets.ISAAC_NUCLEUS_DIR` when
-   :mod:`isaaclab.utils.assets` is imported. Changing ``persistent.isaac.asset_root.default``
-   on the command line or at runtime affects Isaac Sim but leaves these paths unchanged.
-   If neither environment variable selects a root, Isaac Lab reads the default from
-   ``apps/isaaclab.python.kit``.
-
-   .. note::
-      Editing ``persistent.isaac.asset_root.cloud`` alone has no effect because Isaac Lab reads
-      ``persistent.isaac.asset_root.default`` first. In ``apps/isaaclab.python.kit``, the default
-      points to the cloud. Set ``ISAACSIM_ASSET_ROOT`` or edit ``persistent.isaac.asset_root.default`` to change it.
-
-   For instructions on downloading the asset pack, see the
-   `Isaac Sim asset documentation <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_faq.html#isaac-sim-setup-assets-content-pack>`__.
-
-   .. rubric:: Nucleus
-
-
-   Before Isaac Sim 4.5, assets were accessed via the Omniverse Nucleus server, including setups with local Nucleus instances.
-
-   .. warning::
-      Starting with Isaac Sim 4.5, the Omniverse Nucleus server and Omniverse Launcher are deprecated.
-      Existing Nucleus setups will continue to work, so if you have a local Nucleus server already configured,
-      you may continue to use it.
-
-Omniverse Nucleus and Omniverse Launcher are deprecated starting with Isaac Sim 4.5. Existing local
-Nucleus installations continue to work.
-
+For instructions on downloading the asset pack, see the
+`Isaac Sim asset documentation <https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_faq.html#isaac-sim-setup-assets-content-pack>`__.
 
 .. _installation-asset-region-profiles:
 
@@ -179,7 +93,7 @@ asset-root override takes precedence over the selected profile.
          set ISAACSIM_ASSET_REGION_PROFILE=china
 
 Isaac Lab's asset helpers apply the profile automatically and read each profile's object storage
-through its CDN. The same variable also selects the profile when Isaac Lab launches Isaac Sim.
+through its CDN.
 ``configure_asset_region_profile()`` is deprecated and no longer needed.
 
 To return to the primary service, clear ``ISAACSIM_ASSET_ROOT`` and select the ``us`` profile.
