@@ -739,6 +739,19 @@ class MassCfg(MassFragment):
     mass of the rigid body. It is generally computed using the collision approximation of the body.
     """
 
+    diagonal_inertia: tuple[float, float, float] | None = None
+    """The principal moments of inertia [kg m^2].
+
+    Writes ``physics:diagonalInertia`` via :class:`UsdPhysics.MassAPI`. Unset, the inertia is computed from the
+    body's colliders.
+    """
+
+    center_of_mass: tuple[float, float, float] | None = None
+    """The center of mass in the body frame [m].
+
+    Writes ``physics:centerOfMass`` via :class:`UsdPhysics.MassAPI`. Unset, it is computed from the body's colliders.
+    """
+
 
 @deprecated_schema_cfg("[UsdPhysicsDriveCfg(...), PhysxJointCfg(...)] (and set ensure_drives_exist on the spawner cfg)")
 @configclass
