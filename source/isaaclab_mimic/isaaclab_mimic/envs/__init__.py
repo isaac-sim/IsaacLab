@@ -72,21 +72,28 @@ gym.register(
 # SkillGen
 ##
 
-# These IDs already have training presets in isaaclab_tasks. Keep those presets
-# when task discovery adds the Mimic wrappers.
-for _task_id, _cfg in (
-    (
-        "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen",
-        "franka_stack_ik_rel_skillgen_env_cfg:FrankaCubeStackIKRelSkillgenEnvCfg",
-    ),
-    (
-        "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic",
-        "franka_bin_stack_ik_rel_mimic_env_cfg:FrankaBinStackIKRelMimicEnvCfg",
-    ),
-):
-    _spec = gym.spec(_task_id)
-    _spec.entry_point = f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv"
-    _spec.kwargs["env_cfg_entry_point"] = f"{__name__}.{_cfg}"
+# These IDs replace the isaaclab_tasks registrations, so they keep the robomimic training preset.
+_FRANKA_STACK_BC_CFG = "isaaclab_tasks.contrib.stack.config.franka.agents:robomimic/bc_rnn_low_dim.json"
+
+gym.register(
+    id="IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen",
+    entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_stack_ik_rel_skillgen_env_cfg:FrankaCubeStackIKRelSkillgenEnvCfg",
+        "robomimic_bc_cfg_entry_point": _FRANKA_STACK_BC_CFG,
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic",
+    entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_bin_stack_ik_rel_mimic_env_cfg:FrankaBinStackIKRelMimicEnvCfg",
+        "robomimic_bc_cfg_entry_point": _FRANKA_STACK_BC_CFG,
+    },
+    disable_env_checker=True,
+)
 
 ##
 # GR1T2 Pick Place with Pink IK - Absolute Pose Control
