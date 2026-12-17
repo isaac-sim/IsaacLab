@@ -307,6 +307,52 @@ to specify an additive Gaussian distribution that adds the sampled noise to the 
     action_noise_model: GaussianNoiseCfg = GaussianNoiseCfg(mean=0.0, std=0.05, operation="add")
 
 
+Evaluating a Policy with Observation Faults
+-------------------------------------------
+
+How much return does a cartpole policy lose if the pole angle reading freezes for half a second?
+Run the same deterministic, feedforward ``policy`` with the same seed twice. The nominal run uses an
+empty fault list. The second run holds the pole angle (column 1) at its step 60 reading for 30 policy
+steps. Cartpole runs at 60 policy steps per second and the reset observation is step 0.
+
+.. code-block:: python
+
+   import gymnasium as gym
+   import torch
+   from isaaclab.app import launch_simulation
+   from isaaclab.utils import clone
+   from isaaclab.utils.faults import FaultModelCfg, FaultSpecCfg
+   from isaaclab_tasks.utils import resolve_task_config
+
+   task = "Isaac-Cartpole-Direct"
+   cfg, _ = resolve_task_config(task, "", play_mode=True, overrides=[])
+   cfg.seed = 42
+   freeze = FaultSpecCfg(kind="freeze", index_range=(1, 2), onset=60, duration=30)
+   with launch_simulation(cfg):
+       for name, faults in [("nominal", []), ("frozen", [freeze])]:
+           run_cfg = clone(cfg)
+           run_cfg.observation_fault_model = FaultModelCfg(faults=faults)
+           run_cfg.log_dir = f"logs/{name}"
+           with gym.make(task, cfg=run_cfg) as env, torch.inference_mode():
+               obs, _ = env.reset(seed=cfg.seed)
+               returns = torch.zeros(env.unwrapped.num_envs, device=env.unwrapped.device)
+               alive = torch.ones_like(returns, dtype=torch.bool)
+               for _ in range(env.unwrapped.max_episode_length):
+                   obs, reward, terminated, truncated, _ = env.step(policy(obs["policy"]))
+                   returns += reward * alive
+                   alive &= ~(terminated | truncated)
+               print(name, returns.mean().item())
+
+The mask counts only the first episode in each environment, including its final reward.
+Faults apply in list order after noise to the floating-point ``policy`` tensor, including the
+terminal observation in ``extras["final_obs"]`` when enabled. Critic observations stay unchanged.
+Inspect ``env.unwrapped.observation_fault_model.active`` during the rollout to see which faults are
+active in each environment without passing that information to the policy.
+
+For intermittent faults, use inclusive ranges such as ``onset=(30, 90)`` and ``duration=(10, 30)``.
+The seed, environment ID and episode number determine each draw, so resetting other environments
+does not change it. Setting ``log_dir`` records the specifications and the schedules drawn at reset
+in ``observation_faults.jsonl``. This copies schedule data to the host at reset.
 
 
 In this tutorial, we learnt how to create a direct workflow task environment for reinforcement learning. We declared
