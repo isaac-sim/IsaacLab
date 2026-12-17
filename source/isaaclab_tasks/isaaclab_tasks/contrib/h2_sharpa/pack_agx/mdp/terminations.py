@@ -50,6 +50,8 @@ class task_success(ManagerTermBase):
         seat_hold_steps: int = 5,
         seat_z: float = -0.00049,
         seat_z_tolerance: float = 0.002,
+        seat_xy_tolerance: float = 0.01,
+        seat_rotation_tolerance: float = 0.2,
     ) -> torch.Tensor:
         """Advance phases using distances [m] and roll/pitch tolerances [rad]."""
         self.previous_phase.copy_(self.phase)
@@ -70,8 +72,10 @@ class task_success(ManagerTermBase):
 
         local_delta = quat_apply_inverse(box.data.root_quat_w.torch, delta)
         seat_error = local_delta[:, 2] - seat_z
-        level = (roll.abs() <= 0.2) & (pitch.abs() <= 0.2)
-        in_box = (local_delta[:, :2].abs() <= 0.01).all(dim=-1) & (seat_error.abs() <= seat_z_tolerance) & level
+        level = (roll.abs() <= seat_rotation_tolerance) & (pitch.abs() <= seat_rotation_tolerance)
+        in_box = (
+            (local_delta[:, :2].abs() <= seat_xy_tolerance).all(dim=-1) & (seat_error.abs() <= seat_z_tolerance) & level
+        )
         seated = (self.previous_phase == 2) & in_box
         self.phase, self.hold_counter = advance_phase(self.phase, self.hold_counter, 2, seated, seat_hold_steps)
         wrist_pos = robot.data.body_pos_w.torch[:, robot_cfg.body_ids].squeeze(1)

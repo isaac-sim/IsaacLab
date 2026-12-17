@@ -27,11 +27,14 @@ from isaaclab.utils.string import resolve_matching_names_values
 from isaaclab_assets.robots import H2_SHARPA_CFG
 from isaaclab_assets.sensors import H2_HEAD_CAMERA_CFG
 
+from .tabletop_scan import spawn_tabletop_scan
+
 if TYPE_CHECKING:
     from pxr import Usd
 
     from isaaclab.envs import ManagerBasedRLEnv
 
+# TODO: Remove the USD cloning override once #9776 handles render-only subtrees.
 USD_ONLY_CLONING = ("isaaclab.cloner:UsdReplicateContext",)
 
 ARM_JOINT_NAMES = [
@@ -166,12 +169,13 @@ def spawn_kinematic_table(
 
     prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
     joint = prim.GetPrimAtPath("Table256/FixedJoint")
-    if joint and joint.IsA(UsdPhysics.FixedJoint) and cfg.rigid_props.kinematic_enabled:
+    if joint and joint.IsA(UsdPhysics.FixedJoint):
         fixed = UsdPhysics.FixedJoint(joint)
         if fixed.GetBody0Rel().GetTargets() == [prim.GetPath()] and fixed.GetBody1Rel().GetTargets() == [
             joint.GetParent().GetPath()
         ]:
-            joint.SetActive(False)
+            if UsdPhysics.RigidBodyAPI(joint.GetParent()).GetKinematicEnabledAttr().Get():
+                joint.SetActive(False)
     return prim
 
 
@@ -229,12 +233,14 @@ class H2TabletopSceneCfg(InteractiveSceneCfg):
     left_wrist_camera = LEFT_WRIST_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
     right_wrist_camera = RIGHT_WRIST_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
 
-    # Keep visual-only room assets out of native physics cloning.
+    # Let the renderer clone the scan. USD copies would each bake the full Gaussian field
+    # into the flattened OVPhysX stage.
     background = AssetBaseCfg(
-        cloning_contexts=USD_ONLY_CLONING,
+        cloning_contexts=(),
         prim_path="{ENV_REGEX_NS}/background",
         spawn=sim_utils.UsdFileCfg(
-            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Environments/NuRec/IMG_6246_nurec_aligned_scaled.usdz"
+            func=spawn_tabletop_scan,
+            usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Environments/NuRec/IMG_6246_nurec_aligned_scaled.usdz",
         ),
         init_state=AssetBaseCfg.InitialStateCfg(
             pos=(-1.35, -0.45, 2.0),
