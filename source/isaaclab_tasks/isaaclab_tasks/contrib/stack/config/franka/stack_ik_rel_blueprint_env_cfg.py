@@ -61,7 +61,7 @@ def image(
         save_image_to_file: Whether to write a PNG for every environment on each call.
             Defaults to False.
         image_path: Filename prefix, including an optional directory. Each saved filename
-            appends the data type, successful-trial count, environment tile, and step.
+            appends the data type, environment tile, and global step.
             Defaults to "image".
 
     Returns:
@@ -89,16 +89,9 @@ def image(
             images = images.torch
         if images.dtype == torch.uint8:
             images = images.float() / 255.0
-        # Get total successful episodes
-        total_successes = 0
-        if hasattr(env, "recorder_manager") and env.recorder_manager is not None:
-            total_successes = env.recorder_manager.exported_successful_episode_count
-
         for tile in range(images.shape[0]):
             tile_chw = torch.swapaxes(images[tile : tile + 1].unsqueeze(1), 1, -1).squeeze(-1)
-            filename = (
-                f"{image_path}_{data_type}_trial_{total_successes}_tile_{tile}_step_{env.common_step_counter}.png"
-            )
+            filename = f"{image_path}_{data_type}_tile_{tile}_step_{env.common_step_counter}.png"
             save_image(tile_chw, filename)
 
     return images.clone()

@@ -529,6 +529,7 @@ def create_isaaclab_env(
     args_cli: argparse.Namespace,
     *,
     convert_marl_to_single_agent: bool,
+    compute_final_obs: bool = False,
 ) -> gym.Env:
     """Create the Isaac Lab Gymnasium environment.
 
@@ -537,6 +538,7 @@ def create_isaaclab_env(
         env_cfg: Isaac Lab environment config.
         args_cli: Parsed command-line arguments.
         convert_marl_to_single_agent: Whether to convert direct MARL environments to single-agent environments.
+        compute_final_obs: Whether the rollout consumer needs observations from before episode resets.
 
     Returns:
         The created Gymnasium environment.
@@ -550,12 +552,12 @@ def create_isaaclab_env(
                 raise ValueError("Deployment USD export requires the training run's log_dir.")
             env_cfg.scene.export_usd_path = str(Path(env_cfg.log_dir).resolve() / "deployment.usda")
     if args_cli.frontend == "torch":
-        env = gym.make(task, cfg=env_cfg)
+        env = gym.make(task, cfg=env_cfg, compute_final_obs=compute_final_obs)
     else:
         # the warp frontend lives in the optional isaaclab_experimental package
         from isaaclab_experimental.deprecated.envs.frontend import WarpFrontend
 
-        env = WarpFrontend.build_env(env_cfg, task)
+        env = WarpFrontend.build_env(env_cfg, task, compute_final_obs=compute_final_obs)
     if convert_marl_to_single_agent and isinstance(env.unwrapped.cfg, DirectMARLEnvCfg):
         # Import the environment runtime only after simulation launch.
         from isaaclab.envs import multi_agent_to_single_agent

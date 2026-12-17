@@ -318,3 +318,64 @@ def test_feature_extractor_prefers_local_training_checkpoint(
     loaded_paths, loaded_checkpoints = mocked_feature_extractor_loading
     assert loaded_paths == [str(local_checkpoint)]
     assert loaded_checkpoints == ["feature extractor weights"]
+
+
+def test_camera_observation_reads_do_not_train_or_write(monkeypatch, tmp_path):
+    """Reading the camera term cannot update model weights or export images/checkpoints."""
+    import torch
+    import warp as wp
+
+    from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
+    from isaaclab.utils.warp import ProxyArray
+
+    from isaaclab_tasks.core.reorient.mdp.observations import ShadowHandCameraFeatures
+
+    saved_images = []
+    monkeypatch.setattr(feature_extractor_module, "save_images_to_file", lambda *args: saved_images.append(args))
+    camera = types.SimpleNamespace(
+        cfg=types.SimpleNamespace(data_types=["rgb", "depth"], height=120, width=120),
+        data=types.SimpleNamespace(
+            output={
+                "rgb": ProxyArray(wp.zeros((2, 120, 120, 3), dtype=wp.uint8, device="cpu")),
+                "depth": ProxyArray(wp.full((2, 120, 120, 1), 2.0, device="cpu")),
+            }
+        ),
+    )
+    env = types.SimpleNamespace(
+        device="cpu",
+        num_envs=2,
+        cfg=types.SimpleNamespace(log_dir=str(tmp_path)),
+        scene=types.SimpleNamespace(sensors={"tiled_camera": camera}),
+        extras={},
+    )
+    cfg = ObservationTermCfg(
+        func=ShadowHandCameraFeatures,
+        params={
+            "feature_extractor_cfg": FeatureExtractorCfg(write_image_to_file=True),
+            "sensor_cfg": SceneEntityCfg("tiled_camera"),
+        },
+    )
+    term = ShadowHandCameraFeatures(cfg, env)
+    term.reset()
+    network = term.feature_extractor.feature_extractor
+    parameters = [parameter.detach().clone() for parameter in network.parameters()]
+    with torch.inference_mode():
+        for _ in range(2):
+            features = term(env, **cfg.params)
+            assert features.shape == (2, 27)
+    for actual, expected in zip(network.parameters(), parameters):
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    assert not saved_images and not list(tmp_path.glob("*.pth"))
+    assert torch.all(camera.data.output["depth"].torch == 2.0)
+
+    # An explicit update reuses the sampled prediction, including under an RL
+    # runner's inference context. No second forward is needed to train it.
+    extractor = term.feature_extractor
+    monkeypatch.setattr(network, "forward", lambda *args: pytest.fail("Update must reuse the sampled prediction."))
+    with torch.inference_mode():
+        pose = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]).repeat(2, 1)
+        metrics = extractor.update(env._shadow_hand_camera_embeddings, pose, camera.data.output)
+    assert torch.isfinite(metrics["pose_loss"]) and not metrics["pose_loss"].requires_grad
+    assert any(not torch.equal(actual, expected) for actual, expected in zip(network.parameters(), parameters))
+    assert len(saved_images) == 2 and len(list(tmp_path.glob("*.pth"))) == 1
+    assert not features.requires_grad

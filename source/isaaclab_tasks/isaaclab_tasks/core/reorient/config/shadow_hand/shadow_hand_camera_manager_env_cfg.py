@@ -72,7 +72,6 @@ class ShadowHandCameraObservationsCfg:
             params={
                 "feature_extractor_cfg": FeatureExtractorCfg(),
                 "sensor_cfg": SceneEntityCfg("tiled_camera"),
-                "object_cfg": SceneEntityCfg("object"),
             },
         )
         goal_keypoints = ObsTerm(func=mdp.shadow_hand_goal_keypoints, params={"command_name": "object_pose"})
@@ -102,6 +101,7 @@ class ShadowHandCameraManagerEnvCfg(ShadowHandManagerEnvCfg):
     """Manager-based camera task with exact Direct dynamics and observations."""
 
     # only the fields that differ from ShadowHandManagerEnvCfg are overridden
+    class_type: type | str = "{DIR}.shadow_hand_camera_manager_env:ShadowHandCameraManagerEnv"
     scene: ShadowHandCameraManagerSceneCfg = ShadowHandCameraManagerSceneCfg()
     observations: ShadowHandCameraObservationsCfg = ShadowHandCameraObservationsCfg()
     feature_extractor: FeatureExtractorCfg = FeatureExtractorCfg(

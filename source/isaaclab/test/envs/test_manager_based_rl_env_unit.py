@@ -114,10 +114,11 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
+    env.compute_final_obs = True
+    env.auto_reset = True
     env.cfg = SimpleNamespace(
         decimation=1,
         sim=SimpleNamespace(render_interval=1, dt=0.01),
-        compute_final_obs=True,
         action_noise_model=None,
         observation_noise_model=None,
         num_rerenders_on_reset=2,
@@ -196,13 +197,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         group = ObservationGroupCfg()
         group.value = ObservationTermCfg(func=lambda env: state)
         env.observation_manager = ObservationManager({"policy": group}, env)
-        env.recorder_manager = SimpleNamespace(
-            record_pre_step=lambda: None,
-            record_post_step=lambda: None,
-            record_post_physics_decimation_step=lambda: None,
-            record_pre_reset=lambda ids: None,
-            record_post_reset=lambda ids: torch.testing.assert_close((image if rendering else poses)[ids], state[ids]),
-        )
+
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
@@ -288,3 +283,13 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.reset_to({}, None)
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
+        # without automatic resets, the workflow sees the ended episode and owns the pending reset request
+        env.auto_reset = False
+        done[:] = torch.tensor([True, False])
+        timeout[:] = False
+        manual_reset_requested.append(True)
+        calls.clear()
+        _, _, terminated, truncated, extras = env.step(actions)
+        assert "reset" not in calls and manual_reset_requested == [True]
+        assert terminated.tolist() == [True, False] and not truncated.any()
+        assert "final_obs" not in extras

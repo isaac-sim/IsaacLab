@@ -607,9 +607,6 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     num_envs=self.cfg.init_params.num_envs,
                     overrides=list(self.cfg.init_params.get("env_overrides", None) or ()),
                 )
-                isaac_env_cfg.compute_final_obs = isaac_env_cfg.compute_final_obs or bool(
-                    self._isaaclab_cfg.get("success_observation")
-                )
                 sim_app = contextlib.ExitStack()
                 # Each RLinf env worker owns one GPU; Kit's renderer enumerates GPUs through Vulkan, which
                 # ignores CUDA_VISIBLE_DEVICES, so pin it to the worker's GPU or concurrent workers crash it.
@@ -617,7 +614,12 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     isaaclab.app.launch_simulation(isaac_env_cfg, {"enable_cameras": True, "multi_gpu": False})
                 )
 
-                env = gym.make(self.isaaclab_env_id, cfg=isaac_env_cfg, render_mode="rgb_array").unwrapped
+                env = gym.make(
+                    self.isaaclab_env_id,
+                    cfg=isaac_env_cfg,
+                    render_mode="rgb_array",
+                    compute_final_obs=bool(self._isaaclab_cfg.get("success_observation")),
+                ).unwrapped
 
                 return env, sim_app
 

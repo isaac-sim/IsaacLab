@@ -1,0 +1,1 @@
+* **Breaking:** Split the Shadow Hand task feature extractor into prediction and update operations. Custom callers of ``FeatureExtractor.step(images, target)`` should call ``extractor(images)`` for prediction and ``extractor.update(prediction, object_pose, images)`` once in their task step; ``object_pose`` is the environment-relative position and quaternion.

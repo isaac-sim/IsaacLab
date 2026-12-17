@@ -360,3 +360,72 @@ local matrices consistent without round-tripping through USD.
 .. automodule:: isaaclab.utils.warp.fabric
    :members:
    :show-inheritance:
+
+
+.. _recorder-capture:
+
+Explicit episode recording
+--------------------------
+
+Recording workflows create :class:`isaaclab.utils.datasets.EpisodeRecorder` and call capture
+functions at the required points. Storage accepts batched tensors and nested dictionaries;
+it has no environment reference, term registry, or lifecycle dispatch.
+
+Construct the environment with ``auto_reset=False`` so each step returns the completed transition
+before the caller exports and resets it:
+
+.. code-block:: python
+
+    from isaaclab.envs import ManagerBasedRLEnv
+    from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step
+    from isaaclab.utils.datasets import EpisodeRecorder, EpisodeRecorderCfg
+
+    env = ManagerBasedRLEnv(env_cfg, auto_reset=False)
+    recorder = EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)
+
+    env.reset()
+    record_initial_state(recorder, env)
+    for action in actions:
+        record_pre_step(recorder, env, action)
+        observations, rewards, terminated, truncated, extras = env.step(action)
+        record_post_step(recorder, env)
+        reset = terminated | truncated
+        if env.sim.consume_reset_request():
+            reset.fill_(True)
+        env_ids = reset.nonzero(as_tuple=False).squeeze(-1)
+        if len(env_ids):
+            recorder.export_episodes(env_ids)
+            env.reset(env_ids=env_ids)
+            record_initial_state(recorder, env, env_ids)
+    recorder.export_episodes()
+
+    recorder.close()
+    env.close()
+
+Fields can have different sample rates. ``buffer_initial_capacity`` sets initial storage per world
+and field; storage grows as needed and is reused after reset. ``get_episode`` returns an owned
+snapshot with a leading sample dimension; modifying it does not update live storage. Use
+``add_to_episodes`` and ``set_success_to_episodes`` to update collection. ``EXPORT_NONE`` retains
+episodes in memory without writing a file.
+
+**Breaking migration:** ``RecorderManager``, ``RecorderManagerBaseCfg``, ``RecorderTerm``,
+``RecorderTermCfg``, and the environment ``recorders`` setting were removed. Replace term
+configuration classes with direct function calls in your control loop or configured step function.
+Import ``DatasetExportMode`` from ``isaaclab.utils.datasets`` and configure output with
+``EpisodeRecorderCfg``. Pass the recorder explicitly to helpers that need episode storage;
+``env.recorder_manager`` no longer exists. Export or discard the previous episode explicitly,
+then capture initial state after reset and sensor synchronization. Close the recorder in the
+workflow's cleanup path. HDF5 fields and playback tensor formats are unchanged.
+
+For current observations before reset, call
+``env.observation_manager.compute_group("recording", update_history=False)`` on a separate
+noiseless group without history or delay. When the workflow samples observations before resetting,
+``env.obs_buf`` already describes the completed transition.
+Avoid evaluating noisy policy groups a second time.
+
+.. automodule:: isaaclab.utils.datasets.episode_recorder
+   :members:
+   :show-inheritance:
+
+.. automodule:: isaaclab.envs.mdp.recorders.recorders
+   :members:

@@ -412,6 +412,19 @@ before changing an interface. Apply these rules when adding code or cleaning up 
 * Before removing a sensor data hierarchy, compare the same ownership pattern across sensor families.
   Keep public base classes, backend data classes, and factories available through a deprecation release
   when the broader consolidation is not part of the same change.
+* Keep manager computations, resets, command/event updates, and observation sampling explicit in
+  each step function. Reuse ``step_physics`` for the concrete action/physics/render/scene operation;
+  do not hide the remaining sequence behind broad ``compute_transition`` or ``finish_step`` phases.
+  Recording callers construct the environment with ``auto_reset=False`` and capture, export, and reset
+  explicitly instead of copying the step. Entry points request terminal observations and resets through
+  the environment constructor; ``compute_final_obs`` and ``auto_reset`` are not task configuration.
+  Keep capture capability separate from execution policy: select graph boundaries in the step,
+  rather than wrapping manager methods and mutating capability flags to change their scheduling.
+* Keep dataset capture in recording workflows. Standard environments must not own episode recorders,
+  dispatch capture hooks, or consult recording capabilities when deciding physics action ownership.
+  Episode storage must not depend on environment managers or maintain a capture-term registry. Each
+  workflow calls capture functions directly around ``env.step``. The shared recorder module contains
+  capture and metadata functions only.
 * Prefer a functional approach for stateless computations and transformations: use plain functions with
   explicit inputs and outputs, keeping side effects at clear boundaries. Use classes when they own
   meaningful state or resources, enforce invariants over a lifecycle, or implement an interface required

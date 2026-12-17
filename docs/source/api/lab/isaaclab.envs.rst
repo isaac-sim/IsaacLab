@@ -41,6 +41,31 @@ Manager Based Environment
 Manager Based RL Environment
 ----------------------------
 
+Episode resets
+~~~~~~~~~~~~~~
+
+By default, ``step`` resets terminated, truncated, and visualizer-requested environments before it
+samples observations. Recording workflows that must capture or export an episode before it resets pass
+``auto_reset=False`` to the constructor, for example ``gym.make(task, cfg=env_cfg, auto_reset=False)``.
+``step`` then returns the ended episode's transition, and the caller resets terminated environments and
+handles :meth:`~isaaclab.sim.SimulationContext.consume_reset_request`. Such an environment does not
+advertise ``autoreset_mode`` metadata. The :ref:`recorder-capture` example shows the sequence.
+
+The default ``step`` uses ``step_physics`` for action processing, backend batching, rendering, and scene
+updates. LEAPP export binds its own step in :meth:`~isaaclab.utils.leapp.ExportPatcher.setup`:
+annotation runs on the first action application, while subsequent physics substeps read fresh state.
+Training-only terms are omitted in configuration.
+
+Terminal-observation capture is a rollout requirement, not a task setting. Entry points request it
+with ``gym.make(task, cfg=env_cfg, compute_final_obs=True)`` when the learner needs pre-reset observations
+in ``extras["final_obs"]``. RSL-RL takes the choice from its runner configuration; TorchRL training
+requests it for timeout bootstrapping.
+
+Dataset recording is explicit. Environments do not construct a recorder manager or dispatch
+capture callbacks during step, reset, reset_to, or close. Recording workflows own their episode
+storage, initial-state capture after reset, success classification, export, and file closure.
+See :ref:`recorder-capture` for the dataset API and migration.
+
 .. autoclass:: ManagerBasedRLEnv
     :members:
     :inherited-members:
