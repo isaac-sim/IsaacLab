@@ -284,7 +284,6 @@ def sync_simulation_state(env: LocomanipulationSDGEnv):
     Args:
         env: The locomanipulation SDG environment
     """
-    env.scene.write_data_to_sim()
     env.sim.forward()
 
 

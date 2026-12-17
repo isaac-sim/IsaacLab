@@ -6,6 +6,7 @@
 import numpy as np
 import torch
 
+import isaaclab.sim as sim_utils
 from isaaclab.utils.datasets import EpisodeData
 
 from isaaclab_mimic.locomanipulation_sdg.data_classes import LocomanipulationSDGInputData
@@ -26,6 +27,25 @@ from .locomanipulation_sdg_env import LocomanipulationSDGEnv
 
 NUM_FORKLIFTS = 0
 NUM_BOXES = 0
+
+
+def _spawn_table(prim_path, cfg, *args, **kwargs):
+    """Move the bin and the table as one kinematic body when sampling a new layout."""
+    from pxr import UsdPhysics
+
+    prim = sim_utils.spawn_from_usd(prim_path, cfg, *args, **kwargs)
+    # The asset authors a rigid body on the bin alone. A child body would leave
+    # the support meshes static when the table is relocated between episodes.
+    container = prim.GetChild("container_h20")
+    if container and container.HasAPI(UsdPhysics.RigidBodyAPI):
+        container.RemoveAPI(UsdPhysics.RigidBodyAPI)
+    sim_utils.apply_rigid_body_properties(
+        str(prim.GetPath()),
+        [sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True)],
+        stage=prim.GetStage(),
+        create_if_missing=True,
+    )
+    return prim
 
 
 class G1LocomanipulationSDGEnv(LocomanipulationSDGEnv):
