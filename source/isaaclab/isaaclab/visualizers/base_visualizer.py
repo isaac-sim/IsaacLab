@@ -438,7 +438,7 @@ class BaseVisualizer(ABC):
         """
         parsed_url = urlparse(viewer_url)
         visualizer_label = visualizer_name.removesuffix("Visualizer").lower()
-        title = f" {visualizer_label} (listening *:{parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
+        title = f" {visualizer_label} (port {parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
         label = "URL"
         label_width = len(label)
         value_width = max(len(viewer_url), len(title) + 2, 21)

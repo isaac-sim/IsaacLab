@@ -40,7 +40,6 @@ class PhysicsCfg(PresetCfg):
         friction_offset_threshold=0.04,
         gpu_max_rigid_patch_count=10 * 2**15,
     )
-    physx = ovphysx
     default = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
@@ -233,8 +232,7 @@ class SpotPhysxEventCfg(SpotNewtonEventCfg, SpotStartupEventCfg):
 
 @configclass
 class SpotEventCfg(PresetCfg):
-    physx = SpotPhysxEventCfg()
-    ovphysx = physx
+    ovphysx = SpotPhysxEventCfg()
     default = ovphysx
     newton_mjwarp = SpotNewtonEventCfg()
 

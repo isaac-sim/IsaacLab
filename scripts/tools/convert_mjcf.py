@@ -115,9 +115,7 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
     _scene = instantiate(scene_cfg, sim)
     sim.reset()
 
-    # step_visualization() removes closed visualizers. Check the viewers directly so the preview exits
-    # when the last one closes. SimulationContext.is_running() also supports headless stepping with no viewers.
-    while any(viz.is_running() and not viz.is_closed for viz in sim.visualizers):
+    while sim.visualizers and sim.is_running():
         sim.step_visualization()
 
 

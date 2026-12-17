@@ -49,7 +49,7 @@ class DrLegsContactSensorCfg(PresetCfg):
         track_air_time=True,
     )
     newton_kamino = default
-    physx = ContactSensorCfg(
+    ovphysx = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/foot_[^/]*",
         history_length=3,
         track_air_time=True,
@@ -59,9 +59,9 @@ class DrLegsContactSensorCfg(PresetCfg):
 @configclass
 class WalkSceneCfg(HoldPoseSceneCfg):
     robot = dr_legs_robot_cfg()
-    robot.actuators["driven_joints"].stiffness = preset(default=15.0, newton_kamino=15.0, physx=5.0)
-    robot.actuators["driven_joints"].damping = preset(default=0.6, newton_kamino=0.6, physx=0.2)
-    robot.actuators["driven_joints"].armature = preset(default=0.01, newton_kamino=0.01, physx=None)
+    robot.actuators["driven_joints"].stiffness = preset(default=15.0, newton_kamino=15.0, ovphysx=5.0)
+    robot.actuators["driven_joints"].damping = preset(default=0.6, newton_kamino=0.6, ovphysx=0.2)
+    robot.actuators["driven_joints"].armature = preset(default=0.01, newton_kamino=0.01, ovphysx=None)
     contact_forces = DrLegsContactSensorCfg()
 
 
@@ -85,7 +85,7 @@ class WalkActionsCfg(PresetCfg):
 
     default: ActionsCfg = _newton_walk_actions_cfg()
     newton_kamino: ActionsCfg = default
-    physx: ActionsCfg = _physx_walk_actions_cfg()
+    ovphysx: ActionsCfg = _physx_walk_actions_cfg()
 
 
 @configclass
