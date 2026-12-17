@@ -19,7 +19,7 @@ import sys
 import uuid
 from typing import TYPE_CHECKING
 
-import torch
+import numpy as np
 import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
@@ -28,8 +28,8 @@ from isaaclab.renderers import SensorRenderSpec
 from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
-from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
+from isaaclab.utils.warp.memory import split_views
 
 from .ovrtx_compat import uses_ovrtx_08
 
@@ -140,6 +140,15 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     return prim
 
 
+_compose_mounts = wp.map(
+    wp.transform_multiply,
+    wp.array(dtype=wp.transformf),
+    wp.array(dtype=wp.transformf),
+    out=wp.array(dtype=wp.transformf),
+    return_kernel=True,
+)
+
+
 @wp.kernel
 def _clear_lidar_returns_kernel(
     env_mask: wp.array(dtype=wp.bool),
@@ -180,13 +189,11 @@ class OVRTXLidar(SensorBase):
 
         self._data: LidarData | None = None
         self._data_path: str | None = None
-        self._local_pos: torch.Tensor | None = None
-        self._local_quat: torch.Tensor | None = None
+        self._mounts: wp.array | None = None
+        self._poses_w: wp.array | None = None
         self._pos_w: ProxyArray | None = None
         self._quat_w: ProxyArray | None = None
         self._parent_view: FrameView | None = None
-        self._fallback_origins: torch.Tensor | None = None
-        self._fallback_quat: torch.Tensor | None = None
         self._force_capture = False
 
         from isaaclab import sim as sim_utils
@@ -274,8 +281,6 @@ class OVRTXLidar(SensorBase):
 
         num_rays = self.cfg.num_rays()
         self._data = LidarData(self._num_envs, num_rays, self._device)
-        self._pos_w = ProxyArray(wp.zeros(self._num_envs, dtype=wp.vec3f, device=self._device))
-        self._quat_w = ProxyArray(wp.zeros(self._num_envs, dtype=wp.quatf, device=self._device))
         self._bind_parent_pose()
 
         provider = self._sim.get_scene_data_provider()
@@ -298,8 +303,7 @@ class OVRTXLidar(SensorBase):
             positions, rotations = self._read_authored_mounts(lidar_paths)
         else:
             positions, rotations = self.cfg.offset.pos, self.cfg.offset.rot
-        self._local_pos = torch.tensor(positions, dtype=torch.float32, device=self._device)
-        self._local_quat = torch.tensor(rotations, dtype=torch.float32, device=self._device)
+        self._initialize_mounts(positions, rotations)
         self._push_renderer_pose()
 
     def _invalidate_initialize_callback(self, event):
@@ -338,7 +342,15 @@ class OVRTXLidar(SensorBase):
         if self._data_path is None or self._pos_w is None:
             return
 
-        self._write_world_poses()
+        # Compose on the same Warp stream the renderer records for these borrowed poses.
+        if self._parent_view is not None:
+            wp.launch(
+                _compose_mounts,
+                self._num_envs,
+                inputs=[self._parent_view.get_world_transforms(), self._mounts],
+                outputs=[self._poses_w],
+                device=self._device,
+            )
         self._renderer.update_lidar(self._data_path, self._pos_w, self._quat_w)
 
     def _read_authored_mounts(self, authored_paths: list[str]) -> tuple[list, list]:
@@ -375,32 +387,8 @@ class OVRTXLidar(SensorBase):
             rotations.append(rot)
         return positions, rotations
 
-    def _write_world_poses(self) -> None:
-        """Compose the local mount pose with each parent world pose.
-
-        The parent view follows a translated, rotated, or moving mount. A parent that is not an
-        xform uses the clone-plan origins cached at initialization and an identity rotation.
-        """
-        parent_pos, parent_quat = self._parent_poses()
-        pos_w, quat_w = math_utils.combine_frame_transforms(
-            parent_pos,
-            parent_quat,
-            self._local_pos.expand(self._num_envs, -1),
-            self._local_quat.expand(self._num_envs, -1),
-        )
-        self._pos_w.torch.copy_(pos_w)
-        self._quat_w.torch.copy_(quat_w)
-
-    def _parent_poses(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return one world position and quaternion per environment for the lidar's parent."""
-        if self._parent_view is not None:
-            position, orientation = self._parent_view.get_world_poses()
-            return position.torch, orientation.torch
-
-        return self._fallback_origins, self._fallback_quat
-
     def _bind_parent_pose(self) -> None:
-        """Track the parent prim, or cache fixed origins when that prim is not an xform."""
+        """Track parent poses when the lidar is mounted on an xform prim."""
         from isaaclab import sim as sim_utils
 
         parent_expr = "/".join(sim_utils.split_path_expr(self.cfg.prim_path)[:-1])
@@ -412,26 +400,24 @@ class OVRTXLidar(SensorBase):
                     f"Lidar '{self.cfg.prim_path}' has {self._num_envs} instances, but parent"
                     f" '{parent_expr}' resolved {self._parent_view.count} poses."
                 )
-            return
 
-        self._cache_fallback_origins()
-
-    def _cache_fallback_origins(self) -> None:
-        """Store one translation per environment. A global lidar uses the stage origin."""
-        if self._is_global:
-            origins = torch.zeros((self._num_envs, 3), dtype=torch.float32, device=self._device)
-        else:
+    def _initialize_mounts(self, positions: tuple | list, rotations: tuple | list) -> None:
+        """Store one mount per tile and expose its world pose through zero-copy views."""
+        mounts = np.empty((self._num_envs, 7), dtype=np.float32)
+        mounts[:, :3], mounts[:, 3:] = positions, rotations
+        # Without an xform parent the clone origin is the only offset and never changes.
+        if self._parent_view is None and not self._is_global:
             plan = self._sim.get_clone_plan()
-            if plan is None or plan.positions is None:
-                origins = torch.zeros((self._num_envs, 3), dtype=torch.float32, device=self._device)
-            else:
-                origins = torch.as_tensor(plan.positions, dtype=torch.float32, device=self._device)
+            if plan is not None and plan.positions is not None:
+                origins = np.asarray(plan.positions, dtype=np.float32)
                 if origins.shape != (self._num_envs, 3):
                     raise RuntimeError(
                         f"Lidar '{self.cfg.prim_path}' has {self._num_envs} instances, but the clone plan has"
-                        f" origins of shape {tuple(origins.shape)}."
+                        f" origins of shape {origins.shape}."
                     )
+                mounts[:, :3] += origins
 
-        self._fallback_origins = origins
-        self._fallback_quat = torch.zeros((self._num_envs, 4), dtype=torch.float32, device=self._device)
-        self._fallback_quat[:, 3] = 1.0
+        self._mounts = wp.array(mounts, dtype=wp.transformf, device=self._device)
+        self._poses_w = self._mounts if self._parent_view is None else wp.empty_like(self._mounts)
+        pos, quat = split_views(self._poses_w, (wp.vec3f, wp.quatf))
+        self._pos_w, self._quat_w = ProxyArray(pos), ProxyArray(quat)

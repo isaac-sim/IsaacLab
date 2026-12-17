@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import math
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -113,22 +114,18 @@ def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLi
 def test_lidar_world_pose_composes_a_rotated_parent():
     """A parent yaw moves the offset off the world X axis instead of adding it to the origin."""
     lidar = _lidar_without_runtime(num_envs=1)
-    lidar._local_pos = torch.tensor([1.0, 0.0, 0.0])
-    lidar._local_quat = torch.tensor([0.0, 0.0, 0.0, 1.0])
-    lidar._pos_w = ProxyArray(wp.zeros(1, dtype=wp.vec3f, device="cpu"))
-    lidar._quat_w = ProxyArray(wp.zeros(1, dtype=wp.quatf, device="cpu"))
     half = math.sqrt(0.5)
-    parent_pos = torch.tensor([[2.0, 3.0, 4.0]])
-    parent_quat = torch.tensor([[0.0, 0.0, half, half]])
-    lidar._parent_view = SimpleNamespace(
-        get_world_poses=lambda: (SimpleNamespace(torch=parent_pos), SimpleNamespace(torch=parent_quat)),
-        close=lambda: None,
-    )
+    parent = ProxyArray(wp.array([[2.0, 3.0, 4.0, 0.0, 0.0, half, half]], dtype=wp.transformf, device="cpu"))
+    lidar._parent_view = SimpleNamespace(get_world_transforms=lambda: parent, close=lambda: None)
+    lidar._renderer = Mock()
+    lidar._data_path = "/Lidar"
+    lidar._initialize_mounts((1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
 
-    lidar._write_world_poses()
+    lidar._push_renderer_pose()
 
-    torch.testing.assert_close(lidar._pos_w.torch, torch.tensor([[2.0, 4.0, 4.0]]))
-    torch.testing.assert_close(lidar._quat_w.torch, parent_quat)
+    _, position, orientation = lidar._renderer.update_lidar.call_args.args
+    torch.testing.assert_close(position.torch, torch.tensor([[2.0, 4.0, 4.0]]))
+    torch.testing.assert_close(orientation.torch, torch.tensor([[0.0, 0.0, half, half]]))
 
 
 @contextlib.contextmanager
