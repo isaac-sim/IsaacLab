@@ -282,6 +282,8 @@ def test_requests_take_effect_although_their_agent_disconnects_at_once():
         together.join(timeout=30.0)
         assert [(reply.get("applied_steps"), reply["step"]) for reply in answered] == [(2, 2), (None, 2)]
         assert env.episode_length_buf.tolist() == [3, 3]
+        with pytest.raises(RuntimeError, match="Build one action"):
+            agent.term.start()  # As a second task group that uses the same action would
         threading.Thread(target=send, args=(encode_message({"op": "stop"}),), daemon=True).start()
         with pytest.raises(SystemExit) as stopped:
             for _ in range(3):

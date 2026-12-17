@@ -59,7 +59,8 @@ def agent_action(
 
     The action is an :class:`~isaaclab_experimental.mdp2.ExternalTerm` that serves one agent at a time over a
     socket, with :class:`~isaaclab_teleop.AgentClient` as its client, and stands in for the policy for
-    the actions that ``outputs`` names:
+    the actions that ``outputs`` names. It holds one socket, so it serves one environment or task group at a time:
+    build one for each.
 
     .. code-block:: python
 
@@ -180,7 +181,12 @@ class _AgentServer:
 
     def start(self) -> None:
         """Listen for an agent. A task config keeps its terms, so every environment of the config starts this
-        object anew."""
+        object anew, one after another: the object holds one socket."""
+        if self._server is not None:
+            raise RuntimeError(
+                "This agent action already runs in another environment or task group. Build one action, with"
+                " 'agent_action', for each of them."
+            )
         self._clear()
         family = socket.AF_INET6 if ":" in self._host else socket.AF_INET
         self._server = socket.create_server((self._host, self._port), family=family, backlog=1)
