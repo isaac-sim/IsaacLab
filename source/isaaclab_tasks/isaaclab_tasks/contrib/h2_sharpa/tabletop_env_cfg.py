@@ -233,9 +233,10 @@ class H2TabletopSceneCfg(InteractiveSceneCfg):
     left_wrist_camera = LEFT_WRIST_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
     right_wrist_camera = RIGHT_WRIST_CAMERA_CFG.replace(height=240, width=320, renderer_cfg=OVRTXRendererCfg())
 
-    # Keep visual-only room assets out of native physics cloning.
+    # Let the renderer clone the scan. USD copies would each bake the full Gaussian field
+    # into the flattened OVPhysX stage.
     background = AssetBaseCfg(
-        cloning_contexts=USD_ONLY_CLONING,
+        cloning_contexts=(),
         prim_path="{ENV_REGEX_NS}/background",
         spawn=sim_utils.UsdFileCfg(
             func=spawn_tabletop_scan,

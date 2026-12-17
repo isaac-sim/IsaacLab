@@ -25,7 +25,7 @@ def spawn_tabletop_scan(
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
 ) -> Usd.Prim:
-    """Unpack IMG_6246 once in the source environment before USD replication.
+    """Unpack IMG_6246 once in the source environment for the renderer to clone.
 
     OVRTX renders the original OmniNuRecFieldAsset volume as bright tiles in the
     first environment of a replicated scene. Use the embedded Gaussian data directly.
@@ -71,11 +71,8 @@ def spawn_tabletop_scan(
             raise ValueError(f"Unexpected shape for {name} in {cfg.usd_path}")
         return np.frombuffer(state[key], dtype="<f2").reshape(count, channels).astype(np.float32)
 
-    # Keep the arrays outside the replicated subtree. The class is abstract, so only
-    # the references under each room's transform render a field.
     stage = root.GetStage()
-    field = stage.CreateClassPrim("/__H2TabletopGaussians")
-    field.SetTypeName("ParticleField3DGaussianSplat")
+    field = stage.DefinePrim(volume.GetParent().GetPath().AppendChild("Gaussians"), "ParticleField3DGaussianSplat")
     types = Sdf.ValueTypeNames
     field.CreateAttribute("extent", types.Float3Array).Set(volume.GetAttribute("extent").Get())
     field.CreateAttribute("positions", types.Point3fArray).Set(Vt.Vec3fArray.FromNumpy(read("positions", 3)))
@@ -104,8 +101,6 @@ def spawn_tabletop_scan(
     shader.CreateInput("emission_intensity", types.Float).Set(1.0)
     shader.CreateOutput("out", types.Token)
     material.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-    scan = stage.DefinePrim(volume.GetParent().GetPath().AppendChild("Gaussians"))
-    scan.GetReferences().AddInternalReference(field.GetPath())
-    UsdShade.MaterialBindingAPI.Apply(scan).Bind(material)
+    UsdShade.MaterialBindingAPI.Apply(field).Bind(material)
     volume.SetActive(False)
     return root
