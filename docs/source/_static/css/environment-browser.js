@@ -821,6 +821,7 @@
         newton_mjwarp: "mjwarp",
         newton_kamino: "kamino",
         newton_mjwarp_vbd_proxy: "mjwarp + vbd",
+        newton_steel: "steel",
         ovphysx: "ovphysx",
     };
     const backendOrder = Object.keys(backendLabels);

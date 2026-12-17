@@ -128,8 +128,8 @@ Benchmarks
 .. raw:: html
 
    <div class="environment-browser" data-environment-benchmarks
-        data-benchmark-release-dates="2026-09-09:EA 3.0,2026-10-12:GA 3.0"
-        data-benchmark-develop-dates="2026-08-23,2026-08-30,2026-09-06,2026-09-13,2026-09-20,2026-09-27,2026-10-04,2026-10-11">
+        data-benchmark-release-dates="2026-09-09:EA 3.0,2026-10-12:GA 3.0,2026-11-26:GA 3.1"
+        data-benchmark-develop-dates="2026-08-23,2026-08-30,2026-09-06,2026-09-13,2026-09-20,2026-09-27,2026-10-04,2026-10-11,2026-10-18,2026-10-25,2026-11-01,2026-11-08,2026-11-15,2026-11-22,2026-11-29,2026-12-06,2026-12-13">
      <section class="environment-benchmark-panel">
        <div class="environment-benchmark-toolbar">
          <div class="environment-benchmark-switch" role="group" aria-label="Benchmark channel">
