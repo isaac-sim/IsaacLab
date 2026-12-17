@@ -3284,24 +3284,29 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
         renderer.cfg.async_rendering = True
         renderer._warp_device = types.SimpleNamespace(stream=types.SimpleNamespace(cuda_stream=0))
         render_data.resources.callback(renderer._release_transforms, render_data.poses)
+        shared = MagicMock()
         binding = _RecordingBinding(events, "pose")
         binding.write_async = MagicMock(side_effect=operations)
-        renderer.backend.renderer.bind_attribute = lambda **kwargs: binding
+        renderer.backend.renderer.bind_attribute = MagicMock(side_effect=[shared, binding])
         monkeypatch.setattr(renderer, "_render_batch_once", lambda cameras: None)
         monkeypatch.setattr(wp, "synchronize_stream", lambda stream: None)
+        positions = ProxyArray(wp.zeros(2, wp.vec3, device="cpu"))
+        quats = ProxyArray(wp.zeros(2, wp.quat, device="cpu"))
+        # A failure in the camera-only layout must still drain the earlier joint write.
+        renderer.update_camera("/Render/Camera", positions, quats, None)
+        renderer.update_camera(path, positions, quats, None)
+        renderer.render("/Render/Camera", path)
         for _ in operations:
-            renderer.update_camera(
-                path,
-                ProxyArray(wp.zeros(2, wp.vec3, device="cpu")),
-                ProxyArray(wp.zeros(2, wp.quat, device="cpu")),
-                None,
-            )
+            renderer.update_camera(path, positions, quats, None)
             renderer.render(path)
+        shared.write_async.return_value.wait.assert_not_called()
     if failure:
         with pytest.raises(ExceptionGroup if failure == "render" else RuntimeError):
             renderer.cleanup(path)
         if failure == "write":
             operations[0].wait.assert_called_once_with()
+            shared.write_async.return_value.wait.assert_called_once_with()
+            shared.unbind.assert_called_once_with()
 
     if cleanup_directly:
         render_data.cleanup()
@@ -3407,7 +3412,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     positions = wp.array([[1, 2, 3], [4, 5, 6]], dtype=wp.vec3f, device="cpu")
     rotations = np.array([[1, 2, 3, 4], [0, 0, 0, 1]], dtype=np.float32)
     rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
-    second_path = tuple(renderer._camera_render_data)[1]
+    second_path, slower_path = tuple(renderer._camera_render_data)[1:3]
     quats = wp.array(rotations, dtype=wp.quatf, device="cpu")
     bind = renderer.backend.renderer.bind_attribute
     bind.side_effect = None
@@ -3450,6 +3455,19 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         for row, binding in enumerate(cameras[1].intrinsic_bindings):
             assert binding.write_async.call_args.args[0].ptr == parameters[row].ptr
 
+    # A second camera is due every other capture. Only the first joint capture needs a new binding.
+    bound = renderer.scene.paths.create_path_list_from_strings if use_ovstage else bind
+    initial_bindings = bound.call_count
+    for row in (1, 0):
+        renderer.update_camera(second_path, ProxyArray(positions), ProxyArray(quats), None)
+        renderer.update_camera(slower_path, ProxyArray(positions[row:]), ProxyArray(quats[row:]), None)
+        renderer.render(second_path, slower_path)
+        np.testing.assert_allclose(written_matrices(), expected[[0, 1, row]], atol=1e-6, rtol=0)
+        renderer.update_camera(second_path, ProxyArray(positions), ProxyArray(quats), None)
+        renderer.render(second_path)
+        np.testing.assert_allclose(written_matrices(), expected, atol=1e-6, rtol=0)
+    assert bound.call_count == initial_bindings + 1
+
     # Each sensor alone reads its pose arrays directly. Together they still submit one write.
     path_ids["/Scan_0"] = 12
     renderer._sim.stage.DefinePrim("/Scan_0")
@@ -3482,7 +3500,6 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         np.testing.assert_array_equal(matrices[2, 3, :3], positions.numpy()[row])
         np.testing.assert_array_equal(matrices[2, :3, :3], np.eye(3))
 
-    bound = renderer.scene.paths.create_path_list_from_strings if use_ovstage else bind
     targets = bound.call_args.args[0] if use_ovstage else bound.call_args.kwargs["prim_paths"]
     assert targets == [*paths[1], "/Scan_0"]
     if not use_ovstage:
