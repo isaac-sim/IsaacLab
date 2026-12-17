@@ -25,7 +25,8 @@ pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton ne
 
 TASK = "Isaac-Cartpole-MDP2"
 NUM_ENVS = 2
-RUNNING, PAUSED, RESET = ControlEvents(), ControlEvents(is_active=False), ControlEvents(should_reset=True)
+RUNNING, PAUSED = ControlEvents(), ControlEvents(is_active=False)
+RESET = ControlEvents(should_reset=True, is_active=False)  # A device pauses with the reset that it asks for
 ENGAGED = ControlEvents(is_active=True)
 CFG = IsaacTeleopCfg(pipeline_builder=lambda: None)  # The stand-in device takes the place of its pipeline
 
@@ -94,7 +95,7 @@ def frame(*values: float) -> torch.Tensor:
 def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
     """The step waits while the device has no frame or the operator has paused; the task's action then scales the
     operator's as it does a policy's. The device runs on the simulation's device and visualizers, closes with the
-    environment, and starts anew for a second environment of the same action."""
+    environment, and starts anew for a second environment of the same action, but not for two at once."""
     teleop = teleop_action(CFG, {"cart": mdp2.actions.joint_effort})
     device = Device([(None, RUNNING), (frame(0.25), PAUSED), (frame(0.5), ENGAGED)])
     env, options = make_env(monkeypatch, device, teleop)
@@ -106,6 +107,8 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
         assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert options["sim_device"] == env.device and options["visualizers"] is env.sim.visualizers
         assert device.calls == ["enter", "start", "notify_reset"]  # The episodes that the reset started
+        with pytest.raises(RuntimeError, match="Build one action"):
+            teleop.term.start()  # As a second task group that uses the same action would
     finally:
         env.close()
     assert device.calls[-1] == "exit"
@@ -123,18 +126,25 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
 
 @pytest.mark.parametrize("ends_episodes", [False, True])
 def test_operator_reset_starts_new_episodes_in_every_world(monkeypatch, ends_episodes):
-    """The step in which the operator asks for a reset still runs. The worlds then reset where the next step
-    starts, or, as a termination of the task, their episodes end in that step as time-outs. The device is told of
-    the new episodes once, and the steps start no faster than real time."""
-    device = Device([(frame(0.5), RUNNING), (frame(0.5), RESET), (frame(0.5), RUNNING)])
+    """The step in which the operator asks for a reset runs at once, with the action that the task last got: the
+    device has no frame for it and is paused from then on. The worlds then reset where the next step starts, or,
+    as a termination of the task, their episodes end in that step as time-outs. The next step waits for the
+    operator to engage again. The device is told of the new episodes once, and the steps start no faster than
+    real time."""
+    device = Device([(frame(0.5), RUNNING), (None, RESET), (None, PAUSED), (None, PAUSED), (frame(0.25), ENGAGED)])
     env, _ = make_env(monkeypatch, device, ends_episodes=ends_episodes)
     try:
         env.reset()
-        lengths, ended = [], []
+        lengths, ended, polls, actions = [], [], [], []
         for _ in range(3):
             _, _, terminated, truncated, _ = env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
             lengths.append(env.episode_length_buf.tolist())
             ended.append((bool(terminated.any()), bool(truncated.all())))
+            polls.append(device.polls)
+            actions.append(float(env.state.actions.torch[0, 0]))
+        assert polls == [1, 2, 5]
+        # A world whose episode ended in the step has its action cleared.
+        assert actions == [0.5, 0.0 if ends_episodes else 0.5, 0.25]
         assert lengths == ([[1, 1], [0, 0], [1, 1]] if ends_episodes else [[1, 1], [2, 2], [1, 1]])
         assert ended == [(False, False), (False, ends_episodes), (False, False)]
         assert device.calls == ["enter", "start", "notify_reset", "reset", "notify_reset"]
