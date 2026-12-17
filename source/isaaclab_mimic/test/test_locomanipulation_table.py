@@ -74,6 +74,7 @@ def test_replay_contacts_and_relocated_table_support(device) -> None:
                     env.scene.update(dt=env.physics_dt)
                 return wheel.data.root_pos_w.torch[0, 2].clone()
 
+            assert drop_at(env.get_start_fixture().get_pose()) > 0.65
             assert drop_at(moved) > 0.65
             assert drop_at(original) < 0.1
         finally:

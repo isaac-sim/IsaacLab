@@ -24,7 +24,6 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
     ObservationsCfg,
     manip_mdp,
 )
-from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
 
 from .locomanipulation_sdg_env_cfg import LocomanipulationSDGEnvCfg, LocomanipulationSDGRecorderManagerCfg
 
@@ -146,8 +145,6 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
         # This class overrides LocomanipulationG1EnvCfg.__post_init__, so preserve the
         # contact reporting required by the inherited per-hand contact sensors.
         self.scene.robot.spawn.activate_contact_sensors = True
-
-        configure_packing_table_collisions(self.scene.packing_table_2, physx_offsets=True)
 
         # general settings
         self.decimation = 4
