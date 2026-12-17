@@ -1261,14 +1261,15 @@ def test_resolve_presets_idempotent():
 
 
 def test_unknown_global_preset_name_detected(monkeypatch):
-    """Unknown presets report the bad names, legacy renames, and available config paths."""
+    """Unknown presets report the bad names, legacy renames, and available config paths; ``physx`` is no rename."""
     monkeypatch.setattr(
         "isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry",
         lambda *_: {"mode": preset(default=1, fast=2)},
     )
     with pytest.raises(ValueError, match="typo_preset") as error:
-        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton"])
+        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton,physx"])
     assert "newton' was renamed to 'newton_mjwarp'" in str(error.value)
+    assert "physx' was renamed" not in str(error.value)
     assert "env.mode" in str(error.value) and "fast" in str(error.value)
 
 
