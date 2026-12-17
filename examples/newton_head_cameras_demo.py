@@ -47,6 +47,10 @@ def main():
     visualizers = env_cfg.sim.visualizer_cfgs
     backend = (visualizers[0] if isinstance(visualizers, list) else visualizers).backend
     backend = backend[0] if isinstance(backend, list) else backend
+    if not hasattr(backend, "rtx_renderer_cfg"):
+        raise SystemExit(
+            "This demo needs the Newton visualizer: launch with presets=newton_mjwarp visualizer=newton_rtx"
+        )
     # The visualizer discovers scene cameras by itself and lists each with the channel it provides.
     for name, data_types in HEAD_CAMERAS:
         setattr(

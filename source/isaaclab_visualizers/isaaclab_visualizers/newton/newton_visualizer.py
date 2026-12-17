@@ -704,6 +704,17 @@ class NewtonViewerGL(ViewerGL):
         if getattr(ws, "_isaaclab_layout", False):
             return
         ws._isaaclab_layout = True
+        needed = (
+            "_explorer", "_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "history",
+            "dockspace", "widgets",
+        )  # fmt: skip
+        missing = [name for name in needed if not hasattr(ws, name)]
+        if missing or not hasattr(ws.dockspace, "plots_name"):
+            # Newton renamed part of the workspace; keep its own layout rather than fail while drawing.
+            logger.warning(
+                "[NewtonViewerGL] Workspace layout not installed; Newton has no %s.", missing or "plots_name"
+            )
+            return
         dockspace, widgets, plot_logger = ws.dockspace, ws.widgets, ws.viewer._plot_logger
         explorer, dock_draw = ws._explorer, dockspace.draw
 
@@ -905,8 +916,21 @@ class NewtonViewerGL(ViewerGL):
             hover_tooltip(imgui, "Select articulations by name pattern and inspect their joints, links, and attributes")
             if opened:
                 draw_header, set_next_open = imgui.collapsing_header, imgui.set_next_item_open
-                imgui.collapsing_header = lambda *args, **kwargs: True
-                imgui.set_next_item_open = lambda *args, **kwargs: None
+                skipped = set()
+
+                def outer_header_open(*args, **kwargs):
+                    if "header" not in skipped:  # only the panel's own header is forced open
+                        skipped.add("header")
+                        return True
+                    return draw_header(*args, **kwargs)
+
+                def outer_header_stay(*args, **kwargs):
+                    if "open" not in skipped:
+                        skipped.add("open")
+                        return None
+                    return set_next_open(*args, **kwargs)
+
+                imgui.collapsing_header, imgui.set_next_item_open = outer_header_open, outer_header_stay
                 try:
                     self.gui._render_selection_panel()
                 finally:

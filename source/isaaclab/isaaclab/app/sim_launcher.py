@@ -175,6 +175,14 @@ def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     return bool(backend.rtx_camera)
 
 
+_DOCKED_LEFT_PANE = (280, 0.28)
+_DOCKED_RIGHT_PANE = (350, 0.31)
+_DOCKED_FIXED_HEIGHT = 34 + 34 + 28 + 22
+"""Newton's docked workspace layout, in pixels: a pane's cap and its share of the window width, and the toolbar,
+viewport tab, timeline and status bar heights. Isaac Lab always opens Newton with this workspace (never its legacy
+sidebar), so these are the shape the viewport has until the user resizes it."""
+
+
 def _docked_viewport_size(width: int, height: int) -> tuple[int, int]:
     """Estimate the viewport of the Newton window's docked workspace, in pixels.
 
@@ -183,8 +191,8 @@ def _docked_viewport_size(width: int, height: int) -> tuple[int, int]:
     Resizing the window or dragging a splitter changes the shape later, and the viewer then fits the image inside
     the viewport instead.
     """
-    left, right = min(280, 0.28 * width), min(350, 0.31 * width)
-    return max(1, round(width - left - right)), max(1, height - 34 - 34 - 28 - 22)
+    left, right = (min(cap, share * width) for cap, share in (_DOCKED_LEFT_PANE, _DOCKED_RIGHT_PANE))
+    return max(1, round(width - left - right)), max(1, height - _DOCKED_FIXED_HEIGHT)
 
 
 def _declare_viewer_camera(

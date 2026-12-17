@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -203,7 +204,9 @@ class NewtonRecordingCard:
         self._discard_unsaved_video()
         folder = resolve_output_dir(self.output_dir) / "video"
         folder.mkdir(parents=True, exist_ok=True)
-        self._video_temp = folder / ".unsaved_video.mp4"
+        self._video_temp = (
+            folder / f".unsaved_video_{os.getpid()}.mp4"
+        )  # per process, so runs sharing a folder don't clash
         self._video = True  # Opened on the first frame, once the framebuffer size is known.
         self.message = "Recording video. Stop, then Save to keep it."
 
@@ -275,8 +278,18 @@ class NewtonRecordingCard:
             self._video.stdin.write(np.ascontiguousarray(frame).tobytes())
             self._video_frames += 1
         except (BrokenPipeError, OSError):
-            self._video = None
+            self._abort_video()
             self.message = "ffmpeg stopped unexpectedly; video recording ended."
+
+    def _abort_video(self) -> None:
+        """End a capture whose encoder died: reap the process and drop the partial clip."""
+        video, self._video = self._video, None
+        if video is not None and video is not True:  # an encoder process, not the pending-first-frame marker
+            with contextlib.suppress(OSError):
+                video.stdin.close()
+            video.wait()
+        if self._video_temp is not None:
+            self._video_temp.unlink(missing_ok=True)
 
     def _write_screenshot(self, frame: np.ndarray) -> None:
         from PIL import Image  # noqa: PLC0415
@@ -292,6 +305,9 @@ class NewtonRecordingCard:
         self.message = f"Saved screenshot to {self.screenshot_path}"
 
     def close(self) -> None:
-        """Keep a video that was running or stopped but not yet saved."""
-        self.stop_video()
-        self.save_video()
+        """Keep a video that was running or stopped but not yet saved; a failure is logged, not raised."""
+        try:
+            self.stop_video()
+            self.save_video()
+        except Exception:  # noqa: BLE001 - closing the visualizer must finish its other cleanup
+            logger.exception("[NewtonRecordingCard] Could not keep the video on close.")
