@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+import psutil
 import pytest
 import tomllib
 from junitparser import Error, Failure, JUnitXml, Skipped, TestCase, TestSuite
@@ -346,21 +347,40 @@ def _print_captured_output(label, options, stdout_data, stderr_data):
         sys.stdout.flush()
 
 
-def _child_pids(pid: int) -> list[int]:
-    """Return the direct children of ``pid``, or an empty list where ``/proc`` is unavailable."""
-    children = []
-    for entry in os.listdir("/proc") if os.path.isdir("/proc") else []:
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/stat") as handle:
-                # The command name is parenthesized and may contain spaces; the parent PID follows it.
-                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
-            continue
-        if parent == pid:
-            children.append(int(entry))
-    return sorted(children)
+def _test_process_running(process: subprocess.Popen) -> bool:
+    """Keep the POSIX session leader unreaped until its group has been cleaned up.
+
+    Popen.poll() reaps the child on exit. That would let the OS reuse its ID for
+    an unrelated process group before we finish collecting output.
+    """
+    if os.name == "nt":
+        return process.poll() is None
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    return psutil.Process(process.pid).status() != psutil.STATUS_ZOMBIE
+
+
+def _request_stack_dump(target: psutil.Process, leader: psutil.Process) -> bool:
+    """Only signal the original test process and its direct workers in the test group."""
+    descriptor = None
+    try:
+        if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+            # Pin the target before checking its identity so an exit cannot redirect the signal.
+            descriptor = os.pidfd_open(target.pid)
+        if target is not leader and (target.ppid() != leader.pid or os.getpgid(target.pid) != leader.pid):
+            return False
+        if descriptor is None:
+            target.send_signal(hang_dump.DUMP_SIGNAL)
+        elif target.is_running():
+            signal.pidfd_send_signal(descriptor, hang_dump.DUMP_SIGNAL)
+        else:
+            return False
+        return True
+    except (psutil.Error, OSError):
+        return False
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
@@ -397,17 +417,18 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
     if hang_dump.DUMP_SIGNAL is None or not dump_file:
         return "", stdout_data, stderr_data
 
-    targets = [process.pid]
+    # Keep the original process identities across passes. psutil checks PID reuse before signaling.
+    leader = psutil.Process(process.pid)
+    targets = [leader]
     if options.workers > 1:
-        targets += _child_pids(process.pid)
+        with contextlib.suppress(psutil.Error):
+            targets.extend(leader.children())
 
     for _ in range(HANG_DUMP_PASSES):
-        for pid in targets:
+        for target in targets:
             # Only this request's share of the file is the dump it asked for.
             start = hang_dump.size(dump_file)
-            try:
-                os.kill(pid, hang_dump.DUMP_SIGNAL)
-            except OSError:
+            if not _request_stack_dump(target, leader):
                 continue
 
             # Keep draining while the handler runs, so a full pipe cannot be what stops it answering.
@@ -418,9 +439,9 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
                 stderr_data += stderr_chunk
 
             if dumped := hang_dump.read_since(dump_file, start):
-                dumps.append(dumped if len(targets) == 1 else f"(pid {pid})\n{dumped}")
+                dumps.append(dumped if len(targets) == 1 else f"(pid {target.pid})\n{dumped}")
         # exit early if the process died
-        if process.poll() is not None:
+        if not _test_process_running(process):
             break
 
     if not dumps:
@@ -488,7 +509,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         started = False
         shutdown_deadline = 0.0
 
-        while process.poll() is None:
+        while _test_process_running(process):
             elapsed = time.time() - start_time
             # Past the budget, output is still captured but no longer echoed, also while stacks are dumped.
             echo = options.echo and len(stdout_data) + len(stderr_data) <= OUTPUT_BUDGET_BYTES
@@ -548,6 +569,11 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stdout_data += stdout_chunk
             stderr_data += stderr_chunk
 
+        # The leader has exited but still reserves its group ID. Stop any remaining
+        # workers before communicate() reaps it, including those holding our pipes open.
+        if pgid is not None:
+            _kill_process_tree(process, pgid)
+
         # Drain any output the process wrote before or just after exiting.
         try:
             remaining_stdout, remaining_stderr = process.communicate(timeout=10)
@@ -555,15 +581,6 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stderr_data += remaining_stderr
         except Exception:
             pass
-
-        # Kill any orphaned child processes (Kit, Isaac Sim) left by the test. On Windows the
-        # tree is unreachable once its root has exited.
-        if pgid is not None:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-                time.sleep(1)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
 
         wall_time = time.time() - start_time
         return process.returncode, bytes(stdout_data), bytes(stderr_data), "", wall_time, ""

@@ -498,7 +498,7 @@ class InteractiveScene:
         Returns:
             The destination path.
         """
-        return UsdExporter(self, env_id).export(path)
+        return UsdExporter(self, env_id).export(path, self.cfg.export_usd_localize_assets)
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Resets the scene entities.
