@@ -551,7 +551,7 @@ def run_simulator(sim, scene) -> None:
     count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
         update_press(scene, count * sim_dt)
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
         if sim.needs_visualization_step:
             sim.step_visualization()

@@ -302,7 +302,7 @@ def sync_simulation_state(env: LocomanipulationSDGEnv):
         env: The locomanipulation SDG environment
     """
     env.scene.write_data_to_sim()
-    env.sim.step(render=False)
+    env.sim.step(visualize=False)
     env.scene.update(dt=env.physics_dt)
 
 

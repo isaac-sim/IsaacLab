@@ -12,7 +12,8 @@ import traceback
 import warnings
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, ClassVar
+from types import EllipsisType
+from typing import TYPE_CHECKING, Any, ClassVar, overload
 
 import torch
 import warp as wp
@@ -600,21 +601,45 @@ class SimulationContext:
         for callback in tuple(self._reset_callbacks.values()):
             callback(self)
 
-    def step(self, render: bool = True) -> None:
+    @overload
+    def step(self, *, visualize: bool = True) -> None: ...
+
+    @overload
+    @deprecated("The render argument to SimulationContext.step() is deprecated. Use visualize= instead.")
+    def step(self, render: bool, *, visualize: bool = ...) -> None: ...
+
+    def step(self, render: bool | EllipsisType = ..., *, visualize: bool | EllipsisType = ...) -> None:
         """Step physics and optionally advance visualization.
 
         If the timeline is paused (e.g. via the GUI), this method blocks and keeps
         the visualizer responsive until the timeline is resumed or stopped.
 
         Args:
-            render: Whether to advance visualization after stepping physics. Defaults to True.
+            render: Deprecated positional or keyword argument. Use ``visualize`` instead.
+            visualize: Whether to advance visualization after stepping physics when the simulation needs
+                a visualization step. Defaults to True if neither argument is supplied.
+
+        Raises:
+            TypeError: If both arguments are supplied with different values.
         """
+        if render is not ...:
+            if visualize is not ... and visualize != render:
+                raise TypeError("SimulationContext.step() received conflicting values for render and visualize.")
+            warnings.warn(
+                "The render argument to SimulationContext.step() is deprecated. Use visualize= instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            visualize = render
+        elif visualize is ...:
+            visualize = True
+
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.step()
         self.backend_manager.check_step()
-        if render and self.needs_visualization_step:
+        if visualize and self.needs_visualization_step:
             self.step_visualization()
 
     def _wait_while_paused(self) -> None:

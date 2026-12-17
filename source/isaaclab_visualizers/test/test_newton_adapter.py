@@ -1065,7 +1065,7 @@ def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypat
             joint_positions[:, robot.find_joints("slider_to_cart")[0]] += 1.0
             robot.write_joint_state_to_sim_index(position=joint_positions, velocity=torch.zeros_like(joint_positions))
             env.unwrapped.sim.forward()
-            env.unwrapped.sim.step(render=False)
+            env.unwrapped.sim.step(visualize=False)
             live = color._view.get_world_poses()[0].torch.clone()
             assert torch.all(torch.linalg.vector_norm(live - cached, dim=-1) > 0.5)
             torch.testing.assert_close(color.data.pos_w.torch, cached)
@@ -1218,7 +1218,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     assert not sim.needs_visualization_step
     for value in (10, 20, 30):
         pixels.fill_(value)
-        sim.step(render=False)
+        sim.step(visualize=False)
         frame = recorder._capture()
         recorder.step()
         assert recorder._capture() is frame

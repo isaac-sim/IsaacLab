@@ -223,7 +223,7 @@ class sample_settled_asset_pose(ManagerTermBase):
             self._held_asset.write_mesh_variant_to_sim(variant_ids.to(torch.int32), all_env_ids)
             drop_term.func(env, all_env_ids, **drop_term.params)
             for _ in range(num_steps * substeps):
-                env.sim.step(render=False)
+                env.sim.step(visualize=False)
             env.scene.update(dt=env.step_dt)
 
             count = min(env.num_envs, num_poses - start)

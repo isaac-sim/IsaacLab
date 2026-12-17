@@ -409,7 +409,7 @@ class DirectRLEnv(gym.Env):
             self._sim_step_counter += steps_per_call
             self._apply_action()
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
                 self.sim.step_visualization(skip_app_pumping=not self.render_enabled)

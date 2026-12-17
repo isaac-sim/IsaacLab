@@ -244,7 +244,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
                 gravity = -5.0 if 6 <= step < 12 else -10.0
                 if step in (6, 12):
                     sim.backend_manager.set_gravity((0.0, 0.0, gravity))
-                sim.step(render=False)
+                sim.step(visualize=False)
                 scene.update(cfg.dt)
                 expected_vz += gravity * cfg.dt
                 if step in (5, 11, 17):
@@ -312,7 +312,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
                         )
                 sim.backend_manager.set_gravity((0.0, 0.0, -10.0))
                 for _ in range(120):
-                    sim.step(render=False)
+                    sim.step(visualize=False)
                     scene.update(cfg.dt)
                 check_supporting_forces(1.0 if soft else 2.0)
         finally:

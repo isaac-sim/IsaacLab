@@ -217,7 +217,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             if not self._physics_handles_actions:
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             self.recorder_manager.record_post_physics_decimation_step()
             # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:

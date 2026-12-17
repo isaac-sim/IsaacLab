@@ -412,7 +412,7 @@ class DirectRLEnvWarp(DirectRLEnv):
                     self.scene.write_data_to_sim()
 
                 with Timer(name="simulate", msg="Newton simulation step took:", enable=DEBUG_TIMERS):
-                    self.sim.step(render=False)
+                    self.sim.step(visualize=False)
                 # render between steps only if the GUI or an RTX sensor needs it
                 # note: we assume the render interval to be the shortest accepted rendering interval.
                 #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import functools
+import warnings
 from unittest.mock import Mock
 
 import numpy as np
@@ -195,14 +196,30 @@ def test_reset(monkeypatch):
     sim.forward()
     physics_forward.assert_called_once()
 
-    # enable continuous rendering so step(render=True) renders; step(render=False) must not
     sim.set_setting("/isaaclab/render/rtx_sensors", True)
-    render = Mock(wraps=sim.step_visualization)
-    monkeypatch.setattr(sim, "step_visualization", render)
-    sim.step(render=False)
-    render.assert_not_called()
-    sim.step(render=True)
-    render.assert_called_once()
+    visualize_step = Mock(wraps=sim.step_visualization)
+    monkeypatch.setattr(sim, "step_visualization", visualize_step)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", category=DeprecationWarning, message=".*render.*visualize.*")
+        sim.step(visualize=False)
+        visualize_step.assert_not_called()
+        sim.step()
+        sim.step(visualize=True)
+    assert visualize_step.call_count == 2
+
+    with pytest.warns(DeprecationWarning, match="visualize"):
+        sim.step(False)
+    with pytest.warns(DeprecationWarning, match="visualize"):
+        sim.step(render=False, visualize=False)
+    assert visualize_step.call_count == 2
+    with pytest.warns(DeprecationWarning, match="visualize"):
+        sim.step(render=True)
+    assert visualize_step.call_count == 3
+
+    physics_steps = sim.get_physics_step_count()
+    with pytest.raises(TypeError, match="conflicting values"):
+        sim.step(render=True, visualize=False)
+    assert sim.get_physics_step_count() == physics_steps
 
 
 """

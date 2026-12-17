@@ -414,7 +414,7 @@ class LeappDeploymentEnv:
         for _ in range(self.cfg.decimation):
             self._sim_step_counter += 1
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
                 self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt)

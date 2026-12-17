@@ -564,7 +564,7 @@ class DisassemblyEnv(DirectRLEnv):
                 # set actions into simulator
                 self.scene.write_data_to_sim()
                 # simulate
-                self.sim.step(render=False)
+                self.sim.step(visualize=False)
                 # render between steps only if the GUI or an RTX sensor needs it
                 # note: we assume the render interval to be the shortest accepted rendering interval.
                 #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
@@ -598,7 +598,7 @@ class DisassemblyEnv(DirectRLEnv):
     def step_sim_no_action(self):
         """Step the simulation without an action. Used for resets."""
         self.scene.write_data_to_sim()
-        self.sim.step(render=True)
+        self.sim.step(visualize=True)
         self.scene.update(dt=self.physics_dt)
         self._compute_intermediate_values(dt=self.physics_dt)
 

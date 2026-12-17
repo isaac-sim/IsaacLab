@@ -41,7 +41,7 @@ class RenderingScene:
     def step(self, *, render: bool = True) -> None:
         """Advance physics exactly once and update the scene buffers."""
         self.scene.write_data_to_sim()
-        self.sim.step(render=render)
+        self.sim.step(visualize=render)
         self.scene.update(self.sim.get_physics_dt())
 
     def camera_outputs(self) -> tuple[dict[str, torch.Tensor], dict[str, Any] | None]:

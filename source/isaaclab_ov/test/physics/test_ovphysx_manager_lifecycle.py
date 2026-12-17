@@ -521,7 +521,7 @@ def test_live_ovd_recording(tmp_path):
                 UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
                 UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
                 sim.reset()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 manager = sim.backend_manager
                 physx = manager.get_physx_instance()
                 if physics.ovd_recording_capable is not True:
@@ -537,10 +537,10 @@ def test_live_ovd_recording(tmp_path):
                     constructor.assert_not_called()
                 physx.start_recording(ovphysx.OmniPvdDestination.file(capture))
                 for _ in range(3):
-                    sim.step(render=False)
+                    sim.step(visualize=False)
                 physx.stop_recording()
                 stopped_at = manager.get_simulation_time()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 assert manager.get_simulation_time() > stopped_at
             # A live owner permits both a matching request and an inherited setting before stage attachment.
             capable = default.replace(ovd_recording_capable=True)

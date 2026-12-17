@@ -517,7 +517,7 @@ def run_simulator(sim, scene, surface_renderer: ParticleSurfaceRenderer | None) 
     triangle_count = surface_renderer.update() if surface_renderer is not None else 0
 
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
         if sim.needs_visualization_step and count % 2 == 0:
             if surface_renderer is not None:
