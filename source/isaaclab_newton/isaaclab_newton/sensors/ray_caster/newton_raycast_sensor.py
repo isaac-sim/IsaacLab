@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import newton
@@ -18,6 +19,14 @@ from isaaclab.utils.warp import ProxyArray
 from ...physics import NewtonBuilderCfg, newton_backend
 from .newton_raycast_sensor_cfg import NewtonRaycastSensorCfg
 from .newton_raycast_sensor_data import NewtonRaycastSensorData
+
+# Remove this fallback when the minimum Warp version includes warp.tasks.
+try:
+    import warp.tasks as wt
+except ModuleNotFoundError as exc:
+    if exc.name != "warp.tasks":
+        raise
+    wt = None
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
@@ -131,6 +140,9 @@ class NewtonRaycastSensor(BaseRayCaster):
     def _launch_raycast(self) -> None:
         """Sensor pose + ray transform + BVH query + hit resolve (graph-capturable)."""
         self._update_ray_infos(self._is_outdated)
+        self._query_scene()
+
+    def _query_scene(self) -> None:
         newton.intersect_ray(
             self.backend.model,
             ray_origins=self._ray_starts_w_flat,
@@ -164,6 +176,19 @@ class NewtonRaycastSensor(BaseRayCaster):
         # The captured graph is bound to ``_is_outdated``; mirror any other mask into it.
         if env_mask.ptr != self._is_outdated.ptr:
             wp.copy(self._is_outdated, env_mask)
+        self._prepare_scene()
+        backend = self.backend
+        use_graph = self.cfg.use_cuda_graph and backend.device.is_cuda
+        if not use_graph or backend.device.is_capturing:
+            self._launch_raycast()
+            return
+        pointers = backend.state_pointers()
+        if self._graph is None or self._graph[0] != pointers:
+            graph = newton_backend.capture_graph(backend.device, self._launch_raycast)
+            self._graph = pointers, graph
+        wp.capture_launch(self._graph[1])
+
+    def _prepare_scene(self) -> None:
         backend, provider = self.backend, self._scene_data_provider
         poses = SceneDataFormat.Transform()
         if provider.get_transforms(poses, mapping=self._transform_mapping, count=backend.model.body_count):
@@ -173,14 +198,42 @@ class NewtonRaycastSensor(BaseRayCaster):
         use_graph = self.cfg.use_cuda_graph and backend.device.is_cuda
         timestamp = provider.backend.transforms_timestamp + provider.backend.geometry_timestamp
         backend.refit_bvh(timestamp, use_cuda_graph=use_graph)
-        if not use_graph or backend.device.is_capturing:
-            self._launch_raycast()
+
+    @property
+    def supports_batch_update(self) -> bool:
+        """Allow sensors reading the same publication to share scene preparation."""
+        return True
+
+    @staticmethod
+    def _update_buffers_batch_impl(sensors: Sequence[NewtonRaycastSensor]) -> None:
+        """Record independent queries after the last shared scene and pose update."""
+        first = sensors[0]
+        backend = first.backend
+        if (
+            len(sensors) < 2
+            or wt is None
+            or not backend.device.is_capturing
+            or wp.get_device() != backend.device
+            or any(
+                sensor.backend is not backend
+                or sensor._scene_data_provider is not first._scene_data_provider
+                or sensor._transform_mapping is not first._transform_mapping
+                for sensor in sensors[1:]
+            )
+        ):
+            for sensor in sensors:
+                sensor._update_buffers_impl(sensor._is_outdated)
             return
-        pointers = backend.state_pointers()
-        if self._graph is None or self._graph[0] != pointers:
-            graph = newton_backend.capture_graph(backend.device, self._launch_raycast)
-            self._graph = pointers, graph
-        wp.capture_launch(self._graph[1])
+
+        first._prepare_scene()
+        # Resolving a frame view can refresh shared kinematics. Complete all
+        # such updates before the queries read the BVH and write private hits.
+        for sensor in sensors:
+            sensor._update_ray_infos(sensor._is_outdated)
+        with wt.TaskGroup(on_unsupported="sequential"):
+            for sensor in sensors:
+                with wt.Task():
+                    sensor._query_scene()
 
     def _invalidate_initialize_callback(self, event) -> None:
         self._graph = None
