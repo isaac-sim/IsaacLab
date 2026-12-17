@@ -119,7 +119,7 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
     # that predicate also reports True for an empty visualizer list (headless stepping), and ``render``
     # drops visualizers once they close, so the preview would never exit.
     while any(viz.is_running() and not viz.is_closed for viz in sim.visualizers):
-        sim.render()
+        sim.step_visualization()
 
 
 def main():

@@ -263,9 +263,9 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
+        # Check once per environment step whether to advance visualization in the physics loop.
         # note: checked here once to avoid multiple checks within the loop
-        is_rendering = self.sim.is_rendering
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping
         for _ in range(self.cfg.decimation):
@@ -289,8 +289,8 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             # render between steps only if the GUI or an RTX sensor needs it
             # note: we assume the render interval to be the shortest accepted rendering interval.
             #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             # update buffers at sim dt
             with Timer(
                 name="scene.update",
@@ -353,7 +353,7 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             # if sensors are added to the scene, make sure we render to reflect changes in reset
             if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
                 for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
+                    self.sim.step_visualization()
 
             # trigger recorder terms for post-reset calls
             self.recorder_manager.record_post_reset(reset_env_ids)
@@ -408,7 +408,7 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
         # run a rendering step of the simulator
         # if we have rtx sensors, we do not need to render again sin
         if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings

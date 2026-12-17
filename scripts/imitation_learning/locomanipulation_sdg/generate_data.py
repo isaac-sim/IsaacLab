@@ -481,7 +481,7 @@ def setup_navigation_scene(
     # Flush physics writes so scene data buffers reflect the projected poses before path planning.
     # Without this, env.get_base() would return the stale pre-projection position.
     sync_simulation_state(env)
-    env.sim.render()
+    env.sim.step_visualization()
     env.obs_buf = env.observation_manager.compute(update_history=True)
 
     nav_map = occupancy_map.buffered_meters(0.15)

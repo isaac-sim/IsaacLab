@@ -120,8 +120,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, max
 
         sim.step(render=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 

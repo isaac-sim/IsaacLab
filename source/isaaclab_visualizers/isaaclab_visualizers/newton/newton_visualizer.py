@@ -1896,7 +1896,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         if self._last_render_step != self._sim.get_physics_step_count() or (
             self.current_image_view.camera is not None and self.current_image_view.frame.timestamp < 0
         ):
-            if not self._sim.is_rendering:
+            if not self._sim.needs_visualization_step:
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()

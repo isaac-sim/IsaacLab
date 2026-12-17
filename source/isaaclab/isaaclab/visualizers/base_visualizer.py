@@ -361,9 +361,8 @@ class BaseVisualizer(ABC):
     def pumps_app_update(self) -> bool:
         """Whether this visualizer calls omni.kit.app.get_app().update() in step().
 
-        Returns True for visualizers that already pump the Kit
-        app loop, so SimulationContext.render() can skip its own app.update() call
-        and avoid double-rendering.
+        :meth:`~isaaclab.sim.SimulationContext.step_visualization` uses this flag to skip
+        these visualizers when app pumping is disabled.
         """
         return False
 

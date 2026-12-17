@@ -553,8 +553,8 @@ def run_simulator(sim, scene) -> None:
         update_press(scene, count * sim_dt)
         sim.step(render=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 

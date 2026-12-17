@@ -781,10 +781,10 @@ def run_simulator(sim, scene, surface_renderer: ParticleSurfaceRenderer | None, 
         scene.write_data_to_sim()
         sim.step(render=False)
         scene.update(sim_dt)
-        if sim.is_rendering and count % RENDER_INTERVAL == 0:
+        if sim.needs_visualization_step and count % RENDER_INTERVAL == 0:
             if surface_renderer is not None:
                 surface_renderer.update()
-            sim.render()
+            sim.step_visualization()
         count += 1
 
 

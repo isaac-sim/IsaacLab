@@ -688,7 +688,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
-        is_rendering=True,
+        needs_visualization_step=True,
         render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
@@ -1122,7 +1122,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.get_physics_step_count = lambda: 0
     provider = visualizer._sim.get_scene_data_provider()
     fresh_poses = wp.full(1, wp.transform((1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0)), device="cpu")
-    visualizer._sim.is_rendering = False
+    visualizer._sim.needs_visualization_step = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
     provider.get_transforms = Mock(wraps=provider.get_transforms)
@@ -1215,7 +1215,7 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
         SimpleNamespace(sim=sim),
     )
 
-    assert not sim.is_rendering
+    assert not sim.needs_visualization_step
     for value in (10, 20, 30):
         pixels.fill_(value)
         sim.step(render=False)

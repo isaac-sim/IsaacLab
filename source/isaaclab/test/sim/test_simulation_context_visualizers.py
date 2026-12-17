@@ -727,7 +727,9 @@ def test_only_visible_visualizers_enable_continuous_rendering(headless):
     """A window enables continuous rendering; a capture-only visualizer does not."""
     cfg = VisualizerCfg(backend=NewtonGLBackendCfg(), headless=headless)
     ctx = _make_context_with_settings({"/isaaclab/render/rtx_sensors": False}, visualizer_cfgs=[cfg])
-    assert ctx.is_rendering is not headless
+    assert ctx.needs_visualization_step is not headless
+    with pytest.warns(DeprecationWarning, match="needs_visualization_step"):
+        assert ctx.is_rendering is not headless
 
 
 def test_visualizer_init_keeps_requirements_published_before_reset(monkeypatch: pytest.MonkeyPatch):

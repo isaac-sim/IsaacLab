@@ -331,8 +331,8 @@ def run_simulator(sim, scene) -> None:
     while keep_running(sim, count):
         sim.step(render=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 

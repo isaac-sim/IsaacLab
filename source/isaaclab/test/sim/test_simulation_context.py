@@ -197,8 +197,8 @@ def test_reset(monkeypatch):
 
     # enable continuous rendering so step(render=True) renders; step(render=False) must not
     sim.set_setting("/isaaclab/render/rtx_sensors", True)
-    render = Mock(wraps=sim.render)
-    monkeypatch.setattr(sim, "render", render)
+    render = Mock(wraps=sim.step_visualization)
+    monkeypatch.setattr(sim, "step_visualization", render)
     sim.step(render=False)
     render.assert_not_called()
     sim.step(render=True)
@@ -363,8 +363,8 @@ def test_multiple_physics_event_callbacks():
 # ------------------------------------------------------------------
 
 
-def test_render_callback_is_invoked_on_render():
-    """Callback registered via add_render_callback fires on every render() call."""
+def test_render_callback_is_invoked_on_visualization_step():
+    """Both visualization entry points invoke registered render callbacks."""
     from unittest.mock import MagicMock, patch
 
     cfg = SimulationCfg(dt=0.01)
@@ -375,8 +375,9 @@ def test_render_callback_is_invoked_on_render():
     sim.add_render_callback("test_cb", cb)
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-        sim.render()
+        sim.step_visualization()
+        with pytest.warns(DeprecationWarning, match="step_visualization"):
+            sim.render(mode=0)
 
     assert cb.call_count == 2
     cb.assert_called_with(None)
@@ -398,7 +399,7 @@ def test_render_callback_ordering():
     sim.add_render_callback("third", lambda _: call_log.append("third"), order=20)
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+        sim.step_visualization()
 
     assert call_log == ["first", "second", "third"]
 
@@ -419,7 +420,7 @@ def test_render_callback_replace_on_same_name():
     sim.add_render_callback("cb", new_cb)
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+        sim.step_visualization()
 
     old_cb.assert_not_called()
     new_cb.assert_called_once_with(None)
@@ -442,7 +443,7 @@ def test_remove_render_callback_stops_invocation():
     sim.remove_render_callback("nonexistent")
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+        sim.step_visualization()
 
     cb.assert_not_called()
 

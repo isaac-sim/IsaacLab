@@ -204,7 +204,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
             def capture_lighting():
                 frames = []
                 for _ in range(32):
-                    sim.render()
+                    sim.step_visualization()
                     camera.update(cfg.dt, force_recompute=True)
                     frames.append(camera.data.output["rgb"].torch[..., :3].cpu().numpy().copy())
                 return np.asarray(frames, dtype=np.float32)
@@ -254,7 +254,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
                         torch.full((2,), expected_vz, device=sim.device), atol=0.01, rtol=0.0,
                     )  # fmt: skip
                 if step % 12 == 0:
-                    sim.render()
+                    sim.step_visualization()
                     assert torch.isfinite(camera.data.output["depth"].torch[:, 16, 16]).all()
             expected = torch.tensor([[0.0, 0.0, 1.5], [0.0, 0.0, 2.5]], device="cuda:0")
             torch.testing.assert_close(scene["body"].data.root_link_pos_w.torch, expected, atol=0.02, rtol=0.0)
@@ -287,7 +287,7 @@ def test_shared_stage_isolates_contacts_and_interleaves_rendering_with_gravity(m
                 sim.reset(soft=soft)
                 scene.reset()
                 sim.backend_manager.set_gravity((0.0, 0.0, 0.0))
-                sim.render()
+                sim.step_visualization()
                 scene.update(cfg.dt)
                 torch.testing.assert_close(
                     camera.data.output["depth"].torch[:, 16, 16, 0] + 1.0,

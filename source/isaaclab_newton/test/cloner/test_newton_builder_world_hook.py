@@ -76,7 +76,7 @@ def test_copy_newton_clone_source_owns_mutable_geometry(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "load_visual_shapes,is_rendering,rgb_array,visual_shapes_required,expected",
+    "load_visual_shapes,needs_visualization_step,rgb_array,visual_shapes_required,expected",
     [
         pytest.param(None, False, False, False, False, id="headless"),
         pytest.param(None, True, False, False, True, id="viewer"),
@@ -87,7 +87,7 @@ def test_copy_newton_clone_source_owns_mutable_geometry(monkeypatch):
     ],
 )
 def test_explicit_global_import_uses_global_world(
-    monkeypatch, load_visual_shapes, is_rendering, rgb_array, visual_shapes_required, expected
+    monkeypatch, load_visual_shapes, needs_visualization_step, rgb_array, visual_shapes_required, expected
 ):
     """Global imports honor visual requirements and import shared deformables exactly once."""
     stage = Usd.Stage.CreateInMemory()
@@ -130,7 +130,7 @@ def test_explicit_global_import_uses_global_world(
         cfg=SimpleNamespace(
             physics=NewtonCfg(load_visual_shapes=load_visual_shapes), physics_prim_path="/physicsScene", device="cpu"
         ),
-        is_rendering=is_rendering,
+        needs_visualization_step=needs_visualization_step,
         can_render_rgb_array=lambda: rgb_array,
         visual_shapes_required=visual_shapes_required,
         _backend_registry=[],

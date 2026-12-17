@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonCfg
+from typing_extensions import deprecated
 
 from .. import cloner
 from .. import sim as sim_utils
@@ -234,7 +235,7 @@ class SimulationContext:
         self.set_setting("/isaaclab/render/rtx_sensors", False)
         # Preserve rendering initialization, then avoid continuous Fabric synchronization when
         # the only visualizer is used for on-demand headless capture.
-        self.set_setting("/physics/fabricUpdateTransformations", self.is_rendering)
+        self.set_setting("/physics/fabricUpdateTransformations", self.needs_visualization_step)
         # Set by camera sensors, which draw visual-only geometry regardless of renderer backend.
         self._visual_shapes_required = False
         self._pending_camera_view: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
@@ -246,7 +247,7 @@ class SimulationContext:
 
         # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
-        # Monotonic render-generation counter. This increments whenever render()
+        # Monotonic render-generation counter. This increments whenever step_visualization()
         # is executed and lets downstream camera freshness logic distinguish
         # render/reset transitions that occur without advancing physics steps.
         self._render_generation: int = 0
@@ -368,19 +369,22 @@ class SimulationContext:
         return bool(self.has_gui or self.has_offscreen_render or any(cfg.backend for cfg in self.cfg.visualizer_cfgs))
 
     @property
-    def is_rendering(self) -> bool:
-        """Returns whether *continuous* rendering is active (GUI, RTX sensors, or visualizers).
+    def needs_visualization_step(self) -> bool:
+        """Whether the GUI, RTX sensor setting, or a visible visualizer requires periodic visualization steps.
 
-        This drives the per-step render/Kit-pump loop, so it deliberately excludes headless
-        offscreen rendering (``--video`` / ``rgb_array``). Offscreen frames are produced on
-        demand when a frame is actually requested (via :meth:`render`), not on every step; see
-        :meth:`has_offscreen_render` and :meth:`can_render_rgb_array` for the capability checks.
+        Headless offscreen capture alone runs on demand. See :meth:`can_render_rgb_array` for capture availability.
         """
         return (
             self._has_gui
             or self.get_setting("/isaaclab/render/rtx_sensors")
             or any(not cfg.headless for cfg in self.cfg.visualizer_cfgs)
         )
+
+    @property
+    @deprecated("SimulationContext.is_rendering is deprecated. Use SimulationContext.needs_visualization_step instead.")
+    def is_rendering(self) -> bool:
+        """Deprecated alias for :attr:`needs_visualization_step`."""
+        return self.needs_visualization_step
 
     def get_physics_dt(self) -> float:
         """Returns the physics time step [s]."""
@@ -397,7 +401,7 @@ class SimulationContext:
 
     @property
     def render_generation(self) -> int:
-        """Returns a monotonic counter for render() executions."""
+        """Returns a monotonic counter for visualization steps."""
         return self._render_generation
 
     def _create_visualizers(self) -> None:
@@ -525,7 +529,7 @@ class SimulationContext:
 
         Args:
             name: Unique identifier. Silently replaces any existing callback with the same name.
-            fn: Callable invoked with a single ``None`` argument after each :meth:`render` call.
+            fn: Callable invoked with a single ``None`` argument after each :meth:`step_visualization` call.
             order: Execution order relative to other callbacks. Lower values fire first.
         """
         self._render_callbacks[name] = (order, fn)
@@ -586,21 +590,21 @@ class SimulationContext:
             callback(self)
 
     def step(self, render: bool = True) -> None:
-        """Step physics and optionally render.
+        """Step physics and optionally advance visualization.
 
         If the timeline is paused (e.g. via the GUI), this method blocks and keeps
         the visualizer responsive until the timeline is resumed or stopped.
 
         Args:
-            render: Whether to render the scene after stepping. Defaults to True.
+            render: Whether to advance visualization after stepping physics. Defaults to True.
         """
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.step()
         self.backend_manager.check_step()
-        if render and self.is_rendering:
-            self.render()
+        if render and self.needs_visualization_step:
+            self.step_visualization()
 
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
@@ -629,28 +633,20 @@ class SimulationContext:
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
         self.backend_manager.check_step()
 
+    @deprecated("SimulationContext.render() is deprecated. Use SimulationContext.step_visualization() instead.")
     def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
-        """Update visualizers and render the scene.
+        """Deprecated alias for :meth:`step_visualization`."""
+        self.step_visualization(mode=mode, skip_app_pumping=skip_app_pumping)
 
-        Calls update_visualizers() so visualizers run at the render cadence (not at
-        every physics step). Camera sensors drive their configured renderer when
-        fetching data. Physics-backend recording hooks (e.g. Kit/RTX headless video pump) fire through
-        :meth:`add_render_callback` so they are not hard-coded in this class.
+    def step_visualization(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
+        """Advance visualizers and run backend hooks and registered render callbacks.
 
-        **Kit vs. standalone visualizers:**  The Kit app loop (``app.update()``) is the
-        only way to drive camera/RTX sensor rendering and viewport GUI updates; it
-        cannot be split into "cameras only" and "GUI only".  Standalone visualizers
-        (Newton, Rerun, Viser) have self-contained ``step()`` methods that never call
-        ``app.update()``, so they can run independently of camera rendering.  The
-        ``skip_app_pumping`` flag exploits this distinction: when True, Kit is skipped
-        while standalone visualizers continue to update.
+        Camera sensors request images from their configured renderer when refreshing their buffers.
 
         Args:
-            mode: Unused. Kept for backward compatibility.
-            skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True.  This disables the Kit app loop and camera
-                updates while still stepping standalone visualizers (Newton, Rerun, Viser).
-                Used by environment ``step()`` when ``render_enabled`` is False.
+            mode: Unused. Accepted for compatibility.
+            skip_app_pumping: Skip visualizers that drive the Kit app loop. Standalone visualizers
+                and render callbacks still run.
         """
         self.backend_manager.pre_render()
         self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
