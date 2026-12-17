@@ -166,6 +166,40 @@ def test_coupled_sensor_reports_a_box_landing_on_a_material(scene_cfg_type, mate
 
 
 @configclass
+class _BoxBesideSandSceneCfg(_BoxOnSandSceneCfg):
+    """The box falls onto the rigid ground, away from the sand of its environment."""
+
+    box = _BoxSceneCfg().box.replace(init_state=RigidObjectCfg.InitialStateCfg(pos=(2.0, 0.0, 0.3)))
+
+
+def test_coupled_sensor_reports_a_box_landing_on_rigid_ground():
+    """The sensor reads the box's weight from the rigid contacts of the MJWarp entry when no sand is under it."""
+    _, material_entry, proxy = _material_cases()[0].values
+    sim_cfg = _coupled_sim_cfg(material_entry, proxy)
+    # the MJWarp entry, not the sand's, collides with the ground
+    sim_cfg.physics.solver_cfg.entries[0].include_static_shapes = True
+    sim_cfg.physics.solver_cfg.entries[1].include_static_shapes = False
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(_BoxBesideSandSceneCfg(num_envs=2, env_spacing=6.0, lazy_sensor_update=False), sim)
+        sim.reset()
+        scene.reset()
+
+        sensor = scene["contact"]
+        forces = []
+        for _ in range(120):
+            scene.write_data_to_sim()
+            sim.step(render=False)
+            scene.update(sim.cfg.dt)
+            forces.append(sensor.data.net_forces_w.torch[:, 0].clone())
+        forces = torch.stack(forces)
+
+        assert torch.all(forces[0] == 0.0)
+        weight = torch.tensor([0.0, 0.0, BOX_MASS * GRAVITY], device=sim.device).expand(2, 3)
+        torch.testing.assert_close(forces[-40:].mean(dim=0), weight, rtol=0.0, atol=0.05 * BOX_MASS * GRAVITY)
+        assert torch.all(sensor.data.current_contact_time.torch[:, 0] > 0.0)
+
+
+@configclass
 class _TwoBoxesOnSandSceneCfg(InteractiveSceneCfg):
     """A light and a heavy box under one coupled contact sensor, over a bed of MPM sand."""
 

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 @configclass
 class CoupledContactSensorCfg(ContactSensorCfg):
-    """Configuration of a contact sensor for the force that the other solvers of a coupled solver put on bodies.
+    """Configuration of a contact sensor for bodies under a coupled solver.
 
     See :class:`~isaaclab_newton.sensors.CoupledContactSensor`.
     """
