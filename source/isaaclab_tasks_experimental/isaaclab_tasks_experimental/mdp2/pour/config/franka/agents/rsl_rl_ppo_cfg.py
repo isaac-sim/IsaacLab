@@ -14,7 +14,7 @@ from isaaclab_rl.rsl_rl import (
 
 @configclass
 class FrankaPourPPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    """PPO runner calibrated for competence-adaptive reset-dataset training."""
+    """PPO with adaptive sampling of pouring starts."""
 
     @configclass
     class ExplorationDistributionCfg(RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg):
@@ -26,14 +26,13 @@ class FrankaPourPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     # 96 policy steps span 3.2 s at 30 Hz.
     num_steps_per_env = 96
     max_iterations = 3000
-    # Reset-dataset learning requires complete episodes for its first outcome cohort.
+    # The sampler needs complete episodes to score the initial starts.
     init_at_random_ep_len = False
     save_interval = 25
     clip_actions = 1.0
     logger = "tensorboard"
     obs_groups = {"actor": ["policy", "media"], "critic": ["policy", "media", "privileged"]}
     experiment_name = "franka_pour_mdp2"
-    run_name = "reset_dataset"
     actor = RslRlMLPModelCfg(
         hidden_dims=[512, 256, 128, 64],
         activation="elu",

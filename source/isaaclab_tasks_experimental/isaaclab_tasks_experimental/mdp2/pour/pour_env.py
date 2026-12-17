@@ -31,5 +31,4 @@ class FrankaPourEnv(MDP2RLEnv):
             remaining = task.observations.policy.time_remaining
             if remaining is not None:
                 remaining.params["episode_length_s"] = task.terminations.time_out.episode_length_s
-            task.events.reset.params["source"].contract = self.cfg.reset_contract(task)
         super()._build(task, previous)

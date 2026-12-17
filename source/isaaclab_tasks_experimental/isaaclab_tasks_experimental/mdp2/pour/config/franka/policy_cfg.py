@@ -14,6 +14,7 @@ from ... import policy
 from ...scene import GRIPPER_OPEN_POSITION, TCP_BODY_NAME, TCP_OFFSET
 
 EPISODE_LENGTH_S = 12.0
+GRIPPER_CLOSE_POSITION = 0.021
 
 robot = mdp2.Entity("robot")
 scene = mdp2.Entity("scene")
@@ -40,7 +41,11 @@ class ActionsCfg:
         policy.gripper,
         inputs={"joint_ids": fingers},
         outputs={"joint_pos_target": robot.joint_pos_target},
-        params={"open_position": GRIPPER_OPEN_POSITION, "close_position": 0.021, "alpha": 1.0 - 0.8 ** (1.0 / 3.0)},
+        params={
+            "open_position": GRIPPER_OPEN_POSITION,
+            "close_position": GRIPPER_CLOSE_POSITION,
+            "alpha": 1.0 - 0.8 ** (1.0 / 3.0),
+        },
         rate=mdp2.ActionRate.CONTROL,
     )
 

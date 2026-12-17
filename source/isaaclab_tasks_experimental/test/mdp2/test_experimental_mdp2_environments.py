@@ -5,6 +5,8 @@
 
 """Smoke tests that build and step every experimental MDP2 task on Newton MJWarp and, where offered, OvPhysX."""
 
+import hashlib
+
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import pytest
@@ -62,6 +64,8 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
                     replace(item, num_states=1) if isinstance(item, mdp.FromTask) else item for item in source.sources
                 ],
             )
+    if task_name == "Isaac-Pour-Franka-MDP2":
+        env_cfg.task.events.reset.params["source"].num_states = 16
     env = gym.make(task_name, cfg=env_cfg)
     try:
         obs, _ = env.reset(seed=0)
@@ -245,6 +249,55 @@ def test_lift_randomizes_materials_and_gravity_on_ovphysx():
         env.close()
 
 
+def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
+    """Preserve the grasp, joint preload and curriculum command across a save and task change."""
+    cfg, _ = resolve_task_config("Isaac-Pour-Franka-MDP2", None, overrides=[])
+    cfg.scene.num_envs = 64
+    cfg.sim.device = "cuda:0"
+    with gym.make("Isaac-Pour-Franka-MDP2", cfg=cfg) as env:
+        u = env.unwrapped
+        generated = mdp.get_reset_states(u.state)
+        states = generated.states
+        assert generated.size == cfg.task.events.reset.params["source"].num_states
+        held = states["reset_info"][:, 1].bool()
+        assert held.sum() == generated.size // 2
+        assert (states["source_pose"][~held, 2].abs() < 1e-5).all()
+        assert (states["source_pose"][held, 2] > 0.0).all()
+
+        # Exercise the first masked MPM warm-start reset and the captured training step after generation.
+        env.reset(seed=42)
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        for _ in range(3):
+            env.step(actions)
+        assert u.is_captured
+
+        path = tmp_path / "starts.pt"
+        generated.save(path)
+        task = type(cfg.task)()
+        source = task.events.reset.params["source"]
+        source.path = str(path)
+        source.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        u.update_task(task)
+        bank = mdp.get_reset_states(u.state)
+        for key, value in bank.states.items():
+            torch.testing.assert_close(value, states[key], rtol=0, atol=0)
+
+        # A modified bank must be rejected before it can write to the simulation.
+        changed = type(cfg.task)()
+        damaged = tmp_path / "damaged.pt"
+        modified = changed.events.reset.params["source"]
+        modified.path = str(damaged)
+        modified.sha256 = source.sha256
+        states["joint_pos"] = states["joint_pos"].clone()
+        states["joint_pos"][0, 0] = float("nan")
+        torch.save({"states": states, "groups": None}, damaged)
+        with pytest.raises(ValueError, match="SHA-256"):
+            u.update_task(changed)
+        modified.sha256 = None
+        with pytest.raises(ValueError, match="finite.*joint_pos"):
+            u.update_task(changed)
+
+
 def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
     """Transfer, simultaneous transfer and spill, and an incomplete pour in the same control step."""
 
@@ -265,11 +318,12 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
     cfg, _ = resolve_task_config(name, None, overrides=[])
     cfg.scene.num_envs = 3
     cfg.sim.device = "cuda:0"
+    cfg.task.events.reset.params["source"].num_states = 32
     cfg.step.insert(cfg.step.index(Step.EVALUATE), Stage(transfer))
     with gym.make(name, cfg=cfg) as env:
         u = env.unwrapped
-        # A fresh named config must still validate the dataset against the live scene.
         task = type(cfg.task)()
+        task.events.reset.params["source"].num_states = 32
         task.commands.target.params["fraction"] = 0.75
         u.update_task(task)
         bank = mdp.get_reset_states(u.state)
@@ -291,9 +345,9 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
 def test_filled_pour_cups_stay_on_table_without_robot_motion():
     """Substepped particle feedback must not launch a stationary cup or trigger an automatic reset."""
     name = "Isaac-Pour-Franka-MDP2"
-    cfg, _ = resolve_task_config(name, None, overrides=[])
-    # These reset rows place the cup on the table with the gripper clear of it.
-    rows = torch.tensor([9234, 2224, 18079, 18691])
+    cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
+    # Playback starts with the cup on the table and the gripper clear of it.
+    rows = torch.arange(4)
     cfg.scene.num_envs = len(rows)
     cfg.sim.device = "cuda:0"
     with gym.make(name, cfg=cfg) as env:
@@ -317,7 +371,6 @@ def test_spilled_pour_particles_land_on_ground_without_escaping_workspace():
     cfg.task.terminations.failure = None  # Let the spill settle before an automatic reset.
     with gym.make(name, cfg=cfg) as env:
         u = env.unwrapped
-        mdp.get_reset_states(u.state).pin(torch.tensor([9234]))
         env.reset(seed=0)
         model = u.sim.backend_manager.backend.model
         table_shapes = [index for index, label in enumerate(model.shape_label) if "/Table/" in label]

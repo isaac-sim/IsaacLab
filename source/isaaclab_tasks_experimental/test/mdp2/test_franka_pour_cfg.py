@@ -12,10 +12,9 @@ from isaaclab_tasks.utils import resolve_task_config
 
 
 def test_fill_and_world_overrides_resize_the_sparse_grid():
-    """Changing the fill resizes the particle grid without invalidating rigid reset rows."""
+    """Changing the fill resizes the particle grid while preserving solver overrides."""
     cfg, _ = resolve_task_config("Isaac-Pour-Franka-MDP2", None, overrides=[])
     solver = next(entry.solver_cfg for entry in cfg.sim.physics.solver_cfg.entries if entry.name == "media")
-    contract = cfg.reset_contract()
     cfg.scene.num_envs = 7
     cfg.configure_media()
     grid = cfg.scene.media.spawn
@@ -37,7 +36,6 @@ def test_fill_and_world_overrides_resize_the_sparse_grid():
     assert tuple(cfg.scene.media.init_state.pos) == (0.6, 0.0, 0.0)
     assert solver.max_active_cell_count == 3 * 512
     assert solver.max_iterations == 17
-    assert cfg.reset_contract() == contract
 
     cfg.mpm_cell_cap_override = 2048
     cfg.configure_media()

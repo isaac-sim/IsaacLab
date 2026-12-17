@@ -37,13 +37,9 @@ from .geometry import MPM_COLLIDER_MARGIN, SOURCE_CUP_GEOMETRY
 RIGID_ENTRY = "arm"
 MPM_ENTRY = "media"
 
-ROBOT_ASSET_PATH = "Robots/FrankaEmika/franka_panda.usda"
-ROBOT_PHYSICS_PAYLOAD_SHA256 = "0dc38454f02ea14d9ddd2437995fdc7c4a65634443cacdcc2a04e3de25655e00"
-RESET_DATASET_PATH = f"{ISAACLAB_NUCLEUS_DIR}/Contrib/MPM/Pour/reset_dataset.pt"
 _CUPS_USD_PATH = os.environ.get(
     "ISAACLAB_FRANKA_POUR_CUPS_USD_PATH", f"{ISAACLAB_NUCLEUS_DIR}/Contrib/MPM/Pour/franka_pour_cups.usda"
 )
-_ROBOT_USD_PATH = os.environ.get("ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH", f"{ISAACLAB_NUCLEUS_DIR}/{ROBOT_ASSET_PATH}")
 
 ARM_JOINT_NAMES = tuple(f"panda_joint{index}" for index in range(1, 8))
 FINGER_JOINT_NAMES = ("panda_finger_joint1", "panda_finger_joint2")
@@ -59,11 +55,6 @@ _ARM_HOME = (
 TCP_BODY_NAME = "panda_hand"
 TCP_OFFSET = (0.0, 0.0, 0.107)
 GRIPPER_OPEN_POSITION = 0.04
-_SOURCE_CUP_POSITION = (0.5, 0.0, 0.0)
-_TARGET_CUP_POSITION = (0.5, -0.18, 0.0)
-_SOURCE_CUP_MASS = 0.05
-_SOURCE_CUP_GRASP_FRICTION = 2.0
-_TARGET_CUP_FRICTION = 0.8
 DEFAULT_FILL_LEVEL = 0.70
 _MEDIA_FILL_RESOLUTION = 0.005
 _MPM_VOXEL_SIZE = 0.015
@@ -77,31 +68,20 @@ def _cup_asset_cfg(
     source = name == "Source"
     return RigidObjectCfg(
         prim_path=f"{{ENV_REGEX_NS}}/{name}Cup",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=position, rot=(0.0, 0.0, 0.0, 1.0)),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=position),
         spawn=UsdFileCfg(
             usd_path=_CUPS_USD_PATH,
             variants={"cupType": name.lower()},
-            mass_props=MassCfg(mass=_SOURCE_CUP_MASS) if source else None,
+            mass_props=MassCfg(mass=0.05) if source else None,
             rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=not source),
             physics_material=RigidBodyMaterialBaseCfg(static_friction=friction, dynamic_friction=friction),
         ),
     )
 
 
-_ARM_COLLISION_PROXIES = frozenset(
-    {
-        "link0_c",
-        "link1_c",
-        "link2_c",
-        "link3_c",
-        "link4_c",
-        "link5_c0",
-        "link5_c1",
-        "link5_c2",
-        "link6_c",
-        "link7_c",
-    }
-)
+# Link 5 uses three convex pieces. Each other arm link has one.
+_ARM_COLLISION_PROXIES = {f"link{i}_c" for i in (0, 1, 2, 3, 4, 6, 7)} | {"link5_c0", "link5_c1", "link5_c2"}
+_CUP_BODIES = ("{ENV_REGEX_NS}/SourceCup", "{ENV_REGEX_NS}/TargetCup")
 SPILL_FLOOR_LABEL_PATTERN = r".*/SpillFloor$"
 
 
@@ -201,7 +181,7 @@ class PourSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
     )
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.usd_path = _ROBOT_USD_PATH
+    robot.spawn.usd_path = os.environ.get("ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH", robot.spawn.usd_path)
     robot.spawn.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
     robot.spawn.func = spawn_franka_with_arm_collisions
     # Both schema fragments must enable self-collision on the arm.
@@ -221,8 +201,8 @@ class PourSceneCfg(InteractiveSceneCfg):
     robot.init_state.joint_pos.update(dict(zip(ARM_JOINT_NAMES, _ARM_HOME, strict=True)))
     robot.init_state.joint_pos["panda_finger_joint.*"] = GRIPPER_OPEN_POSITION
 
-    source_cup: RigidObjectCfg = _cup_asset_cfg("Source", _SOURCE_CUP_POSITION, _SOURCE_CUP_GRASP_FRICTION)
-    target_cup: RigidObjectCfg = _cup_asset_cfg("Target", _TARGET_CUP_POSITION, _TARGET_CUP_FRICTION)
+    source_cup: RigidObjectCfg = _cup_asset_cfg("Source", (0.5, 0.0, 0.0), friction=2.0)
+    target_cup: RigidObjectCfg = _cup_asset_cfg("Target", (0.5, -0.18, 0.0), friction=0.8)
     media: MPMObjectCfg = MPMObjectCfg(
         prim_path="{ENV_REGEX_NS}/Media",
         spawn=MPMGridCfg(
@@ -242,7 +222,7 @@ class PourSceneCfg(InteractiveSceneCfg):
             ),
             visual_color=(0.85, 0.72, 0.45),
         ),
-        init_state=MPMObjectCfg.InitialStateCfg(pos=_SOURCE_CUP_POSITION, rot=(0.0, 0.0, 0.0, 1.0)),
+        init_state=MPMObjectCfg.InitialStateCfg(pos=source_cup.init_state.pos),
     )
 
 
@@ -262,11 +242,7 @@ class PourPhysicsCfg(PresetCfg):
                         njmax=2560,
                         nconmax=400,
                     ),
-                    bodies=[
-                        r"{ENV_REGEX_NS}/Robot",
-                        r"{ENV_REGEX_NS}/SourceCup",
-                        r"{ENV_REGEX_NS}/TargetCup",
-                    ],
+                    bodies=["{ENV_REGEX_NS}/Robot", *_CUP_BODIES],
                     include_static_shapes=True,
                     substeps=3,
                 ),
@@ -274,25 +250,14 @@ class PourPhysicsCfg(PresetCfg):
                     name=MPM_ENTRY,
                     solver_cfg=MPMSolverCfg(
                         voxel_size=_MPM_VOXEL_SIZE,
-                        grid_type="sparse",
-                        grid_padding=0,
-                        max_active_cell_count=-1,
-                        strain_basis="P0",
-                        transfer_scheme="apic",
                         max_iterations=24,
-                        tolerance=1.0e-4,
-                        warmstart_mode="auto",
-                        velocity_basis="Q1",
                         collider_basis="pic27",
-                        collider_velocity_mode="forward",
                         solver="jacobi",
                         separate_worlds=True,
                     ),
                     bodies=[SPILL_FLOOR_LABEL_PATTERN],
                     all_particles=True,
-                    include_static_shapes=False,
                     include_child_joints=False,
-                    substeps=1,
                     in_place=True,
                 ),
             ],
@@ -300,22 +265,18 @@ class PourPhysicsCfg(PresetCfg):
                 CouplerProxyMappingCfg(
                     source=RIGID_ENTRY,
                     destination=MPM_ENTRY,
-                    bodies=[r"{ENV_REGEX_NS}/SourceCup", r"{ENV_REGEX_NS}/TargetCup"],
-                    # Represent the supported or grasp-constrained 50 g cup as 50 kg only in
-                    # MPM's proxy view so the roughly 140 g payload cannot create unphysical recoil.
+                    bodies=list(_CUP_BODIES),
+                    # Scale only MPM's proxy mass to prevent recoil from the payload in the 50 g cup.
                     mass_scale=1000.0,
-                    # Synchronize MPM colliders from the rigid solver's end pose so particle
-                    # reactions do not lag behind a cup resting on the table.
+                    # Sync colliders at the rigid solver's end pose to avoid feedback lag.
                     mode="staggered",
                     # Filter particle feedback to prevent oscillation of the light cup.
                     proxy_relaxation=0.1,
                     collision_pipeline=None,
                 )
             ],
-            iterations=1,
         ),
         collision_cfg=NewtonCollisionPipelineCfg(soft_contact_max=0),
         num_substeps=2,
-        use_cuda_graph=True,
     )
     default: NewtonCfg = newton_mjwarp

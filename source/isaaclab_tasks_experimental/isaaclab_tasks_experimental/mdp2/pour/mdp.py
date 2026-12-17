@@ -19,8 +19,8 @@ _TARGET = wp.constant(wp.vec3f(*TARGET_CUP_GEOMETRY.outer_half_extents))
 
 
 @wp.func
-def _overlap(source: wp.transformf, target: wp.transformf, clearance: float) -> bool:
-    # Separating-axis test in the source frame. Both poses refer to the bases of the cups.
+def cups_overlap(source: wp.transformf, target: wp.transformf, clearance: float) -> bool:
+    """Test the two base-origin cup boxes for overlap in the source frame, including clearance [m]."""
     relative = wp.transform_inverse(source) * target
     offset = wp.transform_point(relative, wp.vec3f(0.0, 0.0, _TARGET[2])) - wp.vec3f(0.0, 0.0, _SOURCE[2])
     rotation = wp.quat_to_matrix(wp.transform_get_rotation(relative))
@@ -92,7 +92,7 @@ def _rigid_failure(
         and wp.length(wp.spatial_bottom(velocity[world])) <= max_spin
     ):
         return 1.0
-    return float(_overlap(source[world], target[world], clearance))
+    return float(cups_overlap(source[world], target[world], clearance))
 
 
 @wp.func
