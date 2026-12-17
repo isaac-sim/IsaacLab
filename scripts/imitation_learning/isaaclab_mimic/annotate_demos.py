@@ -12,7 +12,6 @@ import math
 from contextlib import ExitStack
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils import update_from_dict
 from isaaclab.utils.string import list_intersection, string_to_callable
 
 parser = argparse.ArgumentParser(description="Annotate demonstrations for Isaac Lab environments.")
@@ -144,7 +143,6 @@ def main():
 
         # Disable all termination terms
         env_cfg.terminations = None
-        update_from_dict(env_cfg, {"step_fn": "isaaclab_mimic.datagen.generation:generation_step"})
 
         recorder_cfg = EpisodeRecorderCfg()
         recorder_cfg.dataset_export_dir_path = output_dir
@@ -171,7 +169,7 @@ def annotate_dataset(
 
     with ExitStack() as cleanup:
         # create environment from loaded config
-        env: ManagerBasedRLMimicEnv = gym.make(env_cfg.env_name, cfg=env_cfg).unwrapped
+        env: ManagerBasedRLMimicEnv = gym.make(env_cfg.env_name, cfg=env_cfg, auto_reset=False).unwrapped
         cleanup.callback(env.close)
         recorder = EpisodeRecorder(
             recorder_cfg, env.num_envs, env.device, env_name=env_cfg.env_name, env_metadata=get_episode_metadata(env)
