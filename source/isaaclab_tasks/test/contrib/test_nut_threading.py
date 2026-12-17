@@ -166,13 +166,26 @@ def test_screw_turn_kinematics():
     prev_engaged = engaged
     assert float(turns.item()) == 0.0 and float(gain.item()) == 0.0
 
-    # Continuous engaged 1/4-turn CW (-Z) with 1/4-pitch descent earns 0.25 turns.
+    # Continuous engaged 1/4-turn CW (-Z) with 1/4-pitch descent earns 0.25 turns even when
+    # the caller mutates nut_quat_xyzw in place across steps (as NutThreadingEnv._refresh_task_state does).
+    cur_q = q_quarter.clone()
+    assert prev_q.data_ptr() != q_quarter.data_ptr()
     half_angle_2 = -0.5 * math.pi
-    q_half = torch.tensor([[[0.0, 0.0, math.sin(half_angle_2), math.cos(half_angle_2)]]])
+    cur_q[0, 0] = torch.tensor([0.0, 0.0, math.sin(half_angle_2), math.cos(half_angle_2)])
     baseline, turns, turns_best, gain, prev_q, yaw_turns = advance_screw_turns(
-        engaged, prev_engaged, depth + 0.5 * spec.pitch_m, pitch, baseline, turns, turns_best, q_half, prev_q, yaw_turns
+        engaged, prev_engaged, depth + 0.5 * spec.pitch_m, pitch, baseline, turns, turns_best, cur_q, prev_q, yaw_turns
     )
+    assert prev_q.data_ptr() != cur_q.data_ptr()
     assert pytest.approx(float(turns.item()), abs=1e-4) == 0.25
+    assert pytest.approx(float(gain.item()), abs=1e-4) == 0.25
+
+    # Mutate cur_q in place again for another 1/4-turn CW (-Z) and 1/4-pitch descent -> +0.25 more turns.
+    half_angle_3 = -0.75 * math.pi
+    cur_q[0, 0] = torch.tensor([0.0, 0.0, math.sin(half_angle_3), math.cos(half_angle_3)])
+    baseline, turns, turns_best, gain, prev_q, yaw_turns = advance_screw_turns(
+        engaged, prev_engaged, depth + 0.75 * spec.pitch_m, pitch, baseline, turns, turns_best, cur_q, prev_q, yaw_turns
+    )
+    assert pytest.approx(float(turns.item()), abs=1e-4) == 0.50
     assert pytest.approx(float(gain.item()), abs=1e-4) == 0.25
 
 

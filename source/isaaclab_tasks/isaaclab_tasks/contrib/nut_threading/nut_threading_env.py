@@ -891,8 +891,9 @@ class NutThreadingEnv(DirectRLEnv):
                 prev_engaged = torch.where(settling, False, prev_engaged)
 
             self.nut_depth_baseline_m, self.nut_screw_turns, self.nut_screw_turns_best = baseline, turns, turns_best
-            self.nut_screw_turns_gain, self.nut_prev_rot, self.nut_yaw_turns = turns_gain, prev_rot, yaw_turns
-            self.nut_prev_engaged = prev_engaged
+            self.nut_screw_turns_gain, self.nut_yaw_turns = turns_gain, yaw_turns
+            self.nut_prev_rot.copy_(prev_rot)
+            self.nut_prev_engaged.copy_(prev_engaged)
             self.nut_screwed = self.nut_screwed | (self.nut_engaged & (turns >= self.cfg.target_screw_turns))
 
         active_nut_p = self.nut_pos[self._env_arange, self.active_nut_idx]
