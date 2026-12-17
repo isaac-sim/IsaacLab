@@ -115,10 +115,7 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
     _scene = instantiate(scene_cfg, sim)
     sim.reset()
 
-    # Checked per visualizer rather than through ``SimulationContext.is_running``:
-    # that predicate also reports True for an empty visualizer list (headless stepping), and ``render``
-    # drops visualizers once they close, so the preview would never exit.
-    while any(viz.is_running() and not viz.is_closed for viz in sim.visualizers):
+    while sim.visualizers and sim.is_running():
         sim.render()
 
 
