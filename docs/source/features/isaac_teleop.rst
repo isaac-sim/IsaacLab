@@ -446,6 +446,13 @@ terminations: the episodes then end, as time-outs, in the step in which the oper
 
    terminations = {**terminations, "operator_reset": requested_reset(actions["teleop"])}
 
+The terminations of the task end an operator's episodes as they end a policy's. A time limit that suits training
+cuts an operator short, so a task for an operator usually drops it:
+
+.. code-block:: python
+
+   terminations = {**terminations, "time_out": None}
+
 ``scripts/environments/teleoperation/teleop_franka_reach_mdp2.py`` moves the hand of ``Isaac-Reach-Franka-MDP2`` from
 the keyboard this way:
 
