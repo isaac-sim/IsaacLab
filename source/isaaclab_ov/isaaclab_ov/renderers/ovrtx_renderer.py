@@ -706,7 +706,9 @@ class OVRTXRenderer(BaseRenderer):
         self._device = str(self._warp_device)
         self._lidar_render_data: dict[str, OVRTXLidarRenderData] = {}
         self._camera_render_data: dict[str, OVRTXCameraRenderData] = {}
+        # Sources queued for capture: source -> (prim paths, producer stream, conversion kernel).
         self._pending_transforms: dict[TransformSource, tuple[Sequence[str], wp.Stream, wp.Kernel]] = {}
+        # Reusable bindings, row maps and buffers keyed by ordered sources, least recently used first.
         self._transform_batches: OrderedDict[tuple[TransformSource, ...], _TransformBatch] = OrderedDict()
         self._body_transforms: TransformSource | None = None
         self.meshes: dict[str, OVRTXMesh] = {}
