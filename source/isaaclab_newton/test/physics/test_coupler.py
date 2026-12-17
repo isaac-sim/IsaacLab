@@ -39,6 +39,7 @@ from isaaclab_newton.physics.coupling import (
     CouplerProxyMappingCfg,
     CouplerSolver,
     coupler,
+    coupling_body_wrenches,
 )
 from isaaclab_newton.physics.newton_builder import create_builder, register_builder_attributes, usd_schema_resolvers
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub, solver_driver
@@ -827,3 +828,15 @@ def test_admm_build_auto_detects_symmetric_contact_pairs_by_default(monkeypatch)
     cfg.contact_pairs = []
     solver = coupler._build_admm_coupled_solver(model, entries, cfg, _NG)
     assert list(solver.coupling.contact_pairs) == []
+
+
+def test_coupling_body_wrenches_reads_newton_or_the_proxy_feedback():
+    wrenches = wp.zeros(2, dtype=wp.spatial_vector, device="cpu")
+
+    assert coupling_body_wrenches(SimpleNamespace(get_coupling_body_wrenches=lambda: wrenches)) == [wrenches]
+
+    proxy = SimpleNamespace(_proxy_mappings=[SimpleNamespace(coupling_forces=wrenches)])
+    assert coupling_body_wrenches(proxy) == [wrenches]
+
+    with pytest.raises(RuntimeError, match="get_coupling_body_wrenches"):
+        coupling_body_wrenches(SimpleNamespace())

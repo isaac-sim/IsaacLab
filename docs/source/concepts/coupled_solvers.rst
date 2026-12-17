@@ -281,7 +281,10 @@ ownership and proxy selectors to the bodies that participate in the
 interaction.
 
 Current Isaac Lab limitations include no support for nested couplers or Newton
-contact sensors, and proxy coupling supports at most two entries. Some solver
+contact sensors, and proxy coupling supports at most two entries.
+:class:`~isaaclab_newton.sensors.CoupledContactSensorCfg` reports the force the
+other entries put on each body, with the data and timers of a contact sensor;
+contacts that one entry resolves among its own shapes are not part of it. Some solver
 modes require solver-specific lifecycle work and cannot be nested in a
 coupler; their specification reports why (``coupling_error``). Validate each entry independently before tuning the coupled result,
 and consult the Newton concept page for current algorithm-level support and

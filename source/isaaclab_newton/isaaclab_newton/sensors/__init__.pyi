@@ -7,6 +7,8 @@ __all__ = [
     "ContactSensor",
     "ContactSensorData",
     "ContactSensorCfg",
+    "CoupledContactSensor",
+    "CoupledContactSensorCfg",
     "FrameTransformer",
     "FrameTransformerData",
     "Imu",
@@ -28,7 +30,13 @@ __all__ = [
     "RayCasterCamera",
 ]
 
-from .contact_sensor import ContactSensor, ContactSensorData, ContactSensorCfg
+from .contact_sensor import (
+    ContactSensor,
+    ContactSensorCfg,
+    ContactSensorData,
+    CoupledContactSensor,
+    CoupledContactSensorCfg,
+)
 from .frame_transformer import FrameTransformer, FrameTransformerData
 from .imu import Imu, ImuData
 from .joint_wrench import JointWrenchSensor, JointWrenchSensorData

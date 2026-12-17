@@ -252,6 +252,36 @@ def _validate_no_cross_entry_proxy_joints(model: Model, entries: dict[str, _Reso
 # ----- Solver ----------------------------------------------------------------------------
 
 
+def coupling_body_wrenches(solver: SolverCoupled) -> list[wp.array]:
+    """Return the wrenches that the coupling put on the model's bodies in the last step.
+
+    This is the wrench a body received from the entries that do not own it: proxy feedback for a proxy
+    coupler, and the contacts between entries for an ADMM coupler. Contacts that an entry resolves among
+    its own bodies and shapes are not part of it.
+
+    Args:
+        solver: Newton's coupled solver.
+
+    Returns:
+        Arrays of world-frame wrenches [N, N·m], each of shape ``(body_count,)`` and indexed by the model's
+        body index; the wrench on a body is their sum.
+
+    Raises:
+        RuntimeError: If the installed Newton cannot report the wrenches of this coupler.
+    """
+    if hasattr(solver, "get_coupling_body_wrenches"):
+        return [solver.get_coupling_body_wrenches()]
+    if hasattr(solver, "_proxy_mappings"):
+        # Newton before newton-physics/newton#6121 keeps the proxy feedback in a private field only. Isaac
+        # Lab's proxy bodies are the source bodies themselves, so the field is indexed by the model's body
+        # index.
+        return [mapping.coupling_forces for mapping in solver._proxy_mappings]
+    raise RuntimeError(
+        f"The installed Newton does not report coupling wrenches for {type(solver).__name__};"
+        " it needs 'SolverCoupled.get_coupling_body_wrenches'."
+    )
+
+
 class CouplerSolver(NewtonSolver):
     """Couple named entries, each built from its own solver configuration on its model view."""
 
