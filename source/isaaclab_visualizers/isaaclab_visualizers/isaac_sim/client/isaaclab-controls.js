@@ -169,6 +169,21 @@ function draw(control, post) {
             select.addEventListener('change', () => post(control.id, select.value));
             return row(control, select);
         }
+        case 'values':
+            // Read-only bars in a scroll box, like the value sliders of Newton's Selection API panel.
+            return element('div', {}, [element('div', { className: 'text', textContent: control.label }),
+                element('div', { className: 'values' }, control.rows.map((item) => {
+                    const name = element('span', { className: 'name', textContent: item.label, title: item.label });
+                    if (Array.isArray(item.value))
+                        return element('div', { className: 'value-row' }, [name, element('span', {
+                            className: 'vector', textContent: item.value.map((v) => v.toFixed(4)).join(', ') })]);
+                    const bar = element('input', { type: 'range', min: String(control.min), max: String(control.max),
+                        step: 'any', value: String(item.value), disabled: true });
+                    return element('div', { className: 'value-row' },
+                        [name, bar, element('span', { className: 'value', textContent: item.value.toFixed(6) })]);
+                }))]);
+        case 'separator':
+            return element('hr', { className: 'separator' });
         case 'heading':
             return withTip(element('div', { className: disabled ? 'heading disabled' : 'heading',
                 textContent: control.label }), control);

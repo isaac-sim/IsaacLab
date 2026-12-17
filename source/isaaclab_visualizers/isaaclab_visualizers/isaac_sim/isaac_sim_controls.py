@@ -154,9 +154,10 @@ class ViewerControls:
 
         A page is ``{"sections": [{"title", "open", "controls": [...]}]}``; a section without a title is drawn without
         a header. Each control has a ``type`` (``text``, ``info``, ``note``, ``warning``, ``error``, ``heading``,
-        ``help``, ``button``, ``bool``, ``int``, ``slider``, ``vector``, ``string`` or ``select``), a ``label`` and,
-        depending on the type, an ``id``, ``value``, ``min``/``max``/``step``/``unit``, ``options``,
-        ``disabled`` and ``tip``.
+        ``help``, ``separator``, ``button``, ``bool``, ``int``, ``slider``, ``vector``, ``string``, ``select`` or
+        ``values``), a ``label`` and, depending on the type, an ``id``, ``value``, ``min``/``max``/``step``/``unit``,
+        ``options``, ``rows``, ``disabled`` and ``tip``. A ``values`` control draws its ``rows`` of
+        ``{"label", "value"}`` as read-only bars from ``min`` to ``max``.
         """
         return {
             "sections": [

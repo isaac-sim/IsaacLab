@@ -31,4 +31,11 @@
 .isaaclab-controls .warning { color: #e8c547; margin: 4px 0; }
 .isaaclab-controls .error { color: var(--bad, #f66); margin: 4px 0; white-space: pre-line; }
 .isaaclab-controls .heading { margin: 10px 0 4px; padding-bottom: 2px; border-bottom: 1px solid var(--line, #333); color: var(--muted, #bbb); }
+.isaaclab-controls .separator { border: 0; border-top: 1px solid var(--line, #333); margin: 6px 0; }
+.isaaclab-controls .values { max-height: 300px; overflow-y: auto; border: 1px solid var(--line, #333); padding: 4px; margin: 4px 0; }
+.isaaclab-controls .value-row { display: grid; grid-template-columns: 8em 1fr auto; gap: 6px; align-items: center; margin: 2px 0; }
+.isaaclab-controls .value-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #aaa); }
+.isaaclab-controls .value-row .vector { grid-column: 2 / 4; font-family: monospace; overflow-x: auto; white-space: nowrap; }
+.isaaclab-controls .value-row .value { min-width: 6em; text-align: right; font-family: monospace; }
+.isaaclab-controls .values input[type=range]:disabled { opacity: 0.8; }
 .isaaclab-controls .help-title { color: var(--accent, #a5d36a); margin-top: 6px; }
