@@ -1,0 +1,26 @@
+**/.venv
+**/__pycache__
+**/*.egg-info
+# Exclude local credentials even inside copied directories.
+**/.git
+**/.aws
+**/.azure
+**/.config/gcloud
+**/.docker
+**/.kube
+**/.ssh
+**/.git-credentials
+**/.netrc
+**/.npmrc
+**/.pypirc
+**/pip.conf
+**/credentials.json
+**/id_rsa
+**/id_ed25519
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/.env
+**/.env.*
+**/*.env
