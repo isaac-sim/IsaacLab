@@ -9,7 +9,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import Mock
 
 import h5py
 import numpy as np
@@ -73,38 +72,12 @@ def test_video_matches_lerobot_metadata(dataset: tuple[Path, Path]) -> None:
     assert (output / "README").exists()
 
 
-@pytest.mark.parametrize("failure", ["encoder", "frame_count", "publish", "unrecognized"])
-def test_failed_export_preserves_dataset(
-    dataset: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
-    """Leave every directory and file intact if an export fails or the destination is unrecognized."""
+def test_unrecognized_destination_is_kept(dataset: tuple[Path, Path]) -> None:
+    """Refuse to replace data, videos and meta folders that are not from a LeRobot export."""
     from scripts.imitation_learning.locomanipulation_sdg.gr00t import convert_dataset as converter
 
     source, output = dataset
-
-    def snapshot() -> dict[Path, bytes | None]:
-        return {path.relative_to(output): path.read_bytes() if path.is_file() else None for path in output.rglob("*")}
-
-    if failure == "unrecognized":
-        (output / "meta/info.json").unlink()
-        error, message = FileExistsError, "unrecognized dataset"
-    elif failure == "encoder":
-        monkeypatch.setattr(av, "open", Mock(side_effect=RuntimeError("Encoder failed")))
-        error, message = RuntimeError, "Encoder failed"
-    elif failure == "frame_count":
-        monkeypatch.setattr(converter.tqdm, "tqdm", lambda images: images[:-1])
-        error, message = RuntimeError, "Incomplete video export"
-    else:
-        replace = Path.replace
-
-        def interrupt_publish(path, target):
-            if target == output / "videos" and (output / "data").exists():
-                raise OSError("Publish interrupted")
-            return replace(path, target)
-
-        monkeypatch.setattr(Path, "replace", interrupt_publish)
-        error, message = OSError, "Publish interrupted"
-    before = snapshot()
-    with pytest.raises(error, match=message):
+    (output / "meta/info.json").unlink()
+    with pytest.raises(FileExistsError, match="unrecognized dataset"):
         converter.convert_dataset(str(source), output)
-    assert snapshot() == before
+    assert sorted(path.name for path in output.rglob("stale")) == ["stale"] * 3

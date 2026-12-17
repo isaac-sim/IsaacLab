@@ -686,9 +686,8 @@ The converter uses PyAV from Isaac-GR00T to encode H.264 video. Use the same cam
 for all recordings in the input directory. Keep recordings made with ``--high_res_video`` separate.
 The encoder repeats the final row or column for odd image dimensions.
 
-Allow enough free space to stage a full export. Re-exporting replaces the ``data``, ``videos`` and
-``meta`` folders, including old episodes and the cached GR00T normalization file ``meta/stats.json``.
-Files outside those folders are preserved.
+Re-exporting replaces the ``data``, ``videos`` and ``meta`` folders, including old episodes and the
+cached GR00T normalization file ``meta/stats.json``. Files outside those folders are preserved.
 
 .. code:: bash
 

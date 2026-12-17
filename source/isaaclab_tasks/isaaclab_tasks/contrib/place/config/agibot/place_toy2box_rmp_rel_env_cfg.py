@@ -8,18 +8,7 @@ import os
 from isaaclab.controllers.config.rmp_flow import AGIBOT_RIGHT_ARM_RMPFLOW_CFG
 from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
 
-# Preserve imports from the original task module while both controllers are available.
-from .place_toy2box_env_cfg import (  # noqa: F401
-    ActionsCfg,
-    AgibotPlaceSceneCfg,
-    AgibotPlaceToy2BoxEnvCfg,
-    EventCfgPlaceToy2Box,
-    ObservationsCfg,
-    PhysicsCfg,
-    PlaceToy2BoxEnvCfg,
-    TerminationsCfg,
-    raise_if_unsupported_newton_physics,
-)
+from .place_toy2box_env_cfg import AgibotPlaceToy2BoxEnvCfg
 
 
 class RmpFlowAgibotPlaceToy2BoxEnvCfg(AgibotPlaceToy2BoxEnvCfg):
