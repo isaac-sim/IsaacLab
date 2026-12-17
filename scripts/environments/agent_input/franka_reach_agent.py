@@ -15,8 +15,8 @@ import argparse
 import numpy as np
 from isaaclab_teleop.agent_client import DEFAULT_PORT, AgentClient
 
-POSES = (np.array([0.6, -0.4, 0.4, 0.6, 0.0, 0.4, 0.0]), np.array([-0.6, 0.4, -0.4, -0.6, 0.0, -0.4, 0.0]))
-"""Arm actions; the task adds half of each to the default joint positions [rad]."""
+OFFSETS = (np.array([0.3, -0.2, 0.2, 0.3, 0.0, 0.2, 0.0]), np.array([-0.3, 0.2, -0.2, -0.3, 0.0, -0.2, 0.0]))
+"""Where the arm goes, as offsets of its seven joints from their default positions [rad]."""
 
 
 def main() -> None:
@@ -30,12 +30,13 @@ def main() -> None:
 
     with AgentClient(args.host, args.port) as agent:
         print(agent.describe()["action"]["description"])
+        default = agent.observe(["default_joint_pos"])["default_joint_pos"][:7]
         for _ in range(args.episodes):
-            for action in POSES:
+            for offset in OFFSETS:
                 # The reply comes once the steps ran, with the observations after them.
-                reply = agent.act(action, steps=60, observe=True)
-                offset = reply["observations"]["joint_pos"] - reply["observations"]["default_joint_pos"]
-                print(f"step {reply['step']}: arm at default + {np.round(offset[:7], 2)}")
+                reply = agent.act(default + offset, steps=60, observe=True)
+                reached = reply["observations"]["joint_pos"][:7] - default
+                print(f"step {reply['step']}: arm at default + {np.round(reached, 2)}")
             episode = agent.reset()["last_episode"]
             print(f"episode {episode['index']}: {episode['length']} steps")
         if args.stop:

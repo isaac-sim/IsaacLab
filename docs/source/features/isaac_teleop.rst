@@ -480,16 +480,26 @@ It connects with :class:`~isaaclab_teleop.AgentClient`, whose module imports onl
 
 By default a step waits for the agent's command, so the agent takes all the time it needs. With
 ``on_missing=mdp2.OnMissing.HOLD`` the steps go on, such as next to an operator who drives other actions of the task:
-a command applies from the step after it arrives until the next one replaces it. Every reply carries the step
-counters, the number of finished episodes, and how the last one ended.
+a command applies from the step after it arrives until the next one replaces it, and the steps start no faster than
+real time unless ``real_time=False``. Every reply carries the step counters, the number of finished episodes, and
+how the last one ended.
+
+As for an operator, ``retarget`` turns the agent's action into the task's action space, so that the agent gives it
+in units of its own, such as joint targets in radians for an action that the task scales. The subsets and scene
+entities among ``inputs`` are for ``retarget`` alone; the agent reads the fields.
+:func:`~isaaclab_teleop.requested_reset` also takes this action: the agent's ``reset`` then ends the episodes as
+time-outs, which its reply reports. With ``stop_on_disconnect=True`` the program that steps the task ends when its
+agent disconnects, such as a simulator that the agent's process started.
 
 ``scripts/environments/agent_input/franka_reach_mdp2.py`` steps ``Isaac-Reach-Franka-MDP2`` this way, and
-``franka_reach_agent.py`` next to it is its agent:
+``franka_reach_agent.py`` next to it is its agent, which gives the arm's joint targets in radians:
 
 .. code-block:: bash
 
    uv run --extra teleop python scripts/environments/agent_input/franka_reach_mdp2.py --viz newton
    uv run --extra teleop python scripts/environments/agent_input/franka_reach_agent.py --stop
+
+The seed of the task is a value of its configuration: add ``env.seed=7`` to the first command for runs that repeat.
 
 
 .. _isaac-teleop-control-states:

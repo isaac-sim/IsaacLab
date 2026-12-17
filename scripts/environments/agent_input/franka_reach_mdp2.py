@@ -5,8 +5,9 @@
 
 """Let an agent in another process give the arm action of the MDP2 Franka Reach task.
 
-The task is ``Isaac-Reach-Franka-MDP2`` with one more action, which serves the agent over a socket and waits for
-its commands. The zero-action agent steps it; start ``franka_reach_agent.py`` next to it:
+The task is ``Isaac-Reach-Franka-MDP2`` with one more action, which serves the agent over a socket, waits for its
+commands, and turns the joint targets that the agent gives into the task's arm action. The zero-action agent steps
+it; start ``franka_reach_agent.py`` next to it:
 
 .. code-block:: bash
 
@@ -25,6 +26,7 @@ wp.config.enable_backward = False
 import sys  # noqa: E402
 
 import gymnasium as gym  # noqa: E402
+import torch  # noqa: E402
 from isaaclab_experimental import mdp2  # noqa: E402
 from isaaclab_tasks_experimental.mdp2.reach.config.franka.franka_reach_env_cfg import (  # noqa: E402
     TASK,
@@ -38,6 +40,17 @@ from isaaclab.utils import configclass, replace  # noqa: E402
 from isaaclab_rl.entrypoints import run_zero_agent_cli  # noqa: E402
 
 TASK_ID = "Isaac-Reach-Franka-Agent-MDP2"
+
+
+def arm_action(action: torch.Tensor, default_joint_pos: torch.Tensor, joint_ids: torch.Tensor) -> torch.Tensor:
+    """Return the arm action of every world for the joint targets that the agent gave.
+
+    Args:
+        action: The targets of the arm's joints [rad], shape ``(7,)``.
+        default_joint_pos: The default joint positions [rad], which the task's arm action is relative to.
+        joint_ids: The indices of the arm's joints.
+    """
+    return (action - default_joint_pos[:, joint_ids]) / TASK.actions["arm_action"].scale
 
 
 @configclass
@@ -56,8 +69,10 @@ class FrankaReachAgentEnvCfg(FrankaReachEnvCfg):
                     "default_joint_pos": robot.default_joint_pos,
                     "target_pose": mdp2.commands.ee_pose,
                     "position_error": mdp2.quantities.position_error,
+                    "joint_ids": robot.joints("panda_joint.*"),  # For the retargeting alone: the agent reads fields
                 },
-                action_description="Targets of the seven arm joints [rad], as 2 * (target - default_joint_pos).",
+                retarget=arm_action,
+                action_description="Targets of the seven arm joints [rad].",
             ),
         },
     )

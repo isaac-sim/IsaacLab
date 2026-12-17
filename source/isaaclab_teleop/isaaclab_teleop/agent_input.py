@@ -10,15 +10,19 @@ from __future__ import annotations
 import logging
 import select
 import socket
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
+import torch
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.mdp2.terms import hook_arguments
 
 from .agent_client import DEFAULT_PORT, PROTOCOL_VERSION, decode_message, encode_message
+from .reset_request import ResetRequest
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +45,15 @@ def agent_action(
     outputs: Mapping[str, mdp2.FieldSelector],
     action_dim: int,
     *,
-    inputs: Mapping[str, mdp2.FieldSelector] = MappingProxyType({}),
+    inputs: Mapping[str, mdp2.FieldSelector | mdp2.SubsetSelector | mdp2.Entity] = MappingProxyType({}),
+    retarget: Callable[..., torch.Tensor] | None = None,
     action_description: str = "",
     host: str = "127.0.0.1",
     port: int = DEFAULT_PORT,
     on_missing: mdp2.OnMissing = mdp2.OnMissing.WAIT,
     timeout: float | None = None,
+    real_time: bool = True,
+    stop_on_disconnect: bool = False,
 ) -> mdp2.Action:
     """Return an action of an MDP2 task through which an agent in another process gives other actions of the task.
 
@@ -61,33 +68,55 @@ def agent_action(
             "agent": agent_action({"arm": mdp2.actions.arm}, 7, inputs={"joint_pos": robot.joint_pos}),
         }
 
-    The agent reads ``inputs`` of the first world as its observations, and every world gets its action. Its
-    ``reset`` request resets every world, and its ``stop`` request ends the program that steps the task. Anyone who
-    can reach the address can drive the named actions, so keep the loopback address unless the network is trusted.
+    The agent reads the fields among ``inputs`` of the first world as its observations, and every world gets its
+    action. Its ``reset`` request resets every world, or ends their episodes with
+    :func:`~isaaclab_teleop.requested_reset`, and its ``stop`` request ends the program that steps the task. Anyone
+    who can reach the address can drive the named actions, so keep the loopback address unless the network is
+    trusted.
 
     Args:
         outputs: The actions of the task that the agent gives, by a name each, as in ``mdp2.actions.arm``.
-        action_dim: The number of columns of these actions, which is the width of the agent's action vector.
-        inputs: The fields that the agent reads, by the name it reads each under. The action reads
-            ``mdp2.episode_length``, ``mdp2.steps``, ``mdp2.terminated`` and ``mdp2.time_out`` itself, under
-            these names.
+        action_dim: The width of the agent's action vector: the number of columns of these actions, or what
+            ``retarget`` takes.
+        inputs: The fields that the agent reads, by the name it reads each under, and the subsets and scene entities
+            that only ``retarget`` reads. The action reads ``mdp2.episode_length``, ``mdp2.steps``,
+            ``mdp2.terminated`` and ``mdp2.time_out`` itself, under these names.
+        retarget: Called for each step of a command with the agent's action, a tensor of shape ``(action_dim,)``,
+            and the ``inputs`` that it names; returns the columns of the named actions for every world, shape
+            ``(num_worlds, columns)``, which must be finite. With it the agent gives its action in units of its own,
+            such as joint targets in radians for an action that the task scales. A step that has to run before the
+            agent's first command gets an action of zeros. Without it, every world gets the agent's action as it is.
         action_description: The layout and units of the action vector, which ``describe`` reports as it is.
-        host: The address to listen on.
+        host: The address to listen on, IPv4 or IPv6.
         port: The port to listen on.
         on_missing: With ``WAIT``, a step waits, without advancing the physics, until the agent has a command for
             it, which gives the agent all the time it needs. With ``HOLD``, the steps go on: a command applies from
             the step after it arrives until the next one replaces it, and a world keeps the caller's action until
             the first command of its episode.
         timeout: The longest that a step waits for the agent [s] before it raises; None waits without limit.
+        real_time: Whether a task that does not wait for its agent starts its steps no faster than real time, so
+            that the agent's commands reach the task at its own speed. A waiting task takes its pace from its agent.
+        stop_on_disconnect: Whether the program that steps the task ends when its agent disconnects, such as for a
+            simulator that the agent's process started. Otherwise the task listens for the next agent.
     """
     server = _AgentServer(
-        action_dim, action_description, tuple(inputs), host, port, waits=on_missing is mdp2.OnMissing.WAIT
+        action_dim,
+        action_description,
+        tuple(name for name, selector in inputs.items() if isinstance(selector, mdp2.FieldSelector)),
+        tuple(inputs),
+        retarget,
+        host,
+        port,
+        waits=on_missing is mdp2.OnMissing.WAIT,
+        paced=real_time and on_missing is mdp2.OnMissing.HOLD,
+        stop_on_disconnect=stop_on_disconnect,
     )
     term = mdp2.ExternalTerm(
         compute=server.compute,
         shape=("worlds", 0),
         on_missing=on_missing,
         timeout=timeout,
+        init=server.bind,
         start=server.start,
         close=server.close,
     )
@@ -120,28 +149,53 @@ class _AgentServer:
     """
 
     def __init__(
-        self, action_dim: int, description: str, names: tuple[str, ...], host: str, port: int, waits: bool
+        self,
+        action_dim: int,
+        description: str,
+        names: tuple[str, ...],
+        arguments: tuple[str, ...],
+        retarget: Callable | None,
+        host: str,
+        port: int,
+        waits: bool,
+        paced: bool,
+        stop_on_disconnect: bool,
     ) -> None:
-        self._action_dim, self._description, self._names = action_dim, description, names
+        self._action_dim, self._description = action_dim, description
+        self._names = names  # The inputs that the agent reads
+        self._arguments, self._retarget = arguments, retarget  # The inputs that retarget may name
         self._host, self._port, self._waits = host, port, waits
+        self._paced, self._stop_on_disconnect = paced, stop_on_disconnect
+        self.resets = ResetRequest()
+        self._step_dt = 0.0  # Duration of one control step [s]
+        self._device = "cpu"  # The device of the task's worlds
         self._server: socket.socket | None = None
         self._connection: socket.socket | None = None
         self._clear()
+
+    def bind(self, ctx: mdp2.TermContext, step_dt: float) -> None:
+        """Keep the device of the task's worlds and the duration of its control step."""
+        self._device, self._step_dt = ctx.scene_data.sim.device, step_dt
+        self.resets.bind(ctx)
 
     def start(self) -> None:
         """Listen for an agent. A task config keeps its terms, so every environment of the config starts this
         object anew."""
         self._clear()
-        self._server = socket.create_server((self._host, self._port), backlog=1)
+        family = socket.AF_INET6 if ":" in self._host else socket.AF_INET
+        self._server = socket.create_server((self._host, self._port), family=family, backlog=1)
         self._server.setblocking(False)
         mode = "waits for its agent" if self._waits else "steps without waiting for its agent"
         address = self._server.getsockname()
         logger.info(f"The agent action listens on {address[0]}:{address[1]} and {mode}.")
 
-    def compute(self, post: Callable, **inputs: Any) -> np.ndarray | None:
+    def compute(self, post: Callable, **inputs: Any) -> torch.Tensor | None:
         """Serve the agent's requests and return the action of its command for every world, or None while it has
         given none."""
         self._post, self._inputs = post, inputs
+        if self._paced and not self._pace_posted:
+            self._pace_posted = True  # One per step, also when the step that started did not find this call done
+            post(self._pace)
         step, length = int(inputs["steps"].flatten()[0]), int(inputs["episode_length"][0])
         self._step = step
         # A new episode starts at another step than the last one did, however many steps the calls are apart.
@@ -165,7 +219,14 @@ class _AgentServer:
             self._last = self._command.action
         elif not self._owes_step():
             return None  # A waiting step asks again, and a holding one keeps the action that it has
-        return np.tile(self._last, (len(inputs["episode_length"]), 1))
+        action = torch.as_tensor(self._last, device=self._device)
+        if self._retarget is None:
+            return action.repeat(len(inputs["episode_length"]), 1)
+        named = {name: inputs[name] for name in self._arguments}
+        columns = self._retarget(action, **hook_arguments(self._retarget, named))
+        if not torch.isfinite(columns).all():
+            raise ValueError("The action that 'retarget' returned must be finite.")
+        return columns
 
     def close(self) -> None:
         """Tell an agent whose reply is pending that the task stopped, and close the sockets."""
@@ -191,8 +252,20 @@ class _AgentServer:
         self._resetting = False  # Whether a reset that the agent asked for has not started its episodes yet
         self._inputs: dict[str, Any] = {}
         self._step = 0
+        self._due = 0.0  # The time, on the monotonic clock, before which a paced task does not start a step [s]
+        self._pace_posted = False  # Whether the step that starts next has its pace
         self._episode_start: int | None = None
         self._state: dict[str, Any] = {"step": 0, "episode_step": 0, "episodes": 0, "last_episode": None}
+
+    def _pace(self, env: Any) -> None:
+        """Hold the step that starts back until its time on a grid of control steps, which starts over after a
+        step that was late by more than one. Posted, so it runs in the thread that steps the task."""
+        self._pace_posted = False
+        wait = self._due - time.monotonic()
+        if wait > 0.0:
+            time.sleep(wait)
+        now = time.monotonic()
+        self._due = self._due + self._step_dt if now - self._due < self._step_dt else now + self._step_dt
 
     def _serve(self, timeout: float) -> None:
         """Accept an agent and handle its requests, up to a command whose reply is pending; wait ``timeout`` [s]
@@ -268,6 +341,9 @@ class _AgentServer:
         self._connection.close()
         self._connection, self._command = None, None
         self._buffer.clear()
+        if self._stop_on_disconnect and not self._stopping:
+            self._post(_stop)
+            self._stopping = True
 
     def _handle(self, header: dict[str, Any], arrays: dict[str, np.ndarray]) -> None:
         """Answer one request, or take it as the command of the next steps."""
@@ -282,7 +358,7 @@ class _AgentServer:
             elif operation in ("act", "reset"):
                 self._command = self._parse_command(operation, header, arrays)
                 if operation == "reset":
-                    self._post(lambda env: env.reset())
+                    self.resets.ask(self._post, waited_for=self._waits)
                     self._resetting = True
                 if not self._command.wait:
                     self._send({})
@@ -311,7 +387,7 @@ class _AgentServer:
             raise ValueError("A held command never completes; send it with wait=false.")
         if "actions" not in arrays:
             raise ValueError("'act' requires an 'actions' array.")
-        action = np.asarray(arrays["actions"], dtype=np.float32)
+        action = np.array(arrays["actions"], dtype=np.float32)  # A copy: the message's arrays are read-only
         if action.shape not in ((self._action_dim,), (1, self._action_dim)):
             raise ValueError(f"Actions have shape {action.shape}; expected ({self._action_dim},).")
         if not np.isfinite(action).all():
