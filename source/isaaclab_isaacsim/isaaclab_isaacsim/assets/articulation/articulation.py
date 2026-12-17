@@ -3656,6 +3656,7 @@ class Articulation(BaseArticulation):
         self._joint_effort_target_backend: wp.array | None = None
         self._body_wrench_force_backend: wp.array | None = None
         self._body_wrench_torque_backend: wp.array | None = None
+        self._check_unique_body_names()
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # tendon names are set in _process_tendons function

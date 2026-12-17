@@ -378,6 +378,35 @@ class BaseArticulation(AssetBase):
         """
         raise NotImplementedError()
 
+    def _check_unique_body_names(self) -> None:
+        """Check that no two rigid bodies of the articulation share a name.
+
+        Body names are the bodies' USD prim names, and name selectors such as :meth:`find_bodies`
+        match them. The backends name repeated bodies differently: PhysX appends ``_0``, ``_1``, ...
+        to the later ones, while Newton keeps the repeated name. A repeated name therefore cannot
+        select one body and selects different bodies per backend. The check reads the bodies from
+        the source asset in USD, because the PhysX backend names no longer repeat.
+
+        Raises:
+            ValueError: If two rigid bodies of a source asset have the same prim name.
+        """
+        from pxr import Usd, UsdPhysics  # noqa: PLC0415
+
+        from ...sim.utils.queries import resolve_matching_prims_from_source  # noqa: PLC0415
+
+        for source_prim, _ in resolve_matching_prims_from_source(self.cfg.prim_path):
+            paths_by_name: dict[str, list[str]] = {}
+            for prim in Usd.PrimRange(source_prim, Usd.TraverseInstanceProxies(Usd.PrimDefaultPredicate)):
+                if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                    paths_by_name.setdefault(prim.GetName(), []).append(prim.GetPath().pathString)
+            repeated = [f"'{name}' at {paths}" for name, paths in paths_by_name.items() if len(paths) > 1]
+            if repeated:
+                raise ValueError(
+                    f"Articulation '{self.cfg.prim_path}' has rigid bodies with the same name, so a body name"
+                    f" cannot select one body: {'; '.join(repeated)}. Rename them in the USD asset so that"
+                    " every body name is unique."
+                )
+
     def _resolve_and_install_ordering_maps(self) -> None:
         """Resolve configured articulation name orderings and store maps on :attr:`data`.
 
