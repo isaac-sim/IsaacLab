@@ -1,0 +1,3 @@
+* **Breaking:** Renamed the OVRTX renderer's single-path ``render_data`` parameters to
+  ``sensor_data_path``. Change keyword calls such as ``set_outputs(render_data=path, ...)`` to
+  ``set_outputs(sensor_data_path=path, ...)``. Positional calls continue to work.
