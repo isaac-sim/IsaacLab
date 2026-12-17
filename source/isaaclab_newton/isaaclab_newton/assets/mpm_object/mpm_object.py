@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 import warp as wp
+from newton import ModelFlags
 
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
 from isaaclab.utils.warp import ProxyArray
@@ -28,7 +29,13 @@ from ..deformable_object.kernels import (
     scatter_particles_vec3f_mask,
     vec6f,
 )
-from .mpm_object_data import MPMObjectData
+from .kernels import (
+    scatter_particles_density_index,
+    scatter_particles_density_mask,
+    scatter_particles_float_index,
+    scatter_particles_float_mask,
+)
+from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
@@ -201,6 +208,74 @@ class MPMObject(BaseDeformableObject):
     ) -> None:
         raise NotImplementedError("MPMObject does not support deformable kinematic targets.")
 
+    def set_material_index(
+        self,
+        *,
+        material: dict[str, torch.Tensor | wp.array | ProxyArray],
+        env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
+    ) -> None:
+        """Set material parameters of the object's particles using indices.
+
+        The values are written to the Newton model and the solver is told before the next step. The particles
+        keep their deformation history.
+
+        .. note::
+            This method expects partial data.
+
+        .. tip::
+            To allow graphed pipelines, the mask method must be used.
+
+        Args:
+            material: Values by parameter name, a field of
+                :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg`. Shape is
+                (len(env_ids), particles_per_object), or (len(env_ids), 1) to give all particles of an
+                environment one value. ``"density"`` [kg/m^3] sets the particle masses at their radius;
+                particles without mass are kinematic and stay so, and a density that is not positive and finite
+                is not written.
+            env_ids: The environment indices to set the material for. Defaults to None (all environments).
+
+        Raises:
+            ValueError: A name is not a material parameter. Nothing is written.
+        """
+        env_ids = self._resolve_env_ids(env_ids)
+        for name, values in self._material_arrays(material, env_ids.shape[0]).items():
+            self._scatter_material(
+                name, values, env_ids, scatter_particles_float_index, scatter_particles_density_index
+            )
+        self._backend_manager.add_model_change(ModelFlags.PARTICLE_PROPERTIES)
+
+    def set_material_mask(
+        self,
+        *,
+        material: dict[str, torch.Tensor | wp.array | ProxyArray],
+        env_mask: wp.array | torch.Tensor | None = None,
+    ) -> None:
+        """Set material parameters of the object's particles using masks.
+
+        The values are written to the Newton model and the solver is told before the next step. The particles
+        keep their deformation history. With Warp arrays this only launches kernels, so it can be recorded in a
+        CUDA graph.
+
+        .. note::
+            This method expects full data.
+
+        Args:
+            material: Values by parameter name, a field of
+                :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg`. Shape is
+                (num_instances, particles_per_object), or (num_instances, 1) to give all particles of an
+                environment one value. ``"density"`` [kg/m^3] sets the particle masses at their radius;
+                particles without mass are kinematic and stay so, and a density that is not positive and finite
+                is not written.
+            env_mask: The environments to set the material for. Defaults to None (all environments).
+
+        Raises:
+            ValueError: A name is not a material parameter, or values have the wrong shape. Nothing is written.
+        """
+        env_mask = self._resolve_mask(env_mask)
+        for name, values in self._material_arrays(material, env_mask.shape[0]).items():
+            self._scatter_material(name, values, env_mask, scatter_particles_float_mask, scatter_particles_density_mask)
+        self._backend_manager.add_model_change(ModelFlags.PARTICLE_PROPERTIES)
+
     write_particle_state_to_sim_index = write_nodal_state_to_sim_index
     write_particle_pos_to_sim_index = write_nodal_pos_to_sim_index
     write_particle_velocity_to_sim_index = write_nodal_velocity_to_sim_index
@@ -232,6 +307,39 @@ class MPMObject(BaseDeformableObject):
                 dim=(env_mask.shape[0], self._particles_per_object),
                 inputs=[data, env_mask, self._particle_offsets],
                 outputs=[getattr(state, target) for target in targets],
+                device=self.device,
+            )
+
+    def _material_arrays(self, material: dict, rows: int) -> dict[str, wp.array]:
+        """Check every entry of a material request and return its values, so that nothing is written if one fails."""
+        arrays = {}
+        for name, values in material.items():
+            if name not in MATERIAL_PARAMETERS:
+                raise ValueError(f"Unknown MPM material parameter {name!r}; expected one of {MATERIAL_PARAMETERS}.")
+            if isinstance(values, ProxyArray):
+                values = values.warp
+            columns = 1 if values.shape[-1] == 1 else self._particles_per_object
+            arrays[name] = self._as_warp(values, wp.float32, (rows, columns), name)
+        return arrays
+
+    def _scatter_material(self, name: str, values: wp.array, selection: wp.array, kernel, density_kernel) -> None:
+        """Write one checked material parameter of the selected environments to the Newton model."""
+        model = self._backend_manager.backend.model
+        dim = (selection.shape[0], self._particles_per_object)
+        if name == "density":
+            wp.launch(
+                density_kernel,
+                dim=dim,
+                inputs=[values, selection, self._particle_offsets, model.particle_radius],
+                outputs=[model.particle_mass, model.particle_inv_mass],
+                device=self.device,
+            )
+        else:
+            wp.launch(
+                kernel,
+                dim=dim,
+                inputs=[values, selection, self._particle_offsets],
+                outputs=[getattr(model.mpm, name)],
                 device=self.device,
             )
 
