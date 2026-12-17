@@ -176,11 +176,11 @@ function draw(control, post) {
                     const name = element('span', { className: 'name', textContent: item.label, title: item.label });
                     if (Array.isArray(item.value))
                         return element('div', { className: 'value-row' }, [name, element('span', {
-                            className: 'vector', textContent: item.value.map((v) => v.toFixed(4)).join(', ') })]);
+                            className: 'vector', textContent: item.value.map((v) => v.toFixed(3)).join(', ') })]);
                     const bar = element('input', { type: 'range', min: String(control.min), max: String(control.max),
                         step: 'any', value: String(item.value), disabled: true });
                     return element('div', { className: 'value-row' },
-                        [name, bar, element('span', { className: 'value', textContent: item.value.toFixed(6) })]);
+                        [name, bar, element('span', { className: 'value', textContent: item.value.toFixed(3) })]);
                 }))]);
         case 'separator':
             return element('hr', { className: 'separator' });

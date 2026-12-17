@@ -236,7 +236,7 @@ class ArticulationSelector:
             stats = [("Min", values.min()), ("Max", values.max()), ("Mean", values.mean())]
             if values.size > 1:
                 stats.append(("Std", values.std()))
-            controls += [{"type": "text", "label": f"  {name}: {value:.6f}"} for name, value in stats]
+            controls += [{"type": "text", "label": f"  {name}: {value:.3f}"} for name, value in stats]
         return controls
 
 
