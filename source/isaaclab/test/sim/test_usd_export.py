@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import torch
 
-from pxr import Ar, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from isaaclab.sim.usd_export.base_usd_exporter import (
     _DEFINE_PRIM,
@@ -528,9 +528,8 @@ def test_a_cached_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_p
     assert url in caplog.text
 
 
-def test_a_rewritten_copy_of_a_local_layer_is_referenced_by_the_layer(tmp_path, monkeypatch, caplog):
-    """The export names the local layer the run rewrote to reference downloads, not the temporary rewritten copy, and
-    warns that the layer references remote assets."""
+def test_a_rewritten_copy_of_a_local_layer_is_referenced_by_the_layer(tmp_path, monkeypatch):
+    """The export names the local layer the run rewrote to reference downloads, not the temporary rewritten copy."""
     server = _serve(monkeypatch, tmp_path)
     server.mkdir()
     meshes = Usd.Stage.CreateNew(str(server / "meshes.usda"))
@@ -548,13 +547,11 @@ def test_a_rewritten_copy_of_a_local_layer_is_referenced_by_the_layer(tmp_path, 
 
     assert copy != str(tmp_path / "local.usda")
     assert f"@{tmp_path / 'local.usda'}@" in exported.read_text()
-    assert str(tmp_path / "local.usda") in caplog.text
 
 
 def test_an_export_with_localized_assets_opens_after_the_runs_cache_is_gone(tmp_path, monkeypatch):
-    """A localized export, of remote assets and of a local layer referencing them and a layer on the scene's search
-    path, opens with local files only once the server and the run's cache are gone; an MDL module, and an asset that is
-    not found, keep their URL."""
+    """A localized export, of remote assets and of a local layer referencing them, opens with local files only once the
+    server and the run's cache are gone; an MDL module, and an asset that is not found, keep their URL."""
     server = _serve(monkeypatch, tmp_path)
     (server / "Robots" / "Props").mkdir(parents=True)
     meshes = Usd.Stage.CreateNew(str(server / "Robots" / "Props" / "meshes.usda"))
@@ -566,54 +563,26 @@ def test_an_export_with_localized_assets_opens_after_the_runs_cache_is_gone(tmp_
     robot.GetDefaultPrim().GetReferences().AddReference("https://example.com/Robots/Props/meshes.usda")
     robot.Save()
     shutil.copyfile(server / "Robots" / "robot.usda", tmp_path / "local.usda")
-    (tmp_path / "search").mkdir()
-    part = Usd.Stage.CreateNew(str(tmp_path / "search" / "part.usda"))
-    part.SetDefaultPrim(part.DefinePrim("/Part", "Xform"))
-    part.Save()
-    local = Sdf.Layer.FindOrOpen(str(tmp_path / "local.usda"))
-    Sdf.CreatePrimInLayer(local, "/Robot/Part").referenceList.Prepend(Sdf.Reference("part.usda"))
-    local.Save()
     (server / "Materials").mkdir()
     (server / "Materials" / "marble.mdl").write_text("mdl 1.0;")
     kept = ["https://example.com/Materials/marble.mdl", "https://example.com/Networks/missing.pt"]
-    context = Ar.ResolverContext(Ar.DefaultResolverContext([str(tmp_path / "search")]))
-    stage = Usd.Stage.CreateInMemory("scene.usda", context)
-    with Ar.ResolverContextBinder(context):  # as spawning binds it
-        local = assets_utils.retrieve_file_path(str(tmp_path / "local.usda"))
-    stage.DefinePrim("/World/Local").GetReferences().AddReference(local)
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/World/Local").GetReferences().AddReference(
+        assets_utils.retrieve_file_path(str(tmp_path / "local.usda"))
+    )
     prim = stage.DefinePrim("/World/Robot")
     prim.GetReferences().AddReference(assets_utils.retrieve_file_path("https://example.com/Robots/robot.usda"))
     for name, url in zip(("material", "network"), kept):
         prim.CreateAttribute(name, Sdf.ValueTypeNames.Asset).Set(url)
 
-    shutil.rmtree(server / "Robots")
-
     exported = _export_as_is(stage, tmp_path / "export.usda", localize_assets=True)
+    shutil.rmtree(server)
     shutil.rmtree(tmp_path / "tmp")
 
     loaded = Usd.Stage.Open(str(exported))
     assert not loaded.GetCompositionErrors()
     assert all(loaded.GetPrimAtPath(f"/World/{name}").GetAttribute("mass").Get() == 2.0 for name in ("Local", "Robot"))
     assert all(f"@{url}@" in exported.read_text() for url in kept)
-
-
-def test_a_failed_localized_export_leaves_an_earlier_export_as_it_was(tmp_path, monkeypatch):
-    """A localization that fails leaves the file an earlier export wrote at the path, and nothing staged beside it."""
-    stage = Usd.Stage.CreateInMemory()
-    stage.DefinePrim("/World/Robot", "Xform")
-    exported = _export_as_is(stage, tmp_path / "export.usda")
-    earlier = exported.read_text()
-    stage.DefinePrim("/World/Other", "Xform")
-
-    def fail(path: str, download_dir: str) -> str:
-        raise RuntimeError("download failed")
-
-    monkeypatch.setattr("isaaclab.sim.usd_export.base_usd_exporter.retrieve_file_path", fail)
-    with pytest.raises(RuntimeError, match="download failed"):
-        _export_as_is(stage, tmp_path / "export.usda", localize_assets=True)
-
-    assert exported.read_text() == earlier
-    assert [path.name for path in tmp_path.iterdir()] == ["export.usda"]
 
 
 def test_assets_are_read_from_the_exported_environments_row_or_their_one_row():

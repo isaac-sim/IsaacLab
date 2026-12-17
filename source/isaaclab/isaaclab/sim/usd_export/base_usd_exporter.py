@@ -13,15 +13,13 @@ import math
 import os
 import shutil
 import tempfile
-import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Collection
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 
-from pxr import Ar, Gf, Plug, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
+from pxr import Gf, Plug, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
 
 from ... import cloner
 from ...utils.assets import check_file_path, retrieve_file_path, unmirror_file_path
@@ -329,20 +327,12 @@ class BaseUsdExporter(ABC):
         # The file names remote assets where the stage composed their cached copies; no stage composes this copy.
         exported = Sdf.Layer.CreateAnonymous(".usda")
         exported.TransferContent(layer)
-        self._make_asset_paths_portable(exported, path, localize_assets)
-        stem, extension = os.path.splitext(os.path.abspath(path))
-        # A localized export replaces the path once complete, so that a failure leaves an earlier export as it was.
-        staged = f"{stem}.{uuid.uuid4().hex}.partial{extension}" if localize_assets else path
-        if not exported.Export(staged):
-            raise RuntimeError(f"Could not write USD to '{staged}'.")
+        self._make_asset_paths_portable(exported, path, warn=not localize_assets)
+        if not exported.Export(path):
+            raise RuntimeError(f"Could not write USD to '{path}'.")
         if localize_assets:
-            try:
-                # Local layers are read in the scene's resolver context, as spawning them did.
-                with Ar.ResolverContextBinder(self.scene.stage.GetPathResolverContext()):
-                    os.replace(retrieve_file_path(staged, download_dir=stem + "_files"), path)
-            finally:
-                if os.path.isfile(staged):
-                    os.remove(staged)
+            # A copy of the file that references downloads of its remote assets.
+            os.replace(retrieve_file_path(path, download_dir=os.path.splitext(path)[0] + "_files"), path)
         return path
 
     @abstractmethod
@@ -493,18 +483,16 @@ class BaseUsdExporter(ABC):
             logger.warning(f"Actuators without a USD drive equivalent stay Newton actuator prims: {kept}.")
         return result
 
-    def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, localize_assets: bool):
+    def _make_asset_paths_portable(self, layer: Sdf.Layer, export_path: str, warn: bool = True):
         """Reference the source of cached remote assets, and keep files the run wrote to the temporary directory."""
-        # A local layer the run rewrote to read downloads references the remote assets itself.
-        sources = {unmirror_file_path(asset) for asset in layer.GetCompositionAssetDependencies()} - {""}
         # Cached copies of remote assets exist only on this machine; reference their source instead.
         UsdUtils.ModifyAssetPaths(layer, lambda asset: unmirror_file_path(asset) or asset)
         UsdUtils.ModifyAssetPaths(layer, functools.partial(self._copy_temporary_file, export_path=export_path))
-        remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset} | sources)
-        if remote and not localize_assets:
+        remote = sorted({asset for asset in layer.GetCompositionAssetDependencies() if "://" in asset})
+        if remote and warn:
             logger.warning(
-                "The export references remote assets, or local layers that reference them, which an import reads only"
-                f" with a resolver that fetches them, such as Isaac Sim's; see export_usd_localize_assets: {remote}."
+                "The export references remote assets; an import opens them only with a resolver that fetches them, such"
+                f" as Isaac Sim's, or after export_usd_localize_assets downloads them: {remote}."
             )
 
     @staticmethod
@@ -517,8 +505,7 @@ class BaseUsdExporter(ABC):
         """
         temporary = os.path.realpath(tempfile.gettempdir())
         source = os.path.realpath(asset) if os.path.isabs(asset) else None
-        # Path.is_relative_to, unlike os.path.commonpath, accepts paths on different Windows drives.
-        if source is None or not os.path.isfile(source) or not Path(source).is_relative_to(temporary):
+        if source is None or not os.path.isfile(source) or os.path.commonpath([source, temporary]) != temporary:
             return asset
         if Sdf.FileFormat.FindByExtension(source):
             # Default output folder of AssetConverterBase, and retrieve_file_path's rewritten layer copies.

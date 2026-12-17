@@ -43,8 +43,8 @@ Assets keep the path Isaac Lab loaded them from, a URL by default. Isaac Sim and
 the file with OpenUSD's asset resolver, which in plain OpenUSD reads local files only. For it, set
 :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_localize_assets` (``env.scene.export_usd_localize_assets=true``
 from training): the export then downloads remote assets into ``<name>_files/`` and references them by their absolute
-path, so the file opens on the machine that wrote it; an asset that is not found keeps its URL. A local asset root
-works as well (see :ref:`manage-asset-downloads`).
+path, so the file opens on the machine that wrote it; MDL modules and assets that are not found keep their URL. A
+local asset root works as well (see :ref:`manage-asset-downloads`).
 
 Loading the file
 ^^^^^^^^^^^^^^^^
