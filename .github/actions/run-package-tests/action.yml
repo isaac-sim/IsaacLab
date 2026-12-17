@@ -15,7 +15,7 @@ inputs:
     required: true
   isaacsim-base-image:
     description: 'Base image repository of the Dockerfile; Dockerfile.kitless builds from it joined with isaacsim-version'
-    default: 'ubuntu'
+    default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:
     description: 'Base image tag'
