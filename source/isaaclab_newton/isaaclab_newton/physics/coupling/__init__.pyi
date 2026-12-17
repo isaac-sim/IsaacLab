@@ -10,9 +10,10 @@ __all__ = [
     "CouplerProxyMappingCfg",
     "CouplerProxyCfg",
     "CouplerSolver",
+    "proxy_body_forces",
 ]
 
-from .coupler import CouplerSolver
+from .coupler import CouplerSolver, proxy_body_forces
 from .coupler_cfg import (
     CouplerAdmmCfg,
     CouplerCfg,

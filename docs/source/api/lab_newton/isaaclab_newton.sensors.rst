@@ -70,6 +70,8 @@ The following classes are part of the public :mod:`isaaclab_newton.sensors` API.
    ContactSensor
    ContactSensorCfg
    ContactSensorData
+   CoupledContactSensor
+   CoupledContactSensorCfg
    FrameTransformer
    FrameTransformerData
    Imu
@@ -90,6 +92,12 @@ The following classes are part of the public :mod:`isaaclab_newton.sensors` API.
    :show-inheritance:
 
 .. autoclass:: ContactSensorData
+   :show-inheritance:
+
+.. autoclass:: CoupledContactSensor
+   :show-inheritance:
+
+.. autoclass:: CoupledContactSensorCfg
    :show-inheritance:
 
 .. autoclass:: FrameTransformer

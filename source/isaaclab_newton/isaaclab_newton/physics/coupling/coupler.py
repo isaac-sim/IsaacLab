@@ -251,6 +251,34 @@ def _validate_no_cross_entry_proxy_joints(model: Model, entries: dict[str, _Reso
 # ----- Solver ----------------------------------------------------------------------------
 
 
+def proxy_body_forces(solver: SolverCoupledProxy, source: str, destination: str) -> list[wp.array]:
+    """Return the feedback wrenches of one proxy direction on its source bodies.
+
+    These are the wrenches the destination solver's last step produced on the bodies it sees as proxies. The
+    coupled solver applies them to the bodies on the source solver's next step.
+
+    Args:
+        solver: Newton's proxy-coupled solver.
+        source: Name of the entry that owns the bodies.
+        destination: Name of the entry that sees the bodies as proxies.
+
+    Returns:
+        Arrays of world-frame wrenches [N, N·m], each of shape ``(body_count,)`` and indexed by the model's body
+        index; the wrench on a body is their sum. Empty if the direction has no body proxies or has not been
+        stepped yet.
+    """
+    if hasattr(solver, "get_proxy_body_forces"):
+        forces = solver.get_proxy_body_forces(source, destination)
+        return [] if forces is None else [forces]
+    # Newton before newton-physics/newton#6121 keeps the wrenches in a private field only. Isaac Lab's proxy
+    # bodies are the source bodies themselves, so the field is indexed by the model's body index.
+    return [
+        mapping.coupling_forces
+        for mapping in solver._proxy_mappings
+        if mapping.src_name == source and mapping.dst_name == destination and mapping.coupling_forces is not None
+    ]
+
+
 class CouplerSolver(NewtonSolver):
     """Couple named entries, each built from its own solver configuration on its model view."""
 

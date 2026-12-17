@@ -39,6 +39,7 @@ from isaaclab_newton.physics.coupling import (
     CouplerProxyMappingCfg,
     CouplerSolver,
     coupler,
+    proxy_body_forces,
 )
 from isaaclab_newton.physics.newton_builder import create_builder, register_builder_attributes, usd_schema_resolvers
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub, solver_driver
@@ -815,3 +816,21 @@ def test_admm_build_auto_detects_symmetric_contact_pairs_by_default(monkeypatch)
     cfg.contact_pairs = []
     solver = coupler._build_admm_coupled_solver(model, entries, cfg, _NG)
     assert list(solver.coupling.contact_pairs) == []
+
+
+def test_proxy_body_forces_reads_one_direction():
+    forces = wp.zeros(2, dtype=wp.spatial_vector, device="cpu")
+    mappings = [
+        SimpleNamespace(src_name="robot", dst_name="sand", coupling_forces=forces),
+        SimpleNamespace(src_name="robot", dst_name="cloth", coupling_forces=None),
+    ]
+
+    assert proxy_body_forces(SimpleNamespace(_proxy_mappings=mappings), "robot", "sand") == [forces]
+    assert proxy_body_forces(SimpleNamespace(_proxy_mappings=mappings), "robot", "cloth") == []
+    assert proxy_body_forces(SimpleNamespace(_proxy_mappings=mappings), "sand", "robot") == []
+
+    public = SimpleNamespace(
+        get_proxy_body_forces=lambda source, destination: forces if destination == "sand" else None
+    )
+    assert proxy_body_forces(public, "robot", "sand") == [forces]
+    assert proxy_body_forces(public, "robot", "cloth") == []

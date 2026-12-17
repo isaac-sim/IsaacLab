@@ -50,3 +50,8 @@ Coupler Solver
 .. autoclass:: CouplerSolver
   :members:
   :show-inheritance:
+
+Proxy Feedback
+--------------
+
+.. autofunction:: proxy_body_forces
