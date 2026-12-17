@@ -3656,15 +3656,15 @@ Isaac Sim and Kit have been removed. ``isaaclab_isaacsim`` stays installed as an
 * ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list
   :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
 * The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` and ``isaaclab_mimic`` changelogs
-* G1 steering-wheel data generation and simulation rollout (``generate_data.py`` and ``gr00t/rollout_policy.py``)
 
 Several tasks and tools remain available without Kit.
 
 * ``scripts/tools/check_instanceable.py`` measures clone and setup times using OVPhysX.
 * ``IsaacContrib-PickPlace-G1-InspireFTP-Abs`` uses OVPhysX at 240 Hz with the same 20 Hz control rate.
   Its Pink action derives a temporary kinematics model from the robot USD at initialization.
-* For existing G1 steering-wheel recordings, keep using the :ref:`navigation plotter, LeRobot converter
-  and GR00T policy tools <finetune-groot-n15-for-locomanipulation>`.
+* ``Isaac-G1-SteeringWheel-Locomanipulation`` uses OVPhysX for
+  :ref:`data generation <generate-the-dataset-with-manipulation-and-point-to-point-navigation>` and
+  :ref:`GR00T policy rollout <finetune-groot-n15-for-locomanipulation>`. Its Pink IK controller requires Linux.
 * For AgiBot placement on OVPhysX, use ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel`` for the toy
   or ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel`` for the mug. Both accept relative pose commands
   at the active gripper. Check the action mapping before replaying RMPflow demonstrations.
@@ -3673,6 +3673,14 @@ Several tasks and tools remain available without Kit.
   ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``. These tasks use relative pose commands and
   differential IK. Update the task ID and check the action mapping before replaying RMPflow demonstrations.
   The right-arm task uses Newton surface grippers.
+* For Mimic dataset generation, choose the task that matches the arm and action mode.
+  AgiBot uses relative IK on OVPhysX with ``Isaac-Place-Toy2Box-Agibot-Right-Arm-IK-Rel-Mimic-v0``
+  or ``Isaac-Place-Mug-Agibot-Left-Arm-IK-Rel-Mimic-v0``.
+  Galbot supports relative and absolute IK. Use
+  ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0`` or
+  ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Abs-Mimic-v0`` on OVPhysX, and
+  ``Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic-v0`` or
+  ``Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic-v0`` on Newton.
 * For a Galbot policy that sends an absolute finger position with a relative wrist command, use
   ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper``.
   Values above 0.030 m open the gripper. Smaller values and the threshold itself close it.
