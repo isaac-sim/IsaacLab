@@ -263,8 +263,7 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
 
         self.recorder_manager.record_pre_step()
 
-        # Check once per environment step whether to advance visualization in the physics loop.
-        # note: checked here once to avoid multiple checks within the loop
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
         needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping

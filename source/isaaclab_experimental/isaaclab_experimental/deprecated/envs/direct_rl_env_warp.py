@@ -393,8 +393,7 @@ class DirectRLEnvWarp(DirectRLEnv):
                 wp.from_torch(action)
             )  # Creates a tensor and discards it. Not graphable unless training loop reuses the same pointer.
 
-        # Check once per environment step whether to advance visualization in the physics loop.
-        # note: hoisted out of the decimation loop; needs_visualization_step does live settings lookups
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
         needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping

@@ -543,8 +543,7 @@ class ManagerBasedEnvWarp:
 
         self.recorder_manager.record_pre_step()
 
-        # Check once per environment step whether to advance visualization in the physics loop.
-        # note: hoisted out of the decimation loop; needs_visualization_step does live settings lookups
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
         needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping

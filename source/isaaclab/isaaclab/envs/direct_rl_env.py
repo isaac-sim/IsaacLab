@@ -400,7 +400,7 @@ class DirectRLEnv(gym.Env):
         # process actions
         self._pre_physics_step(action)
 
-        # Check once per environment step whether to advance visualization in the physics loop.
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
         needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
