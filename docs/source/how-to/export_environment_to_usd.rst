@@ -40,8 +40,9 @@ From a script, set it before creating the environment:
    env = gym.make("Isaac-Velocity-Flat-AnymalD", cfg=env_cfg)
 
 Assets keep the path Isaac Lab loaded them from, a URL by default. Isaac Sim and OVPhysX fetch URLs; Newton opens
-the file with OpenUSD's asset resolver, which in plain OpenUSD reads local files only. For it, export with a local
-asset root (see :ref:`manage-asset-downloads`).
+the file with OpenUSD's asset resolver, which in plain OpenUSD reads local files only. The Newton example below
+therefore opens the copy of the file that :func:`~isaaclab.utils.assets.retrieve_file_path` points at downloads of its
+remote assets. Exporting with a local asset root works as well (see :ref:`manage-asset-downloads`).
 
 Loading the file
 ^^^^^^^^^^^^^^^^
@@ -86,10 +87,12 @@ Each engine imports the file from its path:
          import newton
          from newton.usd import SchemaResolverMjc, SchemaResolverNewton, SchemaResolverPhysx
 
+         from isaaclab.utils.assets import retrieve_file_path
+
          builder = newton.ModelBuilder()
          newton.solvers.SolverMuJoCo.register_custom_attributes(builder)
          result = builder.add_usd(
-             path,
+             retrieve_file_path(path),  # a copy that references downloads of the remote assets
              schema_resolvers=[SchemaResolverNewton(), SchemaResolverPhysx(), SchemaResolverMjc()],
              allow_unsafe_torch_checkpoints=True,  # network actuators, such as ANYmal-D's LSTM
          )
