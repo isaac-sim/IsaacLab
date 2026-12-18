@@ -215,6 +215,10 @@ def test_headset_needs_its_environment_with_one_world_and_no_visualizers():
         MDP2XrEnv(cartpole_cfg(teleop_action(CFG, {"cart": mdp2.actions.joint_effort})))
     with pytest.raises(ValueError, match="one world"):
         MDP2XrEnv(cartpole_cfg(teleop, num_envs=2))
+    nested = cartpole_cfg(teleop, num_envs=2)
+    nested.task = mdp2.compose(cartpole=nested.task)
+    with pytest.raises(ValueError, match="one world"):  # The headset of an action of a subtask is found as well
+        MDP2XrEnv(nested)
     env_cfg = cartpole_cfg(teleop)
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(backend=VisualizerBackendCfg())
     with pytest.raises(ValueError, match="remove the visualizers"):

@@ -14,6 +14,7 @@ from isaaclab_experimental.envs import MDP2RLEnv
 from .headset import Headset, headset_of
 
 if TYPE_CHECKING:
+    from isaaclab_experimental import mdp2
     from isaaclab_experimental.envs import MDP2RLEnvCfg
 
     from isaaclab.sim import SimulationContext
@@ -42,7 +43,7 @@ class MDP2XrEnv(MDP2RLEnv):
     def _create_sim(self) -> SimulationContext:
         """Prepare the headset session of the task's teleop action, and return the simulation that it created."""
         cfg = self.cfg
-        headsets = [headset for action in cfg.task.actions.values() if (headset := headset_of(action)) is not None]
+        headsets = _headsets(cfg.task)
         if len(headsets) != 1:
             raise ValueError(f"An MDP2XrEnv needs one teleop action with 'xr' in its task; found {len(headsets)}.")
         if cfg.scene.num_envs != 1:
@@ -57,3 +58,9 @@ class MDP2XrEnv(MDP2RLEnv):
         """Count a control step, and show it in the headset."""
         super()._end_step()
         self._headset.show()
+
+
+def _headsets(task: mdp2.TaskCfg) -> list[Headset]:
+    """Return the headset sessions of the teleop actions of a task and of its subtasks."""
+    headsets = [headset for action in task.actions.values() if (headset := headset_of(action)) is not None]
+    return headsets + [headset for subtask in task.subtasks.values() for headset in _headsets(subtask)]
