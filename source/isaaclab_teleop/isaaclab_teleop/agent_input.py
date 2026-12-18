@@ -270,11 +270,15 @@ class _AgentServer:
             command = self._command
             if self._connection is not None and command is not None and command.wait:
                 self._settle()
-                # A command whose steps all ran is complete, and gets the observations it asked for if the task's
-                # fields can still be read.
-                complete = command.steps is not None and command.applied >= command.steps and self._refresh()
+                # The reply tells of the step that ran last, if the task's fields can still be read: the episode
+                # that ended in it, and what the agent observes after it if that completes the command.
+                current = self._refresh()
+                ended = current and self._follow_episode(
+                    int(self._inputs["steps"].flatten()[0]), int(self._inputs["episode_length"][0])
+                )
+                complete = current and (ended or (command.steps is not None and command.applied >= command.steps))
                 observations = self._observations(command.observe) if complete and command.observe else None
-                self._send({"applied_steps": command.applied, "reset": False, "stopped": True}, observations)
+                self._send({"applied_steps": command.applied, "reset": ended, "stopped": True}, observations)
             if self._connection is not None and self._out:
                 self._connection.settimeout(1.0)  # The last reply, which no later call would send on
                 self._connection.sendall(self._out)
@@ -351,7 +355,6 @@ class _AgentServer:
         if "steps" not in live or int(live["steps"].flatten()[0]) < self._step:
             return False
         self._inputs = {**self._inputs, **live}
-        self._state.update(step=int(live["steps"].flatten()[0]), episode_step=int(live["episode_length"][0]))
         return True
 
     def _serve(self) -> None:
