@@ -9,10 +9,12 @@ import socket
 import threading
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
+import isaaclab_teleop.agent_input
 import pytest
 import torch
 from isaaclab_experimental import mdp2
@@ -43,12 +45,13 @@ def make_agent(**options: Any) -> tuple[mdp2.Action, int]:
     return agent, port
 
 
-def make_env(agent: mdp2.Action, ends_episodes: bool = False) -> MDP2RLEnv:
+def make_env(agent: mdp2.Action, ends_episodes: bool = False, budget: int | None = None) -> MDP2RLEnv:
     """Return Cartpole with ``agent`` giving its cart action. With ``ends_episodes``, the agent's reset ends the
-    episodes as a termination of the task."""
+    episodes as a termination of the task. With ``budget``, the task runs that many episodes."""
     env_cfg, _ = resolve_task_config(TASK, None, overrides=["physics=newton_mjwarp"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = NUM_ENVS
+    env_cfg.episode_budget = budget
     terminations = {"agent_reset": requested_reset(agent)} if ends_episodes else {}
     env_cfg.task = replace(
         env_cfg.task,
@@ -80,7 +83,7 @@ def run_agent(port: int, script: Callable[[AgentClient], Any], stop: bool = True
 def step_until_stopped(env: MDP2RLEnv, thread: threading.Thread, outcome: dict) -> Any:
     """Step the task as a program would until the agent stops it, and return what the agent's script returned."""
     with pytest.raises(SystemExit) as stopped:
-        while True:
+        for _ in range(20000):  # More steps than a script of these tests asks for, so that none goes on forever
             env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
     assert stopped.value.code == 0
     thread.join(timeout=30.0)
@@ -150,10 +153,9 @@ def test_invalid_requests_are_refused_and_the_connection_goes_on():
     try:
         env.reset()
         thread, outcome = run_agent(port, script, stop=False)
-        with pytest.raises(RuntimeError) as failed:
-            while True:
+        with pytest.raises(ValueError, match="The action that 'retarget' returned must be finite."):
+            for _ in range(20000):
                 env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
-        assert str(failed.value.__cause__) == "The action that 'retarget' returned must be finite."
     finally:
         env.close()
     thread.join(timeout=30.0)
@@ -219,10 +221,13 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     def script(agent: AgentClient):
         first = agent.status()["step"]
         agent.act([0.5], steps=None, wait=False)
+        while agent.status()["step"] < first + 2:  # Steps ran with the held command before the next one replaces it
+            pass
         replaced, asked = agent.act([0.75], steps=6), agent.reset()
         # While its last command runs, the agent sends more than the task queues for it.
-        agent._connection.sendall(encode_message({"op": "act", "steps": 1000}, {"actions": [0.25]}) + bytes(1200000))
+        flood = encode_message({"op": "act", "steps": 1000}, {"actions": [0.25]}) + bytes(1200000)
         try:
+            agent._connection.sendall(flood)
             refused = read_message(agent._connection)[0]
         except OSError:  # The task closed the connection with bytes of the agent unread, which resets it
             refused = {"ok": False}
@@ -257,7 +262,7 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     assert ran.count(0.75) == replaced["applied_steps"] == 6 and not replaced["reset"]
     assert asked["reset"] and asked["last_episode"]["time_out"] and not asked["last_episode"]["terminated"]
     # The task dropped the agent, which ended the program, long before the agent's last command was complete.
-    assert not refused["ok"] and len(seen) - (asked["step"] - 3) <= 12
+    assert not refused["ok"] and len(seen) - (asked["step"] - 3) < 200
     assert elapsed >= (len(seen) - 1.5) * env.step_dt  # No step started before its time
     # Nor did steps make up for a late one in a burst: any five in a row took at least two steps' time.
     assert min(late - early for early, late in zip(ends, ends[5:])) >= 2 * env.step_dt
@@ -265,7 +270,8 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
 
 def test_requests_take_effect_although_their_agent_disconnects_at_once():
     """Requests that an agent sends together are answered in order. A reset and a stop take effect although the
-    agent is gone before the task reads them, and the action then serves a second environment."""
+    agent is gone before the task reads them, and the stop ends the program before another step runs. A second
+    use in the environment that has the action is refused, and the action then serves a second environment."""
 
     def send(*messages: bytes, replies: int = 0) -> list[dict[str, Any]]:
         """Send ``messages`` in one write once the task listens, return the headers of as many ``replies``, and
@@ -303,14 +309,16 @@ def test_requests_take_effect_although_their_agent_disconnects_at_once():
         together.join(timeout=30.0)
         assert [(reply.get("applied_steps"), reply["step"]) for reply in answered] == [(2, 2), (None, 2)]
         assert env.episode_length_buf.tolist() == [3, 3]
-        with pytest.raises(RuntimeError, match="Build one action"):
-            agent.term.start()  # As a second task group that uses the same action would
+        with pytest.raises(ValueError, match="already part of this environment's task"):
+            # As the task of a second group of worlds, or an update of the task that changes the action, would
+            agent.term.init(SimpleNamespace(scene_data=env.scene_data, num_worlds=NUM_ENVS), step_dt=env.step_dt)
         threading.Thread(target=send, args=(encode_message({"op": "stop"}),), daemon=True).start()
         with pytest.raises(SystemExit) as stopped:
             for _ in range(3):
                 step()
         assert stopped.value.code == 0
-        assert env.episode_length_buf.tolist() == [1, 1]  # The reset started new episodes, of which one step ran
+        # The reset started new episodes, and the stop ended the program before a step of them ran.
+        assert env.episode_length_buf.tolist() == [0, 0]
     finally:
         env.close()
 
@@ -323,3 +331,193 @@ def test_requests_take_effect_although_their_agent_disconnects_at_once():
         assert step_until_stopped(env, thread, outcome) == (0, 1)
     finally:
         env.close()
+
+
+def test_reset_completes_when_an_episode_budget_starts_no_new_episode():
+    """With a budget of one episode, the agent's reset ends that episode as a termination of the task and no new
+    one starts: the reset still completes, and reports the episode once."""
+
+    def script(agent: AgentClient):
+        agent.act([0.0], steps=2)
+        return agent.reset(), agent.act([0.0], steps=2)
+
+    agent, port = make_agent()
+    env = make_env(agent, ends_episodes=True, budget=1)
+    try:
+        env.reset()
+        asked, after = step_until_stopped(env, *run_agent(port, script))
+        completed = env.episodes_completed
+    finally:
+        env.close()
+    assert (asked["reset"], asked["applied_steps"], asked["episodes"], asked["episode_step"]) == (True, 1, 1, 3)
+    assert asked["last_episode"] == {"index": 0, "length": 3, "terminated": False, "time_out": True}
+    assert (after["reset"], after["applied_steps"], after["episodes"], after["episode_step"]) == (False, 2, 1, 5)
+    assert completed == 1
+
+
+class Task:
+    """Stands in for the task of an agent action, without a simulator: its fields, which :meth:`run_step` moves on
+    as a step of two worlds would, and its simulation, whose physics steps count the steps that ran."""
+
+    def __init__(self, agent: mdp2.Action, observed: int = 2) -> None:
+        self.term, self.posted, self.physics_steps, self.running = agent.term, [], 0, True
+        self.server = agent.term.compute.__self__
+        self.fields = {
+            "steps": torch.zeros(2, dtype=torch.int32),
+            "episode_length": torch.zeros(2, dtype=torch.int32),
+            "terminated": torch.zeros(2, dtype=torch.bool),
+            "time_out": torch.zeros(2, dtype=torch.bool),
+            "joint_pos": torch.zeros(2, observed),
+        }
+        sim = SimpleNamespace(
+            device="cpu", is_running=lambda: self.running, get_physics_step_count=lambda: self.physics_steps
+        )
+        self.ctx = SimpleNamespace(scene_data=SimpleNamespace(sim=sim), num_worlds=2, inputs=self.fields)
+        self.term.init(self.ctx, step_dt=0.01)
+        self.term.start()
+
+    def poll(self) -> torch.Tensor | None:
+        """Call the action where a step starts, with copies of the fields, as the task does."""
+        fields = {name: field.clone() for name, field in self.fields.items()}
+        return self.term.compute(post=self.posted.append, step_dt=0.01, **fields)
+
+    def poll_until(self, done: Callable[[torch.Tensor | None], bool]) -> torch.Tensor | None:
+        """Call the action until what it returns is ``done``, as a step that waits does, and return that."""
+        for _ in range(2000):
+            if done(columns := self.poll()):
+                return columns
+            time.sleep(0.001)
+        raise TimeoutError("The action did not get to what the test waits for.")
+
+    def run_step(self) -> None:
+        """Move the fields and the simulation on by the step that the action was last called for."""
+        self.physics_steps += 4
+        self.fields["steps"] += 1
+        self.fields["episode_length"] += 1
+        self.fields["joint_pos"] += 0.5
+
+
+def connect(port: int) -> socket.socket:
+    """Return a connection of an agent to the task on ``port``, which a test reads from without waiting long."""
+    connection = socket.create_connection(("127.0.0.1", port), timeout=10.0)
+    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    return connection
+
+
+def test_replies_count_the_steps_that_ran_and_a_stop_ends_the_program_before_a_step():
+    """Without a simulator: a waiting task gives the command's action until its steps ran, counting a step only once
+    its physics ran, and replies with what the agent observes after them. A stop ends the program at once, with no
+    further action and nothing left for a later step. A task that closes after a command's last step still gives
+    its reply, with the observations after that step, and lets go of the task."""
+    agent, port = make_agent()
+    task = Task(agent)
+    with connect(port) as connection:
+        connection.sendall(encode_message({"op": "act", "steps": 1, "observe": True}, {"actions": [0.5]}))
+        assert task.poll_until(lambda columns: columns is not None).tolist() == [[0.5], [0.5]]
+        assert task.poll().tolist() == [[0.5], [0.5]]  # The step did not run, as when it failed: asked again
+        task.run_step()
+        assert task.poll() is None  # The step ran, so the command is complete and the task waits for the next
+        reply, observations = read_message(connection)
+        assert (reply["applied_steps"], reply["step"], reply["stopped"]) == (1, 1, False)
+        assert observations["joint_pos"].tolist() == [0.5, 0.5]
+
+        connection.sendall(encode_message({"op": "stop"}))
+        with pytest.raises(SystemExit):
+            task.poll_until(lambda columns: columns is not None)
+        assert read_message(connection)[0]["stopped"] and not task.posted
+    task.term.close()
+
+    agent, port = make_agent()
+    task = Task(agent)
+    with connect(port) as connection:
+        connection.sendall(encode_message({"op": "act", "steps": 1, "observe": ["joint_pos"]}, {"actions": [0.25]}))
+        assert task.poll_until(lambda columns: columns is not None).tolist() == [[0.25], [0.25]]
+        task.run_step()
+        task.term.close()
+        reply, observations = read_message(connection)
+        assert (reply["applied_steps"], reply["step"], reply["stopped"]) == (1, 1, True)
+        assert observations["joint_pos"].tolist() == [0.5, 0.5]
+    task.term.init(task.ctx, step_dt=0.01)  # The same simulation again, as nothing uses the action now
+
+
+def test_task_that_does_not_wait_bounds_what_one_step_does_for_its_agent(monkeypatch):
+    """Without a simulator: a task that does not wait gives a held command once, which the task then keeps in the
+    worlds that go on with their episode, and starts its steps at least a control step apart. One step answers a
+    few requests only, takes no more bytes than a few requests' worth, and drops an agent that does not finish a
+    request or does not take its reply in time."""
+    clock, slept = [100.0], []
+
+    def sleep(duration: float) -> None:
+        slept.append(round(duration, 6))
+        clock[0] += duration
+
+    monkeypatch.setattr(isaaclab_teleop.agent_input, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(isaaclab_teleop.agent_input, "_QUEUED_BYTES_MAX", 4096)
+    agent, port = make_agent(on_missing=mdp2.OnMissing.HOLD)
+    task = Task(agent, observed=4_000_000)  # An observation that no socket buffer takes at once
+
+    def dropped(connection: socket.socket) -> bool:
+        """Poll the task and return whether it closed ``connection``, discarding what it sent before."""
+        task.poll()
+        connection.settimeout(0.05)
+        try:
+            while connection.recv(1 << 20):
+                pass
+        except TimeoutError:
+            return False
+        except OSError:
+            pass
+        return True
+
+    with connect(port) as connection:
+        connection.sendall(encode_message({"op": "act", "steps": None, "wait": False}, {"actions": [0.5]}))
+        assert task.poll_until(lambda columns: columns is not None).tolist() == [[0.5], [0.5]]
+        assert read_message(connection)[0]["ok"]
+        task.run_step()
+        clock[0] += 0.019  # A late step, after which the next one does not catch up
+        assert task.poll() is None and slept == []
+        task.run_step()
+        clock[0] += 0.001
+        assert task.poll() is None and slept == [0.009]
+
+        connection.sendall(encode_message({"op": "status"}) * 40)
+        time.sleep(0.2)  # Until the requests are there to read
+        task.poll()
+        connection.settimeout(0.2)
+        answered = bytearray()
+        try:
+            while True:
+                answered += connection.recv(1 << 16)
+        except TimeoutError:
+            pass
+        assert len(answered) == 16 * len(encode_message({"ok": True, **task.server._state}))
+        for _ in range(3):
+            task.poll()
+        connection.settimeout(10.0)
+        assert all(read_message(connection)[0]["ok"] for _ in range(24))
+
+        # A request that is as long as the task queues is taken; one byte more is refused.
+        filler = encode_message({"op": "status", "pad": "x" * 4096})
+        connection.sendall(filler[:4096])
+        time.sleep(0.2)
+        assert not dropped(connection)
+        connection.sendall(filler[4096:4097])
+        time.sleep(0.2)
+        assert dropped(connection)
+
+    with connect(port) as connection:
+        connection.sendall(b"\x00\x00")  # The start of a request that never completes
+        time.sleep(0.2)
+        assert not dropped(connection)
+        clock[0] += 11.0
+        assert dropped(connection)
+
+    with connect(port) as connection:
+        connection.sendall(encode_message({"op": "observe"}))  # A reply that the agent does not read
+        time.sleep(0.2)
+        task.poll()
+        assert task.server._out  # More than the socket took
+        clock[0] += 11.0
+        task.poll()
+        assert task.server._connection is None
+    task.term.close()

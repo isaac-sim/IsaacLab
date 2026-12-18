@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 import warp as wp
+from typing_extensions import deprecated
 
 from ..utils import validate
 from ..utils.backend_utils import FactoryBase
@@ -374,13 +375,14 @@ class BaseVisualizer(ABC):
         """
         return self._env_ids
 
-    def get_rendering_dt(self) -> float | None:
-        """Get rendering time step.
-
-        Returns:
-            Rendering time step override, or ``None`` to use interface default.
-        """
+    def get_visualization_dt(self) -> float | None:
+        """Get visualizer time step."""
         return None
+
+    @deprecated("BaseVisualizer.get_rendering_dt() is deprecated. Use BaseVisualizer.get_visualization_dt() instead.")
+    def get_rendering_dt(self) -> float | None:
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        return self.get_visualization_dt()
 
     def set_camera_view(self, eye: tuple, target: tuple) -> None:
         """Set camera view position.

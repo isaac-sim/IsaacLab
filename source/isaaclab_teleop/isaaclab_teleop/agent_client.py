@@ -44,13 +44,21 @@ class AgentError(RuntimeError):
 
 
 def encode_message(header: Mapping[str, Any], arrays: Mapping[str, Any] | None = None) -> bytes:
-    """Frame a JSON header followed by the raw bytes of its arrays."""
-    specs, chunks = [], []
+    """Frame a JSON header followed by the raw bytes of its arrays.
+
+    Raises:
+        TypeError: If an array has a type that the wire format does not carry.
+        ValueError: If the header or the arrays are larger than a peer accepts, before the arrays are copied.
+    """
+    specs, chunks, total = [], [], 0
     for name, value in (arrays or {}).items():
         array = np.asarray(value)
         array = array.astype(array.dtype.newbyteorder("<"), copy=False)
         if _DTYPE.fullmatch(array.dtype.str) is None:
             raise TypeError(f"Array {name!r} has unsupported dtype {array.dtype}.")
+        total += array.nbytes
+        if total > MAX_PAYLOAD_BYTES:
+            raise ValueError("Message arrays exceed the protocol limit.")
         specs.append({"name": name, "dtype": array.dtype.str, "shape": list(array.shape)})
         chunks.append(array.tobytes())
     body = json.dumps({**header, "arrays": specs}, separators=(",", ":")).encode()
@@ -64,10 +72,13 @@ def _array_plan(header: dict[str, Any]) -> list[tuple[str, np.dtype, tuple[int, 
     specs = header.pop("arrays", [])
     if not isinstance(specs, list):
         raise ValueError("Message 'arrays' must be a list.")
-    plan, total = [], 0
+    plan, total, names = [], 0, set()
     for spec in specs:
         if not isinstance(spec, dict) or not isinstance(spec.get("name"), str):
             raise ValueError("Every message array needs a name, dtype, and shape.")
+        if spec["name"] in names:
+            raise ValueError(f"Array {spec['name']!r} is declared twice.")
+        names.add(spec["name"])
         code, shape = spec.get("dtype"), spec.get("shape")
         if not isinstance(code, str) or _DTYPE.fullmatch(code) is None:
             raise ValueError(f"Array {spec['name']!r} has unsupported dtype {code!r}.")
@@ -121,10 +132,16 @@ def decode_message(buffer: bytes | bytearray) -> tuple[dict[str, Any], dict[str,
     return header, arrays, offset
 
 
-def _receive(connection: socket.socket, size: int) -> bytes:
-    """Block until ``size`` bytes arrived on ``connection``, and return them."""
+def _receive(connection: socket.socket, size: int, deadline: float | None = None) -> bytes:
+    """Block until ``size`` bytes arrived on ``connection``, and return them; raise TimeoutError once the time
+    ``deadline`` on the monotonic clock [s] has passed, however many of them arrived."""
     data = bytearray()
     while len(data) < size:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise TimeoutError("The message did not arrive in time.")
+            connection.settimeout(remaining)
         chunk = connection.recv(min(size - len(data), 1 << 20))
         if not chunk:
             raise ConnectionError("The simulator closed the agent connection.")
@@ -132,15 +149,23 @@ def _receive(connection: socket.socket, size: int) -> bytes:
     return bytes(data)
 
 
-def read_message(connection: socket.socket) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
-    """Block until one complete message arrives on ``connection``."""
-    (size,) = struct.unpack(">I", _receive(connection, 4))
+def read_message(
+    connection: socket.socket, deadline: float | None = None
+) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    """Block until one complete message arrives on ``connection``.
+
+    Args:
+        connection: The connection to read from.
+        deadline: The time on the monotonic clock [s] by which the whole message has to arrive; ``None`` leaves
+            the connection's own timeout, which bounds each read.
+    """
+    (size,) = struct.unpack(">I", _receive(connection, 4, deadline))
     if size > MAX_HEADER_BYTES:
         raise ValueError("Message header exceeds the protocol limit.")
-    header = _parse_header(_receive(connection, size))
+    header = _parse_header(_receive(connection, size, deadline))
     arrays = {}
     for name, dtype, shape, size in _array_plan(header):
-        arrays[name] = np.frombuffer(_receive(connection, size), dtype=dtype).reshape(shape)
+        arrays[name] = np.frombuffer(_receive(connection, size, deadline), dtype=dtype).reshape(shape)
     return header, arrays
 
 
@@ -149,10 +174,13 @@ class AgentClient:
 
     Every method sends one request and returns the simulator's reply as a dictionary; observations requested with
     it appear under ``"observations"``. Requests are answered in order, where a control step starts. Every reply
-    carries ``step``, ``episode_step``, the number of finished ``episodes``, and ``last_episode`` with that episode's
-    length and whether it ``terminated`` or reached its ``time_out``. A request that fails part-way, such as on a
-    reply that takes longer than ``timeout_s``, closes the connection, since its late reply would answer the next
-    request.
+    carries the counters of the task's first world: ``step``, ``episode_step``, the number of finished ``episodes``,
+    and ``last_episode`` with that episode's length and whether it ``terminated`` or reached its ``time_out``. A
+    request that fails part-way, such as on a reply that takes longer than ``timeout_s``, closes the connection,
+    since its late reply would answer the next request.
+
+    This module needs NumPy and the standard library only, but importing it as part of ``isaaclab_teleop`` needs
+    Isaac Lab installed where the agent runs.
     """
 
     def __init__(
@@ -168,20 +196,21 @@ class AgentClient:
         Args:
             host: Address the task listens on.
             port: Port the task listens on.
-            connect_timeout_s: Longest wait for the task to accept [s].
-            timeout_s: Longest wait for any reply [s]; ``None`` waits indefinitely, which a task that waits for its
-                agent requires.
+            connect_timeout_s: Longest wait for the task to accept [s], over every attempt.
+            timeout_s: Longest wait for a whole reply [s]; ``None`` waits indefinitely, which a task that waits for
+                its agent requires.
         """
         deadline = time.monotonic() + connect_timeout_s
         while True:
             try:
-                self._connection = socket.create_connection((host, port), timeout=5.0)
+                attempt = max(min(5.0, deadline - time.monotonic()), 0.001)
+                self._connection = socket.create_connection((host, port), timeout=attempt)
                 break
             except OSError:
+                time.sleep(max(min(0.2, deadline - time.monotonic()), 0.0))
                 if time.monotonic() >= deadline:
                     raise
-                time.sleep(0.2)
-        self._connection.settimeout(timeout_s)
+        self._timeout_s = timeout_s
         self._connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
     def __enter__(self) -> AgentClient:
@@ -220,31 +249,38 @@ class AgentClient:
             actions: Action vector in the layout that ``describe`` reports.
             steps: Number of control steps to apply it for; ``None`` holds it until replaced, which requires
                 ``wait=False``.
-            wait: Whether the reply is deferred until the steps have been applied or the episode has ended, which
-                the reply's ``reset`` field reports. ``stopped`` reports that the task closed first.
-            observe: Names of the observations to return with a deferred reply; ``True`` returns every one.
+            wait: Whether the reply is deferred until the steps have run or the episode has ended, which the
+                reply's ``reset`` field reports. ``stopped`` reports that the task closed first; ``applied_steps``
+                then counts the steps that ran. Without it, a command that the next one replaces before a step
+                started is never applied.
+            observe: Names of the observations to return with a deferred reply; ``True`` returns every one. A
+                reply that is ``stopped`` has them only if every step of the command ran.
         """
         header = {"op": "act", "steps": steps, "wait": wait, "observe": _groups(observe)}
         return self._request(header, {"actions": np.asarray(actions, dtype=np.float32)})
 
     def reset(self, *, wait: bool = True, observe: Sequence[str] | bool = False) -> dict[str, Any]:
-        """Start new episodes: the environment resets where the step after the next one starts."""
+        """Start new episodes in every world. One more step runs first, with the last action or one of zeros: the
+        worlds reset where the step after it starts, or, with :func:`~isaaclab_teleop.requested_reset` among the
+        task's terminations, their episodes end in it. Without that termination an episode budget starts over."""
         return self._request({"op": "reset", "wait": wait, "observe": _groups(observe)})
 
     def stop(self) -> None:
-        """End the program that steps the task, with exit status 0."""
+        """End the program that steps the task, with exit status 0, before another step runs."""
         self._request({"op": "stop"})
 
     def close(self) -> None:
-        """Close the connection; the task then listens for the next agent."""
+        """Close the connection; the task then listens for the next agent, unless it ends with its agent."""
         self._connection.close()
 
     def _request(self, header: dict[str, Any], arrays: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Send one request and return its reply, or raise :class:`AgentError` if the simulator rejected it."""
         message = encode_message(header, arrays)
+        deadline = None if self._timeout_s is None else time.monotonic() + self._timeout_s
         try:
+            self._connection.settimeout(self._timeout_s)
             self._connection.sendall(message)
-            reply, observations = read_message(self._connection)
+            reply, observations = read_message(self._connection, deadline)
         except (OSError, ValueError):
             self._connection.close()  # The reply that is still due would answer the next request
             raise
