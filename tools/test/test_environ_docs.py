@@ -480,6 +480,15 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     assert "const preserved = true;" in updated
 
 
+def test_collect_environment_doc_rows_names_the_checkpoint_task_of_migrated_tasks() -> None:
+    """An MDP2 row names the task whose published checkpoints it plays, unless its registration keeps its own."""
+    import isaaclab_tasks_experimental  # noqa: F401
+
+    rows = collect_environment_doc_rows([gym.spec("Isaac-Cartpole-MDP2"), gym.spec("Isaac-Lift-Franka-MDP2")])
+
+    assert [row.pretrained_checkpoint_task for row in rows] == ["Isaac-Cartpole", ""]
+
+
 def test_environment_browser_rows_include_mappo_as_the_skrl_default():
     """Tasks offering MAPPO must make it the generated SKRL command default."""
     rows = [
