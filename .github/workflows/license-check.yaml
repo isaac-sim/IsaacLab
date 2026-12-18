@@ -324,7 +324,7 @@ jobs:
     - name: Inspect all image layers for embedded FFmpeg and libav
       shell: bash
       run: |
-        python3 tools/check_bundled_ffmpeg.py \
+        uv run --no-project --with zstandard==0.25.0 python tools/check_bundled_ffmpeg.py \
           --image "${{ steps.config.outputs.image_tag }}" \
           --output bundled-ffmpeg-inspection.json
 
