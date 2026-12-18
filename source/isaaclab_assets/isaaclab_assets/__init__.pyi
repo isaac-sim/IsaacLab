@@ -68,6 +68,9 @@ __all__ = [
     "UR10e_ROBOTIQ_2F_85_CFG",
     "FLEXIV_RIZON4S_CFG",
     "FLEXIV_RIZON4S_GRAV_GRIPPER_CFG",
+    "FLEXIV_RIZON4S_SHARPA_WAVE_CFG",
+    "FlexivSharpaWaveAssets",
+    "load_flexiv_rizon4s_sharpa_wave_assets",
     "GELSIGHT_R15_CFG",
     "GELSIGHT_MINI_CFG",
     "VELODYNE_VLP_16_RAYCASTER_CFG",
@@ -143,5 +146,8 @@ from .robots import (
     UR10e_ROBOTIQ_2F_85_CFG,
     FLEXIV_RIZON4S_CFG,
     FLEXIV_RIZON4S_GRAV_GRIPPER_CFG,
+    FLEXIV_RIZON4S_SHARPA_WAVE_CFG,
+    FlexivSharpaWaveAssets,
+    load_flexiv_rizon4s_sharpa_wave_assets,
 )
 from .sensors import GELSIGHT_R15_CFG, GELSIGHT_MINI_CFG, VELODYNE_VLP_16_RAYCASTER_CFG

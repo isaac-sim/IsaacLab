@@ -1875,6 +1875,11 @@ class NewtonVisualizerBase(BaseVisualizer):
         """Return whether a window key is held."""
         return self._viewer is not None and self._viewer.is_key_down(key)
 
+    def log_image(self, name: str, image: wp.array | np.ndarray, *, fullscreen: bool = False) -> None:
+        """Display an RGB image overlay in the Newton viewer."""
+        if self._viewer is not None:
+            self._viewer.log_image(name, image, fullscreen=fullscreen)
+
     def _log_streaming_image(self) -> None:
         """Present sensor pixels directly; paused rendering retains the last displayed image."""
         view = self.current_image_view

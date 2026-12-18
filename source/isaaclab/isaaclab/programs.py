@@ -118,7 +118,7 @@ DEMOS = (
     ProgramSpec(
         "tactile-wheel",
         "examples/demos/tactile_wheel.py",
-        "Explore hydroelastic tactile sensing with Rizon 4s, Sharpa Wave, and a 5-ring tactile wheel.",
+        "Explore hydroelastic tactile sensing with Sharpa Wave and a 5-ring tactile wheel.",
     ),
     ProgramSpec(
         "rizon-sharpa-coffee",

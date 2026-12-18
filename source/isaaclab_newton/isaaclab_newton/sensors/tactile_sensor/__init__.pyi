@@ -4,11 +4,23 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "HydroelasticPadSpec",
     "TactileSensor",
     "TactileSensorCfg",
     "TactileSensorData",
+    "TaxelLayout",
+    "colorize_deformation_map",
+    "load_taxel_layout",
+    "make_hydroelastic_pad_hook",
 ]
 
 from .tactile_sensor import TactileSensor
 from .tactile_sensor_cfg import TactileSensorCfg
 from .tactile_sensor_data import TactileSensorData
+from .tactile_utils import (
+    HydroelasticPadSpec,
+    TaxelLayout,
+    colorize_deformation_map,
+    load_taxel_layout,
+    make_hydroelastic_pad_hook,
+)
