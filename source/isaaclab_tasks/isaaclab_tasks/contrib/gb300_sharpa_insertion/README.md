@@ -4,20 +4,20 @@ Non-RL manager-based environment with a Rizon 4s / Sharpa hand, two sockets,
 a spring-clip connector and a VBD cable. One end is fixed; the loose end starts
 physically grasped. The example inserts, releases, regrasps, presses the clip and
 extracts in one continuous simulation.
-NewtonGL shows one full-detail GB300 rack. Newton RTX composes the full
+Newton GL shows the prepared GB300 switch front and ports. Newton RTX composes the full
 data-center USD and eight foreground racks through USD-only scene cloning;
 this scenery adds no physics bodies or colliders. Cinematic overlays remain local.
 
 ```bash
 uv run isaaclab example sharpa-rj45
-uv run --extra ovrtx isaaclab example sharpa-rj45 --viz newton
+uv run --extra ovrtx isaaclab example sharpa-rj45 --viz newton_rtx
 uv run --extra video isaaclab example sharpa-rj45 --video
 ```
 
 The example supplies absolute palm/finger targets through Isaac Lab's Newton IK
 and action manager. Native hydroelastic hand–housing/clip contact is enabled;
 the VBD endpoint follows the measured plug without cable force feedback.
-Dynamics and collision detection run at 480 Hz with four VBD iterations. The
+Cable dynamics run at 480 Hz with four VBD iterations. MJWarp takes two rigid substeps per cable step. The
 native IK solve is CUDA-captured; the scripted state machine still reads measured state on the CPU.
 There are no rewards, training presets, policy checkpoints or automatic episode resets.
 
@@ -25,7 +25,7 @@ There are no rewards, training presets, policy checkpoints or automatic episode 
 
 - Visuals: `Environments/RizonSharpaRJ45` on the standard Isaac Lab asset server. Set
   `ISAACLAB_SHARPA_RJ45_VISUAL_ROOT` to an alternate bundle root.
-- Robot: `Robots/Rizon4sSharpa` in the same bundle, loaded through the native USD resolver by default.
+- Robot: `Robots/Rizon4sSharpa` in the same bundle, using the 512-pixel texture layer by default.
   Set `ISAACLAB_FABRICS_SIM_RIZON_SHARPA_ROOT` to a local USD bundle with its complete textures
   for offline use. Explicit local bundles retain the revision and integrity checks in `assets.py`.
 - Connector: Newton's canonical `rj45_plug.usd`; set `ISAACLAB_RJ45_PLUG_USD`

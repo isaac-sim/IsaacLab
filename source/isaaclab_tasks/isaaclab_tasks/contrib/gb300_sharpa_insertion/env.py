@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import warp as wp
 from isaaclab_newton.cloner import newton_builder_world_hook
 
 from isaaclab.envs import ManagerBasedEnv
+from isaaclab.utils.assets import retrieve_file_path
 
 from .assets import configured_rizon_sharpa_usd
 
@@ -35,7 +37,9 @@ class GB300SharpaInsertionEnv(ManagerBasedEnv):
     def _init_sim(self) -> None:
         from .cable import add_connectors
 
-        def build_connectors(
+        switch = retrieve_file_path(self.cfg.switch_front_usd) if self.cfg.switch_front_usd else None
+
+        def build_world(
             builder: newton.ModelBuilder, world_idx: int, env_position: np.ndarray, env_rotation: np.ndarray
         ) -> None:
             add_connectors(
@@ -54,7 +58,11 @@ class GB300SharpaInsertionEnv(ManagerBasedEnv):
                 pad_pressure_gradient=self.cfg.hydroelastic_pad_pressure_gradient,
             )
 
-        with newton_builder_world_hook(build_connectors):
+            # An ordinary scene spawn would also overlay the RTX rack with the same switch.
+            if switch:
+                builder.add_usd(switch, xform=wp.transform(env_position, env_rotation))
+
+        with newton_builder_world_hook(build_world):
             super()._init_sim()
 
     def load_managers(self) -> None:

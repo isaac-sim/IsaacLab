@@ -162,6 +162,8 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
     """Compliant finger-cover pressure gradient [N/m^3]."""
     rigid_connector_contact_stiffness: float = 1.0e5
     """Connector-housing ordinary-contact stiffness [N/m]."""
+    switch_front_usd: str | None = None
+    """Prepared visual-only Newton geometry in environment coordinates."""
     tcp_body_name: str = RIZON_SHARPA_END_EFFECTOR_BODY_NAME
     target_socket_position_e: tuple[float, float, float] = SOCKET_POSITION_E
     """Target socket origin in environment coordinates [m]."""
@@ -186,7 +188,7 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                     CouplerEntryCfg(
                         name="rigid",
                         bodies=[r"{ENV_REGEX_NS}/Robot", r"{ENV_REGEX_NS}/Fixtures"],
-                        substeps=1,
+                        substeps=2,
                         solver_cfg=MJWarpSolverCfg(
                             cone="elliptic",
                             ls_iterations=50,
