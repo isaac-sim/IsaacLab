@@ -814,8 +814,13 @@ def test_setting_invalid_articulation_root_prim_path(device: str) -> None:
         assert not articulation.is_initialized
 
 
-def _author_world_jointed_robots(usd_path: str, root_joint_types: dict[str, type[UsdPhysics.Joint]]) -> None:
-    """Author a base and a hinged link at each path under the asset, the base attached to the world by a root joint."""
+def _author_world_jointed_robots(
+    usd_path: str, root_joint_types: dict[str, type[UsdPhysics.Joint]], unrooted: tuple[str, ...] = ()
+) -> None:
+    """Author a base and a hinged link at each path under the asset, the base attached to the world by a root joint.
+
+    The root joint carries the articulation root schema, except at the ``unrooted`` paths.
+    """
     stage = Usd.Stage.CreateNew(usd_path)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
     for name, root_joint_type in root_joint_types.items():
@@ -830,7 +835,8 @@ def _author_world_jointed_robots(usd_path: str, root_joint_types: dict[str, type
         root_joint = root_joint_type.Define(stage, robot.AppendChild("root_joint"))
         root_joint.CreateBody0Rel().SetTargets([robot])
         root_joint.CreateBody1Rel().SetTargets([robot.AppendChild("base")])
-        UsdPhysics.ArticulationRootAPI.Apply(root_joint.GetPrim())
+        if name not in unrooted:
+            UsdPhysics.ArticulationRootAPI.Apply(root_joint.GetPrim())
         hinge = UsdPhysics.RevoluteJoint.Define(stage, robot.AppendChild("hinge"))
         hinge.CreateBody0Rel().SetTargets([robot.AppendChild("base")])
         hinge.CreateBody1Rel().SetTargets([robot.AppendChild("link")])
@@ -838,21 +844,25 @@ def _author_world_jointed_robots(usd_path: str, root_joint_types: dict[str, type
 
 
 @pytest.mark.parametrize(
-    ("root_joint_types", "selected"),
+    ("root_joint_types", "selected", "unrooted"),
     [
-        ({"": UsdPhysics.FixedJoint}, None),
-        ({"": UsdPhysics.Joint}, None),
-        ({"": UsdPhysics.PrismaticJoint}, None),
-        ({"/arm": UsdPhysics.FixedJoint, "/cart": UsdPhysics.PrismaticJoint}, "/arm/root_joint"),
+        ({"": UsdPhysics.FixedJoint}, None, ()),
+        ({"": UsdPhysics.Joint}, None, ()),
+        ({"": UsdPhysics.PrismaticJoint}, None, ()),
+        ({"/arm": UsdPhysics.FixedJoint, "/cart": UsdPhysics.PrismaticJoint}, "/arm/root_joint", ()),
+        ({"/arm": UsdPhysics.FixedJoint, "/door": UsdPhysics.RevoluteJoint}, None, ("/door",)),
     ],
-    ids=["fixed", "generic_without_limits", "prismatic", "prismatic_on_unselected"],
+    ids=["fixed", "generic_without_limits", "prismatic", "prismatic_on_unselected", "revolute_outside_articulation"],
 )
 def test_world_jointed_root(
-    tmp_path: Path, root_joint_types: dict[str, type[UsdPhysics.Joint]], selected: str | None
+    tmp_path: Path,
+    root_joint_types: dict[str, type[UsdPhysics.Joint]],
+    selected: str | None,
+    unrooted: tuple[str, ...],
 ) -> None:
     """A loaded root joint without degrees of freedom roots at the base; one with them is rejected."""
     usd_path = str(tmp_path / "world_jointed.usda")
-    _author_world_jointed_robots(usd_path, root_joint_types)
+    _author_world_jointed_robots(usd_path, root_joint_types, unrooted)
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device="cpu")
     with build_simulation_context(device="cpu", sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
         robot = Articulation(
@@ -864,8 +874,9 @@ def test_world_jointed_root(
             ),
             sim,
         )
-        # A slider on another articulation of the asset is not this one's root joint
-        if root_joint_types[selected.rsplit("/", 1)[0] if selected else ""] is UsdPhysics.PrismaticJoint:
+        # Only the loaded articulation's root joint counts, not one of another articulation or outside any
+        loaded = selected.rsplit("/", 1)[0] if selected else next(n for n in root_joint_types if n not in unrooted)
+        if root_joint_types[loaded] is UsdPhysics.PrismaticJoint:
             # OVPhysX would drop the slider, which Newton keeps as a regular joint
             with pytest.raises(ValueError, match="degrees of freedom"):
                 sim.reset()

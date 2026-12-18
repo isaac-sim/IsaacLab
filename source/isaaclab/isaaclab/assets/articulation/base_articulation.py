@@ -407,8 +407,9 @@ class BaseArticulation(AssetBase):
 
         Newton loads a joint with degrees of freedom between the world and a body, such as a cart's slider, as regular
         joints; PhysX-based backends drop its degrees of freedom, so they call this before building their view. It
-        checks the first prim the asset's path matches, as every clone is the same, and with
-        :attr:`~isaaclab.assets.ArticulationCfg.articulation_root_prim_path` only the articulation that path selects.
+        checks the first prim the asset's path matches, as every clone is the same, and only the articulation the
+        backend loads: the one :attr:`~isaaclab.assets.ArticulationCfg.articulation_root_prim_path` selects, else the
+        one with the articulation root schema.
 
         Raises:
             ValueError: If an enabled articulation joint with degrees of freedom has a rigid body on one end only.
@@ -421,9 +422,15 @@ class BaseArticulation(AssetBase):
         if not matches:
             return
         stage = matches[0][0].GetStage()
-        # A joint belongs to the selected articulation if it is the selected prim or its body sits under it.
-        selected = self.cfg.articulation_root_prim_path
-        in_scope = re.compile(re.escape(str(matches[0][0].GetPath())) + selected + "(/|$)").match if selected else None
+        # A joint belongs to the loaded articulation if it is its root prim or its body sits under that prim.
+        if selected := self.cfg.articulation_root_prim_path:
+            scope = re.escape(str(matches[0][0].GetPath())) + selected
+        else:
+            roots = resolve_matching_prims_from_source(
+                self.cfg.prim_path, lambda prim: prim.HasAPI(UsdPhysics.ArticulationRootAPI), raise_if_no_matches=False
+            )
+            scope = re.escape(str(roots[0][0].GetPath())) if roots else None
+        in_scope = re.compile(scope + "(/|$)").match if scope else None
 
         def body(rel):
             targets = rel.GetTargets()
