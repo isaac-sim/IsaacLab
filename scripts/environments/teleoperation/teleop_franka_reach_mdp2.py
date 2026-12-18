@@ -54,7 +54,8 @@ def arm_action(
 
     The task's action is a joint position, so the change of the hand's pose [m, rad], in the world frame, becomes a
     change of the joint targets by damped least squares. The targets start from the measured joints in an episode's
-    first step and from the last targets after it, so that the arm holds its pose while no key is held.
+    first step and from the last targets after it, so that the arm holds its pose while no key is held, and stay
+    within the joints' limits, so that a key held against a limit does not have to be undone.
     """
     hand = body_ids[0] - 1  # The Jacobian has no row for the fixed base
     jacobian = robot.data.body_link_jacobian_w.torch[:, hand][:, :, joint_ids]
@@ -64,7 +65,9 @@ def arm_action(
     last = torch.where(
         started, robot.data.joint_pos.torch[:, joint_ids], robot.data.joint_pos_target.torch[:, joint_ids]
     )
-    return (last + step - robot.data.default_joint_pos.torch[:, joint_ids]) / TASK.actions["arm_action"].scale
+    limits = robot.data.joint_pos_limits.torch[:, joint_ids]
+    target = torch.clamp(last + step, limits[..., 0], limits[..., 1])
+    return (target - robot.data.default_joint_pos.torch[:, joint_ids]) / TASK.actions["arm_action"].scale
 
 
 @configclass
