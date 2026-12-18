@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+5.1.3 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated experimental environments to call ``SimulationContext.step_visualization()``.
+
+
 5.1.2 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

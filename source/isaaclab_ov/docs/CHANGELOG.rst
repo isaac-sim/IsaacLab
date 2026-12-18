@@ -3,6 +3,19 @@ Changelog
 
 .. towncrier release notes start
 
+14.0.2 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed OVStage 1.0 ordinal conflicts by coalescing camera poses per prim and skipping duplicate registration writes.
+* Cleared stale OVPhysX contacts between G1 demonstrations and when replaying with
+  ``--reset_sim_buffer_each_episode``. Ordinary resets retain camera and contact bindings.
+* Fixed startup, stage attachment and detachment, cloning, and gravity updates with the OvPhysX 1.0
+  configuration and operation APIs while retaining support for earlier task-based runtimes.
+
+
 14.0.1 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 

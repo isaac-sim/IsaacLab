@@ -202,14 +202,15 @@ def test_episodes_end_by_the_agent_and_by_the_task(ends_episodes: bool):
 
 def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     """Without waiting, the steps go on in real time with the caller's action until the agent's first command, which
-    then holds until the next one. The reply of a command comes when its steps have run with it, also when its
-    action reaches the task several steps late, and the task keeps to real time over these steps. The agent's reset
-    ends the episodes as a termination of the task. An agent that floods the task while a command of its own runs
-    is disconnected, and the program ends when its agent disconnects, if the action says so."""
+    then holds until the next one. The reply of a command comes when its steps have run with it. Every step starts
+    no sooner than its time, also after one that work of the action, here a slow ``retarget``, held back for
+    longer than four of them. The agent's reset ends the episodes as a termination of the task. An agent that
+    floods the task while a command of its own runs is disconnected, and the program ends when its agent
+    disconnects, if the action says so."""
     slow = []
 
     def retarget(action: torch.Tensor) -> torch.Tensor:
-        """Give every world the agent's action, more than four control steps late for the first one of 0.75."""
+        """Give every world the agent's action, after more than four control steps for the first one of 0.75."""
         if float(action[0]) == 0.75 and not slow:
             slow.append(True)
             time.sleep(0.07)
@@ -235,12 +236,12 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
             env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
         assert (env.state.actions.torch == CALLER).all()
         thread, outcome = run_agent(port, script, stop=False)
-        seen, start = [], time.monotonic()
+        seen, ends, start = [], [], time.monotonic()
         with pytest.raises(SystemExit):
             for _ in range(2000):  # The agent disconnects long before
                 env.step(torch.full((NUM_ENVS, 1), CALLER, device=env.device))
                 seen.append(float(env.state.actions.torch[0, 0]))
-                time.sleep(0.005)  # The worker returns each result before the next step starts
+                ends.append(time.monotonic())
         elapsed = time.monotonic() - start
         thread.join(timeout=30.0)
     finally:
@@ -258,6 +259,8 @@ def test_task_that_does_not_wait_steps_on_and_takes_the_latest_command():
     # The task dropped the agent, which ended the program, long before the agent's last command was complete.
     assert not refused["ok"] and len(seen) - (asked["step"] - 3) <= 12
     assert elapsed >= (len(seen) - 1.5) * env.step_dt  # No step started before its time
+    # Nor did steps make up for a late one in a burst: any five in a row took at least two steps' time.
+    assert min(late - early for early, late in zip(ends, ends[5:])) >= 2 * env.step_dt
 
 
 def test_requests_take_effect_although_their_agent_disconnects_at_once():

@@ -53,6 +53,8 @@ class UnitreeGo2RoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.scene.robot = replace(UNITREE_GO2_CFG, prim_path="{ENV_REGEX_NS}/Robot")
         self.scene.robot.spawn.variants = {"Colliders": "minimal"}
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/base"
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(base|.*_foot)"
         # scale down the terrains because the robot is small
         terrains = self.scene.terrain.terrain_generator.sub_terrains
         terrains["boxes"].grid_height_range = (0.025, 0.1)
