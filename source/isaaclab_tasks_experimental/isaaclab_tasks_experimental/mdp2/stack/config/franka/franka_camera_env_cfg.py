@@ -100,13 +100,13 @@ class PolicyCfg:
 
 
 @configclass
-class ImageCfg(mdp2.ObservationGroupCfg):
+class ImageCfg(mdp2.ObservationGroup):
     rgb = mdp2.Observation(mdp.image_rgb, inputs={"image": camera.rgb}, params={"mean": (0.5, 0.5, 0.5)})
     shape = (3, IMAGE_SIZE, IMAGE_SIZE)
 
 
 @configclass
-class WristImageCfg(mdp2.ObservationGroupCfg):
+class WristImageCfg(mdp2.ObservationGroup):
     rgb = mdp2.Observation(mdp.image_rgb, inputs={"image": wrist_camera.rgb}, params={"mean": (0.5, 0.5, 0.5)})
     shape = (3, WRIST_IMAGE_SIZE, WRIST_IMAGE_SIZE)
 

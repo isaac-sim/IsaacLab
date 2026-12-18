@@ -48,7 +48,7 @@ class CartpoleCameraSceneCfg(CartpoleSceneCfg):
 
 
 @configclass
-class PolicyCfg(mdp2.ObservationGroupCfg):
+class PolicyCfg(mdp2.ObservationGroup):
     image = mdp2.Observation(
         mdp.image_rgb,
         inputs={"image": camera.rgb},
