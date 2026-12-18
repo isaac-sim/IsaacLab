@@ -26,7 +26,6 @@ def test_replay_contacts_and_relocated_table_support(device) -> None:
     cfg = parse_env_cfg(task, device=device, num_envs=1)
     cfg.scene.robot_pov_cam = None
     cfg.observations.policy.robot_pov_cam = None
-    cfg.recorders = {}
     with launch_simulation(cfg, {"device": device, "headless": True}):
         env = gym.make(task, cfg=cfg).unwrapped
         try:
