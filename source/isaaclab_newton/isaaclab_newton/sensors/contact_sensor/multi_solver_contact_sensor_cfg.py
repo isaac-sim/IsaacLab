@@ -10,14 +10,14 @@ from isaaclab.utils import configclass
 from .contact_sensor_cfg import ContactSensorCfg
 
 if TYPE_CHECKING:
-    from .coupled_contact_sensor import CoupledContactSensor
+    from .multi_solver_contact_sensor import MultiSolverContactSensor
 
 
 @configclass
-class CoupledContactSensorCfg(ContactSensorCfg):
+class MultiSolverContactSensorCfg(ContactSensorCfg):
     """Configuration of a contact sensor for bodies under a coupled solver.
 
-    See :class:`~isaaclab_newton.sensors.CoupledContactSensor`.
+    See :class:`~isaaclab_newton.sensors.MultiSolverContactSensor`.
     """
 
-    class_type: type["CoupledContactSensor"] | str = "{DIR}.coupled_contact_sensor:CoupledContactSensor"
+    class_type: type["MultiSolverContactSensor"] | str = "{DIR}.multi_solver_contact_sensor:MultiSolverContactSensor"
