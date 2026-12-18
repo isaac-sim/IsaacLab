@@ -500,12 +500,24 @@ and shows it every step:
 
    gym.register(id=..., entry_point="isaaclab_teleop:MDP2XrEnv", kwargs={"env_cfg_entry_point": ...})
 
-The session starts with the first step, which blocks while its renderer starts; connect the headset once the
-renderer reports that it is ready (see :ref:`cloudxr-teleoperation`). The operator starts from the headset, the step
-waits after a reset until the session took the new scene, and the program ends where a step starts after the
-operator left. A headset presents one world and takes the place of the visualizers.
+The session is prepared where the environment is built, and its renderer starts with the first step, which blocks
+meanwhile; connect the headset once the renderer reports that it is ready (see :ref:`cloudxr-teleoperation`).
+
+- **Start.** The operator starts from the headset, over the control channel of the device's configuration. A
+  configuration without that channel needs ``start_active=True``, and is refused otherwise.
+- **What the operator sees.** The session is shown the scene once after every step, and is offered it every control
+  step while a step waits. It takes a scene when it has room for one, and shows it later, at the headset's rate.
+- **Resets.** After a reset the device is told first, and the operator's input is read only once the session took
+  the new scene, which moves what the operator's hands are measured from.
+- **The end.** The program ends, with :class:`SystemExit`, where a step starts or ends after the operator left or
+  after an interrupt. While its renderer runs, the session takes interrupts over, in the main thread, so that
+  one does not cut into the renderer. A session or device that fails as it closes raises that error when the
+  environment closes.
+- **Limits.** A headset presents one world, takes the place of the visualizers and shows no camera feeds. An update
+  of the task keeps the teleop action as it is.
+
 ``scripts/environments/teleoperation/teleop_franka_reach_xr_mdp2.py`` moves the hand of ``Isaac-Reach-Franka-MDP2``
-with the right controller of a headset this way:
+with the right controller of a headset this way; the arm waits until the controller is tracked:
 
 .. code-block:: bash
 
