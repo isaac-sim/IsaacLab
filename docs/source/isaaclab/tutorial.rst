@@ -92,7 +92,7 @@ Clone the tutorial's ``main`` branch and create its environment:
    cd IsaacLabTutorial
    uv sync
 
-The project pins Isaac Lab's ``release/3.0.0`` branch through ``pyproject.toml``, so it does not require a sibling
+The project pins Isaac Lab's ``release/3.1.0`` branch through ``pyproject.toml``, so it does not require a sibling
 Isaac Lab checkout. ``uv sync`` creates the environment and installs the tutorial, Isaac Lab, and their runtime
 dependencies.
 

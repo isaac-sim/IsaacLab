@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+1.2.1 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed ``Isaac-Cartpole-Camera-MDP2`` to render the scene's distant light at the camera's default exposure, now
+  that Newton cameras apply it, instead of a dimmed light with neutral exposure.
+
+
 1.2.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,32 @@ Changelog
 
 .. towncrier release notes start
 
+21.1.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :class:`~isaaclab_newton.sensors.TactileSensor`, :class:`~isaaclab_newton.sensors.TactileSensorCfg`,
+  and :class:`~isaaclab_newton.sensors.TactileSensorData` wrapping Newton's experimental
+  :class:`newton.sensors.SensorTactile` for hydroelastic normal surface deformation sensing
+  and optional 2D max-pooled tactile maps.
+* Updated :class:`~isaaclab_newton.physics.HydroelasticSDFCfg` to expose the remaining Newton 1.9
+  ``HydroelasticSDF.Config`` options (``pre_prune_contacts``, ``buffer_mult_broad``,
+  ``buffer_mult_iso``, ``buffer_mult_contact``, ``contact_buffer_fraction``,
+  ``contact_reduction_hashtable_size_factor``, ``grid_size``, ``moment_matching``,
+  ``pressure_func``, ``pressure_data``, ``mc_edge_clamp_min``, and ``generate_damping``).
+
+Fixed
+^^^^^
+
+* Fixed Newton Warp and Newton OptiX camera images saturating to white under scene-authored dome and distant lights
+  by scaling the lights by the camera's exposure when they are handed to Newton: RTX's default exposure unless the
+  camera prim has the neutral exposure :attr:`~isaaclab.sensors.ExposureCfg.mode` ``"neutral"`` authors. Newton's own default light is not scaled. Scenes
+  that authored dome or distant light intensities as Newton radiance (about 1) must use RTX-scale intensities
+  (multiply by 1250) or ``ExposureCfg(mode="neutral")``.
+
+
 21.1.1 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~~
 

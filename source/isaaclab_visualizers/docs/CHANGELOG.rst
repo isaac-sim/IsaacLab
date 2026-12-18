@@ -3,6 +3,22 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Restricted Viser and Rerun listeners to loopback. Remove wildcard or remote addresses
+  from viewer configurations and use secure port forwarding for remote access.
+
+Fixed
+^^^^^
+
+* Fixed Viser ground-plane rendering with Newton's shared array conversion helper, preserving grid caching and pose updates.
+* Fixed relocated Isaac Sim 6.3 sky texture paths in the Newton RTX appearance controls.
+
+
 4.2.7 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 
