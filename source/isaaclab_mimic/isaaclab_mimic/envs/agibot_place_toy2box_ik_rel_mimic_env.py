@@ -13,11 +13,22 @@ class IKAgibotPlaceToy2BoxMimicEnv(PickPlaceRelMimicEnv):
 
     def target_eef_pose_to_action(
         self,
-        target_eef_pose_dict: dict,
-        gripper_action_dict: dict,
-        action_noise_dict: dict | None = None,
+        target_eef_pose_dict: dict[str, torch.Tensor],
+        gripper_action_dict: dict[str, torch.Tensor],
+        action_noise_dict: dict[str, float | torch.Tensor] | None = None,
         env_id: int = 0,
     ) -> torch.Tensor:
+        """Lift the wrist over the box rim during transfer, tapering the correction near release.
+
+        Args:
+            target_eef_pose_dict: A 4x4 wrist pose in the robot base frame, keyed by end effector.
+            gripper_action_dict: One gripper command keyed by end effector.
+            action_noise_dict: Optional noise scale for each end effector.
+            env_id: Environment whose box height and wrist pose define the correction.
+
+        Returns:
+            A seven-element action with XYZ translation, axis-angle rotation and the gripper command.
+        """
         action = super().target_eef_pose_to_action(target_eef_pose_dict, gripper_action_dict, action_noise_dict, env_id)
         # The truck can sit about 5 cm lower in the IK grasp than in the source demonstrations.
         # Raise the approach and transfer through the rim height without shifting grasp or release.

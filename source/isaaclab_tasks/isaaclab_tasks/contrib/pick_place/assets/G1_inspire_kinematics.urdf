@@ -1,3 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+
+Kinematics-only model for G1 InspireFTP. Keep joint frames and limits in sync with the spawned robot.
+-->
 <robot name="g1_29dof_rev_1_0">
   <link name="pelvis" />
   <link name="left_hip_pitch_link" />

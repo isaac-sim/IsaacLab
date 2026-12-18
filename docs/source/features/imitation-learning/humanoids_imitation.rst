@@ -692,20 +692,13 @@ Convert recordings to LeRobot format
 """"""""""""""""""""""""""""""""""""
 
 Put only the SDG recordings in the input directory. The converter skips episodes with very
-little object movement. The converter uses PyAV from Isaac-GR00T to encode H.264 video. Use the same camera resolution
-for all recordings in the input directory. Keep recordings made with ``--high_res_video`` separate.
-The encoder repeats the final row or column for odd image dimensions.
+little object movement. Use the same camera resolution for all recordings in a directory.
+Keep recordings made with ``--high_res_video`` separate. The converter uses PyAV from
+Isaac-GR00T to encode H.264 video and repeats the final row or column for odd image dimensions.
 
 Allow enough free space to stage a full export. Re-exporting replaces the ``data``, ``videos`` and
 ``meta`` folders, including old episodes and the cached GR00T normalization file ``meta/stats.json``.
 Files outside those folders are preserved.
-
-The converter uses PyAV from Isaac-GR00T to encode H.264 video. Use the same camera resolution
-for all recordings in the input directory. Keep recordings made with ``--high_res_video`` separate.
-The encoder repeats the final row or column for odd image dimensions.
-
-Re-exporting replaces the ``data``, ``videos`` and ``meta`` folders, including old episodes and the
-cached GR00T normalization file ``meta/stats.json``. Files outside those folders are preserved.
 
 .. code:: bash
 
