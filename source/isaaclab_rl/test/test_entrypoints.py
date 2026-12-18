@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import importlib.util
 import os
 import signal
 import subprocess
@@ -22,13 +23,22 @@ import gymnasium as gym
 import numpy as np
 import pytest
 import torch
+import yaml
 from hydra.core.global_hydra import GlobalHydra
 from omegaconf import OmegaConf
 
 from isaaclab import cli
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg
 
-from isaaclab_rl.entrypoints import PlaybackRequest, SimpleAgentRequest, TrainingRequest, api, dispatch, simple_agents
+from isaaclab_rl.entrypoints import (
+    PlaybackRequest,
+    SimpleAgentRequest,
+    TrainingRequest,
+    api,
+    common,
+    dispatch,
+    simple_agents,
+)
 from isaaclab_rl.entrypoints.backends import play_rlinf, train_rlinf
 from isaaclab_rl.entrypoints.simple_agents import create_random_action_policy, create_zero_action_policy
 
@@ -417,6 +427,7 @@ def test_simple_agent_video_step_budget(
         video_length=video_length,
         video_interval=None,
     )
+    monkeypatch.setattr(common, "check_video_extra_installed", lambda: None)  # moviepy is optional
     launched = mock.Mock(return_value=contextlib.nullcontext())
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (cfg, None))
@@ -512,17 +523,19 @@ def test_rlinf_rejects_pretrained_checkpoint() -> None:
         resolve_rlinf_checkpoint("pretrained", log_root_path="logs/rlinf", task="Isaac-Task", config_name="ppo")
 
 
-@pytest.mark.parametrize("backend", [train_rlinf, play_rlinf], ids=["train", "play"])
-def test_rlinf_launch_passes_checkpoint_and_model_config_to_workers(tmp_path: Path, monkeypatch, backend) -> None:
-    """Real CLI composition supplies the native RLinf weight/resume hooks before workers start."""
+@pytest.fixture
+def rlinf_launch(tmp_path: Path, monkeypatch):
+    """Compose real CLI configs with lightweight stand-ins for distributed workers."""
+    runner = mock.Mock()
     validate = mock.Mock(side_effect=RuntimeError("worker boundary"))
     modules = {
         "rlinf": {},
         "rlinf.config": {"validate_cfg": validate},
-        "rlinf.runners.embodied_runner": {"EmbodiedRunner": mock.Mock()},
+        "rlinf.runners.embodied_runner": {"EmbodiedRunner": mock.Mock(return_value=runner)},
         "rlinf.runners.embodied_eval_runner": {"EmbodiedEvalRunner": mock.Mock()},
         "rlinf.scheduler": {"Cluster": mock.Mock()},
         "rlinf.utils.placement": {"HybridComponentPlacement": mock.Mock()},
+        "rlinf.workers.actor.fsdp_actor_worker": {"EmbodiedFSDPActor": mock.Mock()},
         "rlinf.workers.env.env_worker": {"EnvWorker": mock.Mock()},
         "rlinf.workers.rollout.hf.huggingface_worker": {"MultiStepRolloutWorker": mock.Mock()},
     }
@@ -532,36 +545,183 @@ def test_rlinf_launch_passes_checkpoint_and_model_config_to_workers(tmp_path: Pa
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(torch.multiprocessing, "set_start_method", lambda *args, **kwargs: None)
     monkeypatch.chdir(tmp_path)
-    for variable in ("PYTHONPATH", "RLINF_CONFIG_FILE", "RLINF_EXT_MODULE", "RAY_ENABLE_UV_RUN_RUNTIME_ENV"):
+    for variable in (
+        "PYTHONPATH",
+        "RLINF_CONFIG_FILE",
+        "RLINF_EXT_MODULE",
+        "RAY_ENABLE_UV_RUN_RUNTIME_ENV",
+        "ISAACLAB_RLINF_TASK",
+    ):
         monkeypatch.delenv(variable, raising=False)
-    step_dir = tmp_path / "checkpoints" / "global_step_400"
-    weights = step_dir / "actor" / "model_state_dict" / "full_weights.pt"
-    weights.parent.mkdir(parents=True)
-    weights.touch()
     cfg = OmegaConf.create(
         {
-            "runner": {"logger": {"log_path": "unused"}},
+            "runner": {"logger": {"log_path": "unused"}, "max_epochs": 1},
+            "algorithm": {"loss_type": "actor_critic"},
+            "cluster": {},
             "actor": {
-                "model": {"model_path": "./base", "model_type": "gr00t", "rl_head_config": {"add_value_head": True}}
+                "group_name": "actor",
+                "model": {"model_path": "./base", "model_type": "gr00t", "rl_head_config": {"add_value_head": True}},
             },
-            "rollout": {"model": {"model_path": "./rollout", "rl_head_config": {"disable_dropout": True}}},
-            "env": {"train": {"init_params": {"id": "Test"}}, "eval": {"init_params": {"id": "Test"}}},
+            "rollout": {
+                "group_name": "rollout",
+                "model": {"model_path": "./rollout", "rl_head_config": {"disable_dropout": True}},
+            },
+            "env": {
+                "group_name": "env",
+                "train": {"total_num_envs": 1, "init_params": {"id": "Test"}},
+                "eval": {"init_params": {"id": "Test-Eval"}},
+            },
         }
     )
-    OmegaConf.save(cfg, tmp_path / "ppo.yaml")
-    checkpoint = step_dir if backend is train_rlinf else weights
-    args = ["--config_path", str(tmp_path), "--config_name", "ppo"]
-    args += ["--checkpoint", str(checkpoint.relative_to(tmp_path))]
-    with pytest.raises(RuntimeError, match="worker boundary"):
-        backend.run(args)
-    GlobalHydra.instance().clear()
+
+    def launch(backend, *args):
+        OmegaConf.save(cfg, tmp_path / "ppo.yaml")
+        try:
+            backend.run(["--config_path", ".", "--config_name", "ppo", *args])
+        finally:
+            GlobalHydra.instance().clear()
+
+    return SimpleNamespace(
+        cfg=cfg, runner=runner, validate=validate, cluster=sys.modules["rlinf.scheduler"].Cluster, launch=launch
+    )
+
+
+def test_rlinf_launch_passes_checkpoint_and_model_config_to_workers(tmp_path: Path, rlinf_launch) -> None:
+    """Real CLI composition supplies the native RLinf weight/resume hooks before workers start.
+
+    The config directory is given relative to the working directory. Training records its run manifest, and
+    playback resolves ``latest`` through that manifest although the recipe's eval task id differs from its
+    training id.
+    """
+    validate = rlinf_launch.validate
+
+    def launch(backend, checkpoint: str):
+        with pytest.raises(RuntimeError, match="worker boundary"):
+            rlinf_launch.launch(backend, "--checkpoint", checkpoint)
+        resolved = validate.call_args.args[0]
+        assert resolved.actor.model.model_path == str(tmp_path / "base")
+        assert resolved.rollout.model.model_path == str(tmp_path / "rollout")
+        assert resolved.rollout.model.model_type == "gr00t"
+        assert dict(resolved.rollout.model.rl_head_config) == {"add_value_head": True, "disable_dropout": True}
+        return resolved
+
+    resume_dir = tmp_path / "previous" / "global_step_400"
+    resume_weights = resume_dir / "actor" / "model_state_dict" / "full_weights.pt"
+    resume_weights.parent.mkdir(parents=True)
+    resume_weights.touch()
+    trained = launch(train_rlinf, str(resume_dir.relative_to(tmp_path)))
     assert os.environ["RAY_ENABLE_UV_RUN_RUNTIME_ENV"] == "0"
-    resolved = validate.call_args.args[0]
-    assert resolved.runner["resume_dir" if backend is train_rlinf else "ckpt_path"] == str(checkpoint)
-    assert resolved.actor.model.model_path == str(tmp_path / "base")
-    assert resolved.rollout.model.model_path == str(tmp_path / "rollout")
-    assert resolved.rollout.model.model_type == "gr00t"
-    assert dict(resolved.rollout.model.rl_head_config) == {"add_value_head": True, "disable_dropout": True}
+    assert trained.runner.resume_dir == str(resume_dir)
+
+    # the training launch above created the only manifested run; RLinf saves checkpoints below its run directory
+    (run_dir,) = (tmp_path / "logs" / "rlinf").iterdir()
+    weights = run_dir / "checkpoints" / "global_step_8" / "actor" / "model_state_dict" / "full_weights.pt"
+    weights.parent.mkdir(parents=True)
+    weights.touch()
+    played = launch(play_rlinf, "latest")
+    assert played.runner.ckpt_path == str(weights)
+
+
+@pytest.mark.parametrize("backend", [train_rlinf, play_rlinf], ids=["train", "play"])
+def test_rlinf_cli_overrides_preserve_split_settings(backend, rlinf_launch) -> None:
+    for split in ("train", "eval"):
+        rlinf_launch.cfg.env[split].init_params.env_overrides = ["physics=physx", f"env.sim.physics.split={split}"]
+    with pytest.raises(RuntimeError, match="worker boundary"):
+        rlinf_launch.launch(backend, "--task", "Test-Cosmos", "physics=newton_mjwarp")
+    cfg = rlinf_launch.validate.call_args.args[0]
+    for split in ("train", "eval"):
+        assert cfg.env[split].init_params.id == "Test-Cosmos"
+        assert list(cfg.env[split].init_params.env_overrides) == [
+            f"env.sim.physics.split={split}",
+            "physics=newton_mjwarp",
+        ]
+    assert os.environ["ISAACLAB_RLINF_TASK"] == "Test-Cosmos"
+
+
+@pytest.mark.parametrize(
+    "backend,training,evaluation,error",
+    [
+        (train_rlinf, {"gpu_resize_width": 224}, {}, "requires both"),
+        (
+            play_rlinf,
+            {"gpu_resize_width": 224, "gpu_resize_height": 224},
+            {"gpu_resize_width": 256},
+            "matching train/eval",
+        ),
+        (train_rlinf, {"gpu_crop_scale": 0.05}, {}, "task observation tensor_processors"),
+    ],
+)
+def test_rlinf_rejects_image_config_before_workers(backend, training, evaluation, error, rlinf_launch) -> None:
+    rlinf_launch.cfg.env.train.isaaclab = {"data_config_class": "example:DataConfig", **training}
+    rlinf_launch.cfg.env.eval.isaaclab = evaluation
+    with pytest.raises(ValueError, match=error):
+        rlinf_launch.launch(backend)
+    rlinf_launch.validate.assert_not_called()
+    rlinf_launch.cluster.assert_not_called()
+
+
+def _shipped_rlinf_recipes() -> list[str]:
+    """Return the names of the RLinf recipes (YAML with ``actor``, ``rollout`` and ``env``) in ``isaaclab_tasks``."""
+    root = Path(importlib.util.find_spec("isaaclab_tasks").origin).parent
+    recipes = []
+    for path in sorted(root.rglob("*.yaml")):
+        cfg = yaml.safe_load(path.read_text())
+        if isinstance(cfg, dict) and {"actor", "rollout", "env"} <= cfg.keys():
+            recipes.append(path.stem)
+    return recipes
+
+
+@pytest.mark.usefixtures("rlinf_launch")
+@pytest.mark.parametrize("recipe", _shipped_rlinf_recipes())
+def test_rlinf_shipped_recipes_pass_image_validation(recipe: str) -> None:
+    """Shipped recipes pass the image checks of the training driver and of every RLinf worker."""
+    # isaaclab_contrib is only needed by the RLinf backend
+    from isaaclab_contrib.rl.rlinf.config import validate_image_config
+
+    with pytest.raises(RuntimeError, match="worker boundary"):
+        try:
+            train_rlinf.run(["--config_name", recipe])
+        finally:
+            GlobalHydra.instance().clear()
+    # the extension's register() repeats the check on the raw recipe file, where RLinf only logs failures
+    validate_image_config(yaml.safe_load(Path(os.environ["RLINF_CONFIG_FILE"]).read_text()))
+
+
+@pytest.mark.parametrize("enabled,fail", [(False, False), (True, False), (True, True)])
+def test_rlinf_runner_context_lifecycle(enabled, fail, rlinf_launch, monkeypatch) -> None:
+    events = []
+    runner = rlinf_launch.runner
+    rlinf_launch.validate.side_effect = lambda cfg: cfg
+    rlinf_launch.cfg.env.train.init_params.env_overrides = ["env.sim.physics.split=train"]
+    runner.init_workers.side_effect = lambda: events.append("initialize")
+
+    def train():
+        events.append("train")
+        if fail:
+            raise RuntimeError("training boundary")
+
+    @contextlib.contextmanager
+    def context(actual_runner, overrides):
+        assert actual_runner is runner
+        assert overrides == ["env.sim.physics.split=train"]
+        events.append("enter")
+        try:
+            yield
+        finally:
+            events.append("exit")
+
+    module = types.ModuleType("_rlinf_context_test")
+    module.context = context
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    if enabled:
+        rlinf_launch.cfg.runner.isaaclab_context = "_rlinf_context_test:context"
+    runner.run.side_effect = train
+    if fail:
+        with pytest.raises(RuntimeError, match="training boundary"):
+            rlinf_launch.launch(train_rlinf)
+    else:
+        rlinf_launch.launch(train_rlinf)
+    assert events == (["enter", "initialize", "train", "exit"] if enabled else ["initialize", "train"])
 
 
 def test_run_backend_restores_sys_argv_after_training(monkeypatch) -> None:
@@ -573,7 +733,7 @@ def test_run_backend_restores_sys_argv_after_training(monkeypatch) -> None:
         sys.argv = [sys.argv[0]] + argv
 
     module.run = run
-    monkeypatch.setattr(importlib, "import_module", lambda name: module)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
 
     original_argv = list(sys.argv)
     dispatch._run_backend("fake_train_backend", ["physics=newton_mjwarp"])
@@ -658,6 +818,18 @@ def test_dispatch_uses_task_registered_default_backend(monkeypatch) -> None:
         gym.registry.pop(task_name, None)
 
     assert received == {"module_name": "isaaclab_rl.entrypoints.backends.train_rsl_rl", "argv": ["--task", task_name]}
+
+
+def test_dispatch_finds_the_default_backend_of_experimental_tasks() -> None:
+    """Tasks of the optional experimental task package also select their registered default backend."""
+    pytest.importorskip("isaaclab_tasks_experimental")
+    # A fresh process, so that no earlier import has registered the experimental tasks.
+    code = (
+        "from isaaclab_rl.entrypoints.dispatch import _resolve_default_library\n"
+        "print(_resolve_default_library(['--task', 'Isaac-Cartpole-MDP2'], {'rsl_rl': ''}))"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert result.stdout.strip().splitlines()[-1] == "rsl_rl"
 
 
 def test_dispatch_fuses_option_like_kit_args(monkeypatch) -> None:
@@ -767,7 +939,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     task_name = "Isaac-ExternalCallbackOrderTest"
     callback_module_name = "_external_callback_order_test"
     callback_module = types.ModuleType(callback_module_name)
-    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "kit"]
+    selections = ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", "newton"]
 
     def register_task() -> list[str]:
         gym.register(
@@ -794,7 +966,7 @@ def test_rsl_registers_external_task_before_agent_discovery(monkeypatch, mode) -
     assert args.task == task_name
     if mode == "train":
         assert not args.resume_optimizer_state
-    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=kit"]
+    assert sys.argv[1:] == ["physics=newton_mjwarp", "renderer=newton_warp", "visualizer=newton"]
     assert not {"physics", "renderer", "visualizer"}.intersection(vars(args))
 
 
@@ -826,6 +998,7 @@ def test_skrl_agent_config_selection_is_explicit() -> None:
     assert resolve(None, None) == resolve(None, "PPO") == "skrl_cfg_entry_point"
     assert resolve(None, "AMP") == "skrl_amp_cfg_entry_point"
     assert resolve("skrl_custom_cfg_entry_point", None) == "skrl_custom_cfg_entry_point"
+    assert resolve("sac", None) == "skrl_sac_cfg_entry_point"
 
 
 def test_skrl_algorithm_comes_from_resolved_config() -> None:
@@ -890,12 +1063,65 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
     assert not hasattr(skrl.config.jax, "backend")
 
 
+def test_rsl_rl_logger_records_the_iteration_logs_and_images_of_a_logged_env(tmp_path) -> None:
+    """The logger records the means that an environment reads out for the iteration instead of its step logs, and its
+    images."""
+    pytest.importorskip("rsl_rl")
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    from tensordict import TensorDict
+
+    from isaaclab_rl.entrypoints.backends.runner_rsl_rl import create_rsl_rl_runner
+
+    obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
+
+    class LoggedEnv:
+        """Step logs of 1, whose mean over the iteration the environment reads out as 5."""
+
+        def read_logs(self) -> dict[str, torch.Tensor]:
+            return {"Metrics/value": torch.tensor(5.0)}
+
+        def read_images(self) -> dict[str, torch.Tensor]:
+            return {"env/image": torch.full((4, 4, 3), 255, dtype=torch.uint8)}
+
+    env = SimpleNamespace(
+        get_observations=lambda: obs,
+        step=lambda actions: (obs, torch.zeros(1), torch.zeros(1), {"log": {"Metrics/value": torch.tensor(1.0)}}),
+        num_envs=1,
+        num_actions=1,
+        device="cpu",
+        cfg={},
+        unwrapped=LoggedEnv(),
+    )
+    cfg = {
+        "num_steps_per_env": 2,
+        "save_interval": 10,
+        "obs_groups": {"actor": ["obs"], "critic": ["obs"]},
+        "algorithm": {"class_name": "PPO", "num_mini_batches": 1},
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": [4],
+            "distribution_cfg": {"class_name": "GaussianDistribution", "init_std": 1.0},
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": [4]},
+    }
+    agent_cfg = SimpleNamespace(**cfg, class_name="rsl_rl.runners:OnPolicyRunner", device="cpu")
+    runner = create_rsl_rl_runner(env, agent_cfg, log_dir=str(tmp_path))
+    runner.learn(num_learning_iterations=1)
+    runner.logger.writer.flush()
+
+    events = EventAccumulator(str(tmp_path))
+    events.Reload()
+    assert [event.value for event in events.Scalars("Metrics/value")] == [5.0]
+    assert events.Tags()["images"] == ["env/image"]
+
+
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])
 @pytest.mark.parametrize("runner_class", ["OnPolicyRunner", "DistillationRunner"])
 def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
     tmp_path, resume_optimizer_state: bool, runner_class: str
 ) -> None:
-    """Runner continuation restores models, iteration, and RND while optionally resetting the policy optimizer."""
+    """Runner continuation restores models, iteration, RND, and the environment's training progress while optionally
+    resetting the policy optimizer."""
     pytest.importorskip("rsl_rl")
     from tensordict import TensorDict
 
@@ -904,11 +1130,24 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
     distillation = runner_class == "DistillationRunner"
     model_names = ("student", "teacher") if distillation else ("actor", "critic")
     obs = TensorDict({"obs": torch.ones(1, 2)}, batch_size=[1])
-    env = SimpleNamespace(
-        get_observations=lambda: obs, num_envs=1, num_actions=1, cfg={}, unwrapped=SimpleNamespace(step_dt=0.01)
-    )
 
-    def make_runner(learning_rate):
+    class ProgressEnv:
+        """Training progress that checkpoints keep, as the curricula of an MDP2 environment."""
+
+        step_dt = 0.01
+
+        def __init__(self, level: float):
+            self.level = torch.tensor([level])
+
+        def checkpoint(self) -> dict[str, torch.Tensor]:
+            return {"level": self.level.clone()}
+
+        def restore(self, saved: dict[str, torch.Tensor]) -> None:
+            self.level.copy_(saved["level"])
+
+    def make_runner(learning_rate, level):
+        unwrapped = ProgressEnv(level)
+        env = SimpleNamespace(get_observations=lambda: obs, num_envs=1, num_actions=1, cfg={}, unwrapped=unwrapped)
         cfg = {
             "num_steps_per_env": 15,
             "obs_groups": {name: ["obs"] for name in (*model_names, "rnd_state")},
@@ -927,7 +1166,7 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
         agent_cfg = SimpleNamespace(**cfg, class_name=f"rsl_rl.runners:{runner_class}", device="cpu")
         return create_rsl_rl_runner(env, agent_cfg)
 
-    source = make_runner(3e-4)
+    source = make_runner(3e-4, 3.0)
     source.alg.get_policy()(obs).sum().backward()
     source.alg.optimizer.step()
     if not distillation:
@@ -936,10 +1175,11 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
     source.current_learning_iteration = 17
     checkpoint = str(tmp_path / "model.pt")
     source.save(checkpoint)
-    destination = make_runner(1e-5)
+    destination = make_runner(1e-5, 0.0)
     destination.load(checkpoint, load_cfg=rsl_rl_load_cfg(destination, resume_optimizer_state))
 
     assert destination.current_learning_iteration == source.current_learning_iteration
+    assert destination.env.unwrapped.level.item() == 3.0
     if distillation:
         assert destination.alg.teacher_loaded
     source_state, destination_state = source.alg.save(), destination.alg.save()
@@ -987,7 +1227,7 @@ def test_custom_rsl_models_construct_from_serialized_configs(entry: str, num_act
 
 
 def test_sac_configuration_tracks_native_constructor() -> None:
-    """Typed SAC options match the native constructor arguments and defaults."""
+    """Typed SAC options track the constructor while retaining the task learning rates."""
     import inspect
     from dataclasses import MISSING, fields
 
@@ -1002,4 +1242,9 @@ def test_sac_configuration_tracks_native_constructor() -> None:
     assert {field.name for field in fields(cfg)} - construction == set(parameters) - injected
     for name, parameter in parameters.items():
         if name not in injected and not isinstance(getattr(cfg, name), type(MISSING)):
-            assert getattr(cfg, name) == parameter.default, name
+            expected = (
+                1e-4
+                if name in {"actor_learning_rate", "critic_learning_rate", "alpha_learning_rate"}
+                else parameter.default
+            )
+            assert getattr(cfg, name) == expected, name

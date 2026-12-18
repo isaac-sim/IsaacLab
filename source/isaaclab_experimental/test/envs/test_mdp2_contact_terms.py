@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Parity of the built-in MDP2 contact terms with their MDP1 functions, and capture with contact sensors."""
+"""Parity of the built-in MDP2 contact, terrain, and ray-caster terms with MDP1, and capture with contact sensors."""
 
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2Env, MDP2EnvCfg
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.sensors.ray_caster import NewtonRaycastSensorCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
@@ -23,14 +24,16 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sensors import ContactSensorCfg, patterns
 from isaaclab.sim import SimulationCfg
-from isaaclab.terrains import TerrainImporterCfg
+from isaaclab.terrains import MeshPlaneTerrainCfg, TerrainGeneratorCfg, TerrainImporterCfg
+from isaaclab.utils import math as math_utils
+from isaaclab.utils import replace
 from isaaclab.utils.warp import ProxyArray
 
 import isaaclab_tasks.core.velocity.mdp as velocity_mdp1
 
-pytestmark = [pytest.mark.kitless, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
 
 ROBOT_USD = Path(__file__).parents[3] / "isaaclab_newton/test/assets/data/floating_two_leg.usda"
 NUM_ENVS = 8
@@ -168,38 +171,133 @@ def test_contact_terms_match_mdp1(robot_with_feet: Path):
             "value",
             mdp2.Observation(mdp.feet_air_time, inputs=air_time, params={"threshold": 0.1, "step_dt": mdp2.step_dt}),
         )
+        builder.add_observation(
+            "feet_air_time_positive_biped",
+            "value",
+            mdp2.Observation(
+                mdp.feet_air_time_positive_biped,
+                inputs={
+                    "current_air_time": contact_forces.current_air_time,
+                    "current_contact_time": contact_forces.current_contact_time,
+                    "command": mdp2.commands.forward,
+                    "body_ids": feet,
+                },
+                params={"threshold": 0.1, "overstay_scale": 0.5},
+            ),
+        )
+        builder.add_observation(
+            "feet_air_time_variance",
+            "value",
+            mdp2.Observation(
+                mdp.feet_air_time_variance,
+                inputs={
+                    "last_air_time": contact_forces.last_air_time,
+                    "last_contact_time": contact_forces.last_contact_time,
+                    "command": mdp2.commands.forward,
+                    "body_ids": feet,
+                },
+                params={"max_time": 0.5},
+            ),
+        )
+        builder.add_observation(
+            "feet_slide",
+            "value",
+            mdp2.Observation(
+                mdp.feet_slide,
+                inputs={
+                    "body_com_vel_w": robot.body_com_vel_w,
+                    "net_normal_forces_w_history": contact_forces.net_normal_forces_w_history,
+                    "body_ids": robot.bodies(".*_SHANK"),
+                    "sensor_ids": feet,
+                },
+            ),
+        )
         builder.add_termination(
             "illegal_contact", mdp2.Termination(mdp.illegal_contact, inputs=feet_contacts, params={"threshold": 50.0})
         )
+
+        # World configs that define a feet_slide use differently share its foot matching: with the same feet, each
+        # world reads its own contacts, and different feet fail the build rather than read another foot's sensor.
+        def replicated_feet_slide(*shanks: str) -> mdp2.MDPBuilder:
+            replicated = mdp2.MDPBuilder(env.scene_data.schema)
+            for shank, scale in zip(shanks, (1.0, 2.0)):
+                config = mdp2.MDPBuilder(env.scene_data.schema)
+                inputs = {
+                    "body_com_vel_w": robot.body_com_vel_w,
+                    "net_normal_forces_w_history": contact_forces.net_normal_forces_w_history,
+                    "body_ids": robot.bodies(shank),
+                    "sensor_ids": contact_forces.bodies(shank),
+                }
+                config.add_observation(
+                    "feet_slide", "value", mdp2.Observation(mdp.feet_slide, inputs=inputs, scale=scale)
+                )
+                replicated.replicate(config, NUM_ENVS // 2)
+            return replicated
+
+        mixed = replicated_feet_slide("LF_SHANK", "RH_SHANK").finalize(device=env.device)
+        with pytest.raises(ValueError, match="same feet"):
+            mdp2.startup(mixed, mixed.state(env.scene_data))
+
         # Both backends read the same scene.
-        models = {}
+        models, same_feet = {}, {}
         for backend in ("torch", "warp"):
-            model = builder.finalize(device=env.device, backend=backend, diagnostics=True)
-            state, transition = model.state(env.scene_data), model.transition()
-            mdp2.reset(model, state, ProxyArray(wp.ones(NUM_ENVS, dtype=wp.bool, device=env.device)))
-            models[backend] = model, state, transition
+            for built, source in ((models, builder), (same_feet, replicated_feet_slide(".*_SHANK", ".*_SHANK"))):
+                model = source.finalize(device=env.device, backend=backend, diagnostics=True)
+                state, transition = model.state(env.scene_data), model.transition()
+                mdp2.startup(model, state)  # Runs the init hooks, such as the foot matching of feet_slide.
+                mdp2.reset(model, state, ProxyArray(wp.ones(NUM_ENVS, dtype=wp.bool, device=env.device)))
+                built[backend] = model, state, transition
+        world_scales = torch.tensor([1.0, 2.0], device=env.device).repeat_interleave(NUM_ENVS // 2)
 
         mdp1_env = MDP1Env(env, torch.ones(NUM_ENVS, 3, device=env.device))
         sensor_cfg = SceneEntityCfg("contact_forces", body_names=".*_SHANK")
         sensor_cfg.resolve(env.scene)
+        feet_cfg = SceneEntityCfg("robot", body_names=".*_SHANK")
+        feet_cfg.resolve(env.scene)
 
         env.reset()
-        rewarded = False
+        # Tilted robots land on one foot first, so that their feet step unevenly and every reward is nonzero.
+        articulation = env.scene["robot"]
+        tilt = torch.linspace(-0.3, 0.3, NUM_ENVS, device=env.device)
+        root_pose = articulation.data.root_link_pose_w.torch.clone()
+        root_pose[:, 3:] = math_utils.quat_from_euler_xyz(tilt, tilt.flip(0), torch.zeros_like(tilt))
+        articulation.write_root_pose_to_sim_index(root_pose=root_pose)
+
+        rewards = ("feet_air_time", "feet_air_time_positive_biped", "feet_air_time_variance", "feet_slide")
+        nonzero = dict.fromkeys(rewards, False)
+        ended = False
         for _ in range(40):
             env.step(torch.zeros(NUM_ENVS, env.mdp.action_dim, device=env.device))
             undesired_contacts = mdp1.undesired_contacts(mdp1_env, 1.0, sensor_cfg).float()
-            feet_air_time = velocity_mdp1.feet_air_time(mdp1_env, "forward", sensor_cfg, 0.1)
             illegal_contact = mdp1.illegal_contact(mdp1_env, 50.0, sensor_cfg)
-            rewarded |= bool(feet_air_time.abs().sum() > 0.0)
+            expected = {
+                "feet_air_time": velocity_mdp1.feet_air_time(mdp1_env, "forward", sensor_cfg, 0.1),
+                "feet_air_time_positive_biped": velocity_mdp1.feet_air_time_positive_biped(
+                    mdp1_env, "forward", 0.1, sensor_cfg, overstay_scale=0.5
+                ),
+                "feet_air_time_variance": velocity_mdp1.feet_air_time_variance(mdp1_env, "forward", sensor_cfg, 0.5),
+                "feet_slide": velocity_mdp1.feet_slide(mdp1_env, sensor_cfg, feet_cfg),
+            }
+            for name, value in expected.items():
+                nonzero[name] = nonzero[name] or bool(value.abs().sum() > 0.0)
+            ended |= bool(illegal_contact.any())
 
             for model, state, transition in models.values():
                 mdp2.evaluate(model, state, transition)
+                mdp2.observe(model, state, transition.observations, transition.done)
                 observations = transition.observations
                 torch.testing.assert_close(observations["undesired_contacts"].torch[:, 0], undesired_contacts)
-                torch.testing.assert_close(observations["feet_air_time"].torch[:, 0], feet_air_time)
+                for name, value in expected.items():
+                    torch.testing.assert_close(observations[name].torch[:, 0], value, msg=name)
                 assert torch.equal(transition.termination_terms.torch[:, 0], illegal_contact)
+            for model, state, transition in same_feet.values():
+                mdp2.evaluate(model, state, transition)
+                mdp2.observe(model, state, transition.observations, transition.done)
+                feet_slide = transition.observations["feet_slide"].torch[:, 0]
+                torch.testing.assert_close(feet_slide, world_scales * expected["feet_slide"])
 
-        assert rewarded  # The feet landed during the rollout.
+        assert all(nonzero.values()), nonzero  # The feet landed and slid during the rollout.
+        assert ended  # The feet landed hard enough to end an episode.
 
         # A reset clears the contacts that ended the last episode.
         env.reset()
@@ -242,3 +340,90 @@ def test_contact_task_replays_like_eager_steps(robot_with_feet: Path):
     # Contact physics is not bitwise deterministic, even between eager runs: it differs by about 1e-6.
     assert runs[0][:, :, 0].abs().sum() > 0.0
     torch.testing.assert_close(runs[0], runs[1], atol=1e-4, rtol=1e-4)
+
+
+def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
+    """Both backends promote and demote worlds alike, and move their origins to their new levels."""
+    levels = {}
+    for backend in ("torch", "warp"):
+        cfg = contact_env_cfg(robot_with_feet, backend, capture=False)
+        generator = TerrainGeneratorCfg(
+            size=(4.0, 4.0), num_rows=3, num_cols=2, curriculum=True, sub_terrains={"flat": MeshPlaneTerrainCfg()}
+        )
+        cfg.scene.terrain = TerrainImporterCfg(
+            prim_path="/World/ground", terrain_type="generator", terrain_generator=generator, max_init_terrain_level=0
+        )
+        # MuJoCo does not collide with flat mesh terrains, so Newton's collision pipeline handles the contacts.
+        cfg.sim.physics = NewtonCfg(solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False))
+        scene = mdp2.Entity("scene")
+        distance = {"root_link_pose_w": robot.root_link_pose_w, "env_origins": scene.env_origins}
+        curriculum = mdp2.Event(
+            mdp.terrain_levels,
+            inputs={
+                "distance": mdp2.quantities.distance,
+                "level_origins": scene.level_origins,
+                "demote_distance": mdp2.quantities.demote_distance,
+            },
+            outputs={"env_origins": scene.env_origins},
+            params={"promote_distance": 0.5},
+        )
+        # Commands of 0.5 to 1 m/s over 0.2 s demote worlds that move less than 0.1 to 0.2 m.
+        demote_distance = mdp2.Quantity(
+            mdp.commanded_distance,
+            inputs={"command": mdp2.commands.base_velocity},
+            params={"duration": 0.2, "fraction": 1.0},
+        )
+        task = replace(
+            cfg.task,
+            quantities={
+                "distance": mdp2.Quantity(mdp.distance_from_origin, inputs=distance),
+                "demote_distance": demote_distance,
+            },
+            events={"terrain_levels": curriculum},
+        )
+        env = MDP2Env(replace(cfg, task=task))
+        try:
+            env.reset()
+            articulation = env.scene["robot"]
+            history = [env.state.arrays[mdp2.term_state("events.terrain_levels", "level")].torch.clone()]
+            for shift in (1.0, 1.0, 0.0):  # End two episodes a meter away from the origin, then one at it.
+                pose = articulation.data.root_link_pose_w.torch.clone()
+                pose[:, :2] = env.scene.env_origins[:, :2] + torch.tensor([shift, 0.0], device=env.device)
+                articulation.write_root_pose_to_sim_index(root_pose=pose)
+                env.step(torch.zeros(NUM_ENVS, env.mdp.action_dim, device=env.device))
+                env.reset()
+                level = env.state.arrays[mdp2.term_state("events.terrain_levels", "level")].torch.clone()
+                origins = env.scene_data.data("scene", "level_origins").torch
+                torch.testing.assert_close(env.scene.env_origins, origins[torch.arange(NUM_ENVS), level.long()])
+                history.append(level)
+            levels[backend] = torch.stack(history)
+        finally:
+            env.close()
+    torch.testing.assert_close(levels["torch"], levels["warp"])
+    assert levels["warp"].tolist() == [[level] * NUM_ENVS for level in (0, 1, 2, 1)]
+
+
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_height_scan_matches_mdp1(robot_with_feet: Path, backend: str):
+    """The height scan of a Newton ray caster on the falling robots matches MDP1's."""
+    cfg = contact_env_cfg(robot_with_feet, backend, capture=True)
+    cfg.scene.height_scanner = NewtonRaycastSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/base",
+        offset=NewtonRaycastSensorCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
+        ray_alignment="yaw",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.2, size=[0.6, 0.4]),
+        global_world_only=True,
+    )
+    scanner = mdp2.Entity("height_scanner")
+    scan = {"pos_w": scanner.pos_w, "ray_hits_w": scanner.ray_hits_w}
+    observations = {"scan": {"height_scan": mdp2.Observation(mdp.height_scan, inputs=scan, params={"offset": 0.5})}}
+    env = MDP2Env(replace(cfg, task=replace(cfg.task, observations=observations)))
+    try:
+        env.reset()
+        for _ in range(5):
+            env.step(torch.zeros(NUM_ENVS, env.mdp.action_dim, device=env.device))
+            expected = mdp1.height_scan(MDP1Env(env, None), SceneEntityCfg("height_scanner"))
+            torch.testing.assert_close(env.transition.observations["scan"].torch, expected)
+        assert expected.min() > 0.0  # The rays hit the ground, below the robots' bases.
+    finally:
+        env.close()

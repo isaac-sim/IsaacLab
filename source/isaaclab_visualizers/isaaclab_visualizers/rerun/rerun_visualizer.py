@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import atexit
-import contextlib
-import inspect
 import logging
 import socket
+import subprocess
+import sys
+import time
 import warnings
 import webbrowser
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
@@ -21,6 +23,7 @@ import newton
 import numpy as np
 import rerun as rr
 import rerun.blueprint as rrb
+import rerun_cli
 import warp as wp
 from isaaclab_newton.physics import NewtonBackendCfg
 from newton.viewer import ViewerRerun
@@ -47,6 +50,41 @@ _BACKEND_DISPLAY_NAMES = {
 }
 
 
+def _start_loopback_server(grpc_port: int, web_port: int) -> subprocess.Popen:
+    """Start the bundled CLI because the Python serving APIs bind to all interfaces."""
+    binary = Path(rerun_cli.__file__).with_name("rerun.exe" if sys.platform == "win32" else "rerun")
+    process = subprocess.Popen(
+        [
+            str(binary),
+            "--serve-web",
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            str(grpc_port),
+            "--web-viewer-port",
+            str(web_port),
+        ]
+    )
+    try:
+        deadline = time.monotonic() + 10
+        for port in (grpc_port, web_port):
+            while True:
+                if process.poll() is not None:
+                    raise RuntimeError(f"Rerun server exited with status {process.returncode}")
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                        break
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(f"Rerun server did not start on port {port}") from exc
+                    time.sleep(0.05)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    return process
+
+
 class NewtonViewerRerun(ViewerRerun):
     """Wrapper around Newton's ViewerRerun with rendering pause controls."""
 
@@ -55,31 +93,38 @@ class NewtonViewerRerun(ViewerRerun):
     #: default single view.
     _live_plot_manager_names: list[str]
 
-    def __init__(self, *args, open_browser: bool = False, streaming_view: bool = False, **kwargs):
+    def __init__(self, *args, streaming_view: bool = False, **kwargs):
         """Initialize viewer wrapper and Isaac Lab pause state."""
         self._live_plot_manager_names = []
         self._instance_appearance: dict[str, tuple[np.ndarray | None, np.ndarray | None]] = {}
         self._camera_pose: tuple | None = None
         self._streaming_view_active = streaming_view
-        if open_browser:
-            super().__init__(*args, **kwargs)
-        else:
-            original_serve_web_viewer = rr.serve_web_viewer
-
-            # Rerun Viewer launches a browser automatically, so here we suppress that behavior
-            def _serve_web_viewer_without_browser(*serve_args, **serve_kwargs):
-                with contextlib.suppress(TypeError, ValueError):
-                    supports_open_browser = "open_browser" in inspect.signature(original_serve_web_viewer).parameters
-                    if supports_open_browser:
-                        serve_kwargs.setdefault("open_browser", False)
-                return original_serve_web_viewer(*serve_args, **serve_kwargs)
-
-            with contextlib.ExitStack() as stack:
-                rr.serve_web_viewer = _serve_web_viewer_without_browser
-                stack.callback(setattr, rr, "serve_web_viewer", original_serve_web_viewer)
+        if kwargs.get("serve_web_viewer"):
+            grpc_port = kwargs["grpc_port"]
+            address = f"rerun+http://127.0.0.1:{grpc_port}/proxy"
+            server = _start_loopback_server(grpc_port, kwargs["web_port"])
+            try:
+                kwargs.update(address=address, serve_web_viewer=False)
                 super().__init__(*args, **kwargs)
+            except BaseException:
+                server.kill()
+                server.wait()
+                raise
+            # Newton closes the owned process when the viewer shuts down.
+            self._viewer_process = server
+            self._grpc_server_uri = address
+        else:
+            super().__init__(*args, **kwargs)
         self._paused_rendering = False
         self._reset_requested = False
+
+    def close(self) -> None:
+        """Flush the recording before Newton stops the local server."""
+        try:
+            if self._viewer_process is not None:
+                rr.disconnect()
+        finally:
+            super().close()
 
     def _get_blueprint(self):
         """Return a Rerun blueprint.
@@ -207,8 +252,8 @@ class NewtonViewerRerun(ViewerRerun):
 class RerunVisualizer(BaseVisualizer):
     """Rerun visualizer for Isaac Lab.
 
-    .. deprecated:: 3.2.0
-        The Rerun visualizer will be removed in Isaac Lab 3.3. Use the Viser visualizer (``--viz viser``)
+    .. deprecated:: 3.1.0
+        The Rerun visualizer will be removed in Isaac Lab 3.2. Use the Viser visualizer (``--viz viser``)
         instead.
     """
 
@@ -219,7 +264,7 @@ class RerunVisualizer(BaseVisualizer):
             cfg: Rerun visualizer configuration.
         """
         warnings.warn(
-            "The Rerun visualizer is deprecated in Isaac Lab 3.2 and will be removed in Isaac Lab 3.3. "
+            "The Rerun visualizer is deprecated in Isaac Lab 3.1 and will be removed in Isaac Lab 3.2. "
             "Use the Viser visualizer instead (--viz viser, or VisualizerCfg(backend=ViserBackendCfg())).",
             FutureWarning,
             stacklevel=2,
@@ -250,22 +295,27 @@ class RerunVisualizer(BaseVisualizer):
 
         grpc_port = int(self.cfg.backend.grpc_port)
         web_port = int(self.cfg.backend.web_port)
-        bind_address = self.cfg.backend.bind_address or "0.0.0.0"
-        viewer_host = "127.0.0.1" if bind_address in ("0.0.0.0", "localhost") else bind_address
-        rerun_address = f"rerun+http://{viewer_host}:{grpc_port}/proxy"
+        if self.cfg.backend.bind_address not in (None, "127.0.0.1", "localhost"):
+            raise ValueError("Rerun requires loopback. Forward the web and gRPC ports for remote access.")
+        viewer_host = "127.0.0.1"
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(0.2)
-            start_server_in_viewer = sock.connect_ex((viewer_host, grpc_port)) != 0
-        if start_server_in_viewer:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                try:
-                    sock.bind((viewer_host, web_port))
-                except OSError as error:
-                    raise RuntimeError(
-                        f"Rerun web port {web_port} is in use. Free the port or choose a different `web_port`."
-                    ) from error
-        else:
+            start_server_in_viewer = not grpc_port or sock.connect_ex((viewer_host, grpc_port)) != 0
+            if not grpc_port:
+                sock.bind((viewer_host, 0))
+                grpc_port = sock.getsockname()[1]
+            if start_server_in_viewer:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as web_socket:
+                    try:
+                        web_socket.bind((viewer_host, web_port))
+                        if not web_port:
+                            web_port = web_socket.getsockname()[1]
+                    except OSError as error:
+                        raise RuntimeError(
+                            f"Rerun web port {web_port} is in use. Free the port or choose a different `web_port`."
+                        ) from error
+        if not start_server_in_viewer:
+            rerun_address = f"rerun+http://127.0.0.1:{grpc_port}/proxy"
             logger.info("[RerunVisualizer] Reusing existing rerun server at %s.", rerun_address)
 
         self._viewer = NewtonViewerRerun(
@@ -277,16 +327,15 @@ class RerunVisualizer(BaseVisualizer):
             keep_historical_data=self.cfg.backend.keep_historical_data,
             keep_scalar_history=self.cfg.backend.keep_scalar_history or self.cfg.enable_live_plots,
             record_to_rrd=self.cfg.backend.record_to_rrd,
-            open_browser=self.cfg.backend.open_browser,
             streaming_view=(self.current_image_view is not None and self.current_image_view.camera is not None),
         )
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
         if start_server_in_viewer:
             rerun_address = self._viewer._grpc_server_uri
-        viewer_url = f"http://{viewer_host}:{web_port}/?url={quote(rerun_address, safe=':/')}"
+        viewer_url = f"http://127.0.0.1:{web_port}/?url={quote(rerun_address, safe=':/')}"
         print()
         self._log_viewer_url("RerunVisualizer", viewer_url)
-        if self.cfg.backend.open_browser and not start_server_in_viewer:
+        if self.cfg.backend.open_browser:
             try:
                 if not webbrowser.open_new_tab(viewer_url):
                     logger.info("[RerunVisualizer] Could not auto-open browser tab. Open manually: %s", viewer_url)
@@ -313,8 +362,8 @@ class RerunVisualizer(BaseVisualizer):
                 ("lookat", self.cfg.lookat),
                 ("focal_length", f"{self.cfg.focal_length} (not applied: Rerun EyeControls3D has no FOV field)"),
                 ("num_visualized_envs", num_visualized_envs),
-                ("endpoint", f"http://{viewer_host}:{web_port}"),
-                ("bind_address", bind_address),
+                ("endpoint", f"http://127.0.0.1:{web_port}"),
+                ("bind_address", viewer_host),
                 ("grpc_port", grpc_port),
                 ("web_port", web_port),
                 ("open_browser", self.cfg.backend.open_browser),

@@ -61,6 +61,40 @@ def is_normals_like(data_type: str) -> bool:
 
 
 """
+Pre-processing.
+"""
+
+
+def resize_images(
+    image: torch.Tensor,
+    height: int | None = None,
+    width: int | None = None,
+) -> torch.Tensor:
+    """Bilinearly resize a BHWC image batch on its existing device.
+
+    Args:
+        image: Four-dimensional ``(B, H, W, C)`` uint8 or floating-point images.
+        height: Output height, or None to retain the input height.
+        width: Output width, or None to retain the input width.
+
+    Returns:
+        Images with shape ``(B, height, width, C)``, preserving dtype and device.
+        Matching dimensions return the original tensor; resizing allocates new storage.
+        Integer pixels are rounded to nearest before conversion back to uint8.
+        Callers that mutate borrowed output must clone it first.
+    """
+    size = (image.shape[1] if height is None else height, image.shape[2] if width is None else width)
+    if image.shape[1:3] == size:
+        return image
+    resized = torch.nn.functional.interpolate(
+        image.permute(0, 3, 1, 2).float(), size=size, mode="bilinear", align_corners=False, antialias=True
+    ).permute(0, 2, 3, 1)
+    if image.dtype == torch.uint8:
+        resized = resized.round().clamp(0, 255)
+    return resized.to(image.dtype)
+
+
+"""
 Normalizers.
 """
 
@@ -140,10 +174,13 @@ def normalize_depth(
         A new float image; metric [m] unless a rescaling is selected.
 
     Raises:
-        ValueError: If both ``max_depth`` and ``tanh_scale`` are set.
+        ValueError: If both rescalings are set, or the selected scale is not positive and finite.
     """
     if max_depth is not None and tanh_scale is not None:
         raise ValueError("Set at most one of max_depth and tanh_scale.")
+    for name, scale in (("max_depth", max_depth), ("tanh_scale", tanh_scale)):
+        if scale is not None and not (scale > 0.0 and isfinite(scale)):
+            raise ValueError(f"{name} must be positive and finite, received {scale}.")
     images = torch.nan_to_num(images, nan=invalid_value, posinf=invalid_value, neginf=invalid_value)
     if max_depth is not None:
         images.clamp_(max=max_depth).div_(max_depth)
@@ -554,7 +591,14 @@ def make_camera_output_grid(images: torch.Tensor) -> torch.Tensor:
 
 
 _CAMERA_CHANNEL_KEYS = {
-    "rgb": ("rgb", "rgba", "simple_shading_full_mdl"),
+    "rgb": (
+        "rgb",
+        "rgba",
+        "simple_shading_full_mdl",
+        "albedo",
+        "simple_shading_diffuse_mdl",
+        "simple_shading_constant_diffuse",
+    ),
     "depth": ("depth", "distance_to_image_plane"),
     "segmentation": ("semantic_segmentation", "instance_segmentation"),
     "normals": ("normals",),
@@ -589,6 +633,37 @@ def sensor_key_for_gt_type(
     if not required:
         return None
     raise KeyError(f"No sensor output found for GT type {gt_type!r}. Tried {keys}; available: {sorted(available_keys)}")
+
+
+DISPLAY_CHANNELS = ("rgb", "depth", "normals", "segmentation")
+"""Display channels in the order a viewer lists them; each has a colorizing kernel in :func:`compose_image`."""
+
+
+def display_channels(available_keys) -> tuple[str, ...]:
+    """Return the display channels a sensor can show, in :data:`DISPLAY_CHANNELS` order.
+
+    Args:
+        available_keys: Output names of the sensor, such as its ``data_types``.
+
+    Returns:
+        The channels among rgb, depth, normals, and segmentation that the sensor provides.
+    """
+    keys = frozenset(available_keys)
+    return tuple(c for c in DISPLAY_CHANNELS if sensor_key_for_gt_type(c, keys, required=False) is not None)
+
+
+def resolve_display_channels(requested, available_keys) -> tuple[str, ...]:
+    """Choose the channels to show for a sensor: the requested ones it provides, else its first channel.
+
+    Args:
+        requested: Channels asked for, in display order.
+        available_keys: Output names of the sensor, such as its ``data_types``.
+
+    Returns:
+        The channels to show, or an empty tuple when the sensor provides nothing a viewer can display.
+    """
+    provided = display_channels(available_keys)
+    return tuple(c for c in requested if c in provided) or provided[:1]
 
 
 def compose_image(

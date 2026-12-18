@@ -3,16 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import inspect
 import math
 import warnings
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import (
+from isaaclab_ov.sim.schemas import (
     PhysxArticulationRootPropertiesCfg,
     PhysxCollisionCfg,
     PhysxCollisionPropertiesCfg,
@@ -20,7 +16,7 @@ from isaaclab_isaacsim.sim.schemas import (
     PhysxJointDrivePropertiesCfg,
     PhysxRigidBodyPropertiesCfg,
 )
-from isaaclab_isaacsim.sim.spawners.materials import (
+from isaaclab_ov.sim.spawners.materials import (
     PhysxRigidBodyMaterialCfg,
     PhysxSurfaceDeformableBodyMaterialCfg,
 )
@@ -34,7 +30,10 @@ from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg, spawn_rigi
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.string import to_camel_case
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -44,8 +43,7 @@ def setup_simulation():
     sim_utils.create_new_stage()
     # Simulation time-step
     dt = 0.1
-    # Load kit helper
-    sim = SimulationContext(SimulationCfg(dt=dt))
+    sim = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     # Set some default values for test
     arti_cfg = schemas.ArticulationRootPropertiesCfg(
         enabled_self_collisions=False,
@@ -554,7 +552,7 @@ def test_physx_convex_hull_writes_tuning_attrs(setup_simulation):
     """Setting tuning fields on ``PhysxConvexHullPropertiesCfg`` authors the
     ``physxConvexHullCollision:*`` namespaced attributes AND applies
     ``PhysxConvexHullCollisionAPI``."""
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     from pxr import UsdGeom
 
@@ -578,7 +576,7 @@ def test_physx_convex_hull_no_physx_schema_when_no_tuning_fields_set(setup_simul
     """Regression: ``PhysxConvexHullPropertiesCfg()`` with all tuning fields None must NOT
     apply ``PhysxConvexHullCollisionAPI``. The approximation token is still authored on the
     standard ``UsdPhysics.MeshCollisionAPI``."""
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     from pxr import UsdGeom
 
@@ -608,7 +606,7 @@ def test_bounding_cube_default_token(setup_simulation):
 def test_usd_api_physx_api_attrs_deprecated(setup_simulation):
     """Reading ``cfg.usd_api`` and ``cfg.physx_api`` on the new mesh cfgs emits a
     DeprecationWarning and returns the legacy-mapped string value."""
-    from isaaclab_isaacsim.sim.schemas import PhysxConvexHullPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxConvexHullPropertiesCfg
 
     cfg = PhysxConvexHullPropertiesCfg()
 
@@ -1059,51 +1057,3 @@ def _validate_joint_drive_properties_on_prim(prim_path: str, joint_cfg, verbose:
                     )
             elif verbose:
                 print(f"Skipping prim {joint_prim.GetPrimPath()} as it is not a joint drive api.")
-
-
-@pytest.mark.isaacsim_ci
-@pytest.mark.parametrize("kind", ["volume", "surface"])
-def test_physx_deformable_fragments(setup_simulation, kind):
-    """Create OmniPhysics rest/bind poses and compose PhysX body and material fragments."""
-    from isaaclab_isaacsim.physics import PhysxManager
-    from isaaclab_isaacsim.sim.schemas import PhysxDeformableBodyCfg, PhysxSurfaceDeformableBodyCfg
-    from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableMaterialCfg, PhysxSurfaceDeformableMaterialCfg
-
-    from pxr import Usd, UsdGeom
-
-    from isaaclab.sim.spawners.materials import spawn_physics_material_from_fragments
-
-    stage = Usd.Stage.CreateInMemory()
-    body = UsdGeom.Xform.Define(stage, "/Body").GetPrim()
-    visual = UsdGeom.Mesh.Define(stage, "/Body/visual")
-    visual.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
-    mesh = UsdGeom.TetMesh.Define(stage, "/Body/sim") if kind == "volume" else UsdGeom.Mesh.Define(stage, "/Body/sim")
-    mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
-    if kind == "volume":
-        mesh.CreateTetVertexIndicesAttr([(0, 1, 2, 3)])
-    else:
-        mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
-        mesh.CreateFaceVertexCountsAttr([3])
-    PhysxManager.setup_deformable_body(body, kind, mesh.GetPrim(), visual.GetPrim())
-    assert body.HasAPI("OmniPhysicsDeformableBodyAPI")
-    assert mesh.GetPrim().HasAPI(f"OmniPhysics{kind.title()}DeformableSimAPI")
-    assert mesh.GetPrim().GetAttribute("omniphysics:restShapePoints").Get() == mesh.GetPointsAttr().Get()
-    rest_indices = "restTetVtxIndices" if kind == "volume" else "restTriVtxIndices"
-    assert len(mesh.GetPrim().GetAttribute("omniphysics:" + rest_indices).Get()) == 1
-    assert (
-        visual.GetPrim().GetAttribute("deformablePose:default:omniphysics:points").Get() == visual.GetPointsAttr().Get()
-    )
-    body_cfg = PhysxDeformableBodyCfg(solver_position_iteration_count=32, linear_damping=0.1)
-    assert body_cfg.func(body_cfg, "/Body", stage)
-    assert body.GetAttribute("physxDeformableBody:solverPositionIterationCount").Get() == 32
-    assert body.GetAttribute("physxDeformableBody:linearDamping").Get() == pytest.approx(0.1)
-    materials = [PhysxDeformableMaterialCfg(elasticity_damping=0.005)]
-    if kind == "surface":
-        surface_cfg = PhysxSurfaceDeformableBodyCfg(collision_pair_update_frequency=2)
-        assert surface_cfg.func(surface_cfg, "/Body", stage)
-        assert body.GetAttribute("physxDeformableBody:collisionPairUpdateFrequency").Get() == 2
-        materials.append(PhysxSurfaceDeformableMaterialCfg(bend_damping=0.1))
-    material = spawn_physics_material_from_fragments("/Material", materials, stage)
-    assert material.GetAttribute("physxDeformableMaterial:elasticityDamping").Get() == pytest.approx(0.005)
-    if kind == "surface":
-        assert material.GetAttribute("physxDeformableMaterial:bendDamping").Get() == pytest.approx(0.1)

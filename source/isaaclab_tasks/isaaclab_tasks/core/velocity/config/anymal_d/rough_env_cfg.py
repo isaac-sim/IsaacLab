@@ -18,6 +18,7 @@ class AnymalDRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        self.sim.visualizer_cfgs.cameras[0].eye = (2.0, -3.0, 1.4)
 
         self.sim.physics.newton_steel.solver_cfg.iterations = 16
         # scene
@@ -27,3 +28,7 @@ class AnymalDRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             spawn=replace(ANYMAL_D_CFG.spawn, variants={"Colliders": "minimal"}),
             init_state=replace(ANYMAL_D_CFG.init_state, pos=(0.0, 0.0, 0.65)),
         )
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(base|.*_FOOT)"
+        # the minimal colliders leave the thighs without colliders, so their undesired contacts are always zero
+        self.rewards.undesired_contacts = None

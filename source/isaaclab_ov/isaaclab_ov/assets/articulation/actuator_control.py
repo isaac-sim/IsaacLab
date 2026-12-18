@@ -16,7 +16,7 @@ import warp as wp
 from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
-from isaaclab.actuators.newton.adapter import LightArticulationView, NewtonActuatorSelection
+from isaaclab.actuators.newton.adapter import NewtonActuatorSelection
 from isaaclab.actuators.newton.physx_runtime import PhysxActuatorRuntime
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.sim.schemas.schemas_actuators import validate_newton_native_actuator_cfgs
@@ -78,15 +78,7 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
     def finalize_native_actuators(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
         if not self._native_actuator_path_active or self._actuator_runtime is None:
             return None
-        self._actuator_runtime.finalize(collection)
-        adapter = self._actuator_runtime.adapter
-        if adapter is None:
-            return None
-        articulation = self._articulation
-        return NewtonActuatorSelection(
-            view=LightArticulationView(articulation.num_instances, articulation.num_joints, articulation.device),
-            actuators=adapter.actuators,
-        )
+        return self._actuator_runtime.finalize(collection)
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         if not self._native_actuator_path_active or self._actuator_runtime is None:
@@ -128,21 +120,25 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
 
     def submit_commands(self, collection: ActuatorCollection) -> None:
         articulation = self._articulation
-        # Submit the processed effort command, not telemetry that includes the implicit PD estimate.
-        # The native runtime similarly provides effort without the implicit-drive estimate.
         write_effort = articulation._can_write_effort
-        # position and velocity targets only for implicit actuators.
         write_pos = articulation._has_implicit_actuators and articulation._can_write_pos_target
         write_vel = articulation._has_implicit_actuators and articulation._can_write_vel_target
-        user_effort = collection._joint_effort_target_sim
         if self._actuator_runtime is not None:
+            # Native execution bypasses Lab's processed buffers and merges effort in the wrapper.
             user_effort = self._actuator_runtime.wrapper.joint_f_2d
+            user_pos_target = collection._joint_pos_target
+            user_vel_target = collection._joint_vel_target
+        else:
+            # Processed effort excludes the implicit-drive estimate reported in telemetry.
+            user_effort = collection._joint_effort_target_sim
+            user_pos_target = collection._joint_pos_target_sim
+            user_vel_target = collection._joint_vel_target_sim
         if articulation.data.has_joint_ordering:
             if write_effort or write_pos or write_vel:
                 ordering_kernels.launch_reorder_joint_targets_user_to_backend(
                     user_effort=user_effort,
-                    user_pos_target=collection._joint_pos_target,
-                    user_vel_target=collection._joint_vel_target,
+                    user_pos_target=user_pos_target,
+                    user_vel_target=user_vel_target,
                     backend_to_user=articulation.data.joint_ordering.backend_to_user,
                     write_effort=write_effort,
                     write_pos_target=write_pos,
@@ -159,8 +155,8 @@ class OvPhysxActuatorControl(ArticulationActuatorControl):
             vel_target = articulation._joint_vel_target_backend
         else:
             effort = user_effort
-            pos_target = collection._joint_pos_target
-            vel_target = collection._joint_vel_target
+            pos_target = user_pos_target
+            vel_target = user_vel_target
         if write_effort:
             articulation._root_view.set_attribute(TT.DOF_ACTUATION_FORCE, effort)
         if write_pos:

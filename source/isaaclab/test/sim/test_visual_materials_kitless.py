@@ -17,8 +17,6 @@ from isaaclab.sim.spawners.meshes.meshes_cfg import MeshRectangleCfg
 from isaaclab.sim.utils.prims import bind_visual_material
 from isaaclab.utils.assets import NVIDIA_NUCLEUS_DIR
 
-pytestmark = pytest.mark.kitless
-
 
 @pytest.fixture
 def stage():
@@ -45,6 +43,19 @@ def test_spawn_preview_surface_without_kit(stage):
     assert shader.GetOutput("displacement").GetTypeName() == Sdf.ValueTypeNames.Token
     assert material.GetSurfaceOutput().HasConnectedSource()
     assert material.GetDisplacementOutput().HasConnectedSource()
+
+
+def test_preview_surface_reads_diffuse_color_from_a_primvar(stage):
+    """A diffuse color primvar, such as a mesh's vertex colors, drives the diffuse input."""
+    cfg = PreviewSurfaceCfg(diffuse_color_primvar="displayColor")
+
+    shader = UsdShade.Shader(visual_materials.spawn_preview_surface("/Looks/VertexColors", cfg))
+
+    (source,) = shader.GetInput("diffuseColor").GetConnectedSources()[0]
+    reader = UsdShade.Shader(source.source.GetPrim())
+    assert reader.GetIdAttr().Get() == "UsdPrimvarReader_float3"
+    assert reader.GetInput("varname").Get() == "displayColor"
+    assert not shader.GetInput("diffuseColorPrimvar")
 
 
 def test_spawn_and_bind_mdl_material_without_kit(stage):
@@ -183,3 +194,20 @@ def test_visual_material_spawners_do_not_depend_on_kit_commands():
     for module in (sim_utils, sim_utils.spawners, sim_utils.spawners.materials, visual_materials):
         assert not hasattr(module, "modify_visual_material")
         assert "_author_material_inputs" not in getattr(module, "__all__", ())
+
+
+def test_usd_file_spawn_binds_visual_material_without_kit(stage, tmp_path):
+    """A visual material on a USD file spawn must not be skipped when Kit is absent."""
+    asset = tmp_path / "asset.usda"
+    source = Usd.Stage.CreateNew(str(asset))
+    UsdGeom.Xform.Define(source, "/Asset")
+    UsdGeom.Cube.Define(source, "/Asset/Cube")
+    source.SetDefaultPrim(source.GetPrimAtPath("/Asset"))
+    source.Save()
+    cfg = UsdFileCfg(usd_path=str(asset), visual_material=PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0)))
+
+    cfg.func("/World/Proto", cfg)
+
+    material, _ = UsdShade.MaterialBindingAPI(stage.GetPrimAtPath("/World/Proto")).ComputeBoundMaterial()
+    shader, _, _ = material.ComputeSurfaceSource()
+    assert tuple(shader.GetInput("diffuseColor").Get()) == (0.0, 1.0, 0.0)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import tomllib
+import yaml
 
 from docker.utils import volume_mounts
 
@@ -66,21 +67,16 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
     assert f"COPY --from=cuda /usr/local/cuda-{major}.{minor}/ /usr/local/cuda-{major}.{minor}/" in text
     assert f"ENV CUDA_HOME=/usr/local/cuda-{major}.{minor}" in text
     assert "ENV PATH=${CUDA_HOME}/bin:${PATH}" in text
-    # System CUDA libraries must not replace Kit's libraries or shadow the locked wheels.
+    # System CUDA libraries must not shadow the locked wheels.
     assert not re.search(r"^ENV LD_LIBRARY_PATH=.*\$\{CUDA_HOME\}", text, re.MULTILINE)
     assert not re.search(r"^\s+(?:libcudnn|libcusparselt|libnccl|libnvjitlink)\S*\s", text, re.MULTILINE)
 
 
-def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
-    """The kit-less image installs its runtime features and importers without the full Isaac Sim runtime."""
-    dockerfile_text = (DOCKER_DIR / "Dockerfile.kitless").read_text(encoding="utf-8")
-    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
-        extras = tomllib.load(file)["project"]["optional-dependencies"]
+@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.kitless", "Dockerfile.curobo"])
+def test_standalone_images_use_system_python_outside_checkout(dockerfile_name: str) -> None:
+    """Both images build the venv with system Python and keep it outside the checkout mount."""
+    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
 
-    assert "uv sync --frozen --inexact --extra all --extra importers" in dockerfile_text
-    assert "importers" in extras
-    # ``all`` must not drag in the Isaac Sim runtime, or the kit-less image means nothing.
-    assert "isaacsim" not in "".join(extras["all"])
     # The interpreter must sit outside ISAACLAB_PATH. CI bind-mounts the checkout over that path,
     # so a venv beneath it is masked and uv run isaaclab execs a missing interpreter (exit 127).
     assert "ARG VENV_PATH_ARG=/opt/isaaclab-venv" in dockerfile_text
@@ -90,6 +86,24 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
     # dangling. The image must pin uv to the system interpreter.
     assert "ENV UV_PYTHON=/usr/bin/python3.12" in dockerfile_text
     assert "ENV UV_PYTHON_PREFERENCE=only-system" in dockerfile_text
+
+
+def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
+    """The kit-less image installs its runtime features and importers without the full Isaac Sim runtime."""
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.kitless").read_text(encoding="utf-8")
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        extras = tomllib.load(file)["project"]["optional-dependencies"]
+
+    # Publishing uses the Dockerfile default, while CI passes the parent explicitly.
+    action = REPO_ROOT / ".github/actions/ecr-build-push-pull/action.yml"
+    inputs = yaml.safe_load(action.read_text(encoding="utf-8"))["inputs"]
+    ci_parent = f"{inputs['isaacsim-base-image']['default']}:{inputs['isaacsim-version']['default']}"
+    assert f"ARG BASE_IMAGE_ARG={ci_parent}" in dockerfile_text.splitlines()
+
+    assert "uv sync --frozen --inexact --extra all --extra importers" in dockerfile_text
+    assert "importers" in extras
+    # ``all`` must not drag in the Isaac Sim runtime, or the kit-less image means nothing.
+    assert "isaacsim" not in "".join(extras["all"])
     assert "'isaacsim' not in names" in dockerfile_text
     assert "'isaacsim-asset-isolated' in names" in dockerfile_text
     assert "'ovphysx' in names" in dockerfile_text
@@ -106,18 +120,9 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
         )
 
 
-def test_container_test_runner_only_links_an_actual_isaac_sim_runtime():
-    """Cache mount points under /isaac-sim must not masquerade as an Isaac Sim installation."""
-    runner_text = (REPO_ROOT / ".github/actions/run-tests/run_tests.sh").read_text(encoding="utf-8")
-    guarded_link = re.compile(r"if \[ -x /isaac-sim/python\.sh \]; then\s+ln -s /isaac-sim _isaac_sim;?\s+fi")
-
-    assert guarded_link.search(runner_text)
-    assert runner_text.count("ln -s /isaac-sim _isaac_sim") == 1
-
-
 NONROOT_VOLUME_DOCKERFILES = {
     "Dockerfile.base": "x-default-isaac-lab-volumes",
-    "Dockerfile.curobo": "x-default-isaac-lab-volumes",
+    "Dockerfile.curobo": "x-kitless-isaac-lab-volumes",
     "Dockerfile.kitless": "x-kitless-isaac-lab-volumes",
 }
 
@@ -168,15 +173,11 @@ def test_dockerfile_prepares_volume_mounts_from_compose(dockerfile_name: str, vo
         assert f"--volumes_key {volumes_key}" in text
 
 
-@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.base", "Dockerfile.curobo"])
-def test_isaac_sim_dockerfiles_configure_writable_omnihub(dockerfile_name: str):
-    """OmniHub can start and write its cache as the runtime user."""
-    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
+def test_base_dockerfile_configures_writable_omnihub():
+    """OmniHub can start and write its cache as the Isaac Sim base image's runtime user."""
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
 
     chown_block = re.search(r"chown -R isaaclab:isaaclab((?:\s*\\\s*\S+)+)", dockerfile_text)
-    assert chown_block, f"{dockerfile_name} has no 'chown -R isaaclab:isaaclab' block"
+    assert chown_block, "Dockerfile.base has no 'chown -R isaaclab:isaaclab' block"
     assert "/var/cache/hub" in chown_block.group(1)
-
-    assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE), (
-        f"{dockerfile_name} must set 'ENV HUB__ARGS__DETECT_ONLY=false' exactly"
-    )
+    assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE)

@@ -138,7 +138,7 @@ html[data-theme="dark"] .environment-browser {
     padding: 0.35rem 2rem 0.35rem 0.6rem;
 }
 
-.environment-task-field select {
+.environment-task-field :is(select, .select-picker) {
     width: 100%;
     min-width: 14rem;
 }
@@ -213,9 +213,6 @@ html[data-theme="dark"] .environment-browser {
 }
 
 .environment-non-rl-note {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
     margin: 1rem 0 0;
     padding: 0.65rem 0.8rem;
     border-left: 3px solid var(--pst-color-info);
@@ -228,6 +225,7 @@ html[data-theme="dark"] .environment-browser {
 }
 
 .environment-non-rl-note i {
+    margin-right: 0.5rem;
     color: var(--pst-color-info);
 }
 
@@ -469,7 +467,8 @@ html[data-theme="dark"] .environment-browser {
     text-align: left;
 }
 
-.environment-task-card-select > img {
+.environment-task-card-select > img,
+.environment-task-card-select > video {
     display: block;
     width: 100%;
     aspect-ratio: 16 / 10;
@@ -863,9 +862,18 @@ html[data-theme="dark"] .environment-browser {
     }
 
     .environment-inline-field select,
-    .environment-task-field select {
+    .environment-task-field :is(select, .select-picker) {
         min-width: 0;
         width: 100%;
+    }
+
+    /* The task list spans the whole row, label included, so its entries wrap less. */
+    .environment-task-field {
+        position: relative;
+    }
+
+    .environment-task-field .select-picker {
+        position: static;
     }
 
     .environment-copy-button {

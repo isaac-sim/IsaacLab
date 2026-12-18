@@ -18,8 +18,11 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
     DifferentialInverseKinematicsActionCfg,
+    FixedTendonPositionActionCfg,
     JointEffortActionCfg,
+    JointPositionActionCfg,
     JointPositionToLimitsActionCfg,
+    JointVelocityActionCfg,
     OperationalSpaceControllerActionCfg,
 )
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
@@ -50,7 +53,10 @@ class _JointIds:
 
 
 def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) -> SimpleNamespace:
-    """Create a minimal environment whose robot resolves every joint query to ``joint_names``."""
+    """Create a minimal environment whose robot resolves every joint query to ``joint_names``.
+
+    Tendon queries resolve to one tendon per joint, named after it with a ``_tendon`` suffix.
+    """
     if joint_names is None:
         joint_names = JOINT_NAMES
 
@@ -58,9 +64,14 @@ def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) ->
         joint_ids = _JointIds(len(joint_names)) if as_proxy else list(range(len(joint_names)))
         return joint_ids, list(joint_names)
 
+    def find_fixed_tendons(_names, **kwargs):
+        tendon_ids, names = find_joints(_names, **kwargs)
+        return tendon_ids, [f"{name}_tendon" for name in names]
+
     robot = SimpleNamespace(
         num_joints=len(joint_names),
         find_joints=find_joints,
+        find_fixed_tendons=find_fixed_tendons,
         find_bodies=lambda _name: ([len(joint_names)], ["tool"]),
         num_base_dofs=0,
         is_fixed_base=True,
@@ -287,6 +298,21 @@ def test_osc_controller_limits_bound_clip() -> None:
 
 
 @pytest.mark.parametrize(
+    "cfg, expected",
+    [
+        (JointEffortActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
+        (JointPositionToLimitsActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
+        (FixedTendonPositionActionCfg(asset_name="robot", tendon_names=[".*"]), ["b_tendon", "a_tendon"]),
+    ],
+)
+def test_action_names_name_each_action_component(cfg, expected) -> None:
+    """Joint and tendon actions name each component by its resolved element."""
+    action = cfg.class_type(cfg, _make_env(["b", "a"]))
+
+    assert action.action_names == expected
+
+
+@pytest.mark.parametrize(
     "action_cls, cfg",
     [
         (
@@ -328,3 +354,28 @@ def test_subclass_overriding_action_methods_does_not_inherit_is_graphable() -> N
     assert not Processes.is_graphable
     assert Declares.is_graphable
     assert Inherits.is_graphable
+
+
+@pytest.mark.parametrize(
+    ("cfg_type", "default_name", "sign"),
+    [(JointPositionActionCfg, "default_joint_pos", 1.0), (JointVelocityActionCfg, "default_joint_vel", -1.0)],
+)
+def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
+    """Reset reads current asset defaults for selected environments; explicit offsets stay fixed."""
+    env = _make_env(["a", "b"])
+    env.scene["robot"].num_joints = 3
+    defaults = torch.empty(2, 3)
+    env.scene["robot"].data = SimpleNamespace(**{default_name: SimpleNamespace(torch=defaults)})
+    for use_default in (True, False):
+        defaults.fill_(-1.0)
+        cfg = cfg_type(asset_name="robot", joint_names=["a", "b"], offset=-1.0, use_default_offset=use_default)
+        action = cfg.class_type(cfg, env)
+        defaults.copy_(sign * torch.arange(6.0).reshape(2, 3))
+        expected = torch.full((2, 2), -1.0)
+        for rows in (torch.tensor([1]), (0, 1), None):
+            action.reset(rows)
+            if use_default:
+                selected = slice(None) if rows is None else torch.as_tensor(rows)
+                expected[selected] = defaults[selected, :2]
+            action.process_actions(torch.zeros(2, 2))
+            torch.testing.assert_close(action.processed_actions, expected)

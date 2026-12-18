@@ -71,7 +71,7 @@ def test_setup_preset_cli_passes_typed_tokens_verbatim(monkeypatch):
 @pytest.mark.parametrize("spelling", ["hydra", "flags", "equals"])
 def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, spelling):
     """Task selectors never leak into Kit arguments; explicit Kit settings stay untouched."""
-    selections = dict(physics="newton_mjwarp", renderer="newton_warp", visualizer="newton_gl")
+    selections = dict(physics="newton_mjwarp", renderer="newton_warp", visualizer="newton")
     tokens = []
     for key, value in selections.items():
         if spelling == "flags":
@@ -85,13 +85,13 @@ def test_setup_preset_cli_namespace_carries_no_preset_attributes(monkeypatch, sp
 
     parser = _make_parser()
     parser.add_argument("--kit_args")
-    parser.set_defaults(physics="isaacsim_physx", renderer="isaacsim_rtx", visualizer=["kit"])
+    parser.set_defaults(physics="ovphysx", visualizer=["viser"])
     args, remaining = setup_preset_cli(parser)
     assert remaining == [*(f"{key}={value}" for key, value in selections.items()), "presets=albedo"]
     assert vars(args) == dict(task="Foo-v0", kit_args=kit_args)
     assert sys.argv == original
     _, defaults = setup_preset_cli(parser, [])
-    assert defaults == ["physics=isaacsim_physx", "renderer=isaacsim_rtx", "visualizer=kit"]
+    assert defaults == ["physics=ovphysx", "visualizer=viser"]
     with pytest.raises(SystemExit):
         setup_preset_cli(parser, [*tokens, "renderer=ovrtx"])
     for key in selections:
@@ -269,3 +269,37 @@ def test_help_text_branch_strings(monkeypatch, capsys, build_key, expected_phras
 
     for phrase in expected_phrases:
         assert phrase in flat, f"Missing phrase: {phrase!r}"
+
+
+@pytest.mark.parametrize(
+    "task_name",
+    [
+        "IsaacContrib-PickPlace-GR1T2-Abs",
+        "IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs",
+        "IsaacContrib-PickPlace-Locomanipulation-G1-Abs",
+        "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs",
+        "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
+    ],
+)
+@pytest.mark.parametrize("physics", [None, "ovphysx", "newton_mjwarp"])
+def test_teleop_tasks_resolve_public_physics_selectors(monkeypatch, task_name, physics):
+    """Resolve registered tasks through the public flag parser before backend preparation."""
+    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+    from isaaclab_ov.physics import OvPhysxCfg
+
+    import isaaclab_tasks  # noqa: F401 -- registers the public task IDs
+    from isaaclab_tasks.utils import parse_env_cfg
+    from isaaclab_tasks.utils.hydra import setup_preset_cli
+
+    arguments = ["--task", task_name]
+    if physics is not None:
+        arguments.extend(["--physics", physics])
+    _, selections = setup_preset_cli(_make_parser(), arguments)
+    cfg = parse_env_cfg(task_name, device="cpu", num_envs=1, overrides=selections)
+    expected_type = {None: OvPhysxCfg, "ovphysx": OvPhysxCfg, "newton_mjwarp": NewtonCfg}
+    assert isinstance(cfg.sim.physics, expected_type[physics])
+    assert cfg.scene.num_envs == 1 and cfg.sim.device == "cpu"
+    if "SO101" in task_name:
+        assert cfg.scene.robot.spawn.variants["Physics"] == ("physics" if physics == "newton_mjwarp" else "physx")
+    if physics == "newton_mjwarp":
+        assert isinstance(cfg.sim.physics.solver_cfg, MJWarpSolverCfg)

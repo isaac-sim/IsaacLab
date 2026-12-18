@@ -6,6 +6,7 @@
 """Kit-less tests of how the USD export maps engine values and actuators to prims."""
 
 import contextlib
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,8 +25,6 @@ from isaaclab.sim.usd_export.base_usd_exporter import (
 )
 from isaaclab.sim.usd_export.physx_usd_exporter import PhysxUsdExporter
 from isaaclab.utils import assets as assets_utils
-
-pytestmark = pytest.mark.kitless
 
 
 class _Exporter(PhysxUsdExporter):
@@ -137,6 +136,42 @@ def _rigid_object(path, mass, com=(0.0, 0.0, 0.0), inertia=np.eye(3)):
         ),
     )
     return SimpleNamespace(cfg=SimpleNamespace(prim_path=path), data=data)
+
+
+def _export_as_is(stage: Usd.Stage, path: Path, localize_assets: bool = False) -> Path:
+    """Export ``stage`` without reducing it to an environment or adding engine values."""
+    exporter = _Exporter(_scene(stage=stage, cable_objects={}))
+    exporter._reduce_stage_to_environment = lambda stage: None
+    held = []  # an engine import may keep the stage it read alive past the diff
+    exporter.compute_diff = lambda stage: held.append(stage) or []
+    return Path(exporter.export(str(path), localize_assets))
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Serve the files under the returned folder at ``https://example.com/``, cached in a temporary directory of the
+    test's own."""
+    server, temporary = tmp_path / "server", tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setattr(assets_utils.tempfile, "gettempdir", lambda: str(temporary))
+    for state in ("_REMOTE_FINGERPRINTS", "_ASSET_SOURCES"):
+        monkeypatch.setattr(assets_utils, state, {})
+    for state in ("_ANNOUNCED_MIRROR_DIRS", "_ANNOUNCED_MIRRORS"):
+        monkeypatch.setattr(assets_utils, state, set())
+
+    def served(url: str) -> Path:
+        return server / url.removeprefix("https://example.com/")
+
+    def stat(url: str) -> dict | None:
+        return {"hash": "", "version": "", "size": 0, "modified_time": ""} if served(url).is_file() else None
+
+    def copy(url: str, target: str) -> None:
+        if not served(url).is_file():
+            raise FileNotFoundError(url)
+        shutil.copyfile(served(url), target)
+
+    monkeypatch.setattr(assets_utils, "_remote_stat", stat)
+    monkeypatch.setattr(assets_utils, "_remote_copy", copy)
+    return server
 
 
 @pytest.mark.parametrize(
@@ -485,16 +520,69 @@ def test_a_cached_remote_asset_is_referenced_by_its_url_without_opening_it(tmp_p
     robot.Save()
     stage = Usd.Stage.CreateInMemory()
     stage.DefinePrim("/World/Robot").GetReferences().AddReference(str(cached))
-    exporter = _Exporter(_scene(stage=stage, cable_objects={}))
-    exporter._reduce_stage_to_environment = lambda stage: None
-    held = []  # an engine import may keep the stage it read alive past the diff
-    exporter.compute_diff = lambda stage: held.append(stage) or []
 
-    exported = Path(exporter.export(str(tmp_path / "export.usda")))
+    exported = _export_as_is(stage, tmp_path / "export.usda")
 
     assert f"@{url}@" in exported.read_text()
     assert "Could not open asset" not in capfd.readouterr().err
     assert url in caplog.text
+
+
+def test_a_rewritten_copy_of_a_local_layer_is_referenced_by_the_layer(tmp_path, monkeypatch):
+    """The export names the local layer the run rewrote to reference downloads, not the temporary rewritten copy."""
+    server = _serve(monkeypatch, tmp_path)
+    server.mkdir()
+    meshes = Usd.Stage.CreateNew(str(server / "meshes.usda"))
+    meshes.SetDefaultPrim(meshes.DefinePrim("/Meshes", "Xform"))
+    meshes.Save()
+    local = Usd.Stage.CreateNew(str(tmp_path / "local.usda"))
+    local.SetDefaultPrim(local.DefinePrim("/Local", "Xform"))
+    local.GetDefaultPrim().GetReferences().AddReference("https://example.com/meshes.usda")
+    local.Save()
+    stage = Usd.Stage.CreateInMemory()
+    copy = assets_utils.retrieve_file_path(str(tmp_path / "local.usda"))
+    stage.DefinePrim("/World/Local").GetReferences().AddReference(copy)
+
+    exported = _export_as_is(stage, tmp_path / "export.usda")
+
+    assert copy != str(tmp_path / "local.usda")
+    assert f"@{tmp_path / 'local.usda'}@" in exported.read_text()
+
+
+def test_an_export_with_localized_assets_opens_after_the_runs_cache_is_gone(tmp_path, monkeypatch):
+    """A localized export, of remote assets and of a local layer referencing them, opens with local files only once the
+    server and the run's cache are gone; an MDL module, and an asset that is not found, keep their URL."""
+    server = _serve(monkeypatch, tmp_path)
+    (server / "Robots" / "Props").mkdir(parents=True)
+    meshes = Usd.Stage.CreateNew(str(server / "Robots" / "Props" / "meshes.usda"))
+    meshes.SetDefaultPrim(meshes.DefinePrim("/Meshes", "Xform"))
+    meshes.GetDefaultPrim().CreateAttribute("mass", Sdf.ValueTypeNames.Double).Set(2.0)
+    meshes.Save()
+    robot = Usd.Stage.CreateNew(str(server / "Robots" / "robot.usda"))
+    robot.SetDefaultPrim(robot.DefinePrim("/Robot", "Xform"))
+    robot.GetDefaultPrim().GetReferences().AddReference("https://example.com/Robots/Props/meshes.usda")
+    robot.Save()
+    shutil.copyfile(server / "Robots" / "robot.usda", tmp_path / "local.usda")
+    (server / "Materials").mkdir()
+    (server / "Materials" / "marble.mdl").write_text("mdl 1.0;")
+    kept = ["https://example.com/Materials/marble.mdl", "https://example.com/Networks/missing.pt"]
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/World/Local").GetReferences().AddReference(
+        assets_utils.retrieve_file_path(str(tmp_path / "local.usda"))
+    )
+    prim = stage.DefinePrim("/World/Robot")
+    prim.GetReferences().AddReference(assets_utils.retrieve_file_path("https://example.com/Robots/robot.usda"))
+    for name, url in zip(("material", "network"), kept):
+        prim.CreateAttribute(name, Sdf.ValueTypeNames.Asset).Set(url)
+
+    exported = _export_as_is(stage, tmp_path / "export.usda", localize_assets=True)
+    shutil.rmtree(server)
+    shutil.rmtree(tmp_path / "tmp")
+
+    loaded = Usd.Stage.Open(str(exported))
+    assert not loaded.GetCompositionErrors()
+    assert all(loaded.GetPrimAtPath(f"/World/{name}").GetAttribute("mass").Get() == 2.0 for name in ("Local", "Robot"))
+    assert all(f"@{url}@" in exported.read_text() for url in kept)
 
 
 def test_assets_are_read_from_the_exported_environments_row_or_their_one_row():

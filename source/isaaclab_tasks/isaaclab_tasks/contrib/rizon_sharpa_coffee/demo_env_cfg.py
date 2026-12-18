@@ -12,13 +12,12 @@ from types import SimpleNamespace
 from typing import Literal
 
 import numpy as np
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg
+from isaaclab_newton.sim.schemas import MPMCollisionCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg, MPMPointsCfg
-from isaaclab_visualizers.kit import KitBackendCfg
-from isaaclab_visualizers.newton import NewtonRTXBackendCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.envs.mdp as common_mdp
 import isaaclab.sim as sim_utils
@@ -26,7 +25,7 @@ from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs import ManagerBasedEnvCfg
 from isaaclab.managers import EventTermCfg
-from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.utils import configclass
 
 from .assets import BOWL_POSITION, COFFEE_ASSET_DIR, CUP_HEIGHT, CUP_INNER_RADIUS, CUP_POSITION, coffee_cavity_radius
@@ -101,23 +100,15 @@ def make_physics_cfg(voxel_size: float) -> NewtonCfg:
 
 
 @configclass
-class CoffeeRTXVisualizerCfg(NewtonRTXBackendCfg):
-    """Coffee presentation with an optional render-only public kitchen."""
+class CoffeeVisualizerCfg(NewtonGLBackendCfg):
+    """Coffee presentation in the Newton visualizer, with an optional render-only public kitchen.
 
-    class_type: str = "isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering:CoffeeRTXVisualizer"
+    The window starts in OpenGL; set ``initial_renderer="rtx"`` to start in the RTX view, such as to record a video.
+    """
+
+    class_type: str = "isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering:CoffeeGLVisualizer"
     backdrop: Literal["kitchen", "studio"] = "kitchen"
     """Presentation backdrop: ``kitchen`` or the original ``studio``."""
-
-
-@configclass
-class CoffeeKitBackendCfg(KitBackendCfg):
-    """Coffee presentation with an optional render-only public kitchen."""
-
-    class_type: str = "isaaclab_tasks.contrib.rizon_sharpa_coffee.kit_rendering:CoffeeKitVisualizer"
-    backdrop: Literal["kitchen", "studio"] = "kitchen"
-    """Presentation backdrop: ``kitchen`` or the original ``studio``."""
-    render_settings: IsaacRtxRendererGlobalSettingsCfg = IsaacRtxRendererGlobalSettingsCfg()
-    """Global RTX settings for the Kit viewport and its recorded frames."""
 
 
 @configclass
@@ -191,6 +182,8 @@ class CoffeeDemoEnvCfg(ManagerBasedEnvCfg):
     events: CoffeeEventsCfg = CoffeeEventsCfg()
 
     voxel_size: float = 0.004
+    container_margin_voxels: float = 0.3
+    """Table, bowl and cup collision expansion for the media in grid cells; also insets the delivery region."""
     spoon_margin_voxels: float = 0.48
     """Spoon collision expansion in grid cells, separate from the container margins."""
     spoon_rim_margin_scale: float = 1.0 / 6.0
@@ -229,8 +222,9 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
 
     if not math.isfinite(cfg.voxel_size) or not 0.001 <= cfg.voxel_size <= 0.010:
         raise ValueError("voxel_size must be between 1 and 10 mm.")
-    if not math.isfinite(cfg.spoon_margin_voxels) or cfg.spoon_margin_voxels < 0.0:
-        raise ValueError("spoon_margin_voxels must be finite and nonnegative.")
+    for name in ("container_margin_voxels", "spoon_margin_voxels"):
+        if not math.isfinite(getattr(cfg, name)) or getattr(cfg, name) < 0.0:
+            raise ValueError(f"{name} must be finite and nonnegative.")
     if not math.isfinite(cfg.spoon_rim_margin_scale) or not 0.0 <= cfg.spoon_rim_margin_scale <= 1.0:
         raise ValueError("spoon_rim_margin_scale must be between zero and one.")
     if not math.isfinite(cfg.bowl_scale) or cfg.bowl_scale < 0.4:
@@ -250,7 +244,7 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
     backdrops = {
         visualizer.backend.backdrop
         for visualizer in cfg.sim.visualizer_cfgs
-        if isinstance(visualizer.backend, (CoffeeKitBackendCfg, CoffeeRTXVisualizerCfg))
+        if isinstance(visualizer.backend, CoffeeVisualizerCfg)
     }
     if len(backdrops) > 1:
         raise ValueError("Coffee renderers sharing a scene must use the same backdrop.")
@@ -259,21 +253,34 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
             prim_path="/World/CoffeePresentation", spawn=CoffeePresentationCfg(backdrop=backdrop), cloning_contexts=()
         )
     cfg.scene.robot = get_robot_cfg()
+    # The containers and spoon touch only the media; the robot stays out of it.
+    cfg.scene.collision_filter = {
+        "containers": CollisionGroupCfg(
+            prim_path_exprs=("{ENV_REGEX_NS}/(Table|Bowl|Cup|Spoon)/.*",),
+            filtered_groups=("media",),
+            invert_filtered_groups=True,
+        ),
+        "robot": CollisionGroupCfg(prim_path_exprs=("{ENV_REGEX_NS}/Robot/.*",), filtered_groups=("media",)),
+        "media": CollisionGroupCfg(prim_path_exprs=("{ENV_REGEX_NS}/(Coffee|Water)/.*",)),
+    }
+    container_margin = {"/.*": [MPMCollisionCfg(margin=cfg.container_margin_voxels * cfg.voxel_size)]}
     cfg.scene.table = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Table",
-        spawn=sim_utils.UsdFileCfg(usd_path=f"{COFFEE_ASSET_DIR}/table.usda"),
+        spawn=sim_utils.UsdFileCfg(usd_path=f"{COFFEE_ASSET_DIR}/table.usda", collision_props=container_margin),
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0)),
     )
     cfg.scene.bowl = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Bowl",
         spawn=sim_utils.UsdFileCfg(
-            usd_path=f"{COFFEE_ASSET_DIR}/bowl.usda", scale=(cfg.bowl_scale, cfg.bowl_scale, 1.0)
+            usd_path=f"{COFFEE_ASSET_DIR}/bowl.usda",
+            scale=(cfg.bowl_scale, cfg.bowl_scale, 1.0),
+            collision_props=container_margin,
         ),
         init_state=AssetBaseCfg.InitialStateCfg(pos=BOWL_POSITION),
     )
     cfg.scene.cup = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Cup",
-        spawn=sim_utils.UsdFileCfg(usd_path=f"{COFFEE_ASSET_DIR}/cup_shallow.usda"),
+        spawn=sim_utils.UsdFileCfg(usd_path=f"{COFFEE_ASSET_DIR}/cup_shallow.usda", collision_props=container_margin),
         init_state=AssetBaseCfg.InitialStateCfg(pos=CUP_POSITION),
     )
     cfg.scene.spoon = RigidObjectCfg(
@@ -281,6 +288,7 @@ def configure_scene(cfg: CoffeeDemoEnvCfg) -> None:
         spawn=sim_utils.UsdFileCfg(
             usd_path=f"{COFFEE_ASSET_DIR}/spoon.usda",
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            collision_props={"/.*": [MPMCollisionCfg(margin=cfg.spoon_margin_voxels * cfg.voxel_size)]},
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.45, -0.12, 0.15)),
     )

@@ -376,7 +376,6 @@ def test_legacy_kamino_attribute_alias_warns():
     "legacy_name,canonical_name",
     [
         ("ovrtx_renderer", "ovrtx"),
-        ("isaacsim_rtx_renderer", "isaacsim_rtx"),
     ],
 )
 def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_name):
@@ -386,7 +385,6 @@ def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_nam
     class _RendererPresetsCfg(PresetCfg):
         default: PhysxCfg = PhysxCfg()
         ovrtx: PhysxCfg = PhysxCfg()
-        isaacsim_rtx: PhysxCfg = PhysxCfg()
 
     cfg = _RendererPresetsCfg()
     with pytest.warns(FutureWarning, match=f"Preset '{legacy_name}' is deprecated"):
@@ -470,34 +468,6 @@ def test_register_task_mixed_overrides():
     assert env_cfg.range == (0.1, 0.9)
     assert agent_cfg.learning_rate == 1e-5
     assert hydra_args == ["--flag"]
-
-
-def test_selecting_a_preset_that_picks_the_kit_backend_warns_and_still_resolves():
-    """A deprecated Isaac Sim (Kit) preset keeps working and warns that it runs on Kit."""
-    from isaaclab_isaacsim.physics import PhysxCfg as KitPhysxCfg
-
-    env = PresetCfgEnvCfg()
-    env.backend = preset(default=NewtonCfg(), isaacsim_physx=KitPhysxCfg())
-    with pytest.warns(FutureWarning, match=r"'isaacsim_physx' runs on Isaac Sim"):
-        env_cfg, _, _ = _register(env, overrides=["presets=isaacsim_physx"])
-    assert isinstance(env_cfg.backend, KitPhysxCfg)
-
-
-@pytest.mark.parametrize("name", ["isaacsim_physx", "isaacsim_rtx"])
-def test_a_preset_named_like_a_kit_selector_that_changes_another_field_does_not_warn(name):
-    env = PresetCfgEnvCfg()
-    env.decimation = preset(default=4, **{name: 8})
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FutureWarning)
-        env_cfg, _, _ = _register(env, overrides=[f"presets={name}"])
-    assert env_cfg.decimation == 8
-
-
-def test_a_rejected_isaac_sim_preset_reports_only_its_own_error():
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FutureWarning)
-        with pytest.raises(ValueError):
-            _register(PresetCfgEnvCfg(), overrides=["physics=isaacsim_physx"])
 
 
 def test_register_task_warns_about_a_misspelled_field():
@@ -1291,14 +1261,15 @@ def test_resolve_presets_idempotent():
 
 
 def test_unknown_global_preset_name_detected(monkeypatch):
-    """Unknown presets report the bad names, legacy renames, and available config paths."""
+    """Unknown presets report the bad names, legacy renames, and available config paths; ``physx`` is no rename."""
     monkeypatch.setattr(
         "isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry",
         lambda *_: {"mode": preset(default=1, fast=2)},
     )
     with pytest.raises(ValueError, match="typo_preset") as error:
-        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton"])
+        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton,physx"])
     assert "newton' was renamed to 'newton_mjwarp'" in str(error.value)
+    assert "physx' was renamed" not in str(error.value)
     assert "env.mode" in str(error.value) and "fast" in str(error.value)
 
 
@@ -1422,6 +1393,23 @@ def test_register_task_validates_physics_selector(monkeypatch, typed):
         assert cfg.armature == 0.01
 
 
+@pytest.mark.parametrize("declares_physx", [False, True], ids=["ovphysx_only", "declares_physx"])
+@pytest.mark.parametrize("selector", ["presets", "physics"])
+def test_register_task_physx_selects_ovphysx_unless_declared(monkeypatch, selector, declares_physx):
+    """``physx`` selects the ``ovphysx`` field without a warning; a declared ``physx`` field keeps its own value."""
+    physx_option = {"physx": _PhysxPhysicsCfg(dt=0.02)} if declares_physx else {}
+
+    @configclass
+    class Cfg:
+        physics = preset(default=_NewtonPhysicsCfg(), ovphysx=_PhysxPhysicsCfg(dt=0.01), **physx_option)
+
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        cfg, _, _ = hydra_mod.register_task("test", "", overrides=[f"{selector}=physx"])
+    assert cfg.physics.dt == (0.02 if declares_physx else 0.01)
+
+
 def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
     """A defaults-only task should report all selectors and explain how to use its defaults."""
 
@@ -1432,9 +1420,9 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 
     monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
     with pytest.raises(ValueError, match="registered default configuration") as error:
-        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=isaacsim_rtx"])
-    assert "physics=isaacsim_physx" in str(error.value)
-    assert "renderer=isaacsim_rtx" in str(error.value)
+        hydra_mod.register_task("test", "", overrides=["physics=ovphysx", "renderer=ovrtx"])
+    assert "physics=ovphysx" in str(error.value)
+    assert "renderer=ovrtx" in str(error.value)
 
 
 # =============================================================================

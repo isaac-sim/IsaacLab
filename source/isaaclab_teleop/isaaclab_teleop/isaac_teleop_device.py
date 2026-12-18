@@ -13,9 +13,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
-from scipy.spatial.transform import Rotation
 
-from isaaclab.sim.utils.stage import get_current_stage_id
 from isaaclab.utils import replace
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
@@ -23,9 +21,11 @@ from .command_handler import CommandHandler
 from .control_events import ControlEvents
 from .isaac_teleop_cfg import IsaacTeleopCfg
 from .session_lifecycle import TeleopSessionLifecycle
-from .xr_anchor_manager import XrAnchorManager
+from .xr_anchor_manager import ExternalXrAnchor, XrAnchorManager
 
 if TYPE_CHECKING:
+    from isaacteleop.oxr import OpenXRSessionHandles
+
     from .haptic_feedback import HapticFeedbackCfg
     from .session_lifecycle import SupportsDLPack
     from .visualizers.controller_aim_visualizer import ControllerAimVisualizer
@@ -40,8 +40,8 @@ class IsaacTeleopDevice:
     This device provides an interface between Isaac Capture's retargeting pipeline
     and Isaac Lab environments.  It composes three focused collaborators:
 
-    * :class:`XrAnchorManager` -- XR anchor prim setup, synchronization,
-      and coordinate-frame transform computation.
+    * :class:`XrAnchorManager` -- XR anchor prim setup and coordinate-frame
+      transform computation.
     * :class:`TeleopSessionLifecycle` -- pipeline building, OpenXR handle
       acquisition, session creation/destruction, and action-tensor extraction.
     * :class:`CommandHandler` -- callback registration for START / STOP / RESET
@@ -61,11 +61,9 @@ class IsaacTeleopDevice:
         frame.  When an application needs poses in a different frame (e.g.
         robot base link for IK), there are two options:
 
-        * **Config-driven** (recommended): set
-          :attr:`~IsaacTeleopCfg.target_frame_prim_path` to the USD prim
-          whose frame the output should be expressed in.  The device reads
-          the prim's world transform each frame and applies the rebase
-          automatically.
+        * **Target frame** (OVXR only): set
+          :attr:`~IsaacTeleopCfg.target_frame_prim_path`. The entrypoints read the prim's
+          pose through the OVXR session and pass its inverse to :meth:`advance`.
         * **Explicit**: pass a ``target_T_world`` matrix directly to
           :meth:`advance`.
 
@@ -96,13 +94,6 @@ class IsaacTeleopDevice:
                     action = device.advance()
                     env.step(action.repeat(num_envs, 1))
 
-            # Config-driven rebase into robot base frame
-            cfg.target_frame_prim_path = "/World/Robot/base_link"
-            with IsaacTeleopDevice(cfg, visualizers=env.sim.visualizers) as device:
-                while running:
-                    action = device.advance()
-                    env.step(action.repeat(num_envs, 1))
-
             # Explicit rebase into robot base frame
             with IsaacTeleopDevice(cfg, visualizers=env.sim.visualizers) as device:
                 while running:
@@ -121,12 +112,14 @@ class IsaacTeleopDevice:
         cfg: IsaacTeleopCfg,
         cloudxr_env_file: str | None = None,
         auto_launch_cloudxr: bool = True,
-        use_kit_xr_bridge: bool = True,
         mcap_record_path: str | None = None,
         mcap_replay_path: str | None = None,
         enable_debug_visualization: bool = False,
         haptic_cfg: HapticFeedbackCfg | None = None,
         visualizers: Sequence[BaseVisualizer] = (),
+        *,
+        external_oxr_handles_provider: Callable[[], OpenXRSessionHandles | None] | None = None,
+        ovxr_session: bool = False,
     ):
         """Initialize the Isaac Capture device.
 
@@ -139,11 +132,17 @@ class IsaacTeleopDevice:
             auto_launch_cloudxr: Whether to auto-launch the CloudXR runtime
                 when *cloudxr_env_file* is set.  Ignored when
                 *cloudxr_env_file* is ``None``.
-            use_kit_xr_bridge: Whether to source live OpenXR handles from Kit's
-                XR bridge (``True``, the full XR rendering / anchor path) or run
-                standalone (``False``) with ``isaacteleop`` owning its own OpenXR
-                session through the CloudXR runtime -- teleop I/O with no Kit XR
-                rendering.  Typically wired to the ``--xr`` CLI flag.
+            external_oxr_handles_provider: Optional callback returning handles
+                borrowed from an application-owned OVXR context.
+                Supplying this capability delegates XR rendering/anchoring to
+                that owner. Static anchors use the configured pose; dynamic
+                anchors use the owner's committed physics pose and the configured
+                height/rotation policy. The owner must commit a scene pose before
+                input is read initially and after reset.
+            ovxr_session: Use application-owned presentation and anchoring
+                without borrowing live input handles. Static and dynamic anchors
+                follow the same policy as live OVXR, allowing recorded input to
+                drive a separately presented scene.
             mcap_record_path: Optional MCAP file path to record the live
                 teleop session into.  Mutually exclusive with
                 *mcap_replay_path*.  Debug-grade only -- the produced file
@@ -167,15 +166,17 @@ class IsaacTeleopDevice:
                 The default empty sequence disables window input.
         """
         self._cfg = cfg
-        self._target_world_matrix = None
+        self._ovxr_session = ovxr_session or external_oxr_handles_provider is not None
 
-        self._anchor_manager = XrAnchorManager(cfg.xr_cfg)
+        # Borrowed OVXR handles imply external anchor ownership.
+        self._anchor_manager = ExternalXrAnchor(cfg.xr_cfg) if self._ovxr_session else XrAnchorManager(cfg.xr_cfg)
         self._command_handler = CommandHandler()
         self._session_lifecycle = TeleopSessionLifecycle(
             cfg,
             cloudxr_env_file=cloudxr_env_file,
             auto_launch_cloudxr=auto_launch_cloudxr,
-            use_kit_xr_bridge=use_kit_xr_bridge,
+            external_oxr_handles_provider=external_oxr_handles_provider,
+            ovxr_session=self._ovxr_session,
             mcap_record_path=mcap_record_path,
             mcap_replay_path=mcap_replay_path,
             enable_debug_visualization=enable_debug_visualization,
@@ -231,35 +232,85 @@ class IsaacTeleopDevice:
     def __enter__(self) -> IsaacTeleopDevice:
         """Enter the context manager and prepare the Isaac Capture session.
 
-        Binds the configured target frame, builds the retargeting pipeline, and acquires OpenXR handles
-        from Kit's XR bridge extension.  If the handles are not yet available
-        (e.g. the user has not clicked "Start AR"), session creation is deferred
-        and will be retried automatically on each :meth:`advance` call.
+        Builds the retargeting pipeline and starts the selected live or replay
+        input session. A configured target frame needs an OVXR session, whose
+        callers supply target transforms to :meth:`advance` when rebasing is needed.
+        If live OpenXR handles are not yet available, session creation is deferred
+        and retried on each :meth:`advance` call.
 
         Returns:
             Self for context manager protocol.
 
         Raises:
-            ValueError: If the configured target frame does not exist.
+            ValueError: If a target frame is configured without an OVXR session.
         """
-        if self._cfg.target_frame_prim_path is not None:
-            import usdrt
-            from usdrt import Rt
-
-            stage = usdrt.Usd.Stage.Attach(get_current_stage_id())
-            prim = stage.GetPrimAtPath(self._cfg.target_frame_prim_path)
-            if not prim.IsValid():
-                raise ValueError(f"No target frame at {self._cfg.target_frame_prim_path!r}.")
-            self._target_world_matrix = Rt.Xformable(prim).GetFabricHierarchyWorldMatrixAttr()
-        self._session_lifecycle.start()
+        try:
+            if not self._ovxr_session and self._cfg.target_frame_prim_path is not None:
+                raise ValueError(
+                    f"Target frame {self._cfg.target_frame_prim_path!r} is read through the OVXR session;"
+                    " run with --ovxr."
+                )
+            self._session_lifecycle.start()
+        except BaseException as error:
+            # A failed __enter__ has no automatic __exit__; unwind any runtime,
+            # pipeline or UI acquired before the failure without replacing it.
+            self.__exit__(type(error), error, error.__traceback__)
+            raise
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Exit the context manager and clean up the Isaac Capture session."""
-        self._target_world_matrix = None
-        self._anchor_manager.cleanup()
-        self._session_lifecycle.stop(exc_type, exc_val, exc_tb)
+        """Exit the context manager and clean up the Isaac Capture session.
+
+        Cleanup failures propagate when no body exception is active; otherwise
+        they are attached as notes to that original exception. A failed native
+        input drain retains its resources, as indicated by
+        :attr:`session_cleanup_failed`.
+        """
+        error = exc_val
+        try:
+            self._session_lifecycle.stop(exc_type, exc_val, exc_tb)
+        except BaseException as cleanup_error:
+            if error is None:
+                error = cleanup_error
+            else:
+                error.add_note(f"Isaac Capture cleanup failed: {cleanup_error!r}")
+        try:
+            self._anchor_manager.cleanup()
+        except BaseException as cleanup_error:
+            if error is None:
+                error = cleanup_error
+            else:
+                error.add_note(f"XR anchor cleanup failed: {cleanup_error!r}")
+        if exc_val is None and error is not None:
+            raise error
         return False
+
+    @property
+    def target_frame_prim_path(self) -> str | None:
+        """Concrete target frame for external scene readers, after environment-path expansion."""
+        return self._cfg.target_frame_prim_path
+
+    @property
+    def xr_render_anchor_path(self) -> str:
+        """Anchor prim that frames the rendered XR view."""
+        return self._anchor_manager.anchor_headset_path
+
+    @property
+    def external_anchor_state(self) -> ExternalXrAnchor | None:
+        """The dynamic anchor capability consumed by Lab's external scene publisher."""
+        if not self._ovxr_session or self._anchor_manager.external_reference_path is None:
+            return None
+        return self._anchor_manager
+
+    @property
+    def required_openxr_extensions(self) -> tuple[str, ...]:
+        """Return extensions required by the built teleop graphs."""
+        return self._session_lifecycle.required_openxr_extensions()
+
+    @property
+    def session_cleanup_failed(self) -> bool:
+        """Whether borrowed XR handles could not be safely drained."""
+        return self._session_lifecycle.session_cleanup_failed
 
     def reset(self, pause: bool = False) -> None:
         """Reset the device state.
@@ -291,6 +342,17 @@ class IsaacTeleopDevice:
         """
         self._session_lifecycle.request_start()
 
+    def notify_reset(self) -> None:
+        """Notify the device that the environment has reset, without requesting another reset.
+
+        Reset anchor and haptic state immediately, and reset main-pipeline
+        retargeters on their next execution. Operator pause/start/reset commands
+        remain on the control channel and are not consumed by this notification.
+        """
+        self._anchor_manager.reset()
+        self._session_lifecycle.notify_reset()
+        self._session_lifecycle.reset_haptics()
+
     def request_stop(self) -> None:
         """Stop (pause) teleoperation without an XR client.
 
@@ -306,9 +368,24 @@ class IsaacTeleopDevice:
 
         Returns a :class:`ControlEvents` derived from the teleop control
         pipeline.  When no control channel is configured, returns a
-        default (no-op) :class:`ControlEvents`.
+        default (no-op) :class:`ControlEvents`. Repeated property reads return
+        the same events. RESET is emitted only once per returned input frame,
+        even if subsequent :meth:`advance` calls reuse that frame.
         """
         return self._session_lifecycle.last_control_events
+
+    @property
+    def hand_tracking_presence(self) -> tuple[bool, bool] | None:
+        """Left/right hand presence in the latest input frame, or None before hand data is available."""
+        lifecycle = self._session_lifecycle
+        result = lifecycle.last_step_result
+        if result is None:
+            return None
+        left = result.get(lifecycle.HAND_LEFT_KEY)
+        right = result.get(lifecycle.HAND_RIGHT_KEY)
+        if left is None or right is None:
+            return None
+        return not left.is_none, not right.is_none
 
     def add_callback(self, key: str, func: Callable) -> None:
         """Add a callback function for teleop commands.
@@ -324,8 +401,8 @@ class IsaacTeleopDevice:
 
         If the Isaac Capture session has not been started yet (because the OpenXR
         handles were not available at ``__enter__`` time), this method will
-        attempt to start it on each call.  Once the user clicks "Start AR" and
-        the handles become available, the session is created transparently.
+        attempt to start it on each call. Once the selected XR
+        provider exposes handles, the session is created transparently.
 
         Args:
             target_T_world: Optional 4x4 transform matrix that rebases all
@@ -343,27 +420,20 @@ class IsaacTeleopDevice:
                 (``__dlpack__``), including :class:`numpy.ndarray`,
                 :class:`torch.Tensor`, and ``wp.array``.
 
-                When ``None`` and
-                :attr:`~IsaacTeleopCfg.target_frame_prim_path` is set, the
-                transform is computed automatically by reading the prim's
-                world matrix from Fabric and inverting it.
+                OVXR callers supply this matrix to rebase into
+                :attr:`~IsaacTeleopCfg.target_frame_prim_path`. With ``None``, output
+                remains in the simulation world frame, using the configured
+                static anchor or the owner's latest committed dynamic anchor.
 
         Returns:
             A flattened action :class:`torch.Tensor` ready for the Isaac Lab
             environment, or ``None`` if the session has not started yet
-            (e.g. still waiting for the user to start AR).
+            (e.g. still waiting for OpenXR handles).
 
         Raises:
-            RuntimeError: If called outside of a context manager.
+            RuntimeError: If called outside of a context manager or an external
+                dynamic anchor has no committed pose for the current reset epoch.
         """
-        if target_T_world is None and self._target_world_matrix is not None:
-            matrix = self._target_world_matrix.Get()
-            quaternion = matrix.ExtractRotationQuat()
-            inverse_rotation = Rotation.from_quat([*quaternion.GetImaginary(), quaternion.GetReal()]).as_matrix().T
-            target_T_world = np.eye(4, dtype=np.float32)
-            target_T_world[:3, :3] = inverse_rotation
-            target_T_world[:3, 3] = -inverse_rotation @ np.asarray(matrix.ExtractTranslation())
-
         # Step the session (handles lazy start and action extraction)
         action = self._session_lifecycle.step(
             anchor_world_matrix_fn=self._anchor_manager.get_world_matrix,
@@ -529,27 +599,12 @@ class IsaacTeleopDevice:
         self._prev_right_a_pressed = current
 
 
-def _enable_teleop_bridge() -> None:
-    """Enable the XR teleop bridge extension and configure carb settings.
-
-    Must be called after the Kit launcher has started.
-    """
-    import carb.settings
-    import omni.kit.app
-
-    carb.settings.get_settings().set("/persistent/xr/openxr/disableInputBindings", True)
-    carb.settings.get_settings().set('/xr/openxr/components/"isaacsim.kit.xr.teleop.bridge"/enabled', True)
-    ext_manager = omni.kit.app.get_app().get_extension_manager()
-    ext_manager.set_extension_enabled_immediate("isaacsim.kit.xr.teleop.bridge", True)
-
-
 def create_isaac_teleop_device(
     cfg: IsaacTeleopCfg,
     sim_device: str | None = None,
     callbacks: dict[str, Callable] | None = None,
     cloudxr_env_file: str | None = None,
     auto_launch_cloudxr: bool = True,
-    use_kit_xr_bridge: bool = True,
     mcap_record_path: str | None = None,
     mcap_replay_path: str | None = None,
     enable_debug_visualization: bool = False,
@@ -557,17 +612,15 @@ def create_isaac_teleop_device(
     *,
     env_prim_path: str | None = None,
     visualizers: Sequence[BaseVisualizer] = (),
+    external_oxr_handles_provider: Callable[[], OpenXRSessionHandles | None] | None = None,
+    ovxr_session: bool = False,
 ) -> IsaacTeleopDevice:
     """Create an :class:`IsaacTeleopDevice` with required Omniverse extension setup.
 
     This helper centralises the boilerplate that every script must execute
     before constructing an :class:`IsaacTeleopDevice`:
 
-    1. Disable default OpenXR input bindings (prevents conflicts).
-    2. Enable the ``isaacsim.kit.xr.teleop.bridge`` extension (live mode
-       only -- replay mode skips this since it never touches the XR
-       runtime).
-    3. Optionally override :attr:`IsaacTeleopCfg.sim_device` so action tensors
+    1. Optionally override :attr:`IsaacTeleopCfg.sim_device` so action tensors
        land on the same device the caller uses for the simulation.
 
     Note:
@@ -588,14 +641,12 @@ def create_isaac_teleop_device(
             when *cloudxr_env_file* is set.  Set to ``False`` to skip the
             launch (e.g. when running the runtime externally).  Ignored
             when *cloudxr_env_file* is ``None``.
-        use_kit_xr_bridge: Whether to drive the session from Kit's XR bridge
-            (the full XR rendering / anchor path).  When ``True`` (default) the
-            ``isaacsim.kit.xr.teleop.bridge`` extension is enabled and the
-            session sources its OpenXR handles from Kit.  When ``False`` the
-            session runs standalone -- the bridge is left untouched and
-            ``isaacteleop`` creates its own OpenXR session through the CloudXR
-            runtime, so teleop I/O works headless without Kit XR rendering.
-            Typically wired to the ``--xr`` CLI flag.
+        external_oxr_handles_provider: Optional callback returning handles
+            borrowed from an application-owned OVXR context. That owner supplies
+            static anchoring or commits dynamic anchor poses before input reads.
+        ovxr_session: Use application-owned OVXR presentation and the configured
+            static or dynamic anchor policy even when input comes from an MCAP
+            reader rather than live XR handles.
         mcap_record_path: Optional MCAP file path to record the live teleop
             session into.  Debug-grade only.  Mutually exclusive with
             *mcap_replay_path*.
@@ -625,13 +676,6 @@ def create_isaac_teleop_device(
             "set at most one to switch between LIVE recording and REPLAY playback."
         )
 
-    # Replay sessions never talk to Kit's XR bridge, and standalone sessions
-    # (use_kit_xr_bridge=False) deliberately bypass it, so loading/enabling the
-    # bridge extension would only add startup latency, noisy log lines, and --
-    # for standalone -- pull in the Kit XR rendering stack we want to avoid.
-    if mcap_replay_path is None and use_kit_xr_bridge:
-        _enable_teleop_bridge()
-
     if env_prim_path is not None:
         cfg = replace(cfg)
         if cfg.target_frame_prim_path is not None:
@@ -650,7 +694,8 @@ def create_isaac_teleop_device(
         cfg,
         cloudxr_env_file=cloudxr_env_file,
         auto_launch_cloudxr=auto_launch_cloudxr,
-        use_kit_xr_bridge=use_kit_xr_bridge,
+        external_oxr_handles_provider=external_oxr_handles_provider,
+        ovxr_session=ovxr_session,
         mcap_record_path=mcap_record_path,
         mcap_replay_path=mcap_replay_path,
         enable_debug_visualization=enable_debug_visualization,

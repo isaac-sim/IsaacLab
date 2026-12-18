@@ -30,7 +30,6 @@ The example below applies when the task's established default is PhysX. Preserve
 an explicit Newton or other backend default when adding more variants.
 
 ```python
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -41,10 +40,9 @@ from isaaclab_tasks.utils import PresetCfg
 
 @configclass
 class PhysicsCfg(PresetCfg):
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg()
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
-    default = isaacsim_physx
+    physx = ovphysx
+    default = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(njmax=120, nconmax=15),
         num_substeps=1,
@@ -97,7 +95,7 @@ uv run python scripts/environments/random_agent.py --task Isaac-Cartpole-Camera-
 For camera tasks that expose physics, renderer, and data-type variants, combine selectors:
 
 ```bash
-uv run python scripts/environments/random_agent.py --task Isaac-Cartpole-Camera-Direct --num_envs 4 physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb
+uv run python scripts/environments/random_agent.py --task Isaac-Cartpole-Camera-Direct --num_envs 4 physics=ovphysx renderer=ovrtx presets=rgb
 uv run python scripts/environments/random_agent.py --task Isaac-Cartpole-Camera-Direct --num_envs 4 physics=newton_mjwarp renderer=newton_warp presets=depth
 ```
 

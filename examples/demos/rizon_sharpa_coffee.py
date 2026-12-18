@@ -5,7 +5,7 @@
 
 """Scripted IK control of the Rizon–Sharpa coffee scene.
 
-Run ``uv run isaaclab demo rizon-sharpa-coffee --water --visualizer newton_gl``.
+Run ``uv run --extra ovrtx isaaclab demo rizon-sharpa-coffee --water --visualizer newton_rtx``.
 Use ``--visualizer none --headless`` for a physics-only rollout.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
+import warnings
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -28,18 +28,20 @@ wp.config.enable_backward = False
 
 def main() -> None:
     args, parser = _parse_args()
+    warnings.warn(
+        "The bundled Sharpa coffee demo is deprecated. Use an Isaac Lab revision that still includes it.",
+        FutureWarning,
+        stacklevel=2,
+    )
     video_stride = args.control_hz // args.video_fps
     cfg = _make_env_cfg(args, video_stride)
-    if args.headless:
-        # Kit's launcher resolves its app window from HEADLESS and the visualizer selection.
-        os.environ["HEADLESS"] = "1"
     with launch_simulation(cfg, args), ExitStack() as stack:
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.demo_env import CoffeeDemoEnv
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeRendering
         from isaaclab_tasks.contrib.rizon_sharpa_coffee.scripted import CoffeeScoopDemo
 
-        # Launch owns the final display and recording producers, including Kit
-        # added for livestreaming. Resolve render allocation before scene construction.
+        # Launch owns the final display and recording producers. Resolve render allocation before scene
+        # construction.
         cfg.sim.physics.load_visual_shapes = bool(cfg.sim.visualizer_cfgs)
         cfg.grains_per_particle = args.grains_per_particle if cfg.sim.visualizer_cfgs else 0
         if args.keep_open and not any(not visualizer.headless for visualizer in cfg.sim.visualizer_cfgs):
@@ -50,7 +52,7 @@ def main() -> None:
         if cfg.sim.visualizer_cfgs and cfg.grains_per_particle:
             env.rendering = CoffeeRendering(env, voxel_size=cfg.voxel_size)
         if cfg.sim.visualizer_cfgs:
-            env.sim.render()
+            env.sim.step_visualization()
         controller = CoffeeScoopDemo(env)
         camera = (
             _SpoonCamera(env.sim.visualizers, show_cup=cfg.water_enabled)
@@ -69,7 +71,7 @@ def main() -> None:
                     if camera is not None:
                         camera.reset()
                 if controller.finished or step >= args.max_steps:
-                    env.sim.render()
+                    env.sim.step_visualization()
                     continue
                 action = controller.compute()
                 if camera is not None:
@@ -117,9 +119,7 @@ def _parse_args():
     parser.add_argument("--render_samples", type=int, default=4)
     parser.add_argument("--max_steps", type=int, default=8000)
     parser.add_argument("--camera", choices=("follow", "fixed"), default="follow")
-    parser.add_argument(
-        "--backdrop", choices=("kitchen", "studio"), default="kitchen", help="Kit and RTX render backdrop."
-    )
+    parser.add_argument("--backdrop", choices=("kitchen", "studio"), default="kitchen", help="RTX render backdrop.")
     parser.add_argument("--video", action="store_true", help="Record an MP4 at 1x simulation speed.")
     parser.add_argument("--video_fps", type=int, choices=(25, 30, 50, 60, 100), default=None)
     parser.add_argument("--output_dir", type=Path, default=None)
@@ -131,7 +131,7 @@ def _parse_args():
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=960)
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=None)
+    parser.set_defaults(visualizer=["newton_rtx"])
     args = parser.parse_args()
     if args.physics_hz is None:
         fast_script = (not args.water and args.voxel_size == 0.002) or (args.water and args.voxel_size >= 0.003)
@@ -142,9 +142,9 @@ def _parse_args():
     if args.control_hz % args.video_fps:
         parser.error("--video_fps must divide the control rate (60 Hz at 120 Hz physics, otherwise 100 Hz).")
     if args.visualizer is None:
-        args.visualizer = ["newton_rtx" if args.video else "newton_gl"]
-    if any(name not in ("newton_gl", "newton_rtx", "kit", "none") for name in args.visualizer):
-        parser.error("This demo's grain/surface presentation supports newton_gl, newton_rtx, kit or none.")
+        args.visualizer = ["newton_rtx"]
+    if any(name not in ("newton", "newton_gl", "newton_rtx", "none") for name in args.visualizer):
+        parser.error("This demo's grain/surface presentation supports newton, newton_gl, newton_rtx or none.")
     if args.keep_open and args.headless:
         parser.error("--keep_open requires a desktop viewer.")
     if args.render_samples < 1:
@@ -153,15 +153,11 @@ def _parse_args():
 
 
 def _make_env_cfg(args, video_stride):
-    from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
-    from isaaclab_visualizers.newton import NewtonGLBackendCfg
-
     from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
     from isaaclab_tasks.contrib.rizon_sharpa_coffee.demo_env_cfg import (
         CoffeeDemoEnvCfg,
-        CoffeeKitBackendCfg,
-        CoffeeRTXVisualizerCfg,
+        CoffeeVisualizerCfg,
     )
 
     cfg = CoffeeDemoEnvCfg(water_enabled=args.water)
@@ -205,18 +201,13 @@ def _make_env_cfg(args, video_stride):
     )
     cfg.sim.visualizer_cfgs = [
         view.replace(
-            backend=NewtonGLBackendCfg(
-                class_type="isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering:CoffeeGLVisualizer",
+            backend=CoffeeVisualizerCfg(
+                backdrop=args.backdrop,
                 show_particles=args.grains_per_particle == 0,
                 particle_color=(0.095, 0.029, 0.010) if not args.water else None,
                 enable_picking=False,
                 enable_sky=False,
-            )
-        ),
-        view.replace(
-            backend=CoffeeRTXVisualizerCfg(
-                backdrop=args.backdrop,
-                render_settings={
+                rtx_render_settings={
                     "omni:rtx:rtpt:spp": ("Int", args.render_samples),
                     "omni:rtx:rtpt:maxBounces": ("UInt", 8),
                     "omni:rtx:rtpt:extraSpecularAndTransmissiveBounces": ("UInt", 4),
@@ -226,26 +217,9 @@ def _make_env_cfg(args, video_stride):
                 },
             )
         ),
-        view.replace(
-            enable_markers=False,
-            enable_live_plots=False,
-            backend=CoffeeKitBackendCfg(
-                backdrop=args.backdrop,
-                render_settings=IsaacRtxRendererGlobalSettingsCfg(
-                    enable_translucency=True,
-                    max_bounces=12,
-                    split_glass=False,
-                    carb_settings={
-                        "/rtx/rtpt/spp": args.render_samples,
-                        "/rtx/rtpt/extraSpecularAndTransmissiveBounces": 8,
-                    },
-                ),
-            ),
-        ),
     ]
-    if args.backdrop == "kitchen":
-        for visualizer in cfg.sim.visualizer_cfgs[1:]:
-            visualizer.eye, visualizer.lookat = (0.86, -0.61, 0.70), (0.53, -0.03, 0.10)
+    if args.backdrop == "kitchen" and "newton_rtx" in args.visualizer:
+        cfg.sim.visualizer_cfgs[0].eye, cfg.sim.visualizer_cfgs[0].lookat = (0.86, -0.61, 0.70), (0.53, -0.03, 0.10)
     return cfg
 
 

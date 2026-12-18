@@ -16,6 +16,7 @@ import warp as wp
 
 from pxr import UsdPhysics
 
+from isaaclab import cloner
 from isaaclab.sensors.joint_wrench import BaseJointWrenchSensor
 from isaaclab.sim.utils.queries import find_first_matching_prim, get_all_matching_child_prims, path_expr_to_glob
 from isaaclab.utils.warp import memory as memory_kernels
@@ -27,6 +28,7 @@ from .joint_wrench_sensor_data import JointWrenchSensorData
 
 if TYPE_CHECKING:
     from isaaclab.sensors.joint_wrench import JointWrenchSensorCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +54,19 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the joint wrench sensor."""
 
-    def __init__(self, cfg: JointWrenchSensorCfg):
+    def _register_callbacks(self):
+        """Register native physics preparation without exposing another lifecycle event."""
+        super()._register_callbacks()
+        self._backend_manager._register_physics_consumer(self)
+
+    def __init__(self, cfg: JointWrenchSensorCfg, sim: SimulationContext):
         """Initialize the OVPhysX joint-wrench sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data = JointWrenchSensorData()
         self._physx_instance: Any = None
@@ -119,7 +127,7 @@ class JointWrenchSensor(BaseJointWrenchSensor):
     """
 
     def _initialize_impl(self) -> None:
-        """PHYSICS_READY callback: builds the tensor binding and allocates buffers."""
+        """Build the tensor binding and buffers once native physics is ready."""
         super()._initialize_impl()
 
         physx_instance = self._backend_manager.get_physx_instance()
@@ -132,7 +140,8 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         pattern = re.sub(r"\{ENV_REGEX_NS\}", "*", root_prim_path_expr)
         pattern = path_expr_to_glob(pattern)
 
-        self._root_view = OvPhysxView(physx_instance, pattern=pattern, device=self._device)
+        paths = cloner.path.expand_env_pattern(pattern, self._sim.get_clone_plan())
+        self._root_view = OvPhysxView(physx_instance, prim_paths=paths, device=self._device)
         self._wrench_binding = self._root_view.binding_for(TT.LINK_INCOMING_JOINT_FORCE)
         if self._wrench_binding.body_count == 0 or self._wrench_binding.count == 0:
             raise RuntimeError(f"Joint wrench sensor matched zero bodies at '{self.cfg.prim_path}'.")

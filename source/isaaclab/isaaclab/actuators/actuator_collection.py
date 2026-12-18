@@ -11,7 +11,9 @@ import copy
 import itertools
 import logging
 import warnings
+import weakref
 from collections.abc import Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import torch
 import warp as wp
@@ -26,6 +28,10 @@ from .actuator_base import ActuatorBase, resolve_joint_parameter
 from .actuator_base_cfg import ActuatorBaseCfg, _is_implicit_actuator_cfg
 from .actuator_control import _JOINT_PROPERTY_KEYS, ActuatorControl
 from .actuator_pd import IdealPDActuator, ImplicitActuator
+from .actuator_pd_cfg import DelayedImplicitActuatorCfg
+
+if TYPE_CHECKING:
+    from .newton.adapter import NewtonActuatorSelection
 
 logger = logging.getLogger(__name__)
 
@@ -85,19 +91,28 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         resolved_cfgs = {name: clone(cfg) for name, cfg in actuator_cfgs.items()}
         resolved_group_joints = self._resolve_group_joints(resolved_cfgs)
         self._allocate_buffers()
-        self._target_command = ActuatorTargetCommand(self)
-        self._output_command = ActuatorOutputCommand(self)
+        # the collection owns its command views; weak proxies keep them out of a reference cycle
+        self._target_command = ActuatorTargetCommand(weakref.proxy(self))
+        self._output_command = ActuatorOutputCommand(weakref.proxy(self))
         self._native_group_names = self._control.prepare_native_actuators(self, resolved_cfgs)
+        if self._control.native_actuator_path_active and any(
+            isinstance(cfg, DelayedImplicitActuatorCfg) for cfg in resolved_cfgs.values()
+        ):
+            raise ValueError(
+                "Delayed implicit actuators require Lab command processing. "
+                "Disable 'use_newton_actuators' when combining them with native explicit actuators."
+            )
         self._build_groups(resolved_cfgs, resolved_group_joints)
-        self._newton_selection = self._control.finalize_native_actuators(self)
+        selection = self._control.finalize_native_actuators(self)
+        # Per native group: (Newton actuator, parameter entry of each env and group joint; -1 where not driven).
+        self._newton_group_entries: dict[str, list[tuple[object, torch.Tensor]]] = {}
         if self._native_group_names:
-            if self._newton_selection is None:
+            if selection is None:
                 raise RuntimeError(
                     "The backend declared Newton-executed actuator groups "
                     f"{sorted(self._native_group_names)} but finalize_native_actuators returned no selection."
                 )
-            for actuator_name in self._native_group_names:
-                self._groups[actuator_name] = self._resolve_newton_group_actuators(actuator_name)
+            self._resolve_newton_groups(selection)
         self._validate_coverage()
         self._build_execution_plan()
         if self._debug_value_resolution:
@@ -206,10 +221,11 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
         if self._control.compute_native_actuators(self, dt):
             return
 
-        if self._implicit_executor is not None:
-            self._implicit_executor.launch(self)
+        # reading the joint state refreshes the buffers the implicit executor's recorded launch reads
         joint_pos = self._control.joint_pos
         joint_vel = self._control.joint_vel
+        if self._implicit_executor is not None:
+            self._implicit_executor.launch(self)
         for actuator, joint_indices_wp in self._execution_actuators:
             joint_indices = actuator.joint_indices
             control_action = ArticulationActions(
@@ -228,18 +244,6 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
     def submit_commands(self) -> None:
         """Submit processed actuator command buffers through the backend control object."""
         self._control.submit_commands(self)
-
-    def _newton_group_columns(self, name: str) -> torch.Tensor:
-        """Backend view columns of one group's joints, in group joint order."""
-        joint_ids = self._group_joint_indices[name]
-        if isinstance(joint_ids, slice):
-            columns = torch.arange(self.num_joints, device=self.device)
-        else:
-            columns = joint_ids.to(self.device, dtype=torch.long)
-        user_to_backend = self._newton_selection.joint_user_to_backend_indices
-        if user_to_backend is not None:
-            columns = torch.tensor(user_to_backend, dtype=torch.long, device=self.device)[columns]
-        return columns
 
     # Construction and property resolution.
 
@@ -378,24 +382,43 @@ class ActuatorCollection(Mapping[str, "ActuatorBase | object"]):
             if isinstance(actuator, ImplicitActuator):
                 actuator._bind_actuator_parameters(self._control)
 
-    def _resolve_newton_group_actuators(self, name: str) -> object:
-        """Return the Newton actuator object(s) that drive one group's joints.
+    def _resolve_newton_groups(self, selection: NewtonActuatorSelection) -> None:
+        """Map each native group to the Newton actuators that drive its joints.
 
-        Newton merges structurally identical joints into one actuator, so the
-        returned object can be shared between groups. A single covering actuator
-        is returned directly; a group spanning several returns them as a tuple.
+        Newton merges structurally identical joints into one actuator, so an actuator
+        can be shared between groups. A group covered by one actuator maps to it
+        directly; a group spanning several maps to a tuple. Each pairing keeps the
+        entry of every group joint in the actuator's parameter arrays, which the
+        group-scoped parameter access indexes directly.
         """
-        view = self._newton_selection.view
-        columns = self._newton_group_columns(name)
-        matched = []
-        for actuator in self._newton_selection.actuators:
-            mapping = wp.to_torch(view._get_actuator_dof_mapping(actuator))
-            env_columns = mapping.reshape(self.num_instances, -1)[0]
-            if bool((env_columns[columns] >= 0).any()):
-                matched.append(actuator)
-        if not matched:
-            raise RuntimeError(f"No Newton actuator drives any joint of group '{name}'.")
-        return matched[0] if len(matched) == 1 else tuple(matched)
+        joint_dofs = selection.joint_dof_indices.to(self.device, dtype=torch.long)
+        # Entry of each joint in every actuator's parameter arrays; -1 where the actuator does not drive it.
+        # DOFs outside the articulation land in a spare last slot.
+        lookup_size = int(joint_dofs.max()) + 1
+        actuator_entries = []
+        for actuator in selection.actuators:
+            dofs = wp.to_torch(actuator.indices, requires_grad=False).to(self.device, dtype=torch.long)
+            # A transmission lists one row per joint; parameters belong to the first joint, as in Newton's selection.
+            if dofs.ndim == 2:
+                dofs = dofs[0]
+            lookup = torch.full((lookup_size + 1,), -1, dtype=torch.int32, device=self.device)
+            # The last entry listing a DOF owns it, as in Newton's selection.
+            entries = torch.arange(len(dofs), dtype=torch.int32, device=self.device)
+            lookup.scatter_reduce_(0, dofs.clamp(max=lookup_size), entries, reduce="amax")
+            actuator_entries.append(lookup[joint_dofs])
+        for name in self._native_group_names:
+            joint_ids = self._group_joint_indices[name]
+            if not isinstance(joint_ids, slice):
+                joint_ids = joint_ids.to(self.device, dtype=torch.long)
+            matched = []
+            for actuator, entries in zip(selection.actuators, actuator_entries):
+                entries = entries[:, joint_ids]
+                if (entries >= 0).any():
+                    matched.append((actuator, entries))
+            if not matched:
+                raise RuntimeError(f"No Newton actuator drives any joint of group '{name}'.")
+            self._newton_group_entries[name] = matched
+            self._groups[name] = matched[0][0] if len(matched) == 1 else tuple(actuator for actuator, _ in matched)
 
     def _implicit_group_joint_indices(self) -> list[slice | torch.Tensor]:
         """Joint selectors of the implicit groups, consumed by backend implicit-DOF masks."""

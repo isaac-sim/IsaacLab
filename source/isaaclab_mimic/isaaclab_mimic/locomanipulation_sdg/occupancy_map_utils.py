@@ -5,15 +5,16 @@
 
 
 import enum
-import math
 import os
 import tempfile
 from dataclasses import dataclass
+from typing import Any
 
 import cv2
 import numpy as np
 import PIL.Image
 import torch
+import warp as wp
 import yaml
 from PIL import ImageDraw
 
@@ -56,6 +57,37 @@ class OccupancyMapDataValue(enum.IntEnum):
 class OccupancyMapMergeMethod(enum.IntEnum):
     UNION = 0
     INTERSECTION = 1
+
+
+_GRID_ROUND_OFF = wp.constant(8 * float(np.finfo(float).eps))
+
+
+@wp.kernel
+def _occupancy_area_kernel(
+    source: wp.array2d(dtype=Any), matrix: wp.mat33d, round_off: wp.vec2d, output: wp.array2d(dtype=wp.bool)
+):
+    row, col = wp.tid()
+    x, y = wp.float64(col) + wp.float64(0.5), wp.float64(row) + wp.float64(0.5)
+    center_x = matrix[0, 0] * x + matrix[0, 1] * y + matrix[0, 2]
+    center_y = matrix[1, 0] * x + matrix[1, 1] * y + matrix[1, 2]
+    half_x = (wp.abs(matrix[0, 0]) + wp.abs(matrix[0, 1])) * wp.float64(0.5)
+    half_y = (wp.abs(matrix[1, 0]) + wp.abs(matrix[1, 1])) * wp.float64(0.5)
+    error_x = round_off[0] + wp.float64(_GRID_ROUND_OFF) * (
+        wp.abs(matrix[0, 0] * x) + wp.abs(matrix[0, 1] * y) + wp.abs(matrix[0, 2]) + half_x
+    )
+    error_y = round_off[1] + wp.float64(_GRID_ROUND_OFF) * (
+        wp.abs(matrix[1, 0] * x) + wp.abs(matrix[1, 1] * y) + wp.abs(matrix[1, 2]) + half_y
+    )
+    x0 = wp.clamp(int(wp.floor(center_x - half_x + error_x)), 0, source.shape[1])
+    x1 = wp.clamp(int(wp.ceil(center_x + half_x - error_x)), 0, source.shape[1])
+    y0 = wp.clamp(int(wp.floor(center_y - half_y + error_y)), 0, source.shape[0])
+    y1 = wp.clamp(int(wp.ceil(center_y + half_y - error_y)), 0, source.shape[0])
+    output[row, col] = False
+    for source_y in range(y0, y1):
+        for source_x in range(x0, x1):
+            if source[source_y, source_x] != wp.static(OccupancyMapDataValue.FREESPACE.value):
+                output[row, col] = True
+                return
 
 
 class OccupancyMap:
@@ -258,46 +290,23 @@ free_thresh: {free_thresh}
 
     @staticmethod
     def from_occupancy_boundary(boundary: np.ndarray, resolution: float) -> "OccupancyMap":
-        min_xy = boundary.min(axis=0)
-        max_xy = boundary.max(axis=0)
-        origin = (float(min_xy[0]), float(min_xy[1]), 0.0)
-        width_meters = max_xy[0] - min_xy[0]
-        height_meters = max_xy[1] - min_xy[1]
-        width_pixels = math.ceil(width_meters / resolution)
-        height_pixels = math.ceil(height_meters / resolution)
-
-        points = boundary
-
-        bot_left_world = (origin[0], origin[1])
-        u = (points[:, 0] - bot_left_world[0]) / width_meters
-        v = 1.0 - (points[:, 1] - bot_left_world[1]) / height_meters
-        x_px = u * width_pixels
-        y_px = v * height_pixels
-
-        xy_px = np.concatenate([x_px[:, None], y_px[:, None]], axis=-1).flatten()
-
-        image = np.zeros((height_pixels, width_pixels, 4), dtype=np.uint8)
-        image = PIL.Image.fromarray(image)
-        draw = ImageDraw.Draw(image)
-        draw.polygon(xy_px.tolist(), fill="white", outline="red")
-        image = np.asarray(image)
-
-        occupied_mask = image[:, :, 0] > 0
-
-        freespace_mask = ~occupied_mask
-
-        return OccupancyMap.from_masks(freespace_mask, occupied_mask, resolution, origin)
+        omap = OccupancyMap.make_empty(boundary.min(axis=0), boundary.max(axis=0), resolution)
+        image = PIL.Image.fromarray(np.zeros_like(omap.data))
+        ImageDraw.Draw(image).polygon(omap.world_to_pixel_numpy(boundary).flatten().tolist(), fill=255)
+        omap.data[np.asarray(image) > 0] = OccupancyMapDataValue.OCCUPIED
+        return omap
 
     @staticmethod
-    def make_empty(start: tuple[float, float], end: tuple[float, float], resolution: float) -> "OccupancyMap":
-        origin = (start[0], start[1], 0.0)
-        width_meters = end[0] - start[0]
-        height_meters = end[1] - start[1]
-        width_pixels = math.ceil(width_meters / resolution)
-        height_pixels = math.ceil(height_meters / resolution)
-        occupied_mask = np.zeros((height_pixels, width_pixels), dtype=np.uint8) > 0
-        freespace_mask = np.ones((height_pixels, width_pixels), dtype=np.uint8) > 0
-        return OccupancyMap.from_masks(freespace_mask, occupied_mask, resolution, origin)
+    def make_empty(
+        start: tuple[float, float] | np.ndarray, end: tuple[float, float] | np.ndarray, resolution: float
+    ) -> "OccupancyMap":
+        """Create a free grid covering the world bounds at the given resolution."""
+        # Cover the bounds in whole cells, absorbing only arithmetic round-off at cell boundaries.
+        cells = (np.asarray(end, dtype=float) - start) / resolution
+        round_off = _GRID_ROUND_OFF * (np.abs(start) + np.abs(end)) / resolution
+        width, height = np.ceil(cells - round_off).astype(int)
+        data = np.full((height, width), OccupancyMapDataValue.FREESPACE, dtype=np.uint8)
+        return OccupancyMap(data, resolution, (float(start[0]), float(start[1]), 0.0))
 
     def width_pixels(self) -> int:
         """Get the width of the occupancy map in pixels.
@@ -385,17 +394,16 @@ free_thresh: {free_thresh}
             OccupancyMap: The buffered (aka: dilated / padded) occupancy map.
         """
 
-        buffer_distance_pixels = int(buffer_distance_pixels)
-
-        radius = buffer_distance_pixels
-        diameter = radius * 2
+        radius = int(buffer_distance_pixels)
+        # Use an odd kernel size so the disk is centered on the kernel anchor and grows every side equally.
+        # A radius of zero gives a 1x1 kernel (no growth) rather than an empty kernel, which cv2 replaces with 3x3.
+        diameter = 2 * radius + 1
         kernel = np.zeros((diameter, diameter), np.uint8)
         cv2.circle(kernel, (radius, radius), radius, 255, -1)
         occupied = self.occupied_mask().astype(np.uint8) * 255
         occupied_dilated = cv2.dilate(occupied, kernel, iterations=1)
         occupied_mask = occupied_dilated == 255
-        free_mask = self.freespace_mask()
-        free_mask[occupied_mask] = False
+        free_mask = self.freespace_mask() & ~occupied_mask
 
         return OccupancyMap.from_masks(
             freespace_mask=free_mask, occupied_mask=occupied_mask, resolution=self.resolution, origin=self.origin
@@ -425,13 +433,10 @@ free_thresh: {free_thresh}
         Returns:
             Point2d: The world coordinate.
         """
-        # currently doesn't handle rotations
-        bot_left = self.bottom_left_pixel_world_coords()
-        u = point.x / self.width_pixels()
-        v = 1.0 - point.y / self.height_pixels()
-        x_world = u * self.width_meters() + bot_left[0]
-        y_world = v * self.height_meters() + bot_left[1]
-        return Point2d(x=x_world, y=y_world)
+        return Point2d(
+            x=self.origin[0] + point.x * self.resolution,
+            y=self.origin[1] + (self.height_pixels() - point.y) * self.resolution,
+        )
 
     def pixel_to_world_numpy(self, points: np.ndarray) -> np.ndarray:
         """Convert an array of pixel coordinates to world coordinates.
@@ -442,15 +447,12 @@ free_thresh: {free_thresh}
         Returns:
             np.ndarray: The Nx2 numpy array of world coordinates.
         """
-        bot_left = self.bottom_left_pixel_world_coords()
-        u = points[:, 0] / self.width_pixels()
-        v = 1.0 - points[:, 1] / self.height_pixels()
-        x_world = u * self.width_meters() + bot_left[0]
-        y_world = v * self.height_meters() + bot_left[1]
-        return np.concatenate([x_world[:, None], y_world[:, None]], axis=-1)
+        return points * (self.resolution, -self.resolution) + self.top_left_pixel_world_coords()
 
     def world_to_pixel_numpy(self, points: np.ndarray) -> np.ndarray:
-        """Convert an array of world coordinates to pixel coordinates.
+        """Convert world coordinates to continuous pixel-edge coordinates.
+
+        Integer coordinates denote cell edges; cell centers are offset by 0.5.
 
         Args:
             points (np.ndarray): The Nx2 numpy array of world coordinates.
@@ -458,12 +460,14 @@ free_thresh: {free_thresh}
         Returns:
             np.ndarray: The Nx2 numpy array of pixel coordinates.
         """
-        bot_left_world = self.bottom_left_pixel_world_coords()
-        u = (points[:, 0] - bot_left_world[0]) / self.width_meters()
-        v = 1.0 - (points[:, 1] - bot_left_world[1]) / self.height_meters()
-        x_px = u * self.width_pixels()
-        y_px = v * self.height_pixels()
-        return np.concatenate([x_px[:, None], y_px[:, None]], axis=-1)
+        return (points - self.top_left_pixel_world_coords()) / (self.resolution, -self.resolution)
+
+    def world_to_pixel_indices(self, points: np.ndarray) -> np.ndarray:
+        """Return integer (x, y) cells for Nx2 world points, flooring toward the containing cell.
+
+        Indices are not clipped: points outside the map remain outside its bounds.
+        """
+        return np.floor(self.world_to_pixel_numpy(points)).astype(np.intp)
 
     def check_world_point_in_bounds(self, point: Point2d) -> bool:
         """Check if a world coordinate is inside the bounds of the occupancy map.
@@ -476,11 +480,7 @@ free_thresh: {free_thresh}
                 the occupancy map.  False otherwise.
         """
 
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = int(pixel[0, 0])
-        y_px = int(pixel[0, 1])
-
-        return self.check_pixel_in_bounds(x_px, y_px)
+        return self.check_pixel_in_bounds(*self.world_to_pixel_indices(np.array([[point.x, point.y]]))[0])
 
     def check_world_point_in_freespace(self, point: Point2d) -> bool:
         """Check if a world coordinate is inside the freespace region of the occupancy map
@@ -492,13 +492,10 @@ free_thresh: {free_thresh}
             bool: True if the world coordinate is inside the freespace region of the occupancy map.
                 False otherwise.
         """
-        if not self.check_world_point_in_bounds(point):
+        x_px, y_px = self.world_to_pixel_indices(np.array([[point.x, point.y]]))[0]
+        if not self.check_pixel_in_bounds(x_px, y_px):
             return False
-        pixel = self.world_to_pixel_numpy(np.array([[point.x, point.y]]))
-        x_px = int(pixel[0, 0])
-        y_px = int(pixel[0, 1])
-        freespace = self.freespace_mask()
-        return bool(freespace[y_px, x_px])
+        return bool(self.data[y_px, x_px] == OccupancyMapDataValue.FREESPACE)
 
     def check_pixel_in_bounds(self, x_px: int, y_px: int) -> bool:
         """Check if a pixel coordinate is inside the bounds of the occupancy map.
@@ -522,89 +519,58 @@ free_thresh: {free_thresh}
         return merge_occupancy_maps([self, other])
 
 
-def _omap_world_to_px(
-    points: np.ndarray,
-    origin: tuple[float, float, float],
-    width_meters: float,
-    height_meters: float,
-    width_pixels: int,
-    height_pixels: int,
-) -> np.ndarray:
-    bot_left_world = (origin[0], origin[1])
-    u = (points[:, 0] - bot_left_world[0]) / width_meters
-    v = 1.0 - (points[:, 1] - bot_left_world[1]) / height_meters
-    x_px = u * width_pixels
-    y_px = v * height_pixels
-    return np.stack([x_px, y_px], axis=-1)
+def _occupied_cell_areas(src: OccupancyMap, dst: OccupancyMap, transform: np.ndarray) -> np.ndarray:
+    """Query source occupancy over inverse-transformed destination cell bounds on the CPU."""
+    inverse = np.linalg.inv(transform)
+    source_origin = transform_points(np.array([dst.top_left_pixel_world_coords()]), inverse)
+    inverse[:2, :2] *= dst.resolution / src.resolution * np.array([[1, -1], [-1, 1]])
+    inverse[:2, 2] = src.world_to_pixel_numpy(source_origin)[0]
+    world_scale = np.abs(src.top_left_pixel_world_coords()) + np.abs(source_origin[0])
+    round_off = _GRID_ROUND_OFF * world_scale / src.resolution
+    occupied = np.empty_like(dst.data, dtype=bool)
+    wp.launch(
+        _occupancy_area_kernel,
+        dim=occupied.shape,
+        inputs=[wp.array(src.data, device="cpu", copy=False), wp.mat33d(inverse), wp.vec2d(round_off)],
+        outputs=[wp.array(occupied, dtype=wp.bool, device="cpu", copy=False)],
+        device="cpu",
+    )
+    return occupied
 
 
 def merge_occupancy_maps(
     src_omaps: list[OccupancyMap], method: OccupancyMapMergeMethod = OccupancyMapMergeMethod.UNION
 ) -> OccupancyMap:
-    """Merge occupancy maps by computing the union or intersection of the occupied regions."""
-    dst_resolution = min([o.resolution for o in src_omaps])
+    """Combine blocked cell areas on a world-aligned grid at the finest input resolution.
 
-    min_x = min([o.bottom_left_pixel_world_coords()[0] for o in src_omaps])
-    min_y = min([o.bottom_left_pixel_world_coords()[1] for o in src_omaps])
-    max_x = max([o.top_right_pixel_world_coords()[0] for o in src_omaps])
-    max_y = max([o.top_right_pixel_world_coords()[1] for o in src_omaps])
-
-    dst_origin = (min_x, min_y, 0.0)
-
-    dst_width_meters = max_x - min_x
-    dst_height_meters = max_y - min_y
-    dst_width_pixels = math.ceil(dst_width_meters / dst_resolution)
-    dst_height_pixels = math.ceil(dst_height_meters / dst_resolution)
-
-    dst_occupied_mask: np.ndarray
+    Every destination cell overlapping a non-free source cell is blocked. Intersection combines
+    these conservative masks on their shared bounds (empty when disjoint); it can overestimate
+    overlap within a cell. At a fixed resolution, the world-aligned grid keeps repeated unions
+    from moving or enlarging existing obstacles.
+    """
     if method == OccupancyMapMergeMethod.UNION:
-        dst_occupied_mask = np.zeros((dst_height_pixels, dst_width_pixels), dtype=bool)
+        lower_bound, upper_bound, combine = np.min, np.max, np.logical_or
     elif method == OccupancyMapMergeMethod.INTERSECTION:
-        dst_occupied_mask = np.ones((dst_height_pixels, dst_width_pixels), dtype=bool)
+        lower_bound, upper_bound, combine = np.max, np.min, np.logical_and
     else:
         raise ValueError(f"Unsupported merge method: {method}")
+    lower = lower_bound([o.bottom_left_pixel_world_coords() for o in src_omaps], axis=0)
+    upper = upper_bound([o.top_right_pixel_world_coords() for o in src_omaps], axis=0)
+    resolution = min(o.resolution for o in src_omaps)
+    if np.any(upper <= lower):
+        return OccupancyMap.make_empty(lower, lower, resolution)
+    bounds = np.array([lower, upper]) / resolution
+    round_off = _GRID_ROUND_OFF * np.maximum(1, np.abs(bounds).max(axis=0))
+    lower = np.floor(bounds[0] + round_off) * resolution
+    upper = np.ceil(bounds[1] - round_off) * resolution
+    dst = OccupancyMap.make_empty(lower, upper, resolution)
+    occupied = np.full_like(dst.data, method == OccupancyMapMergeMethod.INTERSECTION, dtype=bool)
 
-    for src_omap in src_omaps:
-        omap_corners_in_world_coords = np.array(
-            [src_omap.top_left_pixel_world_coords(), src_omap.bottom_right_pixel_world_coords()]
-        )
+    for src in src_omaps:
+        combine(occupied, _occupied_cell_areas(src, dst, np.eye(3)), out=occupied)
 
-        omap_corners_in_dst_image_coords = (
-            _omap_world_to_px(
-                omap_corners_in_world_coords,
-                dst_origin,
-                dst_width_meters,
-                dst_height_meters,
-                dst_width_pixels,
-                dst_height_pixels,
-            )
-            .astype(np.int64)
-            .flatten()
-        )
-
-        omap_dst_width = omap_corners_in_dst_image_coords[2] - omap_corners_in_dst_image_coords[0]
-        omap_dst_height = omap_corners_in_dst_image_coords[3] - omap_corners_in_dst_image_coords[1]
-
-        omap_occupied_image = PIL.Image.fromarray(255 * src_omap.occupied_mask().astype(np.uint8)).resize(
-            (omap_dst_width, omap_dst_height)
-        )
-
-        omap_occupied_image_tmp = omap_occupied_image.copy()
-
-        dst_occupied_image = PIL.Image.fromarray(np.zeros_like(dst_occupied_mask).astype(np.uint8))
-
-        dst_occupied_image.paste(omap_occupied_image_tmp, box=omap_corners_in_dst_image_coords)
-
-        if method == OccupancyMapMergeMethod.UNION:
-            dst_occupied_mask = dst_occupied_mask | (np.asarray(dst_occupied_image) > 0)
-        elif method == OccupancyMapMergeMethod.INTERSECTION:
-            dst_occupied_mask = dst_occupied_mask & (np.asarray(dst_occupied_image) > 0)
-
-    dst_occupancy_map = OccupancyMap.from_masks(
-        freespace_mask=~dst_occupied_mask, occupied_mask=dst_occupied_mask, resolution=dst_resolution, origin=dst_origin
-    )
-
-    return dst_occupancy_map
+    dst.data[occupied] = OccupancyMapDataValue.OCCUPIED
+    return dst
 
 
 def intersect_occupancy_maps(src_omaps: list[OccupancyMap]) -> OccupancyMap:
@@ -632,49 +598,29 @@ def make_translate_transform(dx: float, dy: float) -> np.ndarray:
 
 
 def transform_occupancy_map(omap: OccupancyMap, transform: np.ndarray) -> OccupancyMap:
-    """Transform an occupancy map using a 2D transform."""
+    """Cover non-free cells by querying inverse-transformed destination cell bounds.
+
+    Quarter turns preserve cell geometry exactly. Other angles conservatively query each
+    cell's bounding box, so a rotated obstacle cannot disappear between image samples.
+    """
 
     src_box_world_coords = np.array(
         [
-            [omap.origin[0], omap.origin[1]],
-            [omap.origin[0] + omap.width_meters(), omap.origin[1]],
-            [omap.origin[0] + omap.width_meters(), omap.origin[1] + omap.height_meters()],
-            [omap.origin[0], omap.origin[1] + omap.height_meters()],
+            omap.bottom_left_pixel_world_coords(),
+            omap.bottom_right_pixel_world_coords(),
+            omap.top_right_pixel_world_coords(),
+            omap.top_left_pixel_world_coords(),
         ]
     )
-
-    src_box_pixel_coords = omap.world_to_pixel_numpy(src_box_world_coords)
 
     dst_box_world_coords = transform_points(src_box_world_coords, transform)
 
     dst_min_xy = np.min(dst_box_world_coords, axis=0)
     dst_max_xy = np.max(dst_box_world_coords, axis=0)
 
-    dst_origin = (float(dst_min_xy[0]), float(dst_min_xy[1]), 0)
-    dst_width_meters = dst_max_xy[0] - dst_min_xy[0]
-    dst_height_meters = dst_max_xy[1] - dst_min_xy[1]
-    dst_resolution = omap.resolution
-    dst_width_pixels = int(dst_width_meters / dst_resolution)
-    dst_height_pixels = int(dst_height_meters / dst_resolution)
-
-    dst_box_pixel_coords = _omap_world_to_px(
-        dst_box_world_coords, dst_origin, dst_width_meters, dst_height_meters, dst_width_pixels, dst_height_pixels
-    )
-
-    persp_transform = cv2.getPerspectiveTransform(
-        src_box_pixel_coords.astype(np.float32), dst_box_pixel_coords.astype(np.float32)
-    )
-
-    src_occupied_mask = omap.occupied_mask().astype(np.uint8) * 255
-
-    dst_occupied_mask = cv2.warpPerspective(src_occupied_mask, persp_transform, (dst_width_pixels, dst_height_pixels))
-
-    dst_occupied_mask = dst_occupied_mask > 0
-    dst_freespace_mask = ~dst_occupied_mask
-
-    dst_omap = OccupancyMap.from_masks(dst_freespace_mask, dst_occupied_mask, dst_resolution, dst_origin)
-
-    return dst_omap
+    dst = OccupancyMap.make_empty(dst_min_xy, dst_max_xy, omap.resolution)
+    dst.data[_occupied_cell_areas(omap, dst, transform)] = OccupancyMapDataValue.OCCUPIED
+    return dst
 
 
 def occupancy_map_add_to_stage(

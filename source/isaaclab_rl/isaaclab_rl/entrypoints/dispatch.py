@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import sys
 from typing import TYPE_CHECKING
@@ -22,12 +23,14 @@ if TYPE_CHECKING:
 
 _BACKEND_MODULES = {
     "export": {
+        "model_based": "isaaclab_rl.entrypoints.backends.export_rsl_rl",
         "rl_games": "isaaclab_rl.entrypoints.backends.export_rl_games",
         "rsl_rl": "isaaclab_rl.entrypoints.backends.export_rsl_rl",
         "sb3": "isaaclab_rl.entrypoints.backends.export_sb3",
         "skrl": "isaaclab_rl.entrypoints.backends.export_skrl",
     },
     "train": {
+        "model_based": "isaaclab_rl.entrypoints.backends.train_rsl_rl",
         "rl_games": "isaaclab_rl.entrypoints.backends.train_rl_games",
         "rlinf": "isaaclab_rl.entrypoints.backends.train_rlinf",
         "rsl_rl": "isaaclab_rl.entrypoints.backends.train_rsl_rl",
@@ -36,6 +39,7 @@ _BACKEND_MODULES = {
         "torchrl": "isaaclab_rl.entrypoints.backends.train_torchrl",
     },
     "play": {
+        "model_based": "isaaclab_rl.entrypoints.backends.play_rsl_rl",
         "rl_games": "isaaclab_rl.entrypoints.backends.play_rl_games",
         "rlinf": "isaaclab_rl.entrypoints.backends.play_rlinf",
         "rsl_rl": "isaaclab_rl.entrypoints.backends.play_rsl_rl",
@@ -156,6 +160,9 @@ def _resolve_default_library(argv: list[str], backends: dict[str, str]) -> str |
     # task registration is deferred until a task name asks for it
     import isaaclab_tasks  # noqa: F401
 
+    with contextlib.suppress(ImportError):
+        import isaaclab_tasks_experimental  # noqa: F401
+
     try:
         default_library = gym.spec(args.task.split(":")[-1]).kwargs.get("default_agent")
     except gym.error.Error:
@@ -172,10 +179,13 @@ def _print_selector_help(action: str, backends: list[str]) -> None:
 
 
 def _run_backend(module_name: str, argv: list[str]) -> int | None:
-    """Run a backend module's ``run(argv)`` while isolating its command-line arguments."""
+    """Run a backend module's ``run(argv)`` while isolating its command-line arguments and PyTorch determinism."""
+    from isaaclab.utils.seed import preserve_torch_determinism
+
     module = importlib.import_module(module_name)
     original_argv = sys.argv
     try:
-        return module.run(argv)
+        with preserve_torch_determinism():
+            return module.run(argv)
     finally:
         sys.argv = original_argv

@@ -7,6 +7,8 @@
 
 import gymnasium as gym
 
+import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401 -- register the steering-wheel task
+
 import isaaclab_tasks  # noqa: F401 -- ensures base gym registrations exist before mimic overrides them
 
 ##
@@ -57,7 +59,10 @@ gym.register(
     id="Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos-Mimic-v0",
     entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.franka_stack_ik_rel_visuomotor_cosmos_mimic_env_cfg:FrankaCubeStackIKRelVisuomotorCosmosMimicEnvCfg",
+        "env_cfg_entry_point": (
+            f"{__name__}.franka_stack_ik_rel_visuomotor_cosmos_mimic_env_cfg"
+            ":FrankaCubeStackIKRelVisuomotorCosmosMimicEnvCfg"
+        ),
     },
     disable_env_checker=True,
 )
@@ -67,11 +72,15 @@ gym.register(
 # SkillGen
 ##
 
+# These IDs replace the isaaclab_tasks registrations, so they keep the robomimic training preset.
+_FRANKA_STACK_BC_CFG = "isaaclab_tasks.contrib.stack.config.franka.agents:robomimic/bc_rnn_low_dim.json"
+
 gym.register(
     id="IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen",
     entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_stack_ik_rel_skillgen_env_cfg:FrankaCubeStackIKRelSkillgenEnvCfg",
+        "robomimic_bc_cfg_entry_point": _FRANKA_STACK_BC_CFG,
     },
     disable_env_checker=True,
 )
@@ -81,6 +90,7 @@ gym.register(
     entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_bin_stack_ik_rel_mimic_env_cfg:FrankaBinStackIKRelMimicEnvCfg",
+        "robomimic_bc_cfg_entry_point": _FRANKA_STACK_BC_CFG,
     },
     disable_env_checker=True,
 )
@@ -105,7 +115,7 @@ gym.register(
     entry_point=f"{__name__}.galbot_stack_rmp_rel_mimic_env:RmpFlowGalbotCubeStackRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": (
-            f"{__name__}.galbot_stack_rmp_rel_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
+            f"{__name__}.galbot_suction_stack_rmp_rel_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
         ),
     },
     disable_env_checker=True,
@@ -131,7 +141,32 @@ gym.register(
     entry_point=f"{__name__}.galbot_stack_rmp_abs_mimic_env:RmpFlowGalbotCubeStackAbsMimicEnv",
     kwargs={
         "env_cfg_entry_point": (
-            f"{__name__}.galbot_stack_rmp_abs_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
+            f"{__name__}.galbot_suction_stack_rmp_abs_mimic_env_cfg:RmpFlowGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+##
+# Galbot right arm with suction and differential IK
+##
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic",
+    entry_point=f"{__name__}.galbot_stack_ik_rel_mimic_env:IKGalbotCubeStackRelMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_suction_stack_ik_mimic_env_cfg:IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg"
+        ),
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic",
+    entry_point=f"{__name__}.galbot_stack_ik_abs_mimic_env:IKGalbotCubeStackAbsMimicEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.galbot_suction_stack_ik_mimic_env_cfg:IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg"
         ),
     },
     disable_env_checker=True,

@@ -12,7 +12,7 @@ sequence. The managed dependencies include the Newton hydroelastic contact corre
 .. code-block:: bash
 
     uv run isaaclab example sharpa-rj45
-    uv run --extra isaacsim --extra video isaaclab example sharpa-rj45 --viz kit --video
+    uv run --extra video isaaclab example sharpa-rj45 --video
     uv run isaaclab example sharpa-rj45 --viz none
 
 """
@@ -23,6 +23,7 @@ import argparse
 import json
 import logging
 import math
+import warnings
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -68,7 +69,7 @@ _SUPPORT_HAND_RAD = (
 
 
 def main() -> int:
-    """Run the bounded physical cycle; return success only after extraction."""
+    """Run the physical cycle for at most ``--max_steps`` steps; return failure only if the cycle failed."""
     from isaaclab.app import add_launcher_args
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -81,8 +82,13 @@ def main() -> int:
     )
     parser.add_argument("--output_dir", type=Path, default=Path("logs/demos/sharpa_rj45"))
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=["newton_gl"])
+    parser.set_defaults(visualizer=["newton"])
     args = parser.parse_args()
+    warnings.warn(
+        "The bundled Sharpa RJ45 example is deprecated. Use an Isaac Lab revision that still includes it.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if args.num_steps <= 0:
         parser.error("--num_steps must be positive")
     for name in ("settle_duration_s", "failure_tail_s"):
@@ -171,6 +177,8 @@ class CableCycleStateMachine:
         self.grasp_offset_m: np.ndarray | None = None
         self.grasp_rotation: Rotation | None = None
         self.carry_target: np.ndarray | None = None
+        self.capture_offset_m: np.ndarray | None = None
+        self.capture_rotation: Rotation | None = None
         self.seated_head: np.ndarray | None = None
         self.grasp: np.ndarray | None = None
         self.settle_pose: np.ndarray | None = None
@@ -266,7 +274,10 @@ class CableCycleStateMachine:
             if (self.grasp_rotation.inv() * relative_rotation).magnitude() > 0.6:
                 self._fail("Connector rolled between the fingers during transport")
                 return
-            angular_error = self._transport_target(tcp, head)
+            if not captured:
+                self.capture_offset_m = None
+            held = self._held_by_keepers(tcp, head) if self.phase == "INSERTION/INSERT" and captured else head
+            angular_error = self._transport_target(tcp, head, held)
             phase = self.phase.split("/")[-1]
             seat_position = self.goal[:3] if phase == "INSERT" else self.carry_target[:3]
             position_limit, angular_limit = {"ALIGN": (0.0002, 0.02), "INSERT": (0.0005, 0.01)}.get(
@@ -301,16 +312,32 @@ class CableCycleStateMachine:
                 self._fail("Plug did not remain seated after release")
         self._advance_command(tcp, head)
 
-    def _transport_target(self, tcp: np.ndarray, head: np.ndarray) -> float:
+    def _held_by_keepers(self, tcp: np.ndarray, head: np.ndarray) -> np.ndarray:
+        """Return the plug pose that the hand holds with the in-hand pose seen at keeper capture.
+
+        Captured keepers hold the plug sideways and in rotation, so the hand no longer moves it there. Steering from
+        the re-measured in-hand pose would make the hand chase its own slip and lever the plug back out. The depth
+        along the socket axis (world Y) still follows the measured plug.
+        """
+        rotation = Rotation.from_quat(tcp[3:])
+        if self.capture_offset_m is None:
+            self.capture_offset_m = rotation.inv().apply(head[:3] - tcp[:3])
+            self.capture_rotation = rotation.inv() * Rotation.from_quat(head[3:])
+        held = np.r_[tcp[:3] + rotation.apply(self.capture_offset_m), (rotation * self.capture_rotation).as_quat()]
+        held[1] = head[1]
+        return held
+
+    def _transport_target(self, tcp: np.ndarray, head: np.ndarray, held: np.ndarray | None = None) -> float:
+        """Steer the ``held`` plug pose to the carry target; the depth guard reads the measured ``head``."""
+        held = head if held is None else held
         inverse = Rotation.from_quat(tcp[3:]).inv()
-        head_rotation = Rotation.from_quat(head[3:])
-        rotation = Rotation.from_quat(self.carry_target[3:]) * (inverse * head_rotation).inv()
+        rotation = Rotation.from_quat(self.carry_target[3:]) * (inverse * Rotation.from_quat(held[3:])).inv()
         desired_head = self.carry_target[:3].copy()
-        angular_error = (head_rotation.inv() * Rotation.from_quat(self.carry_target[3:])).magnitude()
+        angular_error = (Rotation.from_quat(head[3:]).inv() * Rotation.from_quat(self.carry_target[3:])).magnitude()
         if self.phase == "INSERTION/INSERT":
             if np.linalg.norm(head[[0, 2]] - self.goal[[0, 2]]) > 0.0003 or angular_error > 0.02:
                 desired_head[1] = head[1]
-        self.target = np.r_[desired_head - rotation.apply(inverse.apply(head[:3] - tcp[:3])), rotation.as_quat()]
+        self.target = np.r_[desired_head - rotation.apply(inverse.apply(held[:3] - tcp[:3])), rotation.as_quat()]
         return angular_error
 
     def _begin_removal(self, tcp: np.ndarray, head: np.ndarray) -> None:
@@ -495,7 +522,6 @@ def _run(args: argparse.Namespace) -> int:
 
     cfg = GB300SharpaInsertionEnvCfg()
     cfg.seed = args.seed
-    cfg.sim.device = args.device
     if args.video:
         cfg.video_recorders = [
             VideoRecorderCfg(
@@ -558,7 +584,7 @@ def _run(args: argparse.Namespace) -> int:
             with torch.inference_mode():
                 while env.sim.is_running() and step < args.num_steps:
                     if not env.sim.is_playing():
-                        env.sim.render()
+                        env.sim.step_visualization()
                         continue
                     if failure_step is None:
                         command, fingers = machine.update(
@@ -619,7 +645,7 @@ def _run(args: argparse.Namespace) -> int:
                 ),
                 flush=True,
             )
-            return 0 if success else 1
+            return int(machine.phase == "FAILED")
         finally:
             env.close()
 

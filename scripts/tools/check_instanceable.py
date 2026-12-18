@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """
-This script uses the interactive scene cloner to check if asset has been instanced properly.
+Inspect USD instances and measure cloning and setup time with OVPhysX.
 
 An asset path may be a local file or a Nucleus/HTTPS URL; remote assets are downloaded before use.
 
@@ -12,92 +12,68 @@ Usage with different inputs (replace `<Asset-Path>` and `<Asset-Path-Instanced>`
 original asset and the instanced asset respectively):
 
 ```bash
-uv run python scripts/tools/check_instanceable.py <Asset-Path> -n 4096
-uv run python scripts/tools/check_instanceable.py <Asset-Path-Instanced> -n 4096
+uv run --extra ovphysx python scripts/tools/check_instanceable.py <Asset-Path> -n 4096
+uv run --extra ovphysx python scripts/tools/check_instanceable.py <Asset-Path-Instanced> -n 4096
 ```
 
-Output from the above commands:
-
-```bash
->>> Cloning time (scene creation): 0.648198 seconds
->>> Setup time (sim.reset): : 5.843589 seconds
-[#clones: 4096] Asset: <Asset-Path-Instanced> : 6.491870 seconds
-
->>> Cloning time (scene creation): 0.693133 seconds
->>> Setup time (sim.reset): 50.860526 seconds
-[#clones: 4096] Asset: <Asset-Path> : 51.553743 seconds
-```
-
+The counts describe the asset under env_0. OVPhysX creates the remaining clones in physics.
+Compare scene creation and reset times with the same clone count, backend, visualizer and hardware.
 """
-
-"""Parse the command line first."""
 
 import argparse
 import contextlib
+from types import SimpleNamespace
 
-from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab_ov.physics import OvPhysxCfg
 
-# add argparse arguments
-parser = argparse.ArgumentParser("Utility to empirically check if asset in instanced properly.")
-parser.add_argument("input", type=str, help="The path to the USD file.")
-parser.add_argument("-n", "--num_clones", type=int, default=128, help="Number of clones to spawn.")
-parser.add_argument("-s", "--spacing", type=float, default=1.5, help="Spacing between instances in a grid.")
-# append simulation launcher cli args
-add_launcher_args(parser)
-# parse the arguments
-args_cli = parser.parse_args()
-
-"""Rest everything follows."""
+from pxr import Usd
 
 import isaaclab.sim as sim_utils
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import Timer, instantiate
-from isaaclab.utils.assets import check_file_path, retrieve_file_path
+from isaaclab.utils.assets import retrieve_file_path
 
 
-def main():
-    """Spawns the USD asset and clones it through the interactive scene."""
-    # check valid file path
-    if not check_file_path(args_cli.input):
-        raise ValueError(f"Invalid file path: {args_cli.input}")
-    # Load kit helper
-    sim_cfg = SimulationCfg(dt=0.01)
-    with launch_simulation(sim_cfg, args_cli):
+def main() -> None:
+    """Measure cloning and setup time for a USD asset."""
+    parser = argparse.ArgumentParser(description="Compare USD cloning and setup times with OVPhysX.")
+    parser.add_argument("input", help="The path to the USD file.")
+    parser.add_argument("-n", "--num_clones", type=int, default=128, help="Number of clones to spawn.")
+    parser.add_argument("-s", "--spacing", type=float, default=1.5, help="Spacing between instances in a grid.")
+    add_launcher_args(parser)
+    args_cli = parser.parse_args()
+
+    sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
+    scene_cfg = InteractiveSceneCfg(num_envs=args_cli.num_clones, env_spacing=args_cli.spacing)
+    scene_cfg.light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
+    # Viewers such as newton_rtx need the scene at launch to add their cameras.
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = SimulationContext(sim_cfg)
+        # Downloads Nucleus/HTTPS inputs and raises for a missing file.
+        usd_path = retrieve_file_path(args_cli.input)
+        scene_cfg.asset = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Asset", spawn=sim_utils.UsdFileCfg(usd_path=usd_path))
 
-        # Fabric and PhysX GPU buffers are configured through SimulationCfg/PhysxCfg defaults.
-        # enable hydra scene-graph instancing
-        # this is needed to visualize the scene when fabric is enabled
-        sim.set_setting("/persistent/omnihydra/useSceneGraphInstancing", True)
-
-        num_clones = args_cli.num_clones
-        scene_cfg = InteractiveSceneCfg(num_envs=num_clones, env_spacing=args_cli.spacing)
-        scene_cfg.light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
-        # Resolve through retrieve_file_path so Nucleus/HTTPS inputs are downloaded first; applying
-        # os.path.abspath() to a URL would prepend the working directory and corrupt it.
-        scene_cfg.asset = AssetBaseCfg(
-            prim_path="{ENV_REGEX_NS}/Asset", spawn=sim_utils.UsdFileCfg(usd_path=retrieve_file_path(args_cli.input))
-        )
-
-        # Create a timer to measure the cloning time
-        with Timer(f"[#clones: {num_clones}] Asset: {args_cli.input}"):
-            # Clone the scene
+        with Timer(f"[#clones: {args_cli.num_clones}] Asset: {args_cli.input}"):
             with Timer(">>> Cloning time (scene creation)"):
-                instantiate(scene_cfg)
-            # Play the simulator
+                _scene = instantiate(scene_cfg, sim)
             with Timer(">>> Setup time (sim.reset)"):
                 sim.reset()
 
-        # Simulate scene (if a GUI is open)
-        if sim.has_gui:
-            with contextlib.suppress(KeyboardInterrupt):
-                while sim.is_playing():
-                    # perform step
-                    sim.step()
+        asset = sim_utils.get_current_stage().GetPrimAtPath("/World/envs/env_0/Asset")
+        prims = list(Usd.PrimRange(asset, Usd.TraverseInstanceProxies()))
+        print(
+            f">>> USD instances: {sum(prim.IsInstance() for prim in prims)}, "
+            f"prims inside instances: {sum(prim.IsInstanceProxy() for prim in prims)}/{len(prims)}"
+        )
+
+        # Keep stepping while a visualizer is open.
+        with contextlib.suppress(KeyboardInterrupt):
+            while sim.visualizers and sim.is_running():
+                sim.step()
 
 
 if __name__ == "__main__":
-    # run the main function
     main()

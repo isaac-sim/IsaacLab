@@ -27,7 +27,7 @@ explicitly here to show the syntax) and open the Newton visualizer:
 
 .. code-block:: bash
 
-   uv run isaaclab train --task Isaac-Cartpole --num_envs 16 --viz newton_gl physics=newton_mjwarp
+   uv run isaaclab train --task Isaac-Cartpole --num_envs 16 --viz newton physics=newton_mjwarp
 
 Training outputs, including checkpoints, are saved under ``logs/``. Add
 ``--help`` to any command to see its available arguments:
@@ -97,7 +97,7 @@ and is a good starting point for GPU-based training.
      - ``uv run --extra sb3 isaaclab train --rl_library sb3 ...``
    * - ``rlinf``
      - VLA model fine-tuning
-     - ``uv run --extra rlinf isaaclab train --rl_library rlinf ...``
+     - Follow :ref:`rlinf-post-training`, then use ``uv run --no-sync isaaclab train --rl_library rlinf ...``
    * - ``torchrl``
      - PPO with PyTorch-native RL components
      - ``uv run --extra torchrl isaaclab train --rl_library torchrl ...``
@@ -132,10 +132,10 @@ runs without Isaac Sim:
      - ``uv run isaaclab play --task Isaac-Cartpole --checkpoint latest``
    * - ``zero_agent``
      - Run a task with zero actions to verify that it launches correctly.
-     - ``uv run isaaclab zero_agent --task Isaac-Cartpole --viz newton_gl``
+     - ``uv run isaaclab zero_agent --task Isaac-Cartpole --viz newton``
    * - ``random_agent``
      - Run a task with random actions for a quick interaction smoke test.
-     - ``uv run isaaclab random_agent --task Isaac-Cartpole --viz newton_gl``
+     - ``uv run isaaclab random_agent --task Isaac-Cartpole --viz newton``
    * - ``benchmark``
      - Measure environment, training, play, or startup performance.
      - ``uv run isaaclab benchmark runtime --task Isaac-Cartpole``
@@ -192,7 +192,7 @@ Visualize a task
 
 Use ``--viz`` (or ``--visualizer``) to choose one or more visualizers during
 training or playback. To use multiple visualizers, pass a comma-separated list
-without spaces, such as ``--viz newton_gl,viser``.
+without spaces, such as ``--viz newton,viser``.
 
 .. list-table::
    :widths: 18 58 24
@@ -201,18 +201,15 @@ without spaces, such as ``--viz newton_gl,viser``.
    * - Option
      - Use it to
      - Required extra
-   * - ``--viz newton_gl``
+   * - ``--viz newton``
      - Open the Newton visualizer.
      - None
    * - ``--viz viser``
      - Open the web-based Viser visualizer, useful for remote connections.
      - ``viser``
    * - ``--viz rerun``
-     - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.2 and removed in 3.3; use ``--viz viser``.
+     - Stream the task to the Rerun visualizer. Deprecated in Isaac Lab 3.1 and removed in 3.2; use ``--viz viser``.
      - ``rerun``
-   * - ``--viz kit``
-     - Open the Kit visualizer when it is available in your environment.
-     - ``isaacsim``
    * - Omit ``--viz``
      - Run without a visualizer.
      - None
@@ -222,7 +219,7 @@ For example, open the same task in both Newton and Viser:
 .. code-block:: bash
 
    uv run --extra viser isaaclab random_agent --task Isaac-Cartpole \
-      physics=newton_mjwarp --viz newton_gl,viser
+      physics=newton_mjwarp --viz newton,viser
 
 See :doc:`/source/concepts/visualization` for visualizer setup and
 configuration.
@@ -265,7 +262,7 @@ Then play the latest checkpoint in the Newton visualizer:
 
 .. code-block:: bash
 
-   uv run isaaclab play --task Isaac-Cartpole --checkpoint latest --viz newton_gl
+   uv run isaaclab play --task Isaac-Cartpole --checkpoint latest --viz newton
 
 Choose a checkpoint with one of the following options:
 
@@ -331,19 +328,13 @@ machine-local editor configuration from the repository root:
 
    uv run isaaclab --editor
 
-If you use the ``isaacsim`` extra, include it so the command can discover the
-Isaac Sim extensions:
-
-.. code-block:: bash
-
-   uv run --extra isaacsim isaaclab --editor
-
 VS Code uses Pylance. Cursor users should install basedpyright instead. See
 :ref:`setup-vs-code` for complete editor and troubleshooting instructions.
 
 Next steps
 ----------
 
+- Explore Isaac Lab and train a policy in Jupyter notebooks: `notebooks/ <https://github.com/isaac-sim/IsaacLab/tree/main/notebooks>`__
 - Browse registered environments and build a command: :doc:`/source/isaaclab/environments`
 - Learn how backends and presets fit together: :doc:`/source/concepts/backends_and_presets`
 - Learn how to override task configuration: :doc:`/source/features/hydra`

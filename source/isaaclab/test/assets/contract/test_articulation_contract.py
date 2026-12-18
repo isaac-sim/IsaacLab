@@ -14,8 +14,10 @@ simulation. Pure bookkeeping and ordering run on CPU only; getters and writers a
 stage through CPU-pinned buffers there.
 """
 
+import gc
 import math
 import warnings
+import weakref
 from operator import attrgetter
 from unittest.mock import MagicMock, patch
 
@@ -377,6 +379,17 @@ def test_root_writes_invalidate_dependent_caches(monkeypatch, backend, body_orde
 
     buffers = _prime_timestamped_properties(art.data, _ROOT_BODY_FRAME_VELOCITIES)
     art.write_root_com_velocity_to_sim_index(root_velocity=_payload((N,), 6, wp.spatial_vectorf, "cpu"))
+    _assert_buffers_stale(art.data, buffers)
+
+
+def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
+    art, _ = _articulation(backend, "cpu", monkeypatch, num_joints=3, num_bodies=4)
+    art.data.update(dt=0.01)
+    names = ["_root_link_vel_w", "_body_link_vel_w", "_projected_gravity_b", *_ROOT_BODY_FRAME_VELOCITIES]
+    art.write_root_link_pose_to_sim_mask(root_pose=_payload((N,), 7, wp.transformf, "cpu"), skip_forward=True)
+    art.write_joint_velocity_to_sim_mask(velocity=_payload((N, 3), 0, wp.float32, "cpu"), skip_forward=True)
+    buffers = _prime_timestamped_properties(art.data, names)
+    art.invalidate_state_mask(env_mask=_mask(N, [0], "cpu"))
     _assert_buffers_stale(art.data, buffers)
 
 
@@ -1742,8 +1755,8 @@ def test_ovphysx_actuator_commands_are_written_in_backend_order(monkeypatch):
     backend_to_user = _backend_to_user(tuple(art.joint_names), _names("joint", 3))
     position = np.arange(6, dtype=np.float32).reshape(2, 3)
     # Seed the actuator collection's submitted command buffers (no actuator groups recompute them).
-    art.actuators._joint_pos_target.assign(wp.array(position, dtype=wp.float32))
-    art.actuators._joint_vel_target.assign(wp.array(position + 100.0, dtype=wp.float32))
+    art.actuators._joint_pos_target_sim.assign(wp.array(position, dtype=wp.float32))
+    art.actuators._joint_vel_target_sim.assign(wp.array(position + 100.0, dtype=wp.float32))
     art.actuators._joint_effort_target_sim.assign(wp.array(position + 200.0, dtype=wp.float32))
     object.__setattr__(art, "_has_implicit_actuators", True)
     object.__setattr__(art, "_can_write_effort", True)
@@ -1870,3 +1883,19 @@ def test_physx_validate_cfg_reports_velocity_limits_in_public_joint_order(monkey
 
     with pytest.raises(ValueError, match=r"'joint_0': 2\.000 not in \[-1\.000, 1\.000\]"):
         art._validate_cfg()
+
+
+# ---------------------------------------------------------------------------
+# Lifetime
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backend", backends("physx", "ovphysx"))
+def test_dropped_articulation_is_freed_without_cyclic_collection(monkeypatch, backend):
+    """An articulation is freed with its last reference, although its wrench composers and actuator control use it."""
+    gc.disable()
+    try:
+        art = weakref.ref(_articulation(backend, "cpu", monkeypatch)[0])
+        assert art() is None
+    finally:
+        gc.enable()

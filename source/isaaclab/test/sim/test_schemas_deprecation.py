@@ -28,7 +28,7 @@ from isaaclab.sim.schemas import schemas, schemas_cfg
 from isaaclab.sim.utils.stage import use_stage
 from isaaclab.utils import clone, replace, to_dict
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 # Legacy cfg class -> every fragment its warning must name, plus any legacy field that has no
@@ -84,6 +84,10 @@ DEPRECATED_PHYSX_CFGS = {
     "PhysXDeformableBodyPropertiesCfg": ("PhysxDeformableBodyCfg", "PhysxSurfaceDeformableBodyCfg") + _DEFORMABLE_SLOTS,
     "PhysxDeformableBodyPropertiesCfg": _PHYSX_DEFORMABLE,
     "DeformableBodyPropertiesCfg": _PHYSX_DEFORMABLE,
+    "PhysxFixedTendonPropertiesCfg": ("PhysxTendonAxisRootCfg", "fixed_tendons_props"),
+    "FixedTendonPropertiesCfg": ("PhysxTendonAxisRootCfg", "fixed_tendons_props"),
+    "PhysxSpatialTendonPropertiesCfg": ("PhysxTendonAttachmentRootCfg", "spatial_tendons_props"),
+    "SpatialTendonPropertiesCfg": ("PhysxTendonAttachmentRootCfg", "spatial_tendons_props"),
 }
 
 DEPRECATED_NEWTON_CFGS = {
@@ -157,7 +161,7 @@ DEPRECATED_WRITERS = {
 
 def _physx_cfgs():
     """Import the PhysX schema cfg module, skipping the test when the extension is absent."""
-    return pytest.importorskip("isaaclab_isaacsim.sim.schemas.schemas_cfg")
+    return pytest.importorskip("isaaclab_ov.sim.schemas.schemas_cfg")
 
 
 def _newton_cfgs():
@@ -247,7 +251,7 @@ import isaaclab  # noqa: F401  # warm up the package itself; the schema modules 
 
 modules = [
     "isaaclab.sim.schemas.schemas_cfg",
-    "isaaclab_isaacsim.sim.schemas.schemas_cfg",
+    "isaaclab_ov.sim.schemas.schemas_cfg",
     "isaaclab_newton.sim.schemas.schemas_cfg",
 ]
 assert not any(m in sys.modules for m in modules), "schema cfg modules were already imported"

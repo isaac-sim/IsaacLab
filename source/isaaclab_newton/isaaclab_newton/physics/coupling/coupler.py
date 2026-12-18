@@ -12,7 +12,6 @@ status).
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -60,21 +59,6 @@ def _validate_cfg(cfg: CouplerCfg) -> None:
         )
     if not cfg.entries:
         raise ValueError("CouplerCfg.entries must contain at least one solver entry.")
-
-    if isinstance(cfg, CouplerAdmmCfg):
-        capacity = cfg.contact_max_triangle_pairs
-        if capacity is not None and (type(capacity) is not int or capacity <= 0):
-            raise ValueError("CouplerAdmmCfg.contact_max_triangle_pairs must be a positive integer or None.")
-        if capacity is not None and capacity >= 2**20 and cfg.rigid_contact_matching in ("latest", "sticky"):
-            raise ValueError(
-                "CouplerAdmmCfg.contact_max_triangle_pairs must be less than 2**20 when "
-                "rigid_contact_matching is 'latest' or 'sticky'."
-            )
-        factor = cfg.contact_reduction_hashtable_size_factor
-        if factor is not None and (not math.isfinite(factor) or factor <= 0.0):
-            raise ValueError(
-                "CouplerAdmmCfg.contact_reduction_hashtable_size_factor must be finite and positive or None."
-            )
 
     if any(not isinstance(entry.name, str) or not entry.name for entry in cfg.entries):
         raise ValueError("CouplerCfg entry names must be non-empty strings.")
@@ -128,9 +112,6 @@ def _build_admm_coupled_solver(
     deterministic_mode: wp.DeterministicMode,
 ) -> SolverCoupledADMM:
     values = solver_kwargs(SolverCoupledADMM.Config, cfg, deterministic_mode)
-    for name in ("contact_max_triangle_pairs", "contact_reduction_hashtable_size_factor"):
-        if getattr(cfg, name) is not None and name not in values:
-            raise RuntimeError(f"The installed Newton version does not support {name}.")
     if cfg.contact_pairs is None:
         values["contact_pairs"] = SolverCoupledADMM.auto_detect_contact_pairs(entries)
     else:
@@ -171,8 +152,7 @@ def _resolve_entry(model: Model, entry_cfg: CouplerEntryCfg, env_template: str) 
             if (entry_cfg.include_body_shapes and body in body_set) or (entry_cfg.include_static_shapes and body < 0):
                 shapes.append(shape)
     if entry_cfg.shape_label_patterns:
-        labels = list(getattr(model, "shape_label", ()) or ())
-        labeled_shapes = [(index, label) for index, label in enumerate(labels) if label is not None]
+        labeled_shapes = [(index, label) for index, label in enumerate(model.shape_label) if label is not None]
         try:
             matched_shapes, _ = resolve_matching_names(
                 [expand_env_regex_ns(pattern, env_template) for pattern in entry_cfg.shape_label_patterns],
@@ -332,6 +312,12 @@ class CouplerSolver(NewtonSolver):
             return SolverCoupled(model=model, entries=entries)
         return _build_proxy_coupled_solver(model, entries, proxies, cfg, mode)
 
+    def mark_non_finite_worlds(self, state: State, faults: wp.array) -> None:
+        """Include each coupled entry's state and private solver buffers."""
+        super().mark_non_finite_worlds(state, faults)
+        for name, entry in self.entries.items():
+            entry.mark_non_finite_worlds(self.native.entry_state(name), faults)
+
     def supports_capture(self) -> bool:
         return all(entry.supports_capture() for entry in self.entries.values())
 
@@ -373,10 +359,10 @@ class CouplerSolver(NewtonSolver):
                 return
         solver.reset(state, world_mask=world_mask, flags=0)
 
-    def check_step(self, captured: bool, debug: bool) -> None:
-        """Raise asynchronous failures, and log diagnostics, of every entry's solver."""
+    def check_step(self) -> None:
+        """Raise mandatory asynchronous failures from every entry's solver."""
         for entry in self.entries.values():
-            entry.check_step(captured, debug)
+            entry.check_step()
 
 
 def _coupled_entry(

@@ -14,11 +14,18 @@ __all__ = [
     "RslRlResidualMLPModelCfg",
     "RslRlSacAlgorithmCfg",
     "RslRlSacRunnerCfg",
+    "RslRlLearnedDynamicsCfg",
+    "RslRlSuperMimicActorCfg",
+    "RslRlSuperMimicAlgorithmCfg",
+    "RslRlSuperMimicRunnerCfg",
+    "RslRlSuperMimicTaskCfg",
+    "RslRlWorldModelCfg",
     "RslRlOnPolicyRunnerCfg",
     "RslRlPpoAlgorithmCfg",
     "RslRlRNNModelCfg",
     "RslRlRndCfg",
     "RslRlSymmetryCfg",
+    "compile_symmetry",
     "RslRlVecEnvWrapper",
 ]
 
@@ -27,14 +34,23 @@ from .rl_cfg import (
     RslRlBaseRunnerCfg,
     RslRlCNNModelCfg,
     RslRlMLPModelCfg,
+    RslRlOnPolicyRunnerCfg,
+    RslRlPpoAlgorithmCfg,
     RslRlQMLPModelCfg,
     RslRlResidualMLPCfg,
     RslRlResidualMLPModelCfg,
-    RslRlOnPolicyRunnerCfg,
-    RslRlPpoAlgorithmCfg,
     RslRlRNNModelCfg,
 )
 from .rnd_cfg import RslRlRndCfg
 from .sac_cfg import RslRlSacAlgorithmCfg, RslRlSacRunnerCfg
+from .supermimic_cfg import (
+    RslRlLearnedDynamicsCfg,
+    RslRlSuperMimicActorCfg,
+    RslRlSuperMimicAlgorithmCfg,
+    RslRlSuperMimicRunnerCfg,
+    RslRlSuperMimicTaskCfg,
+    RslRlWorldModelCfg,
+)
+from .symmetry import compile_symmetry
 from .symmetry_cfg import RslRlSymmetryCfg
 from .vecenv_wrapper import RslRlVecEnvWrapper

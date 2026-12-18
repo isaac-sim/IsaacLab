@@ -12,6 +12,7 @@ import io
 import logging
 import math
 import os
+import socket
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import newton
 import numpy as np
 from isaaclab_newton.physics import NewtonBackendCfg
+from newton._src.viewer.utils import to_numpy
 from newton.viewer import ViewerViser
 
 from isaaclab.scene_data import SceneDataFormat
@@ -27,6 +29,7 @@ from isaaclab.visualizers import VisualizerCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
 
+from isaaclab_visualizers.lidar_points import sync_lidar_hits
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
 from isaaclab_visualizers.newton_adapter import log_geo_with_expanded_plane_scale
 
@@ -80,7 +83,7 @@ class NewtonViewerViser(ViewerViser):
     def __init__(
         self,
         port: int = 8080,
-        bind_address: str = "0.0.0.0",
+        bind_address: str = "127.0.0.1",
         label: str | None = None,
         verbose: bool = True,
         share: bool = False,
@@ -106,20 +109,18 @@ class NewtonViewerViser(ViewerViser):
         # Use the bundled frontend without rebuilding it at viewer startup.
         if (Path(viser.__file__).resolve().parent / "client" / "build" / "index.html").exists():
             client_autobuild.ensure_client_is_built = lambda: None
-        original_viser_server = viser.ViserServer
-
-        def _viser_server_with_bind_address(*args, **kwargs):
-            kwargs["host"] = bind_address
-            kwargs["verbose"] = verbose
-            return original_viser_server(*args, **kwargs)
+        # Viser reports the requested port even when the OS assigns one for port zero.
+        if port == 0:
+            with socket.socket() as sock:
+                sock.bind((bind_address, 0))
+                port = sock.getsockname()[1]
 
         with contextlib.ExitStack() as stack:
-            viser.ViserServer = _viser_server_with_bind_address
-            stack.callback(setattr, viser, "ViserServer", original_viser_server)
             if not verbose:
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             super().__init__(
+                host=bind_address,
                 port=port,
                 label=label,
                 verbose=verbose,
@@ -157,12 +158,12 @@ class NewtonViewerViser(ViewerViser):
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        xforms_np = self._to_numpy(xforms)
+        xforms_np = to_numpy(xforms)
         if xforms_np is None or len(xforms_np) == 0:
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        scales_np = self._to_numpy(scales) if scales is not None else None
+        scales_np = to_numpy(scales) if scales is not None else None
         signature = (
             float(plane_info["width"]),
             float(plane_info["length"]),
@@ -201,8 +202,8 @@ class NewtonViewerViser(ViewerViser):
         """Create one collapsible folder per term, with one multi-series chart per term.
 
         Components of the same term (e.g. ``joint_pos[0]``, ``joint_pos[1]``) are grouped
-        onto a single uPlot chart as separate series, matching the Kit visualizer's per-term
-        grouping.  Single-value terms get a chart with one data series.
+        onto a single uPlot chart as separate series.  Single-value terms get a chart with one
+        data series.
 
         Relies on private ViewerViser attributes (_plot_history_size, _scalar_buffers,
         _scalar_dirty, _plot_handles, _plot_folder).  If Newton refactors these internals
@@ -288,6 +289,7 @@ class ViserVisualizer(BaseVisualizer):
         self.backend = None
         self._pending_camera_pose: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
         self._warned_marker_render_failure = False
+        self._logged_lidar_names: list[str] = []
         self._paused_rendering = False
         self._paused_simulation = False
 
@@ -302,6 +304,11 @@ class ViserVisualizer(BaseVisualizer):
             logger.debug("[ViserVisualizer] initialize() called while already initialized.")
             return
 
+        if self.cfg.backend.bind_address not in ("localhost", "127.0.0.1") or self.cfg.backend.display_address not in (
+            "localhost",
+            "127.0.0.1",
+        ):
+            raise ValueError("Viser requires loopback. Forward the viewer port for remote access.")
         super().initialize(sim, cameras=cameras)
         scene_data_provider = self._sim.get_scene_data_provider()
         num_envs = scene_data_provider.num_envs
@@ -318,13 +325,21 @@ class ViserVisualizer(BaseVisualizer):
             record_to_viser=self.cfg.backend.record_to_viser,
         )
         self._viewer._server.gui.add_markdown(f"Physics: {_BACKEND_DISPLAY_NAMES[self.physics_backend]}")
-        viewer_url = self._viewer._share_url or f"http://{self.cfg.backend.display_address}:{self.cfg.backend.port}"
+        viewer_url = self._viewer._share_url
+        if not viewer_url:
+            port = self.cfg.backend.port or self._viewer._server.get_port()
+            viewer_url = (
+                f"http://localhost:{port}"
+                if self.cfg.backend.display_address == "localhost"
+                else f"http://127.0.0.1:{port}"
+            )
         if self.cfg.backend.verbose:
             print()
             self._log_viewer_url("ViserVisualizer", viewer_url)
         self._viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
         self._viewer.show_particles = self.cfg.backend.show_particles
+        self._viewer.show_lidar_hits = self.cfg.backend.show_lidar_hits
         # set_model() clears model-dependent GUI elements; build the sidebar afterwards.
         self._setup_isaaclab_sidebar(self._viewer._server)
         self._viewer.set_visible_worlds(self._env_ids)
@@ -395,6 +410,7 @@ class ViserVisualizer(BaseVisualizer):
                 self._viewer.log_state(self.backend.state_0)
                 if self.cfg.enable_markers:
                     self._render_markers(self.backend.model.num_envs)
+                self._log_lidar_hits()
             self._render_live_plots()
             self._push_streaming_frame()
         finally:
@@ -412,6 +428,14 @@ class ViserVisualizer(BaseVisualizer):
         # Letterbox to 16:9 so the composite isn't stretched when Viser fills
         # the browser canvas.  Black bars are added on whichever axis needs it.
         self._viewer._server.scene.set_background_image(_letterbox_16_9(composite), format="jpeg")
+
+    def _log_lidar_hits(self) -> None:
+        """Log lidar hits into the Viser scene when the overlay is enabled."""
+        if self._viewer is None:
+            return
+        self._logged_lidar_names = sync_lidar_hits(
+            self._sim, self._env_ids, self._viewer, self._viewer.show_lidar_hits, self._logged_lidar_names
+        )
 
     def _render_markers(self, num_envs: int) -> None:
         """Render marker overlays without letting them interrupt Viser body updates."""
@@ -553,6 +577,7 @@ class ViserVisualizer(BaseVisualizer):
                 ("Springs", "show_springs"),
                 ("Cloth", "show_triangles"),
                 ("Inertia Boxes", "show_inertia_boxes"),
+                ("Lidar Hits", "show_lidar_hits"),
             ]
             with vis_folder:
                 for label, attr in _VIZ_FLAGS:

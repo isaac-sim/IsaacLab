@@ -9,8 +9,9 @@ Utility to convert a MJCF into USD format.
 MuJoCo XML Format (MJCF) is an XML file format used in MuJoCo to describe all elements of a robot.
 For more information, see: http://www.mujoco.org/book/XMLreference.html
 
-This script uses the MJCF importer API (``isaacsim.asset.importer.mjcf``) from Isaac Sim or its standalone
-wheel to convert a MJCF asset into USD format. It is designed as a convenience script for command-line use.
+This script uses the MJCF importer API (``isaacsim.asset.importer.mjcf``) from its standalone
+wheel (the ``importers`` extra) to convert a MJCF asset into USD format. It is designed as a convenience script for
+command-line use.
 For more information on the MJCF importer, see the documentation for the extension:
 https://docs.isaacsim.omniverse.nvidia.com/latest/robot_setup/ext_isaacsim_asset_importer_mjcf.html
 
@@ -29,8 +30,7 @@ optional arguments:
   --import_physics_scene    Import the physics scene from the MJCF file. (default: False)
 
 The standard launcher arguments are also accepted. In particular, ``--viz`` previews the converted
-asset: ``--viz kit`` opens it in the Isaac Sim viewport, while ``--viz newton_gl`` (or ``rerun`` /
-``viser``) opens it kitlessly. Run with ``--help`` for the full list.
+asset: ``--viz newton`` (or ``rerun`` / ``viser``) opens it. Run with ``--help`` for the full list.
 
 """
 
@@ -38,7 +38,6 @@ import argparse
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import instantiate, to_dict
-from isaaclab.utils.version import standalone_importers_available
 
 parser = argparse.ArgumentParser(description="Utility to convert a MJCF into USD format.")
 parser.add_argument("input", type=str, help="The path to the input MJCF file.")
@@ -82,11 +81,7 @@ parser.add_argument(
 add_launcher_args(parser)
 args_cli = parser.parse_args()
 
-# Prefer kit-less: it skips Kit startup and the kitless visualizers can host the preview.
-args_cli.require_kit = not standalone_importers_available()
-
-# Select the concrete physics backend before composing the preview scene.
-args_cli.physics = "isaacsim_physx" if args_cli.require_kit else "newton_mjwarp"
+args_cli.physics = "newton_mjwarp"
 
 import os  # noqa: E402
 
@@ -117,14 +112,11 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75))
     )
     scene_cfg.asset = AssetBaseCfg(prim_path="/World/ConvertedAsset", spawn=sim_utils.UsdFileCfg(usd_path=usd_path))
-    _scene = instantiate(scene_cfg)
+    _scene = instantiate(scene_cfg, sim)
     sim.reset()
 
-    # Checked per visualizer rather than through ``SimulationContext.is_running``:
-    # that predicate also reports True for an empty visualizer list (headless stepping), and ``render``
-    # drops visualizers once they close, so the preview would never exit.
-    while any(viz.is_running() and not viz.is_closed for viz in sim.visualizers):
-        sim.render()
+    while sim.visualizers and sim.is_running():
+        sim.step_visualization()
 
 
 def main():

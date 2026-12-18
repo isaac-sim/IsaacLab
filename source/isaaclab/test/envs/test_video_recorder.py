@@ -19,7 +19,7 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from isaaclab.envs.utils.video_recorder import VideoRecorder
+from isaaclab.envs.utils.video_recorder import VideoRecorder, check_video_extra_installed
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg, parse_video_source
 from isaaclab.utils import validate
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
@@ -48,8 +48,8 @@ def _patch_moviepy(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _cfg(**overrides) -> VideoRecorderCfg:
-    defaults = dict(source="viz", output_dir="/tmp/test_videos", fps=30, video_length=4, video_interval=0)
+def _cfg(tmp_path, **overrides) -> VideoRecorderCfg:
+    defaults = dict(source="viz", output_dir=str(tmp_path), fps=30, video_length=4, video_interval=0)
     return VideoRecorderCfg(**(defaults | overrides))
 
 
@@ -58,6 +58,7 @@ class _FakeViz:
         self.cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type=viz_type))
         self._frame = frame if frame is not None else _FRAME.copy()
         self.render_calls = 0
+        self.has_tracking_view = True
 
     def render_rgb_array(self) -> np.ndarray:
         self.render_calls += 1
@@ -65,6 +66,11 @@ class _FakeViz:
 
     def supports_markers(self) -> bool:
         return True
+
+
+def _without_tracking_view(viz: _FakeViz) -> _FakeViz:
+    viz.has_tracking_view = False
+    return viz
 
 
 def _make_env(visualizers=(), sensors: dict | None = None):
@@ -91,22 +97,21 @@ def _make_env(visualizers=(), sensors: dict | None = None):
     "source,expected",
     [
         ("viz", ("viz", "", "")),
-        ("kit", ("viz", "kit", "")),
-        ("newton_gl", ("viz", "newton_gl", "")),
-        ("newton_rtx", ("viz", "newton_rtx", "")),
+        ("newton", ("viz", "newton", "")),
+        ("newton_gl", ("viz", "newton", "")),
         ("viser", ("viz", "viser", "")),
         ("rerun", ("viz", "rerun", "")),
-        ("viz:newton_gl:streaming_view", ("viz", "newton_gl", "streaming_view")),
+        ("viz:newton:streaming_view", ("viz", "newton", "streaming_view")),
         ("sensor:tiled_camera", ("sensor", "tiled_camera", "")),
         ("sensor:tiled_camera:depth", ("sensor", "tiled_camera", "depth")),
         # ``visualizer`` is the long form of ``viz``
-        ("visualizer:kit", ("viz", "kit", "")),
-        # the deprecated ``newton`` type maps to ``newton_gl``, with a DeprecationWarning
-        ("visualizer:newton:streaming_view", ("viz", "newton_gl", "streaming_view")),
-        ("newton", ("viz", "newton_gl", "")),
+        ("visualizer:rerun", ("viz", "rerun", "")),
+        # ``newton_gl`` is a silent alias of ``newton``
+        ("visualizer:newton_gl:streaming_view", ("viz", "newton", "streaming_view")),
         ("a=b", "Invalid video source"),
         ("viz:foo", "Invalid video source"),
-        ("viz:kit:bar", "Invalid video source"),
+        ("viz:newton:bar", "Invalid video source"),
+        ("viz:kit", "Invalid video source"),
         ("sensor", "Invalid video source"),
         ("sensor:", "Invalid video source"),
         ("sensor:cam:foo", "Invalid video source"),
@@ -118,10 +123,17 @@ def test_parse_video_source(source, expected):
         with pytest.raises(ValueError, match=expected):
             parse_video_source(source)
         return
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # aliases resolve without a warning
         assert parse_video_source(source) == expected
-    assert [w.category for w in caught] == [DeprecationWarning] * ("newton" in source.split(":"))
+
+
+@pytest.mark.parametrize("source", ["newton_rtx", "viz:newton_rtx", "visualizer:newton_rtx:streaming_view"])
+def test_parse_video_source_maps_newton_rtx_to_newton_without_a_warning(source):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kind, name, _channel = parse_video_source(source)
+    assert (kind, name) == ("viz", "newton")
 
 
 # ---------------------------------------------------------------------------
@@ -129,10 +141,10 @@ def test_parse_video_source(source, expected):
 # ---------------------------------------------------------------------------
 
 
-def test_init_raises_import_error_when_moviepy_missing(monkeypatch):
+def test_init_raises_import_error_when_moviepy_missing(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "moviepy.video.io.ImageSequenceClip", None)
     with pytest.raises(ImportError, match="moviepy"):
-        VideoRecorder(_cfg(), _make_env())
+        VideoRecorder(_cfg(tmp_path), _make_env())
 
 
 @pytest.mark.parametrize(
@@ -146,8 +158,8 @@ def test_init_raises_import_error_when_moviepy_missing(monkeypatch):
     ],
     ids=["valid_boundary", "video_length", "frame_stride", "video_interval", "step_offset"],
 )
-def test_cfg_validate_clip_schedule(overrides, error):
-    cfg = _cfg(**overrides)
+def test_cfg_validate_clip_schedule(tmp_path, overrides, error):
+    cfg = _cfg(tmp_path, **overrides)
     if error is None:
         validate(cfg)
     else:
@@ -185,7 +197,7 @@ def test_cfg_validate_clip_schedule(overrides, error):
 )
 def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expected_clips):
     """Each written clip holds the frames of exactly the env steps its schedule captures, then close() flushes."""
-    viz = _FakeViz("kit")
+    viz = _FakeViz("newton")
     step = 0
     viz.render_rgb_array = lambda: np.full_like(_FRAME, step)
     written = []
@@ -194,7 +206,7 @@ def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expe
         written.append(([int(frame[0, 0, 0]) for frame in frames], fps))
         return MagicMock()
 
-    recorder = VideoRecorder(_cfg(source="viz:kit", output_dir=str(tmp_path), **schedule), _make_env(visualizers=[viz]))
+    recorder = VideoRecorder(_cfg(tmp_path, source="viz:newton", **schedule), _make_env(visualizers=[viz]))
     with patch.object(recorder, "_clip_class", side_effect=write_clip):
         for step in range(1, num_steps + 1):
             recorder.step()
@@ -234,21 +246,21 @@ def _rgb_sensor():
 @pytest.mark.parametrize(
     "source,make_env",
     [
-        ("viz", lambda: _make_env(visualizers=[_FakeViz("kit")])),
-        ("viz:newton_gl", lambda: _make_env(visualizers=[_FakeViz("newton_gl")])),
+        ("viz", lambda: _make_env(visualizers=[_FakeViz("newton")])),
+        ("viz:newton", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("sensor:tiled_camera", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()})),
     ],
-    ids=["auto_visualizer", "newton_gl", "sensor_rgb"],
+    ids=["auto_visualizer", "newton", "sensor_rgb"],
 )
-def test_source_resolves_frame(source, make_env, caplog):
+def test_source_resolves_frame(tmp_path, source, make_env, caplog):
     env = make_env()
     visualizers = env.sim.visualizers
-    recorder = VideoRecorder(_cfg(source=source), env)
+    recorder = VideoRecorder(_cfg(tmp_path, source=source), env)
     # Capture is bound during construction; later frames do not discover producers again.
     env.sim.visualizers = []
     if source.startswith("sensor:"):
         env.sim._scene_data_provider.get_camera_sensors.return_value = {}
-    if source == "viz:newton_gl":
+    if source == "viz:newton":
         visualizers[0]._frame = None
         assert recorder._capture() is None
         visualizers[0]._frame = _FRAME.copy()
@@ -258,25 +270,40 @@ def test_source_resolves_frame(source, make_env, caplog):
     assert not caplog.records
 
 
+def test_a_tracking_source_records_the_tracking_camera_not_the_selected_one(tmp_path):
+    viz = _FakeViz("newton")
+    task_frame = np.full_like(_FRAME, 7)
+    viz.render_tracking_rgb_array = lambda: task_frame
+    recorder = VideoRecorder(_cfg(tmp_path, source="viz:newton:tracking"), _make_env(visualizers=[viz]))
+    assert recorder._capture() is task_frame
+    assert viz.render_calls == 0
+
+
 @pytest.mark.parametrize(
     "source,make_env,error,message",
     [
         ("badkind:foo", _make_env, ValueError, "Invalid video source"),
         ("viz", lambda: _make_env(visualizers=[]), RuntimeError, "no recording-capable visualizer"),
         (
-            "viz:newton_gl:streaming_view",
-            lambda: _make_env(visualizers=[_FakeViz("newton_gl")]),
+            "viz:newton:streaming_view",
+            lambda: _make_env(visualizers=[_FakeViz("newton")]),
             RuntimeError,
             "Enable streaming_view",
+        ),
+        (
+            "viz:newton:tracking",
+            lambda: _make_env(visualizers=[_without_tracking_view(_FakeViz("newton"))]),
+            RuntimeError,
+            "has no tracking camera to record",
         ),
         ("sensor:missing", lambda: _make_env(sensors={"tiled_camera": MagicMock()}), ValueError, "missing"),
         ("sensor:tiled_camera:depth", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()}), KeyError, "depth"),
     ],
 )
-def test_invalid_source_raises(source, make_env, error, message):
+def test_invalid_source_raises(tmp_path, source, make_env, error, message):
     """Invalid sources fail when the recorder is constructed, before training starts."""
     with pytest.raises(error, match=message):
-        VideoRecorder(_cfg(source=source), make_env())
+        VideoRecorder(_cfg(tmp_path, source=source), make_env())
 
 
 # ---------------------------------------------------------------------------
@@ -299,11 +326,17 @@ def test_clip_files_resume_and_prune_only_matching_indices(tmp_path, existing, e
     """Continue the highest clip index and retain only this recorder's last N numbered clips."""
     for name in existing:
         (tmp_path / name).touch()
-    recorder = VideoRecorder(
-        _cfg(output_dir=str(tmp_path), keep_last_n_clips=2, video_length=1), _make_env([_FakeViz("newton_gl")])
-    )
+    recorder = VideoRecorder(_cfg(tmp_path, keep_last_n_clips=2, video_length=1), _make_env([_FakeViz("newton")]))
     with patch.object(recorder, "_clip_class") as encoder:
         encoder.return_value.write_videofile.side_effect = lambda path, **kwargs: (tmp_path / path).touch()
         recorder.step()
 
     assert sorted(path.name for path in tmp_path.iterdir()) == expected
+
+
+def test_video_extra_check_names_the_extra_when_moviepy_is_missing():
+    """The pre-launch check looks the package up instead of importing it, and names the extra when it is absent."""
+    with patch("importlib.util.find_spec", return_value=None):
+        with pytest.raises(ModuleNotFoundError, match="'video' extra") as info:
+            check_video_extra_installed()
+    assert info.value.name == "moviepy"

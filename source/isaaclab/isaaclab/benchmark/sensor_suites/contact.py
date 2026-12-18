@@ -19,20 +19,17 @@ if TYPE_CHECKING:
     from ...scene import InteractiveSceneCfg
 
 
-def create_contact_sensor_scene_cfg(
-    *, history_length: int, num_envs: int, env_spacing: float = 2.0
-) -> InteractiveSceneCfg:
+def create_contact_sensor_scene_cfg(*, history_length: int, num_envs: int) -> InteractiveSceneCfg:
     """Create the common contact-sensor benchmark scene.
 
     Args:
         history_length: Number of contact history frames.
         num_envs: Number of cloned environments.
-        env_spacing: Distance between adjacent environment origins [m].
 
     Returns:
         Scene configuration with one contact-sensed cube per environment.
     """
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
     from ... import sim as sim_utils
     from ...assets import RigidObjectCfg
@@ -65,7 +62,7 @@ def create_contact_sensor_scene_cfg(
 
     scene_cfg = ContactSensorBenchmarkSceneCfg(
         num_envs=num_envs,
-        env_spacing=env_spacing,
+        env_spacing=2.0,
         lazy_sensor_update=True,
     )
     scene_cfg.contact_sensor.history_length = history_length

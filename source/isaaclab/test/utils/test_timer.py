@@ -237,3 +237,23 @@ def test_reset_specific_timer():
 
     assert "keep" in Timer.timing_info
     assert "remove" not in Timer.timing_info
+
+
+@pytest.mark.parametrize("failure", ["start", "stop"])
+def test_timer_activity_restored_when_synchronization_fails(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    """A failed timer must pair its activity report with a completion report."""
+    activities = []
+    monkeypatch.setattr("isaaclab.app.loading_screen.report_activity", activities.append)
+    timer = Timer(activity="inner", synchronize="both")
+
+    def fail():
+        raise RuntimeError("synchronization failed")
+
+    monkeypatch.setattr(wp, "synchronize", fail if failure == "start" else lambda: None)
+
+    with pytest.raises(RuntimeError, match="synchronization failed"):
+        with timer:
+            assert activities == ["inner"]
+            if failure == "stop":
+                monkeypatch.setattr(wp, "synchronize", fail)
+    assert activities == ["inner", None]

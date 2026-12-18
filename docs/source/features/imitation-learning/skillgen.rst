@@ -3,6 +3,8 @@
 SkillGen for Automated Demonstration Generation
 ===============================================
 
+.. include:: /source/features/imitation-learning/_mimic_deprecation.include
+
 SkillGen extends Isaac Lab Mimic with motion planning. It combines annotated human
 skill segments with cuRobo plans to generate demonstrations for new object placements.
 
@@ -76,7 +78,7 @@ Install the host compiler and Git on Ubuntu x86_64:
 
       .. code:: bash
 
-         uv sync --extra isaacsim --extra mimic && \
+         uv sync --extra mimic && \
          uv pip install setuptools wheel && \
          export CUDA_HOME=/usr/local/cuda-13.0 && \
          export PATH="$CUDA_HOME/bin:$PATH" && \
@@ -121,7 +123,7 @@ For trajectory visualization during development:
    * Enable trajectory visualization by setting ``visualize_plan = True`` in the cuRobo planner configuration
    * When enabled, cuRobo planner interface will stream planned end-effector trajectories, waypoints, and collision data to Rerun for interactive inspection
    * Visualization helps identify planning issues, collision problems, and trajectory smoothness before full dataset generation
-   * Can also run headless to reduce Isaac Sim visualization overhead while still visualizing and debugging end-effector trajectories with Rerun
+   * Can also run headless to reduce visualizer overhead while still visualizing and debugging end-effector trajectories with Rerun
 
 Step 4: Verify Installation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -154,7 +156,7 @@ The dataset contains:
 Download and Setup
 ^^^^^^^^^^^^^^^^^^
 
-1. Download the pre-annotated dataset by clicking `here <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/franka_stack_datasets/annotated_dataset_skillgen.hdf5>`__.
+1. Download the pre-annotated dataset by clicking `here <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/annotated_dataset_skillgen.hdf5>`__.
 
 2. Prepare the datasets directory and move the downloaded file:
 
@@ -192,12 +194,12 @@ Download and Setup
 
          .. code:: bash
 
-            uv run --extra teleop,isaacsim isaaclab teleop record \
+            uv run --extra teleop isaaclab teleop record \
             --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
             --teleop_device spacemouse \
             --dataset_file ./datasets/dataset_skillgen.hdf5 \
             --num_demos 10 \
-            --visualizer kit
+            --visualizer newton
 
    **Annotate demonstrations for SkillGen** (writes both term and start boundaries):
 
@@ -207,13 +209,13 @@ Download and Setup
 
          .. code:: bash
 
-            uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+            uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
             --device cpu \
             --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
             --input_file ./datasets/dataset_skillgen.hdf5 \
             --output_file ./datasets/annotated_dataset_skillgen.hdf5 \
             --annotate_subtask_start_signals \
-            --visualizer kit
+            --visualizer newton
 
 Understanding Dataset Annotation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -309,14 +311,14 @@ Start with a small dataset to verify everything works:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --device cpu \
          --num_envs 1 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset_skillgen.hdf5 \
          --output_file ./datasets/generated_dataset_small_skillgen_cube_stack.hdf5 \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
-         --use_skillgen --visualizer kit
+         --use_skillgen --visualizer newton
 
 Full-Scale Generation
 ^^^^^^^^^^^^^^^^^^^^^
@@ -329,7 +331,7 @@ Once satisfied with small-scale results, generate a full training dataset:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --device cpu \
          --num_envs 1 \
          --generation_num_trials 1000 \
@@ -340,7 +342,7 @@ Once satisfied with small-scale results, generate a full training dataset:
 
 .. note::
 
-   * Run headless for faster generation. Rerun visualization can be enabled by setting ``visualize_plan = True`` in the cuRobo planner configuration while keeping Isaac Sim visualizers disabled.
+   * Run headless for faster generation. Rerun visualization can be enabled by setting ``visualize_plan = True`` in the cuRobo planner configuration while keeping the visualizers disabled.
    * Adjust ``--num_envs`` based on your GPU memory (start with 1, increase gradually). The performance gain is not very significant when num_envs is greater than 1. A value of 5 seems to be a sweet spot for most GPUs to balance performance and memory usage between cuRobo instances and simulation environments.
    * Generation time: ~90 to 120 minutes for one environment with visualizers disabled for 1000 demonstrations on a RTX 6000 Ada GPU. Time depends on the GPU, the number of environments, and the success rate of the demonstrations (which depends on quality of the annotated dataset).
    * cuRobo planner interface and configurations are described in :ref:`cuRobo-interface-features`.
@@ -370,14 +372,14 @@ Test the adaptive stacking setup:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --device cpu \
          --num_envs 1 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset_skillgen.hdf5 \
          --output_file ./datasets/generated_dataset_small_skillgen_bin_cube_stack.hdf5 \
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
-         --use_skillgen --visualizer kit
+         --use_skillgen --visualizer newton
 
 Full-Scale Generation
 ^^^^^^^^^^^^^^^^^^^^^
@@ -390,7 +392,7 @@ Generate the complete adaptive stacking dataset:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --device cpu \
          --num_envs 1 \
          --generation_num_trials 1000 \
@@ -433,7 +435,7 @@ Train a state-based policy for the basic cube stacking task:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
          --algo bc \
          --dataset ./datasets/generated_dataset_skillgen_cube_stack.hdf5
@@ -449,7 +451,7 @@ Train a policy for the more complex adaptive bin stacking:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
          --algo bc \
          --dataset ./datasets/generated_dataset_skillgen_bin_cube_stack.hdf5
@@ -470,12 +472,12 @@ Test your trained policies:
       .. code:: bash
 
          # Basic cube stacking evaluation
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --device cpu \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen \
          --num_rollouts 50 \
          --checkpoint /path/to/model_checkpoint.pth \
-         --visualizer kit
+         --visualizer newton
 
 .. tab-set::
 
@@ -484,12 +486,12 @@ Test your trained policies:
       .. code:: bash
 
          # Adaptive bin cube stacking evaluation
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --device cpu \
          --task IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic \
          --num_rollouts 50 \
          --checkpoint /path/to/model_checkpoint.pth \
-         --visualizer kit
+         --visualizer newton
 
 .. note::
 

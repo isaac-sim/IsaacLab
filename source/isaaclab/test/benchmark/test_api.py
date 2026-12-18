@@ -18,6 +18,7 @@ from isaaclab.benchmark import (
     BenchmarkPlayRequest,
     BenchmarkResult,
     BenchmarkRuntimeRequest,
+    BenchmarkStartupRequest,
     BenchmarkTrainingRequest,
     dispatch,
 )
@@ -51,9 +52,6 @@ def test_training_request_builds_complete_cli() -> None:
         launcher=BenchmarkLauncherConfig(
             device="cuda:1",
             visualizers=(),
-            animation_recording=True,
-            animation_recording_start_time=1.5,
-            animation_recording_stop_time=3.0,
             kit_args="--ext-folder=/tmp/extensions",
         ),
     )
@@ -93,11 +91,6 @@ def test_training_request_builds_complete_cli() -> None:
         "schema,summary",
         "--device",
         "cuda:1",
-        "--anim_recording_enabled",
-        "--anim_recording_start_time",
-        "1.5",
-        "--anim_recording_stop_time",
-        "3.0",
         "--kit_args=--ext-folder=/tmp/extensions",
         "--resume",
         "presets=newton_mjwarp,newton_warp",
@@ -156,6 +149,8 @@ def test_play_backend_configures_video_before_environment_creation(
 
     entrypoint = importlib.import_module(dispatch._workflow_module("play", "rsl_rl"))
     monkeypatch.setattr(entrypoint.common, "resolve_play_checkpoint", lambda *args: "/tmp/checkpoint")
+    monkeypatch.setattr(entrypoint.common, "check_video_extra_installed", lambda: None)  # moviepy is optional
+    monkeypatch.setattr(entrypoint.common, "check_video_extra_installed", lambda: None)  # moviepy is optional
 
     import isaaclab.app as app
 
@@ -378,3 +373,74 @@ def test_invalid_rsl_request_preserves_torch_backend_state() -> None:
         torch.backends.cudnn.allow_tf32 = original[1]
         torch.backends.cudnn.deterministic = original[2]
         torch.backends.cudnn.benchmark = original[3]
+
+
+@pytest.mark.parametrize("entry", ["request", "cli"])
+def test_deterministic_training_run_restores_caller_determinism(entry: str, monkeypatch) -> None:
+    """An in-process training benchmark that enables PyTorch determinism leaves the caller's settings on return."""
+    import torch
+
+    from isaaclab.utils.seed import configure_seed
+
+    def run(argv: list[str]) -> BenchmarkResult:
+        configure_seed(0, torch_deterministic=True)
+        return BenchmarkResult(bundle=object(), output_paths=())
+
+    monkeypatch.setitem(sys.modules, dispatch._workflow_module("training", "rsl_rl"), SimpleNamespace(run=run))
+    monkeypatch.setattr(torch.backends.cudnn, "benchmark", True)
+    monkeypatch.setattr(torch.backends.cudnn, "deterministic", False)
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    try:
+        if entry == "request":
+            dispatch.run_benchmark_request(BenchmarkTrainingRequest(backend="rsl_rl", task="Isaac-Cartpole"))
+        else:
+            assert dispatch.run_training_cli(["--rl_library", "rsl_rl"]) == 0
+        assert torch.are_deterministic_algorithms_enabled() == deterministic
+        assert torch.backends.cudnn.benchmark
+        assert not torch.backends.cudnn.deterministic
+    finally:
+        torch.use_deterministic_algorithms(deterministic)
+
+
+@pytest.mark.parametrize("workflow", ["runtime", "startup"])
+def test_non_rl_request_does_not_import_seed_utilities(workflow: str, monkeypatch) -> None:
+    """Non-RL workflows run without importing torch-backed seed utilities, so their import timing stays honest."""
+    expected = BenchmarkResult(bundle=object(), output_paths=())
+    monkeypatch.setitem(
+        sys.modules, dispatch._workflow_module(workflow, None), SimpleNamespace(run=lambda argv: expected)
+    )
+    # a ``None`` entry makes any import of the module raise ImportError
+    monkeypatch.setitem(sys.modules, "isaaclab.utils.seed", None)
+    request = (
+        BenchmarkStartupRequest(task="Isaac-Cartpole-Direct")
+        if workflow == "startup"
+        else BenchmarkRuntimeRequest(task="Isaac-Cartpole-Direct")
+    )
+
+    assert dispatch.run_benchmark_request(request) is expected
+
+
+def test_rl_request_scopes_torch_determinism(monkeypatch) -> None:
+    """Training requests still enter the determinism-restoring scope."""
+    import contextlib
+
+    import isaaclab.utils.seed as seed
+
+    entered: list[bool] = []
+
+    @contextlib.contextmanager
+    def scope():
+        entered.append(True)
+        yield
+
+    monkeypatch.setattr(seed, "preserve_torch_determinism", scope)
+    expected = BenchmarkResult(bundle=object(), output_paths=())
+    monkeypatch.setitem(
+        sys.modules, dispatch._workflow_module("training", "rsl_rl"), SimpleNamespace(run=lambda argv: expected)
+    )
+
+    dispatch.run_benchmark_request(BenchmarkTrainingRequest(backend="rsl_rl", task="Isaac-Cartpole"))
+
+    assert entered == [True]

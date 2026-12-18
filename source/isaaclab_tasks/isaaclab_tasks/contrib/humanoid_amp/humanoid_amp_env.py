@@ -10,8 +10,11 @@ import numpy as np
 import torch
 import warp as wp
 
+from pxr import Usd, UsdPhysics
+
+import isaaclab.sim as sim_utils
 from isaaclab.envs import DirectRLEnv
-from isaaclab.utils.math import convert_quat, quat_apply
+from isaaclab.utils.math import quat_apply
 
 from .humanoid_amp_env_cfg import HumanoidAmpEnvCfg
 from .motions import MotionLoader
@@ -39,7 +42,7 @@ class HumanoidAmpEnv(DirectRLEnv):
         key_body_names = ["right_hand", "left_hand", "right_foot", "left_foot"]
         self.ref_body_index = self.robot.data.body_names.index(self.cfg.reference_body)
         self.key_body_indexes = [self.robot.data.body_names.index(name) for name in key_body_names]
-        self.motion_dof_indexes = self._motion_loader.get_dof_index(self.robot.data.joint_names)
+        self.motion_dof_indexes = self._motion_loader.get_dof_index(self._motion_dof_names())
         self.motion_ref_body_index = self._motion_loader.get_body_index([self.cfg.reference_body])[0]
         self.motion_key_body_indexes = self._motion_loader.get_body_index(key_body_names)
 
@@ -49,6 +52,24 @@ class HumanoidAmpEnv(DirectRLEnv):
         self.amp_observation_buffer = torch.zeros(
             (self.num_envs, self.cfg.num_amp_observations, self.cfg.amp_observation_space), device=self.device
         )
+
+    def _motion_dof_names(self) -> list[str]:
+        """Return the motion-file name of each robot DOF.
+
+        OVPhysX names the DOFs of a multi-axis joint ``<joint>:<n>``, with ``n`` indexing its ``rotX``, ``rotY`` and
+        ``rotZ`` axes. The asset stores the motion name of each axis as ``mjcf:<axis>:name`` on the joint.
+        """
+        robot_prim = sim_utils.find_first_matching_prim(self.robot.cfg.prim_path, self.sim.stage)
+        # bodies share names with joints, so keep only the joint prims
+        joints = {prim.GetName(): prim for prim in Usd.PrimRange(robot_prim) if prim.IsA(UsdPhysics.Joint)}
+        names = []
+        for name in self.robot.data.joint_names:
+            joint, _, axis_index = name.rpartition(":")
+            if joint:
+                axis = ("rotX", "rotY", "rotZ")[int(axis_index)]
+                name = joints[joint].GetAttribute(f"mjcf:{axis}:name").Get()
+            names.append(name)
+        return names
 
     def _pre_physics_step(self, actions: torch.Tensor):
         self.actions = actions.clone()
@@ -74,7 +95,8 @@ class HumanoidAmpEnv(DirectRLEnv):
             self.amp_observation_buffer[:, i + 1] = self.amp_observation_buffer[:, i]
         # build AMP observation
         self.amp_observation_buffer[:, 0] = obs.clone()
-        self.extras = {"amp_obs": self.amp_observation_buffer.view(-1, self.amp_observation_size)}
+        # keep the other extras of this step, e.g. time-outs, episode logs and terminal observations
+        self.extras["amp_obs"] = self.amp_observation_buffer.view(-1, self.amp_observation_size)
 
         return {"policy": obs}
 
@@ -151,8 +173,7 @@ class HumanoidAmpEnv(DirectRLEnv):
         ).clone()
         root_state[:, 0:3] = body_positions[:, motion_torso_index] + self.scene.env_origins[env_ids]
         root_state[:, 2] += 0.15  # lift the humanoid slightly to avoid collisions with the ground
-        # the motion file stores rotations as wxyz; the root pose write expects xyzw
-        root_state[:, 3:7] = convert_quat(body_rotations[:, motion_torso_index], to="xyzw")
+        root_state[:, 3:7] = body_rotations[:, motion_torso_index]
         root_state[:, 7:10] = body_linear_velocities[:, motion_torso_index]
         root_state[:, 10:13] = body_angular_velocities[:, motion_torso_index]
         # get DOFs state
@@ -189,8 +210,7 @@ class HumanoidAmpEnv(DirectRLEnv):
             dof_positions[:, self.motion_dof_indexes],
             dof_velocities[:, self.motion_dof_indexes],
             body_positions[:, self.motion_ref_body_index],
-            # the motion file stores rotations as wxyz; the observation math expects xyzw
-            convert_quat(body_rotations[:, self.motion_ref_body_index], to="xyzw"),
+            body_rotations[:, self.motion_ref_body_index],
             body_linear_velocities[:, self.motion_ref_body_index],
             body_angular_velocities[:, self.motion_ref_body_index],
             body_positions[:, self.motion_key_body_indexes],

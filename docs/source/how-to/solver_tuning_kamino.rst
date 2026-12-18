@@ -35,7 +35,7 @@ Run one small visual smoke test before training or benchmarking:
 
 .. code-block:: bash
 
-    uv run python scripts/environments/zero_agent.py --task Isaac-Cartpole-Direct --num_envs 4 --viz newton_gl physics=newton_kamino
+    uv run python scripts/environments/zero_agent.py --task Isaac-Cartpole-Direct --num_envs 4 --viz newton physics=newton_kamino
 
 Then fix the initial state, seed, action sequence, and reset distribution. For
 that reproduction, record penetration, slip, energy, a task metric, a
@@ -75,15 +75,11 @@ convergence or stabilization settings.
 Choose and size collision handling
 ----------------------------------
 
-Compare Kamino's internal detector with Newton's collision pipeline using the
-same full reset and contact distribution. ``use_collision_detector`` on the
-Kamino solver selects the internal path, which
-:class:`~isaaclab_newton.physics.KaminoCollisionDetectorCfg` configures; when
-it is disabled, :class:`~isaaclab_newton.physics.NewtonCollisionPipelineCfg`
-configures Newton's path. Size the active path only from observed capacity
-failures, missing contacts, or warnings, and use those generated APIs for the
-exact controls. Collision capacity cannot correct invalid geometry or reset
-penetration.
+Kamino takes its contacts from Newton's collision pipeline, which
+:class:`~isaaclab_newton.physics.NewtonCollisionPipelineCfg` configures. Size
+it only from observed capacity failures, missing contacts, or warnings, and use
+that generated API for the exact controls. Collision capacity cannot correct
+invalid geometry or reset penetration.
 
 Tune timestep and substeps
 --------------------------

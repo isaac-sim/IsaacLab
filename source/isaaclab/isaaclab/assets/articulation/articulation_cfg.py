@@ -61,7 +61,7 @@ class ArticulationCfg(AssetBaseCfg):
     enable_joint_wrench: bool = False
     """Request incoming joint reaction wrenches before simulation startup.
 
-    Newton uses this to allocate extended state and enable the solver's wrench computation.
+    Newton uses this to request solver observables and enable joint-wrench computation.
     It is unnecessary for PhysX and OVPhysX, which provide these values on demand.
     Read them through :attr:`ArticulationData.body_joint_wrench`.
     """

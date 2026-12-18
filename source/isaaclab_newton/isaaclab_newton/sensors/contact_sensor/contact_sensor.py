@@ -24,13 +24,13 @@ from isaaclab.utils.warp import ProxyArray
 from .contact_sensor_data import ContactSensorData
 from .contact_sensor_kernels import (
     compute_first_transition_kernel,
-    copy_from_newton_kernel,
     reset_contact_sensor_kernel,
     update_contact_sensor_kernel,
 )
 
 if TYPE_CHECKING:
     from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
+    from isaaclab.sim import SimulationContext
 
     from .contact_sensor_cfg import ContactSensorCfg
 
@@ -57,11 +57,12 @@ class ContactSensor(BaseContactSensor):
     cfg: ContactSensorCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg):
+    def __init__(self, cfg: BaseContactSensorCfg | ContactSensorCfg, sim: SimulationContext):
         """Initializes the contact sensor object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         from isaaclab.sensors.contact_sensor.contact_sensor_cfg import ContactSensorCfg as BaseContactSensorCfg
 
@@ -74,7 +75,7 @@ class ContactSensor(BaseContactSensor):
         else:
             raise TypeError(f"Invalid config: {cfg}")
 
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Create empty variables for storing output data
         self._data: ContactSensorData = ContactSensorData()
@@ -343,19 +344,22 @@ class ContactSensor(BaseContactSensor):
 
         # Assume homogeneous envs, i.e. all envs have the same number of sensors
         # Only get the names for the first env. Expected structure: /World/envs/env_.*/...
-        body_labels = self._get_model_labels("body")
-        shape_labels = self._get_model_labels("shape")
-
+        model = self._backend_manager.backend.model
         s_kind = self.contact_view.sensing_type
         if s_kind == "body":
-            s_labels = body_labels
+            s_labels = model.body_label
         elif s_kind == "shape":
-            s_labels = shape_labels
+            s_labels = model.shape_label
         else:
             raise RuntimeError(f"Unexpected Newton sensing_type {s_kind!r}; expected 'body' or 'shape'.")
         self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
         # Assumes the environments are processed in order.
         self._sensor_names = self._sensor_names[: self._num_sensors]
+        if s_kind == "body":
+            bodies = [
+                self.stage.GetPrimAtPath(s_labels[i]) for i in self.contact_view.sensing_indices[: self._num_sensors]
+            ]
+            self._warn_bodies_without_colliders([body for body in bodies if body])
 
         c_kind = self.contact_view.counterpart_type
         c_idx_per_sensor = self.contact_view.counterpart_indices
@@ -365,9 +369,9 @@ class ContactSensor(BaseContactSensor):
             self._filter_object_names = []
         else:
             if c_kind == "body":
-                c_labels = body_labels
+                c_labels = model.body_label
             elif c_kind == "shape":
-                c_labels = shape_labels
+                c_labels = model.shape_label
             else:
                 raise RuntimeError(f"Unexpected Newton counterpart_type {c_kind!r}; expected 'body' or 'shape'.")
             # Envs are homogeneous: every sensor row sees the same counterpart list. Take row 0.
@@ -441,6 +445,7 @@ class ContactSensor(BaseContactSensor):
             f" track_contact_points: {self._track_contact_points}, track_air_time: {self.cfg.track_air_time},"
             f" track_pose: {self.cfg.track_pose}, device: {self._device}"
         )
+        self._data._body_names = self.sensor_names
         self._data.create_buffers(
             self._num_envs,
             self._num_sensors,
@@ -454,30 +459,19 @@ class ContactSensor(BaseContactSensor):
             track_friction_forces=self.cfg.track_friction_forces,
         )
 
-    def _get_model_labels(self, kind: str) -> list[str]:
-        """Return Newton model labels in a version-compatible way."""
-        model = self._backend_manager.backend.model
-        primary = f"{kind}_label"
-        fallback = f"{kind}_key"
-        labels = getattr(model, primary, None)
-        if labels is None:
-            labels = getattr(model, fallback, None)
-        if labels is None:
-            raise RuntimeError(f"Newton model does not expose '{primary}' or '{fallback}'.")
-        return list(labels)
-
     def _update_buffers_impl(self, env_mask: wp.array):
         """Fills the buffers of the sensor data.
 
         Args:
             env_mask: Mask of the environments to update. None: update all environments.
         """
-        # Copy data from Newton into owned buffers (respecting env_mask)
-        # Launch with 3D for coalescing: dim=(num_envs, num_sensors, max(num_filter_objects, 1))
         wp.launch(
-            copy_from_newton_kernel,
+            update_contact_sensor_kernel,
             dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
             inputs=[
+                self._history_length,
+                self._num_filter_objects,
+                self.cfg.force_threshold,
                 env_mask,
                 self._num_sensors,
                 self._newton_total_force_view,
@@ -485,28 +479,7 @@ class ContactSensor(BaseContactSensor):
                 self._newton_force_matrix_view,
                 self._newton_force_matrix_friction_view,
                 self._newton_position_matrix_view,
-            ],
-            outputs=[
-                self._data._net_forces_w,
-                self._data._net_normal_forces_w,
-                self._data._force_matrix_w,
-                self._data._normal_force_matrix_w,
-                self._data._net_friction_forces_w,
-                self._data._friction_force_matrix_w,
                 self._data._contact_pos_w,
-            ],
-            device=self._device,
-        )
-
-        # Update history and air/contact time tracking
-        wp.launch(
-            update_contact_sensor_kernel,
-            dim=(self._num_envs, self._num_sensors),
-            inputs=[
-                self._history_length,
-                self._num_filter_objects,
-                self.cfg.force_threshold,
-                env_mask,
                 self._data._net_forces_w,
                 self._data._force_matrix_w,
                 self._data._net_normal_forces_w,

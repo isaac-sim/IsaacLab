@@ -5,9 +5,7 @@
 
 """Benchmark the OVPhysX JointWrench sensor update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_joint_wrench.py`` but runs
-kitless against the OVPhysX backend. Also times the blocking native
-``LINK_INCOMING_JOINT_FORCE`` read in isolation.
+It also times the blocking native ``LINK_INCOMING_JOINT_FORCE`` read in isolation.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_joint_wrench.py --num_envs 4096
@@ -25,7 +23,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("ovphysx",),
     default_physics_variant="ovphysx",
-    add_device=True,
 )
 args_cli = parser.parse_args()
 
@@ -58,14 +55,14 @@ class JointWrenchBenchmarkSceneCfg(InteractiveSceneCfg):
 def main() -> None:
     """Run the benchmark and print latency and output sanity statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = SimulationCfg(dt=sim_dt, device=args_cli.device, physics=OvPhysxCfg(), gravity=(0.0, 0.0, -9.81))
+    sim_cfg = SimulationCfg(dt=sim_dt, physics=OvPhysxCfg(), gravity=(0.0, 0.0, -9.81))
     with build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = JointWrenchBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=4.0,
             lazy_sensor_update=True,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

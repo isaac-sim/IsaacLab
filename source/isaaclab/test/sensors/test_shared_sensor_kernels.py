@@ -185,9 +185,9 @@ def test_pva_rejects_unsupported_features_before_backend_initialization():
             raise AssertionError("Invalid configuration must fail before sampling")
 
     with pytest.raises(ValueError, match="does not support outputs.*acceleration"):
-        PoseOnlyPva(PvaCfg(prim_path="/NoStage", data_types=["pose", "acceleration"]))
+        PoseOnlyPva(PvaCfg(prim_path="/NoStage", data_types=["pose", "acceleration"]), sim=None)
     with pytest.raises(ValueError, match="visualization requires"):
-        PoseOnlyPva(PvaCfg(prim_path="/NoStage", data_types=["pose"], debug_vis=True))
+        PoseOnlyPva(PvaCfg(prim_path="/NoStage", data_types=["pose"], debug_vis=True), sim=None)
 
 
 def test_frame_outputs_preserve_coordinates_and_masked_rows():

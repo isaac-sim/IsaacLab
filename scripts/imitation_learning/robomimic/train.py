@@ -68,8 +68,6 @@ from robomimic.config import Config, config_factory
 from robomimic.utils.log_utils import DataLogger, PrintLogger
 from torch.utils.data import DataLoader
 
-from isaaclab.app import launch_simulation
-
 import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.locomanip_pick_place  # noqa: F401
 import isaaclab_tasks.contrib.pick_place  # noqa: F401
@@ -443,6 +441,4 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    # run training inside a headless Isaac Sim runtime, which validation rollouts in Isaac Lab environments need
-    with launch_simulation(None):
-        main(args)
+    main(args)

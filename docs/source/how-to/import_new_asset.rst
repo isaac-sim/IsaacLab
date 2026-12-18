@@ -9,16 +9,15 @@ Convert robot descriptions and meshes to USD before using them as Isaac Lab asse
 The available importers cover:
 
 * **URDF** and **MJCF** robot descriptions.
-* **Meshes** in formats including OBJ, FBX, STL, and glTF.
+* **Meshes** in formats that trimesh reads, such as OBJ, STL, PLY and glTF.
 
-Isaac Sim includes these importers and provides GUI tools for editing the converted
-assets. URDF and MJCF conversion also works without Isaac Sim.
+Use the standalone URDF and MJCF importers for the command-line workflows below. Conversion
+and previews in the Newton or Viser visualizer do not require Isaac Sim.
 
-Isaac Lab's URDF and MJCF converter utilities first use the importer APIs from
-Isaac Sim when the full runtime is installed. In kit-less environments they fall back
-to the standalone importers described in
-:ref:`installation-standalone-importers` below.
-The Kit visualizer and GUI import dialogs still require an Omniverse Kit runtime.
+.. deprecated:: 3.1
+
+   Isaac Lab's Kit-backed import and GUI paths will be removed in 3.2. Legacy GUI references are
+   retained below for existing projects. Use the standalone commands for new URDF and MJCF conversions.
 
 
 For repeated assets, use `instanceable`_ USD files so instances can share geometry
@@ -32,7 +31,7 @@ Standalone URDF/MJCF importers
 The URDF and MJCF converter scripts run without Isaac Sim. The standalone
 importers are optional; install them with the ``isaaclab[importers]`` command in
 :ref:`installation-importers-extra` before running these scripts.
-Optionally pass ``--viz newton_gl`` (or ``viser``) to preview the converted asset in a
+Optionally pass ``--viz newton`` (or ``viser``) to preview the converted asset in a
 kit-less Isaac Lab visualizer:
 
 .. code-block:: bash
@@ -43,9 +42,7 @@ kit-less Isaac Lab visualizer:
    uv run --extra importers isaaclab -p scripts/tools/convert_mjcf.py \
      path/to/model.xml path/to/output.usd --merge_mesh
 
-If Isaac Sim is installed in the same environment, Isaac Lab uses the Isaac Sim importer
-extensions first. The standalone wheel is used only when the full Isaac Sim runtime is not
-available.
+Run these commands in an environment with the ``importers`` extra.
 
 
 .. _import-new-asset-multi-backend:
@@ -87,8 +84,9 @@ Use :ref:`asset-config-backends` to choose configuration overrides for the selec
 Using URDF Importer
 -------------------
 
-For using the URDF importer in the GUI, please check the documentation at `URDF importer`_. For using the URDF importer from Python scripts, we include a utility tool called ``convert_urdf.py``. This script creates an instance of :class:`~sim.converters.UrdfConverterCfg` which
-is then passed to the :class:`~sim.converters.UrdfConverter` class.
+Use ``convert_urdf.py`` to convert a URDF from the command line. It creates a
+:class:`~sim.converters.UrdfConverterCfg` and passes it to :class:`~sim.converters.UrdfConverter`.
+The `URDF importer`_ GUI instructions describe the deprecated Kit workflow.
 
 .. note::
    The URDF importer was upgraded to version 3.0 in Isaac Sim 6, replacing the previous C++
@@ -204,7 +202,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with URDF files
-         git clone git@github.com:isaac-orbit/anymal_d_simple_description.git
+         git clone https://github.com/isaac-orbit/anymal_d_simple_description.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -217,7 +215,7 @@ The following shows the steps to clone the repository and run the converter:
            --joint_stiffness 0.0 \
            --joint_damping 0.0 \
            --joint_target_type none \
-           --viz kit
+           --viz newton
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
@@ -225,7 +223,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with URDF files
-         git clone git@github.com:isaac-orbit/anymal_d_simple_description.git
+         git clone https://github.com/isaac-orbit/anymal_d_simple_description.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -238,7 +236,7 @@ The following shows the steps to clone the repository and run the converter:
            --joint_stiffness 0.0 ^
            --joint_damping 0.0 ^
            --joint_target_type none ^
-           --viz kit
+           --viz newton
 
 Executing the above script will create a USD file inside the
 ``source/isaaclab_assets/data/Robots/ANYbotics/anymal/`` directory (the subdirectory name
@@ -257,9 +255,9 @@ is derived automatically from the robot name in the URDF):
 
 .. _import-new-asset-preview:
 
-The examples pass ``--viz kit`` to open the converted asset in the Isaac Sim viewport, which
-requires a full Isaac Sim installation. Use ``--viz newton_gl`` or ``--viz viser``
-for a kit-less preview instead. Omit ``--viz`` to exit as soon as the conversion completes.
+The examples pass ``--viz newton`` to open the converted asset in the standalone Newton
+visualizer. Use ``--viz viser`` for a browser-based preview, or omit ``--viz`` to exit as soon
+as conversion completes.
 
 Inspect the converted geometry and articulation in the viewer, then validate dynamics in the
 intended simulation backend. Check self-collisions, masses, inertias, and actuator gains if
@@ -271,13 +269,15 @@ the asset is unstable.
     :figwidth: 100%
     :alt: result of convert_urdf.py
 
+    Legacy Isaac Sim GUI preview (deprecated). The commands above use the standalone Newton viewer.
+
 
 
 Using MJCF Importer
 -------------------
 
-Similar to the URDF Importer, the MJCF Importer also has a GUI interface. Please check the documentation at
-`MJCF importer`_ for more details. For using the MJCF importer from Python scripts, we include a utility tool
+Use the standalone MJCF importer through the command-line utility below.
+The `MJCF importer`_ GUI instructions describe the deprecated Kit workflow. We include a utility tool
 called ``convert_mjcf.py``. This script creates an instance of :class:`~sim.converters.MjcfConverterCfg`
 which is then passed to the :class:`~sim.converters.MjcfConverter` class.
 
@@ -367,7 +367,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with MJCF files
-         git clone git@github.com:google-deepmind/mujoco_menagerie.git
+         git clone https://github.com/google-deepmind/mujoco_menagerie.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -376,7 +376,7 @@ The following shows the steps to clone the repository and run the converter:
            ../mujoco_menagerie/unitree_h1/h1.xml \
            source/isaaclab_assets/data/Robots/Unitree/h1.usd \
            --merge_mesh \
-           --viz kit
+           --viz newton
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
@@ -384,7 +384,7 @@ The following shows the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with MJCF files
-         git clone git@github.com:google-deepmind/mujoco_menagerie.git
+         git clone https://github.com/google-deepmind/mujoco_menagerie.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -393,7 +393,7 @@ The following shows the steps to clone the repository and run the converter:
            ..\mujoco_menagerie\unitree_h1\h1.xml ^
            source\isaaclab_assets\data\Robots\Unitree\h1.usd ^
            --merge_mesh ^
-           --viz kit
+           --viz newton
 
 Executing the above script will create the USD file inside the
 ``source/isaaclab_assets/data/Robots/Unitree/`` directory:
@@ -415,6 +415,8 @@ See :ref:`Previewing converted assets <import-new-asset-preview>` for the ``--vi
     :align: center
     :figwidth: 100%
     :alt: result of convert_mjcf.py
+
+    Legacy Isaac Sim GUI preview (deprecated). The commands above use the standalone Newton viewer.
 
 
 .. _import-new-asset-ensure-drives-exist:
@@ -455,20 +457,13 @@ model.
 Using Mesh Importer
 -------------------
 
-Omniverse Kit includes the mesh converter tool that uses the ASSIMP library to import assets
-from various mesh formats (e.g. OBJ, FBX, STL, glTF, etc.). The asset converter tool is available
-as an extension to Omniverse Kit. Please check the `asset converter`_ documentation for more details.
-However, unlike Isaac Sim's URDF and MJCF importers, the asset converter tool does not support
-creating instanceable assets. This means that the asset will be loaded into memory multiple times
-if it is used multiple times in a scene.
-
-Thus, we include a utility tool called ``convert_mesh.py`` that uses the asset converter tool to
-import the asset and then converts it into an instanceable asset. Internally, this script creates
-an instance of :class:`~sim.converters.MeshConverterCfg` which is then passed to the
-:class:`~sim.converters.MeshConverter` class. Since the mesh file does not contain any physics
-information, the configuration class accepts different physics properties (such as mass, collision
-shape, etc.) as input. Please check the documentation for :class:`~sim.converters.MeshConverterCfg`
-for more details.
+The ``convert_mesh.py`` tool converts a triangle mesh into a USD asset. Internally, it creates a
+:class:`~sim.converters.MeshConverterCfg` and passes it to :class:`~sim.converters.MeshConverter`, which reads
+the mesh with trimesh and writes the geometry, vertex/face display colors, and configured physics properties
+(such as mass and collision approximation, since a mesh file carries no physics information). It binds USD
+preview materials for diffuse colors, base color textures, roughness, and metallic factors. Keep the generated
+``textures`` directory with the USD when moving the asset. Normal maps, transparency, custom shaders, and FBX
+files are not supported.
 
 Example Usage
 ~~~~~~~~~~~~~
@@ -485,7 +480,7 @@ the steps to clone the repository and run the converter:
       .. code-block:: bash
 
          # clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
 
          # go to top of the Isaac Lab repository
          cd IsaacLab
@@ -496,7 +491,7 @@ the steps to clone the repository and run the converter:
            --make-instanceable \
            --collision-approximation convexDecomposition \
            --mass 1.0 \
-           --viz kit
+           --viz newton
 
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
@@ -504,7 +499,7 @@ the steps to clone the repository and run the converter:
       .. code-block:: batch
 
          :: clone a repository with mesh files
-         git clone git@github.com:NVIDIA-Omniverse/IsaacGymEnvs.git
+         git clone https://github.com/NVIDIA-Omniverse/IsaacGymEnvs.git
 
          :: go to top of the Isaac Lab repository
          cd IsaacLab
@@ -515,23 +510,24 @@ the steps to clone the repository and run the converter:
            --make-instanceable ^
            --collision-approximation convexDecomposition ^
            --mass 1.0 ^
-           --viz kit
+           --viz newton
 
-The mesh converter requires Isaac Sim. The command writes the converted USD and its
+The command writes the converted USD and its
 instanceable mesh payload under ``source/isaaclab_assets/data/Props/CubeMultiColor/`` and opens
-the Isaac Sim viewport. Select the asset and press ``F`` to frame it in the viewport.
-Omit ``--viz kit`` to convert without opening a preview.
+the Newton visualizer. Omit ``--viz newton`` to convert without opening a preview.
 
 * If you do not set the ``--mass`` flag, then no rigid body properties will be added to the asset.
   It will be imported as a static asset.
 * Set ``--collision-approximation none`` to omit collider properties. The default is
   ``convexDecomposition``, so omitting this flag still creates collision geometry.
 
-
 .. figure:: ../_static/tutorials/tutorial_convert_mesh.jpg
     :align: center
     :figwidth: 100%
-    :alt: result of convert_mesh.py
+    :alt: A white cube in the Newton GL visualizer
+
+    The Newton GL visualizer shows the cube in white. The converted USD retains all six
+    face colors from ``cube_multicolor.mtl`` as separate materials.
 
 
 .. _instanceable: https://openusd.org/dev/api/_usd__page__scenegraph_instancing.html
@@ -539,5 +535,4 @@ Omit ``--viz kit`` to convert without opening a preview.
 .. _MJCF importer: https://docs.isaacsim.omniverse.nvidia.com/latest/importer_exporter/ext_isaacsim_asset_importer_mjcf.html
 .. _URDF importer: https://docs.isaacsim.omniverse.nvidia.com/latest/importer_exporter/ext_isaacsim_asset_importer_urdf.html
 .. _anymal.urdf: https://github.com/isaac-orbit/anymal_d_simple_description/blob/master/urdf/anymal.urdf
-.. _asset converter: https://docs.omniverse.nvidia.com/extensions/latest/ext_asset-converter.html
 .. _mujoco_menagerie: https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_h1

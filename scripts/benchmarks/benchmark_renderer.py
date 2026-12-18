@@ -331,7 +331,7 @@ def run_profile(profile: dict, args: argparse.Namespace):
         for line in process.stdout:
             file.write(line)
             if args.verbose:
-                log_stream.write(f"\x1b[90m{line}\x1b[0m")
+                log_stream.write(line)
                 log_stream.flush()
 
         return_code = process.wait()

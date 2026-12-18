@@ -29,14 +29,6 @@ class ProgramSpec:
     required_modules: tuple[str, ...] = ()
     newton_gl_args: tuple[str, ...] | None = ()
 
-    def uvx_command(self, command: str) -> str:
-        """Return the command for running the program from a released package."""
-        uvx = "uvx --torch-backend cu130"
-        if not self.extras:
-            return f"{uvx} isaaclab {command} {self.name}"
-        extras = ",".join(self.extras)
-        return f"{uvx} --from 'isaaclab[{extras}]' isaaclab {command} {self.name}"
-
     def missing_modules(self) -> tuple[str, ...]:
         """Return required Python modules that are unavailable."""
         return tuple(module for module in self.required_modules if find_spec(module) is None)
@@ -76,7 +68,8 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
+_ISAACSIM = {"required_modules": ("isaacsim",)}
+_OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
 
@@ -95,7 +88,6 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
-        extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -109,7 +101,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        **_ISAACSIM,
+        **_TELEOP,
         newton_gl_args=None,
     ),
     ProgramSpec(
@@ -136,7 +128,7 @@ EXAMPLES = (
         "bin-packing",
         "examples/bin_packing.py",
         "Clone heterogeneous randomized bin layouts.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec("cables", "examples/cables.py", "Simulate colliding cables with Newton VBD."),
     ProgramSpec(
@@ -155,7 +147,7 @@ EXAMPLES = (
         "heterogeneous-scene",
         "examples/heterogeneous_scene.py",
         "Compose heterogeneous task scenes.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "g1-terrain",
@@ -163,7 +155,7 @@ EXAMPLES = (
         "Run a pretrained G1 depth policy over platforms or ramps.",
         newton_gl_args=("--task", "platforms"),
     ),
-    ProgramSpec("markers", "examples/markers.py", "Render reusable visualization markers.", **_ISAACSIM),
+    ProgramSpec("markers", "examples/markers.py", "Render reusable visualization markers.", **_OV),
     ProgramSpec("multi-asset", "examples/multi_asset.py", "Spawn different assets across cloned environments."),
     ProgramSpec("newton-dominoes", "examples/newton_viewer_dominoes.py", "Interact with Newton XPBD dominoes."),
     ProgramSpec(
@@ -176,7 +168,7 @@ EXAMPLES = (
         "procedural-terrain",
         "examples/procedural_terrain.py",
         "Generate procedural terrain meshes.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "tablecloth",
@@ -202,14 +194,14 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("isaacsim", "rsl-rl"),
+        extras=("rsl-rl",),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(
         "camera",
         "examples/sensors/cameras.py",
         "Capture data from several camera configurations.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "contact-sensor",
@@ -220,13 +212,13 @@ EXAMPLES = (
         "frame-transformer",
         "examples/sensors/frame_transformer_sensor.py",
         "Track transforms between robot frames.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "imu",
         "examples/sensors/imu_sensor.py",
         "Inspect inertial measurements.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "multi-mesh-ray-caster",
@@ -237,7 +229,7 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -248,19 +240,13 @@ EXAMPLES = (
         "pva",
         "examples/sensors/pva_sensor.py",
         "Inspect pose, velocity, and acceleration data.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "ray-caster",
         "examples/sensors/raycaster_sensor.py",
         "Inspect a lidar-style ray caster.",
-        **_ISAACSIM,
-    ),
-    ProgramSpec(
-        "arl-robot-1",
-        "examples/arl_robot_1.py",
-        "Fly ARL Robot 1 with its position controller.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "haply-teleoperation",
@@ -273,14 +259,21 @@ EXAMPLES = (
         "ppisp-camera",
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
-        **_ISAACSIM,
         newton_gl_args=None,
     ),
     ProgramSpec(
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
+        required_modules=("isaaclab_contrib",),
+        **_OV,
+    ),
+    ProgramSpec(
+        "foveated-camera",
+        "examples/sensors/foveated_camera.py",
+        "Explore a cluttered scene through an experimental foveated camera.",
+        extras=("fovi",),
+        required_modules=("isaaclab_fovi", "fovi"),
     ),
 )
 
@@ -300,8 +293,9 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
+        extras = ", ".join(program.extras)
         raise ModuleNotFoundError(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.uvx_command(command)}"
+            f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}."
         )
     path = program.path
     if not path.is_file():
@@ -361,7 +355,7 @@ def run_program(command: str, program: ProgramSpec, args: list[str] | None = Non
                 next_program.name,
                 *(next_program.newton_gl_args or ()),
                 "--viz",
-                "newton_gl",
+                "newton",
             ],
         )
 
@@ -390,7 +384,7 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
             parser.error("the list command does not accept additional arguments")
         name_width = max(len(program.name) for program in catalog)
         for program in catalog:
-            install_hint = f"  [{program.uvx_command(command)}]" if program.extras else ""
+            install_hint = f"  [extras: {', '.join(program.extras)}]" if program.extras else ""
             print(f"{program.name:<{name_width}}  {program.summary}{install_hint}")
         return
 
@@ -403,7 +397,6 @@ def run_program_cli(command: str, catalog: tuple[ProgramSpec, ...], args: list[s
     missing_modules = program.missing_modules()
     if missing_modules:
         missing = ", ".join(missing_modules)
-        parser.error(
-            f"{command} {program.name!r} requires missing module(s): {missing}. Run: {program.uvx_command(command)}"
-        )
+        extras = ", ".join(program.extras)
+        parser.error(f"{command} {program.name!r} requires missing module(s): {missing}. Install the extras: {extras}.")
     run_program(command, program, args[1:])

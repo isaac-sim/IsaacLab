@@ -8,31 +8,11 @@
 Isaac Sim PhysX
 ===============
 
-The PhysX backend runs inside Isaac Sim through the ``isaaclab_isaacsim`` package.
-See :ref:`physx-solver-tuning` for solver settings and tuning, or
-:ref:`ovphysx-backend` for PhysX without Kit.
+.. note::
 
-
-Selecting the backend
----------------------
-
-Configure the backend with :class:`~isaaclab_isaacsim.physics.PhysxCfg` on
-:attr:`isaaclab.sim.SimulationCfg.physics`, or select it from the command line
-with ``physics=isaacsim_physx`` when the task exposes that preset:
-
-.. code-block:: python
-
-   from isaaclab.sim import SimulationCfg
-   from isaaclab_isaacsim.physics import PhysxCfg
-
-   sim_cfg = SimulationCfg(physics=PhysxCfg())
-
-The ``physx`` selector is automatic. It selects a
-:class:`~isaaclab.physics.PhysxAutoCfg` that holds a ``PhysxCfg`` and, when
-the task supports it, an :class:`~isaaclab_ov.physics.OvPhysxCfg`. When the
-simulation is launched, the auto configuration resolves to Isaac Sim PhysX if
-the run needs Kit, and otherwise to OvPhysX when one is configured. Use
-``isaacsim_physx`` to require the Isaac Sim path.
+   This page describes the Isaac Sim PhysX backend in Isaac Lab 3.1.
+   Kit startup is disabled in this version of Isaac Lab. Use :ref:`ovphysx-backend`
+   for standalone PhysX simulation.
 
 
 Scene configuration
@@ -54,14 +34,13 @@ copied:
   GPU dynamics is enabled.
 * The backend-agnostic ``deterministic`` request enables
   ``enable_enhanced_determinism``.
-* Scene query support follows ``SimulationCfg.enable_scene_query_support``
-  and is forced on when Kit runs with a GUI.
+* Scene query support follows ``SimulationCfg.enable_scene_query_support``.
 
 Per-prim physics properties are not part of ``PhysxCfg``. They are authored
 through the USD schema configurations described in
 :doc:`/source/concepts/schema_cfgs`. PhysX-only schema configurations, such as
-:class:`~isaaclab_isaacsim.sim.schemas.PhysxRigidBodyPropertiesCfg`, live in
-:mod:`isaaclab_isaacsim.sim.schemas`.
+:class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyPropertiesCfg`, live in
+:mod:`isaaclab_ov.sim.schemas`.
 
 Fabric
 ^^^^^^
@@ -76,25 +55,6 @@ slower for large scenes.
 
 Runtime: Isaac Sim and Kit
 --------------------------
-
-Launch
-^^^^^^
-
-``PhysxCfg`` names its launcher through the ``launcher_type`` class attribute,
-which is ``isaaclab_isaacsim.app:KitLauncher``.
-:func:`~isaaclab.app.launch_simulation` scans the resolved configuration,
-collects the launchers that the physics and renderer configurations name, and
-starts them. Kit starts first. Scripts do not construct the launcher
-themselves.
-
-:class:`~isaaclab_isaacsim.app.KitLauncher` creates the Isaac Sim
-``SimulationApp``. Unless ``--experience`` is passed, it selects an Isaac Lab
-experience file from the repository ``apps/`` directory based on the headless,
-camera-rendering, livestream, and XR settings, for example
-``isaaclab.python.headless.kit`` or ``isaaclab.python.rendering.kit``. After
-startup it publishes Isaac Lab settings such as ``/isaaclab/has_gui`` that the
-simulation context and renderers read. The launcher's environment variables
-and arguments are documented in :mod:`isaaclab_isaacsim.app`.
 
 Stage
 ^^^^^
@@ -115,14 +75,13 @@ simulation lifecycle. Isaac Sim's own
 ``isaacsim.core.simulation_manager.SimulationManager`` registers default
 timeline and stage callbacks. Its stop callback invalidates the shared
 ``omni.physics.tensors`` simulation view, which would also invalidate the views
-that Isaac Lab assets hold. ``KitLauncher`` asks Isaac Sim to skip these
-callbacks at startup through the
-``/exts/isaacsim.core.simulation_manager/enable_default_callbacks`` setting.
-Newer Isaac Sim versions honor it, and Isaac Lab then leaves the manager
-untouched. On older versions, ``PhysxManager.initialize()`` disables those
-callbacks and redirects the module's ``SimulationManager`` to
-``PhysxManager``. ``PhysxManager`` re-applies this patch if the Isaac Sim
-extension is enabled later.
+that Isaac Lab assets hold.
+
+If the default callbacks are already disabled at startup, Isaac Lab leaves
+Isaac Sim's manager untouched. Otherwise, ``PhysxManager.initialize()``
+disables the callbacks and redirects the module's ``SimulationManager``
+to ``PhysxManager``. Isaac Lab also applies this patch if the extension
+is enabled later.
 
 
 Simulation lifecycle
@@ -248,10 +207,9 @@ PhysX-specific and shared components
 
    * - Area
      - Shared (``isaaclab``)
-     - PhysX-specific (``isaaclab_isaacsim``)
+     - PhysX-specific
    * - Configuration
-     - :class:`~isaaclab.sim.SimulationCfg`, ``PhysicsCfg``, and
-       :class:`~isaaclab.physics.PhysxAutoCfg`
+     - :class:`~isaaclab.sim.SimulationCfg` and ``PhysicsCfg``
      - ``PhysxCfg`` and ``PhysxBackendCfg``
    * - Runtime
      - :func:`~isaaclab.app.launch_simulation` and ``SimulationLauncher``
@@ -268,16 +226,13 @@ PhysX-specific and shared components
      - ``PhysxReplicateContext``
    * - USD schemas
      - Shared schema configurations
-     - ``Physx*`` schema configurations in :mod:`isaaclab_isaacsim.sim.schemas`
+     - ``Physx*`` schema configurations in :mod:`isaaclab_ov.sim.schemas`
    * - Scene data
      - :class:`~isaaclab.scene_data.SceneDataProvider`
      - A scene-data backend that reads poses from the tensor view or Fabric
 
-Kit-hosted rendering, such as the
-:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererCfg` renderer, also ships in
-``isaaclab_isaacsim`` because it requires Kit. Renderer selection is
-configured separately from the physics backend, but the kit-less OVRTX renderer
-cannot share a process with Isaac Sim PhysX. See :ref:`backend-architecture` for the
+Renderer selection is configured separately from the physics backend, but the kit-less OVRTX
+renderer cannot share a process with Isaac Sim PhysX. See :ref:`backend-architecture` for the
 factory and registry design that all backends share.
 
 

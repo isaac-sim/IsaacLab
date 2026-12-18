@@ -90,7 +90,6 @@ class MicroDuckSceneCfg(InteractiveSceneCfg):
     terrain = TerrainImporterCfg(
         prim_path="/World/ground",
         terrain_type="plane",
-        collision_group=-1,
         physics_material=RigidBodyMaterialBaseCfg(static_friction=1.0, dynamic_friction=1.0),
         debug_vis=False,
     )
@@ -98,8 +97,9 @@ class MicroDuckSceneCfg(InteractiveSceneCfg):
         default=MICRODUCK_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot"),
         backlash=MICRODUCK_BACKLASH_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot"),
     )
+    # sense only the bodies with colliders: the others never report a contact
     contact_forces = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base(/.*/(ankle_left|ankle_right))?",
+        prim_path="{ENV_REGEX_NS}/Robot/Geometry/trunk_base/.*/(ankle_left|ankle_right)",
         history_length=3,
         track_air_time=True,
     )

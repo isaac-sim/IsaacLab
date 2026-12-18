@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal
 
 import torch
@@ -21,8 +22,76 @@ from isaaclab.utils import math as math_utils
 from ... import assets
 
 if TYPE_CHECKING:
+    from newton import Model
+
     from isaaclab.assets import Articulation, RigidObject
-    from isaaclab.envs import ManagerBasedEnv
+    from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
+    from isaaclab.sim import SimulationContext
+
+
+def rigid_body_material_bindings(
+    asset: RigidObject | Articulation, body_ids: Sequence[int] | slice, model: Model
+) -> tuple[wp.array, wp.array, torch.Tensor]:
+    """Bind the friction and restitution of an asset's collision shapes in Newton's model.
+
+    Args:
+        asset: The asset.
+        body_ids: The bodies whose shapes to select, in public articulation order.
+        model: Newton's model.
+
+    Returns:
+        The friction and restitution of every shape of the asset, of shape ``(num_instances, num_shapes)``, and the
+        indices along their shape axis of the shapes of the ``body_ids`` bodies, on the CPU.
+    """
+    friction = asset.root_view.get_attribute("shape_material_mu", model)[:, 0]
+    restitution = asset.root_view.get_attribute("shape_material_restitution", model)[:, 0]
+    if isinstance(asset, assets.Articulation) and body_ids != slice(None):
+        # The view's shape axis follows the model's shape order, which is not grouped by body,
+        # so select each backend body's own shape indices.
+        body_shapes = asset.root_view.body_shapes
+        backend_body_ids = asset.map_body_ids_to_backend(body_ids)
+        shape_indices_list = [shape_id for body_id in backend_body_ids for shape_id in body_shapes[body_id]]
+        shape_indices = torch.tensor(shape_indices_list, dtype=torch.long)
+    else:
+        shape_indices = torch.arange(friction.shape[1], dtype=torch.long)
+    return friction, restitution, shape_indices
+
+
+class RigidBodyMaterialWriter:
+    """Masked writes of the friction and restitution of the collision shapes of an asset's bodies to Newton's model.
+
+    The writes take every world and select the masked ones on the device, so that CUDA graphs can capture them.
+    """
+
+    def __init__(self, sim: SimulationContext, asset: RigidObject | Articulation, body_ids: Sequence[int]) -> None:
+        """Bind the materials of the shapes of the ``body_ids`` bodies.
+
+        Args:
+            sim: The simulation.
+            asset: The asset.
+            body_ids: The bodies whose shapes to write, in public articulation order.
+        """
+        self._manager = sim.backend_manager
+        friction, restitution, shape_indices = rigid_body_material_bindings(
+            asset, body_ids, self._manager.backend.model
+        )
+        self.num_shapes = friction.shape[1]
+        """The number of collision shapes of the asset."""
+        self._bindings = (wp.to_torch(friction), wp.to_torch(restitution))
+        self._shape_indices = shape_indices.to(asset.device)
+
+    def write_mask(self, friction: torch.Tensor, restitution: torch.Tensor, env_mask: torch.Tensor) -> None:
+        """Write the friction and restitution of the bodies' shapes in the masked worlds.
+
+        Args:
+            friction: The friction of every shape of the asset. Shape is (num_instances, num_shapes).
+            restitution: The restitution of every shape of the asset. Shape is (num_instances, num_shapes).
+            env_mask: The worlds to write. Shape is (num_instances,).
+        """
+        shapes = self._shape_indices
+        for binding, values in zip(self._bindings, (friction, restitution)):
+            binding[:, shapes] = torch.where(env_mask[:, None], values[:, shapes], binding[:, shapes])
+        self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
 
 
 class randomize_rigid_body_material(ManagerTermBase):
@@ -30,11 +99,6 @@ class randomize_rigid_body_material(ManagerTermBase):
 
     Newton uses one friction coefficient, so ``dynamic_friction_range``, ``num_buckets``,
     and ``make_consistent`` are ignored.
-
-    With its own collision detector, Kamino shares materials across environments. It then samples
-    one value per original ``(mu, restitution)`` group and applies it to every environment, ignoring
-    ``env_ids``. With Newton's collision pipeline, Kamino reads each shape's values per contact, so
-    sampling is per environment and shape as for the other solvers.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
@@ -51,16 +115,14 @@ class randomize_rigid_body_material(ManagerTermBase):
         self.asset = asset
         self.asset_cfg = asset_cfg
         self._newton_manager = env.sim.backend_manager
-        # Capture material groups on the first call, before any randomized writes.
-        self._kamino_group_inverse: torch.Tensor | None = None
-        self._kamino_num_groups = 0
 
         self._static_friction_range = cfg.params["static_friction_range"]
         self._restitution_range = cfg.params["restitution_range"]
 
         model = self._newton_manager.backend.model
-        self._friction_binding = asset._root_view.get_attribute("shape_material_mu", model)[:, 0]  # type: ignore
-        self._restitution_binding = asset._root_view.get_attribute("shape_material_restitution", model)[:, 0]  # type: ignore
+        self._friction_binding, self._restitution_binding, self._shape_indices = rigid_body_material_bindings(
+            asset, asset_cfg.body_ids, model
+        )
 
         self._contact_bindings = []
         for parameter, attribute in (
@@ -71,16 +133,6 @@ class randomize_rigid_body_material(ManagerTermBase):
             if value_range is not None:
                 binding = asset._root_view.get_attribute(attribute, model)[:, 0]
                 self._contact_bindings.append((binding, value_range))
-
-        if isinstance(asset, assets.Articulation) and asset_cfg.body_ids != slice(None):
-            # The view's shape axis follows the model's shape order, which is not grouped by body,
-            # so select each backend body's own shape indices.
-            body_shapes = asset._root_view.body_shapes  # type: ignore
-            backend_body_ids = asset.map_body_ids_to_backend(asset_cfg.body_ids)
-            shape_indices_list = [shape_id for body_id in backend_body_ids for shape_id in body_shapes[body_id]]
-            self._shape_indices = torch.tensor(shape_indices_list, dtype=torch.long)
-        else:
-            self._shape_indices = torch.arange(self._friction_binding.shape[1], dtype=torch.long)
 
     def __call__(
         self,
@@ -97,8 +149,7 @@ class randomize_rigid_body_material(ManagerTermBase):
 
         Args:
             env: Environment owning this term.
-            env_ids: Environment selection; ignored by Kamino's shared material groups.
-                None selects all environments.
+            env_ids: Environment selection. None selects all environments.
             static_friction_range: Friction bounds captured at construction.
             dynamic_friction_range: Unused; Newton has a single friction coefficient.
             restitution_range: Restitution bounds captured at construction.
@@ -120,31 +171,14 @@ class randomize_rigid_body_material(ManagerTermBase):
         restitution_view = wp.to_torch(self._restitution_binding)
 
         num_envs = len(range(env.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
-        if self._newton_manager.shares_materials:
-            # Kamino's collision detector shares each material group across all environments.
-            if self._kamino_group_inverse is None:
-                build_keys = torch.stack((friction_view[0, shape_idx], restitution_view[0, shape_idx]), dim=-1)
-                _, inverse = torch.unique(build_keys, dim=0, return_inverse=True)
-                self._kamino_group_inverse = inverse
-                self._kamino_num_groups = int(inverse.max().item()) + 1 if inverse.numel() else 0
-            inverse = self._kamino_group_inverse
-            friction_groups = math_utils.sample_uniform(
-                friction_range[0], friction_range[1], (self._kamino_num_groups,), device=device
-            )
-            restitution_groups = math_utils.sample_uniform(
-                restitution_range_t[0], restitution_range_t[1], (self._kamino_num_groups,), device=device
-            )
-            friction_view[:, shape_idx] = friction_groups[inverse]
-            restitution_view[:, shape_idx] = restitution_groups[inverse]
-        else:
-            friction_samples = math_utils.sample_uniform(
-                friction_range[0], friction_range[1], (num_envs, num_shapes), device=device
-            )
-            restitution_samples = math_utils.sample_uniform(
-                restitution_range_t[0], restitution_range_t[1], (num_envs, num_shapes), device=device
-            )
-            friction_view[env_rows, shape_idx] = friction_samples
-            restitution_view[env_rows, shape_idx] = restitution_samples
+        friction_samples = math_utils.sample_uniform(
+            friction_range[0], friction_range[1], (num_envs, num_shapes), device=device
+        )
+        restitution_samples = math_utils.sample_uniform(
+            restitution_range_t[0], restitution_range_t[1], (num_envs, num_shapes), device=device
+        )
+        friction_view[env_rows, shape_idx] = friction_samples
+        restitution_view[env_rows, shape_idx] = restitution_samples
 
         for binding, value_range in self._contact_bindings:
             values = wp.to_torch(binding)
@@ -245,8 +279,8 @@ class randomize_rigid_body_collider_offsets(ManagerTermBase):
 class randomize_physics_scene_gravity(_GravityRandomization):
     """Randomize selected Newton worlds, leaving the global world unchanged.
 
-    Add and scale operate on current gravity; repeated calls accumulate. Distribution
-    is fixed at construction; distribution parameters [m/s^2] may change at runtime.
+    Add and scale start from configured gravity each call. Distribution is fixed at
+    construction; distribution parameters [m/s^2] may change at runtime.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
@@ -273,7 +307,7 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             env: Environment owning this term.
             env_ids: Environment selection; None selects all environments.
             gravity_distribution_params: Distribution parameters [m/s^2] for add/abs, dimensionless for scale.
-            operation: Apply absolute values, add to current gravity, or scale current gravity.
+            operation: Apply absolute values, add to the baseline, or scale the baseline.
             distribution: Sampling distribution; gravity terms cache this at construction.
         """
         model = self._manager.backend.model
@@ -281,12 +315,8 @@ class randomize_physics_scene_gravity(_GravityRandomization):
             raise RuntimeError("Newton model is not initialized. Cannot randomize gravity.")
         # The trailing global-world row is not an environment.
         gravity = wp.to_torch(model.gravity)[: env.num_envs]
-        if env_ids is None:
-            env_ids = slice(None)
-        selected = gravity[env_ids]
-        if selected.shape[0] == 0:
-            return
-        gravity[env_ids] = self._sample_gravity(selected, gravity_distribution_params, operation)
+        rows = slice(None) if env_ids is None else env_ids
+        self._sample_gravity(gravity, rows, gravity_distribution_params, operation)
         self._manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
 
 
@@ -324,3 +354,19 @@ class randomize_visual_shape(ManagerTermBase):
         if self._writer.model is not model:
             self._writer.rebind(model)
         self._writer(self._sample((len(selected), self._writer.body_count)), selected)
+
+
+def zero_final_obs_on_solver_fault(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice) -> None:
+    """Zero complete terminal observation rows for solver-faulted worlds, including history.
+
+    Configure as the first reset event, before any event rewrites physics state and refreshes the
+    lazy fault query. Acts on all flagged rows in ``extras["final_obs"]`` when final observations are
+    enabled. Normal environment reset clears the affected observation histories.
+    """
+    final_obs = env.extras.get("final_obs")
+    if final_obs is None:
+        return
+    faults = wp.to_torch(env.sim.backend_manager.get_non_finite_worlds())
+    for group in final_obs.values():
+        for data in group.values() if isinstance(group, dict) else (group,):
+            data.masked_fill_(faults.reshape((-1,) + (1,) * (data.ndim - 1)), 0.0)

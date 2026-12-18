@@ -34,11 +34,10 @@ run_tests() {
   local ci_marker="${21}"
   local standalone_script_scope="${22}"
   local standalone_script_visualizer="${23}"
-  local standalone_script_runtime_group="${24}"
-  local warp_cache_host_dir="${25}"
-  local extra_uv_packages="${26}"
-  local ovrtx_shader_cache_host_dir="${27}"
-  local test_jobs="${28}"
+  local warp_cache_host_dir="${24}"
+  local extra_uv_packages="${25}"
+  local ovrtx_shader_cache_host_dir="${26}"
+  local test_jobs="${27}"
   local logs_pid=""
   local wait_pid=""
   local docker_wait_file="/tmp/.docker_exit_${container_name}"
@@ -113,11 +112,6 @@ run_tests() {
 
   # Build Docker environment variables
   local -a docker_env_args=(
-    -e "OMNI_KIT_ACCEPT_EULA=yes"
-    -e "ACCEPT_EULA=Y"
-    -e "OMNI_KIT_DISABLE_CUP=1"
-    -e "ISAAC_SIM_HEADLESS=1"
-    -e "ISAAC_SIM_LOW_MEMORY=1"
     -e "PYTHONUNBUFFERED=1"
     -e "PYTHONIOENCODING=utf-8"
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
@@ -209,6 +203,8 @@ run_tests() {
   [ -z "${ISAACLAB_TEST_REQUIRE_MULTI_GPU:-}" ] || docker_env_args+=(-e ISAACLAB_TEST_REQUIRE_MULTI_GPU)
   # Set by the kitless legacy rendering job: fail rather than skip when OptiX is not importable.
   [ -z "${ISAACLAB_TEST_REQUIRE_OPTIX:-}" ] || docker_env_args+=(-e ISAACLAB_TEST_REQUIRE_OPTIX)
+  # Set by the split-GPU rendering step to select GPUs explicitly; see isaaclab.test.utils.devices.
+  [ -z "${ISAACLAB_TEST_DEVICES:-}" ] || docker_env_args+=(-e ISAACLAB_TEST_DEVICES)
 
   if [ -n "$standalone_script_scope" ]; then
     docker_env_args+=(
@@ -217,10 +213,6 @@ run_tests() {
       -e "ISAACLAB_STANDALONE_VISUALIZER=$standalone_script_visualizer"
     )
     echo "Running standalone scripts in scope '$standalone_script_scope' with visualizer '$standalone_script_visualizer'"
-    if [ -n "$standalone_script_runtime_group" ]; then
-      docker_env_args+=(-e "ISAACLAB_STANDALONE_SCRIPT_RUNTIME_GROUP=$standalone_script_runtime_group")
-      echo "Standalone backend-runtime group: $standalone_script_runtime_group"
-    fi
   fi
 
   # Volume mount for deps-cache-hit mode: bind-mount the checked-out
@@ -231,49 +223,25 @@ run_tests() {
     host_uid="$(id -u)"
     host_gid="$(id -g)"
     host_user="$(id -un)"
-    # Kit writes generated cache, config, data, and log files outside
-    # the Isaac Lab source tree. Provide writable runtime storage for
-    # host-uid test runs, mirroring the compose/singularity mounts.
+    # Host-uid test runs cannot write the image's home, so give them a
+    # writable one for generated cache, config, data, and log files.
     docker_runtime_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/isaaclab-docker-runtime.XXXXXX")"
     mkdir -p \
       "${docker_runtime_dir}/home/.cache" \
-      "${docker_runtime_dir}/home/.local/share/ov/data" \
-      "${docker_runtime_dir}/home/.local/share/ov/pkg" \
-      "${docker_runtime_dir}/home/.nv/ComputeCache" \
-      "${docker_runtime_dir}/home/.nvidia-omniverse/config" \
-      "${docker_runtime_dir}/home/.nvidia-omniverse/logs" \
-      "${docker_runtime_dir}/home/Documents/Kit/shared" \
-      "${docker_runtime_dir}/isaac-sim/kit/cache" \
-      "${docker_runtime_dir}/isaac-sim/kit/data" \
-      "${docker_runtime_dir}/isaac-sim/kit/logs" \
-      "${docker_runtime_dir}/isaac-sim/cache" \
-      "${docker_runtime_dir}/isaac-sim/computecache" \
-      "${docker_runtime_dir}/isaac-sim/config" \
-      "${docker_runtime_dir}/isaac-sim/data" \
-      "${docker_runtime_dir}/isaac-sim/logs" \
-      "${docker_runtime_dir}/isaac-sim/pkg"
+      "${docker_runtime_dir}/home/.local/share" \
+      "${docker_runtime_dir}/home/.nv/ComputeCache"
     docker_volume_args=(
       -v "${volume_mount_source}:/workspace/isaaclab:rw"
       # Hide .git as the images do: the checkout's config requires Git LFS, which they do not ship.
       --tmpfs /workspace/isaaclab/.git
       -v "${docker_runtime_dir}/home:/tmp/isaaclab-ci-home:rw"
-      -v "${docker_runtime_dir}/isaac-sim/kit/cache:/isaac-sim/kit/cache:rw"
-      -v "${docker_runtime_dir}/isaac-sim/kit/data:/isaac-sim/kit/data:rw"
-      -v "${docker_runtime_dir}/isaac-sim/kit/logs:/isaac-sim/kit/logs:rw"
-      -v "${docker_runtime_dir}/isaac-sim/cache:/isaac-sim/.cache:rw"
-      -v "${docker_runtime_dir}/isaac-sim/computecache:/isaac-sim/.nv/ComputeCache:rw"
-      -v "${docker_runtime_dir}/isaac-sim/config:/isaac-sim/.nvidia-omniverse/config:rw"
-      -v "${docker_runtime_dir}/isaac-sim/data:/isaac-sim/.local/share/ov/data:rw"
-      -v "${docker_runtime_dir}/isaac-sim/logs:/isaac-sim/.nvidia-omniverse/logs:rw"
-      -v "${docker_runtime_dir}/isaac-sim/pkg:/isaac-sim/.local/share/ov/pkg:rw"
     )
-    docker_user_args=(--user "${host_uid}:${host_gid}")
+    # gid 1000 is the image's isaaclab group, which owns the group-writable venv.
+    docker_user_args=(--user "${host_uid}:${host_gid}" --group-add 1000)
     docker_env_args+=(
       -e "HOME=/tmp/isaaclab-ci-home"
       -e "XDG_CACHE_HOME=/tmp/isaaclab-ci-home/.cache"
       -e "XDG_DATA_HOME=/tmp/isaaclab-ci-home/.local/share"
-      # The image's /var/cache/hub belongs to uid 1000, not necessarily the host uid.
-      -e "HUB__CACHE__PATH=/tmp/isaaclab-ci-home/.cache/hub"
       -e "USER=${host_user}"
       -e "LOGNAME=${host_user}"
     )
@@ -290,27 +258,9 @@ run_tests() {
   fi
 
   if [ -n "$ovrtx_shader_cache_host_dir" ]; then
-    # Canonical OVRTX shader cache mount layout; other boundaries refer here.
-    #   host kit/     -> /isaac-sim/kit/cache/nv_shadercache  (Kit rendering)
-    #   host kitless/ -> OVRTX_SHADER_CACHE_PATH              (standalone OVRTXRenderer)
-    #
-    # kit/ is a nested bind mount overlaying the nv_shadercache directory that the
-    # enclosing kit/cache tmpdir mount would otherwise present as empty; Docker
-    # sorts mounts by destination depth, so the deeper path wins regardless of
-    # declaration order. kitless/ goes through an env var instead because
-    # OVRTXRenderer applies it as a carb setting. Both paths are exported so
-    # verify_ovrtx_shader_cache.py can confirm each mount landed.
-    kit_cache_dir="${ovrtx_shader_cache_host_dir}/kit"
-    kitless_cache_dir="${ovrtx_shader_cache_host_dir}/kitless"
-    mkdir -p "$kit_cache_dir" "$kitless_cache_dir"
-    docker_volume_args+=(
-      -v "${kit_cache_dir}:/isaac-sim/kit/cache/nv_shadercache:rw"
-      -v "${kitless_cache_dir}:/tmp/isaaclab-ovrtx-kitless-cache:rw"
-    )
-    docker_env_args+=(
-      -e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-kitless-cache"
-      -e "OVRTX_KIT_SHADER_CACHE_PATH=/isaac-sim/kit/cache/nv_shadercache"
-    )
+    mkdir -p "$ovrtx_shader_cache_host_dir"
+    docker_volume_args+=(-v "${ovrtx_shader_cache_host_dir}:/tmp/isaaclab-ovrtx-kitless-cache:rw")
+    docker_env_args+=(-e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-kitless-cache")
   fi
 
   if [ -n "$wheelhouse_host_dir" ]; then
@@ -385,15 +335,10 @@ run_tests() {
       shift 2
       cd /workspace/isaaclab
       mkdir -p tests
-      # The runtime mounts above create /isaac-sim in every image. Link it only where Kit
-      # lives there: in the kit-less image the link would read as a downloaded Isaac Sim,
-      # which uv run isaaclab refuses to combine with the image's VIRTUAL_ENV.
-      rm -f _isaac_sim
-      if [ -x /isaac-sim/python.sh ]; then ln -s /isaac-sim _isaac_sim; fi
       if [ -n \"\${WARP_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_warp_cache.py
       fi
-      if [ -n \"\${OVRTX_SHADER_CACHE_PATH:-}\" ] || [ -n \"\${OVRTX_KIT_SHADER_CACHE_PATH:-}\" ]; then
+      if [ -n \"\${OVRTX_SHADER_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_ovrtx_shader_cache.py
       fi
       if [ -n \"\${TEST_WHEELHOUSE_PACKAGES:-}\" ]; then
@@ -432,9 +377,8 @@ run_tests() {
         isaac_user_site=\"\$(uv run --no-sync python -c 'import site; print(site.getusersitepackages())')\"
         uv_executable=\"\$(command -v uv)\"
         bash /with-python-package-retries.sh \"\${uv_executable}\" pip install --python \"\${isaac_python}\" --target \"\${isaac_user_site}\" \${TEST_EXTRA_UV_PACKAGES}
-        # Isaac Sim puts bundled packages ahead of the user site. Overlay only
-        # the explicitly requested packages so compatible direct pins win
-        # without shadowing bundled transitive dependencies such as NumPy.
+        # Overlay only the direct test pins so their transitive dependencies
+        # do not shadow locked packages such as NumPy.
         isaac_uv_overlay=\"\$(mktemp -d)\"
         bash /with-python-package-retries.sh \"\${uv_executable}\" pip install --python \"\${isaac_python}\" --target \"\${isaac_uv_overlay}\" --no-deps \${TEST_EXTRA_UV_PACKAGES}
         export PYTHONPATH=\"\${isaac_uv_overlay}\${PYTHONPATH:+:\${PYTHONPATH}}\"

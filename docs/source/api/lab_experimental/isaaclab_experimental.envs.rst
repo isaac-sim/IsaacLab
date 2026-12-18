@@ -13,29 +13,18 @@ The following classes are part of the public :mod:`isaaclab_experimental.envs` A
 .. autosummary::
    :nosignatures:
 
-   DirectRLEnvWarp
    InteractiveSceneData
-   ManagerBasedEnvWarp
-   ManagerBasedRLEnvWarp
    MDP2Env
    MDP2EnvCfg
    MDP2RLEnv
    MDP2RLEnvCfg
+   MDP2SplitEnv
    ResetStep
    Stage
    Step
 
-.. autoclass:: DirectRLEnvWarp
-   :show-inheritance:
-
 .. autoclass:: InteractiveSceneData
    :members:
-
-.. autoclass:: ManagerBasedEnvWarp
-   :show-inheritance:
-
-.. autoclass:: ManagerBasedRLEnvWarp
-   :show-inheritance:
 
 .. autoclass:: MDP2Env
    :show-inheritance:
@@ -48,6 +37,9 @@ The following classes are part of the public :mod:`isaaclab_experimental.envs` A
 
 .. autoclass:: MDP2RLEnvCfg
    :show-inheritance:
+
+.. autoclass:: MDP2SplitEnv
+   :members:
 
 .. autoclass:: ResetStep
    :members:

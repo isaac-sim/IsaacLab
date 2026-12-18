@@ -43,18 +43,23 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
-from isaaclab_isaacsim.sim.schemas import PhysxJointCfg  # noqa: E402
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.assets import Articulation, kernels  # noqa: E402
 from isaaclab_ov.assets.articulation import actuator_control  # noqa: E402
 from isaaclab_ov.assets.articulation.actuator_control import OvPhysxActuatorControl  # noqa: E402
 from isaaclab_ov.assets.articulation.articulation_data import ArticulationData  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg, OvPhysxManager  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxJointCfg  # noqa: E402
 from isaaclab_ov.test.fixtures.views import MockOvPhysxBindingSet  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 import isaaclab.utils.math as math_utils  # noqa: E402
-from isaaclab.actuators import DelayedPDActuatorCfg, IdealPDActuatorCfg, ImplicitActuatorCfg  # noqa: E402
+from isaaclab.actuators import (  # noqa: E402
+    DelayedImplicitActuatorCfg,
+    DelayedPDActuatorCfg,
+    IdealPDActuatorCfg,
+    ImplicitActuatorCfg,
+)
 from isaaclab.assets import ArticulationCfg, get_articulation_name_ordering  # noqa: E402
 from isaaclab.envs.mdp import randomize_actuator_gains, randomize_rigid_body_material  # noqa: E402
 from isaaclab.managers import EventTermCfg, SceneEntityCfg  # noqa: E402
@@ -115,11 +120,24 @@ class _IslandCfg:
     devices: DeviceScope = DeviceScope.ALL
 
 
+_DELAYED_DRIVE = _IslandCfg(
+    {
+        "joints": DelayedImplicitActuatorCfg(
+            joint_names_expr=[".*"], stiffness=_STIFFNESS, damping=_DAMPING, min_delay=1, max_delay=1
+        )
+    },
+    num_envs=1,
+    devices=DeviceScope.CUDA,
+)
+
+
 _ISLANDS: dict[str, _IslandCfg] = {
     # Nonidentity MJWarp order through cross-backend discovery; shared by the state, property,
     # material, and FK-refresh tests, which each check deltas against their own starting state.
     "ordered": _IslandCfg(_implicit(), joint_ordering="mjwarp", body_ordering="mjwarp", collision_shapes=True),
     "drive": _IslandCfg(_implicit(), joint_ordering=_ROTATED_JOINT_NAMES, devices=DeviceScope.CUDA),
+    "delayed_drive": _DELAYED_DRIVE,
+    "delayed_drive_ordered": replace(_DELAYED_DRIVE, joint_ordering=_ROTATED_JOINT_NAMES),
     "dynamics": _IslandCfg(
         {},
         joint_ordering="mjwarp",
@@ -272,7 +290,7 @@ def _author_tendons(stage, prim_path: str) -> None:
         elbow.CreateAttribute(f"physxTendon:{instance}:gearing", Sdf.ValueTypeNames.FloatArray).Set([1.0])
 
 
-def _spawn_island(name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
+def _spawn_island(sim: SimulationContext, name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
     """Spawn one articulation island and author its USD variations."""
     island_path = f"/World/{name}"
     sim_utils.create_prim(island_path, "Xform", translation=(0.0, y_offset, 0.0))
@@ -289,7 +307,8 @@ def _spawn_island(name: str, cfg: _IslandCfg, y_offset: float) -> Articulation:
             joint_ordering=cfg.joint_ordering,
             body_ordering=cfg.body_ordering,
             articulation_root_prim_path=cfg.articulation_root_prim_path,
-        )
+        ),
+        sim,
     )
     stage = sim_utils.get_current_stage()
     for env_index in range(cfg.num_envs):
@@ -346,7 +365,7 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_ArticulationScene]:
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, use_newton_actuators=native_actuators)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
         islands = {
-            name: _spawn_island(name, cfg, y_offset=3.0 * index)
+            name: _spawn_island(sim, name, cfg, y_offset=3.0 * index)
             for index, (name, cfg) in enumerate(_ISLANDS.items())
             if cfg.devices & device_scope
         }
@@ -359,7 +378,7 @@ def _read_binding_to_torch(articulation: Articulation, tensor_type: int, device:
     return wp.to_torch(articulation.root_view.get_attribute(tensor_type)).to(device)
 
 
-def _spawn_own_articulation(**cfg) -> Articulation:
+def _spawn_own_articulation(sim: SimulationContext, **cfg) -> Articulation:
     """Spawn one branching articulation for a test that needs its own scene."""
     return Articulation(
         ArticulationCfg(
@@ -367,7 +386,8 @@ def _spawn_own_articulation(**cfg) -> Articulation:
             spawn=sim_utils.UsdFileCfg(usd_path=str(_FIXTURE), joint_drive_props=list(_LIMIT_DRIVE_PROPS)),
             actuators=_implicit(),
             **cfg,
-        )
+        ),
+        sim,
     )
 
 
@@ -514,10 +534,6 @@ def _make_articulation_shell() -> Articulation:
     # view over these bindings so the metadata passthrough resolves without a real view.
     object.__setattr__(articulation, "_root_view", bindings.view)
     object.__setattr__(articulation, "_articulation_root_path", "/World/envs/env_0/Robot/root")
-    object.__setattr__(articulation, "_initialize_handle", None)
-    object.__setattr__(articulation, "_invalidate_initialize_handle", None)
-    object.__setattr__(articulation, "_prim_deletion_handle", None)
-    object.__setattr__(articulation, "_debug_vis_handle", None)
     object.__setattr__(
         articulation,
         "_data",
@@ -529,6 +545,16 @@ def _make_articulation_shell() -> Articulation:
         ),
     )
     return articulation
+
+
+def test_zero_dof_articulation_data_has_empty_joint_properties():
+    """Fixed assembly fixtures can initialize without allocating joint friction storage."""
+    bindings = MockOvPhysxBindingSet(num_instances=2, num_joints=0, num_bodies=1)
+    data = ArticulationData(bindings.view, "cpu", backend_manager=OvPhysxManager(OvPhysxCfg()))
+    assert data.default_joint_pos.shape == (2, 0)
+    assert data.joint_friction_coeff.shape == (2, 0)
+    assert data.joint_dynamic_friction_coeff.shape == (2, 0)
+    assert data.joint_viscous_friction_coeff.shape == (2, 0)
 
 
 def test_process_tendons_scopes_to_articulation_root():
@@ -569,13 +595,17 @@ def test_root_worker_accepts_selector_widths(env_dtype: type) -> None:
     np.testing.assert_array_equal(sim_env_ids.numpy(), [1, 0])
 
 
+class _WeakNamespace(SimpleNamespace):
+    """A namespace that, like an articulation, its actuator control can reference weakly."""
+
+
 def test_prepare_native_actuators_leaves_implicit_only_articulation_on_standard_path(monkeypatch):
     """Keep implicit-only articulations on the unchanged solver-drive path."""
     runtime_prepare_calls = []
     runtime = SimpleNamespace(
         prepare=lambda *args, **kwargs: runtime_prepare_calls.append(True), wrapper=None, adapter=None
     )
-    articulation = SimpleNamespace(
+    articulation = _WeakNamespace(
         _sim_cfg=SimpleNamespace(use_newton_actuators=True),
         cfg=SimpleNamespace(prim_path="/World/Robot"),
     )
@@ -627,7 +657,7 @@ def test_mimic_finger_follows_commanded_finger(device: str) -> None:
     """
     cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0), use_newton_actuators=False)
     with build_simulation_context(device=device, sim_cfg=cfg) as sim:
-        articulation = Articulation(replace(FRANKA_PANDA_CFG, prim_path="/World/Franka"))
+        articulation = Articulation(replace(FRANKA_PANDA_CFG, prim_path="/World/Franka"), sim)
         sim.reset()
         leader_id = articulation.find_joints("panda_finger_joint1")[0][0]
         follower_id = articulation.find_joints("panda_finger_joint2")[0][0]
@@ -718,9 +748,9 @@ def test_heterogeneous_articulation_clone_indexed_state(device, variant, tmp_pat
         )
         if variant in ("d6_rotation", "fixed_tendon"):
             with pytest.raises(ValueError, match="incompatible.*(rotation axes|tendon)"):
-                InteractiveScene(cfg)
+                InteractiveScene(cfg, sim)
             return
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         if variant == "joint_type":
             with pytest.raises(RuntimeError, match="heterogeneous or empty view"):
                 sim.reset()
@@ -764,7 +794,7 @@ def test_out_of_range_default_joint_state(device: str, init_state: ArticulationC
     """Reject default joint positions outside the joint limits and default velocities above the velocity limits."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
-        articulation = _spawn_own_articulation(init_state=init_state)
+        articulation = _spawn_own_articulation(sim, init_state=init_state)
         joint = UsdPhysics.RevoluteJoint.Get(sim.stage, "/World/Robot/left_shoulder")
         joint.CreateLowerLimitAttr(-90.0)
         joint.CreateUpperLimitAttr(90.0)
@@ -778,7 +808,7 @@ def test_setting_invalid_articulation_root_prim_path(device: str) -> None:
     """Reject an explicit articulation root path that matches no prim."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
-        articulation = _spawn_own_articulation(articulation_root_prim_path="/non_existing_prim_path")
+        articulation = _spawn_own_articulation(sim, articulation_root_prim_path="/non_existing_prim_path")
         with pytest.raises(RuntimeError, match="Failed to find articulation root prim"):
             sim.reset()
         assert not articulation.is_initialized
@@ -930,7 +960,7 @@ def test_set_material_properties(scene: _ArticulationScene) -> None:
     # The ranges exclude the asset's default material, so values inside them prove the write happened.
     static_range, dynamic_range, restitution_range = (1.5, 2.0), (1.2, 1.4), (0.6, 0.8)
     view = articulation.root_view
-    materials_before = wp.to_torch(view.get_attribute(TT.SHAPE_FRICTION_AND_RESTITUTION)).clone()
+    materials_before = wp.to_torch(view.get_material_properties()).clone()
     assert materials_before.shape[1] > 0
     assert (materials_before[..., 0] < static_range[0]).all(), f"default material overlaps: {materials_before}"
     params = {
@@ -954,6 +984,17 @@ def test_set_material_properties(scene: _ArticulationScene) -> None:
     for component, (lo, hi) in enumerate((static_range, dynamic_range, restitution_range)):
         values = materials[-1, :, component]
         assert ((values >= lo - eps) & (values <= hi + eps)).all(), values
+
+    # The shared view interface also writes a selected row without changing restitution.
+    restitution = materials[..., 2].clone()
+    materials[-1, :, :2] = 0.25
+    view.set_material_properties(
+        wp.from_torch(materials.contiguous()), wp.from_torch(torch.tensor([num_articulations - 1], dtype=torch.int32))
+    )
+    actual = wp.to_torch(view.get_attribute(TT.SHAPE_FRICTION_AND_RESTITUTION))
+    torch.testing.assert_close(actual[..., 2], restitution)
+    torch.testing.assert_close(actual[-1, :, :2], torch.full_like(actual[-1, :, :2], 0.25))
+    torch.testing.assert_close(actual[:-1], materials_before[:-1])
 
 
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
@@ -1012,7 +1053,9 @@ def test_effort_binding_excludes_implicit_pd(scene: _ArticulationScene) -> None:
     feedforward = torch.zeros_like(initial_pos)
     feedforward[:, shoulder_ids] = 1.5
     feedforward[:, elbow_ids] = -0.75
+    velocity_target = torch.full_like(initial_pos, 0.1)
     articulation.actuators.target_command.set_position_index(value=position_target)
+    articulation.actuators.target_command.set_velocity_index(value=velocity_target)
     articulation.actuators.target_command.set_effort_index(value=feedforward)
     articulation.write_data_to_sim()
 
@@ -1035,11 +1078,21 @@ def test_effort_binding_excludes_implicit_pd(scene: _ArticulationScene) -> None:
         expected_stiffness[:, backend_to_user],
     )
     assert articulation._actuator_control.native_actuator_path_active == scene.native_actuators
+    if scene.native_actuators:
+        backend_shoulder_ids = [backend_to_user.index(index) for index in shoulder_ids]
+        torch.testing.assert_close(
+            _read_binding_to_torch(articulation, TT.DOF_POSITION_TARGET, scene.device)[:, backend_shoulder_ids],
+            position_target[:, shoulder_ids],
+        )
+        torch.testing.assert_close(
+            _read_binding_to_torch(articulation, TT.DOF_VELOCITY_TARGET, scene.device)[:, backend_shoulder_ids],
+            velocity_target[:, shoulder_ids],
+        )
 
 
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
 def test_com_orientation_write_invalidates_static_inertia_cache_with_body_ordering(scene: _ArticulationScene) -> None:
-    """Partial COM writes and COM rotations follow non-identity body order.
+    """Partial COM writes, COM rotations, and inertia-driven principal axes follow non-identity body order.
 
     COM pose is a CPU-resident OVPhysX binding, and the raw ``root_view.set_attribute`` restore
     below forbids cross-device staging, so the raw COM tensors stay on the host.
@@ -1105,6 +1158,20 @@ def test_com_orientation_write_invalidates_static_inertia_cache_with_body_orderi
     torch.testing.assert_close(
         articulation.data.body_inertia.torch[:, public_body_id : public_body_id + 1],
         expected_rotated_inertia,
+    )
+
+    # A product of inertia makes OVPhysX re-derive the principal axes; the COM caches follow without a step.
+    articulation.data.body_com_quat_w  # primes the world-frame COM cache before the inertia write
+    inertia = principal_inertia.clone()
+    inertia[..., [1, 3]] = 0.5
+    articulation.set_inertias_index(inertias=inertia, body_ids=[public_body_id])
+    torch.testing.assert_close(
+        articulation.data.body_com_quat_b.torch[:, public_body_id],
+        _read_binding_to_torch(articulation, TT.BODY_COM_POSE, device)[:, backend_body_id, 3:7],
+    )
+    torch.testing.assert_close(
+        articulation.data.body_com_quat_w.torch,
+        math_utils.quat_mul(articulation.data.body_link_quat_w.torch, articulation.data.body_com_quat_b.torch),
     )
 
 
@@ -1205,6 +1272,34 @@ def test_implicit_drive_targets_submit_feedforward_effort_and_track(scene: _Arti
     expected_position[1, 0] = drive_target[0, 0]
     scene.step(articulation, count=100)
     torch.testing.assert_close(articulation.data.joint_pos.torch, expected_position, atol=0.1, rtol=0.0)
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+@pytest.mark.parametrize("island", ["delayed_drive", "delayed_drive_ordered"], ids=["identity", "reordered"])
+def test_delayed_implicit_drive_targets_reach_solver_one_step_late(scene: _ArticulationScene, island: str) -> None:
+    articulation = scene.islands[island]
+    articulation.reset()
+    backend_to_user = [articulation.joint_names.index(name) for name in articulation.root_view.dof_names]
+    joint_index = torch.arange(articulation.num_joints, dtype=torch.float32, device=scene.device).unsqueeze(0)
+    initial_pos = 0.05 * (joint_index + 1)
+    initial_vel = -0.1 * (joint_index + 1)
+
+    for step in range(3):
+        articulation.actuators.target_command.set_position_index(value=initial_pos + step * 0.2)
+        articulation.actuators.target_command.set_velocity_index(value=initial_vel - step * 0.3)
+        articulation.write_data_to_sim()
+
+        delayed_step = max(0, step - 1)
+        torch.testing.assert_close(
+            _read_binding_to_torch(articulation, TT.DOF_POSITION_TARGET, scene.device),
+            (initial_pos + delayed_step * 0.2)[:, backend_to_user],
+        )
+        torch.testing.assert_close(
+            _read_binding_to_torch(articulation, TT.DOF_VELOCITY_TARGET, scene.device),
+            (initial_vel - delayed_step * 0.3)[:, backend_to_user],
+        )
+        scene.sim.step()
+        articulation.update(scene.sim.cfg.dt)
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
@@ -1505,6 +1600,29 @@ def test_floating_articulation_root_state_dynamics_wrench_and_reset(scene: _Arti
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
+def test_root_writes_from_stale_data_buffers(scene: _ArticulationScene) -> None:
+    """Root states written in place into the data's own buffers, after a step left them stale, reach the solver."""
+    articulation = scene.islands["floating"]
+    device = scene.device
+    pose, velocity = articulation.data.root_link_pose_w, articulation.data.root_com_vel_w
+    scene.step(articulation)
+    mask = torch.zeros(articulation.num_instances, dtype=torch.bool, device=device)
+    mask[-1] = True
+    sim_pose = _read_binding_to_torch(articulation, TT.ROOT_POSE, device)
+    sim_velocity = _read_binding_to_torch(articulation, TT.ROOT_VELOCITY, device)
+    pose.torch[-1] = sim_pose[-1] + torch.tensor([0.1, 0.2, 0.3, 0.0, 0.0, 0.0, 0.0], device=device)
+    velocity.torch[-1] = torch.tensor([0.5, -0.5, 0.25, 0.1, 0.2, 0.3], device=device)
+    expected_pose, expected_velocity = sim_pose.clone(), sim_velocity.clone()
+    expected_pose[-1], expected_velocity[-1] = pose.torch[-1], velocity.torch[-1]
+
+    articulation.write_root_link_pose_to_sim_mask(root_pose=pose.warp, env_mask=wp.from_torch(mask))
+    articulation.write_root_com_velocity_to_sim_mask(root_velocity=velocity.warp, env_mask=wp.from_torch(mask))
+    torch.testing.assert_close(_read_binding_to_torch(articulation, TT.ROOT_POSE, device), expected_pose)
+    torch.testing.assert_close(_read_binding_to_torch(articulation, TT.ROOT_VELOCITY, device), expected_velocity)
+    articulation.reset()
+
+
+@pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
 def test_tendon_properties_and_position_targets(scene: _ArticulationScene) -> None:
     """Prove locally authored spatial and fixed tendons are discovered and writable.
 
@@ -1604,6 +1722,8 @@ def test_native_actuator_submits_real_effort(scene: _ArticulationScene) -> None:
 def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _ArticulationScene) -> None:
     """Reset and randomize only the selected OVPhysX native-controller environment."""
     # Newton is only needed by the native actuator path.
+    from newton.actuators import CommandInterfaceDelay  # noqa: PLC0415
+
     from isaaclab.actuators.newton import read_group_parameter  # noqa: PLC0415
 
     class Env:
@@ -1623,15 +1743,15 @@ def test_native_actuator_reset_and_gain_event_are_environment_selective(scene: _
     scene.step(articulation, count=3)
 
     adapter = articulation.newton_actuator_adapter
-    stateful_pairs = [
-        state
-        for actuator, state in zip(adapter.actuators, adapter._states_a)
-        if state is not None and getattr(state, "delay_state", None) is not None
+    delay_states = [
+        state.command_interface_state
+        for state in adapter._states_a
+        if state is not None and isinstance(state.command_interface_state, CommandInterfaceDelay.State)
     ]
-    assert len(stateful_pairs) == 1
+    assert len(delay_states) == 1
     articulation.reset(env_ids=torch.tensor([0], device=device, dtype=torch.long))
     # The delay state is flattened environment-major over the group's joints.
-    assert stateful_pairs[0].delay_state.num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
+    assert delay_states[0].num_pushes.numpy().tolist() == [0] * num_joints + [1] * num_joints
 
     env = Env(articulation)
     asset_cfg = SceneEntityCfg("robot")

@@ -421,6 +421,7 @@ before changing an interface. Apply these rules when adding code or cleaning up 
 * Place shared operations in the existing module that owns their contract before adding a new file.
   Reuse existing mechanisms before introducing helpers, configuration options, or abstractions. Extract
   shared logic when it has the same contract; keep helpers private unless callers need a public API.
+  Functions shared across modules must use public names without a leading underscore.
   Prefer direct control flow and early returns when they remove unnecessary nesting.
 * Use predicates or optional lookup results for expected incompatibility, such as filtering available
   camera channels. Do not raise and catch exceptions for routine selection or capability checks.
@@ -486,6 +487,8 @@ before changing an interface. Apply these rules when adding code or cleaning up 
   :doc:`/source/developer-tools/add_physics_backend` for backend integration.
 * Treat non-spawning sensor paths as references to existing scene prims, not as independently owned
   clone sources. Import the owning asset and resolve sensor tracking from its replicated prims.
+* Resolve path expressions with the shared whole-path regex matcher before passing concrete paths to
+  native APIs. Preserve all matches and declared clone memberships when simplifying path resolution.
 * Keep nested physics bodies in their owning source import. A second declaration only requires a
   separate native copy when its source-to-destination mapping is not already covered by the parent.
 * Prefer existing project dependencies and the standard library. Do not add dependencies or compatibility
@@ -507,6 +510,9 @@ environment. Costs that are small for one environment can dominate a large batch
   lifetimes at the calling boundary; do not choose streams from input types inside an asset setter.
 * Keep per-step control flow direct, with one call to each lifecycle operation. Perform optional
   work only for the active consumer and preserve the configured update cadence.
+* Reset state setters write directly to the simulation; use ``sim.forward()`` before reading derived poses.
+  Do not use ``scene.write_data_to_sim()`` as a reset-state flush: it advances actuator commands and history
+  and belongs to physics stepping. Keep viewer reset requests separate from natural episode-completion flags.
 * Remove redundant copies and ``contiguous()`` calls only after checking layout and ownership requirements.
   Do not mutate caller-owned inputs unless the API explicitly promises an in-place operation.
 * Batch operations when supported. Avoid Python loops over environments and unnecessary host/device
@@ -650,6 +656,7 @@ Shared Warp memory operations
 
 Use native ``wp.copy``, ``array.fill_`` and ``array.zero_`` for ordinary data movement.
 Represent selections with ``wp.indexedarray`` and component layouts with scalar slices/views.
+Preserve source strides with ``array.view(dtype)`` instead of rebuilding typed views from raw pointers.
 Do not add project-owned kernels or forwarding wrappers for operations Warp already provides.
 ``isaaclab.utils.warp.memory`` owns selector normalization, component views, boolean-masked
 updates and fused operations justified by measured launch or memory-access costs. Callers
@@ -695,6 +702,20 @@ kernels with ``module="unique"``, keeping reset independent. Selecting one subse
 or compile other subsets, invalidate reset, or compile another backend's update path.
 Check cold compilation and warm execution separately.
 PVA shares pose/component storage and optional spatial outputs; backends own acquisition.
+
+Object Ownership
+^^^^^^^^^^^^^^^^
+
+A scene is the only strong owner of its entities, so dropping an entity frees it at once, together with its buffers
+and everything it registered. Strong references point from owner to owned. Objects receive the simulation they belong
+to as a constructor argument, such as ``InteractiveScene(cfg, sim)`` or ``Articulation(cfg, sim)``, rather than
+looking up ``SimulationContext.instance()``; the scene passes its own simulation to every entity it builds. A helper
+keeps the data it reads, or a :func:`weakref.proxy` of its owner when it adapts the owner's methods. Registrations
+name their owner explicitly (``owner=self``, or the articulation for a hook an actuator control registers on its
+behalf): registries hold the owner weakly, mark its registrations when it is freed, and end them at the next safe
+point, never inside a garbage-collection callback. :meth:`~isaaclab.physics.PhysicsManager.deregister_owner` ends them
+when the owner is removed or closed, so ending a registration never needs ``__del__`` or a stored handle.
+``test_dropped_scene_frees_its_entities_and_ends_their_registrations`` checks this for every entity kind.
 
 Circular Imports
 ^^^^^^^^^^^^^^^^
@@ -873,7 +894,8 @@ etc.) at config construction time. Invocation or attribute access that needs the
 resolution; the caller must initialize any required runtime first. Resolution does not itself wait for
 ``SimulationApp``, and workflows without Kit need not launch it.
 
-You can use either the ``{DIR}`` shorthand or a fully-qualified module path:
+You can use either the ``{DIR}`` shorthand or a fully-qualified module path. The part after the colon may be
+dotted when the target is nested under a class:
 
 .. code:: python
 
@@ -882,6 +904,9 @@ You can use either the ``{DIR}`` shorthand or a fully-qualified module path:
 
    # Good — fully-qualified path (useful for cross-package references)
    class_type: type[Sensor] | str = "isaaclab.sensors.my_sensor.sensor:Sensor"
+
+   # Good — dotted path to a class nested under another class
+   class_type: type[Sensor] | str = "{DIR}.sensor:Sensors.Camera"
 
    # Bad — eagerly imports the implementation module
    from .sensor import Sensor
@@ -1108,11 +1133,11 @@ or pruning tests. It maintains the detailed criteria for deciding whether a test
   and retry with ``uv run --extra <extra> python -m pytest ...``.
   For changes intended to reduce test time, measure before and after on the same machine and separate
   kernel compilation from execution time.
-* Mark tests for the CI selections they belong to: ``kitless`` when the test passes without Isaac Sim,
-  and ``ov`` when it runs or imports ``ovphysx``, ``ovrtx`` or ``ovstage``. Mark the whole file through
-  ``pytestmark`` when every test qualifies; otherwise mark the qualifying tests or parameters. CI selects
-  test files by searching their text for ``pytest.mark.<marker>``, so a mark applied by a shared helper
-  must also be named in the test file.
+* Mark tests for the CI selections they belong to, such as ``ov`` when the test runs or imports
+  ``ovphysx``, ``ovrtx`` or ``ovstage``. Mark the whole file through ``pytestmark`` when every test
+  qualifies; otherwise mark the qualifying tests or parameters. CI selects test files by searching
+  their text for ``pytest.mark.<marker>``, so a mark applied by a shared helper must also be named in
+  the test file.
 
 Use the same commands on Linux and Windows:
 

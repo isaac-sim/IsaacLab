@@ -59,13 +59,13 @@ Replace installation commands with ``uv sync`` and launcher commands with ``uv r
 
 .. code-block:: bash
 
-   uv sync --extra isaacsim
-   uv run --extra isaacsim isaaclab train \
-      --rl_library rsl_rl --task Isaac-Cartpole physics=isaacsim_physx
+   uv sync
+   uv run isaaclab train \
+      --rl_library rsl_rl --task Isaac-Cartpole
 
-Use ``uv run isaaclab ...`` for Newton-only workflows, ``--extra ovphysx`` for OV PhysX, and
-``--extra isaacsim`` for full Isaac Sim support. See :ref:`installation-method-uv` for platform-specific
-setup, the complete extras list, and manually managed environment options.
+Use ``uv run isaaclab ...`` for Newton workflows and ``--extra ovphysx`` for OV PhysX. See
+:ref:`installation-method-uv` for platform-specific setup, the complete extras list, and manually
+managed environment options.
 
 
 Multi-Backend Architecture and Presets
@@ -100,8 +100,7 @@ Understand the new package boundaries first, then make environment configuration
 
          @configclass
          class PhysicsPresets(PresetCfg):
-             isaacsim_physx: PhysxCfg = PhysxCfg(...)
-             default: PhysxCfg = isaacsim_physx
+             default: PhysxCfg = PhysxCfg(...)
 
          self.sim.physics = PhysicsPresets()
 
@@ -120,7 +119,7 @@ When you instantiate an asset class from the ``isaaclab`` package (e.g., ``Artic
 
    # The factory pattern creates the appropriate backend implementation.
    # No import changes are needed — the same isaaclab imports work regardless of backend.
-   robot = Articulation(cfg=ArticulationCfg(...))
+   robot = Articulation(cfg=ArticulationCfg(...), sim=sim)
 
 The factory works by convention: for a class defined in ``isaaclab.assets.articulation``, it
 imports the matching class from the active backend package. The ``isaaclab_physx``,
@@ -245,7 +244,7 @@ If you need to import Newton implementations directly (e.g., for type hints or s
 
 In Isaac Lab 3.0, the spawner schema cfg classes are split into solver-common
 **base classes** (in ``isaaclab.sim.schemas``) and **backend-specific subclasses**
-in ``isaaclab_physx.sim.schemas`` and ``isaaclab_newton.sim.schemas``. This makes
+in ``isaaclab_ov.sim.schemas`` and ``isaaclab_newton.sim.schemas``. This makes
 the same asset cfg portable across PhysX and Newton backends, and adds slots
 for backend-specific asset-level knobs (e.g., MuJoCo gravity compensation).
 
@@ -272,27 +271,27 @@ the new location and will be removed in 3.2.
      - Isaac Lab 3.0
    * - ``RigidBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.RigidBodyBaseCfg` (solver-common fields) +
-       :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyPropertiesCfg` (PhysX-specific)
+       :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyPropertiesCfg` (PhysX-specific)
    * - ``JointDrivePropertiesCfg``
      - :class:`~isaaclab.sim.schemas.JointDriveBaseCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxJointDrivePropertiesCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxJointDrivePropertiesCfg`
    * - ``CollisionPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.CollisionBaseCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionPropertiesCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionPropertiesCfg`
    * - ``ArticulationRootPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.ArticulationRootBaseCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxArticulationRootPropertiesCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxArticulationRootPropertiesCfg`
    * - ``RigidBodyMaterialCfg``
      - :class:`~isaaclab.sim.spawners.materials.RigidBodyMaterialBaseCfg` +
-       :class:`~isaaclab_physx.sim.spawners.materials.PhysxRigidBodyMaterialCfg`
+       :class:`~isaaclab_ov.sim.spawners.materials.PhysxRigidBodyMaterialCfg`
    * - ``MeshCollisionPropertiesCfg`` family (``ConvexHullPropertiesCfg``,
        ``ConvexDecompositionPropertiesCfg``, ``TriangleMeshPropertiesCfg``,
        ``TriangleMeshSimplificationPropertiesCfg``, ``SDFMeshPropertiesCfg``)
      - :class:`~isaaclab.sim.schemas.MeshCollisionBaseCfg` +
-       ``Physx*PropertiesCfg`` family in :mod:`isaaclab_physx.sim.schemas`
+       ``Physx*PropertiesCfg`` family in :mod:`isaaclab_ov.sim.schemas`
    * - ``FixedTendonPropertiesCfg``, ``SpatialTendonPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxFixedTendonPropertiesCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxSpatialTendonPropertiesCfg`
+     - :class:`~isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg`
 
 **Code migration**
 
@@ -310,7 +309,7 @@ Recommended 3.0 pattern when targeting PhysX:
 .. code-block:: python
 
    # Isaac Lab 3.0 — PhysX backend
-   from isaaclab_physx.sim.schemas import PhysxRigidBodyPropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxRigidBodyPropertiesCfg
    rigid_props = PhysxRigidBodyPropertiesCfg(disable_gravity=True, linear_damping=0.1)
 
 Backend-portable 3.0 pattern (universal-physics fields only):
@@ -364,7 +363,7 @@ Recommended 3.0 pattern, PhysX-targeted:
 
 .. code-block:: python
 
-   from isaaclab_physx.sim.schemas import PhysxJointDrivePropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxJointDrivePropertiesCfg
    PhysxJointDrivePropertiesCfg(max_force=80.0, max_joint_velocity=5.0)
 
 **New Newton and MuJoCo cfg classes**
@@ -425,28 +424,28 @@ backend-specific fragment silently drops the inherited properties.
    * - ``RigidBodyBaseCfg``, ``PhysxRigidBodyPropertiesCfg``,
        ``RigidBodyPropertiesCfg``, ``NewtonRigidBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsRigidBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg`
    * - ``MujocoRigidBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsRigidBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxRigidBodyCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxRigidBodyCfg` +
        :class:`~isaaclab_newton.sim.schemas.MujocoRigidBodyCfg`
    * - ``CollisionBaseCfg``, ``PhysxCollisionPropertiesCfg``,
        ``CollisionPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg`
    * - ``JointDriveBaseCfg``, ``PhysxJointDrivePropertiesCfg``,
        ``JointDrivePropertiesCfg``, ``NewtonJointDrivePropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxJointCfg`
+       :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg`
    * - ``MujocoJointDrivePropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxJointCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxJointCfg` +
        :class:`~isaaclab_newton.sim.schemas.MujocoJointCfg`
    * - ``ArticulationRootBaseCfg``, ``PhysxArticulationRootPropertiesCfg``,
        ``ArticulationRootPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg`
+     - :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg`
    * - ``NewtonArticulationRootPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxArticulationCfg` +
+     - :class:`~isaaclab_ov.sim.schemas.PhysxArticulationCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonArticulationCfg`
    * - ``MeshCollisionBaseCfg``, ``MeshCollisionPropertiesCfg``,
        ``BoundingCubePropertiesCfg``, ``BoundingSpherePropertiesCfg``
@@ -455,25 +454,25 @@ backend-specific fragment silently drops the inherited properties.
    * - ``Physx*MeshPropertiesCfg`` cooking family (``PhysxConvexHullPropertiesCfg``,
        ``PhysxConvexDecompositionPropertiesCfg``, ``PhysxTriangleMeshPropertiesCfg``,
        ``PhysxTriangleMeshSimplificationPropertiesCfg``, ``PhysxSDFMeshPropertiesCfg``)
-     - ``Physx*Cfg`` cooking fragments (:class:`~isaaclab_physx.sim.schemas.PhysxConvexHullCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxConvexDecompositionCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxTriangleMeshCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxTriangleMeshSimplificationCfg`,
-       :class:`~isaaclab_physx.sim.schemas.PhysxSDFMeshCfg`), in the spawner's
+     - ``Physx*Cfg`` cooking fragments (:class:`~isaaclab_ov.sim.schemas.PhysxConvexHullCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxConvexDecompositionCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxTriangleMeshCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxTriangleMeshSimplificationCfg`,
+       :class:`~isaaclab_ov.sim.schemas.PhysxSDFMeshCfg`), in the spawner's
        ``mesh_collision_props`` slot
    * - ``NewtonCollisionPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg`
    * - ``NewtonMeshCollisionPropertiesCfg``
      - ``collision_props``: :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg`;
        ``mesh_collision_props``: :class:`~isaaclab.sim.schemas.UsdPhysicsMeshCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonMeshCollisionCfg`
    * - ``NewtonSDFCollisionPropertiesCfg``
      - ``collision_props``: :class:`~isaaclab.sim.schemas.UsdPhysicsCollisionCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg` +
        :class:`~isaaclab_newton.sim.schemas.NewtonCollisionCfg`;
        ``mesh_collision_props``: :class:`~isaaclab_newton.sim.schemas.NewtonSDFCollisionCfg`
        (authors no ``physics:approximation`` token, like the deprecated class)
@@ -484,15 +483,21 @@ backend-specific fragment silently drops the inherited properties.
    * - ``OmniPhysicsDeformableBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg`
    * - ``PhysXDeformableBodyPropertiesCfg``
-     - :class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
+     - :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
    * - ``PhysxDeformableBodyPropertiesCfg``, ``DeformableBodyPropertiesCfg``
      - :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` +
-       :class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
+       :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` +
+       :class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg` (surface only)
    * - ``NewtonDeformableBodyPropertiesCfg``
      - None: the class has no fields. Set the matching deformable slot to an empty list,
        for example ``volume_deformable_props=[]``
+   * - ``PhysxFixedTendonPropertiesCfg``, ``FixedTendonPropertiesCfg``
+     - :class:`~isaaclab_ov.sim.schemas.PhysxTendonAxisRootCfg`, in the spawner's
+       ``fixed_tendons_props`` slot
+   * - ``PhysxSpatialTendonPropertiesCfg``, ``SpatialTendonPropertiesCfg``
+     - :class:`~isaaclab_ov.sim.schemas.PhysxTendonAttachmentRootCfg`, in the spawner's
+       ``spatial_tendons_props`` slot
 
 .. note::
 
@@ -514,8 +519,8 @@ including on Newton. Add only the fragments whose values you need to set. The ac
 chooses the deformable schemas, whereas the legacy cfg type chose them previously.
 
 PhysX properties split into :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg`
-for ``omniphysics:*``, :class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` for
-solver properties, and :class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg`
+for ``omniphysics:*``, :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` for
+solver properties, and :class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg`
 for surface-only properties. Legacy PhysX cfgs explicitly authored
 ``kinematic_enabled=False`` and ``solver_position_iteration_count=16``; the fragment API
 uses the same schema defaults without authoring them. Set those values explicitly only
@@ -524,8 +529,8 @@ when preserving authored USD on a pre-authored asset matters.
 .. code-block:: python
 
    import isaaclab.sim as sim_utils
-   from isaaclab_physx.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyCfg
-   from isaaclab_physx.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
+   from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyCfg
+   from isaaclab_ov.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 
    cloth = sim_utils.MeshRectangleCfg(
        size=(0.2, 0.2),
@@ -546,7 +551,7 @@ when preserving authored USD on a pre-authored asset matters.
 
    # Recommended: one fragment per USD namespace, composed in the spawner slot
    from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg
-   from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg
+   from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
    rigid_props = [
        UsdPhysicsRigidBodyCfg(kinematic_enabled=False),
@@ -587,7 +592,7 @@ only swaps cfg classes drops them:
 The renamed joint-drive fields keep working on the fragments as well:
 ``max_effort`` is a deprecated alias of
 :attr:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg.max_force`, and ``max_velocity``
-of :attr:`~isaaclab_physx.sim.schemas.PhysxJointCfg.max_joint_velocity`.
+of :attr:`~isaaclab_ov.sim.schemas.PhysxJointCfg.max_joint_velocity`.
 
 **Schema writers**
 
@@ -690,33 +695,32 @@ when no CLI override is given. Other fields are named presets selectable with
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab.utils import configclass
+   from isaaclab_isaacsim.physics import PhysxCfg
+   from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class MyPhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg(...)
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
-       default: PhysxCfg = isaacsim_physx  # used when no override is given
+       default: PhysxCfg = PhysxCfg(...)  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
 **Selecting a preset at launch**
 
 Pass ``physics=newton_mjwarp`` on the CLI to swap the entire config section.
-Use ``physics=physx`` to opt into automatic PhysX-family selection. The legacy
+Use ``physics=ovphysx`` to select OvPhysX. The legacy
 ``presets=NAME`` form still works for the same values.
 
 .. code-block:: bash
 
    # Run with Newton backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct physics=newton_mjwarp
 
-   # Run with default (concrete Isaac Sim PhysX) backend
-   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+   # Run with the task's default backend
+   uv run isaaclab train --rl_library rsl_rl \
        --task Isaac-Open-Drawer-Franka-Direct
 
 **Adding Multi-Backend Support to an Environment**
@@ -740,24 +744,20 @@ subclass that carries both a PhysX and a Newton variant.
    uses Newton/MJWarp as its default. The ``Before`` snippet only illustrates the
    older single-backend form, so the default differs between the two snippets.
    When migrating a task that should retain PhysX by default, use
-   ``default: PhysxCfg = isaacsim_physx`` instead. Adding backend variants should
+   ``default: PhysxCfg = PhysxCfg(...)`` instead. Adding backend variants should
    not silently change a task's established default.
 
 *After:*
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_physx.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class ReachPhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
-       ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
+       ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -831,7 +831,7 @@ We can provide a Newton-specific config such as:
    @configclass
    class EnvEventCfg(PresetCfg):
        default: EventCfg = EventCfg()
-       physx:   EventCfg = EventCfg()
+       ovphysx: EventCfg = EventCfg()
        newton_mjwarp:  _EnvNewtonEventCfg = _EnvNewtonEventCfg()
 
 Then change the ``events`` field in your env cfg from ``EventCfg`` to ``EnvEventCfg``:
@@ -1188,11 +1188,67 @@ The backend articulation methods ``write_actuator_stiffness_to_sim`` and
 updates actuator-owned gains, implicit solver drives, or native drive parameters as
 appropriate. For direct writes to a Newton-executed group's drive, use
 :func:`~isaaclab.actuators.newton.write_group_parameter` with the ``"drive"`` component. It was renamed
-from ``"controller"`` to follow the Newton 1.6 drive API. ``"controller"`` remains a deprecated alias that
-warns and will be removed in 3.2.
+from ``"controller"`` to follow Newton's drive API; the old alias has been removed.
 
 Named regular-expression groups retain their configuration behavior; use the canonical field
 names in each group.
+
+
+.. _actuators-usd-override-migration:
+
+.. rubric:: Unset values in explicit actuator configurations
+
+**Behavior change — configurations override only the values they set.** With native actuators
+(:attr:`~isaaclab.sim.SimulationCfg.use_newton_actuators`, on by default on every backend), an
+explicit actuator configuration in Isaac Lab 3.0.0 replaced a joint's USD ``NewtonActuator`` prim
+and filled the values it left unset with code defaults. It is now authored onto that prim when the
+prim is the joint's only actuator and has the configuration's drive schema, so a value left unset
+keeps the asset's value. See :ref:`Existing USD actuators <actuators-usd-override>` for the rules.
+Set the value to get the earlier result:
+
+.. list-table:: Values left unset on a joint whose USD actuator is kept
+   :header-rows: 1
+   :widths: 60 40
+
+   * - Left unset
+     - Earlier result
+   * - ``stiffness`` or ``damping``: ``None``, or a mapping that skips the joint
+     - 0
+   * - ``actuator_effort_limit`` of an ideal PD, delayed PD, DC motor, or neural configuration
+     - The joint's USD drive limit (``float("inf")`` without one), or 0 for a joint a mapping skips
+   * - ``actuator_velocity_limit`` of a DC motor or neural configuration
+     - No velocity limit (``float("inf")``)
+   * - ``max_delay`` of a delayed or remotized PD configuration, whose default changed from ``0`` to
+       ``None``
+     - No delay (``max_delay=0``)
+
+A kept PD actuator also keeps its ``newton:constEffort`` bias, which was 0 earlier and has no
+configuration field. A joint without USD actuators, or with ones the configuration cannot keep,
+still gets a new actuator with the earlier defaults. A warning names the joints whose USD actuators
+are replaced.
+
+**Behavior change — required values and mappings.** These checks changed with or without USD
+actuators:
+
+* ``saturation_effort``, ``joint_parameter_lookup``, and ``network_file`` with its MLP settings
+  (``input_order``, ``input_idx``, ``pos_scale``, ``vel_scale``, and ``torque_scale``) default to
+  ``None`` instead of being required, so omitting one no longer raises ``TypeError`` at configuration
+  validation. With native actuators, the joint keeps its USD actuator's value; if no USD actuator
+  provides one, authoring raises ``ValueError`` when the asset is spawned. With
+  ``use_newton_actuators=False``, the DC motor, remotized PD, and neural models still need the value
+  and raise ``ValueError`` when the articulation initializes. An MLP configuration must set
+  ``network_file`` and its settings together or leave them all unset; otherwise validation raises
+  ``ValueError``.
+* With native actuators, a joint that a ``saturation_effort`` mapping skips no longer gets a
+  saturation effort of 0. It counts as unset, so give every joint of the group a value.
+* With native actuators, the ``saturation_effort`` and ``actuator_velocity_limit`` mappings of a DC
+  motor or neural configuration are resolved strictly, like the other fields: a pattern that matches
+  no joint of the group, or a joint that matches two patterns, raises ``ValueError``. In 3.0.0,
+  unmatched patterns were ignored and the first match won.
+* ``isaaclab.sim.schemas.schemas_actuators.resolve_per_dof`` is deprecated and applies the same strict
+  matching. Use :func:`~isaaclab.utils.string.resolve_matching_names_values` for mappings and
+  broadcast scalars directly.
+* Code that reads ``max_delay`` from a delayed or remotized PD configuration must handle ``None``.
 
 
 .. rubric:: Actuator API Moves to ``ActuatorCollection``
@@ -1268,7 +1324,7 @@ Actuator group topology is configuration-time state. Add or remove a group on
 .. code-block:: python
 
    robot_cfg.actuators["gripper"] = ImplicitActuatorCfg(...)
-   robot = Articulation(robot_cfg)
+   robot = Articulation(robot_cfg, sim)
 
 At runtime, assignment to or deletion from ``robot.actuators`` raises :class:`TypeError`. Group
 membership, joint coverage, native binding, execution slices, and cached launches are
@@ -1621,7 +1677,7 @@ If you need to track sensor poses in world frame, please use a dedicated sensor 
        target_frames=[
            FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/sensor_link"),
        ],
-   ))
+   ), sim)
    sensor_pos = frame_transformer.data.target_pos_w
    sensor_quat = frame_transformer.data.target_quat_w
 
@@ -2555,7 +2611,7 @@ policy:
 
 .. code-block:: bash
 
-   uv run --extra rlinf isaaclab play --rl_library rlinf \
+   uv run --no-sync isaaclab play --rl_library rlinf \
       --config_name isaaclab_ppo_gr00t_assemble_trocar \
       --model_path /path/to/base_model \
       --checkpoint /path/to/rlinf_checkpoint
@@ -2605,8 +2661,9 @@ Visualizers are lightweight viewer apps for monitoring, debugging, and recording
 The details below describe how CLI visualizer arguments resolve together with
 ``SimulationCfg.visualizer_cfgs``.
 
-- ``--viz`` accepts **comma-separated** values (for example ``--viz kit,newton_gl``).
-  ``"newton"`` is a deprecated alias for ``"newton_gl"``; prefer ``"newton_gl"`` or ``"newton_rtx"``.
+- ``--viz`` accepts **comma-separated** values (for example ``--viz viser,newton``).
+  ``"newton_gl"`` is an alias for ``"newton"``. ``"newton_rtx"`` launches ``"newton"`` started in RTX, which adds the viewer camera the Renderer
+  selector needs; plain ``"newton"`` opens in OpenGL with the selector greyed out.
 - ``SimulationCfg.visualizer_cfgs`` defaults to ``VisualizerCfg(backend=[])``. A concrete backend
   runs as declared; ``--viz`` selects backends while preserving the common view and window settings.
 - Task commands accept ``visualizer=NAME`` as an alias of ``--viz NAME``. Custom alternatives belong
@@ -2652,19 +2709,20 @@ Its ``backend`` contains only implementation-specific options. For example:
        ),
    )
 
-The old ``KitVisualizerCfg``, ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``, ``NewtonRTXVisualizerCfg``,
-``RerunVisualizerCfg``, and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
+The old ``NewtonVisualizerCfg``, ``NewtonGLVisualizerCfg``,
+and ``ViserVisualizerCfg`` declarations are deprecated in Isaac Lab 3.2
 and remain available as configuration-only adapters. Launch translates their fields into ``VisualizerCfg``
-plus the corresponding ``KitBackendCfg``, ``NewtonGLBackendCfg``, ``NewtonRTXBackendCfg``,
+plus the corresponding ``NewtonGLBackendCfg``,
 ``RerunBackendCfg``, or ``ViserBackendCfg``. ``default_visualizer_cfg`` is also deprecated in Isaac Lab 3.2
 and translated once, preserving explicit per-view overrides. Both forms use the same runtime implementation.
 Deprecated declarations emit ``DeprecationWarning``; update the configuration at its declaration site.
 
-The Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``) is deprecated in Isaac Lab 3.2 and will be removed in
-Isaac Lab 3.3. Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and
-supports recording and replay: use ``--viz viser`` or ``VisualizerCfg(backend=ViserBackendCfg())``.
+Rerun is handled separately: the Rerun visualizer (``--viz rerun``, ``RerunBackendCfg``, ``RerunVisualizerCfg``)
+is deprecated in Isaac Lab 3.1, and it and its configuration are removed in Isaac Lab 3.2.
+Creating it emits a ``FutureWarning``. Switch to the Viser visualizer, which is also web-based and supports recording and replay: use ``--viz viser`` or
+``VisualizerCfg(backend=ViserBackendCfg())``.
 
-Old Kit declarations retain their 1280-by-720 default. New shared declarations use
+New shared declarations use
 ``WindowCfg(size=(1920, 1080))`` by default, independent of backend; specify ``window.size`` to
 choose a resolution. Old Newton declarations retain automatic scene-camera discovery. With the new
 form, enable it explicitly using ``streaming_view=True`` or select a ``SceneCameraCfg``.
@@ -2674,7 +2732,7 @@ For registered tasks, no backend declaration is needed unless customizing its op
 .. code-block:: python
 
    sim_cfg = SimulationCfg(visualizer_cfgs=VisualizerCfg(max_visible_envs=16))
-   # Select with --viz newton_gl or --viz newton_gl,newton_rtx.
+   # Select with --viz newton or --viz viser,newton.
 
 Use ``isaaclab_tasks.utils.presets.MultiBackendVisualizerCfg`` to customize selectable alternatives.
 Registered tasks complete composition in ``resolve_task_config``. Standalone scripts declaring presets
@@ -2686,16 +2744,15 @@ Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive th
 ``VisualizerCfg`` and read implementation options from ``cfg.backend``. ``launcher_type`` and
 ``cloning_contexts`` are class-level framework requirements, rather than per-instance user options.
 
-Recording with ``--video viz:newton_gl:streaming_view`` enables the requested camera view,
-with or without a visible ``--viz newton_gl`` window.
+Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
+with or without a visible ``--viz newton`` window.
 
 **Breaking change — ``--headless`` is removed.**
 
 In Isaac Lab 2.x, passing ``--headless`` disabled all visualizers regardless of ``--viz``.
 In Isaac Lab 3.0 the flag is removed: a run opens windows for the visualizers selected by CLI or config,
-with no visualizers selected by default. To keep a selected visualizer windowless, e.g. on a
-machine without a display, set ``HEADLESS=1``: ``--viz kit`` then renders through the Replicator offscreen
-renderer and ``--viz newton_gl`` through pyglet's EGL backend.
+with no visualizers selected by default. On a machine without a display, ``--viz newton`` renders
+through pyglet's EGL backend.
 
 .. list-table:: Headless visualizer requirements
    :header-rows: 1
@@ -2704,27 +2761,14 @@ renderer and ``--viz newton_gl`` through pyglet's EGL backend.
    * - Visualizer
      - Headless mechanism
      - Extra requirement
-   * - ``kit``
-     - Replicator offscreen renderer (no display)
-     - ``--enable_cameras`` is removed; the launcher enables the Kit camera rendering that
-       ``render_rgb_array()`` needs itself, for example for ``--video viz:kit``.
-   * - ``newton_gl``
+   * - ``newton``
      - pyglet EGL backend (no display)
      - None — ``NewtonGLVisualizer`` auto-detects a missing ``$DISPLAY`` and selects EGL.
-   * - ``newton_rtx``
-     - Not supported headlessly
-     - ``render_rgb_array()`` returns ``None``; frame capture requires a display.
 
 **Headless video recording (``--video`` without ``--viz``).**
 
 In Isaac Lab 2.x, ``--video`` alone would use the Kit Replicator pipeline implicitly.
-In Isaac Lab 3.0, ``--video`` alone records from a headless Newton GL visualizer. The equivalent of the
-2.x behavior records from a headless Kit visualizer, configured by the Kit visualizer of the task config
-if it lists one:
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct --video viz:kit
+In Isaac Lab 3.0, ``--video`` alone records from a headless Newton visualizer.
 
 See :ref:`the --video sources <record_video_cli>`.
 
@@ -2738,11 +2782,7 @@ The ``viewer`` field (type :class:`~isaaclab.envs.common.ViewerCfg`) is deprecat
 Configure the viewport camera through :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs`
 on the sim config instead.
 
-Similarly, :class:`~isaaclab.envs.ui.ViewportCameraController` is deprecated.  A shim class
-remains so existing imports do not break, but it raises a :class:`DeprecationWarning` at
-construction.  Camera tracking is now handled directly by
-:class:`~isaaclab_visualizers.kit.KitVisualizer` via ``origin_type`` and
-``origin_track_path`` on :class:`~isaaclab_visualizers.kit.KitBackendCfg`.
+``isaaclab.envs.ui.ViewportCameraController`` has been removed.
 
 .. code-block:: python
 
@@ -2755,9 +2795,8 @@ construction.  Camera tracking is now handled directly by
 
    env_cfg.sim.visualizer_cfgs = VisualizerCfg(eye=(4.5, 0.0, 6.0), lookat=(0.0, 0.0, 2.0))
 
-For asset-body tracking (previously ``origin_type="asset_root"`` / ``"asset_body"``), use
-:class:`~isaaclab_visualizers.kit.KitBackendCfg` with ``origin_type="asset"`` and
-``origin_track_path``:
+For asset-body tracking (previously ``origin_type="asset_root"`` / ``"asset_body"``), use a
+:class:`~isaaclab.visualizers.TrackingCameraCfg` (Newton GL only):
 
 .. code-block:: python
 
@@ -2768,16 +2807,9 @@ For asset-body tracking (previously ``origin_type="asset_root"`` / ``"asset_body
    env_cfg.viewer.asset_name = "robot"
 
    # After (Isaac Lab 3.x)
-   from isaaclab_visualizers.kit import KitBackendCfg
+   from isaaclab.visualizers import TrackingCameraCfg
 
-   from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
-
-   env_cfg.sim.visualizer_cfgs = VisualizerCfg(
-       backend=MultiBackendVisualizerCfg(kit=KitBackendCfg(origin_type="asset", origin_track_path="robot")),
-   )  # visualizer=kit
-
-The :class:`~isaaclab.envs.ui.ViewportCameraController` class is also deprecated; camera
-tracking is handled directly by :class:`~isaaclab_visualizers.kit.KitVisualizer`.
+   env_cfg.sim.visualizer_cfgs = VisualizerCfg(cameras=[TrackingCameraCfg(track_path="robot")])
 
 
 Custom visualizers receive their owning ``sim`` and bound ``cameras`` in ``initialize()``.
@@ -2858,43 +2890,40 @@ camera, force a capture, or remove camera prims on close. See :ref:`visualizatio
 
 .. note::
    :class:`~isaaclab_visualizers.newton.NewtonVisualizerCfg` is deprecated in Isaac Lab 3.2.
-   Use ``VisualizerCfg(backend=NewtonGLBackendCfg())`` (OpenGL rasterizer) or
-   ``VisualizerCfg(backend=NewtonRTXBackendCfg())`` (OVRTX path tracer) instead.
+   Use ``VisualizerCfg(backend=NewtonGLBackendCfg())`` instead; set ``initial_renderer="rtx"`` to start in the
+   OVRTX path tracer.
 
 
-.. rubric:: Newton Visualizer Type Split (``newton`` → ``newton_gl`` / ``newton_rtx``)
+.. rubric:: Newton Visualizer Type (``newton_rtx`` → ``newton`` with RTX rendering)
 
-The single ``NewtonVisualizerCfg`` (``visualizer_type="newton"``) has been split into two
-dedicated configs with separate type identifiers:
+The Newton visualizer is one window that renders with OpenGL or RTX (OVRTX path tracer). ``--viz newton_rtx`` still
+works and launches that window started in RTX, with the **Renderer** selector available to switch back:
 
 .. list-table::
    :header-rows: 1
    :widths: 30 30 40
 
-   * - Old (removed / deprecated)
+   * - Old
      - New
      - Notes
-   * - ``NewtonVisualizerCfg`` (``visualizer_type="newton"``)
-     - :class:`~isaaclab_visualizers.newton.NewtonGLBackendCfg` (``visualizer_type="newton_gl"``)
-     - OpenGL rasterizer; default Newton visualizer
-   * - —
-     - :class:`~isaaclab_visualizers.newton.NewtonRTXBackendCfg` (``visualizer_type="newton_rtx"``)
-     - OVRTX path tracer (experimental)
+   * - ``NewtonVisualizerCfg``, ``--viz newton_gl``
+     - :class:`~isaaclab_visualizers.newton.NewtonGLBackendCfg` (``visualizer_type="newton"``)
+     - OpenGL rasterizer; ``newton_gl`` stays an alias of ``newton``
+   * - ``NewtonRTXBackendCfg``, ``--viz newton_rtx``
+     - :class:`~isaaclab_visualizers.newton.NewtonGLBackendCfg` with ``initial_renderer="rtx"``, or ``--viz newton_rtx``
+     - OVRTX path tracer; the HUD **Renderer** selector switches at runtime
 
-The ``--viz newton`` CLI argument remains as a **deprecated alias** for ``--viz newton_gl``.
-Update scripts and config files to use the explicit form:
+The RTX camera is off for plain ``--viz newton`` because it adds startup time and some frame time, so the selector is
+greyed out there. Use ``--viz newton_rtx`` or ``NewtonGLBackendCfg(rtx_camera=True)`` to enable it:
 
-.. code-block:: bash
+.. code-block:: python
 
-   # Before (Isaac Lab 2.x)
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz newton
+   # Start in RTX
+   VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
 
-   # After (Isaac Lab 3.x)
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --viz newton_gl
-
-The ``newton`` type in a :class:`~isaaclab.envs.utils.video_recorder_cfg.VideoRecorderCfg` source (e.g.
-``source="visualizer:newton"``) continues to work as a deprecated alias for ``newton_gl``; use
-``"viz:newton_gl"`` or ``"viz:newton_rtx"``.
+The RTX view needs the ``ovrtx`` package, a physics backend other than PhysX, and no Kit in the process. A
+:class:`~isaaclab.envs.utils.video_recorder_cfg.VideoRecorderCfg` source of ``"viz:newton_rtx"`` records the ``newton``
+visualizer. ``"viz:newton_gl"`` and ``"visualizer:newton_gl"`` remain accepted aliases.
 
 
 .. rubric:: Window settings and RTX scene ownership
@@ -2922,13 +2951,13 @@ Move Newton's ``window_width`` and ``window_height`` into ``WindowCfg.size``. Re
 steps. Choose the desired display rate; there is no fixed conversion from ``update_frequency``
 when simulation speed varies. Headless recording captures on demand independently of this limit.
 
-Newton RTX now uses authored scene lighting and environment placement. Remove ``rtx_environment``
+The RTX view uses authored scene lighting and environment placement. Remove ``rtx_environment``
 and RTX ``world_spacing`` settings; author lights and transforms in the scene instead. An unlit
 scene stays unlit. ``background_color=None`` preserves the scene background; an explicit color
-changes only the visible background. Use Newton GL for model overlays, live plots, and rigid-body
-dragging; RTX retains visualization markers and camera controls.
+changes only the visible background. Model overlays and rigid-body dragging are available in the OpenGL
+view; RTX retains visualization markers and camera controls.
 
-Newton RTX perspective declarations now become ordinary ``CameraCfg`` entries during
+The RTX view's viewer camera becomes an ordinary ``CameraCfg`` entry during
 ``launch_simulation(env_cfg, ...)``, before scene construction. Pass the configuration containing
 both ``sim`` and ``scene`` to the launcher. Scripts without ``SceneCfg`` declare assets through
 ``ReplicateSession``, call ``instantiate(camera_cfg)``, and select its prim path with ``SceneCameraCfg``;
@@ -2936,13 +2965,12 @@ the visualizer no longer creates cameras or render products. See the standalone 
 :doc:`/source/how-to/visualizer_streaming_camera_view`.
 Per-camera RTX product attributes can be declared in ``CameraCfg.render_settings``.
 
-Newton RTX no longer automatically offers scene sensors or reads ``streaming_sensor_prim_path``.
-Select them explicitly with ``cameras=[SceneCameraCfg(prim_path=...)]`` or
-``view=ImageViewCfg(source="scene_sensor_name")``; otherwise it declares one perspective camera.
-Set its initial pose and window size on the visualizer configuration, rather than deprecated ``env_cfg.viewer``.
+Select scene sensors explicitly with ``cameras=[SceneCameraCfg(prim_path=...)]`` or
+``view=ImageViewCfg(source="scene_sensor_name")``.
+Set the initial pose and window size on the visualizer configuration, rather than deprecated ``env_cfg.viewer``.
 
-Sensor image dimensions remain configured on ``CameraCfg``. Newton RTX perspective resolution
-uses the initial ``WindowCfg.size`` and scales for later window resizes. Newton GL perspective
+Sensor image dimensions remain configured on ``CameraCfg``. RTX perspective resolution
+uses the initial ``WindowCfg.size`` and scales for later window resizes. OpenGL perspective
 resolution follows its framebuffer. For windows and recorders sharing one image selection, use
 ``ImageViewCfg`` as described in :doc:`/source/how-to/visualizer_streaming_camera_view`; existing CLI
 recording source strings remain supported. Pass the shared declaration as ``VideoRecorderCfg(source=view)``.
@@ -2974,14 +3002,14 @@ environment config, sourcing frames from the active visualizer or a scene sensor
    ]
    env = gym.make(task, cfg=env_cfg)
 
-Available sources: ``"viz"`` (auto-pick), ``"viz:kit"``, ``"viz:newton_gl"``, ``"viz:newton_rtx"``,
+Available sources: ``"viz"`` (auto-pick), ``"viz:newton"``,
 ``"viz:<type>:streaming_view"``, ``"sensor:<name>[:<channel>]"``. ``visualizer`` is accepted as the long
-form of ``viz``; the ``newton`` type remains a deprecated alias of ``newton_gl``.
+form of ``viz``; ``newton_gl`` is an alias of ``newton``.
 The ``eye`` and ``lookat`` fields have been removed from ``VideoRecorderCfg``; position the
 camera via ``sim.visualizer_cfgs`` instead.
 
-The ``isaaclab.envs.utils.recording_hooks`` module has been removed.  Physics-backend recording
-hooks are now registered via :meth:`~isaaclab.sim.SimulationContext.add_render_callback`.
+The ``isaaclab.envs.utils.recording_hooks`` module has been removed.  To register a physics-backend recording
+hook after each visualization step, use :meth:`~isaaclab.sim.SimulationContext.add_post_visualization_callback`.
 
 
 Tools and Integrations
@@ -3093,7 +3121,7 @@ automatically by the importer based on the robot name and cannot be overridden.
            --fix-base \
            --joint-stiffness 100.0 \
            --joint-damping 1.0 \
-           --viz kit
+           --viz newton
 
 .. note::
 
@@ -3248,7 +3276,7 @@ are no longer available.
            source/isaaclab_assets/data/Robots/Unitree/h1.usd \
            --merge-mesh \
            --self-collision \
-           --viz kit
+           --viz newton
 
 New flags: ``--merge-mesh``, ``--collision-from-visuals``, ``--collision-type``, ``--self-collision``.
 
@@ -3467,7 +3495,7 @@ extra:
 
 .. code-block:: bash
 
-   uv sync --extra teleop --extra isaacsim
+   uv sync --extra teleop
 
 See :ref:`install-isaac-teleop` for complete installation instructions.
 
@@ -3574,16 +3602,38 @@ field with ``IsaacTeleopCfg`` and a pipeline builder callable.
            )
 
 
-**Backward Compatibility**
+**Removed APIs**
 
-The old classes still exist and will issue ``DeprecationWarning`` when used:
+The deprecated Kit XR API has been removed. Use the Isaac Teleop API shown above instead of:
 
 * ``isaaclab.devices.openxr.OpenXRDevice`` and ``OpenXRDeviceCfg``
 * ``isaaclab.devices.openxr.ManusVive`` and ``ManusViveCfg``
-* All retargeters under ``isaaclab.devices.openxr.retargeters``
+* All retargeters under ``isaaclab.devices.openxr.retargeters`` and
+  ``isaaclab_teleop.deprecated.openxr.retargeters``
+* ``isaaclab_teleop.XrCameraFeedSession`` and ``isaaclab_teleop.XrAnchorSynchronizer``
+* ``isaaclab.ui.xr_widgets`` and ``PinkIKControllerCfg.xr_enabled``
+* The ``use_kit_xr_bridge`` argument of ``IsaacTeleopDevice`` and ``create_isaac_teleop_device``
+* The ``xr`` option of ``BenchmarkLauncherConfig``
+* The ``enable_dlss_ray_reconstruction`` and ``dlss_exec_mode`` fields of ``XrCameraFeedCfg``
+* The ``placement``, ``world_position_m``, ``world_orientation_xyzw`` and ``use_scene_partition`` fields of
+  ``XrCameraFeedLayoutCfg``; OVXR panels are head-locked
+* ``XrCfg.near_plane``, ``XrCfg.anchor_rotation_custom_func`` and ``XrAnchorRotationMode.CUSTOM``
+* The ``--xr`` launcher option and the ``XR`` environment variable, which now logs a warning; use ``--ovxr``
 
-Deprecated retargeters have been moved to ``isaaclab_teleop.deprecated.openxr.retargeters`` for
-compatibility. These will be removed in a future release.
+The teleoperation scripts and the project template generator also dropped options that only drove Kit:
+
+* The ``--max_stage_load_wait_s`` option of ``teleop_replay_agent.py``, which only bounded the Kit stage-load wait
+* The ``--include_ui_extension`` option of the project template generator, which added a Kit ``omni.ui`` extension
+
+The Kit visualizer and the Kit GUI have been removed:
+
+* The Kit visualizer (``--viz kit``, ``KitVisualizer``, ``KitBackendCfg``, ``viz:kit`` video); use ``--viz newton`` and ``viz:newton``
+* Livestreaming (``--livestream``, ``LIVESTREAM``); use the Rerun or Viser visualizer for remote viewing
+* Animation recording (``--anim_recording_*`` and the ``animation_recording*`` fields of ``BenchmarkLauncherConfig``),
+  which needed the windowed Kit app
+* The Kit env windows and widgets in ``isaaclab.envs.ui`` and ``isaaclab.ui.widgets``
+* The ``ui_window_class_type`` field of environment configs
+* The ``manager_visualizers`` attribute of environments
 
 
 Getting Help
@@ -3735,17 +3785,13 @@ has been validated for those solvers:
 
 .. code-block:: python
 
-   from isaaclab.physics import PhysxAutoCfg
    from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
-   from isaaclab_physx.physics import PhysxCfg
    from isaaclab_tasks.utils import PresetCfg
 
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
-       isaacsim_physx: PhysxCfg = PhysxCfg()
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )
@@ -3885,7 +3931,7 @@ including file path, simulation parameters, actuator properties, and initial sta
 Within the :class:`~assets.ArticulationCfg`, the ``spawn`` attribute can be used to add the robot to the scene by
 specifying the path to the robot file. Reuse an existing asset configuration when one is available, as shown above.
 For a custom asset, use backend-portable schema base classes from :mod:`isaaclab.sim.schemas` for common properties
-and backend-specific schema classes from :mod:`isaaclab_physx.sim.schemas` or
+and backend-specific schema classes from :mod:`isaaclab_ov.sim.schemas` or
 :mod:`isaaclab_newton.sim.schemas` only for solver-specific settings. See :ref:`schema-cfgs` for the current class
 mapping. Joint properties are specified in the ``actuators`` dictionary, for example with
 :class:`~actuators.ImplicitActuatorCfg`. Joints with the same properties can be grouped using regular expressions.
@@ -4529,14 +4575,13 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, you must set the appropriate Isaac Sim Kit
-arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
+To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
+PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
 ``omniPvdOutputEnabled`` is set to ``true``.
 
 .. code-block:: bash
 
-    uv run --extra isaacsim isaaclab benchmark runtime --task <task_name> \
-        --visualizer kit physics=isaacsim_physx \
+    uv run isaaclab benchmark runtime --task <task_name> \
         --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
         --/physics/omniPvdOutputEnabled=true"
 
@@ -4981,8 +5026,8 @@ API is deprecated and replaced by two distinct deformable types:
 
 The type is determined by the physics material assigned to the object:
 
-- :class:`~isaaclab_physx.sim.PhysxDeformableBodyMaterialCfg` for PhysX volume deformables.
-- :class:`~isaaclab_physx.sim.PhysxSurfaceDeformableBodyMaterialCfg` for PhysX surface deformables.
+- :class:`~isaaclab_ov.sim.spawners.materials.PhysxDeformableBodyMaterialCfg` for PhysX volume deformables.
+- :class:`~isaaclab_ov.sim.spawners.materials.PhysxSurfaceDeformableBodyMaterialCfg` for PhysX surface deformables.
 - :class:`~isaaclab_newton.sim.NewtonDeformableBodyMaterialCfg` for Newton volume deformables.
 - :class:`~isaaclab_newton.sim.NewtonSurfaceDeformableBodyMaterialCfg` for Newton surface deformables.
 
@@ -5007,17 +5052,17 @@ backend-specific and move to the backend package:
    * - Old Import (``isaaclab.sim``)
      - New Import
    * - ``DeformableBodyPropertiesCfg``
-     - ``isaaclab_physx.sim.PhysxDeformableBodyPropertiesCfg`` or
+     - ``isaaclab_ov.sim.schemas.PhysxDeformableBodyPropertiesCfg`` or
        ``isaaclab_newton.sim.NewtonDeformableBodyPropertiesCfg``
    * - ``DeformableBodyMaterialCfg``
-     - ``isaaclab_physx.sim.PhysxDeformableBodyMaterialCfg`` or
+     - ``isaaclab_ov.sim.spawners.materials.PhysxDeformableBodyMaterialCfg`` or
        ``isaaclab_newton.sim.NewtonDeformableBodyMaterialCfg``
    * - ``SurfaceDeformableBodyMaterialCfg``
-     - ``isaaclab_physx.sim.PhysxSurfaceDeformableBodyMaterialCfg`` or
+     - ``isaaclab_ov.sim.spawners.materials.PhysxSurfaceDeformableBodyMaterialCfg`` or
        ``isaaclab_newton.sim.NewtonSurfaceDeformableBodyMaterialCfg``
 
 :class:`~isaaclab.sim.DeformableBodyPropertiesBaseCfg` is now empty; the OmniPhysics deformable
-body fields are owned by :class:`~isaaclab_physx.sim.PhysxDeformableBodyPropertiesCfg`.
+body fields are owned by :class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPropertiesCfg`.
 
 .. rubric:: Example: Volume Deformable
 
@@ -5038,16 +5083,17 @@ body fields are owned by :class:`~isaaclab_physx.sim.PhysxDeformableBodyProperti
            physics_material=sim_utils.DeformableBodyMaterialCfg(poissons_ratio=0.4, youngs_modulus=1e5),
        ),
    )
-   cube_object = DeformableObject(cfg=cfg)
+   cube_object = DeformableObject(cfg=cfg, sim=sim)
 
 **After**:
 
 .. code-block:: python
-   :emphasize-lines: 3,9,11
+   :emphasize-lines: 3,4,10,12
 
    import isaaclab.sim as sim_utils
    from isaaclab.assets import DeformableObject, DeformableObjectCfg
-   from isaaclab_physx.sim import PhysxDeformableBodyMaterialCfg, PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.schemas import PhysxDeformableBodyPropertiesCfg
+   from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
    cfg = DeformableObjectCfg(
        prim_path="/World/Origin.*/Cube",
@@ -5058,7 +5104,7 @@ body fields are owned by :class:`~isaaclab_physx.sim.PhysxDeformableBodyProperti
            physics_material=PhysxDeformableBodyMaterialCfg(poissons_ratio=0.4, youngs_modulus=1e5),
        ),
    )
-   cube_object = DeformableObject(cfg=cfg)
+   cube_object = DeformableObject(cfg=cfg, sim=sim)
 
 .. rubric:: Removed Properties
 
@@ -5083,12 +5129,12 @@ The following fields no longer exist:
      - ``elasticity_damping``
    * - ``contact_offset`` / ``rest_offset`` and ``PhysxDeformableCollisionPropertiesCfg``
      - Set them on the mesh spawner instead, using
-       :class:`~isaaclab_physx.sim.schemas.PhysxCollisionCfg`:
+       :class:`~isaaclab_ov.sim.schemas.PhysxCollisionCfg`:
        ``collision_props=[PhysxCollisionCfg(rest_offset=0.0005, contact_offset=0.005)]``.
        PhysX reads collision offsets off the collider, which for a deformable is its simulation
        mesh, so authoring them on the body prim never reached the solver.
 
-:class:`~isaaclab_physx.sim.PhysxDeformableBodyPropertiesCfg` also gained fields from the new
+:class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyPropertiesCfg` also gained fields from the new
 schema. See the class reference and the `PhysX deformable schema`_ for the current list.
 
 .. rubric:: Behavior Changes

@@ -116,12 +116,13 @@ class VersionInfoRecorder(MeasurementDataRecorder):
         self._record("ovrtx", self._get_pkg_version("ovrtx"), nullable=True)
         self._record("ovphysx", self._get_pkg_version("ovphysx"), nullable=True)
         self._record("newton", self._get_pkg_version("newton"))
-        self._record("mujoco", self._get_pkg_version("mujoco"))
+        # MuJoCo 4.1 ships as mujoco-core; an environment synced from an older lock may still hold mujoco.
+        self._record("mujoco", self._get_pkg_version("mujoco-core") or self._get_pkg_version("mujoco"))
         self._record("mujoco_warp", self._get_pkg_version("mujoco-warp"))
 
         # RL frameworks
         self._record("rl_games", self._get_pkg_version("rl_games"))
-        self._record("rsl_rl", self._get_pkg_version("rsl-rl-lib"))
+        self._record("rsl_rl", self._get_pkg_version("rsl-rl-lib-extras"))
         self._record("stable_baselines3", self._get_pkg_version("stable_baselines3"))
         self._record("skrl", self._get_pkg_version("skrl"))
 

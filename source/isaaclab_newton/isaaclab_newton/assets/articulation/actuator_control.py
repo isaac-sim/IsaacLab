@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -16,7 +17,7 @@ import warp as wp
 from newton import JointType, Model
 from newton.actuators import Actuator
 
-from isaaclab.actuators import ActuatorCollection
+from isaaclab.actuators import ActuatorCollection, ImplicitActuator
 from isaaclab.actuators.actuator_bam_cfg import BamActuatorCfg
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.actuators.actuator_control import ArticulationActuatorControl
@@ -46,6 +47,8 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             articulation: Newton articulation that owns backend simulation handles.
         """
         super().__init__(articulation)
+        # the hooks that the control registers end with the articulation, which owns them
+        self._articulation_ref = weakref.ref(articulation)
         self._bam_cfgs: dict[str, BamActuatorCfg] = {}
         self._bam_group_dofs: dict[str, set[int]] = {}
 
@@ -76,19 +79,26 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             else []
         )
         for actuator in model_actuators:
-            if isinstance(actuator.drive, DriveBam):
-                actuator.drive.env_dof_stride = len(actuator.indices) // self.num_instances
+            if isinstance(actuator.control, DriveBam):
+                actuator.control.env_dof_stride = len(actuator.indices) // self.num_instances
         self._articulation._backend_manager.activate_newton_actuator_path()
 
         return native_group_names
 
     def finalize_native_actuators(self, collection: ActuatorCollection) -> NewtonActuatorSelection | None:
         if not self._native_actuator_path_active:
+            # Native execution can be activated by another articulation. Keep the environment's
+            # physics loop in Python whenever a Lab model needs compute() on every physics step.
+            if any(type(actuator) is not ImplicitActuator for actuator in collection.values()):
+                self._articulation._backend_manager.backend.lab_actuators_active = True
             return None
 
         articulation = self._articulation
         # BAM's viscous friction is constant, so it lives in the joint model and survives property resyncs.
+        # A fit that leaves it unset keeps the joint's own coefficient.
         for name, cfg in self._bam_cfgs.items():
+            if cfg.motor.friction_viscous is None:
+                continue
             articulation.write_joint_viscous_friction_coefficient_to_sim_index(
                 joint_viscous_friction_coeff=cfg.motor.friction_viscous,
                 joint_ids=collection._group_joint_indices[name],
@@ -117,35 +127,11 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 device=self.device,
             )
 
-        def _post_actuator() -> None:
-            # Telemetry reads _sim_bind_joint_pos inside the decimation loop, ahead of the
-            # post-step gather, so the DOF-space view is re-derived here.
-            articulation._data._gather_joint_coordinates()
-            wp.launch(
-                actuator_kernels.sync_torque_telemetry,
-                dim=(self.num_instances, self.num_joints),
-                inputs=[
-                    articulation._data._sim_bind_joint_pos,
-                    articulation._data._sim_bind_joint_vel,
-                    collection._joint_pos_target,
-                    collection._joint_vel_target,
-                    articulation._data.joint_stiffness.warp,
-                    articulation._data.joint_damping.warp,
-                    articulation._data.joint_effort_limits.warp,
-                    articulation._implicit_dof_mask,
-                    articulation._data._sim_bind_joint_effort,
-                    articulation._data._sim_bind_joint_computed_effort,
-                    articulation._joint_user_to_backend_map(),
-                    articulation.data.has_joint_ordering,
-                ],
-                outputs=[
-                    collection._computed_effort,
-                    collection._applied_effort,
-                ],
-                device=self.device,
-            )
-
-        self._articulation._backend_manager.register_post_actuator_callback(_post_actuator)
+        # the collection owns this control; a weak proxy keeps the pair out of a reference cycle
+        self._collection = weakref.proxy(collection)
+        articulation._backend_manager.register_post_actuator_callback(
+            self._sync_torque_telemetry, owner=self._articulation_ref()
+        )
         if self._bam_cfgs:
             # Each group's model DOFs within one environment pair the Newton actuators with their groups.
             first_dof = self._joint_dof_offset()
@@ -157,18 +143,13 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 self._bam_group_dofs[name] = {first_dof + j for j in articulation.map_joint_ids_to_backend(ids)}
             self._sample_bam_startup_parameters()
             # The MJWarp binding needs the solver, which does not exist yet.
-            self._articulation._backend_manager.register_solver_init_callback(self._bind_bam_actuators)
+            self._articulation._backend_manager.register_solver_init_callback(
+                self._bind_bam_actuators, owner=self._articulation_ref()
+            )
 
         if adapter is None:
             return None
-        joint_ordering = articulation.data.joint_ordering
-        return NewtonActuatorSelection(
-            view=articulation._root_view,
-            actuators=adapter.actuators,
-            joint_user_to_backend_indices=(
-                joint_ordering.user_to_backend_indices if joint_ordering is not None else None
-            ),
-        )
+        return NewtonActuatorSelection(actuators=adapter.actuators, joint_dof_indices=self._joint_dof_indices())
 
     def compute_native_actuators(self, collection: ActuatorCollection, dt: float) -> bool:
         return self._native_actuator_path_active
@@ -220,21 +201,48 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if write_joint_act:
                 data._sim_bind_joint_act.assign(user_effort)
 
-        # Newton takes coordinate-layout position targets from 1.6 on; every branch above writes
-        # DOF-indexed targets, so the staging buffer has to be scattered across unconditionally.
-        # Sequenced after the writes above (not a try/finally) so an exception mid-write leaves the
-        # staging buffer unflushed rather than scattering a half-written buffer into joint_target_q.
-        if articulation.data._joint_targets_need_conversion:
+        # Ball joints store position targets as quaternions in Newton.
+        if write_pos_target and data._joint_coord_map.required:
             scatter_joint_coordinates(
-                articulation.data._joint_coord_map,
-                articulation.data._sim_bind_joint_position_target,
-                articulation.data._sim_bind_joint_target_coords,
+                data._joint_coord_map,
+                data._sim_bind_joint_position_target,
+                data._sim_bind_joint_target_coords,
                 articulation._ALL_ENV_MASK,
             )
 
     def reset_native_actuators(self, env_ids: Sequence[int] | slice, env_mask: wp.array | None = None) -> None:
         if self._native_actuator_path_active and self._articulation._backend_manager.backend.actuators is not None:
             self._articulation._backend_manager.backend.actuators.reset(env_ids, env_mask)
+
+    def _sync_torque_telemetry(self) -> None:
+        """Publish the efforts the Newton actuators computed and applied in this physics step."""
+        articulation, collection = self._articulation, self._collection
+        # Telemetry reads _sim_bind_joint_pos inside the decimation loop, ahead of the
+        # post-step gather, so the DOF-space view is re-derived here.
+        articulation._data._gather_joint_coordinates()
+        wp.launch(
+            actuator_kernels.sync_torque_telemetry,
+            dim=(self.num_instances, self.num_joints),
+            inputs=[
+                articulation._data._sim_bind_joint_pos,
+                articulation._data._sim_bind_joint_vel,
+                collection._joint_pos_target,
+                collection._joint_vel_target,
+                articulation._data.joint_stiffness.warp,
+                articulation._data.joint_damping.warp,
+                articulation._data.joint_effort_limits.warp,
+                articulation._implicit_dof_mask,
+                articulation._data._sim_bind_joint_effort,
+                articulation._data._sim_bind_joint_computed_effort,
+                articulation._joint_user_to_backend_map(),
+                articulation.data.has_joint_ordering,
+            ],
+            outputs=[
+                collection._computed_effort,
+                collection._applied_effort,
+            ],
+            device=self.device,
+        )
 
     def _bam_actuators(self) -> list[tuple[Actuator, list[str]]]:
         """Return the Newton BAM actuators that drive this articulation, each with the BAM groups it drives.
@@ -247,7 +255,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             return []
         owned = []
         for actuator in adapter.actuators:
-            if not isinstance(actuator.drive, DriveBam):
+            if not isinstance(actuator.control, DriveBam):
                 continue
             local_dofs = set((actuator.indices.numpy() % adapter.num_joints).tolist())
             names = [name for name, dofs in self._bam_group_dofs.items() if dofs & local_dofs]
@@ -265,7 +273,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 that Newton does not use to group actuators.
         """
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             cfgs = [self._bam_cfgs[name] for name in names]
             settings = {
                 (c.vin_range, c.vin_drop_gain_range, c.stiff_frictionloss, c.backlash_joint_template) for c in cfgs
@@ -316,7 +324,7 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if twin is None or joint_types[twin] != JointType.REVOLUTE:
                 raise ValueError(f"BAM backlash requires a revolute sibling play hinge: {twin_label}")
             indices.append(int(q_start[twin]))
-        actuator.drive.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
+        actuator.control.backlash_pos_indices = wp.array(indices, dtype=wp.uint32, device=self.device)
 
     def _bind_bam_actuators(self) -> None:
         """Bind this articulation's BAM actuators to the MJWarp solver, once per Newton actuator.
@@ -334,23 +342,38 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             )
         model = self._articulation._backend_manager.backend.model
         for actuator, names in self._bam_actuators():
-            drive = actuator.drive
+            drive = actuator.control
             if drive.external_torque is not None:
                 continue
             # Start-up sampling already checked that the groups sharing this actuator agree.
             cfg = self._bam_cfgs[names[0]]
             if drive.has_backlash:
+                if cfg.backlash_joint_template is None:
+                    raise ValueError(
+                        f"BAM groups {names} drive USD actuators that model gearbox backlash; set"
+                        " 'backlash_joint_template' to the name of each servo's play hinge."
+                    )
                 self._bind_bam_backlash(actuator, cfg.backlash_joint_template)
             bridge = MjWarpActuatorBridge(solver, model, actuator.indices, self.device)
             drive.external_torque = wp.zeros(actuator.num_actuators, dtype=wp.float32, device=self.device)
             if cfg.stiff_frictionloss:
                 bridge.stiffen_friction_constraint()
             self._articulation._backend_manager.register_pre_actuator_callback(
-                lambda bridge=bridge, out=drive.external_torque: bridge.gather_external_torque(out)
+                lambda bridge=bridge, out=drive.external_torque: bridge.gather_external_torque(out),
+                owner=self._articulation_ref(),
             )
             self._articulation._backend_manager.register_post_actuator_callback(
-                lambda bridge=bridge, drive=drive: bridge.publish_dof_friction(drive.friction_budget)
+                lambda bridge=bridge, drive=drive: bridge.publish_dof_friction(drive.friction_budget),
+                owner=self._articulation_ref(),
             )
+
+    def _joint_dof_indices(self) -> torch.Tensor:
+        """Return the model DOF of every joint, shape ``(num_instances, num_joints)`` in public joint order."""
+        view = self._articulation._root_view
+        dof_layout = view.frequency_layouts[Model.AttributeFrequency.JOINT_DOF]
+        dofs = torch.from_numpy(dof_layout.get_absolute_indices(view.world_count, view.count_per_world))
+        dofs = dofs.reshape(self.num_instances, self.num_joints)
+        return dofs[:, self._articulation.map_joint_ids_to_backend(slice(None))]
 
     def _joint_dof_offset(self) -> int:
         """Return the first selected joint DOF's model offset within an environment."""

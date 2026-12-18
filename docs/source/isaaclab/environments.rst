@@ -31,7 +31,7 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
          </label>
          <label class="environment-inline-field environment-task-field">
            <span>--task</span>
-           <select data-environment-field="task" aria-label="Task"></select>
+           <select data-select-picker data-environment-field="task" aria-label="Task"></select>
          </label>
          <label class="environment-inline-field">
            <span>--viz</span>
@@ -67,6 +67,11 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
        </p>
        <p class="environment-backend-warning" data-backend-warning role="status" hidden>
          This combination of physics, renderer, and preset can't launch. Choose a different option.
+       </p>
+       <p class="environment-non-rl-note" data-training-checkpoint-note role="status" hidden>
+         Distillation requires a trained teacher checkpoint. Replace
+         <code>/path/to/teacher/model.pt</code> in the command with your teacher checkpoint path before running.
+         See the <a href="../concepts/reinforcement_learning.html#rsl-rl-distillation">distillation workflow</a>.
        </p>
        <div class="environment-command-output">
          <code data-command-output></code>
@@ -119,21 +124,6 @@ uses a scripted controller. Each scene also offers Manual end-effector control.
    :title: Explore manipulation
    :physics: rigid
 
-Unitree H2 velocity tracking
-----------------------------
-
-The H2 flat and rough tasks train all 31 joints with RSL-RL PPO using the published H2 asset's
-``Colliders=minimal`` variant. The rough task includes terrain height observations and a terrain
-curriculum; the flat task uses a ground plane and proprioceptive observations.
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Flat-H2 --num_envs 4096 physics=newton_mjwarp
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Rough-H2 --num_envs 4096 physics=newton_mjwarp
-
-Torque and velocity limits come from the asset. PD gains and armature are simulation training
-settings and have not been validated on hardware.
-
 Benchmarks
 ----------
 
@@ -142,8 +132,8 @@ Benchmarks
 .. raw:: html
 
    <div class="environment-browser" data-environment-benchmarks
-        data-benchmark-release-dates="2026-09-09:EA 3.0,2026-10-12:GA 3.0"
-        data-benchmark-develop-dates="2026-08-23,2026-08-30,2026-09-06,2026-09-13,2026-09-20,2026-09-27,2026-10-04,2026-10-11">
+        data-benchmark-release-dates="2026-09-09:EA 3.0,2026-10-12:GA 3.0,2026-11-26:GA 3.1"
+        data-benchmark-develop-dates="2026-08-23,2026-08-30,2026-09-06,2026-09-13,2026-09-20,2026-09-27,2026-10-04,2026-10-11,2026-10-18,2026-10-25,2026-11-01,2026-11-08,2026-11-15,2026-11-22,2026-11-29,2026-12-06,2026-12-13">
      <section class="environment-benchmark-panel">
        <div class="environment-benchmark-toolbar">
          <div class="environment-benchmark-switch" role="group" aria-label="Benchmark channel">
@@ -194,7 +184,7 @@ Available Tasks
        <div class="environment-scope-switch" role="group" aria-label="Task collection">
          <button type="button" class="is-active" data-task-scope="core" aria-pressed="true">Core</button>
          <button type="button" data-task-scope="contrib" aria-pressed="false">Contrib</button>
-         <button type="button" data-task-scope="warp" aria-pressed="false">Warp</button>
+         <button type="button" data-task-scope="mdp2" aria-pressed="false">MDP2</button>
        </div>
        <span class="environment-task-count" data-task-count></span>
      </div>

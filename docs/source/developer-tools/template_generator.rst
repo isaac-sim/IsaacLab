@@ -51,8 +51,8 @@ content:
      - Package structure, project-owned asset paths, task discovery, tests, and
        development tooling without example task or agent files.
 
-The selected authors are written to ``pyproject.toml``, the project extension
-metadata when selected, and the BSD-3-Clause ``LICENSE`` used by Isaac Lab. A
+The selected authors are written to ``pyproject.toml`` and the BSD-3-Clause
+``LICENSE`` used by Isaac Lab. A
 Blank project skips task family, robot, workflow, and RL prompts. Cartpole and
 Stubbed projects next ask for one or more task workflows. See :ref:`feature-workflows`
 for the complete comparison.
@@ -112,7 +112,6 @@ Select the following options for a small first project:
 * **Cartpole** initial content
 * A task family name, such as ``balance``
 * A robot/config name, such as ``cartpole``
-* **No** Isaac Sim UI extension for a headless task package
 * **Manager-based | single-agent** workflow
 * **rsl_rl** with **PPO**
 
@@ -182,9 +181,6 @@ Use the following arguments to override the defaults:
    * - ``--task_name NAME`` and ``--robot_name NAME``
      - Task family and robot/config names. The defaults are ``balance``
        and ``cartpole``.
-   * - ``--include_ui_extension``
-     - Include files for loading the project through the Isaac Sim Extension
-       Manager.
    * - ``--workflow WORKFLOW``
      - Repeat for any of ``manager-based:single-agent``,
        ``direct:single-agent``, and ``direct:multi-agent``.
@@ -246,7 +242,7 @@ Copy the task name from the output, then run a quick smoke test:
 
 .. code-block:: bash
 
-   uv run isaaclab random_agent --task <TASK_NAME> --num_envs 16 --viz newton_gl
+   uv run isaaclab random_agent --task <TASK_NAME> --num_envs 16 --viz newton
 
 If the environment launches and the cart moves, the project is ready to edit.
 You can then train and play a policy with the same command surface used by
@@ -255,7 +251,7 @@ Isaac Lab itself:
 .. code-block:: bash
 
    uv run isaaclab train --rl_library rsl_rl --task <TASK_NAME>
-   uv run isaaclab play --rl_library rsl_rl --task <TASK_NAME> --checkpoint latest --viz newton_gl
+   uv run isaaclab play --rl_library rsl_rl --task <TASK_NAME> --checkpoint latest --viz newton
 
 Choose optional features and a simulation backend
 -------------------------------------------------
@@ -271,10 +267,10 @@ Pass each extra required by a command. For example:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab random_agent \
-      --task <TASK_NAME> physics=isaacsim_physx
+   uv run --extra ovphysx isaaclab random_agent \
+      --task <TASK_NAME> physics=ovphysx
 
-   uv run --extra isaacsim --extra viser isaaclab play \
+   uv run --extra viser isaaclab play \
       --rl_library skrl --task <TASK_NAME> --viz viser
 
 Place ``--extra`` before ``isaaclab`` and repeat it when a command needs several
@@ -345,11 +341,6 @@ point, so importing the package for utilities does not eagerly register tasks.
 For Blank content, the ``tasks`` directory contains only ``__init__.py`` until
 you add and import a task package.
 
-If you opt into the Isaac Sim UI extension, the generator additionally creates
-``config/extension.toml`` and ``src/my_robot_project/ui_extension_example.py``.
-Launch Isaac Sim with the generated ``isaacsim`` extra when using it. The
-default is a headless task package and does not include these files.
-
 Run commands from the project root so ``uv`` can find the package and task entry
 point. Commit ``pyproject.toml`` and ``uv.lock`` to give collaborators the same
 dependency resolution. For a project linked to a source checkout, collaborators
@@ -388,8 +379,8 @@ Use the remaining project commands as the task matures:
 
 The generator includes ``tests/test_registration.py`` to verify the task IDs,
 environment entry points, and default agent. Its ``pyproject.toml`` installs
-pytest for development and registers the ``unit``, ``integration``, ``smoke``,
-and ``kitless`` markers. Add project-owned behavioral tests under ``tests`` and
+pytest for development and registers the ``unit``, ``integration``, and
+``smoke`` markers. Add project-owned behavioral tests under ``tests`` and
 run them with:
 
 .. code-block:: bash
@@ -411,13 +402,7 @@ To configure VS Code or Cursor, run the generated setup task or invoke it direct
 The command selects the active interpreter and creates a git-ignored
 ``pyrightconfig.json``. This child configuration inherits the checked-in
 Pyright policy from ``pyproject.toml`` and adds the generated project's
-``src`` import root, installed Isaac Lab packages, and any discovered Isaac
-Sim extensions. When using the ``isaacsim`` extra, include it while generating
-the configuration:
-
-.. code-block:: bash
-
-   uv run --extra isaacsim isaaclab --editor
+``src`` import root and installed Isaac Lab packages.
 
 In VS Code, use Pylance and select the interpreter that ran the setup command.
 In Cursor, install the ``detachhead.basedpyright`` extension instead of Pylance,
@@ -476,7 +461,7 @@ Troubleshooting
 
 **An optional backend module is missing**
    Add its extra before the command, such as ``uv run --extra ovphysx
-   isaaclab ...`` or ``uv run --extra isaacsim --extra rerun isaaclab ...``.
+   isaaclab ...`` or ``uv run --extra rerun isaaclab ...``.
    Every extra offered by the active Isaac Lab package is copied into the
    generated project's optional dependencies.
 

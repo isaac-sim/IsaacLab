@@ -33,8 +33,6 @@ from newton.solvers.experimental.coupled import SolverCoupledADMM, SolverCoupled
 
 from isaaclab.sim import SimulationContext
 
-pytestmark = pytest.mark.kitless
-
 
 def _bind_coupler(builder: ModelBuilder, solver_cfg: CouplerProxyCfg | CouplerAdmmCfg) -> NewtonManager:
     """Build a manager over a backend finalized from ``builder`` whose coupler solver and contacts are constructed."""
@@ -45,6 +43,7 @@ def _bind_coupler(builder: ModelBuilder, solver_cfg: CouplerProxyCfg | CouplerAd
         get_or_create_backend=lambda _: builder,
         get_clone_plan=lambda: SimpleNamespace(env_template="/Lab/Cells/Cell{}"),
         _prepare_newton_visualizer_for_capture=lambda: None,
+        get_physics_step_count=lambda: 0,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(SimulationContext, "instance", lambda: manager._sim)
@@ -159,10 +158,6 @@ def test_real_coupler_constructs_resets_and_steps(
             solver_cfg.contact_matching_pos_threshold = 0.001
             solver_cfg.contact_matching_normal_dot_threshold = 0.9
 
-    if algorithm == "admm_capacity" and not hasattr(SolverCoupledADMM.Config, "contact_max_triangle_pairs"):
-        with pytest.raises(RuntimeError, match=r"Newton.*does not support contact_max_triangle_pairs"):
-            _bind_coupler(builder, solver_cfg)
-        return
     manager = _bind_coupler(builder, solver_cfg)
     backend = manager.backend
     model = backend.model
@@ -226,3 +221,31 @@ def test_real_coupler_constructs_resets_and_steps(
 
     solver.reset(state_1)
     assert solver.entry_output_state_valid() is False
+
+
+def test_fault_detection_uses_parent_and_entry_local_state_indices():
+    builder = ModelBuilder()
+    for _ in range(2):
+        builder.begin_world()
+        for _ in range(2):
+            body = builder.add_link(mass=1.0, inertia=wp.diag(wp.vec3(0.01)))
+            builder.add_articulation([builder.add_joint_revolute(-1, body)])
+        builder.end_world()
+    manager = _bind_coupler(
+        builder,
+        CouplerProxyCfg(
+            entries=[
+                CouplerEntryCfg(name="left", solver_cfg=XPBDSolverCfg(), bodies=[0, 2]),
+                CouplerEntryCfg(name="right", solver_cfg=XPBDSolverCfg(), bodies=[1, 3]),
+            ],
+            proxies=[],
+        ),
+    )
+    backend = manager.backend
+    wp.to_torch(backend.state_0.joint_q)[3] = float("nan")
+    assert backend.get_non_finite_worlds().numpy().tolist() == [False, True]
+    wp.to_torch(backend.state_0.joint_q)[3] = 0.0
+    backend.invalidate_fk()
+    backend.forward()
+    wp.to_torch(backend.solver_ops.native.entry_state("left").joint_q)[0] = float("inf")
+    assert backend.get_non_finite_worlds().numpy().tolist() == [True, False]

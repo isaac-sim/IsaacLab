@@ -58,17 +58,47 @@ class HydroelasticSDFCfg:
     Defaults to ``False`` (same as Newton's default).
     """
 
-    margin_contact_area: float = 0.01
-    """Contact area [m^2] used for non-penetrating contacts at the margin.
-
-    Defaults to ``0.01`` (same as Newton's default).
-    """
-
     output_contact_surface: bool = False
     """Whether to output hydroelastic contact surface vertices for visualization.
 
     Defaults to ``False`` (same as Newton's default).
     """
+
+    pre_prune_contacts: bool = True
+    """Whether to perform local-first face compaction when :attr:`reduce_contacts` is True. Defaults to ``True``."""
+
+    buffer_mult_broad: int = 1
+    """Multiplier for the preallocated broadphase buffer storing overlapping block pairs. Defaults to ``1``."""
+
+    buffer_mult_iso: int = 1
+    """Multiplier for preallocated iso-surface extraction buffers. Defaults to ``1``."""
+
+    buffer_mult_contact: int = 1
+    """Multiplier for the preallocated face contact buffer. Defaults to ``1``."""
+
+    contact_buffer_fraction: float = 0.5
+    """Fraction of face contact buffer to allocate in (0, 1] when reducing contacts. Defaults to ``0.5``."""
+
+    contact_reduction_hashtable_size_factor: float = 0.25
+    """Positive multiplier applied to the hydroelastic contact reduction hashtable size. Defaults to ``0.25``."""
+
+    grid_size: int = 256 * 8 * 128
+    """Grid size for contact handling. Defaults to ``262144``."""
+
+    moment_matching: bool = False
+    """Whether to scale contact friction to preserve friction moment (enables anchor contact). Defaults to ``False``."""
+
+    pressure_func: Any = None
+    """Optional Warp ``@wp.func`` pressure law ``f(signed_depth, shape_idx, data)`` (``None`` uses linear)."""
+
+    pressure_data: Any = None
+    """Optional ``wp.struct`` instance carrying state for :attr:`pressure_func`."""
+
+    mc_edge_clamp_min: float = 0.02
+    """Lower bound in ``[0.0, 0.5]`` for marching-cubes edge interpolation. Defaults to ``0.02``."""
+
+    generate_damping: bool = False
+    """Whether to generate hydroelastic contact damping from shape ``kd / ke``. Defaults to ``False``."""
 
 
 @configclass
@@ -195,19 +225,29 @@ class NewtonCollisionPipelineCfg:
     Defaults to ``True`` (same as Newton's default).
     """
 
+    include_static_kinematic_pairs: bool = True
+    """Whether to generate contacts for static-kinematic and kinematic-kinematic shape pairs.
+
+    Set to ``False`` to skip collision detection between immovable (static and kinematic) bodies,
+    which avoids generating contacts that dynamic solvers discard. Static-static pairs are always
+    filtered by Newton.
+
+    Defaults to ``True`` (same as Newton's default).
+    """
+
     rigid_contact_max: int | None = None
     """Maximum number of rigid contacts to allocate.
 
     Resolution order:
 
-    1. If provided, use this value.
-    2. Else if ``model.rigid_contact_max > 0``, use the model value.
-    3. Else estimate automatically from model shape and pair metadata.
+    1. Use this value when provided, otherwise ``model.rigid_contact_max`` when not ``None``.
+    2. MuJoCo Warp raises that capacity to its solver contact capacity, or uses the solver capacity if unset.
+    3. Other solvers use Newton's estimate from the model shape and pair metadata when unset.
 
     An explicit value is also set on the model before solver construction, so solvers that
     size contact scratch at construction use the same capacity as the collision pipeline.
 
-    Defaults to ``None`` (auto-estimate, same as Newton's default).
+    Defaults to ``None`` (solver capacity for MuJoCo Warp, otherwise Newton's default).
     """
 
     max_triangle_pairs: int | None = None
@@ -223,13 +263,13 @@ class NewtonCollisionPipelineCfg:
     soft_contact_max: int | None = None
     """Maximum number of soft contacts to allocate.
 
-    If None, computed as ``shape_count * particle_count``.
+    If None, estimated from eligible particle-shape pairs and full-surface contact buffers.
 
     Defaults to ``None`` (auto-compute, same as Newton's default).
     """
 
-    soft_contact_margin: float = 0.01
-    """Margin [m] for soft contact generation.
+    soft_contact_gap: float = 0.01
+    """Detection-only distance [m] added to the particle radius for particle-shape contact queries.
 
     Defaults to ``0.01`` (same as Newton's default).
     """
@@ -239,8 +279,8 @@ class NewtonCollisionPipelineCfg:
 
     When ``True``, Newton adds edge and triangle-interior soft contacts (in addition to the
     per-vertex particle contacts) so rigid features that pass between soft vertices are caught.
-    Analytic shapes (boxes, capsules, spheres) are full-surface-capable without an SDF; any
-    participating mesh/convex collider must carry a volume SDF.
+    Analytic shapes (boxes, capsules, spheres) and mesh/convex colliders support these contacts
+    without a volume SDF. Mesh colliders must have particle collisions enabled.
 
     Defaults to ``False`` (same as Newton's default).
     """
@@ -285,7 +325,7 @@ class NewtonCollisionPipelineCfg:
 
         cfg_dict = to_dict(self)
         cfg_dict.pop("sdf_all_shapes", None)
-        hydro_cfg = cfg_dict.pop("sdf_hydroelastic_config", None)
-        if hydro_cfg is not None:
-            cfg_dict["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**hydro_cfg)
+        cfg_dict.pop("sdf_hydroelastic_config", None)
+        if self.sdf_hydroelastic_config is not None:
+            cfg_dict["sdf_hydroelastic_config"] = HydroelasticSDF.Config(**vars(self.sdf_hydroelastic_config))
         return cfg_dict

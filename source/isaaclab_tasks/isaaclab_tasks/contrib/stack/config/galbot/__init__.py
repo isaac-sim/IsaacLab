@@ -24,11 +24,35 @@ gym.register(
 )
 
 
+##
+# Differential IK in relative mode for Galbot Single Arm Cube Stack Task
+##
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stack_ik_rel_env_cfg:IKRelGalbotLeftArmCubeStackEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+
 gym.register(
     id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.stack_rmp_rel_env_cfg:RmpFlowGalbotRightArmCubeStackEnvCfg",
+        "env_cfg_entry_point": f"{__name__}.stack_right_arm_suction_env_cfg:RmpFlowGalbotRightArmCubeStackEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": (
+            f"{__name__}.stack_right_arm_suction_ik_rel_env_cfg:IKRelGalbotRightArmSuctionCubeStackEnvCfg"
+        ),
     },
     disable_env_checker=True,
 )
@@ -42,6 +66,15 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.stack_rmp_rel_env_cfg:RmpFlowGalbotLeftArmCubeStackVisuomotorEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stack_ik_rel_env_cfg:IKRelGalbotLeftArmCubeStackVisuomotorEnvCfg",
     },
     disable_env_checker=True,
 )

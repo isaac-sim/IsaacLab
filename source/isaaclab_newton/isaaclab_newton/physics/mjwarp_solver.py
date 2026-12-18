@@ -8,11 +8,11 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import warp as wp
-from newton import Contacts, Model, State
+from newton import CollisionPipeline, Contacts, Model, State
 from newton.solvers import SolverMuJoCo
 
 from .newton_solver import NewtonSolver, solver_kwargs
@@ -23,7 +23,38 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_SENSORS_BY_STATE_ATTRIBUTE = {"body_qdd": "the IMU or PVA sensor", "body_parent_f": "the joint-wrench sensor"}
+
+@wp.func
+def _nonfinite(values: wp.array2d(dtype=Any), world: int, column: int) -> bool:
+    return column < values.shape[1] and not wp.isfinite(values[world, column])
+
+
+@wp.kernel(enable_backward=False)
+def _find_nonfinite_solver_worlds(
+    qpos: wp.array2d(dtype=wp.float32),
+    qvel: wp.array2d(dtype=wp.float32),
+    qacc: wp.array2d(dtype=wp.float32),
+    qfrc_actuator: wp.array2d(dtype=wp.float32),
+    qacc_warmstart: wp.array2d(dtype=wp.float32),
+    qfrc_applied: wp.array2d(dtype=wp.float32),
+    ctrl: wp.array2d(dtype=wp.float32),
+    act: wp.array2d(dtype=wp.float32),
+    xfrc_applied: wp.array2d(dtype=wp.spatial_vector),
+    invalid_worlds: wp.array(dtype=wp.bool),
+):
+    world, column = wp.tid()
+    if (
+        _nonfinite(qpos, world, column)
+        or _nonfinite(qvel, world, column)
+        or _nonfinite(qacc, world, column)
+        or _nonfinite(qfrc_actuator, world, column)
+        or _nonfinite(qacc_warmstart, world, column)
+        or _nonfinite(qfrc_applied, world, column)
+        or _nonfinite(ctrl, world, column)
+        or _nonfinite(act, world, column)
+        or _nonfinite(xfrc_applied, world, column)
+    ):
+        invalid_worlds[world] = True
 
 
 class MJWarpSolver(NewtonSolver):
@@ -34,6 +65,12 @@ class MJWarpSolver(NewtonSolver):
     solver_class = SolverMuJoCo
     single_state = True
     max_deterministic_mode = wp.DeterministicMode.RUN_TO_RUN
+
+    _overflow: wp.array | None = None
+    """Overflow bits accumulated since the last check; allocated with the debug observables."""
+
+    _warned_overflow_bits: int = 0
+    """Overflow bits already reported."""
 
     @classmethod
     def applied_deterministic_mode(cls, cfg: MJWarpSolverCfg, mode: wp.DeterministicMode) -> wp.DeterministicMode:
@@ -57,23 +94,9 @@ class MJWarpSolver(NewtonSolver):
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverMuJoCo:
         """Construct MuJoCo Warp; a determinism guarantee disables its sensor stage, which cannot honor it."""
         deterministic = mode != wp.DeterministicMode.NOT_GUARANTEED
-        blocked = set(model.get_requested_state_attributes()) & _SENSORS_BY_STATE_ATTRIBUTE.keys()
-        if deterministic and blocked:
-            sensors = sorted({_SENSORS_BY_STATE_ATTRIBUTE[attr] for attr in blocked})
-            raise ValueError(
-                f"This task does not support deterministic physics: it uses {' and '.join(sensors)},"
-                f" reading {sorted(blocked)}. Those attributes come from MuJoCo's post-constraint pass,"
-                " which runs inside the sensor stage that a determinism guarantee must disable, so the"
-                " values would never be refreshed. Remove the sensors, or drop the determinism request"
-                f" (deterministic_mode={mode.name})."
-            )
         kwargs = solver_kwargs(self.solver_class, self.cfg, mode)
-        # ls_parallel is deprecated in newton; forwarding it (even as False) emits a warning.
-        kwargs.pop("ls_parallel", None)
         if deterministic:
             kwargs["disable_sensors"] = True
-        if model._has_body_variants:
-            kwargs["separate_worlds"] = True
         return self.solver_class(model, **kwargs)
 
     def supports_capture(self) -> bool:
@@ -81,6 +104,12 @@ class MJWarpSolver(NewtonSolver):
 
     def uses_collision_pipeline(self) -> bool:
         return not self.cfg.use_mujoco_contacts
+
+    def create_collision_pipeline(self, **kwargs) -> CollisionPipeline:
+        """Size the pipeline once for MuJoCo's contacts, preserving a larger model capacity."""
+        # The backend writes an explicit collision_cfg.rigid_contact_max to the model before building the solver.
+        kwargs["rigid_contact_max"] = max(self.native.model.rigid_contact_max or 0, self.native.get_max_contact_count())
+        return super().create_collision_pipeline(**kwargs)
 
     def create_contacts(self) -> Contacts:
         """Allocate contacts sized to MuJoCo's contact buffer for sensor contact indexing."""
@@ -90,38 +119,47 @@ class MJWarpSolver(NewtonSolver):
             rigid_contact_max=solver.get_max_contact_count(),
             soft_contact_max=0,
             device=model.device,
-            requested_attributes=model.get_requested_contact_attributes(),
         )
 
+    def mark_non_finite_worlds(self, state: State, faults: wp.array) -> None:
+        """Include MuJoCo's persistent solver buffers.
+
+        CPU MuJoCo uses one global simulation and clears its history globally on reset, so a fault in
+        its private buffers invalidates every environment. MJWarp checks each world's buffers separately.
+        """
+        super().mark_non_finite_worlds(state, faults)
+        data = self.native.mj_data if self.cfg.use_mujoco_cpu else self.native.mjw_data
+        arrays = (
+            data.qpos,
+            data.qvel,
+            data.qacc,
+            data.qfrc_actuator,
+            data.qacc_warmstart,
+            data.qfrc_applied,
+            data.ctrl,
+            data.act,
+            data.xfrc_applied,
+        )
+        if self.cfg.use_mujoco_cpu:
+            if any(not np.isfinite(array).all() for array in arrays):
+                faults.fill_(True)
+        else:
+            wp.launch(
+                _find_nonfinite_solver_worlds,
+                dim=(data.qpos.shape[0], max(array.shape[1] for array in arrays)),
+                inputs=arrays,
+                outputs=[faults],
+                device=faults.device,
+            )
+
     def reset(self, state: State, world_mask: wp.array) -> None:
-        """Clear solver history and synchronize authored joint state for masked worlds.
+        """Clear solver history for masked worlds, preserving authored joint state.
 
         With ``flags=0`` MuJoCo zeroes only solver-owned buffers that persist across steps, leaving the authored joint
         state untouched; otherwise a NaN from one solve persists across resets through the warm start
-        (https://github.com/newton-physics/newton/issues/1266). Sparse or disabled imports require an explicit
-        synchronization before the next substep can overwrite the authored state. The native CPU backend owns
-        one ``MjData`` for template world 0, so other worlds' resets must leave its state and history untouched.
+        (https://github.com/newton-physics/newton/issues/1266). Newton imports the authored state on every step.
         """
-        solver = self.native
-        if solver.use_mujoco_cpu and not world_mask.numpy()[0]:
-            return
-        solver.reset(state, world_mask=world_mask, flags=0)
-        if self.cfg.update_data_interval != 1:
-            # Newton has no public masked import. With sleeping disabled,
-            # reset(flags=0) skips it, so reuse the pinned solver's conversion.
-            data = solver.mj_data if solver.use_mujoco_cpu else solver.mjw_data
-            solver._update_mjc_data(data, solver.model, state, world_mask=world_mask)
-
-    def check_step(self, captured: bool, debug: bool) -> None:
-        """Log MuJoCo solver convergence statistics in debug mode."""
-        if not debug:
-            return
-        solver = self.native
-        niter = solver.mjw_data.solver_niter.numpy()
-        data = {"max": np.max(niter), "mean": np.mean(niter), "min": np.min(niter), "std": np.std(niter)}
-        logger.info(f"Solver convergence data: {data}")
-        if np.max(niter) == solver.mjw_model.opt.iterations:
-            logger.warning(f"Solver didn't converge! max_iter={np.max(niter)}")
+        self.native.reset(state, world_mask=world_mask, flags=0)
 
     @classmethod
     def fixed_tendon_control(cls, cfg: MJWarpSolverCfg, articulation, model: Model) -> MjWarpTendonControl | None:

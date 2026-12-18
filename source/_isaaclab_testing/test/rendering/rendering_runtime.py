@@ -17,7 +17,6 @@ from typing import Any
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 
 from isaaclab.app import launch_simulation
 from isaaclab.physics import PhysicsCfg
@@ -42,7 +41,7 @@ class RenderingScene:
     def step(self, *, render: bool = True) -> None:
         """Advance physics exactly once and update the scene buffers."""
         self.scene.write_data_to_sim()
-        self.sim.step(render=render)
+        self.sim.step(visualize=render)
         self.scene.update(self.sim.get_physics_dt())
 
     def camera_outputs(self) -> tuple[dict[str, torch.Tensor], dict[str, Any] | None]:
@@ -53,15 +52,11 @@ class RenderingScene:
 
     def render_camera(self) -> None:
         """Render and refresh the camera without advancing physics."""
-        self.sim.render()
+        self.sim.step_visualization()
         self.camera.update(self.sim.get_rendering_dt(), force_recompute=True)
 
     def stabilize_camera(self, render_updates: int = 5) -> None:
         """Prime renderer history without advancing physics."""
-        if self.camera.cfg.renderer_cfg.renderer_type == "isaac_rtx":
-            import omni.usd
-
-            omni.usd.get_context().reset_renderer_accumulation()
         for _ in range(render_updates):
             self.render_camera()
 
@@ -92,7 +87,6 @@ def build_rendering_scene(
     scene_cfg.camera.background_color = background_color
     if physics_cfg is None:
         physics_cfg = {
-            "physx": PhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "ovphysx": OvPhysxCfg(enable_enhanced_determinism=True, enable_external_forces_every_iteration=True),
             "newton": NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, debug_mode=False, use_cuda_graph=True),
         }[physics_backend]
@@ -106,7 +100,7 @@ def build_rendering_scene(
         launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg)),
         build_simulation_context(sim_cfg=sim_cfg) as sim,
     ):
-        runtime = RenderingScene(sim, instantiate(scene_cfg))
+        runtime = RenderingScene(sim, instantiate(scene_cfg, sim))
         if on_scene_created is not None:
             on_scene_created(runtime.scene)
         sim.reset()

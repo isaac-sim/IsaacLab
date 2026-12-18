@@ -3,10 +3,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg, IsaacRtxRendererGlobalSettingsCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
@@ -26,48 +27,33 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
 
 from .locomanipulation_sdg_env_cfg import LocomanipulationSDGEnvCfg, LocomanipulationSDGRecorderManagerCfg
 
-ISAAC_RTX_GAUSSIAN_CAMERA_RENDERER_CARB_SETTINGS = {
-    "/rtx/rtpt/gaussian/accumulatedDepth/allHits/enabled": True,
-    "/rtx/rtpt/gaussian/accumulatedAlbedo/enabled": True,
-    "/rtx/rtpt/gaussian/maxGaussiansToAccumulate": 360,
-}
-
 
 @configclass
 class G1LocomanipulationSDGSceneCfg(LocomanipulationG1SceneCfg):
-    packing_table_2 = AssetBaseCfg(
-        prim_path="{ENV_REGEX_NS}/PackingTable2",
-        init_state=AssetBaseCfg.InitialStateCfg(
-            pos=[-2, -3.55, -0.3],
-            rot=[0, 0, -0.3826834, 0.9238795],
-        ),
+    packing_table = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/PackingTable",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[0.0, 0.55, -0.3]),
         spawn=UsdFileCfg(
             usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/PackingTable/packing_table.usd",
-            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
+            func="isaaclab_mimic.locomanipulation_sdg.envs.g1_locomanipulation_sdg_env:_spawn_table",
         ),
     )
+    packing_table_2 = packing_table.replace(
+        prim_path="{ENV_REGEX_NS}/PackingTable2",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=[-2, -3.55, -0.3], rot=[0, 0, -0.3826834, 0.9238795]),
+    )
 
-    def add_robot_pov_cam(self, height, width, use_nurec_renderer_settings: bool = False):
-        camera_kwargs = {}
-        if use_nurec_renderer_settings:
-            camera_kwargs["renderer_cfg"] = IsaacRtxRendererCfg(
-                global_settings=IsaacRtxRendererGlobalSettingsCfg(
-                    enable_dl_denoiser=True,
-                    antialiasing_mode="DLSS",
-                    carb_settings=ISAAC_RTX_GAUSSIAN_CAMERA_RENDERER_CARB_SETTINGS,
-                )
-            )
-
-        self.robot_pov_cam = CameraCfg(
-            prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
-            update_period=0.0,
-            height=height,
-            width=width,
-            data_types=["rgb"],
-            spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
-            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
-            **camera_kwargs,
-        )
+    robot_pov_cam = CameraCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/torso_link/d435_link/camera",
+        update_period=0.0,
+        update_latest_camera_pose=True,
+        height=160,
+        width=256,
+        renderer_cfg=OVRTXRendererCfg(),
+        data_types=["rgb"],
+        spawn=sim_utils.PinholeCameraCfg(focal_length=8.0, clipping_range=(0.1, 20.0)),
+        offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(0.0, -0.1736482, 0.0, 0.9848078), convention="world"),
+    )
 
     def add_background_asset(self, background_usd_path: str):
         self.background = AssetBaseCfg(
@@ -124,6 +110,10 @@ class G1LocomanipulationSDGObservationsCfg(ObservationsCfg):
 @configclass
 class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGEnvCfg):
     """Configuration for the G1 29DoF environment."""
+
+    class_type: type | str = "{DIR}.g1_locomanipulation_sdg_env:G1LocomanipulationSDGEnv"
+    # SDG uses OVPhysX for movable table collisions and replay of recorded contacts.
+    sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(physics=OvPhysxCfg(reload_stage_on_reset=True))
 
     # Scene settings
     scene: G1LocomanipulationSDGSceneCfg = G1LocomanipulationSDGSceneCfg(num_envs=1, env_spacing=2.5)

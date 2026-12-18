@@ -42,6 +42,6 @@ def offset_body_pose(
     asset: Articulation = env.scene[asset_cfg.name]
     pose = asset.data.body_link_pose_w.torch[:, asset_cfg.body_ids][:, body_index]
     pos = pose.new_tensor(offset_pos).expand(len(pose), -1)
-    quat = math_utils.convert_quat(pose.new_tensor(offset_quat).expand(len(pose), -1), to="wxyz")
+    quat = pose.new_tensor(offset_quat).expand(len(pose), -1)
     pos_w, quat_w = math_utils.combine_frame_transforms(pose[:, :3], pose[:, 3:7], pos, quat)
     return asset_cfg.env_ids, pos_w, quat_w

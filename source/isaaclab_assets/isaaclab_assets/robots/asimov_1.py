@@ -225,7 +225,7 @@ ASIMOV_1_STANDING_INIT_STATE = ArticulationCfg.InitialStateCfg(
 
 ASIMOV_1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/SimReady/OEMs/Menlo/Asimov_1/asimov_1.usd",
+        usd_path=f"{ISAAC_NUCLEUS_DIR}/SimReady/OEMs/Menlo/Asimov_1/2026.10.20/asimov_1.usd",
         activate_contact_sensors=True,
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             disable_gravity=False,

@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 import collections
+import dataclasses
 import json
 import logging
 import os
+import threading
 import time
+import weakref
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any, Protocol
@@ -19,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 import torch
 
-from isaaclab.utils.version import has_kit
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 
 if TYPE_CHECKING:
@@ -75,19 +77,6 @@ def _env_file_pins_gpu_index(env_file: str | None) -> bool:
     except OSError:
         return False
     return any(line.strip().split("=", 1)[0].strip() in _CXR_GPU_INDEX_ENV_VARS for line in lines)
-
-
-def _renderer_cuda_index() -> int | None:
-    """CUDA index the Kit renderer is pinned to, or ``None`` when it is not pinned or Kit is not running."""
-    if not has_kit():
-        return None
-    import carb
-
-    setting = carb.settings.get_settings().get("/renderer/multiGpu/activeCudaGpus")
-    if not setting:
-        return None
-    first = str(setting).split(",")[0].strip()
-    return int(first) if first.isdigit() else None
 
 
 if TYPE_CHECKING:
@@ -217,7 +206,7 @@ class TeleopSessionLifecycle:
     2. Adding a parallel ``ControllersSource`` for button-state access
     3. Building the optional ``teleop_control_pipeline`` for headset-driven
        start/stop/reset via a message channel
-    4. Acquiring OpenXR handles from Kit's XR bridge extension
+    4. Acquiring OpenXR handles from the application-owned OVXR context
     5. Creating, entering, and exiting the ``TeleopSession``
     6. Building external inputs for pipeline leaf nodes (e.g. world-to-anchor transform)
     7. Stepping the session and extracting the flattened action tensor
@@ -244,32 +233,24 @@ class TeleopSessionLifecycle:
     Only chained when debug visualization is enabled."""
 
     HAND_LEFT_KEY = "hand_left"
-    """Pipeline output key for the left hand ``TensorGroup`` when the debug
-    outputs are chained (matches ``HandsSource.LEFT``)."""
+    """Pipeline output key for left-hand presence when ``HandsSource`` exists."""
 
     HAND_RIGHT_KEY = "hand_right"
-    """Pipeline output key for the right hand ``TensorGroup`` when the debug
-    outputs are chained (matches ``HandsSource.RIGHT``)."""
-
-    _STEP_FAILURE_RESTART_COOLDOWN_S = 1.0
-    """Minimum delay [s] before recreating the session after a step failure
-    while the XR session is still active (i.e. a retargeting pipeline error,
-    not an external XR teardown).  The async retarget worker dies permanently
-    on any pipeline exception, so session re-entry is the only recovery; the
-    cooldown prevents a persistent data error (e.g. degenerate tracking
-    input) from churning teardown/restart cycles every frame."""
+    """Pipeline output key for right-hand presence when ``HandsSource`` exists."""
 
     def __init__(
         self,
         cfg: IsaacTeleopCfg,
         cloudxr_env_file: str | None = None,
         auto_launch_cloudxr: bool = True,
-        use_kit_xr_bridge: bool = True,
         mcap_record_path: str | None = None,
         mcap_replay_path: str | None = None,
         enable_debug_visualization: bool = False,
         haptic_cfg: HapticFeedbackCfg | None = None,
         visualizers: Sequence[BaseVisualizer] = (),
+        *,
+        external_oxr_handles_provider: Callable[[], OpenXRSessionHandles | None] | None = None,
+        ovxr_session: bool = False,
     ):
         """Initialize the session lifecycle manager.
 
@@ -282,15 +263,13 @@ class TeleopSessionLifecycle:
             auto_launch_cloudxr: Whether to auto-launch the CloudXR runtime
                 when *cloudxr_env_file* is set.  Ignored when
                 *cloudxr_env_file* is ``None``.
-            use_kit_xr_bridge: Whether to source the live session's OpenXR
-                handles from Kit's XR bridge (``isaacsim.kit.xr.teleop.bridge``).
-                When ``True`` (the default) the session waits for Kit's XR
-                system -- the full XR rendering / anchor path.  When ``False``
-                the session runs *standalone*: it skips the Kit XR bridge
-                entirely and lets ``isaacteleop`` create and own its own OpenXR
-                session through the CloudXR runtime, so teleop I/O works
-                headless without Kit XR rendering.  Ignored in replay mode
-                (which never touches the XR runtime).
+            external_oxr_handles_provider: Optional callback returning handles
+                borrowed from an external OVXR context. Defers session creation while
+                the callback returns ``None``.
+            ovxr_session: Whether an application-owned OVXR context presents
+                the session, including replay without borrowed handles.  A
+                failed session exit is then reported and latched rather than
+                suppressed during XR teardown.
             mcap_record_path: Optional path to an MCAP file the live teleop
                 session should be recorded into.  Mutually exclusive with
                 *mcap_replay_path*.  Debug-grade only -- see the Isaac Lab
@@ -322,15 +301,18 @@ class TeleopSessionLifecycle:
                 "mcap_record_path and mcap_replay_path are mutually exclusive; "
                 "set at most one to switch the session between LIVE recording and REPLAY playback."
             )
+        if external_oxr_handles_provider is not None and mcap_replay_path is not None:
+            raise ValueError("An external OpenXR handle provider is incompatible with replay mode")
 
         self._cfg = cfg
         self._device = torch.device(cfg.sim_device)
         self._cloudxr_env_file = cloudxr_env_file
         self._auto_launch_cloudxr = auto_launch_cloudxr
-        self._use_kit_xr_bridge = use_kit_xr_bridge
+        self._external_oxr_handles_provider = external_oxr_handles_provider
         self._mcap_record_path = mcap_record_path
         self._mcap_replay_path = mcap_replay_path
         self._is_replay = mcap_replay_path is not None
+        self._latches_exit_failures = ovxr_session or external_oxr_handles_provider is not None
         self._enable_debug_visualization = enable_debug_visualization
 
         # Haptic feedback (optional): when configured, start() builds a
@@ -347,6 +329,7 @@ class TeleopSessionLifecycle:
 
         # Session state (populated during start)
         self._session: TeleopSession | None = None
+        self._session_cleanup_error: BaseException | None = None
         self._pipeline = None
         self._teleop_control_pipeline = None
         self._message_processor: TeleopMessageProcessor | None = None
@@ -359,11 +342,18 @@ class TeleopSessionLifecycle:
         self._last_right_controller = None
         self._last_left_controller = None
         self._last_step_result: dict | None = None
+        self._last_control_events = _NO_OP_EVENTS
+        self._last_control_event_frame_id: int | None = None
         self._session_start_deferred_logged = False
-        # Monotonic deadline gating session re-creation after a step failure
-        self._restart_holdoff_until = 0.0
         # Fallback for host-initiated resets when no control pipeline is configured
         self._pending_reset = False
+        # Host notifications belong to the retargeting graph, not the control channel.
+        # The worker consumes them only when it actually executes that graph.
+        self._retargeter_reset_lock = threading.Lock()
+        self._retargeter_reset_pending = False
+        self._retargeter_reset_frame_id: int | None = None
+        self._retargeter_reset_cutoff_ns = 0
+        self._retargeter_last_submission_ns = 0
 
         # Keep the supplied live sequence so windows initialized later can join the session.
         self._visualizers = visualizers
@@ -378,74 +368,15 @@ class TeleopSessionLifecycle:
         self._retargeting_ui_ctx: MultiRetargeterTuningUIImGui | None = None
         self._retargeting_ui = None
 
-        # Replay sessions never talk to Kit's XR system, and standalone sessions
-        # (``use_kit_xr_bridge=False``) deliberately bypass it, so skip all XR
-        # extension subscriptions in both cases; they would only generate noise,
-        # could mis-fire if a parallel live session ever toggled /xr/enabled, and
-        # in standalone mode would pull in the Kit XR rendering extensions we are
-        # trying to avoid.
-        if not self._is_replay and self._use_kit_xr_bridge:
-            try:
-                # Importing bridge also performs polyfill of missing omni.kit.xr.system.openxr functions.
-                import isaacsim.kit.xr.teleop.bridge as bridge
-
-                subscribe_required_extensions = getattr(bridge, "subscribe_required_extensions", None)
-                if callable(subscribe_required_extensions):
-                    self._required_extensions_subscription = subscribe_required_extensions(
-                        self._on_request_required_extensions
-                    )
-                else:
-                    logger.info(
-                        "isaacsim.kit.xr.teleop.bridge.subscribe_required_extensions not available; "
-                        "skipping required extensions subscription"
-                    )
-            except (ImportError, ModuleNotFoundError):
-                logger.info(
-                    "isaacsim.kit.xr.teleop.bridge not available; Isaac Capture will create its own OpenXR session"
-                )
-
-            try:
-                import carb.settings
-
-                # Subscribe to the setting (may not fire when Kit closes; see pre-shutdown below)
-                self._xr_enabled_subscription = carb.settings.get_settings().subscribe_to_node_change_events(
-                    "/xr/enabled",
-                    self._on_xr_enabled_changed,
-                )
-            except (ImportError, ModuleNotFoundError):
-                logger.info("carb.settings not available; Isaac Capture will not be able to detect XR enabled state")
-
-        # Pre-shutdown is still wanted in replay mode so the MCAP writer/reader
-        # gets a chance to flush before Kit tears down its event loop.
-        try:
-            import omni.kit.app
-            from carb.eventdispatcher import get_eventdispatcher
-
-            # carb can be importable while no Kit app is running -- standalone
-            # and headless use, and any process that imports the package without
-            # starting Kit. The dispatcher is None there, so check before use:
-            # the import guard below only covers a missing module, not a missing
-            # app, and calling observe_event() on None aborts construction.
-            dispatcher = get_eventdispatcher()
-            if dispatcher is None:
-                logger.info("No Kit event dispatcher; Isaac Capture will not clean up on Kit close")
-            else:
-                # Subscribe to Kit pre-shutdown so we tear down our session before XRCore
-                # tears down the OpenXR instance/session (XRCore uses order=0; lowest runs first).
-                # The /xr/enabled setting often does not fire on close, so this is required.
-                self._pre_shutdown_subscription = dispatcher.observe_event(
-                    event_name=omni.kit.app.GLOBAL_EVENT_PRE_SHUTDOWN,
-                    on_event=self._on_pre_shutdown,
-                    observer_name="Isaac Capture session lifecycle",
-                    order=-100,
-                )
-        except (ImportError, ModuleNotFoundError):
-            logger.info("omni.kit.app/carb.eventdispatcher not available; Isaac Capture will not clean up on Kit close")
-
     @property
     def is_active(self) -> bool:
         """Whether the teleop session is currently running."""
-        return self._session is not None
+        return self._session is not None and not self.session_cleanup_failed
+
+    @property
+    def session_cleanup_failed(self) -> bool:
+        """Whether native/session drain failed and further use is prohibited."""
+        return self._session_cleanup_error is not None
 
     @property
     def pipeline(self):
@@ -475,9 +406,11 @@ class TeleopSessionLifecycle:
     def last_step_result(self) -> dict | None:
         """Full pipeline output from the most recent :meth:`step`, or ``None``.
 
-        Contains at least ``"action"`` and the right-controller entry.  When
-        debug visualization was enabled at session start, :attr:`HAND_LEFT_KEY`
-        and :attr:`HAND_RIGHT_KEY` are included when a ``HandsSource`` exists.
+        Contains at least ``"action"`` and the right-controller entry.
+        :attr:`HAND_LEFT_KEY` and :attr:`HAND_RIGHT_KEY` are included whenever
+        a ``HandsSource`` exists; a user pipeline may explicitly provide those
+        outputs after applying a validity policy. Controller-left and visual
+        updates remain debug-only.
         """
         return self._last_step_result
 
@@ -490,19 +423,11 @@ class TeleopSessionLifecycle:
     def last_control_events(self) -> ControlEvents:
         """Control events from the most recent :meth:`step`.
 
-        When a ``teleop_control_pipeline`` is configured, derives
-        :class:`ControlEvents` from
-        ``session.last_context.execution_events``.  Otherwise returns a
-        default (no-op) :class:`ControlEvents`.
+        Reset is an edge-triggered event. In pipelined execution, multiple app
+        steps can return the same completed retargeting frame, so the event is
+        latched by returned frame ID and emitted only on its first return.
         """
-        if self._message_processor is None:
-            return _NO_OP_EVENTS
-        if self._session is None:
-            return _NO_OP_EVENTS
-        ctx = self._session.last_context
-        if ctx is None:
-            return _NO_OP_EVENTS
-        return _execution_events_to_control(ctx.execution_events)
+        return self._last_control_events
 
     def request_reset(self, pause: bool = False) -> None:
         """Schedule a reset for the next pipeline step.
@@ -526,6 +451,25 @@ class TeleopSessionLifecycle:
             self._message_processor.inject_reset(pause=pause)
         else:
             self._pending_reset = True
+
+    def notify_reset(self) -> None:
+        """Reset main-pipeline retargeters on their next execution without emitting a control event.
+
+        Unlike :meth:`request_reset`, this reports a reset the environment has
+        already performed. It leaves operator commands and execution state intact.
+        The notification survives dropped pipelined submissions; a worker consumes
+        it only while executing the main graph with post-notification external inputs.
+        Multiple pending notifications coalesce.
+        Call from the application thread after resetting the environment. Actions
+        from requests submitted before this notification are withheld until a newer
+        result arrives; operator control events remain available throughout.
+        """
+        with self._retargeter_reset_lock:
+            self._retargeter_reset_pending = True
+            self._retargeter_reset_cutoff_ns = max(time.monotonic_ns(), self._retargeter_last_submission_ns)
+            self._retargeter_reset_frame_id = (
+                self._session.last_step_info.submitted_frame_id if self._session is not None else None
+            )
 
     def request_start(self) -> None:
         """Locally drive the teleop state machine toward RUNNING (headset-free start).
@@ -565,10 +509,12 @@ class TeleopSessionLifecycle:
         to acquire OpenXR handles, and opens the retargeting tuning UI if
         retargeters are configured.
 
-        If the OpenXR handles are not yet available (e.g. user hasn't clicked
-        "Start AR"), session creation is deferred and will be retried on each
-        :meth:`step` call.
+        If the OpenXR handles are not yet available (e.g. the OVXR owner has not
+        supplied them yet), session creation is deferred and will be retried on
+        each :meth:`step` call.
         """
+        if self._session_cleanup_error is not None:
+            raise self._session_cleanup_error
         # Measure the workstation before anything expensive starts. Any notice is
         # queued now and delivered when the client connects. The queue is not
         # cleared here: send_client_message promises that messages queued before
@@ -581,7 +527,7 @@ class TeleopSessionLifecycle:
             self._run_system_check()
 
         # Silence the OpenXR runtime's per-call error messages in this process; set
-        # OXR_NO_PRINTING=false to see them again. Must be set before Kit loads the runtime.
+        # OXR_NO_PRINTING=false to see them again. Must be set before loading the runtime.
         os.environ.setdefault("OXR_NO_PRINTING", "true")
 
         # CloudXR is per-run, not per-mode: when the caller passes a profile
@@ -598,6 +544,8 @@ class TeleopSessionLifecycle:
         self._last_right_controller = None
         self._last_left_controller = None
         self._last_step_result = None
+        self._last_control_events = _NO_OP_EVENTS
+        self._last_control_event_frame_id = None
 
         self._pipeline = self._build_combined_pipeline(user_pipeline)
         self._pressed_keys.clear()
@@ -646,7 +594,15 @@ class TeleopSessionLifecycle:
 
         Closes the retargeting tuning UI and exits the ``TeleopSession``
         context manager.  If the underlying OpenXR session was already torn
-        down externally (e.g. "Stop AR"), cleanup errors are suppressed.
+        down externally, cleanup errors are suppressed.
+
+        A retargeting UI failure does not skip session cleanup; it propagates
+        afterwards, or is attached to the caller's original exception. For an OVXR
+        session, including OVXR replay, a failed session exit is not suppressed:
+        it is reported the same way and latched, and the lifecycle prohibits
+        reuse or restart. The retained session reference does not prove native
+        drain; the application must not release borrowed resources or stop the
+        runtime after that failure.
 
         Args:
             exc_type: Exception type (for context manager protocol).
@@ -656,20 +612,48 @@ class TeleopSessionLifecycle:
         self._detach_keyboards()
         self._pressed_keys.clear()
 
+        error = exc_val
+
+        def record_failure(cleanup_error: BaseException) -> None:
+            nonlocal error
+            if error is None:
+                error = cleanup_error
+            else:
+                error.add_note(f"Isaac Capture cleanup failed: {cleanup_error!r}")
+
         # Close the retargeting tuning UI first
+        # A UI failure must not prevent native/session cleanup.
         if self._retargeting_ui_ctx is not None:
-            self._retargeting_ui_ctx.__exit__(exc_type, exc_val, exc_tb)
-            self._retargeting_ui_ctx = None
-            self._retargeting_ui = None
+            try:
+                self._retargeting_ui_ctx.__exit__(exc_type, exc_val, exc_tb)
+            except BaseException as cleanup_error:
+                record_failure(cleanup_error)
+            else:
+                self._retargeting_ui_ctx = None
+                self._retargeting_ui = None
 
         if self._session is not None:
+            if self._session_cleanup_error is not None:
+                if self._session_cleanup_error is not exc_val:
+                    record_failure(self._session_cleanup_error)
+                if exc_val is None:
+                    raise error
+                return
             try:
                 self._session.__exit__(exc_type, exc_val, exc_tb)
-            except Exception as e:
-                # The OpenXR session may have already been torn down externally
-                # (e.g. user clicked "Stop AR"), so destroying spaces/action
-                # sets will fail with XR_ERROR_HANDLE_INVALID.  This is
-                # expected and safe to suppress.
+            except BaseException as e:
+                if self._latches_exit_failures:
+                    # OVXR replay failures are terminal; borrowed resources also require a proven drain.
+                    self._session_cleanup_error = e
+                    record_failure(e)
+                    if exc_val is None:
+                        raise error
+                    return
+                if not isinstance(e, Exception):
+                    raise
+                # The OpenXR session may have already been torn down externally,
+                # so destroying spaces/action sets will fail with
+                # XR_ERROR_HANDLE_INVALID.  This is expected and safe to suppress.
                 logger.debug(f"Suppressed error during Isaac Capture session cleanup: {e}")
             self._session = None
 
@@ -678,8 +662,15 @@ class TeleopSessionLifecycle:
         self._pipeline = None
         self._teleop_control_pipeline = None
         self._message_processor = None
+        with self._retargeter_reset_lock:
+            self._retargeter_reset_pending = False
+            self._retargeter_reset_frame_id = None
+            self._retargeter_reset_cutoff_ns = 0
+            self._retargeter_last_submission_ns = 0
         self._last_step_result = None
         self._last_left_controller = None
+        self._last_control_events = _NO_OP_EVENTS
+        self._last_control_event_frame_id = None
         self._haptic_sink = None
         self._haptic_tracker = None
         # Undelivered notices belong to the session that queued them; a later
@@ -695,6 +686,8 @@ class TeleopSessionLifecycle:
                 self._cloudxr_launcher = None
                 logger.info("CloudXR runtime stopped")
 
+        if exc_val is None and error is not None:
+            raise error
         logger.info("Isaac Capture session ended")
 
     # ------------------------------------------------------------------
@@ -718,7 +711,8 @@ class TeleopSessionLifecycle:
             An ``OutputCombiner`` ready for ``TeleopSessionConfig``.
         """
         from isaacteleop.retargeting_engine.deviceio_source_nodes import ControllersSource
-        from isaacteleop.retargeting_engine.interface import OutputCombiner
+        from isaacteleop.retargeting_engine.interface import ComputeContext, OutputCombiner, RetargeterIO
+        from isaacteleop.retargeting_engine.interface.retargeter_core_types import ExecutionCache, GraphTime
 
         # Forward every output the user pipeline declares, not just "action", so the
         # device can read the others (e.g. the SpaceMouse buttons) from last_step_result.
@@ -728,10 +722,72 @@ class TeleopSessionLifecycle:
         # the haptic sink, avoiding a second controller action-set attachment.
         self._button_controllers = ControllersSource("_button_controllers")
         pipeline_outputs[self._CONTROLLER_RIGHT_KEY] = self._button_controllers.output(ControllersSource.RIGHT)
+        self._chain_hand_presence_outputs(user_pipeline, pipeline_outputs)
         if self._enable_debug_visualization:
             pipeline_outputs[self._CONTROLLER_LEFT_KEY] = self._button_controllers.output(ControllersSource.LEFT)
-            self._chain_hand_debug_outputs(user_pipeline, pipeline_outputs)
-        return OutputCombiner(pipeline_outputs)
+        lifecycle = self
+        completed_caches: weakref.WeakSet[ExecutionCache] = weakref.WeakSet()
+
+        class _HostResetOutputCombiner(OutputCombiner):
+            """Deliver host notifications at Capture's public pipeline execution boundary.
+
+            Passing execution_events to TeleopSession.step would bypass operator
+            controls. Override the root pipeline's public execution methods so
+            the normal and shared-cache sink paths reset retargeters while
+            preserving the control context that Capture returns to the host.
+            """
+
+            def execute_pipeline(
+                self, inputs: dict[str, RetargeterIO], context: ComputeContext | None = None
+            ) -> RetargeterIO:
+                if context is None:
+                    context = ComputeContext()
+                return self.execute_pipeline_with_cache(ExecutionCache(inputs, context))
+
+            def execute_pipeline_with_cache(self, cache: ExecutionCache) -> RetargeterIO:
+                # Reusing this completed frame must not consume a newer notification.
+                # Track our executions without depending on Capture's internal cache keys.
+                if cache in completed_caches:
+                    return super().execute_pipeline_with_cache(cache)
+                # Lab stamps each request before capturing external transforms.
+                # An older queued request must not consume a newer reset and
+                # initialize stateful retargeters in the previous coordinate frame.
+                submission_ns = cache.context.graph_time.real_time_ns
+                with lifecycle._retargeter_reset_lock:
+                    reset = (
+                        lifecycle._retargeter_reset_pending and submission_ns > lifecycle._retargeter_reset_cutoff_ns
+                    )
+                    if reset:
+                        lifecycle._retargeter_reset_pending = False
+                # Preserve Capture's compute-time clock for retargeters and sinks;
+                # the host timestamp is only provenance for the admission check.
+                now_ns = time.monotonic_ns()
+                cache.context.graph_time = GraphTime(
+                    sim_time_ns=cache.context.graph_time.sim_time_ns, real_time_ns=now_ns
+                )
+                if not reset:
+                    result = super().execute_pipeline_with_cache(cache)
+                    completed_caches.add(cache)
+                    return result
+
+                context = cache.context
+                cache.context = dataclasses.replace(
+                    context, execution_events=dataclasses.replace(context.execution_events, reset=True)
+                )
+                try:
+                    result = super().execute_pipeline_with_cache(cache)
+                    completed_caches.add(cache)
+                    return result
+                except BaseException:
+                    with lifecycle._retargeter_reset_lock:
+                        lifecycle._retargeter_reset_pending = True
+                    raise
+                finally:
+                    # Capture publishes the original control context, so a host
+                    # notification cannot echo back as an operator reset command.
+                    cache.context = context
+
+        return _HostResetOutputCombiner(pipeline_outputs)
 
     # ------------------------------------------------------------------
     # Keyboards
@@ -794,15 +850,13 @@ class TeleopSessionLifecycle:
         return pressed
 
     @staticmethod
-    def _chain_hand_debug_outputs(user_pipeline, pipeline_outputs: dict) -> None:
-        """Auto-discover a ``HandsSource`` and chain its raw outputs.
+    def _chain_hand_presence_outputs(user_pipeline, pipeline_outputs: dict) -> None:
+        """Chain explicit filtered hand outputs or auto-discover raw source outputs.
 
-        Walks the leaf nodes of *user_pipeline*; if a ``HandsSource`` is
-        found, its raw (XR-anchor-frame) ``hand_left`` / ``hand_right``
-        outputs are added to *pipeline_outputs* so they appear in the step
-        result.  The anchor-to-world transform is applied on the Isaac Lab
-        side by the visualizer, so the markers stay world-frame correct even
-        when a ``target_T_world`` rebase is active in the pipeline.
+        A user pipeline may expose its own ``hand_left`` / ``hand_right``
+        outputs when validity or another application-neutral policy must be
+        applied before session safety observes presence. Otherwise walk the
+        leaf nodes and retain the legacy raw ``HandsSource`` behavior.
 
         Args:
             user_pipeline: The pipeline returned by ``pipeline_builder()``.
@@ -811,15 +865,23 @@ class TeleopSessionLifecycle:
         """
         from isaacteleop.retargeting_engine.deviceio_source_nodes import HandsSource
 
+        output_types = user_pipeline.output_types()
+        hand_keys = (TeleopSessionLifecycle.HAND_LEFT_KEY, TeleopSessionLifecycle.HAND_RIGHT_KEY)
+        if all(key in output_types for key in hand_keys):
+            for key in hand_keys:
+                pipeline_outputs[key] = user_pipeline.output(key)
+            logger.debug("Chained explicit pipeline hand-presence outputs")
+            return
+
         # HandsSource owns its HandTracker; the tracker API has no reverse
         # source-node lookup, so use the graph's public leaf discovery API.
         for leaf in user_pipeline.get_leaf_nodes():
             if isinstance(leaf, HandsSource):
                 pipeline_outputs[TeleopSessionLifecycle.HAND_LEFT_KEY] = leaf.output(HandsSource.LEFT)
                 pipeline_outputs[TeleopSessionLifecycle.HAND_RIGHT_KEY] = leaf.output(HandsSource.RIGHT)
-                logger.debug(f"Auto-discovered HandsSource '{leaf.name}'; chained hand debug outputs")
+                logger.debug(f"Auto-discovered HandsSource '{leaf.name}'; chained raw hand-presence outputs")
                 return
-        logger.info("No HandsSource found in the teleop pipeline; hand joint visualization unavailable")
+        logger.debug("No HandsSource found in the teleop pipeline; raw hand presence unavailable")
 
     # ------------------------------------------------------------------
     # Control pipeline construction
@@ -1027,7 +1089,7 @@ class TeleopSessionLifecycle:
     # ------------------------------------------------------------------
 
     def _on_request_required_extensions(self) -> list[str]:
-        """Callback for required extensions subscription.
+        """Collect the OpenXR extensions the teleop graphs require.
 
         Inspects the main pipeline, the ``teleop_control_pipeline`` (if
         configured), and the haptic sink (if configured) so that extensions
@@ -1051,9 +1113,8 @@ class TeleopSessionLifecycle:
         # directly (e.g. a glove's TensorPushTracker requires XR_NVX1_push_tensor);
         # without this the push-tensor function pointer is never available.
         #
-        # Guard this: the XR bridge silently drops ALL of a callback's extensions
-        # if the callback raises, so a failure here must not take down the
-        # pipeline's own required extensions (hand tracking, action context, ...).
+        # Guard this: a failure here must not take down the pipeline's own
+        # required extensions (hand tracking, action context, ...).
         if self._haptic_tracker is not None:
             try:
                 import isaacteleop.deviceio as deviceio
@@ -1066,26 +1127,9 @@ class TeleopSessionLifecycle:
         logger.info(f"Required extensions: {required_extensions}")
         return required_extensions
 
-    def _on_xr_enabled_changed(self, item, event_type):
-        import carb.settings
-
-        enabled = carb.settings.get_settings().get("/xr/enabled")
-        logger.info(f"XR enabled changed to: {enabled}")
-
-        if not enabled:
-            self._teardown_dead_session()
-
-    def _on_pre_shutdown(self, _event):
-        """Called when Kit is closing; tear down the session but leave the
-        pipeline intact so the main loop can exit via its own control flow
-        (the Kit app stops running).
-
-        Full resource cleanup happens later when the context manager's
-        ``__exit__`` calls :meth:`stop`.
-        """
-        logger.info("Shutting down Isaac Capture session due to Kit close")
-        self._pre_shutdown_subscription = None
-        self._teardown_dead_session()
+    def required_openxr_extensions(self) -> tuple[str, ...]:
+        """Return extensions required by the fully built teleop graphs."""
+        return tuple(self._on_request_required_extensions())
 
     # ------------------------------------------------------------------
     # Deferred session creation
@@ -1106,37 +1150,32 @@ class TeleopSessionLifecycle:
         ``None`` so that constructing the config never requires the optional
         ``isaacteleop`` package. The default is resolved here, at session-start
         time, where ``isaacteleop`` is guaranteed to be importable.
+
+        An MCAP replay retargets synchronously: every step consumes exactly the next
+        recorded frame, so the replay does not depend on how fast the application loop runs.
         """
         if self._cfg.retargeting_execution is not None:
             return self._cfg.retargeting_execution
 
         from isaacteleop.teleop_session_manager import DeadlinePacingConfig, RetargetingExecutionConfig
 
+        if self._is_replay:
+            return RetargetingExecutionConfig(mode="sync")
         return RetargetingExecutionConfig(mode="pipelined", pacing=DeadlinePacingConfig(safety_margin_s=0.025))
 
     def _try_start_session(self) -> bool:
         """Attempt to create and start the Isaac Capture session.
 
-        In live mode with :attr:`_use_kit_xr_bridge` set, tries to acquire
-        OpenXR handles from Kit's XR bridge.  If the handles are available,
-        creates and enters the :class:`TeleopSession`.  If the handles are not
-        yet complete — either because the XR session has not started or because
-        the bridge component has not finished registering — session creation is
-        deferred and will be retried on the next :meth:`step` call.
-
-        In standalone live mode (:attr:`_use_kit_xr_bridge` ``False``), the Kit
-        XR bridge is bypassed and ``TeleopSession`` is started with
-        ``oxr_handles=None`` so it creates its own OpenXR session through the
-        CloudXR runtime; start is never deferred on Kit XR readiness.
-
-        In replay mode, starts a :class:`SessionMode.REPLAY` session backed
-        by the MCAP file passed via ``mcap_replay_path``; no Kit XR handles
-        are needed.
+        Live sessions borrow handles from the supplied OVXR owner or create
+        their own OpenXR session through CloudXR. Borrowed sessions defer creation
+        until the owner supplies handles. Replay sessions read the MCAP file.
 
         Returns:
             ``True`` if the session was successfully started (or was already
             running), ``False`` if session creation was deferred.
         """
+        if self._session_cleanup_error is not None:
+            raise self._session_cleanup_error
         if self._session is not None:
             return True
 
@@ -1145,33 +1184,15 @@ class TeleopSessionLifecycle:
 
         from isaacteleop.teleop_session_manager import TeleopSession, TeleopSessionConfig
 
-        if self._use_kit_xr_bridge:
-            self._ensure_xr_ar_profile_enabled()
-
-            from isaacteleop.oxr import OpenXRSessionHandles
-
-            oxr_handles = self._acquire_kit_oxr_handles(OpenXRSessionHandles)
-
+        if self._external_oxr_handles_provider is not None:
+            oxr_handles = self._external_oxr_handles_provider()
             if oxr_handles is None:
                 if not self._session_start_deferred_logged:
-                    if self._kit_xr_session_is_active():
-                        logger.info(
-                            "Kit XR session active but bridge handles incomplete; Isaac Capture session creation"
-                            " deferred"
-                        )
-                    else:
-                        logger.info(
-                            "OpenXR handles not yet available (waiting for XR session); "
-                            "Isaac Capture session creation deferred"
-                        )
+                    logger.info("External OpenXR handles are not ready; Isaac Capture session creation deferred")
                     self._session_start_deferred_logged = True
                 return False
         else:
-            # Standalone mode (e.g. no ``--xr``): do not touch Kit's XR bridge.
-            # Passing ``oxr_handles=None`` makes ``TeleopSession`` create and own
-            # its own OpenXR session through the CloudXR runtime, so teleop I/O
-            # runs headless without any Kit XR rendering. Session start is never
-            # deferred here -- the runtime is available as soon as CloudXR is up.
+            # With no external owner, Capture creates its own OpenXR session.
             oxr_handles = None
 
         mcap_config = None
@@ -1196,8 +1217,9 @@ class TeleopSessionLifecycle:
         )
 
         # Create and enter the TeleopSession
-        self._session = TeleopSession(session_config)
-        self._session.__enter__()
+        session = TeleopSession(session_config)
+        self._enter_session(session)
+        self._session = session
 
         if self._mcap_record_path is not None:
             logger.info(f"Isaac Capture session started: {self._cfg.app_name} (recording to {self._mcap_record_path})")
@@ -1208,7 +1230,7 @@ class TeleopSessionLifecycle:
     def _start_replay_session(self) -> bool:
         """Start an MCAP-backed :class:`SessionMode.REPLAY` session.
 
-        Unlike the live path, replay never waits for Kit XR handles or
+        Replay never waits for live OpenXR handles or
         pumps the OpenXR runtime: ``TeleopSession`` builds a
         :class:`isaacteleop.deviceio_session.ReplaySession` that feeds the
         pipeline directly from the captured tracker stream.
@@ -1246,11 +1268,24 @@ class TeleopSessionLifecycle:
             sinks=[],
         )
 
-        self._session = TeleopSession(session_config)
-        self._session.__enter__()
+        session = TeleopSession(session_config)
+        self._enter_session(session)
+        self._session = session
 
         logger.info(f"Isaac Capture replay session started: {self._cfg.app_name} (replaying {self._mcap_replay_path})")
         return True
+
+    def _enter_session(self, session: TeleopSession) -> None:
+        """Latch Capture's explicit failed-rollback signal before releasing borrowed owners."""
+        try:
+            session.__enter__()
+        except BaseException as error:
+            # Capture also rolls back interrupts. Preserve its failed-drain
+            # signal without converting the original interrupt into an error.
+            if getattr(session, "cleanup_failed", False) is True:
+                self._session = session
+                self._session_cleanup_error = error
+            raise
 
     # ------------------------------------------------------------------
     # Stepping
@@ -1264,14 +1299,12 @@ class TeleopSessionLifecycle:
         """Execute one step of the teleop session and return the action tensor.
 
         If the session has not been started yet (because OpenXR handles were
-        not available), this method will attempt to start it.  Once the user
-        clicks "Start AR" and the handles become available, the session is
-        created transparently.
+        not available), this method will attempt to start it.  Once the handles
+        become available, the session is created transparently.
 
-        If the underlying OpenXR session is torn down externally (e.g. the
-        user clicks "Stop AR"), the error is caught, the session is cleaned
-        up, and ``None`` is returned so the caller can continue rendering
-        while waiting for a potential restart.
+        If the underlying OpenXR session is torn down externally, the error is
+        caught, the session is cleaned up, and ``None`` is returned so the
+        caller can continue rendering while waiting for a potential restart.
 
         Args:
             anchor_world_matrix_fn: Optional callable returning the (4, 4)
@@ -1293,16 +1326,16 @@ class TeleopSessionLifecycle:
 
         Raises:
             RuntimeError: If called before :meth:`start`.
+            Exception: If an earlier session cleanup failed, or replay stepping
+                fails. A failed cleanup prohibits further use and restart.
         """
+        if self._session_cleanup_error is not None:
+            raise self._session_cleanup_error
         if self._pipeline is None:
             raise RuntimeError("TeleopSessionLifecycle.start() must be called before step()")
 
         # Lazily start the session when OpenXR handles become available.
-        # After a step failure the restart is held off briefly so a
-        # persistent pipeline error cannot churn restarts every frame.
         if self._session is None:
-            if time.monotonic() < self._restart_holdoff_until:
-                return None
             if not self._try_start_session():
                 return None
 
@@ -1311,6 +1344,13 @@ class TeleopSessionLifecycle:
 
         # Build external inputs (e.g. world-to-anchor transform) if the
         # pipeline contains ValueInput leaf nodes.
+        from isaacteleop.retargeting_engine.interface.retargeter_core_types import GraphTime
+
+        with self._retargeter_reset_lock:
+            submission_ns = max(
+                time.monotonic_ns(), self._retargeter_last_submission_ns + 1, self._retargeter_reset_cutoff_ns + 1
+            )
+            self._retargeter_last_submission_ns = submission_ns
         external_inputs = self._build_external_inputs(anchor_world_matrix_fn, target_T_world)
 
         # When no control pipeline is configured, host-initiated resets use
@@ -1320,39 +1360,62 @@ class TeleopSessionLifecycle:
             from isaacteleop.retargeting_engine.interface.execution_events import ExecutionEvents, ExecutionState
 
             execution_events = ExecutionEvents(reset=True, execution_state=ExecutionState.RUNNING)
-            self._pending_reset = False
 
         # Execute one step of the teleop session.
-        # If the underlying OpenXR session was destroyed externally (e.g.
-        # user clicked "Stop AR"), the step call will fail.  We catch the
-        # error, tear down the dead session, and return None so the caller
-        # can continue rendering (or wait for the session to restart).
+        # If the underlying OpenXR session was destroyed externally, the step
+        # call will fail.  We catch the error, tear down the dead session, and
+        # return None so the caller can continue rendering (or wait for the
+        # session to restart).
         assert self._session is not None  # guaranteed by _try_start_session above
         try:
             result = self._session.step(
                 external_inputs=external_inputs,
+                graph_time=GraphTime(sim_time_ns=submission_ns, real_time_ns=submission_ns),
                 execution_events=execution_events,
             )
         except Exception as e:
             # The async retarget worker dies permanently on any pipeline
-            # exception, so session re-entry is the only recovery either way;
-            # what differs is the cause and the restart pacing.
-            if not self._is_replay and self._kit_xr_session_is_active():
-                logger.warning(
-                    "Isaac Capture retargeting step failed (pipeline error, XR session still active); "
-                    f"restarting the teleop session in {self._STEP_FAILURE_RESTART_COOLDOWN_S:.0f}s: {e}"
-                )
-                self._restart_holdoff_until = time.monotonic() + self._STEP_FAILURE_RESTART_COOLDOWN_S
+            # exception, so session re-entry is the only recovery; what differs
+            # is the cause and the restart pacing. Borrowed OVXR handles keep
+            # their attached action sets, so a new session cannot attach to them.
+            borrowed_handles = self._external_oxr_handles_provider is not None
+            if borrowed_handles:
+                pass  # Re-raised below after teardown; the entrypoint reports it.
             else:
                 logger.warning(f"Isaac Capture session step failed (XR session likely torn down): {e}")
-            self._teardown_dead_session()
+            try:
+                self._teardown_dead_session()
+            except BaseException as cleanup_error:
+                if not self._latches_exit_failures:
+                    raise
+                # Failed drain retains the owner; never restart over live resources.
+                self._session_cleanup_error = e
+                e.add_note(f"Teleop session drain also failed: {cleanup_error!r}")
+                raise e from cleanup_error
+            if self._is_replay or borrowed_handles:
+                # Re-entering replay would silently rewind a failed recording, and
+                # re-entering a borrowed OVXR session would fail to attach its inputs.
+                raise
             return None
 
+        if execution_events is not None:
+            self._pending_reset = False
         self._last_step_result = result
+        self._update_control_events()
 
         # Store the controller TensorGroups for button polling / debug viz
         self._last_right_controller = result.get(self._CONTROLLER_RIGHT_KEY)
         self._last_left_controller = result.get(self._CONTROLLER_LEFT_KEY)
+
+        # Capture's public step API has one application-thread submitter. A frame
+        # newer than the reset's submission fence must have executed after the
+        # notification, even if intermediate submissions were dropped or reused.
+        with self._retargeter_reset_lock:
+            if self._retargeter_reset_frame_id is not None:
+                returned_frame_id = self._session.last_step_info.returned_frame_id
+                if returned_frame_id is None or returned_frame_id <= self._retargeter_reset_frame_id:
+                    return None
+                self._retargeter_reset_frame_id = None
 
         # Extract the flattened action array (DLPack-compatible) from
         # TensorReorderer and move to the simulation device.
@@ -1363,6 +1426,21 @@ class TeleopSessionLifecycle:
 
         return action
 
+    def _update_control_events(self) -> None:
+        """Cache the control snapshot associated with the returned retargeting frame."""
+        if self._message_processor is None or self._session is None or self._session.last_context is None:
+            self._last_control_events = _NO_OP_EVENTS
+            return
+
+        events = _execution_events_to_control(self._session.last_context.execution_events)
+        step_info = getattr(self._session, "last_step_info", None)
+        frame_id = getattr(step_info, "returned_frame_id", None)
+        if frame_id is not None and frame_id == self._last_control_event_frame_id:
+            events = ControlEvents(is_active=events.is_active, should_reset=False)
+        else:
+            self._last_control_event_frame_id = frame_id
+        self._last_control_events = events
+
     # ------------------------------------------------------------------
     # Dead session teardown
     # ------------------------------------------------------------------
@@ -1371,20 +1449,35 @@ class TeleopSessionLifecycle:
         """Clean up a session whose underlying OpenXR handles are no longer valid.
 
         This is called when :meth:`step` detects that the XR session was
-        destroyed externally (e.g. user clicked "Stop AR").  The
+        destroyed externally.  The
         ``TeleopSession`` is exited with error suppression (since its XR
         resources are already gone), and the internal state is reset so that
         the deferred-start logic in :meth:`step` can re-acquire handles if
-        the user restarts AR.
+        the XR session restarts.
+
+        For an OVXR session, including OVXR replay, a failed exit propagates
+        instead and latches a terminal error. Replay cannot recover by restarting
+        from the beginning, and borrowed resources require a proven drain.
         """
         if self._session is not None:
             try:
                 self._session.__exit__(None, None, None)
-            except Exception as e:
+            except BaseException as e:
+                if self._latches_exit_failures:
+                    # Exit may already be terminal. Never infer successful drain from
+                    # a later no-op __exit__, or resume/restart after this failure.
+                    self._session_cleanup_error = e
+                    raise
+                if not isinstance(e, Exception):
+                    raise
                 logger.debug(f"Suppressed error tearing down dead session: {e}")
             self._session = None
+        with self._retargeter_reset_lock:
+            self._retargeter_reset_frame_id = None
         self._session_start_deferred_logged = False
         self._last_step_result = None
+        self._last_control_events = _NO_OP_EVENTS
+        self._last_control_event_frame_id = None
         logger.info("Isaac Capture session torn down after external XR shutdown")
 
     # ------------------------------------------------------------------
@@ -1502,7 +1595,7 @@ class TeleopSessionLifecycle:
         logger.info("CloudXR runtime auto-launched")
 
     def _pin_cloudxr_to_render_device(self) -> None:
-        """Point the CloudXR runtime at the GPU the frames are rendered on.
+        """Pin the CloudXR runtime to the simulation CUDA device.
 
         Left to itself the runtime takes the first Vulkan physical device. That
         enumeration is unrelated to the CUDA ordering Isaac Lab selects the
@@ -1520,107 +1613,9 @@ class TeleopSessionLifecycle:
         if _env_file_pins_gpu_index(self._cloudxr_env_file):
             return
 
-        index = _renderer_cuda_index()
-        if index is None and self._device.type == "cuda":
-            index = self._device.index
+        index = self._device.index if self._device.type == "cuda" else None
         if index is None:
             return
 
         os.environ["NV_CXR_GPU_INDEX_CUDA"] = str(index)
         logger.info("Pinned the CloudXR runtime to CUDA device %d", index)
-
-    # ------------------------------------------------------------------
-    # OpenXR handle acquisition
-    # ------------------------------------------------------------------
-
-    _xr_ar_profile_enabled = False
-
-    @classmethod
-    def _ensure_xr_ar_profile_enabled(cls) -> None:
-        """Enable the XR AR profile via carb.settings when running headless.
-
-        In headless mode the ``xr.profile.ar.enabled`` setting is intentionally
-        omitted from the ``.kit`` file so that all extensions — including
-        ``isaacsim.kit.xr.teleop.bridge`` and its ``BridgeComponent`` — can
-        load and register with Kit's XR system *before* the OpenXR instance is
-        created.  This method sets the flag from Python once extensions are
-        loaded.  Kit's XR system picks up the change on the next event-loop
-        tick, which is why handle acquisition may be deferred by one frame.
-
-        Headless mode is detected via the ``/isaaclab/xr/auto_start`` carb
-        setting which the :class:`~isaaclab_isaacsim.app.KitLauncher` stores after
-        resolving the headless state from visualizer intent. In
-        non-headless mode this is a no-op because Kit's profile system manages
-        AR activation through the UI.
-        """
-        if cls._xr_ar_profile_enabled:
-            return
-        cls._xr_ar_profile_enabled = True
-        try:
-            import carb.settings
-
-            settings = carb.settings.get_settings()
-
-            if not settings.get("/isaaclab/xr/auto_start"):
-                return
-
-            if not settings.get("/xr/profile/ar/enabled"):
-                settings.set("/xr/profile/ar/enabled", True)
-                logger.info("Enabled /xr/profile/ar/enabled via carb.settings")
-        except (ImportError, AttributeError):
-            pass
-
-    @staticmethod
-    def _kit_xr_session_is_active() -> bool:
-        """Check whether Kit's XR system has an active OpenXR session.
-
-        Used to provide a more specific log message when deferring session
-        creation: "waiting for XR session" vs "bridge handles incomplete".
-
-        Returns:
-            ``True`` if Kit reports non-zero instance **and** session handles.
-        """
-        try:
-            import omni.kit.xr.system.openxr as openxr
-
-            return bool(openxr.get_instance_handle() and openxr.get_session_handle())
-        except (ImportError, ModuleNotFoundError, AttributeError):
-            return False
-
-    @staticmethod
-    def _acquire_kit_oxr_handles(handles_cls: type[OpenXRSessionHandles]) -> OpenXRSessionHandles | None:
-        """Acquire OpenXR session handles from Kit's XR bridge extension.
-
-        Imports ``omni.kit.xr.system.openxr`` and reads the four raw handle
-        values (XrInstance, XrSession, XrSpace, xrGetInstanceProcAddr) that Kit's
-        OpenXR system exposes.  The handles are returned as an
-        ``OpenXRSessionHandles`` instance ready for ``DeviceIOSession.run()``.
-
-        Args:
-            handles_cls: The ``OpenXRSessionHandles`` class (passed in to avoid
-                a module-level import of ``isaacteleop.oxr``).
-
-        Returns:
-            An ``OpenXRSessionHandles`` instance, or ``None`` if the bridge
-            extension is not available or any handle is missing.
-        """
-        try:
-            import omni.kit.xr.system.openxr as openxr
-        except (ImportError, ModuleNotFoundError):
-            logger.info("omni.kit.xr.system.openxr not available; Isaac Capture will create its own OpenXR session")
-            return None
-
-        instance = openxr.get_instance_handle()
-        session = openxr.get_session_handle()
-        space = openxr.get_stage_space_handle()
-        proc_addr = openxr.get_instance_proc_addr()
-
-        if not all((instance, session, space, proc_addr)):
-            logger.debug(
-                "Kit XR bridge returned incomplete handles "
-                f"(instance={instance}, session={session}, space={space}, proc_addr={proc_addr})"
-            )
-            return None
-
-        logger.info("Acquired OpenXR handles from Kit XR bridge")
-        return handles_cls(instance, session, space, proc_addr)

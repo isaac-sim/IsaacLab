@@ -53,16 +53,15 @@ jobs:
       uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       with:
         python-version: '3.12'
-        enable-cache: true
+        # This workflow runs only on pull requests, so a saved uv cache (~2 GB) is scoped to one pull request
+        # and no other pull request can restore it. Each copy evicts the shared Warp and OVRTX caches from
+        # the repository's 10 GB cache budget, and a restored copy does not shorten the install.
+        enable-cache: false
 
     - name: Install dependencies with uv
-      env:
-        OMNI_KIT_ACCEPT_EULA: yes
-        ACCEPT_EULA: Y
-        ISAACSIM_ACCEPT_EULA: YES
       run: |
         bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" \
-          uv sync --extra all --extra isaacsim --extra dev --extra rlinf --extra mimic
+          uv sync --extra all --extra dev --extra rlinf --extra mimic --extra newton-neural
         # ``[tool.uv.pip] prerelease = "allow"`` lets unpinned tools float onto
         # prereleases. pip-licenses 6.0.0a1 reports an empty License where 5.x reports
         # ``UNKNOWN``, which license-exceptions.json keys on, and joins multi-license
@@ -181,12 +180,21 @@ jobs:
           echo "::error::Missing Isaac Sim image configuration in $config"
           exit 1
         fi
-        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}"
+        # build.yaml pushes its CI image under the unsuffixed tag in the same ECR repository.
+        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base"
         echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
         echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
         echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
         echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
 
+    - name: Set up uv
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        # As above, a pull request's uv cache cannot serve any other pull request.
+        enable-cache: false
+
+    # The only x86 build of the base image, so it checks for bundled files that break Isaac Sim
+    # imports (nvbugs 6343978).
     - name: Build or fetch Isaac Lab image
       uses: ./.github/actions/ecr-build-push-pull
       with:
@@ -195,6 +203,7 @@ jobs:
         isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
         dockerfile-path: docker/Dockerfile.base
         cache-tag: cache-base
+        verify-test-path: docker/test/test_image_invariants.py
 
     - name: Log in to NGC for the base image
       uses: ./.github/actions/_lib/setup-docker-config
@@ -326,6 +335,7 @@ jobs:
           "apache-2.0"
           "apache-2.0 and cnri-python"
           "apache-2.0 and mit"
+          "apache-2.0 or bsd-2-clause"
           "apache-2.0 with llvm-exception"
           "bsd-0-clause"
           "bsd-1-clause"

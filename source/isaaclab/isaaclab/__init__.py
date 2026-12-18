@@ -5,6 +5,7 @@
 
 """Package containing the core framework."""
 
+import importlib.machinery
 import importlib.metadata
 import importlib.util
 import os
@@ -131,9 +132,53 @@ def _expose_newton_usd_schemas():
         os.environ["PXR_PLUGINPATH_NAME"] = os.pathsep.join(filter(None, (plugins, search_path)))
 
 
+def _expose_physx_usd_schemas() -> None:
+    """Put the PhysX USD schemas the standalone importers apply on OpenUSD's plugin search path.
+
+    The standalone URDF and MJCF importers apply PhysX schemas such as ``PhysicsJointStateAPI``
+    and import ``physx-usd-schemas`` to register them when they are first loaded. Like the MuJoCo
+    schemas above, that misses an already built schema registry, so converting an asset after
+    anything has created a prim fails with "Cannot find a valid schema". The importer finds the
+    exposed plugins already registered and skips its own registration.
+
+    Kit registers its own ``physxSchema`` plugin, so this applies only where the standalone
+    importers run, which excludes environments with the Isaac Sim runtime.
+    """
+    # Mirrors ``isaaclab.utils.version.standalone_importers_available`` with standard-library calls
+    # only: the installation CLI imports this package before runtime dependencies such as
+    # ``lazy_loader`` are installed.
+    try:
+        importlib.metadata.distribution("isaacsim-asset-isolated")
+        provider = importlib.metadata.distribution("physx-usd-schemas")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    # The Isaac Sim runtime ships ``isaacsim`` as a regular package, which hides the importers' namespace.
+    # Source Isaac Sim puts that package on ``sys.path`` only after Kit starts, but sets ``ISAAC_PATH`` first.
+    found = importlib.machinery.PathFinder().find_spec("isaacsim")
+    if found is None or found.origin is not None or os.environ.get("ISAAC_PATH"):
+        return
+    search_path = os.environ.get("PXR_PLUGINPATH_NAME", "")
+    entries = search_path.split(os.pathsep)
+    missing = []
+    for module in ("PhysxSchema", "OmniUsdPhysicsDeformableSchema"):
+        plugins = str(provider.locate_file(f"physx_usd_schemas/{module}/resources"))
+        if os.path.isfile(os.path.join(plugins, "plugInfo.json")) and plugins not in entries:
+            missing.append(plugins)
+    if missing:
+        os.environ["PXR_PLUGINPATH_NAME"] = os.pathsep.join(filter(None, (search_path, *missing)))
+
+
 _deprioritize_prebundle_paths()
 _expose_mujoco_usd_schemas()
 _expose_newton_usd_schemas()
+_expose_physx_usd_schemas()
+
+# Isaac Lab uses MuJoCo only for physics, so turn off its renderer unless the user chose a backend. MuJoCo's default
+# backend imports the Python ``glfw`` package, which loads a Wayland-only GLFW in a Wayland session and then breaks
+# the ``imgui_bundle`` import of the Newton viewers (``undefined symbol: glfwGetX11Window``). The ``egl`` backend
+# breaks the windowed viewers instead. The Isaac Lab Docker image sets the same default. Core initialization runs
+# before Isaac Lab imports ``mujoco``, and processes started by the ``isaaclab`` CLI inherit the default.
+os.environ.setdefault("MUJOCO_GL", "disable")
 
 
 try:

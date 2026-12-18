@@ -26,7 +26,7 @@ This tutorial corresponds to the ``create_scene.py`` script within
 
    .. literalinclude:: ../../../scripts/tutorials/02_scene/create_scene.py
       :language: python
-      :emphasize-lines: 50-63, 68-70, 97-98, 105-106, 111-112, 125-127
+      :emphasize-lines: 54-67, 72-74, 101-102, 109-110, 115-116, 132-133
       :linenos:
 
 
@@ -96,7 +96,7 @@ create using the ``num_envs`` argument. This will be used to clone the scene for
 .. literalinclude:: ../../../scripts/tutorials/02_scene/create_scene.py
    :language: python
    :start-at: # Design scene
-   :end-at: scene = instantiate(scene_cfg)
+   :end-at: scene = instantiate(scene_cfg, sim)
 
 The configuration class ``CartpoleSceneCfg`` can be defined at the top of the script, but the
 :class:`scene.InteractiveScene` class works on the USD stage of the running simulator. The

@@ -33,11 +33,24 @@ is_positive = Term(torch=_is_positive_torch, warp=_is_positive)
 """Whether the ``value`` input, one float per world such as a quantity, is positive."""
 
 
+@wp.func
+def _is_true(world: int, value: wp.array(dtype=wp.bool)) -> bool:
+    return value[world]
+
+
+def _is_true_torch(value: torch.Tensor) -> torch.Tensor:
+    return value
+
+
+is_true = Term(torch=_is_true_torch, warp=_is_true)
+"""The ``value`` input, one bool per world, such as whether the task is done: ``mdp2.progress.done``."""
+
+
 # Joint state.
 
 
 @wp.func
-def _joint_pos_out_of_manual_limit(
+def _joint_pos_out_of_bounds(
     world: int, joint_pos: wp.array2d(dtype=float), joint_ids: wp.array(dtype=wp.int32), bounds: wp.vec2f
 ) -> bool:
     outside = bool(False)
@@ -47,14 +60,14 @@ def _joint_pos_out_of_manual_limit(
     return outside
 
 
-def _joint_pos_out_of_manual_limit_torch(
+def _joint_pos_out_of_bounds_torch(
     joint_pos: torch.Tensor, joint_ids: torch.Tensor, *, bounds: tuple[float, float]
 ) -> torch.Tensor:
     position = joint_pos[:, joint_ids]
     return ((position < bounds[0]) | (position > bounds[1])).any(-1)
 
 
-joint_pos_out_of_manual_limit = Term(torch=_joint_pos_out_of_manual_limit_torch, warp=_joint_pos_out_of_manual_limit)
+joint_pos_out_of_bounds = Term(torch=_joint_pos_out_of_bounds_torch, warp=_joint_pos_out_of_bounds)
 """Whether a joint position is outside ``bounds``, a ``(lower, upper)`` pair."""
 
 
@@ -142,3 +155,23 @@ def _illegal_contact_torch(
 
 illegal_contact = Term(torch=_illegal_contact_torch, warp=_illegal_contact)
 """Whether a normal contact force on the ``body_ids`` bodies exceeded ``threshold`` in the sensor history."""
+
+
+@wp.func
+def _pose_command_success(
+    world: int,
+    position_error: wp.array(dtype=float),
+    orientation_error: wp.array(dtype=float),
+    position_threshold: float,
+    orientation_threshold: float,
+) -> bool:
+    return position_error[world] < position_threshold and orientation_error[world] < orientation_threshold
+
+
+pose_command_success = Term(
+    torch=lambda position_error, orientation_error, *, position_threshold, orientation_threshold: (
+        (position_error < position_threshold) & (orientation_error < orientation_threshold)
+    ),
+    warp=_pose_command_success,
+)
+"""Whether position and orientation errors are each below their respective pose tolerance."""

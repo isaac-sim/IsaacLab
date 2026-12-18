@@ -86,7 +86,7 @@ Headless execution with off-screen render
 """""""""""""""""""""""""""""""""""""""""
 
 To inspect behavior from a training run without an interactive window, pass ``--video``.
-By default, it records the scene from a headless Newton GL visualizer. See
+By default, it records the scene from a headless Newton visualizer. See
 :doc:`/source/how-to/record_video` to choose a different visualizer or a camera-sensor output.
 
 .. tab-set::
@@ -119,10 +119,10 @@ training command as follows:
 
       .. code-block:: bash
 
-        uv run --extra sb3 isaaclab train --rl_library sb3 --task Isaac-Cartpole --num_envs 64 --viz kit
+        uv run --extra sb3 isaaclab train --rl_library sb3 --task Isaac-Cartpole --num_envs 64 --viz newton
 
-This opens the Kit visualizer window so you can watch the agent train. Interactive visualization adds work
-to each rendered frame. To train without an interactive window, omit ``--viz kit`` from the command.
+This opens the Newton visualizer window so you can watch the agent train. Interactive visualization adds work
+to each rendered frame. To train without an interactive window, omit ``--viz newton`` from the command.
 
 Viewing the logs
 ~~~~~~~~~~~~~~~~
@@ -150,7 +150,7 @@ Once the training is complete, you can visualize the trained agent by executing 
       .. code:: bash
 
          # execute from the root directory of the repository
-         uv run --extra sb3 isaaclab play --rl_library sb3 --task Isaac-Cartpole --num_envs 32 --viz kit
+         uv run --extra sb3 isaaclab play --rl_library sb3 --task Isaac-Cartpole --num_envs 32 --viz newton
 
 The above command will load the latest checkpoint from the ``logs/sb3/Isaac-Cartpole``
 directory. You can also specify a specific checkpoint by passing the ``--checkpoint`` flag.

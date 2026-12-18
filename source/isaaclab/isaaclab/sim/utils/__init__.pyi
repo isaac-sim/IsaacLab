@@ -15,6 +15,7 @@ __all__ = [
     "get_next_free_path",
     "create_prim",
     "delete_prim",
+    "make_ancestors_uninstanceable",
     "make_uninstanceable",
     "move_rigid_body_to_root",
     "set_prim_visibility",
@@ -41,6 +42,7 @@ __all__ = [
     "resolve_matching_prims_from_source",
     "find_matching_prim_paths",
     "find_global_fixed_joint_prim",
+    "get_body_colliders",
     "has_deformable_body_api",
     "has_deformable_curve_api",
     "add_labels",
@@ -83,6 +85,7 @@ from .legacy import (
 from .prims import (
     create_prim,
     delete_prim,
+    make_ancestors_uninstanceable,
     make_uninstanceable,
     move_rigid_body_to_root,
     set_prim_visibility,
@@ -111,6 +114,7 @@ from .queries import (
     resolve_matching_prims_from_source,
     find_matching_prim_paths,
     find_global_fixed_joint_prim,
+    get_body_colliders,
     has_deformable_body_api,
     has_deformable_curve_api,
 )

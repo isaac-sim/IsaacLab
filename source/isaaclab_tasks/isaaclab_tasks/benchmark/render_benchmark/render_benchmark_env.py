@@ -30,7 +30,6 @@ class RenderBenchmarkEnv(DirectRLEnv):
 
     ``"physics_render"`` mode tracks the sinusoid through actuator targets. ``"render"`` mode
     writes joint poses after physics and requires lazy sensor updates so rendering sees those poses.
-    Isaac RTX direct posing also requires visualizers that do not pump the Kit app loop.
     """
 
     cfg: RenderBenchmarkFrankaCabinetEnvCfg
@@ -44,16 +43,6 @@ class RenderBenchmarkEnv(DirectRLEnv):
         self._anim_time: float = 0.0
         super().__init__(cfg, render_mode, **kwargs)
         self._tiled_camera = self.scene["tiled_camera"]
-        if (
-            cfg.benchmark_mode == "render"
-            and "isaac_rtx" in self.sim.render_context.renderer_types
-            and any(visualizer.pumps_app_update() for visualizer in self.sim.visualizers)
-        ):
-            self.close()
-            raise ValueError(
-                "Isaac RTX direct posing requires no visualizer, or only visualizers that do not pump the Kit app"
-                " loop. Alternatively, use benchmark_mode=physics_render."
-            )
 
     # --- joint animation -----------------------------------------------------
 

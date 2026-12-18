@@ -18,11 +18,10 @@ from isaaclab.app import add_launcher_args, launch_simulation
 parser = argparse.ArgumentParser(description="Newton block-and-tackle viewer dragging demo.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 import newton
-import newton.utils
 import warp as wp
 from isaaclab_newton.physics import NewtonCfg, NewtonShapeCfg, VBDSolverCfg
 
@@ -189,7 +188,7 @@ def _add_pulley(
     return joint
 
 
-def _build_system(builder: newton.ModelBuilder) -> tuple[int, list[wp.transform]]:
+def _build_system(builder: newton.ModelBuilder) -> None:
     """Build one complete 4:1 block-and-tackle system."""
     sheave_y = (-0.5 * SHEAVE_SPACING, 0.5 * SHEAVE_SPACING)
     moving_centers = [wp.vec3(BLOCK_X, y, MOVING_Z) for y in sheave_y]
@@ -232,18 +231,22 @@ def _build_system(builder: newton.ModelBuilder) -> tuple[int, list[wp.transform]
         builder.add_articulation([joint])
 
     route, segment_length = _cable_route(moving_centers, fixed_centers, lead_center)
-    route_quaternions = newton.utils.create_parallel_transport_cable_quaternions(route)
-    cable_segment_count = len(route) - 1
-    straight_points, straight_quaternions = newton.utils.create_straight_cable_points_and_quaternions(
+    segment_count = len(route) - 1
+    straight_rod = newton.Rod.create_straight(
         start=route[0],
         direction=wp.vec3(1.0, 0.0, 0.0),
-        length=cable_segment_count * segment_length,
-        num_segments=cable_segment_count,
+        length=segment_count * segment_length,
+        segment_count=segment_count,
+    )
+    # The cable starts wrapped around the pulleys but has straight structural rest geometry.
+    rod = newton.Rod(
+        route,
+        rest_points=straight_rod.points,
+        rest_quaternions=straight_rod.quaternions,
+        radius=CABLE_RADIUS,
     )
     cable_bodies, cable_joints = builder.add_rod(
-        positions=straight_points,
-        quaternions=straight_quaternions,
-        radius=CABLE_RADIUS,
+        rod=rod,
         cfg=newton.ModelBuilder.ShapeConfig(density=10.0, ke=1.0e5, kd=0.0, mu=0.1, gap=CABLE_GAP),
         wrap_in_articulation=False,
         color=(0.82, 0.72, 0.46),
@@ -275,25 +278,6 @@ def _build_system(builder: newton.ModelBuilder) -> tuple[int, list[wp.transform]
                 for shape_b in builder.body_shapes[body_b]:
                     builder.add_shape_collision_filter_pair(shape_a, shape_b)
 
-    wrapped_xforms = [
-        wp.transform(route[index] + 0.5 * (route[index + 1] - route[index]), route_quaternions[index])
-        for index in range(cable_segment_count)
-    ]
-    return cable_bodies[0], wrapped_xforms
-
-
-def _initialize_wrapped_cable(cable_body_start: int, wrapped_xforms: list[wp.transform]) -> None:
-    """Restore model defaults and wrap the structurally straight cable."""
-    backend = sim_utils.SimulationContext.instance().backend_manager.backend
-    model = backend.model
-    wrapped = wp.array(wrapped_xforms, dtype=wp.transform, device=model.device)
-    for state in (backend.state_0, backend.state_1):
-        wp.copy(state.body_q, model.body_q)
-        wp.copy(state.body_qd, model.body_qd)
-        wp.copy(state.body_q, wrapped, dest_offset=cable_body_start, count=len(wrapped_xforms))
-        state.body_f.zero_()
-    backend.solver.reset(backend.state_0, flags=0)
-
 
 def run_simulator(sim: sim_utils.SimulationContext) -> None:
     """Run until the viewer closes or the optional step limit is reached."""
@@ -311,16 +295,15 @@ def main() -> None:
         default_shape_cfg=NewtonShapeCfg(gap=CABLE_GAP, ke=1.0e5, kd=20.0, mu=0.5),
         solver_cfg=_BlockAndTackleVBDSolverCfg(),
     )
-    sim_cfg = sim_utils.SimulationCfg(dt=1.0 / 60.0, device=args_cli.device, physics=physics_cfg)
+    sim_cfg = sim_utils.SimulationCfg(dt=1.0 / 60.0, physics=physics_cfg)
     with launch_simulation(sim_cfg, args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(1.35, -2.1, 1.25), target=(0.50, 0.0, 0.72))
         builder = sim.backend_manager.builder
         builder.rigid_gap = CABLE_GAP
-        cable_body_start, wrapped_xforms = _build_system(builder)
+        _build_system(builder)
         builder.color(balance_colors=False)
         sim.reset()
-        _initialize_wrapped_cable(cable_body_start, wrapped_xforms)
         print("[INFO]: Setup complete. Right-drag the yellow cable handle downward to lift the red load.", flush=True)
         run_simulator(sim)
 

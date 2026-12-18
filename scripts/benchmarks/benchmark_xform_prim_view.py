@@ -96,7 +96,7 @@ def benchmark_frame_view(  # noqa: C901
         sim = ctx.__enter__()
         sim._app_control_on_stop_handle = None
         scene_cfg = _NewtonSceneCfg(num_envs=num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
 
         stage = sim_utils.get_current_stage()
         for env_path in scene.env_prim_paths:
@@ -476,7 +476,6 @@ if __name__ == "__main__":
     sim_cfgs = {
         name: SimulationCfg(
             dt=1.0 / 60.0 if name == "isaaclab-newton-site" else 0.01,
-            device=args_cli.device,
             use_fabric=name == "isaaclab-fabric",
             physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()) if name == "isaaclab-newton-site" else PhysxCfg(),
         )

@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+import psutil
 import pytest
 import tomllib
 from junitparser import Error, Failure, JUnitXml, Skipped, TestCase, TestSuite
@@ -49,16 +50,13 @@ it finishes, the on-disk shader cache is populated and later tests are fast.
 """
 
 STARTUP_DEADLINE = 120
-"""Seconds to wait for Kit launch or pytest collection before declaring a
-startup hang.
+"""Seconds to wait for pytest collection before declaring a startup hang.
 
-The Kit launcher prints ``[ISAACLAB] KitLauncher initialization complete`` to
-``sys.__stderr__`` (never suppressed) when Kit finishes initializing, and pytest
-prints ``collected N items`` to stdout after collection (``N workers [M items]``
-under ``pytest-xdist``, once every worker has collected).  If none appears
-within this deadline the process is treated as hung.  Kit startup can exceed
-60 s on cold CI workers, so this catches real startup hangs without killing
-legitimate slow launches.
+pytest prints ``collected N items`` to stdout after collection (``N workers [M items]``
+under ``pytest-xdist``, once every worker has collected).  If neither appears
+within this deadline the process is treated as hung.  Cold imports and shader or
+kernel initialization on CI workers can take tens of seconds, so this catches real
+startup hangs without killing legitimate slow launches.
 """
 
 TEST_JOBS_ENV_VAR = "TEST_JOBS"
@@ -86,7 +84,7 @@ HANG_DUMP_DIR = "tests/hang-dumps"
 
 Under ``tests/`` alongside the JUnit reports and the renderer logs, because that is what CI collects as a
 job artifact. The reports carry the dump too, but ``_get_diagnostics`` truncates them to 10 000 characters
-and a Kit process has enough threads to exceed that; this is the whole dump.
+and a multi-threaded simulation process can exceed that; this is the whole dump.
 """
 
 TIMEOUT_RETRIES = 0
@@ -113,10 +111,9 @@ SHUTDOWN_GRACE_PERIOD = 30
 """Seconds to wait for clean exit after the JUnit XML report file appears.
 
 When a test completes and writes its JUnit report, the subprocess may hang
-during ``SimulationApp.close()`` or Kit shutdown.  Rather than wasting the
-full hard timeout, we give the process a short grace period to exit, then
-kill it.  The test results are taken from the report file (pass/fail), not
-from the kill.
+during simulator or renderer teardown.  Rather than wasting the full hard
+timeout, we give the process a short grace period to exit, then kill it.
+The test results are taken from the report file (pass/fail), not from the kill.
 """
 
 HANG_DUMP_PASSES = 2
@@ -221,7 +218,7 @@ def _pipe_readable(fd):
 
 
 def _kill_process_tree(process, pgid):
-    """Kill the test process and every process it started (Kit, Isaac Sim)."""
+    """Kill the test process and every child process it started."""
     if pgid is None:
         # Windows has no process groups; taskkill walks the tree from the test process instead.
         result = subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
@@ -291,6 +288,9 @@ class _CaptureOptions:
     on_started: Callable[[], None] | None = None
     """Called once the process has finished starting up, i.e. reached pytest collection."""
 
+    progress_timeout: float = 0
+    """If > 0, seconds the process's crash journal may go without a record before it times out."""
+
 
 def _test_jobs() -> int:
     """Return the number of test-file slots :data:`TEST_JOBS_ENV_VAR` allows, at least 1."""
@@ -343,21 +343,40 @@ def _print_captured_output(label, options, stdout_data, stderr_data):
         sys.stdout.flush()
 
 
-def _child_pids(pid: int) -> list[int]:
-    """Return the direct children of ``pid``, or an empty list where ``/proc`` is unavailable."""
-    children = []
-    for entry in os.listdir("/proc") if os.path.isdir("/proc") else []:
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/stat") as handle:
-                # The command name is parenthesized and may contain spaces; the parent PID follows it.
-                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
-            continue
-        if parent == pid:
-            children.append(int(entry))
-    return sorted(children)
+def _test_process_running(process: subprocess.Popen) -> bool:
+    """Keep the POSIX session leader unreaped until its group has been cleaned up.
+
+    Popen.poll() reaps the child on exit. That would let the OS reuse its ID for
+    an unrelated process group before we finish collecting output.
+    """
+    if os.name == "nt":
+        return process.poll() is None
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    return psutil.Process(process.pid).status() != psutil.STATUS_ZOMBIE
+
+
+def _request_stack_dump(target: psutil.Process, leader: psutil.Process) -> bool:
+    """Only signal the original test process and its direct workers in the test group."""
+    descriptor = None
+    try:
+        if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+            # Pin the target before checking its identity so an exit cannot redirect the signal.
+            descriptor = os.pidfd_open(target.pid)
+        if target is not leader and (target.ppid() != leader.pid or os.getpgid(target.pid) != leader.pid):
+            return False
+        if descriptor is None:
+            target.send_signal(hang_dump.DUMP_SIGNAL)
+        elif target.is_running():
+            signal.pidfd_send_signal(descriptor, hang_dump.DUMP_SIGNAL)
+        else:
+            return False
+        return True
+    except (psutil.Error, OSError):
+        return False
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
@@ -394,17 +413,18 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
     if hang_dump.DUMP_SIGNAL is None or not dump_file:
         return "", stdout_data, stderr_data
 
-    targets = [process.pid]
+    # Keep the original process identities across passes. psutil checks PID reuse before signaling.
+    leader = psutil.Process(process.pid)
+    targets = [leader]
     if options.workers > 1:
-        targets += _child_pids(process.pid)
+        with contextlib.suppress(psutil.Error):
+            targets.extend(leader.children())
 
     for _ in range(HANG_DUMP_PASSES):
-        for pid in targets:
+        for target in targets:
             # Only this request's share of the file is the dump it asked for.
             start = hang_dump.size(dump_file)
-            try:
-                os.kill(pid, hang_dump.DUMP_SIGNAL)
-            except OSError:
+            if not _request_stack_dump(target, leader):
                 continue
 
             # Keep draining while the handler runs, so a full pipe cannot be what stops it answering.
@@ -415,9 +435,9 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
                 stderr_data += stderr_chunk
 
             if dumped := hang_dump.read_since(dump_file, start):
-                dumps.append(dumped if len(targets) == 1 else f"(pid {pid})\n{dumped}")
+                dumps.append(dumped if len(targets) == 1 else f"(pid {target.pid})\n{dumped}")
         # exit early if the process died
-        if process.poll() is not None:
+        if not _test_process_running(process):
             break
 
     if not dumps:
@@ -434,9 +454,8 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         cmd: Command to execute.
         timeout: Maximum wall-clock seconds before the process is killed.
         env: Environment variables for the subprocess.
-        startup_deadline: If > 0, the process is killed early when neither
-            ``KitLauncher initialization complete`` (stderr) nor ``collected``
-            (stdout) appears within this many seconds.
+        startup_deadline: If > 0, the process is killed early when pytest does
+            not report collection (stdout) within this many seconds.
         report_file: Path to the JUnit XML report file.  When set, the process
             is given only :data:`SHUTDOWN_GRACE_PERIOD` seconds to exit after
             the file appears on disk.
@@ -456,8 +475,8 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
     process = None
 
     try:
-        # Each test gets its own session so orphaned Kit/Isaac Sim child
-        # processes cannot send SIGHUP to the next test's process group.
+        # Each test gets its own session so orphaned child processes cannot
+        # send SIGHUP to the next test's process group.
         process = subprocess.Popen(
             cmd,
             env=env,
@@ -485,16 +504,12 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         started = False
         shutdown_deadline = 0.0
 
-        while process.poll() is None:
+        while _test_process_running(process):
             elapsed = time.time() - start_time
             # Past the budget, output is still captured but no longer echoed, also while stacks are dumped.
             echo = options.echo and len(stdout_data) + len(stderr_data) <= OUTPUT_BUDGET_BYTES
 
-            if not started and (
-                b"KitLauncher initialization complete" in stderr_data
-                or b"collected " in stdout_data
-                or b" workers [" in stdout_data
-            ):
+            if not started and (b"collected " in stdout_data or b" workers [" in stdout_data):
                 started = True
                 if options.on_started is not None:
                     options.on_started()
@@ -508,7 +523,12 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
                 kill_reason = "startup_hang"
             elif shutdown_deadline and time.time() > shutdown_deadline:
                 kill_reason = "shutdown_hang"
-            elif elapsed > timeout:
+            # Progress is timed from collection, the journal's first record; startup has its own deadline.
+            elif elapsed > timeout or (
+                options.progress_timeout
+                and os.path.exists(env[JOURNAL_ENV_VAR])
+                and time.time() - os.path.getmtime(env[JOURNAL_ENV_VAR]) > options.progress_timeout
+            ):
                 kill_reason = "timeout"
 
             if kill_reason:
@@ -540,6 +560,11 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stdout_data += stdout_chunk
             stderr_data += stderr_chunk
 
+        # The leader has exited but still reserves its group ID. Stop any remaining
+        # workers before communicate() reaps it, including those holding our pipes open.
+        if pgid is not None:
+            _kill_process_tree(process, pgid)
+
         # Drain any output the process wrote before or just after exiting.
         try:
             remaining_stdout, remaining_stderr = process.communicate(timeout=10)
@@ -547,15 +572,6 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stderr_data += remaining_stderr
         except Exception:
             pass
-
-        # Kill any orphaned child processes (Kit, Isaac Sim) left by the test. On Windows the
-        # tree is unreachable once its root has exited.
-        if pgid is not None:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-                time.sleep(1)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
 
         wall_time = time.time() - start_time
         return process.returncode, bytes(stdout_data), bytes(stderr_data), "", wall_time, ""
@@ -1066,7 +1082,7 @@ def _run_one_pass(
     # Slug the full test path (not just the basename) into the report filename so
     # two concurrent shards running same-basename files (e.g.
     # ``isaaclab_newton/.../test_articulation.py`` vs
-    # ``isaaclab_isaacsim/.../test_articulation.py``) don't write to the same path
+    # ``isaaclab_ov/.../test_articulation.py``) don't write to the same path
     # inside the shared ``/workspace/isaaclab`` mount and trigger false
     # shutdown_hang detections in sibling shards via the report-file existence check.
     # A Windows drive colon would name an alternate data stream instead of a file.
@@ -1107,7 +1123,7 @@ def _run_one_pass(
         sys.executable,
         "-m",
         "pytest",
-        # Keep pytest capture enabled so Kit startup logs are only shown for failed tests.
+        # Keep pytest capture enabled so startup logs are only shown for failed tests.
         "-v",  # per-test names in the log: if a file hangs, the last name pinpoints the culprit
         "--no-header",
         "--show-capture=all",
@@ -1230,11 +1246,11 @@ def _run_one_pass(
 
     if kill_reason == "timeout" and not has_report:
         diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"Test {ctx.test_file}{suffix} timed out after {ctx.timeout} seconds...")
+        logger.warning(f"Test {ctx.test_file}{suffix} timed out after {wall_time:.1f} seconds...")
         logger.info(diag)
         ovrtx_log_section = ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
 
-        msg = f"Timeout after {ctx.timeout} seconds (retried {timeout_attempts} time(s))"
+        msg = f"Timeout after {wall_time:.1f} seconds (file budget {ctx.timeout}s; retried {timeout_attempts} time(s))"
         details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
         if stdout_data:
             details += "=== STDOUT (last 5000 chars) ===\n"
@@ -1397,7 +1413,7 @@ def _run_one_pass(
 
 
 def _starts_renderer(test_content: str) -> bool:
-    """Return whether a test file's source starts an RTX renderer: Kit's, by enabling cameras, or OVRTX.
+    """Return whether a test file's source starts a camera or RTX renderer.
 
     The direct scene runner selects a renderer from its case matrix.
     """
@@ -1538,7 +1554,12 @@ def _run_test_file(
         env=env,
         inject_shard_select=_inject_shard_select,
         pytest_targets=pytest_targets,
-        capture=_CaptureOptions(echo=echo, workers=workers, on_started=context.mark_started),
+        capture=_CaptureOptions(
+            echo=echo,
+            workers=workers,
+            on_started=context.mark_started,
+            progress_timeout=test_settings.PER_TEST_PROGRESS_TIMEOUTS.get(file_name, 0),
+        ),
     )
 
     passes = [("", None)]

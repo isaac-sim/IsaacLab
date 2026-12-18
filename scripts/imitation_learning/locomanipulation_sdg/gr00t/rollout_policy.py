@@ -48,10 +48,6 @@ parser.add_argument(
 add_launcher_args(parser)
 # forward unrecognized args as Hydra-style task config overrides
 args_cli, hydra_overrides = parser.parse_known_args()
-# The environment creates its policy camera at runtime.
-args_cli.enable_cameras = True
-# The SDG environment uses Kit scene and occupancy-map APIs.
-args_cli.require_kit = True
 
 from typing import TYPE_CHECKING
 
@@ -255,7 +251,8 @@ def setup_navigation_scene(
     if randomize_placement:
         fixtures = [env.get_end_fixture()] + env.get_obstacle_fixtures()
         for fixture in fixtures:
-            place_randomly(fixture, occupancy_map.buffered_meters(1.0))
+            if not place_randomly(fixture, occupancy_map.buffered_meters(1.0)):
+                raise RuntimeError(f"Could not place {fixture.entity_name} in the navigation scene.")
             occupancy_map = merge_occupancy_maps([occupancy_map, fixture.get_occupancy_map()])
     else:
         fixtures = [env.get_end_fixture()] + env.get_obstacle_fixtures()
@@ -273,7 +270,7 @@ def setup_navigation_scene(
 
 
 def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, policy_quat_format: str = "xyzw"):
-    """Build GR00T model input dict and dummy action from current env state.
+    """Build GR00T model input dict from current env state.
 
     Poses are expressed relative to the robot base. State pose quats are converted
     to policy format (xyzw or wxyz) if needed.
@@ -284,7 +281,7 @@ def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, poli
         policy_quat_format: "xyzw" or "wxyz" for state pose quaternions.
 
     Returns:
-        Tuple of (model_input dict, dummy_action tensor) for the policy.
+        The policy observations in the requested quaternion convention.
     """
     obs = env.obs_buf
     left_hand_pose = torch.cat([obs["policy"]["left_eef_pos"], obs["policy"]["left_eef_quat"]], dim=-1)
@@ -314,13 +311,7 @@ def build_model_input(env: LocomanipulationSDGEnv, base_goal: RelativePose, poli
         for key in _STATE_POSE_KEYS:
             model_input[key] = _convert_pose_quat(model_input[key], to_fmt="wxyz")
 
-    dummy_action = torch.zeros(1, 32)
-    dummy_action[:, :28] = torch.cat(
-        [left_hand_pose, right_hand_pose, left_hand_joint_positions, right_hand_joint_positions], dim=1
-    )
-    dummy_action[:, 31] = 0.8
-
-    return model_input, dummy_action
+    return model_input
 
 
 def eval_policy(
@@ -345,15 +336,22 @@ def eval_policy(
         policy_quat_format: Quaternion format expected by the policy ("xyzw" or "wxyz").
         max_steps: Optional limit on total simulation steps, including resets.
     """
-    initial_state = input_episode_data.get_initial_state()
-    obs, _ = env.reset_to(
-        state=initial_state,
-        env_ids=torch.tensor([0], device=env.device),
-        is_relative=False,
-    )
+    env.reset_to_recording(input_episode_data)
     occupancy_map, base_goal = setup_navigation_scene(
         env, input_episode_data, approach_distance=0.5, randomize_placement=randomize_placement
     )
+
+    if randomize_placement:
+        # The reset event restores the table from its env-local default pose.
+        projected = env.scene.get_state(is_relative=True)
+        table_name = env.get_end_fixture().entity_name
+        env.scene.rigid_objects[table_name].data.default_root_pose.torch.copy_(
+            projected["rigid_object"][table_name]["root_pose"]
+        )
+        env.recorder_manager.reset(env_ids=[0])
+        env.reset_to(projected, is_relative=True)
+        env.sim.step_visualization()
+        env.obs_buf = env.observation_manager.compute()
 
     step = 0
 
@@ -363,32 +361,27 @@ def eval_policy(
 
     while env.sim.is_running() and (max_steps is None or total_steps < max_steps):
         if step % inference_interval == 0:
-            model_input, dummy_action = build_model_input(env, base_goal, policy_quat_format)
+            model_input = build_model_input(env, base_goal, policy_quat_format)
             model_input = {key: value.detach().cpu().numpy() for key, value in model_input.items()}
             action_dict = policy.get_action(model_input)
-            action_buffer = torch.cat([torch.from_numpy(v) for v in action_dict.values()], dim=-1)
+            action_buffer = torch.cat([torch.from_numpy(v) for v in action_dict.values()], dim=-1).to(env.device)
             action_idx = 0
 
-        if step < 0:
-            env.step(dummy_action)
-        else:
-            base_pose = env.get_base().get_pose()
-            action = action_buffer.clone()
-            _convert_action_pose_quats_to_env(action, policy_quat_format)
+        base_pose = env.get_base().get_pose()
+        action = action_buffer.clone()
+        _convert_action_pose_quats_to_env(action, policy_quat_format)
 
-            action[:, 0:7] = transform_mul(base_pose, action[:, 0:7])
-            action[:, 7:14] = transform_mul(base_pose, action[:, 7:14])
+        action[:, 0:7] = transform_mul(base_pose, action[:, 0:7])
+        action[:, 7:14] = transform_mul(base_pose, action[:, 7:14])
 
-            action[:, 28:31] = action[:, 28:31] * 1.0
-            _, _, reset_terminated, reset_time_outs, _ = env.step(
-                action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
-            )
-            if reset_terminated.any():
-                print("Reset terminated")
-                step = 0
-                action_idx = 0
-            if reset_time_outs.any():
-                print("Reset timeouts")
+        _, _, reset_terminated, reset_time_outs, _ = env.step(
+            action[action_idx : action_idx + 1].mean(dim=0, keepdim=True)
+        )
+        if (reset_terminated | reset_time_outs).any():
+            # An automatic reset invalidates the remaining predictions for the previous episode.
+            total_steps += 1
+            step = 0
+            continue
 
         step += 1
         total_steps += 1
@@ -400,6 +393,7 @@ if __name__ == "__main__":
     if env_name is None:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
+    env_cfg.env_name = env_name
     with ExitStack() as stack, torch.no_grad(), launch_simulation(env_cfg, args_cli):
         if args_cli.policy_host is not None:
             from policy_client import PolicyClient
@@ -413,7 +407,6 @@ if __name__ == "__main__":
             from policy import Policy
 
             policy = Policy(model_path=args_cli.model_path, embodiment_tag=args_cli.embodiment_tag)
-        env_cfg.sim.device = args_cli.device
         # Drop the SDG output-data recorder term: it pulls env._locomanipulation_sdg_output_data,
         # which is only populated by the data-generation state machine, not during policy rollout.
         env_cfg.recorders = ActionStateRecorderManagerCfg()
@@ -424,7 +417,7 @@ if __name__ == "__main__":
 
         input_dataset_file_handler = HDF5DatasetFileHandler()
         input_dataset_file_handler.open(args_cli.dataset)
-        input_episode_data = input_dataset_file_handler.load_episode(args_cli.demo, args_cli.device)
+        input_episode_data = input_dataset_file_handler.load_episode(args_cli.demo, env.device)
 
         eval_policy(
             env=env,

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Publish a Newton particle surface through the Kit, GL and RTX visualizers."""
+"""Publish a Newton particle surface through the Newton GL and RTX visualizers."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import warp as wp
 
-from .newton_visualizer import NewtonGLVisualizer, NewtonRTXVisualizer
+from .newton_visualizer import NewtonGLVisualizer
 
 if TYPE_CHECKING:
     from isaaclab_newton.physics import NewtonManager
@@ -44,7 +44,7 @@ class ParticleSurfaceRenderer:
         """Allocate reusable extraction storage and optionally capture its CUDA graph.
 
         Args:
-            visualizers: Active visualizers; Kit and Newton viewers are supported.
+            visualizers: Active visualizers; Newton viewers are supported.
             surface: Configured Newton surface extractor.
             path: Viewer mesh path.
             color: Surface RGB color in [0, 1].
@@ -55,34 +55,13 @@ class ParticleSurfaceRenderer:
                 simulation's manager (deprecated; pass it explicitly).
 
         Raises:
-            RuntimeError: If no Kit, Newton GL or RTX visualizer is active.
+            RuntimeError: If no Newton GL or RTX visualizer is active.
         """
-        from isaaclab_visualizers.kit import KitVisualizer
-
-        visualizers = tuple(visualizers)
         self._visualizers = tuple(
-            visualizer
-            for visualizer in visualizers
-            if isinstance(visualizer, (NewtonGLVisualizer, NewtonRTXVisualizer))
+            visualizer for visualizer in visualizers if isinstance(visualizer, NewtonGLVisualizer)
         )
-        self._kit_mesh = None
-        if any(isinstance(visualizer, KitVisualizer) for visualizer in visualizers):
-            from pxr import UsdGeom
-
-            from isaaclab.sim import PreviewSurfaceCfg, bind_visual_material, get_current_stage, spawn_preview_surface
-
-            self._kit_mesh = UsdGeom.Mesh.Define(get_current_stage(), path)
-            self._kit_mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
-            self._kit_mesh.CreateDoubleSidedAttr(True)
-            self._kit_mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
-            material_path = f"{path}/material"
-            spawn_preview_surface(
-                material_path,
-                PreviewSurfaceCfg(diffuse_color=color, opacity=opacity, roughness=roughness),
-            )
-            bind_visual_material(path, material_path)
-        if not self._visualizers and self._kit_mesh is None:
-            raise RuntimeError("Particle surface rendering requires a Kit, Newton GL or RTX visualizer.")
+        if not self._visualizers:
+            raise RuntimeError("Particle surface rendering requires a Newton GL or RTX visualizer.")
 
         from isaaclab_newton.physics import NewtonManager
 
@@ -120,18 +99,6 @@ class ParticleSurfaceRenderer:
             vertices = self._empty_points
             indices = self._empty_indices
             normals = self._empty_normals
-
-        if self._kit_mesh is not None:
-            from pxr import UsdGeom, Vt
-
-            points = Vt.Vec3fArray.FromNumpy(vertices.numpy())
-            self._kit_mesh.GetPointsAttr().Set(points)
-            self._kit_mesh.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(indices.numpy()))
-            self._kit_mesh.GetFaceVertexCountsAttr().Set(Vt.IntArray(triangle_count, 3))
-            self._kit_mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals.numpy()))
-            if not hidden:
-                self._kit_mesh.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(points))
-            self._kit_mesh.GetVisibilityAttr().Set(UsdGeom.Tokens.invisible if hidden else UsdGeom.Tokens.inherited)
 
         for visualizer in self._visualizers:
             visualizer.log_mesh(

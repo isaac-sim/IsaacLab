@@ -12,7 +12,6 @@ state machine run inside the physics CUDA graph. This is scripted manipulation, 
 .. code-block:: bash
 
     uv run isaaclab example tablecloth --device cuda:0
-    uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
 """
 
 from __future__ import annotations
@@ -43,9 +42,9 @@ parser.add_argument(
     help="Frame limit; zero completes all pulls and a final hold, negative runs forever.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
-if not args_cli.device.startswith("cuda"):
+if args_cli.device == "cpu":
     parser.error("This graph-captured example requires a CUDA device.")
 if any(not math.isfinite(speed) or speed <= 0 for speed in args_cli.speeds):
     parser.error("--speeds must contain positive finite values.")
@@ -106,17 +105,23 @@ TABLE_USD = (
     "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/"
     "ArchVis/Residential/Furniture/DiningSets/EastRural/EastRural_Table.usd"
 )
-BOWL_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Bowl_G01/sm_kitchenware_bowl_g01_01.usd"
+BOWL_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Kitchenware_Bowl_G01/2026.10.09/"
+    "sm_kitchenware_bowl_g01_01.usd"
+)
 WINE_GLASS_USD = (
-    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Furnishing/Kitchen/Kitchenware/Dishware/Glass_Wine_A01/"
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Dishware/Dishware_Glass_Wine_A01/2026.10.09/"
     "sm_dishware_glass_wine_a01_01.usd"
 )
-FORK_USD = f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Fork_K01/sm_kitchenware_fork_k01_01.usd"
+FORK_USD = (
+    f"{ISAAC_NUCLEUS_DIR}/SimReady/Residential/Kitchen/Utensils/Kitchenware_Fork_K01/2026.10.09/"
+    "sm_kitchenware_fork_k01_01.usd"
+)
 CANTINA_USD = f"{ISAACLAB_NUCLEUS_DIR}/Environments/TableClothPull/tablecloth_cantina.usdc"
 
-# Table coordinates are authored in centimeters; USD references do not convert stage units.
-TABLE_ASSET_SIZE = (91.44, 152.7302, 76.20)
-TABLE_ASSET_TOP_THICKNESS = 2.54
+# Table asset size in meters: the file is authored in centimeters and spawns converted to the stage's meters.
+TABLE_ASSET_SIZE = (0.9144, 1.527302, 0.7620)
+TABLE_ASSET_TOP_THICKNESS = 0.0254
 # Keep the calibrated front edge at x = -0.20 m when enlarging the dining table.
 TABLE_SIZE = (0.48, 0.84)
 TABLE_CENTER_X = 0.04
@@ -663,7 +668,6 @@ TABLECLOTH_ASSETS = {
     "ground": AssetBaseCfg(
         prim_path="/World/defaultGroundPlane",
         spawn=sim_utils.GroundPlaneCfg(visible=False),
-        collision_group=-1,
     ),
     "light": AssetBaseCfg(
         prim_path="/World/Light",
@@ -1278,7 +1282,7 @@ def main() -> None:
         broad_phase="sap",
         # Identical, separated lanes need linear capacity, not shapes * particles.
         soft_contact_max=65_536 * len(speeds),
-        soft_contact_margin=0.008,
+        soft_contact_gap=0.008,
         enable_rigid_soft_full_surface_contact=True,
     )
     solver_cfg = VBDSolverCfg(
@@ -1324,7 +1328,7 @@ def main() -> None:
 
         usd_path = retrieve_file_path(H2_PLUS_USD)
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(InteractiveSceneCfg(num_envs=len(speeds), env_spacing=1.5))
+        scene = InteractiveScene(InteractiveSceneCfg(num_envs=len(speeds), env_spacing=1.5), sim)
         positions = np.zeros((len(speeds), 3), dtype=np.float32)
         positions[:, 1] = (np.arange(len(speeds), dtype=np.float32) - 0.5 * (len(speeds) - 1)) * 1.5
         # Each trial has its own physics world, but their visual origins form one row.
@@ -1336,21 +1340,21 @@ def main() -> None:
         cfgs.update({name: cfg for name, cfg in vars(viewer_scene_cfg).items() if isinstance(cfg, CameraCfg)})
         cfgs["robot"].spawn.usd_path = usd_path
         plan = cloner.clone_plan_from_env_0(scene.cfg.clone_cfg, cfgs.values(), len(speeds), 1.5, positions=positions)
-        scene.articulations["robot"] = instantiate(cfgs["robot"])
+        scene.articulations["robot"] = instantiate(cfgs["robot"], sim)
         _configure_h2_contacts(f"{scene.env_prim_paths[0]}/Robot", scene.stage)
-        scene.deformable_objects["cloth"] = instantiate(cfgs["cloth"])
+        scene.deformable_objects["cloth"] = instantiate(cfgs["cloth"], sim)
         # Render subdivision does not refine the VBD physics mesh.
         for mesh in sim_utils.get_all_matching_child_prims(
             f"{scene.env_prim_paths[0]}/Cloth", predicate=lambda prim: prim.IsA(UsdGeom.Mesh), stage=scene.stage
         ):
             UsdGeom.Mesh(mesh).GetSubdivisionSchemeAttr().Set(UsdGeom.Tokens.catmullClark)
         for name in ("bowl", "glass", "fork"):
-            scene.rigid_objects[name] = instantiate(cfgs[name])
+            scene.rigid_objects[name] = instantiate(cfgs[name], sim)
         for name, cfg in cfgs.items():
             if isinstance(cfg, CameraCfg):
-                scene.sensors[name] = instantiate(cfg)
+                scene.sensors[name] = instantiate(cfg, sim)
             elif name not in ("robot", "cloth", "bowl", "glass", "fork"):
-                scene.extras[name] = instantiate(cfg)
+                scene.extras[name] = instantiate(cfg, sim)
         contact_hook = partial(_prepare_contacts, device=sim.device, mesh_sdf_cache={})
         with newton_builder_world_hook(contact_hook):
             cloner.replicate(plan)

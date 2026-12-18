@@ -3,22 +3,25 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
+import functools
 import os
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxCollisionCfg, PhysxRigidBodyCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
-from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.sim import SimulationCfg as _SimulationCfg
+from isaaclab.sim import SimulationContext
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsCollisionCfg, UsdPhysicsRigidBodyCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+SimulationCfg = functools.partial(_SimulationCfg, physics=OvPhysxCfg())
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 LINK_REL_PATHS = ("link1", "link2", "link2/link3")
@@ -117,7 +120,7 @@ def test_fragment_and_legacy_paths_place_apis_identically_on_usd_asset(tmp_path)
     path and one through the fragment path with equivalent values; asserts every prim in both
     subtrees carries the same applied-schema set and the same authored attribute values.
     """
-    from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyPropertiesCfg
+    from isaaclab_ov.sim.schemas import PhysxRigidBodyPropertiesCfg
 
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
     from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
@@ -288,7 +291,8 @@ def test_rigid_body_and_mass_fragments_modify_nested_bodies():
     rigid_result = apply_rigid_body_properties(
         "/World/Robot(/.*)?", [PhysxRigidBodyCfg(max_depenetration_velocity=7.0)], stage=stage
     )
-    mass_result = apply_mass_properties("/World/Robot(/.*)?", [MassCfg(mass=2.5)], stage=stage)
+    mass_cfg = MassCfg(mass=2.5, diagonal_inertia=(0.1, 0.2, 0.3), center_of_mass=(0.0, 0.0, 0.05))
+    mass_result = apply_mass_properties("/World/Robot(/.*)?", [mass_cfg], stage=stage)
 
     assert rigid_result is True
     assert mass_result is True
@@ -296,6 +300,9 @@ def test_rigid_body_and_mass_fragments_modify_nested_bodies():
         body = stage.GetPrimAtPath(body_path)
         assert body.GetAttribute("physxRigidBody:maxDepenetrationVelocity").Get() == pytest.approx(7.0), body_path
         assert body.GetAttribute("physics:mass").Get() == pytest.approx(2.5), body_path
+        mass_api = UsdPhysics.MassAPI(body)
+        assert tuple(mass_api.GetDiagonalInertiaAttr().Get()) == pytest.approx((0.1, 0.2, 0.3)), body_path
+        assert tuple(mass_api.GetCenterOfMassAttr().Get()) == pytest.approx((0.0, 0.0, 0.05)), body_path
 
 
 def test_rigid_body_fragments_skip_instanced_carriers(caplog):

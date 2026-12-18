@@ -333,6 +333,10 @@ class DifferentialInverseKinematicsActionCfg(ActionTermCfg):
     """Offset applied to the scaled action in controller-specific units. Defaults to 0.0."""
     controller: DifferentialIKControllerCfg = MISSING
     """The configuration for the differential IK controller."""
+    clip_to_soft_joint_limits: bool = False
+    """Clamp the final IK command, including holds for uninitialized frames, to the articulation's
+    soft position limits. Set the clearance with the articulation's soft joint position limit factor.
+    """
 
 
 @configclass

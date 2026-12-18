@@ -12,7 +12,7 @@ It uses the `warp` library to run the state machine in parallel on the GPU.
 .. code-block:: bash
 
     # Kitless run with the Newton OpenGL viewer.
-    uv run python scripts/environments/state_machine/lift_franka_soft.py --viz newton_gl
+    uv run python scripts/environments/state_machine/lift_franka_soft.py --viz newton
 
     # Headless.
     uv run python scripts/environments/state_machine/lift_franka_soft.py
@@ -30,7 +30,6 @@ import warp as wp
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.assets.deformable_object.deformable_object_data import DeformableObjectData
 from isaaclab.utils import index_fill_
-from isaaclab.visualizers import VisualizerCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
@@ -259,9 +258,8 @@ class PickAndLiftSm:
 
 
 def main():
-    # parse configuration via Hydra, so presets can be selected on the CLI (e.g. presets=isaacsim_physx)
+    # parse configuration via Hydra, so presets can be selected on the CLI (e.g. physics=ovphysx)
     env_cfg, _ = resolve_task_config(args_cli.task, "")
-    env_cfg.sim.device = args_cli.device
     env_cfg.scene.num_envs = args_cli.num_envs
     # Scripted demo: keep only the time-out, extended to 10 s so the slow low-PD Franka can finish a
     # pick-and-lift, and drop the failure terminations so a transient bound or velocity spike does
@@ -276,7 +274,12 @@ def main():
     env_cfg.actions = type(env_cfg)().actions.ik
     env_cfg.viewer.eye = (1.3, 0.6, 0.5)
     env_cfg.viewer.lookat = (0.5, 0.0, 0.05)
-    env_cfg.sim.visualizer_cfgs = VisualizerCfg(eye=env_cfg.viewer.eye, lookat=env_cfg.viewer.lookat)
+    # setup_preset_cli turns --viz into a Hydra override that resolve_task_config already applied to these
+    # viewers, so move their camera in place; replacing them would drop the selected backend.
+    if not isinstance(env_cfg.sim.visualizer_cfgs, list):
+        env_cfg.sim.visualizer_cfgs = [env_cfg.sim.visualizer_cfgs]
+    for viewer in env_cfg.sim.visualizer_cfgs:
+        viewer.eye, viewer.lookat = env_cfg.viewer.eye, env_cfg.viewer.lookat
 
     with launch_simulation(env_cfg, args_cli):
         env = gym.make(args_cli.task, cfg=env_cfg)

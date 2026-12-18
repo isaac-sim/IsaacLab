@@ -44,7 +44,6 @@ Isaac Lab is developed with specific robot assets that are now **Batteries-inclu
 - **Fixed-Arm and Hands**: UR10, Franka, Allegro, Shadow Hand
 - **Quadrupeds**: Anybotics AnymalB, AnymalC, AnymalD, Unitree A1, Unitree Go1, Unitree Go2, Boston Dynamics Spot
 - **Humanoids**: Unitree H1, Unitree G1
-- **Quadcopter**: Crazyflie
 
 The platform is also designed so that you can add your own robots! Please refer to the
 :ref:`how-to` section for details.
@@ -125,6 +124,7 @@ Table of Contents
    source/concepts/actuators
    source/concepts/motion_generators
    source/concepts/sensors/index
+   source/concepts/trail_terrains
    source/concepts/renderers
    source/concepts/visualization
    source/concepts/deformables
@@ -160,17 +160,11 @@ Table of Contents
 
 
 .. toctree::
-   :maxdepth: 1
+   :maxdepth: 2
    :titlesonly:
    :caption: Experimental Features
 
    source/experimental-features/bleeding-edge
-   source/concepts/warp_environments
-   source/experimental-features/mdp2
-   source/experimental-features/ray
-   source/experimental-features/visuo_tactile_sensor
-   source/experimental-features/rlinf_vla_posttraining
-   source/features/imitation-learning/index
 
 .. toctree::
    :maxdepth: 1
