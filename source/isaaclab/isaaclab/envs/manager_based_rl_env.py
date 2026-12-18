@@ -228,6 +228,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- update env counters (used for curriculum generation)
         self.episode_length_buf += 1  # step in current episode (per env)
         self.common_step_counter += 1  # total step (common for all envs)
+        self._post_physics_step()
         # -- check terminations
         self.reset_buf = self.termination_manager.compute()
         self.reset_terminated = self.termination_manager.terminated
@@ -265,6 +266,13 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.obs_buf = self.observation_manager.compute(update_history=True)
 
         return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
+
+    def _post_physics_step(self) -> None:
+        """Update task-specific state after physics and before rewards and terminations.
+
+        Subclasses can override this hook to update state that depends on the just-completed
+        physics step while preserving the environment's standard step lifecycle.
+        """
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.

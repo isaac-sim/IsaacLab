@@ -7,8 +7,6 @@
 
 import gymnasium as gym
 
-from . import mdp
-
 gym.register(
     id="Isaac-Velocity-Energy-G1-v0",
     entry_point="isaaclab_tasks.core.velocity.config.g1_energy.env:G1EnergyEnv",
