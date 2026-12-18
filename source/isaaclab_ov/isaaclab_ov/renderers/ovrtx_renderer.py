@@ -341,6 +341,7 @@ class OVRTXBackend:
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
+        self.wait_for_loading = False
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Resolve the wheel's native dependency here, including callers without a viewer.
@@ -2091,6 +2092,9 @@ class OVRTXRenderer(BaseRenderer):
 
     def update_geometries(self) -> None:
         """Write changed SDP geometry to OVRTX."""
+        if self.backend.cfg.use_ovstage and self.geometry_callbacks:
+            # Callbacks may add particles after camera products have completed their initial loading wait.
+            self._wait_for_loading()
         for callback in self.geometry_callbacks.values():
             callback(self)
         for marker in tuple(self.markers):
@@ -2448,7 +2452,11 @@ class OVRTXRenderer(BaseRenderer):
         """Add the render products of ``render_data`` to the scene, and render them in every later step."""
         scope = render_data.render_scope_name
         usd = build_render_product_as_string(
-            spec, render_data, device_id=self._warp_device.ordinal, enable_shadows=self.cfg.enable_shadows
+            spec,
+            render_data,
+            device_id=self._warp_device.ordinal,
+            enable_shadows=self.cfg.enable_shadows,
+            wait_for_streaming=self.backend.wait_for_loading,
         )
         # Registration mutates the shared scene; finish renders using its existing products first.
         errors = self.drain_pending_renders()
@@ -2490,6 +2498,20 @@ class OVRTXRenderer(BaseRenderer):
         for path in render_data.render_product_paths:
             self.backend.render_products.add(path)
             render_data.resources.callback(self.backend.render_products.discard, path)
+
+    def _wait_for_loading(self) -> None:
+        """Wait for callback-published geometry on every capture, including products registered later."""
+        if self.backend.wait_for_loading:
+            return
+        paths = sorted(self.backend.render_products)
+        if paths:
+            events = np.array([self.scene.paths.intern_token("AllLoadingFinished").raw_id], dtype=np.uint64)
+            with self.scene.query(paths) as query:
+                self.scene.stage.write_attribute(
+                    query, "omni:rtx:waitForEvents", ordinal=self.scene.ordinal, tensors=[events] * len(paths),
+                    is_array=True, semantic=ovstage.AttributeSemantic.TOKEN_ID,
+                ).wait()  # fmt: skip
+        self.backend.wait_for_loading = True
 
     def _remove_usd_reference(self, reference: int) -> None:
         """Publish removal of a private USD reference at the shared stage's current ordinal."""

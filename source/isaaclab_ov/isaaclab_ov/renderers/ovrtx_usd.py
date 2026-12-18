@@ -126,6 +126,7 @@ def build_render_product_as_string(
     *,
     device_id: int,
     enable_shadows: bool = False,
+    wait_for_streaming: bool = False,
 ) -> str:
     """Build a complete render product USD layer as a string.
 
@@ -140,6 +141,7 @@ def build_render_product_as_string(
         device_id: CUDA device index the render product is pinned to, so its render var buffers are
             allocated on the same device as the Warp kernels that read them.
         enable_shadows: Whether lights cast shadows in Minimal mode. Defaults to False.
+        wait_for_streaming: Wait for geometry loading on every capture instead of only the first.
 
     Returns:
         Render product USD layer, including the USDA header and default prim metadata.
@@ -187,6 +189,10 @@ def build_render_product_as_string(
         for _, name, source in render_var_configs
     )
 
+    streaming_events = (
+        '["AllLoadingFinished"]' if wait_for_streaming else '["AllLoadingFinished", "OnlyOnFirstRequest"]'
+    )
+
     def product_block(product: OVRTXRenderProduct) -> str:
         tiled_width = product.num_cols * render_data.width
         tiled_height = product.num_rows * render_data.height
@@ -197,7 +203,7 @@ def build_render_product_as_string(
         uint[] deviceIds = [{device_id}]
         {bg_type_line}
         {render_mode_block}
-        token[] omni:rtx:waitForEvents = ["AllLoadingFinished", "OnlyOnFirstRequest"]
+        token[] omni:rtx:waitForEvents = {streaming_events}
         rel orderedVars = [{ordered_vars}]
         uniform int2 resolution = ({tiled_width}, {tiled_height})
     }}'''
