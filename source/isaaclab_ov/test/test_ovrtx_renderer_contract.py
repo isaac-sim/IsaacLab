@@ -577,6 +577,55 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     publish.assert_called_once_with(lidar, native.step.return_value, data, env_mask=env_mask)
 
 
+def test_lidar_capture_commits_latest_mount_pose_and_discards_removed_lidar(monkeypatch):
+    """Only the live lidar's latest world transform reaches the stage before the capture commits."""
+    from isaaclab_ov import stage as ovstage_support
+
+    from isaaclab.sensors import LidarData
+
+    monkeypatch.setattr(ovrtx_compat, "requires_ovstage", lambda: True)
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=True, clone_env_paths=[])
+    paths = []
+    for prim in ("/Lidar", "/RemovedLidar"):
+        renderer._sim.stage.DefinePrim(prim)
+        paths.append(_register_lidar(renderer, _lidar_cfg(prim), [prim], 1))
+    live, removed = paths
+
+    # Run the pose kernel on CPU. Only the native stage and its CUDA stream boundary are simulated.
+    stream = types.SimpleNamespace(cuda_stream=1)
+    renderer._warp_device = types.SimpleNamespace(stream=stream)
+    synchronize = MagicMock()
+    monkeypatch.setattr(wp, "synchronize_stream", synchronize)
+    monkeypatch.setattr(ovstage_support, "xform_tensor_from_warp", lambda matrices: matrices.numpy().copy())
+    stage = renderer.scene.stage
+    stage.reset_mock()
+    positions = ProxyArray(wp.array([(1, 2, 3)], dtype=wp.vec3f, device="cpu"))
+    rotation = ProxyArray(wp.array([(0, 0, 1, 0)], dtype=wp.quatf, device="cpu"))
+    renderer.update_sensor_pose(live, positions, rotation)
+    renderer.update_sensor_pose(removed, positions, rotation)
+    renderer.cleanup(removed)
+    synchronize.assert_called_once_with(stream)
+    positions.warp.assign([[4, 5, 6]])
+    renderer.update_sensor_pose(live, positions, rotation)
+    stage.write_attribute.assert_not_called()
+
+    def check_commit(*, ordinal):
+        stage.write_attribute.assert_called_once()
+        write = stage.write_attribute.call_args
+        assert write.args == (renderer._lidar_render_data[live].xform_binding, "omni:xform")
+        assert write.kwargs["ordinal"] == ordinal
+        # A half turn about Z leaves the lidar's Z axis up. Translation occupies the last row.
+        np.testing.assert_array_equal(
+            write.kwargs["tensors"][0], [[-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 1, 0], [4, 5, 6, 1]]
+        )
+        return MagicMock()
+
+    stage.advance_write_floor.side_effect = check_commit
+    monkeypatch.setattr(renderer, "_publish_lidar_output", MagicMock())
+    renderer.render_lidar(live, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+    stage.advance_write_floor.assert_called_once()
+
+
 def test_lidar_output_readback(monkeypatch):
     """Test the lidar output readback - OVRTXRenderer._publish_lidar_output."""
     from isaaclab.sensors import LidarData
