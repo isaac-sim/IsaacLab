@@ -151,7 +151,7 @@ jobs:
     runs-on: [self-hosted, arm64]
     needs: [changes, config]
     if: needs.changes.outputs.should_run == 'true'
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
     - uses: actions/checkout@v6
       with:
@@ -169,6 +169,21 @@ jobs:
         # The Spark runner is long-lived self-hosted with no ECR, so its local
         # deps-cache tags accumulate; evict ones older than 14 days each run.
         evict-stale-cache: "true"
+
+    - name: Inspect all ARM image layers for FFmpeg and libav
+      shell: bash
+      run: |
+        python3 tools/check_bundled_ffmpeg.py \
+          --image "${{ needs.config.outputs.ci_image_tag }}-arm64" \
+          --output bundled-ffmpeg-arm64.json
+
+    - name: Upload ARM codec inspection
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: bundled-ffmpeg-arm64
+        path: bundled-ffmpeg-arm64.json
+        if-no-files-found: warn
 
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
@@ -231,3 +246,40 @@ jobs:
         name: arm-ci-reports
         path: reports/
         retention-days: 7
+
+  arm-kitless-codecs:
+    name: Kit-less codec inspection
+    runs-on: [self-hosted, arm64]
+    needs: [changes, config]
+    if: needs.changes.outputs.should_run == 'true'
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        lfs: true
+
+    - name: Build kit-less image (linux/arm64)
+      uses: ./.github/actions/docker-build
+      with:
+        image-tag: ${{ needs.config.outputs.ci_image_tag }}-kitless-arm64
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
+        isaacsim-version: '24.04'
+        dockerfile-path: docker/Dockerfile.kitless
+        platform: linux/arm64
+        evict-stale-cache: "true"
+
+    - name: Inspect all ARM kit-less image layers for FFmpeg and libav
+      shell: bash
+      run: |
+        python3 tools/check_bundled_ffmpeg.py \
+          --image "${{ needs.config.outputs.ci_image_tag }}-kitless-arm64" \
+          --output bundled-ffmpeg-kitless-arm64.json
+
+    - name: Upload ARM kit-less codec inspection
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: bundled-ffmpeg-kitless-arm64
+        path: bundled-ffmpeg-kitless-arm64.json
+        if-no-files-found: warn
