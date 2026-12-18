@@ -29,6 +29,7 @@ from .config import (
     Phase,
     TaskMode,
     episode_length,
+    episode_number,
     last_action,
     progress_field,
     steps,
@@ -259,11 +260,11 @@ def _reset(mdp: MDP) -> tuple[Callable[[Call], None], ...]:
     code = Fusion("reset", mdp.num_worlds, mdp.device, _mask)
     if mdp.episode_streams:
         code.call(_count_resets)
-        keys = ("rng_keys", "episode_number", "next_episode_number", "reset_count")
+        keys = ("rng_keys", episode_number, "next_episode_number", "reset_count")
         arrays = (_array(code, key, wp.array(dtype=wp.int32)) for key in keys)
         code.world(
             f"{code.function(_restart_streams)}(world, {_rng(code)}, {', '.join(arrays)})",
-            writes=["rng", "episode_number"],
+            writes=["rng", episode_number],
         )
     length = _array(code, episode_length, wp.array(dtype=wp.int32))
     fill = f"{code.function(_fill)}(world, {_array(code, last_action, wp.array2d(dtype=wp.float32))}, 0.0)"

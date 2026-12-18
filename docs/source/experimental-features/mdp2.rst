@@ -94,8 +94,10 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   earlier episodes. With ``MDP2EnvCfg.episode_streams`` (``finalize(episode_streams=True)``), episodes are numbered
   in the order they start, and a reset restarts a world's streams from the number of the episode it starts instead:
   episode ``k`` draws the same values in whichever world runs it, at any number of worlds, and
-  ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. Startup events
-  still draw per world.
+  ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. With episode
+  streams enabled, terms can read the current number with ``inputs={"number": mdp2.episode_number}``, an ``int32``
+  array of shape ``(num_worlds,)``. Reset events see the new numbers in reset worlds and the existing numbers in
+  the others. Before a world's first reset its number is -1. Startup events still draw per world.
 
 
 Building and inspecting

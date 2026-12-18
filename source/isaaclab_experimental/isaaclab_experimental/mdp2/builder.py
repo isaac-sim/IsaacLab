@@ -50,6 +50,7 @@ from .config import (
     actions,
     commands,
     episode_length,
+    episode_number,
     group_settings,
     group_terms,
     last_action,
@@ -406,18 +407,22 @@ class MDPBuilder:
                 lines.append(f"  {str(entry):{width}}  {'; '.join(fields)}".rstrip())
         return "\n".join(lines)
 
-    def inspect(self, entry: ScheduleEntry, backend: Backend | str = Backend.TORCH) -> ActionOp | TermOp | None:
+    def inspect(
+        self, entry: ScheduleEntry, backend: Backend | str = Backend.TORCH, episode_streams: bool = False
+    ) -> ActionOp | TermOp | None:
         """Compile the schedule and return the op of an entry, or ``None`` for a time limit."""
-        mdp = self._compile("cpu", Backend(backend))
+        mdp = self._compile("cpu", Backend(backend), episode_streams=episode_streams)
         return {op.name: op for ops in mdp.ops.values() for op in ops}.get(str(entry))
 
-    def preview_segments(self, backend: Backend | str = Backend.TORCH) -> dict[str, tuple[Segment, ...]]:
+    def preview_segments(
+        self, backend: Backend | str = Backend.TORCH, episode_streams: bool = False
+    ) -> dict[str, tuple[Segment, ...]]:
         """Return how the current order splits each runtime function into CUDA graphs and eager steps."""
-        return self._compile("cpu", Backend(backend)).segments
+        return self._compile("cpu", Backend(backend), episode_streams=episode_streams).segments
 
-    def validate(self, backend: Backend | str = Backend.TORCH) -> None:
+    def validate(self, backend: Backend | str = Backend.TORCH, episode_streams: bool = False) -> None:
         """Run all checks of :meth:`finalize` without generating kernels."""
-        self._compile("cpu", Backend(backend))
+        self._compile("cpu", Backend(backend), episode_streams=episode_streams)
 
     def finalize(
         self,
@@ -437,8 +442,7 @@ class MDPBuilder:
         the episode it starts, so that an episode draws the same samples in whichever world runs it, whatever the
         number of worlds, see :attr:`MDPState.episode_number`.
         """
-        mdp = self._compile(device, Backend(backend), diagnostics, final_observations)
-        mdp = replace(mdp, episode_streams=episode_streams)
+        mdp = self._compile(device, Backend(backend), diagnostics, final_observations, episode_streams)
         backend_module = warp_backend if mdp.backend is Backend.WARP else torch_backend
         return replace(mdp, launches=backend_module.compile_launches(mdp))
 
@@ -467,7 +471,12 @@ class MDPBuilder:
         self._entries = {entry.path: entry for entry in order}
 
     def _compile(
-        self, device: str, backend: Backend, diagnostics: bool = False, final_observations: bool = False
+        self,
+        device: str,
+        backend: Backend,
+        diagnostics: bool = False,
+        final_observations: bool = False,
+        episode_streams: bool = False,
     ) -> MDP:
         """Compile the schedule of each world config, then merge their ops, sharing the ones they have in common."""
         configs = self._world_configs or [(self.schedule(), self._tasks, range(self.schema.num_worlds))]
@@ -489,7 +498,10 @@ class MDPBuilder:
         # sizes the last actions that the other uses read.
         contexts, time_limits = [], set()
         for schedule, tasks, _ in configs:
-            context, time_limit = self._compile_actions(schedule, tasks if tracked else {}, backend)
+            context = CompileContext(backend, _dependency_errors(schedule))
+            if episode_streams:
+                context.mdp_fields[episode_number] = ArrayLayout(wp.int32, 1, {})
+            time_limit = self._compile_actions(schedule, tasks if tracked else {}, context)
             contexts.append(context)
             time_limits.add(time_limit)
         action_dim = _allocate_action_slots(contexts)
@@ -603,6 +615,7 @@ class MDPBuilder:
             subsets=MappingProxyType(subsets),
             diagnostics=diagnostics,
             final_observations=final_observations,
+            episode_streams=episode_streams,
             world_configs=tuple(
                 WorldConfig(
                     worlds,
@@ -618,11 +631,10 @@ class MDPBuilder:
         )
 
     def _compile_actions(
-        self, schedule: tuple[ScheduleEntry, ...], tasks: dict[str, tuple[TaskCfg, bool]], backend: Backend
-    ) -> tuple[CompileContext, float | None]:
+        self, schedule: tuple[ScheduleEntry, ...], tasks: dict[str, tuple[TaskCfg, bool]], context: CompileContext
+    ) -> float | None:
         """Start compiling one world config with its actions, whose columns are given once those of every world
-        config are known, see :func:`_allocate_action_slots`. Returns them with its episode length in seconds."""
-        context = CompileContext(backend, _dependency_errors(schedule))
+        config are known, see :func:`_allocate_action_slots`. Return its episode length in seconds."""
         context.modes = {path: task.mode for path, (task, _) in tasks.items()}
         context.staged = {path: staged for path, (_, staged) in tasks.items()}
         # Terms may read the progress of every task.
@@ -661,7 +673,7 @@ class MDPBuilder:
             elif isinstance(entry.cfg, Action):
                 compile_providers(entry)
                 self._compile_term(entry, context)
-        return context, time_limit
+        return time_limit
 
     def _compile_schedule(
         self, schedule: tuple[ScheduleEntry, ...], tasks: dict[str, tuple[TaskCfg, bool]], context: CompileContext
@@ -1065,7 +1077,9 @@ class MDPBuilder:
         return tuple(FieldSelector(selector.name, name) for name, schema in fields.items() if schema.writable)
 
     def _check_writable(self, entry: ScheduleEntry, selector: FieldSelector, errors: list[str]) -> None:
-        """Record an error if a use writes a scene field that writes would not reach, such as a derived one."""
+        """Record an error if a use writes a read-only field."""
+        if selector == episode_number:
+            errors.append(f"{entry}: '{selector}' is read-only: the MDP assigns episode numbers on reset.")
         if selector.scene and not self.schema.entities[selector.entity].fields[selector.field].writable:
             errors.append(
                 f"{entry}: '{selector}' is read-only: the simulation computes it, so writes would not reach it."
@@ -1077,6 +1091,9 @@ class MDPBuilder:
         """Look up the array that a selector binds to the argument ``arg``, or report an error and return ``None``."""
         if isinstance(selector, FieldSelector) and not selector.scene:
             if selector not in context.mdp_fields:
+                if selector == episode_number:
+                    context.errors.append(f"{entry}: '{selector}' requires episode_streams=True.")
+                    return None
                 fields = sorted(map(str, context.mdp_fields))
                 context.errors.append(f"{entry}: unknown field '{selector}'. Fields of the MDP: {fields}.")
             return context.mdp_fields.get(selector)
