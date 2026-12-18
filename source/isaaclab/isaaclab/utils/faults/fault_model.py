@@ -46,6 +46,8 @@ class FaultModel:
         self._faults = clone(cfg).faults
         self._seed = seed
         self._ids = torch.arange(num_envs, dtype=torch.int32, device=device)
+        # Resolve the device before stream_from_torch, even when no simulator has initialized Warp.
+        self._wp_device = wp.get_device(str(self._ids.device)) if self._faults else None
         self._episode_count = torch.full_like(self._ids, -1)
         self._steps = torch.zeros_like(self._ids)
         shape = (num_envs, len(cfg.faults))
@@ -169,7 +171,7 @@ class FaultModel:
                 dim=len(ids),
                 inputs=[self._seed, ids, self._bounds],
                 outputs=[self._episode_count, self._steps, self._onset, self._duration, self._captured],
-                device=str(ids.device),
+                device=self._wp_device,
                 stream=wp.stream_from_torch(ids.device) if ids.is_cuda else None,
             )
         else:
