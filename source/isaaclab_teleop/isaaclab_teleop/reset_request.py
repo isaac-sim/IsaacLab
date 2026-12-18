@@ -49,15 +49,12 @@ class ResetRequest:
         """Allocate the request of every world of the task, on the task's device."""
         self._asked = torch.zeros(ctx.num_worlds, dtype=torch.bool, device=ctx.scene_data.sim.device)
 
-    def ask(self, post: Callable, waited_for: bool = True) -> None:
-        """Ask for a reset of every world. ``waited_for`` says that the step that takes it waits for its caller,
-        which may then write the request itself; a caller that the steps do not wait for posts it."""
-        if not self.ends_episodes:
-            post(lambda env: env.reset())
-        elif waited_for:
+    def ask(self, post: Callable) -> None:
+        """Ask for a reset of every world, while the step that takes it waits for its caller."""
+        if self.ends_episodes:
             self._asked.fill_(True)
         else:
-            post(lambda env: self._asked.fill_(True))
+            post(lambda env: env.reset())
 
     def take(self) -> torch.Tensor:
         """Return the worlds whose reset was asked for, and forget the request. The hook of the termination."""
