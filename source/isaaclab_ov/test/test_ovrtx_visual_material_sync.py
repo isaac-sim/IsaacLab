@@ -131,7 +131,7 @@ def _renderer(*, use_ovstage: bool = False):
     )
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=sim)
     renderer.backend = SimpleNamespace(
-        render_products=set(), unrendered={}, last_camera_render_time=None, cfg=SimpleNamespace(use_ovstage=use_ovstage)
+        render_products=set(), unrendered={}, last_camera_render_time=0.0, cfg=SimpleNamespace(use_ovstage=use_ovstage)
     )
     renderer.scene = renderer.backend
     renderer._initialized_scene = True

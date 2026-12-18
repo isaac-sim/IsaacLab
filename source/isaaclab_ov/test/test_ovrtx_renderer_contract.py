@@ -136,7 +136,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
-    renderer.backend.last_camera_render_time = None
+    renderer.backend.last_camera_render_time = 0.0
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -1810,8 +1810,6 @@ def test_ovrtx_camera_clock_follows_physics_across_shared_renderers(monkeypatch,
     monkeypatch.setattr(other, "_process_render_frame", MagicMock())
     _add_search_camera(other, "other", 4, "auto", 16)
     sim = SimulationContext.instance()
-    # A late first capture has no history. Visualization must never supply a sensor time step.
-    sim.simulation_time = 10.0
     sim.get_visualization_dt = MagicMock(side_effect=AssertionError("visualization clock read"))
     deltas = []
     fail_next = False
@@ -1835,26 +1833,30 @@ def test_ovrtx_camera_clock_follows_physics_across_shared_renderers(monkeypatch,
     renderer.backend.renderer.step = step
     renderer.backend.renderer.step_async = step_async
 
+    # Transform initialization must leave the full elapsed interval for the first capture.
+    sim.simulation_time = 0.02
     renderer.render(*renderer._camera_render_data)
-    assert deltas == ([0.0] if use_ovstage else [0.0, 0.0])
+    assert deltas == ([0.02] if use_ovstage else [0.0, 0.02])
     deltas.clear()
-    for time, owner in ((10.0, other), (10.02, renderer), (10.025, other), (10.025, renderer)):
+    for time, owner in ((0.02, other), (0.04, renderer), (0.045, other), (0.045, renderer)):
         sim.simulation_time = time
         owner.render(*owner._camera_render_data)
     assert deltas == pytest.approx([0.0, 0.02, 0.005, 0.0])
 
     # A failed native submission consumed this interval; its smaller-layout retry must use zero.
     _add_search_camera(renderer, "late", 4, "auto", 64)
-    sim.simulation_time = 10.04
+    sim.simulation_time = 0.06
     fail_next = True
     deltas.clear()
     renderer.render(*renderer._camera_render_data)
     assert deltas == pytest.approx([0.015, 0.0])
 
     # Resetting a camera does not reset the clock of other cameras on the same engine.
+    sim.simulation_time = 0.065
     other.reset(next(iter(other._camera_render_data)))
+    sim.simulation_time = 0.07
     other.render(*other._camera_render_data)
-    assert deltas[-1] == 0.0
+    assert deltas[-1] == pytest.approx(0.01)
     # A clock rewind starts a new baseline instead of submitting a negative native time step.
     deltas.clear()
     for time in (0.0, 0.01):
@@ -2523,7 +2525,9 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
     num_envs = len(_SPLIT_CAMERA_POSITIONS)
-    SimulationContext.instance().device = "cuda:0"
+    sim = SimulationContext.instance()
+    sim.device = "cuda:0"
+    sim.simulation_time = 8.0
     monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
     env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
     cfg = OVRTXRendererCfg(
@@ -2563,6 +2567,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         add_labels(cube.GetPrim(), [label])
 
     submissions = []
+    end_times = []
     failing = set()
 
     def record_products(native_step):
@@ -2570,7 +2575,9 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
             submissions.append(set(render_products))
             if failing & submissions[-1]:
                 raise RuntimeError(_FAILED_FRAME)
-            return native_step(renderer, render_products, *args, **kwargs)
+            result = native_step(renderer, render_products, *args, **kwargs)
+            end_times.append(result.simulation_end_time)
+            return result
 
         return step
 
@@ -2679,7 +2686,10 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
             product for path, _ in cameras for product in renderer._camera_render_data[path].render_product_paths
         }
 
+        # All products share the time elapsed since this engine was created mid-simulation.
+        sim.simulation_time = 8.02
         render(cameras)
+        assert end_times[-1] == pytest.approx(0.02)
         assert submissions and all(submitted == renderer.backend.render_products for submitted in submissions)
         check_outputs(pairs)
 
