@@ -6,7 +6,7 @@
 """Cassie velocity tracking on flat ground."""
 
 from isaaclab_experimental import mdp2
-from isaaclab_experimental.mdp2 import mdp, uses
+from isaaclab_experimental.mdp2 import mdp
 
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
@@ -106,7 +106,7 @@ class RewardsCfg:
         params={"max_time": 0.5},
         weight=-10.0,
     )
-    termination_penalty = uses.is_terminated(weight=-200.0)
+    termination_penalty = mdp.is_terminated(weight=-200.0)
     joint_deviation_hip = mdp2.Reward(
         mdp.joint_deviation_l1,
         inputs={

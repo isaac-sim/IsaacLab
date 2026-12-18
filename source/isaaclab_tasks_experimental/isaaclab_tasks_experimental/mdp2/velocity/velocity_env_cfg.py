@@ -11,7 +11,7 @@ import math
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import MISSING, mdp, uses
+from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -160,8 +160,8 @@ class PolicyCfg:
         noise=mdp2.UniformNoise(-0.05, 0.05),
     )
     velocity_commands = mdp2.Observation(mdp.generated_commands, inputs={"command": mdp2.commands.base_velocity})
-    joint_pos = uses.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
-    joint_vel = uses.joint_vel_rel(joints, noise=mdp2.UniformNoise(-1.5, 1.5))
+    joint_pos = mdp.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
+    joint_vel = mdp.joint_vel_rel(joints, noise=mdp2.UniformNoise(-1.5, 1.5))
     actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
 
 

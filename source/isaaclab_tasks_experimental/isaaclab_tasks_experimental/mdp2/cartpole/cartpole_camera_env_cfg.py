@@ -8,7 +8,7 @@
 import math
 
 from isaaclab_experimental import mdp2
-from isaaclab_experimental.mdp2 import mdp, uses
+from isaaclab_experimental.mdp2 import mdp
 from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode
 
 import isaaclab.sim as sim_utils
@@ -66,8 +66,8 @@ class ObservationsCfg:
 
 @configclass
 class EventsCfg(shared.EventsCfg):
-    reset_pole_position = uses.reset_joints(
-        pole, (-0.125 * math.pi, 0.125 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)
+    reset_pole_position = mdp.reset_joints(
+        pole, offset=((-0.125 * math.pi, 0.125 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
     )
 
 

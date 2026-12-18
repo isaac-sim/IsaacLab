@@ -9,7 +9,7 @@ import math
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import mdp, uses
+from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -61,31 +61,33 @@ class ActionsCfg:
 class ObservationsCfg:
     @configclass
     class PolicyCfg:
-        joint_pos_rel = uses.joint_pos_rel(robot)
-        joint_vel_rel = uses.joint_vel_rel(robot)
+        joint_pos_rel = mdp.joint_pos_rel(robot)
+        joint_vel_rel = mdp.joint_vel_rel(robot)
 
     policy: PolicyCfg = PolicyCfg()
 
 
 @configclass
 class RewardsCfg:
-    alive = uses.is_alive()
-    terminating = uses.is_terminated(weight=-2.0)
-    pole_pos = uses.joint_pos_target_l2(pole, target=0.0, weight=-1.0)
-    cart_vel = uses.joint_vel_l1(cart, weight=-0.01)
-    pole_vel = uses.joint_vel_l1(pole, weight=-0.005)
+    alive = mdp.is_alive()
+    terminating = mdp.is_terminated(weight=-2.0)
+    pole_pos = mdp.joint_pos_target_l2(pole, target=0.0, weight=-1.0)
+    cart_vel = mdp.joint_vel_l1(cart, weight=-0.01)
+    pole_vel = mdp.joint_vel_l1(pole, weight=-0.005)
 
 
 @configclass
 class TerminationsCfg:
     time_out = mdp2.TimeLimit(episode_length_s=5.0)
-    cart_out_of_bounds = uses.joint_pos_out_of_bounds(cart, bounds=(-3.0, 3.0))
+    cart_out_of_bounds = mdp.joint_pos_out_of_bounds(cart, bounds=(-3.0, 3.0))
 
 
 @configclass
 class EventsCfg:
-    reset_cart_position = uses.reset_joints(cart, (-1.0, 1.0), (-0.5, 0.5))
-    reset_pole_position = uses.reset_joints(pole, (-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
+    reset_cart_position = mdp.reset_joints(cart, offset=((-1.0, 1.0), (-0.5, 0.5)))
+    reset_pole_position = mdp.reset_joints(
+        pole, offset=((-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
+    )
 
 
 @configclass

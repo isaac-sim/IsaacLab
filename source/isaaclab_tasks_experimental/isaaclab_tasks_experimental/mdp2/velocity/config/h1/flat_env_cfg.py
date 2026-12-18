@@ -6,7 +6,7 @@
 """Unitree H1 velocity tracking on flat ground."""
 
 from isaaclab_experimental import mdp2
-from isaaclab_experimental.mdp2 import mdp, uses
+from isaaclab_experimental.mdp2 import mdp
 
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
@@ -93,7 +93,7 @@ class RewardsCfg:
         },
         weight=-1.0,
     )
-    termination_penalty = uses.is_terminated(weight=-200.0)
+    termination_penalty = mdp.is_terminated(weight=-200.0)
     feet_slide = mdp2.Reward(
         mdp.feet_slide,
         inputs={

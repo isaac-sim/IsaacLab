@@ -10,7 +10,7 @@ The arms share :data:`REACH_TASK`, :class:`ReachSceneCfg`, and :class:`ReachEnvC
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import MISSING, mdp, uses
+from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -99,8 +99,8 @@ class QuantitiesCfg:
 
 @configclass
 class PolicyCfg:
-    joint_pos = uses.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
-    joint_vel = uses.joint_vel_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
+    joint_pos = mdp.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
+    joint_vel = mdp.joint_vel_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
     pose_command = mdp2.Observation(mdp.generated_commands, inputs={"command": mdp2.commands.ee_pose})
     actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
 

@@ -7,7 +7,7 @@
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
-from isaaclab_experimental.mdp2 import mdp, uses
+from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -70,7 +70,7 @@ class PolicyCfg(shared.PolicyCfg):
         mdp.base_ang_vel,
         inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
     )
-    joint_vel_rel = uses.joint_vel_rel(joints, scale=0.2)
+    joint_vel_rel = mdp.joint_vel_rel(joints, scale=0.2)
     feet_body_forces = mdp2.Observation(
         mdp.body_incoming_wrench,
         inputs={
@@ -89,7 +89,7 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg(shared.RewardsCfg):
-    alive = uses.is_alive(weight=0.5)
+    alive = mdp.is_alive(weight=0.5)
     action_l2 = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.005)
     energy = mdp2.Reward(
         locomotion.power_consumption,

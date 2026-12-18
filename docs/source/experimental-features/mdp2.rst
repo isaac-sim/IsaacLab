@@ -110,7 +110,7 @@ to a robot task that supplies the actions and resets.
 .. code-block:: python
 
     from isaaclab_experimental import mdp2
-    from isaaclab_experimental.mdp2 import mdp, uses
+    from isaaclab_experimental.mdp2 import mdp
     from isaaclab.utils import configclass
 
     robot = mdp2.Entity("robot")
@@ -118,8 +118,8 @@ to a robot task that supplies the actions and resets.
 
     @configclass
     class PolicyCfg(mdp2.ObservationGroup):
-        joint_pos = uses.joint_pos_rel(robot)
-        joint_vel: mdp2.Observation | None = uses.joint_vel_rel(robot)
+        joint_pos = mdp.joint_pos_rel(robot)
+        joint_vel: mdp2.Observation | None = mdp.joint_vel_rel(robot)
 
 
     @configclass
@@ -138,7 +138,7 @@ to a robot task that supplies the actions and resets.
 
     @configclass
     class RewardsCfg:
-        speed_cost = uses.joint_vel_l1(robot.joints(".*"), weight=-0.01)
+        speed_cost = mdp.joint_vel_l1(robot.joints(".*"), weight=-0.01)
 
 
     @configclass
@@ -158,9 +158,11 @@ fields. Override a field in place or disable it with ``None``. A plain observati
 config concatenates its terms. Inherit from ``ObservationGroup`` to also set
 ``concatenate``, ``shape``, ``history_by_step``, or ``history_newest_first``.
 
-Each role can still be a dictionary, and ``subtasks`` stays one. The functions in :mod:`~isaaclab_experimental.mdp2.uses`
-construct ordinary term uses, so explicit bindings, tunables, noise and custom terms work in
-either style. For example, set ``env_cfg.task.events.reset_cart_position.params["offset"]`` on
+Each role can still be a dictionary, and ``subtasks`` stays one. A term defined with
+:func:`~isaaclab_experimental.mdp2.typed_term`, such as ``mdp.joint_pos_rel``, is also the typed
+constructor of its uses: ``mdp.joint_pos_rel(robot)`` binds the robot's fields by the names of the
+term's inputs, and ``mdp2.Observation(mdp.joint_pos_rel, inputs=...)`` still binds them explicitly.
+Both give ordinary term uses, so tunables, noise and custom terms work in either style. For example, set ``env_cfg.task.events.reset_cart_position.params["offset"]`` on
 Cartpole to change the pair of position and velocity ranges. ``compose`` and the builder work
 on the dictionary form, which ``task.to_task_cfg()`` returns: code that reads a task's roles
 should call it. It shares the term objects with the authoring config. Make edits before
