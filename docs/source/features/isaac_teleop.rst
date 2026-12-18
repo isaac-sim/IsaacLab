@@ -241,6 +241,11 @@ For right-arm suction stacking on Galbot without Isaac Sim, use
        **Requires Isaac Sim.**
      - Keyboard, SpaceMouse
      - Same as left-arm gripper above with camera observations.
+   * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative left-arm end-effector pose via differential IK on OVPhysX.
+       Grasp the mug around its body, lift it clear of the table and turn it upright before releasing.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow``
 
        **Requires Isaac Sim.**
@@ -275,8 +280,8 @@ For right-arm suction stacking on Galbot without Isaac Sim, use
 
 .. note::
 
-   Differential IK leaves joint targets unbounded by default. The Galbot relative IK tasks and the AgiBot toy
-   placement IK task enable joint-limit avoidance and keep commanded positions inside the joint limits.
+   Differential IK leaves joint targets unbounded by default. Tasks with ``clip_to_soft_joint_limits``
+   enabled constrain commanded positions to the soft limits. Joint-limit avoidance is configured separately.
    Actual joint positions can still deviate from these targets while the drives track them.
    RMPFlow enforces limits while solving IK and can stop the arm at an unreachable target.
 
