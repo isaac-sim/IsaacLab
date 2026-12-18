@@ -22,6 +22,34 @@ from .multi_solver_contact_sensor_data import MultiSolverContactSensorData
 
 
 @wp.kernel
+def _add_source_contact_forces(
+    row_sensors: wp.array(dtype=wp.int32),
+    sensor_source: wp.array(dtype=wp.int32),
+    solver: int,
+    contact_force: wp.array(dtype=wp.vec3),
+    solver_forces: wp.array2d(dtype=wp.vec3f),
+):
+    """Write the force of the contacts that one solver resolves on the sensed bodies it moves.
+
+    Example: a robot's foot is moved by the rigid solver and stands on rigid ground. The rigid solver resolves
+    that contact. This kernel stores the contact force in the foot's row, in the column of the rigid solver.
+    Bodies that ``solver`` does not move are skipped: what it does to them is the coupling force.
+
+    Args:
+        row_sensors: Sensor of each row of ``contact_force``. Shape is (num_rows,).
+        sensor_source: For each sensor, the column of the solver that moves its body. Shape is (num_sensors,).
+        solver: Column of the solver that ``contact_force`` comes from.
+        contact_force: Total contact force [N] on each body that Newton's contact sensor found in this
+            solver's model. Shape is (num_rows,).
+        solver_forces: Force [N] on each sensor's body from each solver. Shape is (num_sensors, num_solvers).
+    """
+    row = wp.tid()
+    sensor = row_sensors[row]
+    if sensor_source[sensor] == solver:
+        solver_forces[sensor, solver] += contact_force[row]
+
+
+@wp.kernel
 def _add_coupling_forces(
     sensor_bodies: wp.array(dtype=wp.int32),
     sensor_source: wp.array(dtype=wp.int32),
@@ -42,6 +70,9 @@ def _add_coupling_forces(
             solver. Shape is (num_bodies,).
         solver_forces: Force [N] on each sensor's body from each of the two solvers. The coupling force is
             added to the column of the solver that does not move the body. Shape is (num_sensors, 2).
+
+    The coupled solver reports one coupling force for each body, summed over the solvers that push it. With
+    two solvers it can only come from the other one; with more it could not be assigned to a column.
     """
     sensor = wp.tid()
     if sensor_source[sensor] >= 0:
@@ -49,48 +80,22 @@ def _add_coupling_forces(
 
 
 @wp.kernel
-def _add_source_contact_forces(
-    row_sensors: wp.array(dtype=wp.int32),
-    sensor_source: wp.array(dtype=wp.int32),
-    solver: int,
-    contact_force: wp.array(dtype=wp.vec3),
-    solver_forces: wp.array2d(dtype=wp.vec3f),
-):
-    """Write the force of the contacts that one solver resolves on the sensed bodies it moves.
-
-    Example: a robot's foot is moved by the rigid solver and stands on rigid ground. The rigid solver resolves
-    that contact. This kernel stores the contact force in the foot's row, in the column of the rigid solver.
-    Bodies that ``solver`` does not move are skipped: what it does to them is the coupling force.
-
-    Args:
-        row_sensors: Sensor of each row of ``contact_force``. Shape is (num_rows,).
-        sensor_source: For each sensor, the column of the solver that moves its body. Shape is (num_sensors,).
-        solver: Column of the solver that ``contact_force`` comes from.
-        contact_force: Total contact force [N] on each body that Newton's contact sensor found in this
-            solver's model. Shape is (num_rows,).
-        solver_forces: Force [N] on each sensor's body from each of the two solvers. Shape is (num_sensors, 2).
-    """
-    row = wp.tid()
-    sensor = row_sensors[row]
-    if sensor_source[sensor] == solver:
-        solver_forces[sensor, solver] += contact_force[row]
-
-
-@wp.kernel
-def _store_solver_forces(
+def _add_up_solver_forces(
     env_mask: wp.array(dtype=wp.bool),
     solver_forces: wp.array2d(dtype=wp.vec3f),
     total_force: wp.array(dtype=wp.vec3f),
     solver_forces_w: wp.array3d(dtype=wp.vec3f),
 ):
-    """Add up the two solvers' forces for each sensor and copy the forces to the sensor data.
+    """Add up the forces from all solvers for each sensor, and write the per-solver forces to the sensor data.
 
     Args:
         env_mask: Environments whose sensor data is updated in this call. Shape is (num_envs,).
-        solver_forces: Force [N] on each sensor's body from each solver. Shape is (num_envs * num_sensors, 2).
+        solver_forces: Force [N] on each sensor's body from each solver. Shape is
+            (num_envs * num_sensors, num_solvers).
         total_force: Sum over the solvers, which :class:`ContactSensor` turns into the net force, its history
             and the air and contact times. Shape is (num_envs * num_sensors,).
-        solver_forces_w: The sensor data's copy of ``solver_forces``. Shape is (num_envs, num_sensors, 2).
+        solver_forces_w: The sensor data's copy of ``solver_forces``. Shape is
+            (num_envs, num_sensors, num_solvers).
     """
     env, sensor = wp.tid()
     row = env * solver_forces_w.shape[1] + sensor
@@ -166,7 +171,10 @@ class MultiSolverContactSensor(ContactSensor):
       follow from the sum, so terms written for a contact sensor work on a coupled solver without change.
 
     The sensor reports one force for each body and solver. The force therefore counts as normal force, has no
-    contact point, and cannot be split by filter object. The coupled solver must have two entries.
+    contact point, and cannot be split by filter object.
+
+    The coupled solver must have two entries. It reports the coupling force on a body as one sum, which can
+    be assigned to a solver only when there is one other solver.
     """
 
     cfg: MultiSolverContactSensorCfg
@@ -273,7 +281,7 @@ class MultiSolverContactSensor(ContactSensor):
                 device=self._device,
             )
         wp.launch(
-            _store_solver_forces,
+            _add_up_solver_forces,
             dim=(self._num_envs, self._num_sensors),
             inputs=[env_mask, self._solver_forces],
             outputs=[self._newton_total_force_view, self._data._solver_forces_w],
