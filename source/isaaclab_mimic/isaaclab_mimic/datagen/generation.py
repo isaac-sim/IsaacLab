@@ -12,6 +12,7 @@ from typing import Any
 import torch
 
 from isaaclab.envs import ManagerBasedRLMimicEnv
+from isaaclab.envs import step_without_reset
 from isaaclab.envs.mdp.recorders import record_initial_state, record_post_step, record_pre_step
 from isaaclab.managers import TerminationTermCfg
 from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg
@@ -240,6 +241,7 @@ def setup_env_config(
 
     # Configure for data generation
     env_cfg.terminations = None
+    env_cfg.step_fn = step_without_reset
     env_cfg.observations.policy.concatenate_terms = False
 
     # Setup recorders

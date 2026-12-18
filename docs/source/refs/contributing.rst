@@ -415,9 +415,9 @@ before changing an interface. Apply these rules when adding code or cleaning up 
 * Keep manager computations, resets, command/event updates, and observation sampling explicit in
   each step function. Reuse ``step_physics`` for the concrete action/physics/render/scene operation;
   do not hide the remaining sequence behind broad ``compute_transition`` or ``finish_step`` phases.
-  Recording callers construct the environment with ``auto_reset=False`` and capture, export, and reset
-  explicitly instead of copying the step. Entry points request terminal observations and resets through
-  the environment constructor; ``compute_final_obs`` and ``auto_reset`` are not task configuration.
+  A workflow that runs the step differently declares that step as ``step_fn`` rather than adding a
+  constructor argument, flag, or hook to the default step. Recording callers declare ``step_without_reset``
+  and capture, export, and reset explicitly instead of copying the step.
   Keep capture capability separate from execution policy: select graph boundaries in the step,
   rather than wrapping manager methods and mutating capability flags to change their scheduling.
 * Keep dataset capture in recording workflows. Standard environments must not own episode recorders,

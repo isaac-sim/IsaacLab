@@ -45,15 +45,18 @@ Episode resets
 ~~~~~~~~~~~~~~
 
 By default, ``step`` resets terminated, truncated, and visualizer-requested environments before it
-samples observations. Recording workflows that must capture or export an episode before it resets pass
-``auto_reset=False`` to the constructor, for example ``gym.make(task, cfg=env_cfg, auto_reset=False)``.
-``step`` then returns the ended episode's transition, and the caller resets terminated environments and
-handles :meth:`~isaaclab.sim.SimulationContext.consume_reset_request`. Such an environment does not
-advertise ``autoreset_mode`` metadata. The :ref:`recorder-capture` example shows the sequence.
+samples observations. A workflow that runs the step differently declares its own step as
+:attr:`~isaaclab.envs.ManagerBasedRLEnvCfg.step_fn`, which the environment binds as ``step`` when it is
+constructed. Recording workflows that must capture or export an episode before it resets set
+``env_cfg.step_fn = step_without_reset``. ``step`` then returns the ended episode's transition, and the
+caller resets terminated environments and handles :meth:`~isaaclab.sim.SimulationContext.consume_reset_request`.
+An environment with a custom step does not advertise ``autoreset_mode`` metadata. The
+:ref:`recorder-capture` example shows the sequence.
 
-The default ``step`` uses ``step_physics`` for action processing, backend batching, rendering, and scene
-updates. LEAPP export binds its own step in :meth:`~isaaclab.utils.leapp.ExportPatcher.setup`:
-annotation runs on the first action application, while subsequent physics substeps read fresh state.
+The default ``step`` and :func:`~isaaclab.envs.step_without_reset` use ``step_physics`` for action
+processing, backend batching, rendering, and scene updates. LEAPP export declares its own step as
+``step_fn``: annotation runs on the first action application, while subsequent physics substeps read
+fresh state.
 Training-only terms are omitted in configuration.
 
 Terminal-observation capture is a rollout requirement, not a task setting. Entry points request it
