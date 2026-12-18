@@ -73,8 +73,8 @@ class MPMSolverCfg(NewtonSolverCfg):
     max_active_cells_per_world: int = -1
     """Active grid-cell capacity per world.
 
-    A positive value replaces :attr:`max_active_cell_count` with this value times the number of worlds when the
-    solver is built, so the capacity follows ``num_envs``.
+    Set a positive integer to reserve this many cells times the number of worlds at solver construction.
+    Leave :attr:`max_active_cell_count` at ``-1`` when using this option. The default ``-1`` disables per-world sizing.
     """
 
     max_leaf_node_count: int = -1

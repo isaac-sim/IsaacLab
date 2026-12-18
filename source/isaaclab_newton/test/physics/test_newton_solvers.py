@@ -685,6 +685,18 @@ def test_mpm_scales_the_per_world_cell_capacity_by_the_world_count():
     assert built[0].max_active_cell_count == 7 * 256
 
 
+@pytest.mark.parametrize(
+    ("per_world", "total"), [(0, -1), (-5, -1), (True, -1), (2.5, -1), (float("nan"), -1), (256, 512)]
+)
+def test_mpm_rejects_invalid_or_conflicting_per_world_capacity(per_world, total):
+    """Reject ambiguous or invalid capacity before creating a Newton solver."""
+    cfg = MPMSolverCfg(max_active_cells_per_world=per_world, max_active_cell_count=total)
+    driver = solver_driver(MPMSolver, cfg)
+    driver.solver_class = lambda *args, **kwargs: pytest.fail("Invalid capacity reached Newton.")
+    with pytest.raises(ValueError, match="max_active_cells_per_world"):
+        driver.build(SimpleNamespace(world_count=4), None, None)
+
+
 def test_mpm_checks_sparse_grid_status():
     calls = []
     solver = object.__new__(SolverImplicitMPM)

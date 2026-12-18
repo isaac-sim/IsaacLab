@@ -190,6 +190,14 @@ def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
     )
 
 
+def mpm_supports_reset_capture(model: Model, *, before_first_step: bool = False) -> bool:
+    """Whether an episode reset can run inside an otherwise capturable MPM step."""
+    # Before the first physics step, reset_mpm_grid_warmstart would read an uninitialized partition.
+    # A single world has no grid offsets for a masked reset. Its full reset clears sparse-grid
+    # rebuild status, which Newton forbids during capture even in a conditional graph.
+    return not before_first_step and model.world_count > 1
+
+
 def mpm_solver_config(cfg: MPMSolverCfg) -> SolverImplicitMPM.Config:
     """Return Newton's implicit MPM configuration, authored on the active physics scene first."""
     scene_prim = None
@@ -239,8 +247,13 @@ class MPMSolver(NewtonSolver):
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
         """Construct implicit MPM from the configuration authored on the active physics scene."""
         cfg = self.cfg
-        if cfg.max_active_cells_per_world > 0:
-            cfg = replace(cfg, max_active_cell_count=cfg.max_active_cells_per_world * model.world_count)
+        per_world = cfg.max_active_cells_per_world
+        if isinstance(per_world, bool) or not isinstance(per_world, int) or (per_world != -1 and per_world <= 0):
+            raise ValueError("max_active_cells_per_world must be -1 or a positive integer.")
+        if per_world > 0:
+            if cfg.max_active_cell_count != -1:
+                raise ValueError("Set only one of max_active_cells_per_world and max_active_cell_count.")
+            cfg = replace(cfg, max_active_cell_count=per_world * model.world_count)
         return self.solver_class(model, mpm_solver_config(cfg), temporary_store=TemporaryStore())
 
     def applies_body_forces(self) -> bool:

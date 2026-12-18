@@ -560,6 +560,17 @@ def test_backends_and_graph_replay_restore_and_record_the_same_states():
     ("params", "message"),
     [
         ({"source": mdp.FromTensors({"joint_pos": torch.zeros(2, 1, 1)})}, "but the event writes"),
+        *[
+            (
+                {"source": mdp.FromTensors({"joint_pos": value, "object_pose_w": torch.zeros(2, 1, 7)})},
+                "joint_pos must be finite",
+            )
+            for value in (
+                torch.full((2, 1, 1), torch.nan),
+                torch.zeros(2, 1, 1, dtype=torch.float64),
+                torch.zeros(2, 1, 2),
+            )
+        ],
         ({"source": mdp.FromTask(RESET_STATE_GENERATOR, num_states=2), "shared": True}, "need the env_origins input"),
         (
             {
@@ -595,6 +606,9 @@ def test_backends_and_graph_replay_restore_and_record_the_same_states():
     ],
     ids=[
         "fill_misses_an_output",
+        "nonfinite_joint",
+        "wrong_joint_dtype",
+        "wrong_joint_shape",
         "shared_poses_without_origins",
         "crediting_without_ended_episodes",
         "scores_without_outcomes",

@@ -351,13 +351,15 @@ class InteractiveSceneData:
             self._writers[FieldSelector("scene", "gravity_w")] = self._write_gravity
         entities["scene"] = EntitySchema(names=scene_names, fields=scene_fields)
 
-        # Capturing generator writes makes Newton reset the grid before its first physics graph has
-        # populated the warm-start partition. Generate MPM starts eagerly, then capture the environment step.
-        self.generator_capturable = self._mpm_world_mask is None
-        # Newton checks the mask on the host to promote the only world to a full grid reset.
-        self._single_mpm_world = self._mpm_world_mask is not None and scene.num_envs == 1
-        if self._single_mpm_world:
-            self.writes_capturable = False
+        self.generator_capturable = True
+        self._solver_reset_capturable = True
+        if self._mpm_world_mask is not None:
+            from isaaclab_newton.physics.mpm_solver import mpm_supports_reset_capture  # noqa: PLC0415
+
+            model = sim.backend_manager.backend.model
+            self.generator_capturable = mpm_supports_reset_capture(model, before_first_step=True)
+            self._solver_reset_capturable = mpm_supports_reset_capture(model)
+            self.writes_capturable &= self._solver_reset_capturable
         self.schema = SceneSchema(
             num_worlds=scene.num_envs, step_dt=step_dt, entities=entities, capturable_commit=self.writes_capturable
         )
@@ -380,9 +382,9 @@ class InteractiveSceneData:
     @property
     def physics_capturable(self) -> bool:
         """Whether a CUDA graph can capture :meth:`simulate`: the backend captures its step and every actuator."""
-        # A coupled step can run forward kinematics and read the single-world MPM reset mask on the host.
+        # A coupled step can reset solver history during forward kinematics.
         return (
-            not self._single_mpm_world
+            self._solver_reset_capturable
             and self.sim.backend_manager.supports_step_capture()
             and self.actuators_capturable
         )

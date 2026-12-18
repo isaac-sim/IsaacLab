@@ -711,6 +711,6 @@ Limitations
 - A step that replays as a CUDA graph does the host work of its physics steps once, after the replay
   (:meth:`~isaaclab.sim.SimulationContext.after_replay`): it counts them, advances the simulation time, and waits
   while a visualizer pauses training. The solver's post-step host checks do not run.
-- Asset data that is derived on demand, such as ``root_lin_vel_b``, is not refreshed by a captured step. Terms read
-  the fields of the scene data, which alias the solver state; code outside the MDP that reads asset data between
-  steps should use those too, for example ``root_com_vel_w`` rotated by ``root_link_pose_w``.
+- A captured step does not refresh derived asset data without a scene-data refresh binding, such as
+  ``root_lin_vel_b``. Use scene fields between steps. Most alias the solver state directly. Newton's
+  ``root_link_vel_w`` uses a separate buffer that MDP2 refreshes after each commit and physics step.

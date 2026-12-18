@@ -8,7 +8,7 @@
 import gymnasium as gym
 
 gym.register(
-    id="Isaac-Pour-Franka-MDP2",
+    id="IsaacContrib-Franka-Pour-MDP2",
     entry_point="isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env:FrankaPourEnv",
     disable_env_checker=True,
     kwargs={

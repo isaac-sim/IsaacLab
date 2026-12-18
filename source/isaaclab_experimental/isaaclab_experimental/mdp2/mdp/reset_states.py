@@ -139,9 +139,10 @@ class StateGenerator:
     simulation as many control steps, with zero actions, such as to let an object settle, and evaluates the
     terminations after each: a termination at any step rejects the state. The scene then holds the proposals.
 
-    With ``capture``, on scene data that can capture, such as an environment's, the first roll runs eagerly and the
-    next ones replay CUDA graphs: one of the proposal, and one of a control step, which each step replays. The task's
-    terms must then be safe to capture, as an environment's are, see :class:`~isaaclab_experimental.mdp2.Term`.
+    With ``capture`` and scene data that supports capture, the first roll runs eagerly. Later rolls replay a CUDA
+    graph for the proposal and another for each control step. The task's terms must be safe to capture, see
+    :class:`~isaaclab_experimental.mdp2.Term`. Newton MPM scene data sets ``generator_capturable=False``, so every
+    generator roll runs eagerly even when the environment step uses CUDA graphs.
     """
 
     def __init__(

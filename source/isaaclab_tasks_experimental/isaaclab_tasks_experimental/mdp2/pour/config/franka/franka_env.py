@@ -167,5 +167,9 @@ class FrankaPourEnv(MDP2RLEnv):
     cfg: FrankaPourEnvCfg
 
     def _init_sim(self) -> None:
+        # The particle lattice is cup-local. Apply pose overrides before Newton spawns it.
+        cup = self.cfg.scene.source_cup.init_state
+        media = self.cfg.scene.media.init_state
+        media.pos, media.rot = cup.pos, cup.rot
         with newton_builder_world_hook(PourWorldBuilder(self.cfg)):
             super()._init_sim()

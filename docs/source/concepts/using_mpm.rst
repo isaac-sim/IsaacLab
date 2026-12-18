@@ -70,19 +70,19 @@ default. Pass ``--device cuda:N`` to select a different GPU.
 
          uv run isaaclab demo teapot-fill --fluid_render_mode particles
 
-.. _franka-pour-reset-artifact:
+.. _franka-pour:
 
 Franka Pour
 ^^^^^^^^^^^
 
-In ``Isaac-Pour-Franka-MDP2``, a Franka arm has 12 seconds to pour at least
+In ``IsaacContrib-Franka-Pour-MDP2``, a Franka arm has 12 seconds to pour at least
 70% of the particles into a second cup. MJWarp simulates the arm and cups,
 and the Newton MPM solver advances the particles. Run a short PPO check on
 a CUDA device.
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
      --num_envs 8 --device cuda:0 --max_iterations 2 physics=newton_mjwarp
 
 At startup, training generates 2,048 starting states shared across all worlds.
@@ -99,7 +99,7 @@ pick up the cup from the table before pouring.
 
 .. code-block:: bash
 
-   uv run isaaclab play --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+   uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
      --checkpoint /path/to/model.pt --device cuda:0 --viz newton
 
 To reuse the same starts across runs, save an MDP2 reset file from the
@@ -108,7 +108,7 @@ starts.
 
 .. code-block:: bash
 
-   uv run python scripts/tools/generate_reset_states.py --task Isaac-Pour-Franka-MDP2 \
+   uv run python scripts/tools/generate_reset_states.py --task IsaacContrib-Franka-Pour-MDP2 \
      --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42
 
 .. code-block:: python
@@ -242,8 +242,9 @@ source of truth for fields and defaults. The fields group as follows:
      - Background-grid and particle resolution, which set accuracy, active
        cells, and memory use.
    * - Grid storage
-     - ``grid_type``, ``grid_padding``, ``max_active_cell_count``, the
-       ``max_*_node_count`` limits, and ``separate_worlds``
+     - ``grid_type``, ``grid_padding``, ``max_active_cell_count``,
+       ``max_active_cells_per_world``, the ``max_*_node_count`` limits,
+       and ``separate_worlds``
      - Sparse, dense, or fixed grid allocation, reserved capacity, and
        whether each world uses its own local grid.
    * - Rheology solve
@@ -273,12 +274,16 @@ substitute for valid initial states, collision geometry, or a stable timestep.
 CUDA graph capture
 ^^^^^^^^^^^^^^^^^^
 
-CUDA graph capture of the MPM step is available only when the grid has
-capture-stable storage:
+CUDA graph capture of the MPM step requires a positive cell capacity.
+Set either ``max_active_cell_count`` for the entire simulation or
+``max_active_cells_per_world`` for each world. Leave the other field at
+``-1``. The solver multiplies the per-world value by the world count at
+build time to size the shared allocation.
 
-* a ``"fixed"`` grid with a positive ``max_active_cell_count``; or
-* a ``"sparse"`` grid with a positive ``max_active_cell_count``,
-  ``grid_padding=0``, and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
+Capture supports the following grid configurations.
+
+* A ``"fixed"`` grid.
+* A ``"sparse"`` grid with ``grid_padding=0`` and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
   start with ``"pic"`` or be one of ``"P0"``, ``"P1d"``, ``"Q1d"``, or
   ``"Q1"``. The collider basis must start with ``"pic"`` or be one of
   ``"Q1"``, ``"S2"``, or ``"S3"``.
@@ -292,10 +297,12 @@ With the MPM solver alone, automatic asset resets leave solver history
 untouched, because worlds that share one grid cannot have their history reset
 individually. Under a coupler, automatic resets go through the coupled
 solver's reset, which passes the per-world reset mask to every entry, including
-the MPM entry. Tasks that need an exact history reset, such as Franka Pour, use
-independent MPM worlds (``separate_worlds=True``) and call
-:func:`~isaaclab_newton.physics.reset_mpm_solver_state` on the physics
-manager's backend after writing their complete state. In a coupled run, this also resets the coupled
+the MPM entry.
+
+MDP2 tasks such as Franka Pour use independent MPM worlds
+(``separate_worlds=True``). After committing the reset state, MDP2 calls
+:func:`~isaaclab_newton.physics.reset_mpm_solver_state` to clear MPM history
+for the resetting worlds. In a coupled run, this also resets the coupled
 solver's history.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material

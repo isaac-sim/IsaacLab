@@ -142,7 +142,16 @@ def grasp_error(cup_pose: wp.transformf, tcp_pose: wp.transformf) -> wp.quatf:
 
 
 @wp.func
+def _observation_pose(pose: wp.transformf) -> wp.transformf:
+    # A failed world's terminal observations must stay finite. Safety checks still see the raw state.
+    if wp.isfinite(wp.transform_get_translation(pose)) and wp.isfinite(wp.transform_get_rotation(pose)):
+        return pose
+    return wp.transform_identity()
+
+
+@wp.func
 def _pose_element(pose: wp.transformf, element: int) -> float:
+    pose = _observation_pose(pose)
     if element < 3:
         return wp.transform_get_translation(pose)[element]
     return _canonical(wp.transform_get_rotation(pose))[element - 3]
@@ -189,8 +198,10 @@ def _tcp_to_grasp(
     cup_pose_w: wp.array(dtype=wp.transformf),
     tcp_offset: wp.vec3f,
 ) -> float:
-    tool = wp.transform_point(body_link_pose_w[world, body_ids[0]], tcp_offset)
-    return (_GRASP_POINT - wp.transform_point(wp.transform_inverse(cup_pose_w[world]), tool))[element]
+    hand = _observation_pose(body_link_pose_w[world, body_ids[0]])
+    cup = _observation_pose(cup_pose_w[world])
+    tool = wp.transform_point(hand, tcp_offset)
+    return (_GRASP_POINT - wp.transform_point(wp.transform_inverse(cup), tool))[element]
 
 
 tcp_to_grasp = Term(warp=_tcp_to_grasp, shape=("worlds", 3))
@@ -205,7 +216,8 @@ def _grasp_to_tcp_quat(
     body_ids: wp.array(dtype=wp.int32),
     cup_pose_w: wp.array(dtype=wp.transformf),
 ) -> float:
-    return grasp_error(cup_pose_w[world], body_link_pose_w[world, body_ids[0]])[element]
+    hand = _observation_pose(body_link_pose_w[world, body_ids[0]])
+    return grasp_error(_observation_pose(cup_pose_w[world]), hand)[element]
 
 
 grasp_to_tcp_quat = Term(warp=_grasp_to_tcp_quat, shape=("worlds", 4))
@@ -216,7 +228,9 @@ grasp_to_tcp_quat = Term(warp=_grasp_to_tcp_quat, shape=("worlds", 4))
 def _target_position(
     world: int, element: int, cup_pose_w: wp.array(dtype=wp.transformf), target_pose_w: wp.array(dtype=wp.transformf)
 ) -> float:
-    return wp.transform_get_translation(wp.transform_inverse(cup_pose_w[world]) * target_pose_w[world])[element]
+    cup = _observation_pose(cup_pose_w[world])
+    target = _observation_pose(target_pose_w[world])
+    return wp.transform_get_translation(wp.transform_inverse(cup) * target)[element]
 
 
 target_position = Term(warp=_target_position, shape=("worlds", 3))

@@ -18,8 +18,9 @@ from isaaclab.sim import SimulationCfg
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton MPM needs a GPU")
-def test_particle_events_and_observations_follow_independent_worlds():
-    """Both particles fall. Only the first one starts a new fall when it passes the threshold."""
+@pytest.mark.parametrize("num_envs", [1, 2])
+def test_particle_events_and_observations_follow_independent_worlds(num_envs):
+    """The first particle restarts every two steps. In two worlds the second particle keeps falling."""
 
     def drop(mask, pos, vel):
         pos[..., 2] = torch.where(mask[:, None], 0.5, pos[..., 2])
@@ -31,7 +32,7 @@ def test_particle_events_and_observations_follow_independent_worlds():
     def motion(pos, vel):
         return torch.stack((pos[:, 0, 2], vel[:, 0, 2]), dim=-1)
 
-    scene = InteractiveSceneCfg(num_envs=2, env_spacing=1.0)
+    scene = InteractiveSceneCfg(num_envs=num_envs, env_spacing=1.0)
     scene.media = MPMObjectCfg(
         prim_path="{ENV_REGEX_NS}/Sand",
         spawn=MPMGridCfg(
@@ -53,13 +54,15 @@ def test_particle_events_and_observations_follow_independent_worlds():
     sim = SimulationCfg(dt=0.005, gravity=(0.0, 0.0, -10.0), physics=NewtonCfg(solver_cfg=solver))
     env = MDP2Env(MDP2EnvCfg(sim=sim, scene=scene, task=task, decimation=2))
     try:
-        actions = torch.empty((2, 0), device=env.device)
+        actions = torch.empty((num_envs, 0), device=env.device)
         env.reset()
         for step in range(1, 5):
             obs, _ = env.step(actions)
-            elapsed = torch.tensor([step % 2, step], device=env.device)
+            elapsed = torch.tensor([step % 2, step][:num_envs], device=env.device)
             torch.testing.assert_close(obs["policy"][:, 1], -0.2 - 0.1 * elapsed, atol=1e-4, rtol=1e-4)
-            assert (obs["policy"][:, 0] == 0.5).tolist() == [step % 2 == 0, False]
+            assert (obs["policy"][:, 0] == 0.5).tolist() == [step % 2 == 0, False][:num_envs]
         assert env.is_captured
+        assert env.scene_data.writes_capturable == (num_envs > 1)
+        assert not env.scene_data.generator_capturable
     finally:
         env.close()

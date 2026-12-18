@@ -1,6 +1,6 @@
 # Franka Pour with MDP2
 
-In `Isaac-Pour-Franka-MDP2`, a Franka arm has 12 seconds to grasp a cup and pour at least
+In `IsaacContrib-Franka-Pour-MDP2`, a Franka arm has 12 seconds to grasp a cup and pour at least
 70% of its particles into a receiver. Newton couples the arm and cups in MJWarp to granular
 material in implicit MPM. Use a CUDA device.
 
@@ -9,7 +9,7 @@ material in implicit MPM. Use a CUDA device.
 Run a two-update PPO check from the repository root.
 
 ```bash
-uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
     --num_envs 8 --device cuda:0 --seed 42 --max_iterations 2 physics=newton_mjwarp
 ```
 
@@ -18,7 +18,7 @@ Playback samples uniformly from 32 `reach` starts in one world. The cup starts o
 table, so the policy must perform the full task.
 
 ```bash
-uv run isaaclab play --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
+uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
     --checkpoint /path/to/model.pt --device cuda:0 --viz newton
 ```
 
@@ -45,19 +45,18 @@ To compare runs on identical starts, save an MDP2 reset file and load it with
 `mdp.FromFile` in place of the generated starts. This example uses 128 worlds.
 
 ```bash
-uv run python scripts/tools/generate_reset_states.py --task Isaac-Pour-Franka-MDP2 \
+uv run python scripts/tools/generate_reset_states.py --task IsaacContrib-Franka-Pour-MDP2 \
     --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42
 ```
 
-Playback then samples uniformly from **all** starts in the file, which can include cups
-already in the gripper.
+Set the reset source as shown below. Playback preserves a configured file and samples
+uniformly from **all** its starts, including any that begin with the cup in the gripper.
 
 ## Fill and delivery
 
-The default fill of 0.70 of the source cavity produces 250 particles. To change it, set the
-media grid bounds with `fill_bounds` and size the MPM entry's `max_active_cells_per_world`
-to at least the particle count. The delivery target sets the fraction that must reach the
-receiver.
+The default fill of 0.70 of the source cavity produces 250 particles. Pass a fill fraction
+in `(0, 1]` to `fill_bounds` and reserve at least as many grid cells per world as particles.
+The delivery target sets the fraction that must reach the receiver.
 
 Edit the named groups in [franka_env_cfg.py](config/franka/franka_env_cfg.py) before
 building the environment.
@@ -66,8 +65,13 @@ building the environment.
 import isaaclab_tasks_experimental  # Register experimental tasks.
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_tasks.utils import resolve_task_config
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import MPM_ENTRY, fill_bounds
 
-cfg, _ = resolve_task_config("Isaac-Pour-Franka-MDP2", None, overrides=[])
+cfg, _ = resolve_task_config("IsaacContrib-Franka-Pour-MDP2", None, overrides=[])
+grid = cfg.scene.media.spawn
+grid.lower, grid.upper = fill_bounds(0.8)
+mpm = next(entry.solver_cfg for entry in cfg.sim.physics.solver_cfg.entries if entry.name == MPM_ENTRY)
+mpm.max_active_cells_per_world = 512
 cfg.task.commands.target.params["fraction"] = 0.80
 cfg.task.rewards.action_rate.weight = -2e-4
 cfg.task.quantities.failure.params["max_spill"] = 0.05
@@ -77,7 +81,8 @@ cfg.task.events.reset.params["source"] = mdp.FromFile("pour.pt")
 ## Learning signals
 
 The robot filters seven arm deltas and one binary gripper command. The actor
-reads 62 robot and task features and 22 media features. The critic adds two dwell values.
+reads 62 robot and task features and 22 media features. The critic also reads the
+normalized time since the robot lost its grasp.
 Particles still in the source cup never count as delivered.
 
 Safe delivery earns +5. A safety failure, including spilling more than 10%, earns −1 and

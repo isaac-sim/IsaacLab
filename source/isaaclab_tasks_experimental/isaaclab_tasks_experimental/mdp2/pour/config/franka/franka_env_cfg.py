@@ -116,8 +116,9 @@ def spawn_static_table(
 
 
 def fill_bounds(fill_level: float) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Center a fill of the given fraction of the cavity height in the cup, quantized independently of MPM
-    resolution. Returns the media grid bounds in the cup frame [m]."""
+    """Return cup-local grid bounds [m] for a fraction of the cavity height rounded to whole layers."""
+    if not 0.0 < fill_level <= 1.0:
+        raise ValueError("fill_level must be in (0, 1].")
     cup = SOURCE_CUP_GEOMETRY
     spacing = _MEDIA_FILL_RESOLUTION
     clearance = max(spacing, MPM_COLLIDER_MARGIN)
@@ -226,7 +227,6 @@ class PourSceneCfg(InteractiveSceneCfg):
             ),
             visual_color=(0.85, 0.72, 0.45),
         ),
-        init_state=MPMObjectCfg.InitialStateCfg(pos=SOURCE_CUP_CFG.init_state.pos),
     )
 
 
@@ -547,7 +547,6 @@ class MediaCfg:
 
 @configclass
 class PrivilegedCfg:
-    success_dwell = mdp2.Observation(mdp.is_terminated, inputs={"terminated": mdp2.progress.done}, scale=0.2)
     lost_grasp_dwell = mdp2.Observation(
         mdp.value, inputs={"value": mdp2.term_state("quantities.learning", "lost_grasp_dwell")}
     )
@@ -652,5 +651,7 @@ class FrankaPourEnvCfg(MDP2RLEnvCfg):
     def play_mode(self) -> None:
         super().play_mode()
         self.scene.num_envs = 1
-        self.task.events.reset.params["sampler"] = None
-        self.task.events.reset.params["source"] = TABLE_STARTS
+        params = self.task.events.reset.params
+        params["sampler"] = None
+        if not isinstance(params["source"], mdp.FromFile):
+            params["source"] = TABLE_STARTS

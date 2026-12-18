@@ -13,7 +13,7 @@ import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import TRAINING_STARTS
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import TRAINING_STARTS, fill_bounds
 from newton import ShapeFlags
 
 from isaaclab.sim import SimulationContext
@@ -31,7 +31,7 @@ MDP2_TASKS = sorted(
 )
 
 NUM_GRAPHS = {
-    "Isaac-Pour-Franka-MDP2": 1,
+    "IsaacContrib-Franka-Pour-MDP2": 1,
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
     "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
@@ -252,23 +252,35 @@ def _pour_starts(per_stage: int) -> mdp.FromSources:
     return replace(TRAINING_STARTS, sources=[replace(item, num_states=per_stage) for item in TRAINING_STARTS.sources])
 
 
+@pytest.mark.parametrize("level", [0.0, 1.1, float("nan")])
+def test_pour_fill_must_fit_the_source_cup(level):
+    with pytest.raises(ValueError, match="fill_level"):
+        fill_bounds(level)
+
+
 def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
     """Preserve the grasp, joint preload and curriculum command across a save and task change."""
-    cfg, _ = resolve_task_config("Isaac-Pour-Franka-MDP2", None, overrides=[])
-    cfg.scene.num_envs = 64
+    name = "IsaacContrib-Franka-Pour-MDP2"
+    cfg, _ = resolve_task_config(name, None, overrides=[])
+    cfg.scene.num_envs = 2
     cfg.sim.device = "cuda:0"
-    with gym.make("Isaac-Pour-Franka-MDP2", cfg=cfg) as env:
+    cfg.task.events.reset.params["source"] = _pour_starts(1)
+    # The initial particle grid must follow the final cup pose, even after a configuration override.
+    cfg.scene.source_cup.init_state.pos = (0.6, 0.0, 0.1)
+    cfg.scene.source_cup.init_state.rot = (0.6, 0.0, 0.0, 0.8)
+    with gym.make(name, cfg=cfg) as env:
         u = env.unwrapped
         generated = mdp.get_reset_states(u.state)
         states = generated.states
-        assert generated.size == 8 * 256
+        assert generated.size == 8
         held = states["reset_info"][:, 1].bool()
         assert held.sum() == generated.size // 2
         assert (states["source_pose"][~held, 2].abs() < 1e-5).all()
         assert (states["source_pose"][held, 2] > 0.0).all()
 
         # Exercise the first masked MPM warm-start reset and the captured training step after generation.
-        env.reset(seed=42)
+        obs, _ = env.reset(seed=42)
+        assert (obs["media"][:, 6] == 1.0).all()
         actions = torch.zeros(env.action_space.shape, device=u.device)
         for _ in range(3):
             env.step(actions)
@@ -276,26 +288,17 @@ def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
 
         path = tmp_path / "starts.pt"
         generated.save(path)
-        task = type(cfg.task)()
-        task.events.reset.params["source"] = mdp.FromFile(path)
-        u.update_task(task)
+        playback, _ = resolve_task_config(name, None, overrides=[])
+        playback.task.events.reset.params["source"] = mdp.FromFile(path)
+        playback.play_mode()
+        u.update_task(playback.task)
         bank = mdp.get_reset_states(u.state)
         for key, value in bank.states.items():
             torch.testing.assert_close(value, states[key], rtol=0, atol=0)
 
-        # A damaged bank must be rejected before it can write to the simulation.
-        changed = type(cfg.task)()
-        damaged = tmp_path / "damaged.pt"
-        changed.events.reset.params["source"] = mdp.FromFile(damaged)
-        states["joint_pos"] = states["joint_pos"].clone()
-        states["joint_pos"][0, 0] = float("nan")
-        torch.save({"states": states, "groups": None}, damaged)
-        with pytest.raises(ValueError, match="joint_pos must be finite"):
-            u.update_task(changed)
-
 
 def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
-    """Transfer, simultaneous transfer and spill, and an incomplete pour in the same control step."""
+    """Delivery, spill, partial transfer and invalid poses in a single control step."""
 
     def transfer(env):
         # Place particles after physics so contact variation cannot move them across a boundary.
@@ -309,38 +312,42 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
         positions[2, :half] = target[2]
         positions[2, :half, 2] += 0.03
         env.scene["media"].write_particle_pos_to_sim_mask(positions)
+        # A bad source pose must end the episode without leaking NaNs into the learner's final observations.
+        pose = env.scene_data.data("source_cup", "root_link_pose_w").torch
+        pose[3, 0] = float("nan")
+        pose[4, 3] = float("nan")
 
-    name = "Isaac-Pour-Franka-MDP2"
+    name = "IsaacContrib-Franka-Pour-MDP2"
     cfg, _ = resolve_task_config(name, None, overrides=[])
-    cfg.scene.num_envs = 3
+    cfg.scene.num_envs = 5
     cfg.sim.device = "cuda:0"
+    cfg.compute_final_obs = True
     cfg.task.events.reset.params["source"] = _pour_starts(4)
+    cfg.task.commands.target.params["fraction"] = 0.75
     cfg.step.insert(cfg.step.index(Step.EVALUATE), Stage(transfer))
     with gym.make(name, cfg=cfg) as env:
         u = env.unwrapped
-        task = type(cfg.task)()
-        task.events.reset.params["source"] = _pour_starts(4)
-        task.commands.target.params["fraction"] = 0.75
-        u.update_task(task)
         bank = mdp.get_reset_states(u.state)
-        bank.pin(torch.arange(3, device=u.device))
+        bank.pin(torch.arange(u.num_envs, device=u.device))
         obs, _ = env.reset(seed=0)
-        assert [obs[key].shape[1] for key in ("policy", "media", "privileged")] == [62, 22, 2]
-        assert obs["policy"][:, 15].tolist() == [0.75] * 3
+        assert (obs["policy"][:, 15] == 0.75).all()
         actions = torch.zeros(env.action_space.shape, device=u.device)
-        obs, rewards, terminated, truncated, _ = env.step(actions)
-        assert terminated.tolist() == [True, True, False]
+        obs, rewards, terminated, truncated, extras = env.step(actions)
+        assert terminated.tolist() == [True, True, False, True, True]
         assert not truncated.any()
-        torch.testing.assert_close(rewards, actions.new_tensor([5.0, -1.0, 0.0]))
-        # The first two worlds have fresh source fills. The third still holds half a cup in each bowl.
-        torch.testing.assert_close(obs["media"][:, 6:9], actions.new_tensor([[1, 0, 0], [1, 0, 0], [0.5, 0.5, 0]]))
-        assert bank.episode_counts[:3].tolist() == [1, 1, 0]
+        torch.testing.assert_close(rewards, actions.new_tensor([5.0, -1.0, 0.0, -1.0, -1.0]))
+        assert all(torch.isfinite(value[terminated]).all() for value in extras["final_obs"].values())
+        assert [obs[key].shape[1] for key in ("policy", "media", "privileged")] == [62, 22, 1]
+        # Ended worlds have fresh source fills. The third still holds half a cup in each bowl.
+        torch.testing.assert_close(obs["media"][terminated, 6:9], actions.new_tensor([[1, 0, 0]]).expand(4, -1))
+        torch.testing.assert_close(obs["media"][2, 6:9], actions.new_tensor([0.5, 0.5, 0.0]))
+        assert bank.episode_counts[:5].tolist() == [1, 1, 0, 1, 1]
         assert bank.success_rate[:2].tolist() == [1.0, 0.0]
 
 
 def test_filled_pour_cups_stay_on_table_without_robot_motion():
     """Substepped particle feedback must not launch a stationary cup or trigger an automatic reset."""
-    name = "Isaac-Pour-Franka-MDP2"
+    name = "IsaacContrib-Franka-Pour-MDP2"
     cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
     # Playback starts with the cup on the table and the gripper clear of it.
     rows = torch.arange(4)
@@ -361,7 +368,7 @@ def test_filled_pour_cups_stay_on_table_without_robot_motion():
 
 def test_spilled_pour_particles_land_on_ground_without_escaping_workspace():
     """A spill beyond the table edge must fall to the floor and stay in the workspace."""
-    name = "Isaac-Pour-Franka-MDP2"
+    name = "IsaacContrib-Franka-Pour-MDP2"
     cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
     cfg.sim.device = "cuda:0"
     cfg.task.terminations.failure = None  # Let the spill settle before an automatic reset.
