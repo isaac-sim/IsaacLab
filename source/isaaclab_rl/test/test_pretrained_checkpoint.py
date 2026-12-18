@@ -7,7 +7,9 @@
 
 from pathlib import Path
 
+import gymnasium as gym
 import pytest
+from gymnasium.envs.registration import EnvSpec
 from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     KaminoDVISolverCfg,
@@ -70,6 +72,46 @@ def test_get_pretrained_checkpoint_filename_includes_backends():
 def test_get_pretrained_checkpoint_agent_variant_qualifies_only_unpublished_agents(workflow, agent, env_cfg, expected):
     """Test that the agent configuration published checkpoints are trained with keeps the unqualified name."""
     assert pretrained_checkpoint.get_pretrained_checkpoint_agent_variant(workflow, agent, env_cfg) == expected
+
+
+@pytest.mark.parametrize("resolver", ["resolve_published_checkpoint", "resolve_play_checkpoint"])
+@pytest.mark.parametrize(
+    ("task_name", "kwargs", "expected"),
+    [
+        ("Isaac-Task-MDP2", {}, "Isaac-Task"),
+        ("Isaac-Task-MDP2", {"pretrained_checkpoint_task": "Isaac-Task-MDP2"}, "Isaac-Task-MDP2"),
+        ("Isaac-Unmigrated-MDP2", {}, "Isaac-Unmigrated-MDP2"),
+    ],
+)
+def test_resolvers_look_mdp2_tasks_up_under_the_task_they_migrate(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    resolver: str,
+    task_name: str,
+    kwargs: dict[str, str],
+    expected: str,
+) -> None:
+    """Test that an MDP2 task requests the checkpoint of the task it migrates unless its registration names another."""
+    from isaaclab_rl.entrypoints import common
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(gym.registry, "Isaac-Task", EnvSpec("Isaac-Task", entry_point="module:Env"))
+    monkeypatch.setitem(gym.registry, task_name, EnvSpec(task_name, entry_point="module:Env", kwargs=kwargs))
+    monkeypatch.setattr(pretrained_checkpoint, "ISAACLAB_NUCLEUS_DIR", "omniverse://IsaacLab")
+    requested = []
+
+    def _retrieve_file_path(remote_path: str, download_dir: str) -> str:
+        requested.append(remote_path)
+        raise FileNotFoundError(remote_path)
+
+    monkeypatch.setattr(pretrained_checkpoint, "retrieve_file_path", _retrieve_file_path)
+    if resolver == "resolve_published_checkpoint":
+        common.resolve_published_checkpoint("rsl_rl", task_name, _EnvCfg(), "rsl_rl_cfg_entry_point")
+    else:
+        with pytest.raises(FileNotFoundError):
+            common.resolve_play_checkpoint(None, "rsl_rl", task_name, _EnvCfg(), "rsl_rl_cfg_entry_point")
+
+    assert requested == [f"omniverse://IsaacLab/PretrainedCheckpoints/rsl_rl/{expected}_physx_none_rsl_rl.pt"]
 
 
 @pytest.mark.parametrize("resolver", ["resolve_published_checkpoint", "resolve_play_checkpoint"])

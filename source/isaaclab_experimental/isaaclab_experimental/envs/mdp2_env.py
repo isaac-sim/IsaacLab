@@ -598,7 +598,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._reward_names = [op.name.split(".", 1)[1] for op in self.mdp.ops[mdp2.Phase.REWARDS]]
         self._termination_names = [op.name.split(".", 1)[1] for op in self.mdp.ops[mdp2.Phase.TERMINATIONS]]
         # The time limit is not an op: whether it ended the last episode of each world is logged under its name.
-        time_limits = [name for name, term in _terminations(cfg.task) if isinstance(term, mdp2.TimeLimit)]
+        time_limits = [name for name, term in _terminations(cfg.task.to_task_cfg()) if isinstance(term, mdp2.TimeLimit)]
         self._time_limit = time_limits[0] if time_limits else None
         if cfg.episode_budget is not None:
             self._init_episode_budget(cfg.episode_budget)

@@ -406,6 +406,11 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
         mesh_prim_paths=["/World/ground"],
         global_world_only=True,
     )
+    # sense only the bodies with colliders: the others never report a contact
+    contact_forces = replace(
+        velocity_env_cfg.MySceneCfg().contact_forces,
+        prim_path="{ENV_REGEX_NS}/Robot/(pelvis|torso_link|.*_ankle_roll_link)",
+    )
     terrain = velocity_env_cfg.MySceneCfg().terrain
     terrain.terrain_generator = G1_ROUGH_TERRAINS_CFG
 

@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 from . import STEPS_PER_ROLLOUT
 
 FOOT_TARGET_HEIGHT = 0.0425
-FALL_THRESHOLD = -math.cos(math.radians(70.0))
 HEAD = slice(
     MICRODUCK_JOINT_NAMES.index(MICRODUCK_HEAD_JOINT_NAMES[0]),
     MICRODUCK_JOINT_NAMES.index(MICRODUCK_HEAD_JOINT_NAMES[-1]) + 1,
@@ -209,11 +208,6 @@ def track_xy(command: torch.Tensor, robot: Articulation) -> torch.Tensor:
     return torch.exp(-((command[:, :2] - actual[:, :2]) / 0.15).square().sum(1)).nan_to_num()
 
 
-def track_yaw(command: torch.Tensor, robot: Articulation) -> torch.Tensor:
-    """Reward world yaw-rate tracking with a 0.35 rad/s tolerance."""
-    return torch.exp(-((command[:, 2] - robot.data.root_link_ang_vel_w.torch[:, 2]) / 0.35).square()).nan_to_num()
-
-
 def speed(command: torch.Tensor) -> torch.Tensor:
     """Combine planar speed and absolute yaw rate for the standing test."""
     return command[:, :2].norm(dim=1) + command[:, 2].abs()
@@ -297,21 +291,6 @@ def bias_penalty(steps: torch.Tensor) -> torch.Tensor:
     return schedule(steps, 0.0, ((600, 1.0), (1000, 2.0), (1500, 3.0)))
 
 
-def base_lin_vel(robot: Articulation) -> torch.Tensor:
-    """Return body-frame linear velocity in m/s."""
-    return robot.data.root_lin_vel_b.torch
-
-
-def base_ang_vel(robot: Articulation) -> torch.Tensor:
-    """Return body-frame angular velocity in rad/s."""
-    return robot.data.root_ang_vel_b.torch
-
-
-def projected_gravity(robot: Articulation) -> torch.Tensor:
-    """Return the unit gravity vector in the body frame."""
-    return robot.data.projected_gravity_b.torch
-
-
 def foot_contact(forces: torch.Tensor) -> torch.Tensor:
     """Flag each foot with nonzero net contact force."""
     return (forces.norm(dim=-1) > 0).float()
@@ -325,17 +304,6 @@ def foot_contact_forces(forces: torch.Tensor) -> torch.Tensor:
 def upright(robot: Articulation) -> torch.Tensor:
     """Reward alignment of the trunk with gravity."""
     return torch.exp(-robot.data.projected_gravity_b.torch[:, :2].square().sum(1) / 0.05).nan_to_num()
-
-
-def body_ang_vel(robot: Articulation) -> torch.Tensor:
-    """Penalize local roll and pitch rates, including during tilted turns."""
-    return robot.data.root_ang_vel_b.torch[:, :2].square().sum(1).nan_to_num(posinf=0.0)
-
-
-def dof_pos_limits(pos: torch.Tensor, limits: torch.Tensor) -> torch.Tensor:
-    """Sum joint excursions outside soft limits in radians."""
-    lower, upper = limits.unbind(-1)
-    return ((lower - pos).relu() + (pos - upper).relu()).sum(dim=1).nan_to_num(posinf=0.0)
 
 
 def supported_swing(air: torch.Tensor, contact: torch.Tensor, moving: torch.Tensor) -> torch.Tensor:
@@ -361,11 +329,6 @@ def foot_slip(speed: torch.Tensor, contact: torch.Tensor, moving: torch.Tensor) 
 def head_pose_tracking(error: torch.Tensor) -> torch.Tensor:
     """Reward head tracking within a 0.5 rad tolerance."""
     return torch.exp(-(error / 0.5).square()).mean(1).nan_to_num()
-
-
-def fell_over(robot: Articulation) -> torch.Tensor:
-    """Terminate worlds tilted more than 70 degrees from upright."""
-    return robot.data.projected_gravity_b.torch[:, 2] > FALL_THRESHOLD
 
 
 def nan_state(
