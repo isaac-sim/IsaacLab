@@ -47,7 +47,7 @@ import torch
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
-from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
+from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg, step_without_reset
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
@@ -451,6 +451,7 @@ def create_environment_config(
     recorder_cfg.dataset_filename = output_file_name
     recorder_cfg.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
 
+    env_cfg.step_fn = step_without_reset
     return env_cfg, success_term, teleop_cfg, selected_cameras, recorder_cfg
 
 
@@ -945,7 +946,7 @@ def record_demos(
 
     # Create environment
     try:
-        env = gym.make(args_cli.task, cfg=env_cfg, auto_reset=False).unwrapped
+        env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
     except Exception as e:
         logger.error(f"Failed to create environment: {e}")
         exit(1)
@@ -994,7 +995,7 @@ def _record_ovxr_demos(
             renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
         )
         try:
-            env = gym.make(args_cli.task, cfg=env_cfg, auto_reset=False).unwrapped
+            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
         except Exception:
             # Cleanup below keeps this error; the command must not report success.
             logger.exception("Failed to create environment")

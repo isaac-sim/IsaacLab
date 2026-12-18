@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
+from types import MethodType
 from typing import Any, ClassVar
 
 import gymnasium as gym
@@ -20,6 +21,34 @@ from .manager_based_env import ManagerBasedEnv
 from .manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
 
 logger = logging.getLogger(__name__)
+
+
+def step_without_reset(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Step that leaves ended episodes unreset, for a recording workflow's :attr:`~ManagerBasedRLEnvCfg.step_fn`.
+
+    The workflow captures and exports each ended episode, then resets it.
+
+    Args:
+        env: Environment being recorded.
+        action: Batched actions with shape (num_envs, action_dim).
+
+    Returns:
+        Observations, rewards, terminated and truncated flags, and extras of the transition.
+    """
+    env.step_physics(action)
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
@@ -69,7 +98,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         render_mode: str | None = None,
         *,
         compute_final_obs: bool = False,
-        auto_reset: bool = True,
         **kwargs,
     ):
         """Initialize the environment.
@@ -79,11 +107,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
             compute_final_obs: Capture terminal observations before resets for the rollout consumer.
-            auto_reset: Reset terminated, truncated and visualizer-requested environments inside :meth:`step`.
-                Recording workflows pass False so they can capture and export an episode before resetting it.
         """
         self.compute_final_obs = compute_final_obs
-        self.auto_reset = auto_reset
         # -- counter for curriculum
         self.common_step_counter = 0
 
@@ -101,7 +126,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         #    produced video matches the simulation
         self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
-        if not auto_reset:
+        if self.cfg.step_fn is not None:
+            self.step = MethodType(self.cfg.step_fn, self)
+            # A custom step owns resets; the default step's Gym metadata no longer applies.
             self.metadata.pop("autoreset_mode", None)
         logger.info("Completed setting up the environment...")
 
@@ -230,9 +257,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # External truncations belong to the transition, not the task outcomes used during reset.
         truncated = self.reset_time_outs
         # Resolve automatic and visualizer-requested resets before capturing or changing state.
-        if not self.auto_reset:
-            reset_env_ids = []
-        elif self.sim.consume_reset_request():
+        if self.sim.consume_reset_request():
             truncated = truncated | ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
         else:

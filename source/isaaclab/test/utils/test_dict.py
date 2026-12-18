@@ -73,6 +73,11 @@ def test_update_class_from_dict_keeps_callable_string_lazy():
     dict_utils.update_class_from_dict(cfg, {"class_type": "math:sin"})
 
     assert isinstance(cfg.class_type, string_utils.ResolvableString)
+    # Optional callables must also work when introduced by a config update, without eager imports.
+    cfg.optional = None
+    dict_utils.update_class_from_dict(cfg, {"optional": "math:cos"})
+    assert isinstance(cfg.optional, string_utils.ResolvableString)
+    assert cfg.optional(0.0) == 1.0
     # Runtime use still resolves correctly.
     assert pytest.approx(cfg.class_type(0.0), rel=0.0, abs=1e-9) == 0.0
     existing = string_utils.ResolvableString("math:cos")

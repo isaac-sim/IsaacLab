@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING
 import gymnasium as gym
 import torch
 
+from isaaclab.envs import step_without_reset
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
@@ -148,6 +149,7 @@ def main():
 
         # Disable all termination terms
         env_cfg.terminations = None
+        env_cfg.step_fn = step_without_reset
 
         recorder_cfg = EpisodeRecorderCfg()
         recorder_cfg.dataset_export_dir_path = output_dir
@@ -174,7 +176,7 @@ def annotate_dataset(
 
     with ExitStack() as cleanup:
         # create environment from loaded config
-        env: ManagerBasedRLMimicEnv = gym.make(env_cfg.env_name, cfg=env_cfg, auto_reset=False).unwrapped
+        env: ManagerBasedRLMimicEnv = gym.make(env_cfg.env_name, cfg=env_cfg).unwrapped
         cleanup.callback(env.close)
         recorder = EpisodeRecorder(
             recorder_cfg, env.num_envs, env.device, env_name=env_cfg.env_name, env_metadata=get_episode_metadata(env)

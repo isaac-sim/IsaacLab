@@ -134,7 +134,9 @@ def run_export(
 
 
 def configure_export_env(env_cfg: Any) -> None:
-    """Omit training terms before environment construction.
+    """Select the explicit export step and omit training terms before environment construction.
+
+    Direct environments retain their own annotated step implementation.
 
     Args:
         env_cfg: Task configuration used to construct the export environment.
@@ -142,6 +144,9 @@ def configure_export_env(env_cfg: Any) -> None:
     from isaaclab.envs import ManagerBasedRLEnvCfg
 
     if isinstance(env_cfg, ManagerBasedRLEnvCfg):
+        from isaaclab.utils.leapp.export_annotator import step_for_export
+
+        env_cfg.step_fn = step_for_export
         env_cfg.rewards = {}
         env_cfg.terminations = {}
         env_cfg.curriculum = {}

@@ -75,6 +75,7 @@ import gymnasium as gym
 import numpy as np
 import torch
 
+from isaaclab.envs import step_without_reset
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
@@ -338,6 +339,7 @@ def main():
 
     # data generator is in charge of resetting the environment
     env_cfg.terminations = None
+    env_cfg.step_fn = step_without_reset
 
     env_cfg.observations.policy.concatenate_terms = False
 
@@ -373,7 +375,7 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, recorder_cfg, clean
     num_envs = args_cli.num_envs
 
     # create environment
-    env = gym.make(args_cli.task, cfg=env_cfg, auto_reset=False)
+    env = gym.make(args_cli.task, cfg=env_cfg)
     cleanup.callback(env.close)
     recorder = EpisodeRecorder(
         recorder_cfg,
