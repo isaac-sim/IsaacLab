@@ -28,15 +28,9 @@ train with RSL-RL:
    uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp \
        --checkpoint latest --viz newton
 
-``Isaac-Pour-Franka-MDP2`` couples MJWarp to the Newton MPM solver. At training startup,
-``mdp.FromTask`` generates starts for eight stages and ``mdp.FromSources`` combines them into
-2,048 shared starts. MPM scenes generate starts eagerly so Newton can initialize the grid
-before the training step replays as a CUDA graph. Playback draws uniformly from 32 table starts. An optional
-:ref:`Franka Pour reset file <franka-pour-reset-artifact>` replaces either set through ``mdp.FromFile``.
-
-Each reset restores the robot and cups before refilling the source cup. Bind an MPM object with
-``media = mdp2.Entity("media")``. Terms read or write ``media.particle_pos_w`` [m] and ``media.particle_vel_w`` [m/s]
-as world-frame ``wp.vec3f`` arrays indexed by world and particle. Use ``separate_worlds=True`` for independent resets.
+Bind an MPM object with ``media = mdp2.Entity("media")``. Terms read or write ``media.particle_pos_w`` [m] and
+``media.particle_vel_w`` [m/s] as world-frame ``wp.vec3f`` arrays indexed by world and particle. Use
+``separate_worlds=True`` for independent resets.
 
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
