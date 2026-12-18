@@ -33,7 +33,7 @@ import warp as wp  # noqa: E402
 from isaaclab_visualizers.newton import NewtonGLBackendCfg  # noqa: E402
 from rendering_runtime import build_rendering_scene
 from rendering_scene_cfgs import CartpoleRenderingSceneCfg
-from visualizer_checks import changed_pixels, check_motion_and_pause
+from visualizer_checks import changed_pixels, check_motion_and_pause, press_button
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg  # noqa: E402
@@ -221,8 +221,16 @@ def test_newton_rtx_motion_pause_and_markers(caplog: pytest.LogCaptureFixture, m
             visualizer.step(0.0)
             return visualizer.render_rgb_array()
 
+        # A paused viewer must pick up marker edits without capturing a new frame on idle steps.
+        press_button(visualizer._viewer, "Pause Simulation")
         hidden_frame = _capture(False)
+        viewer_camera = visualizer.current_image_view.camera
+        frame_before_idle = viewer_camera.frame.torch.clone()
+        visualizer.step(0.0)
+        visualizer.render_rgb_array()
+        torch.testing.assert_close(viewer_camera.frame.torch, frame_before_idle)
         shown_frame = _capture(True)
+        press_button(visualizer._viewer, "Resume Simulation")
         assert changed_pixels(hidden_frame, shown_frame) > 100
         red = (shown_frame[..., 0] > 50) & (shown_frame[..., 0] > 1.5 * shown_frame[..., 1])
         red &= shown_frame[..., 0] > 1.5 * shown_frame[..., 2]

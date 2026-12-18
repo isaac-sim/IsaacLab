@@ -1801,7 +1801,10 @@ class NewtonVisualizerBase(BaseVisualizer):
             return
         self._sim_time += dt
         if self._runtime_headless:
-            self.current_image_view.invalidate()
+            # A paused RTX view treats invalidation as a request for a new camera sample.
+            # Still check for camera and overlay edits on the next read.
+            if not (dt == 0.0 and self.rtx_rendering and self.is_training_paused()):
+                self.current_image_view.invalidate()
             self._last_render_step = -1
             return
         now = time.monotonic()
