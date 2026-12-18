@@ -351,10 +351,15 @@ def add_connectors(
     *,
     grasp_body_patterns: tuple[str, ...] = (),
     rigid_connector_contact_stiffness: float = 1.0e5,
+    socket_offsets: tuple[float, ...] = (0.0,),
+    feedback: bool = False,
+    bend_twist_scale: float = 1.0,
 ) -> None:
     """Add physical connector shapes to native end bodies before model finalization.
 
-    Both registered workcell sockets own their contacts independently of the goal.
+    Each pair of sockets has a lateral offset [m]. With feedback enabled,
+    the plug owns contacts inside the housing and the rod starts bending outside.
+    The relative bend and twist scale applies to each rod joint.
     ``rigid_connector_contact_stiffness`` tunes only the MJWarp housing's
     ordinary contacts [N/m]; the spring clip and native VBD path are unchanged.
     """
@@ -385,7 +390,7 @@ def add_connectors(
     joint = builder.add_joint_fixed(parent=-1, child=fixtures, label=f"{env_root}/Fixtures/fixed")
     builder.add_articulation([joint], label=f"{env_root}/Fixtures/articulation")
     _assign_fixed_fixtures(builder, world_idx, env_root, fixtures)
-    add_rack_colliders(builder, fixtures, env_position, env_rotation)
+    add_rack_colliders(builder, fixtures, env_position, env_rotation, socket_offsets)
     start, end = int(builder._curve_body_start[group]), int(builder._curve_body_end[group])
     matches = [
         body
@@ -400,6 +405,9 @@ def add_connectors(
     builder.body_flags[start] = int(newton.BodyFlags.KINEMATIC)
     builder.body_inv_mass[start] = 0.0
     builder.body_inv_inertia[start] = wp.mat33(0.0)
+    if feedback:
+        for shape in builder.body_shapes[start]:
+            builder.shape_flags[shape] &= ~int(newton.ShapeFlags.COLLIDE_SHAPES)
     _filter_terminal_rod_contacts(builder, start, grasp_body_patterns)
     latch_bodies = [
         body
@@ -476,5 +484,13 @@ def add_connectors(
         dof = int(builder.joint_qd_start[joint])
         # Native rod material axes: shear X/Y, stretch Z, bend X/Y, twist Z.
         builder.joint_target_kd[dof : dof + 6] = [0.01, 0.01, 0.01, 0.02, 0.02, 0.02]
+        if bend_twist_scale != 1.0:
+            for axis in range(dof + 3, dof + 6):
+                builder.joint_target_ke[axis] *= bend_twist_scale
+        if feedback and builder.joint_parent[joint] == start:
+            # Limit the stiffness [N/m] and angular damping [N m s/rad] at the
+            # first exposed joint for the staggered rigid/VBD force exchange.
+            builder.joint_target_ke[dof : dof + 3] = [5600.0, 5600.0, 20000.0]
+            builder.joint_target_kd[dof + 3 : dof + 6] = [0.0003, 0.0003, 0.0001]
     # The far plug is already latched; the loose connector and spans are dynamic.
     _pin_seated_tail(builder, end - 1)

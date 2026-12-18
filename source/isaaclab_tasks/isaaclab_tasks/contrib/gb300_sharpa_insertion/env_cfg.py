@@ -165,6 +165,12 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
     tcp_body_name: str = RIZON_SHARPA_END_EFFECTOR_BODY_NAME
     target_socket_position_e: tuple[float, float, float] = SOCKET_POSITION_E
     """Target socket origin in environment coordinates [m]."""
+    socket_offsets: tuple[float, ...] = (0.0,)
+    """Lateral offsets for matched upper and lower ports [m]."""
+    cable_feedback: bool = False
+    """Return the exterior rod's reaction to the plug and enable contact on tucked fingers."""
+    bend_twist_scales: tuple[float, ...] = (1.0,)
+    """Relative cable bending and torsion stiffness, cycled across worlds."""
     grasp_body_patterns: tuple[str, ...] = (
         "right_hand_C_MC",
         "right_thumb_",
@@ -214,11 +220,15 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
         self.sim.physics.collision_cfg.contact_matching = "latest"
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(0.92, -0.02, 2.22), lookat=(0.52, 0.30, 2.075), focal_length=22.0)
         # Millimeter-scale grasps do not need the default 10 mm search halo.
-        self.scene.robot.spawn.collision_props = {
-            "/.*": [NewtonCollisionCfg(contact_gap=0.001)],
-            # Tucked digits are visual-only for this three-finger scripted pinch.
-            "/right_(?:ring|pinky)_.*/.*": [sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)],
-        }
+        collisions = {"/.*": [NewtonCollisionCfg(contact_gap=0.001)]}
+        if self.cable_feedback:
+            # The free jacket sweeps over the tucked fingers during pickup.
+            cable = self.sim.physics.solver_cfg.entries[1]
+            cable.solver_cfg.class_type = "isaaclab_tasks.contrib.gb300_sharpa_insertion.feedback:FeedbackSolver"
+        else:
+            # Tucked digits are visual-only for the three-finger scripted pinch.
+            collisions["/right_(?:ring|pinky)_.*/.*"] = [sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)]
+        self.scene.robot.spawn.collision_props = collisions
         for name in ("right_thumb", "right_fingers"):
             actuator = self.scene.robot.actuators[name]
             actuator.stiffness = 96.0

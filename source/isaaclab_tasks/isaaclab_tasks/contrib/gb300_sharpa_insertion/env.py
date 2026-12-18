@@ -43,6 +43,9 @@ class GB300SharpaInsertionEnv(ManagerBasedEnv):
                 world_idx,
                 env_position,
                 env_rotation,
+                socket_offsets=self.cfg.socket_offsets,
+                feedback=self.cfg.cable_feedback,
+                bend_twist_scale=self.cfg.bend_twist_scales[world_idx % len(self.cfg.bend_twist_scales)],
                 grasp_body_patterns=self.cfg.grasp_body_patterns,
                 rigid_connector_contact_stiffness=self.cfg.rigid_connector_contact_stiffness,
             )

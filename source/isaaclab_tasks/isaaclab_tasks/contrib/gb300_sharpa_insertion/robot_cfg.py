@@ -47,6 +47,24 @@ CLOSE_HAND_RAD = (
 )
 
 
+OPEN_HAND_RAD = (
+    0.70216371,
+    -0.13133197,
+    0.77240945,
+    -0.17230791,
+    0.00004912,
+    0.78591669,
+    -0.03844880,
+    0.86681288,
+    0.12026159,
+    1.22023412,
+    -0.13107619,
+    0.37545449,
+    0.70664729,
+    *CLOSE_HAND_RAD[13:],
+)
+
+
 def rizon_sharpa_articulation_cfg() -> ArticulationCfg:
     """Return the fixed-base arm and 22-DoF hand in the collision-checked pregrasp."""
     return ArticulationCfg(
