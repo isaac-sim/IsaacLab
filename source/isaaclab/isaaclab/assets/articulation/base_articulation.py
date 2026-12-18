@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import warnings
 from abc import abstractmethod
 from collections.abc import Sequence
@@ -405,7 +406,8 @@ class BaseArticulation(AssetBase):
 
         Newton loads a joint with degrees of freedom between the world and a body, such as a cart's slider, as regular
         joints; PhysX-based backends drop its degrees of freedom, so they call this before building their view. It
-        checks the first prim the asset's path matches, as every clone is the same.
+        checks the first prim the asset's path matches, as every clone is the same, and with
+        :attr:`~isaaclab.assets.ArticulationCfg.articulation_root_prim_path` only the articulation that path selects.
 
         Raises:
             ValueError: If an enabled articulation joint with degrees of freedom has a rigid body on one end only.
@@ -418,6 +420,9 @@ class BaseArticulation(AssetBase):
         if not matches:
             return
         stage = matches[0][0].GetStage()
+        # A joint belongs to the selected articulation if it is the selected prim or its body sits under it.
+        selected = self.cfg.articulation_root_prim_path
+        in_scope = re.compile(re.escape(str(matches[0][0].GetPath())) + selected + "(/|$)").match if selected else None
 
         def body(rel):
             targets = rel.GetTargets()
@@ -430,9 +435,12 @@ class BaseArticulation(AssetBase):
             if not joint or not joint.GetJointEnabledAttr().Get() or joint.GetExcludeFromArticulationAttr().Get():
                 continue
             ends = body(joint.GetBody0Rel()), body(joint.GetBody1Rel())
-            if (ends[0] is None) != (ends[1] is None) and _has_dofs(prim):
+            if (ends[0] is None) == (ends[1] is None) or not _has_dofs(prim):
+                continue
+            base = ends[0] or ends[1]
+            if not in_scope or in_scope(str(prim.GetPath())) or in_scope(str(base.GetPath())):
                 raise ValueError(
-                    f"Joint '{prim.GetPath()}' attaches '{(ends[0] or ends[1]).GetPath()}' to the world with degrees"
+                    f"Joint '{prim.GetPath()}' attaches '{base.GetPath()}' to the world with degrees"
                     " of freedom, which PhysX-based backends drop. Fix an anchor body to the world with a fixed joint"
                     " that carries the articulation root schema, and connect the base to the anchor through this"
                     " joint, as Isaac Lab's cartpole does with its rail."
