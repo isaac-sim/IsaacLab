@@ -1298,8 +1298,8 @@ def push_by_setting_velocity(
 
     # velocities
     vel_w = asset.data.root_vel_w.torch[env_ids]
-    # sample random velocities
-    vel_w += math_utils.sample_uniform_from_ranges(
+    # sample random velocities, out of place: with all environments, vel_w is a view of the asset's buffer
+    vel_w = vel_w + math_utils.sample_uniform_from_ranges(
         velocity_range, ("x", "y", "z", "roll", "pitch", "yaw"), vel_w.shape[:-1], device=asset.device
     )
     # set the velocities into the physics simulation

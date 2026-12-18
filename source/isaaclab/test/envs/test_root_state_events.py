@@ -85,3 +85,12 @@ def test_push_by_setting_velocity_follows_range_edits():
     velocity_range["x"] = (-2.0, -2.0)
     push_by_setting_velocity(env, env_ids, velocity_range)
     torch.testing.assert_close(asset.written["vel"][:, 0], torch.full((env.num_envs,), -2.0, device=device))
+
+
+def test_push_by_setting_velocity_leaves_the_read_velocity():
+    """Pushing every environment writes the new velocity without editing the asset's velocity buffer."""
+    env, asset = _make_env("cpu")
+    push_by_setting_velocity(env, slice(None), {"x": (1.0, 1.0)})
+    assert (asset.written["vel"][:, 0] == 1.0).all()
+    # with slice(None) the term reads a view of this buffer, which a backend may never refresh
+    assert (asset.data.root_vel_w.torch == 0.0).all()
