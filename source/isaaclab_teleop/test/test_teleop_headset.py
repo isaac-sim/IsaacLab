@@ -45,7 +45,8 @@ XR = OvLibrariesXrCfg()
 
 class Session:
     """Stands in for an :class:`~isaaclab_teleop.OvLibrariesXrSession`: it creates the simulation, takes a scene
-    once it turned ``busy`` offers away, and logs what it is asked, as the device does, in ``log``."""
+    once it turned ``busy`` offers away, which places the anchor of the device that borrows it, and logs what it is
+    asked, as the device does, in ``log``."""
 
     def __init__(self, sim_cfg: SimulationCfg, cfg: OvLibrariesXrCfg, log: list[str]) -> None:
         self.simulation_context = SimulationContext(sim_cfg)
@@ -60,6 +61,7 @@ class Session:
     def start_render_worker(self, env: MDP2XrEnv, **options: Any) -> bool:
         self.log.append("renderer")
         self.renderer = {"env": env, **options}
+        self.anchor = options["external_anchor_state"]
         return True
 
     def request_render(self, scene: tuple[int, int], *, force: bool = False) -> int | None:
@@ -68,6 +70,7 @@ class Session:
         if self.busy:
             self.busy -= 1
             return None
+        self.anchor.placed = True
         return len(self.physics_steps)
 
     def report_host_timing(self, physics_step: int, physics_dt: float) -> None:
@@ -85,18 +88,23 @@ class Session:
 
 class Device:
     """Stands in for an :class:`~isaaclab_teleop.IsaacTeleopDevice` that borrows a headset session: each poll plays
-    the next ``(action, events)`` frame, and the last one again from then on."""
+    the next ``(action, events)`` frame, and the last one again from then on. As a device with an anchor that
+    follows the scene, it cannot be polled after a reset until the session took a scene, which places the anchor."""
 
     session_cleanup_failed = False
     xr_render_anchor_path = "/World/XRAnchor"
     target_frame_prim_path = "/World/envs/env_0/Robot"
     required_openxr_extensions = ("XR_EXT_hand_tracking",)
-    external_anchor_state = None
 
     def __init__(self, frames: list[tuple[torch.Tensor | None, ControlEvents]], log: list[str]) -> None:
         self.frames, self.polls, self.log = frames, 0, log
         self.targets: list[np.ndarray | None] = []  # The frame that each poll's targets were relative to
         self.last_control_events = RUNNING
+        self.placed = False  # Whether the anchor has a pose of the scene since the last reset
+
+    @property
+    def external_anchor_state(self) -> "Device":
+        return self
 
     def __enter__(self) -> None:
         self.log.append("device entered")
@@ -109,11 +117,15 @@ class Device:
 
     def notify_reset(self) -> None:
         self.log.append("notify_reset")
+        self.placed = False
 
     def reset(self) -> None:
         self.log.append("reset")
+        self.placed = False
 
     def advance(self, target_T_world: np.ndarray | None = None) -> torch.Tensor | None:
+        if not self.placed:
+            raise RuntimeError("The anchor has no pose of the scene since the reset.")
         self.log.append("poll")
         self.targets.append(target_T_world)
         action, self.last_control_events = self.frames[min(self.polls, len(self.frames) - 1)]
@@ -165,8 +177,9 @@ def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
         assert session.renderer["env"] is env
         assert session.renderer["tracking_anchor_path"] == device.xr_render_anchor_path
         assert session.renderer["required_openxr_extensions"] == device.required_openxr_extensions
-        # The device is polled once the session took the first scene, then until the operator starts.
-        waited = ["scene!", "scene!", "scene!", "notify_reset", "poll", "scene", "poll"]
+        # The device is told of the episode's start, and is polled once the session took the first scene, which
+        # places its anchor, then until the operator starts.
+        waited = ["notify_reset", "scene!", "scene!", "scene!", "poll", "scene", "poll"]
         assert log == ["device entered", "renderer", *waited, "scene", "frame"]
         assert all(target is session.target for target in device.targets)
         assert session.physics_steps[-1] > session.physics_steps[-2]  # The scene that the step left
@@ -176,7 +189,7 @@ def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
         env.step(action)  # The operator asks for a reset: the step runs with the last action
         env.step(action)  # The worlds reset where this step starts
         # The scene that a step left is shown once, when the step ends, and not again where the next one starts.
-        assert log == ["poll", "scene", "frame", "reset", "scene!", "notify_reset", "poll", "scene", "frame"]
+        assert log == ["poll", "scene", "frame", "reset", "notify_reset", "scene!", "poll", "scene", "frame"]
         assert (env.state.actions.torch == 0.25).all() and env.episode_length_buf.tolist() == [1]
 
         signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
