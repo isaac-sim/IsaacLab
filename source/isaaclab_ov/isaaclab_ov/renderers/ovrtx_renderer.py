@@ -2372,9 +2372,12 @@ class OVRTXRenderer(BaseRenderer):
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
         products = self.backend.render_products.copy()
-        # OVRTX uses the step delta only for temporal effects such as motion blur and motion
-        # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_visualization_dt()
+        # A viewer can pause simulation without calling sim.pause(). Keep redrawing the
+        # camera in either case, but do not advance OVRTX's shared sensor clock.
+        paused = (not self._sim.is_playing() and not self._sim.is_stopped()) or any(
+            viz.is_training_paused() and viz.is_running() for viz in self._sim.visualizers
+        )
+        delta_time = 0.0 if paused else self._sim.get_visualization_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:

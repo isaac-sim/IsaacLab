@@ -198,6 +198,9 @@ def _simulation_registry(monkeypatch):
     registry = []
     sim = types.SimpleNamespace(
         device="cpu",
+        is_playing=lambda: True,
+        is_stopped=lambda: False,
+        visualizers=[],
         cfg=types.SimpleNamespace(physics=types.SimpleNamespace(mesh_variant_source_root=None)),
         _backend_registry=registry,
         _render_context=RenderContext(registry),
@@ -538,6 +541,37 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     else:
         assert "ordinal" not in submissions[0]
         assert not published_ordinals
+
+
+def test_ovrtx_camera_redraws_preserve_time_during_simulation_pause(monkeypatch):
+    """A paused redraw still submits a frame. Pausing only the display leaves the sensor clock running."""
+    renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[("auto", 64)])
+    (path,) = renderer._camera_render_data
+    step = renderer.backend.renderer.step
+    step.return_value = {_single_render_product(camera).path: types.SimpleNamespace(frames=[object()])}
+
+    sim = SimulationContext.instance()
+    viewer = MagicMock()
+    viewer.is_running.return_value = True
+    viewer.is_training_paused.return_value = True
+    viewer.is_rendering_paused.return_value = False
+    sim.visualizers.append(viewer)
+    renderer.render(path)
+    viewer.is_training_paused.return_value = False
+    viewer.is_rendering_paused.return_value = True
+    renderer.render(path)
+    sim.visualizers.clear()
+    sim.is_playing = lambda: False
+    renderer.render(path)
+    sim.is_playing = lambda: True
+    renderer.render(path)
+
+    assert [submission.kwargs["delta_time"] for submission in step.call_args_list] == [
+        0.0,
+        _RENDERING_DT,
+        0.0,
+        _RENDERING_DT,
+    ]
 
 
 def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
