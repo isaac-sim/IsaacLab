@@ -124,18 +124,14 @@ class _PathRecorder:
 
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
-    renderer = OVRTXRenderer.__new__(OVRTXRenderer)
+    sim = SimpleNamespace(device="cpu", get_visualization_dt=lambda: 1.0 / 60.0, get_scene_data_provider=lambda: None)
+    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=sim)
     renderer.backend = SimpleNamespace(
         render_products=set(), unrendered={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
     )
     renderer.scene = renderer.backend
     renderer._initialized_scene = True
-    renderer._needs_transform_initialization = False
     renderer.backend.renderer = _NativeRecorder(events)
-    renderer._visual_material_writer_ref = None
-    renderer.cfg = OVRTXRendererCfg()
-    renderer._sim = SimpleNamespace(get_rendering_dt=lambda: 1.0 / 60.0)
-    renderer._camera_render_data = {}
     if use_ovstage:
         from isaaclab_ov.stage import OvstageBackend
 
@@ -245,7 +241,7 @@ def test_render_publishes_and_drains_material_writes_at_backend_boundary(use_ovs
 
     writer = Writer()
     renderer._visual_material_writer_ref = lambda: writer
-    renderer.render_batch(paths)
+    renderer.render(*paths)
 
     assert events == expected_events
 

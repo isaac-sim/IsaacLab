@@ -54,7 +54,7 @@ from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
 from .ovphysx_manager_cfg import DEFAULT_COOKED_COLLIDER_CACHE_DIR, OvPhysxBackendCfg
-from .schemas import PHYSX_INVERT_COLLISION_GROUPS, physx_schema_paths
+from .schemas import physx_schema_paths
 
 if TYPE_CHECKING:
     from isaaclab.scene_data.deformable_discovery import DeformableStageEntry
@@ -62,6 +62,14 @@ if TYPE_CHECKING:
     from .ovphysx_manager_cfg import OvPhysxCfg
 
 __all__ = ["OvPhysxManager", "OvPhysxSceneDataBackend"]
+
+
+def _wait_for_completion(physx: ovphysx.PhysX, receipt: Any) -> None:
+    """Wait for an OvPhysX 1.0 operation or a task from an earlier runtime."""
+    if hasattr(physx, "wait_op"):
+        physx.wait_op(receipt)
+    else:
+        physx.wait_task(receipt)
 
 
 @contextmanager
@@ -321,9 +329,6 @@ class OvPhysxBackend:
         if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
             ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
-        cache_dir = cfg.cooked_collider_cache_dir
-        if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
-            cache_dir = _prepare_default_cache_dir(cache_dir)
         carbonite_overrides = {
             "/physics/physxDispatcher": True,
             "/physics/updateToUsd": False,
@@ -333,12 +338,28 @@ class OvPhysxBackend:
         }
         if is_gpu:
             carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
+
+        cache_in_config = hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir")
+        cache_key = GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
+        cache_dir = cfg.cooked_collider_cache_dir
+        # An existing process cache takes precedence. Do not prepare a directory the runtime will ignore.
+        if not cache_in_config and cache_dir is not None and ovphysx.get_global_config(cache_key) is not None:
+            cache_dir = None
+        if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
+            cache_dir = _prepare_default_cache_dir(cache_dir)
+        if cache_in_config:
+            config = ovphysx.PhysXConfig(
+                num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
+            )
+        else:
+            # OvPhysX 1.0 defaults to eight solver threads and fixes the process cache at first startup.
+            if cache_dir is not None:
+                ovphysx.set_global_config(cache_key, cache_dir)
+            config = ovphysx.PhysXConfig(carbonite_overrides=carbonite_overrides)
         # CPU scenes select CPU dynamics through their scene attributes (see _set_scene_dynamics_device).
         # OVPhysX's process-wide CPU-only mode is irreversible and would block later CUDA scenes.
         self.physx = ovphysx.PhysX(
-            config=ovphysx.PhysXConfig(
-                num_threads=8, cooked_collider_cache_dir=cache_dir, carbonite_overrides=carbonite_overrides
-            ),
+            config=config,
             active_cuda_gpus=cfg.device.removeprefix("cuda:") if is_gpu else None,
         )
         self.scene = scene
@@ -358,7 +379,7 @@ class OvPhysxBackend:
                 self.rigid_body_view.destroy()
                 self.rigid_body_view = None
             OvPhysxView._close_all_for(self.physx)
-            self.physx.wait_task(self.physx.detach_ovstage())
+            _wait_for_completion(self.physx, self.physx.detach_ovstage())
             self.scene.reset()
             self.stage = None
         if self.scene is None:
@@ -370,7 +391,7 @@ class OvPhysxBackend:
                 operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
                 # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
                 self.stage = self.scene.stage
-            self.physx.wait_task(operation)
+            _wait_for_completion(self.physx, operation)
         except Exception:
             if self.owns_scene and self.stage is None:
                 self.scene.close()
@@ -396,7 +417,7 @@ class OvPhysxBackend:
                 OvPhysxView._close_all_for(physx)
             finally:
                 try:
-                    physx.wait_task(physx.detach_ovstage())
+                    _wait_for_completion(physx, physx.detach_ovstage())
                 finally:
                     try:
                         physx.destroy()
@@ -437,11 +458,13 @@ class OvPhysxManager(PhysicsManager):
         """Native resource borrowed from the context registry after warmup."""
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
+        self._last_reset_step: int | None = None
         self._requires_full_stage: bool = False
         self._collision_filter = None
         # Whether the exported full stage still needs the collision policy compiled into it.
         self._compiles_collision_filter = False
         self._clone_recipes: list[CloneRecipe] = []
+        self._clone_sources: dict[str, str] = {}
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
         self.kinematics_dirty: bool = False
@@ -530,21 +553,16 @@ class OvPhysxManager(PhysicsManager):
     def apply_collision_filter(self, plan, policy) -> None:
         from isaaclab.physics import usd_collision_filter  # noqa: PLC0415
 
-        stage = self._sim.stage
         self._collision_filter = policy
-        cause = usd_collision_filter.requires_collider_groups(stage, plan, policy)
+        cause = usd_collision_filter.requires_collider_groups(self._sim.stage, plan, policy)
+        # Otherwise the export groups only the original worlds it imports (all native ID zero). Native IDs isolate
+        # their copies without quadratic broadphase work for overlapping environments.
         self._compiles_collision_filter = cause is not None
-        if cause is None:
-            # USD groups separate original worlds (all native ID zero). Native IDs isolate
-            # their copies without quadratic broadphase work for overlapping environments.
-            usd_collision_filter.author_environment_isolation(
-                stage, self._sim.cfg.physics_prim_path, plan, PHYSX_INVERT_COLLISION_GROUPS
+        if cause is not None:
+            logger.warning(
+                "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
             )
-            return
-        logger.warning(
-            "%s requires full-stage OVPhysX import, which slows startup and disables shared rendering.", cause
-        )
-        self.require_full_stage()
+            self.require_full_stage()
 
     def initialize(self, sim_context: SimulationContext) -> None:
         """Initialize the physics manager with simulation context.
@@ -563,9 +581,29 @@ class OvPhysxManager(PhysicsManager):
         self._requires_full_stage = False
         self._stage_usda = None
         self._clone_recipes = []
+        self._clone_sources.clear()
         # SimulationContext retains this backend; native bindings remain deferred until the first SDP read.
         self._scene_data_backend = OvPhysxSceneDataBackend(self)
         self.kinematics_dirty = False
+
+    def _dynamic_body_flags(self, paths: list[str]) -> np.ndarray:
+        """Read rigid body flags in binding order, once per authored source."""
+        stage = self._sim.stage
+        flags = {}
+        dynamic = np.empty(len(paths), dtype=bool)
+        for i, path in enumerate(paths):
+            # Prefer the closest clone root, even if a broader ancestor was registered later.
+            root = path
+            while root and root not in self._clone_sources:
+                root = root.rpartition("/")[0]
+            source = self._clone_sources[root] + path[len(root) :] if root else path
+            if source not in flags:
+                prim = stage.GetPrimAtPath(source)
+                if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                    raise RuntimeError(f"Could not resolve the USD source of OVPhysX rigid body {path!r}.")
+                flags[source] = not UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Get()
+            dynamic[i] = flags[source]
+        return dynamic
 
     def _register_physics_consumer(self, consumer: Any) -> None:
         """Track native consumers without retaining their lifetime."""
@@ -583,6 +621,13 @@ class OvPhysxManager(PhysicsManager):
             if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
                 callback({})
 
+    def _request_stage_reload(self) -> None:
+        """Reload the stage on the next non-soft reset, discarding the solver's contact history.
+
+        Retain the existing scene data provider so renderers receive the new physics bindings.
+        """
+        self._warmup_done = False
+
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
 
@@ -597,6 +642,13 @@ class OvPhysxManager(PhysicsManager):
         before replacing the attached stage so listeners discard stale bindings.
         """
         if not soft:
+            # Ordinary resets must preserve live contacts and camera leases. Replay
+            # restores poses and velocities but needs fresh solver contacts.
+            if self._cfg.reload_stage_on_reset and self._sim is not None:
+                step = self._sim.get_physics_step_count()
+                if self._last_reset_step is not None and self._last_reset_step != step:
+                    self._request_stage_reload()
+                self._last_reset_step = step
             if not self._warmup_done:
                 if self.backend is not None and self.backend.stage is not None:
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
@@ -665,6 +717,7 @@ class OvPhysxManager(PhysicsManager):
                 self._warmup_done = False
                 self._requires_full_stage = False
                 self._clone_recipes = []
+                self._clone_sources.clear()
                 # Drop the SceneDataBackend: its cached bindings and buffers
                 # belong to the runtime instance just released. The next
                 # SimulationContext re-creates it in initialize().
@@ -739,7 +792,7 @@ class OvPhysxManager(PhysicsManager):
             ).wait()
             scene.commit()
             operation = self.backend.physx.update_from_ovstage(ordinal, ordinal)
-            self.backend.physx.wait_task(operation)
+            _wait_for_completion(self.backend.physx, operation)
 
         # Publish only after successful completion; a failed native update need not be atomic.
         self._gravity = gravity_value
@@ -789,6 +842,8 @@ class OvPhysxManager(PhysicsManager):
 
         self._configure_physics_scenes(sim.stage, sim.cfg.physics_prim_path, self._cfg, ovphysx_device)
 
+        # Both scene plans and direct replication register the actual native destinations here.
+        self._clone_sources = {target: source for source, targets, *_ in self._clone_recipes for target in targets}
         stage_usda, native_clones = _serialize_stage(
             sim.stage,
             self._clone_recipes,
@@ -796,9 +851,9 @@ class OvPhysxManager(PhysicsManager):
             plan,
             filter_render_only=shared_scene is not None,
             preserve_physics_ancestors=shared_scene is not None,
-            # The live stage already isolates worlds unless the policy must be compiled into the export.
-            physics_scene_path=sim.cfg.physics_prim_path if self._compiles_collision_filter else None,
+            physics_scene_path=sim.cfg.physics_prim_path,
             collision_filter=self._collision_filter,
+            compile_collision_filter=self._compiles_collision_filter,
         )
         self._stage_usda = stage_usda
 
@@ -818,7 +873,8 @@ class OvPhysxManager(PhysicsManager):
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
-            self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
+            operation = self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids)
+            _wait_for_completion(self.backend.physx, operation)
 
         # Pinned runtimes need explicit warmup before metadata and binding access, including on CPU.
         # Newer runtimes finish construction and DirectGPU upload in the attach/clone tasks above.

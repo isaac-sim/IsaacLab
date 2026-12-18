@@ -75,7 +75,7 @@ from isaaclab.utils.math import (
 )
 from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg, VisualizerCfg
 
-from isaaclab_tasks.utils import preset, setup_preset_cli
+from isaaclab_tasks.utils import setup_preset_cli
 from isaaclab_tasks.utils.hydra import resolve_task_config
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
@@ -276,15 +276,7 @@ class FoveatedSceneCfg(InteractiveSceneCfg):
     """The cluttered fisheye scene from the foveated camera docs."""
 
     ground = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
-    # Newton cameras read a dome's intensity as linear radiance, while the RTX renderers expect hundreds.
-    light = AssetBaseCfg(
-        prim_path="/World/Light",
-        spawn=preset(
-            default=sim_utils.DomeLightCfg(intensity=1.0),
-            newton_warp=sim_utils.DomeLightCfg(intensity=1.0),
-            ovrtx=sim_utils.DomeLightCfg(intensity=900.0),
-        ),
-    )
+    light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=900.0))
     # Keep one body below the ground for Newton's model.
     anchor = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Anchor",
@@ -843,7 +835,7 @@ def main() -> None:
                 pan = int(viewer.is_key_down("j")) - int(viewer.is_key_down("l"))
                 gaze.steer(tilt * 50 * elapsed, pan * 50 * elapsed)
             scene.update(sim.get_physics_dt())
-            sim.render()
+            sim.step_visualization()
             if viewers:
                 # The comparison is redrawn from the viewer's frame of the eye, only when that frame changes or the
                 # gaze or foveation it overlays does. The viewer keeps showing one frame until the eye moves, its gaze

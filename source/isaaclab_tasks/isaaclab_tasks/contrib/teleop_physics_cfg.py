@@ -57,7 +57,6 @@ class TeleopPhysicsCfg(PresetCfg):
 
     ovphysx = OvPhysxCfg()
     newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
-    physx = ovphysx
     default = ovphysx
 
 

@@ -356,6 +356,7 @@ class PhysxManager(PhysicsManager):
 
         from isaaclab.sim.utils.stage import get_current_stage_id
 
+        sim_context.settings.set_backend(carb.settings.get_settings())
         super().initialize(sim_context)
         self._stage_id = get_current_stage_id()
 

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import functools
+import warnings
 from unittest.mock import Mock
 
 import numpy as np
@@ -195,14 +196,30 @@ def test_reset(monkeypatch):
     sim.forward()
     physics_forward.assert_called_once()
 
-    # enable continuous rendering so step(render=True) renders; step(render=False) must not
     sim.set_setting("/isaaclab/render/rtx_sensors", True)
-    render = Mock(wraps=sim.render)
-    monkeypatch.setattr(sim, "render", render)
-    sim.step(render=False)
-    render.assert_not_called()
-    sim.step(render=True)
-    render.assert_called_once()
+    visualize_step = Mock(wraps=sim.step_visualization)
+    monkeypatch.setattr(sim, "step_visualization", visualize_step)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", category=DeprecationWarning, message=".*render.*visualize.*")
+        sim.step(visualize=False)
+        visualize_step.assert_not_called()
+        sim.step()
+        sim.step(visualize=True)
+    assert visualize_step.call_count == 2
+
+    with pytest.warns(DeprecationWarning, match="visualize"):
+        sim.step(False)
+    with pytest.warns(DeprecationWarning, match="visualize"):
+        sim.step(render=False, visualize=False)
+    assert visualize_step.call_count == 2
+    with pytest.warns(DeprecationWarning, match="visualize"):
+        sim.step(render=True)
+    assert visualize_step.call_count == 3
+
+    physics_steps = sim.get_physics_step_count()
+    with pytest.raises(TypeError, match="conflicting values"):
+        sim.step(render=True, visualize=False)
+    assert sim.get_physics_step_count() == physics_steps
 
 
 """
@@ -359,12 +376,12 @@ def test_multiple_physics_event_callbacks():
 
 
 # ------------------------------------------------------------------
-# render callbacks
+# post-visualization callbacks
 # ------------------------------------------------------------------
 
 
-def test_render_callback_is_invoked_on_render():
-    """Callback registered via add_render_callback fires on every render() call."""
+def test_post_visualization_callback_is_invoked_on_visualization_step():
+    """Both visualization entry points invoke post-visualization callbacks."""
     from unittest.mock import MagicMock, patch
 
     cfg = SimulationCfg(dt=0.01)
@@ -372,11 +389,12 @@ def test_render_callback_is_invoked_on_render():
     sim.reset()
 
     cb = MagicMock()
-    sim.add_render_callback("test_cb", cb)
+    sim.add_post_visualization_callback("test_cb", cb)
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
-        sim.render()
+        sim.step_visualization()
+        with pytest.warns(DeprecationWarning, match="step_visualization"):
+            sim.render(mode=0)
 
     assert cb.call_count == 2
     cb.assert_called_with(None)
@@ -384,7 +402,7 @@ def test_render_callback_is_invoked_on_render():
     SimulationContext.clear_instance()
 
 
-def test_render_callback_ordering():
+def test_post_visualization_callback_ordering():
     """Callbacks fire in ascending order value; lower order fires first."""
     from unittest.mock import patch
 
@@ -393,19 +411,20 @@ def test_render_callback_ordering():
     sim.reset()
 
     call_log: list[str] = []
-    sim.add_render_callback("second", lambda _: call_log.append("second"), order=10)
-    sim.add_render_callback("first", lambda _: call_log.append("first"), order=0)
-    sim.add_render_callback("third", lambda _: call_log.append("third"), order=20)
+    with pytest.warns(DeprecationWarning, match="add_post_visualization_callback"):
+        sim.add_render_callback("second", lambda _: call_log.append("second"), order=10)
+    sim.add_post_visualization_callback("first", lambda _: call_log.append("first"), order=0)
+    sim.add_post_visualization_callback("third", lambda _: call_log.append("third"), order=20)
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+        sim.step_visualization()
 
     assert call_log == ["first", "second", "third"]
 
     SimulationContext.clear_instance()
 
 
-def test_render_callback_replace_on_same_name():
+def test_post_visualization_callback_replace_on_same_name():
     """Re-registering with the same name silently replaces the old callback."""
     from unittest.mock import MagicMock, patch
 
@@ -415,11 +434,11 @@ def test_render_callback_replace_on_same_name():
 
     old_cb = MagicMock()
     new_cb = MagicMock()
-    sim.add_render_callback("cb", old_cb)
-    sim.add_render_callback("cb", new_cb)
+    sim.add_post_visualization_callback("cb", old_cb)
+    sim.add_post_visualization_callback("cb", new_cb)
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+        sim.step_visualization()
 
     old_cb.assert_not_called()
     new_cb.assert_called_once_with(None)
@@ -427,8 +446,8 @@ def test_render_callback_replace_on_same_name():
     SimulationContext.clear_instance()
 
 
-def test_remove_render_callback_stops_invocation():
-    """remove_render_callback prevents a registered callback from firing."""
+def test_remove_post_visualization_callback_stops_invocation():
+    """remove_post_visualization_callback prevents a registered callback from firing."""
     from unittest.mock import MagicMock, patch
 
     cfg = SimulationCfg(dt=0.01)
@@ -436,13 +455,14 @@ def test_remove_render_callback_stops_invocation():
     sim.reset()
 
     cb = MagicMock()
-    sim.add_render_callback("cb", cb)
-    sim.remove_render_callback("cb")
+    sim.add_post_visualization_callback("cb", cb)
+    with pytest.warns(DeprecationWarning, match="remove_post_visualization_callback"):
+        sim.remove_render_callback("cb")
     # removing an unknown name is a no-op
-    sim.remove_render_callback("nonexistent")
+    sim.remove_post_visualization_callback("nonexistent")
 
     with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.render()
+        sim.step_visualization()
 
     cb.assert_not_called()
 

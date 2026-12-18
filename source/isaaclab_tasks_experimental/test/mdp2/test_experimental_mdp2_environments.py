@@ -30,6 +30,7 @@ MDP2_TASKS = sorted(
 NUM_GRAPHS = {
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
+    "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
     "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 1,
 }
 """Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
@@ -49,6 +50,16 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg, _ = resolve_task_config(task_name, None, overrides=[f"physics={physics}"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
+    # Exercise every training reset generator with a small sample.
+    for event in env_cfg.task.events.values():
+        source = event.params.get("source") if event is not None else None
+        if isinstance(source, mdp.FromSources):
+            event.params["source"] = replace(
+                source,
+                sources=[
+                    replace(item, num_states=1) if isinstance(item, mdp.FromTask) else item for item in source.sources
+                ],
+            )
     env = gym.make(task_name, cfg=env_cfg)
     try:
         obs, _ = env.reset(seed=0)

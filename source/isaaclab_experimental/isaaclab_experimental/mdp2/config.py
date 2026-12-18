@@ -408,6 +408,9 @@ class TaskCfg:
     runs alone does: its commands and quantities, the :func:`term_state` and :func:`tunable` values of its uses, and
     the :data:`progress` of itself and its subtasks. Inner names win: inside a subtask, ``mdp2.progress.done`` is the
     subtask's own. The progress of every task is a set of fields that terms read, see :data:`progress`.
+
+    Each role is a dict of uses by name, or a config class instance whose fields are the uses in declaration order;
+    see :meth:`to_task_cfg`.
     """
 
     actions: dict[str, DirectAction | Action | None] = field(default_factory=dict)
@@ -437,6 +440,27 @@ class TaskCfg:
     # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
     # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
     tracked: bool = False
+
+    def to_task_cfg(self) -> TaskCfg:
+        """Return a plain TaskCfg whose roles and subtasks are dictionaries of the same uses, in declaration order."""
+        groups = {}
+        for name, group in _fields(self.observations).items():
+            if isinstance(group, ObservationGroup):
+                settings = {f.name: getattr(group, f.name) for f in dataclasses.fields(ObservationGroup)}
+                declared = {key: use for key, use in _fields(group).items() if key not in settings}
+                terms = _fields(group.terms)
+                if overlap := terms.keys() & declared.keys():
+                    raise ValueError(f"Observation group '{name}' defines {sorted(overlap)} twice.")
+                settings["terms"] = {**terms, **declared}
+                groups[name] = ObservationGroup(**settings)
+            elif group is not None:
+                groups[name] = _fields(group)
+        values = {f.name: getattr(self, f.name) for f in dataclasses.fields(TaskCfg)}
+        for role in ("actions", "commands", "quantities", "rewards", "terminations", "events"):
+            values[role] = _fields(values[role])
+        values["observations"] = groups
+        values["subtasks"] = {name: task.to_task_cfg() for name, task in self.subtasks.items()}
+        return TaskCfg(**values)
 
 
 @dataclass(init=False)
@@ -510,7 +534,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
             owners[(*path, name)] = index
             target[name] = use
 
-    for index, task in enumerate(tasks):
+    for index, task in enumerate(task.to_task_cfg() for task in tasks):
         merge(("actions",), composed.actions, task.actions, index)
         merge(("commands",), composed.commands, task.commands, index)
         merge(("quantities",), composed.quantities, task.quantities, index)
@@ -613,3 +637,17 @@ def split_shares(task: TaskCfg, num_worlds: int) -> dict[str, tuple[TaskCfg, int
         name: (dataclasses.replace(task, subtasks={name: task.subtasks[name]}, worlds=None), shares[name])
         for name in names
     }
+
+
+def _fields(group: Any) -> dict[str, Any]:
+    """Keep selectors, term identities and disabled slots intact, unlike recursive dataclass serialization."""
+    if isinstance(group, dict):
+        items = group.items()
+    elif not isinstance(group, type) and dataclasses.is_dataclass(group):
+        if "__dataclass_fields__" not in vars(type(group)):
+            raise TypeError(f"{type(group).__name__} is not a config class: add @configclass.")
+        items = ((f.name, getattr(group, f.name)) for f in dataclasses.fields(group))
+    else:
+        raise TypeError(f"Expected a dictionary or config instance, got {group!r}.")
+    # configclass deep-copies defaults, including dataclasses.MISSING. Composition checks identity.
+    return {name: MISSING if type(value) is type(MISSING) else value for name, value in items}

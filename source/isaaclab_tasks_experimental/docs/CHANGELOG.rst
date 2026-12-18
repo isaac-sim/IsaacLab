@@ -3,6 +3,37 @@ Changelog
 
 .. towncrier release notes start
 
+1.5.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``Isaac-Velocity-Flat-MicroDuck-MDP2`` task and RSL-RL preset to MDP2 with Newton MJWarp and OVPhysX.
+
+
+1.4.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed ``Isaac-Cartpole-Camera-MDP2`` to render the scene's distant light at the camera's default exposure, now
+  that Newton cameras apply it, instead of a dimmed light with neutral exposure.
+
+
+1.4.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``Isaac-Stack-Cube-Franka-MDP2``, the Franka stacking three cubes, trained with PPO from a sparse reward and
+  start states that the task's own generators sample for each stage of the stack, drawn by their recent success.
+* Added ``Isaac-Stack-Cube-Franka-Camera-MDP2``, the Franka stack with a CNN policy on fixed and wrist RGB images and a
+  critic on the full state, and an RSL-RL distillation agent that learns from a trained state policy.
+
+
 1.3.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

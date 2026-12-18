@@ -7,11 +7,15 @@
 
 import importlib
 import importlib.metadata
+import subprocess
 import sys
 from contextlib import contextmanager
 from unittest import mock
 
 import pytest
+import torch
+
+from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
 
 pytestmark = pytest.mark.unit
 
@@ -20,7 +24,7 @@ pytestmark = pytest.mark.unit
     ("entrypoint", "task"),
     [
         ("record_demos", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
-        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel"),
+        ("teleop_se3_agent", "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow"),
     ],
 )
 def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_path, entrypoint, task):
@@ -44,6 +48,41 @@ def test_surface_gripper_workflows_keep_the_task_cpu_device(monkeypatch, tmp_pat
     module._parse_args(options)
     module.main()
     assert devices == ["cpu", "cpu"]
+
+
+def test_replay_resolves_mimic_task_from_recording(tmp_path) -> None:
+    """Replay can launch a Mimic recording without an explicit task or a prior registration import."""
+    pytest.importorskip("isaaclab_mimic")
+
+    task = "Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0"
+    path = str(tmp_path / "recording.hdf5")
+    dataset = HDF5DatasetFileHandler()
+    dataset.create(path, env_name=task)
+    episode = EpisodeData()
+    episode.data = {"actions": torch.zeros(1, 7)}
+    dataset.write_episode(episode)
+    dataset.close()
+
+    # Recording imports Mimic registrations, so exercise replay in a clean interpreter.
+    script = """
+import sys
+from contextlib import nullcontext
+from unittest import mock
+
+import pytest
+from isaaclab_teleop.entrypoints import replay_demos
+
+path, task = sys.argv[1:]
+assert task not in replay_demos.gym.registry
+with (
+    mock.patch.object(replay_demos, "launch_simulation", return_value=nullcontext()),
+    mock.patch.object(replay_demos.gym, "make", side_effect=RuntimeError("stop before simulation")) as make,
+    pytest.raises(RuntimeError, match="stop before simulation"),
+):
+    replay_demos.run_replay_demos_cli(["--dataset_file", path])
+assert make.call_args.args == (task,)
+"""
+    subprocess.run([sys.executable, "-c", script, path, task], check=True, timeout=300)
 
 
 def test_live_entrypoint_preserves_resolved_camera_selection(monkeypatch):
@@ -111,8 +150,6 @@ def test_entrypoints_load_out_of_tree_tasks_before_parsing(monkeypatch, module_n
 @pytest.mark.parametrize("module", ["teleop_se3_agent", "teleop_replay_agent"])
 def test_entrypoint_import_leaves_device_modules_to_launch(module):
     """Importing an entrypoint must not load the XR anchor modules, which import ``omni`` before Kit bootstraps."""
-    import subprocess
-
     script = (
         "import sys, warp\n"
         f"import isaaclab_teleop.entrypoints.{module}\n"
@@ -128,7 +165,6 @@ def test_entrypoint_import_leaves_device_modules_to_launch(module):
 def test_live_and_recording_script_help_lists_ovxr(script):
     """The live teleoperation and recording scripts offer the kitless OVXR presentation."""
     import re
-    import subprocess
     from pathlib import Path
 
     # Repository root: this file lives at source/isaaclab_teleop/test/<file>.py
