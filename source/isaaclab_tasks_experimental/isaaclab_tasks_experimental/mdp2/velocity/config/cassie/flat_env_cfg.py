@@ -19,6 +19,7 @@ from ...velocity_env_cfg import (
     FlatVelocityPhysicsCfg,
     FlatVelocitySceneCfg,
     contact_forces,
+    contact_forces_on,
     joints,
     robot,
     scene,
@@ -159,6 +160,9 @@ class CassieFlatEnvCfg(FlatVelocityEnvCfg):
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_CASSIE_MJWARP, default=_CASSIE_MJWARP)
     )
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
-        num_envs=4096, env_spacing=2.5, robot=replace(CASSIE_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        num_envs=4096,
+        env_spacing=2.5,
+        robot=replace(CASSIE_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
+        contact_forces=contact_forces_on("(pelvis|.*_toe)"),
     )
     task: mdp2.TaskCfg = TASK
