@@ -30,6 +30,13 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     njmax: int | None = None
     """Number of constraints per environment (world). Defaults to None, which lets the solver size it from the model."""
 
+    njmax_nnz: int | None = None
+    """Number of sparse constraint Jacobian nonzeros per world. None lets Newton size the buffer automatically.
+
+    This applies to sparse MuJoCo Warp solves. Size explicit overrides for peak constraint usage and check
+    for overflow with :class:`MJWarpOverflowMonitorCfg`.
+    """
+
     nconmax: int | None = None
     """Number of contact points per environment (world)."""
 
