@@ -6,7 +6,8 @@
 __all__ = [
     "LidarCfg",
     "LidarData",
+    "LidarScanInfo",
 ]
 
 from .lidar_cfg import LidarCfg
-from .lidar_data import LidarData
+from .lidar_data import LidarData, LidarScanInfo

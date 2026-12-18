@@ -19,6 +19,8 @@
     CameraData
     CameraCfg
     ExposureCfg
+    LidarData
+    LidarScanInfo
     ContactSensor
     ContactSensorData
     ContactSensorCfg
@@ -97,6 +99,18 @@ USD Camera
     :exclude-members: __init__, class_type, OffsetCfg
 
 .. autoclass:: ExposureCfg
+    :members:
+    :exclude-members: __init__
+
+
+LiDAR
+-----
+
+.. autoclass:: LidarData
+    :members:
+    :exclude-members: __init__
+
+.. autoclass:: LidarScanInfo
     :members:
     :exclude-members: __init__
 

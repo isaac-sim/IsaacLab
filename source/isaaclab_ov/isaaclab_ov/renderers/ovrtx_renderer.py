@@ -1179,13 +1179,16 @@ class OVRTXRenderer(BaseRenderer):
         finally:
             mapping.unmap(stream=stream)
 
-    def render_lidar(self, data_path: str, lidar_data: LidarData, *, env_mask: wp.array) -> None:
+    def render_lidar(
+        self, data_path: str, lidar_data: LidarData, *, env_mask: wp.array, env_mask_cpu: np.ndarray | None = None
+    ) -> None:
         """Capture one tiled lidar product and publish its point cloud.
 
         The capture submits only this lidar. Another lidar's pose is written when that lidar
         captures, so including it here would replace its buffers with a scan from a stale pose.
         Camera products stay on the camera step. A lidar needs the point cloud immediately, so this
         submission waits. The product traces every tile; only the tiles in ``env_mask`` are written.
+        Pass the sensor's CPU copy of that mask as ``env_mask_cpu`` to avoid reading it back again.
         """
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
@@ -1227,7 +1230,7 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.cfg.use_ovstage:
             result = self.backend.renderer.step(render_products=requested, delta_time=delta_time, ordinal=ordinal)
 
-        self._publish_lidar_output(render_data, result, lidar_data, env_mask=env_mask)
+        self._publish_lidar_output(render_data, result, lidar_data, env_mask=env_mask, env_mask_cpu=env_mask_cpu)
 
     def _open_lidar_point_cloud(
         self,
@@ -1333,8 +1336,9 @@ class OVRTXRenderer(BaseRenderer):
         lidar_data: LidarData,
         *,
         env_mask: wp.array,
+        env_mask_cpu: np.ndarray | None = None,
     ) -> None:
-        """Copy the newest complete lidar scan into ``lidar_data``.
+        """Copy the newest complete lidar scan and its mapped parameters into ``lidar_data``.
 
         Every product is mapped before any row is written, directly into its environment slice. A product
         after the first starts with the source lidar, and that tile is dropped. A product with no usable
@@ -1368,17 +1372,16 @@ class OVRTXRenderer(BaseRenderer):
                     return
                 opened.append((product, mapped))
 
-            # Write each mapped cloud into its rows of the sensor buffer. Later products start with the
-            # source lidar, which is not an environment of this sensor. Masked rows keep their previous returns.
+            # Use the same selection for the CPU metadata and the device returns across all products.
+            if env_mask_cpu is None:
+                env_mask_cpu = env_mask.numpy()
             for product, mapped in opened:
-                rows = slice(product.env_offset, product.env_offset + product.num_envs)
                 copy_tiled_point_cloud(
                     mapped,
-                    lidar_data.points.torch[rows],
-                    lidar_data.intensity.torch[rows],
-                    lidar_data.valid.torch[rows],
-                    env_mask=env_mask[rows],
-                    skip_leading_tile=product.env_offset != 0,
+                    lidar_data,
+                    rows=slice(product.env_offset, product.env_offset + product.num_envs),
+                    env_mask=env_mask,
+                    env_mask_cpu=env_mask_cpu,
                 )
 
         # The copy restored the caller's Torch stream. Make that stream follow Warp so a later
