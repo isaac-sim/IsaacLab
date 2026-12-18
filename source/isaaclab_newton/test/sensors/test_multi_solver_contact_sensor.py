@@ -179,10 +179,10 @@ class _BoxBesideSandSceneCfg(_BoxOnSandSceneCfg):
 @pytest.mark.parametrize(
     "rigid_solver_cfg",
     [None, MJWarpSolverCfg(), XPBDSolverCfg()],
-    ids=["mjwarp", "mjwarp_own_contact_detection", "xpbd"],
+    ids=["mjwarp", "mjwarp_native_contact_detection", "xpbd"],
 )
 def test_sensor_reports_a_box_landing_on_rigid_ground(rigid_solver_cfg):
-    """The sensor reads the box's weight from the own contacts of the box's solver when no sand is under it."""
+    """The sensor reads the box's weight from the contacts of the box's source solver when no sand is under it."""
     _, material_entry, proxy = _material_cases()[0].values
     sim_cfg = _coupled_sim_cfg(material_entry, proxy)
     if rigid_solver_cfg is not None:
@@ -208,7 +208,7 @@ def test_sensor_reports_a_box_landing_on_rigid_ground(rigid_solver_cfg):
         weight = torch.tensor([0.0, 0.0, BOX_MASS * GRAVITY], device=sim.device).expand(2, 3)
         torch.testing.assert_close(forces[-40:].mean(dim=0), weight, rtol=0.0, atol=0.05 * BOX_MASS * GRAVITY)
         assert torch.all(sensor.data.current_contact_time.torch[:, 0] > 0.0)
-        # all of it comes from the rigid solver
+        # all of it comes from the box's source solver
         torch.testing.assert_close(sensor.data.solver_forces_w.torch[:, 0, 0], sensor.data.net_forces_w.torch[:, 0])
         assert torch.all(sensor.data.solver_forces_w.torch[:, 0, 1] == 0.0)
 

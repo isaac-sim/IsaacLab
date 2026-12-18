@@ -24,28 +24,28 @@ from .multi_solver_contact_sensor_data import MultiSolverContactSensorData
 @wp.kernel
 def _add_coupling_forces(
     sensor_bodies: wp.array(dtype=wp.int32),
-    sensor_owner: wp.array(dtype=wp.int32),
+    sensor_source: wp.array(dtype=wp.int32),
     body_wrenches: wp.array(dtype=wp.spatial_vector),
     solver_forces: wp.array2d(dtype=wp.vec3f),
 ):
-    """Add the coupling force on each sensor's body to the solver that does not own the body."""
+    """Add the coupling force on each sensor's body to the solver that is not the body's source solver."""
     sensor = wp.tid()
-    if sensor_owner[sensor] >= 0:
-        solver_forces[sensor, 1 - sensor_owner[sensor]] += wp.spatial_top(body_wrenches[sensor_bodies[sensor]])
+    if sensor_source[sensor] >= 0:
+        solver_forces[sensor, 1 - sensor_source[sensor]] += wp.spatial_top(body_wrenches[sensor_bodies[sensor]])
 
 
 @wp.kernel
-def _add_own_contact_forces(
+def _add_source_contact_forces(
     row_sensors: wp.array(dtype=wp.int32),
-    sensor_owner: wp.array(dtype=wp.int32),
+    sensor_source: wp.array(dtype=wp.int32),
     solver: int,
     contact_force: wp.array(dtype=wp.vec3),
     solver_forces: wp.array2d(dtype=wp.vec3f),
 ):
-    """Add the force of a solver's own contacts on each sensor's body, for the bodies that the solver owns."""
+    """Add a solver's contact force on each sensor's body, for the bodies whose source solver it is."""
     row = wp.tid()
     sensor = row_sensors[row]
-    if sensor_owner[sensor] == solver:
+    if sensor_source[sensor] == solver:
         solver_forces[sensor, solver] += contact_force[row]
 
 
@@ -75,8 +75,8 @@ def _reset_solver_forces(env_mask: wp.array(dtype=wp.bool), solver_forces_w: wp.
 
 
 @dataclass
-class _OwnContacts:
-    """A solver of the coupled solver that reports the forces of its own contacts, with Newton's sensor for them."""
+class _SourceContacts:
+    """A source solver that reports contact forces, with Newton's sensor for them."""
 
     solver_index: int
     sensor: SensorContact
@@ -101,15 +101,16 @@ class MultiSolverContactSensor(ContactSensor):
     """A contact sensor for bodies that several solvers act on.
 
     A coupled solver (:class:`~isaaclab_newton.physics.coupling.CouplerCfg`) lets several solvers act on
-    each other: bodies of one solver touch the rigid ground of their own solver and the material of another,
+    each other: bodies of one solver touch the rigid ground of that solver and the material of another,
     such as sand or snow of an MPM solver, or cloth, cables and soft bodies of a VBD solver. Newton's coupled
     solvers do not report contact forces, so :class:`ContactSensor` cannot be used with them.
 
     This sensor reports the force that each solver of the coupled solver puts on each of its bodies
     (:attr:`MultiSolverContactSensorData.solver_forces_w`, in the order of :attr:`solver_names`):
 
-    * from the solver that owns the body, the force of that solver's own contacts, such as a foot on rigid
-      ground. It is zero for a solver that does not report contact forces.
+    * from the body's source solver (the solver that owns and moves the body), the force of the contacts
+      that this solver resolves, such as a foot on rigid ground. It is zero for a solver that does not report
+      contact forces.
     * from the other solver, the force it puts on the body through the coupling: the proxy feedback of a
       proxy coupler, or the contacts between entries of an ADMM coupler.
 
@@ -176,18 +177,18 @@ class MultiSolverContactSensor(ContactSensor):
         self._data._solver_forces_w_ta = None
 
     def _find_solvers(self):
-        """Find the solver that owns each sensor's body and ask the solvers for the forces of their own contacts."""
+        """Find the source solver of each sensor's body and ask the source solvers for their contact forces."""
         backend = self._backend_manager.backend
         coupler = backend.solver_ops
         bodies = self._sensor_bodies.numpy()
         body_solver = np.full(backend.model.body_count, -1, dtype=np.int32)
         for index, name in enumerate(self._solver_names):
             body_solver[coupler.entry_bodies[name]] = index
-        self._sensor_owner = wp.array(body_solver[bodies], dtype=wp.int32, device=self._device)
+        self._sensor_source = wp.array(body_solver[bodies], dtype=wp.int32, device=self._device)
         label_sensors = {backend.model.body_label[body]: sensor for sensor, body in enumerate(bodies)}
-        self._own_contacts = []
+        self._source_contacts = []
         for index, name in enumerate(self._solver_names):
-            # an entry's model holds only a part of the bodies, under its own indices
+            # an entry's model holds only a part of the bodies, with indices that differ from the full model's
             view = backend.solver.view(name)
             if not label_sensors.keys() & set(view.body_label):
                 continue
@@ -195,8 +196,10 @@ class MultiSolverContactSensor(ContactSensor):
             if observables is not None:
                 sensor = SensorContact(view, sensing_bodies=self._body_pattern)
                 row_sensors = [label_sensors[view.body_label[body]] for body in sensor.sensing_indices]
-                self._own_contacts.append(
-                    _OwnContacts(index, sensor, wp.array(row_sensors, dtype=wp.int32, device=self._device), observables)
+                self._source_contacts.append(
+                    _SourceContacts(
+                        index, sensor, wp.array(row_sensors, dtype=wp.int32, device=self._device), observables
+                    )
                 )
 
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -205,17 +208,17 @@ class MultiSolverContactSensor(ContactSensor):
             wp.launch(
                 _add_coupling_forces,
                 dim=self._sensor_bodies.shape[0],
-                inputs=[self._sensor_bodies, self._sensor_owner, body_wrenches],
+                inputs=[self._sensor_bodies, self._sensor_source, body_wrenches],
                 outputs=[self._solver_forces],
                 device=self._device,
             )
-        for own in self._own_contacts:
+        for source in self._source_contacts:
             # the entry's step records the contacts that its forces belong to
-            own.sensor.update(None, own.observables.contacts, observables=own.observables)
+            source.sensor.update(None, source.observables.contacts, observables=source.observables)
             wp.launch(
-                _add_own_contact_forces,
-                dim=own.row_sensors.shape[0],
-                inputs=[own.row_sensors, self._sensor_owner, own.solver_index, own.sensor.total_force],
+                _add_source_contact_forces,
+                dim=source.row_sensors.shape[0],
+                inputs=[source.row_sensors, self._sensor_source, source.solver_index, source.sensor.total_force],
                 outputs=[self._solver_forces],
                 device=self._device,
             )
