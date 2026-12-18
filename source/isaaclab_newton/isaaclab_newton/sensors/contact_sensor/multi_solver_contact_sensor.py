@@ -80,7 +80,7 @@ def _add_coupling_forces(
 
 
 @wp.kernel
-def _add_up_solver_forces(
+def _update_solver_forces(
     env_mask: wp.array(dtype=wp.bool),
     solver_forces: wp.array2d(dtype=wp.vec3f),
     total_force: wp.array(dtype=wp.vec3f),
@@ -281,7 +281,7 @@ class MultiSolverContactSensor(ContactSensor):
                 device=self._device,
             )
         wp.launch(
-            _add_up_solver_forces,
+            _update_solver_forces,
             dim=(self._num_envs, self._num_sensors),
             inputs=[env_mask, self._solver_forces],
             outputs=[self._newton_total_force_view, self._data._solver_forces_w],
