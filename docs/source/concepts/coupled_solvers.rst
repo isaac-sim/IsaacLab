@@ -285,7 +285,7 @@ contact sensors, and proxy coupling supports at most two entries.
 :class:`~isaaclab_newton.sensors.MultiSolverContactSensorCfg` reports the force
 that each entry of a two-entry coupler puts on a body, and their sum with the data
 and timers of a contact sensor: the coupling force from the other entry, and the
-force of the owning entry's own contacts when that entry is MJWarp. Some solver
+force of the owning entry's own contacts when its solver reports contact forces. Some solver
 modes require solver-specific lifecycle work and cannot be nested in a
 coupler; their specification reports why (``coupling_error``). Validate each entry independently before tuning the coupled result,
 and consult the Newton concept page for current algorithm-level support and

@@ -8,7 +8,7 @@
 import pytest
 import torch
 from isaaclab_newton.assets import MPMObjectCfg
-from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, VBDSolverCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, VBDSolverCfg, XPBDSolverCfg
 from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.sensors import MultiSolverContactSensorCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
@@ -176,11 +176,18 @@ class _BoxBesideSandSceneCfg(_BoxOnSandSceneCfg):
     box = _BoxSceneCfg().box.replace(init_state=RigidObjectCfg.InitialStateCfg(pos=(2.0, 0.0, 0.3)))
 
 
-def test_sensor_reports_a_box_landing_on_rigid_ground():
-    """The sensor reads the box's weight from the MJWarp entry's own contacts when no sand is under it."""
+@pytest.mark.parametrize(
+    "rigid_solver_cfg",
+    [None, MJWarpSolverCfg(), XPBDSolverCfg()],
+    ids=["mjwarp", "mjwarp_own_contact_detection", "xpbd"],
+)
+def test_sensor_reports_a_box_landing_on_rigid_ground(rigid_solver_cfg):
+    """The sensor reads the box's weight from the own contacts of the box's solver when no sand is under it."""
     _, material_entry, proxy = _material_cases()[0].values
     sim_cfg = _coupled_sim_cfg(material_entry, proxy)
-    # the MJWarp entry, not the sand's, collides with the ground
+    if rigid_solver_cfg is not None:
+        sim_cfg.physics.solver_cfg.entries[0].solver_cfg = rigid_solver_cfg
+    # the box's entry, not the sand's, collides with the ground
     sim_cfg.physics.solver_cfg.entries[0].include_static_shapes = True
     sim_cfg.physics.solver_cfg.entries[1].include_static_shapes = False
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
@@ -190,7 +197,7 @@ def test_sensor_reports_a_box_landing_on_rigid_ground():
 
         sensor = scene["contact"]
         forces = []
-        for _ in range(120):
+        for _ in range(240):
             scene.write_data_to_sim()
             sim.step(render=False)
             scene.update(sim.cfg.dt)

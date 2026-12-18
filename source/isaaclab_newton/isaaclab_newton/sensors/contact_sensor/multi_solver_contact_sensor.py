@@ -8,11 +8,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-import mujoco_warp as mjw
 import numpy as np
 import warp as wp
+from newton.sensors import SensorContact
+from newton.solvers import SolverBase
 
-from isaaclab_newton.physics import MJWarpSolver
 from isaaclab_newton.physics.coupling import CouplerCfg, coupling_body_wrenches
 from isaaclab_newton.physics.newton_backend import _compile_label_pattern
 
@@ -24,42 +24,29 @@ from .multi_solver_contact_sensor_data import MultiSolverContactSensorData
 @wp.kernel
 def _add_coupling_forces(
     sensor_bodies: wp.array(dtype=wp.int32),
-    sensor_coupled_solver: wp.array(dtype=wp.int32),
+    sensor_owner: wp.array(dtype=wp.int32),
     body_wrenches: wp.array(dtype=wp.spatial_vector),
     solver_forces: wp.array2d(dtype=wp.vec3f),
 ):
     """Add the coupling force on each sensor's body to the solver that does not own the body."""
     sensor = wp.tid()
-    solver = sensor_coupled_solver[sensor]
-    if solver >= 0:
-        solver_forces[sensor, solver] += wp.spatial_top(body_wrenches[sensor_bodies[sensor]])
+    if sensor_owner[sensor] >= 0:
+        solver_forces[sensor, 1 - sensor_owner[sensor]] += wp.spatial_top(body_wrenches[sensor_bodies[sensor]])
 
 
 @wp.kernel
-def _add_mjwarp_contact_forces(
-    contact_count: wp.array(dtype=wp.int32),
-    contact_world: wp.array(dtype=wp.int32),
-    contact_geom: wp.array(dtype=wp.vec2i),
-    geom_to_shape: wp.array2d(dtype=wp.int32),
-    shape_body: wp.array(dtype=wp.int32),
-    body_sensor: wp.array(dtype=wp.int32),
-    contact_wrenches: wp.array(dtype=wp.spatial_vector),
+def _add_own_contact_forces(
+    row_sensors: wp.array(dtype=wp.int32),
+    sensor_owner: wp.array(dtype=wp.int32),
     solver: int,
+    contact_force: wp.array(dtype=wp.vec3),
     solver_forces: wp.array2d(dtype=wp.vec3f),
 ):
-    """Add the force of each MJWarp contact to the sensors of the two bodies it acts on."""
-    contact = wp.tid()
-    if contact >= contact_count[0]:
-        return
-    force = wp.spatial_top(contact_wrenches[contact])
-    for side in range(2):
-        shape = geom_to_shape[contact_world[contact], contact_geom[contact][side]]
-        if shape < 0 or shape_body[shape] < 0:
-            continue
-        sensor = body_sensor[shape_body[shape]]
-        if sensor >= 0:
-            # the contact wrench acts on the second geometry; the first one receives its reaction
-            wp.atomic_add(solver_forces, sensor, solver, float(2 * side - 1) * force)
+    """Add the force of a solver's own contacts on each sensor's body, for the bodies that the solver owns."""
+    row = wp.tid()
+    sensor = row_sensors[row]
+    if sensor_owner[sensor] == solver:
+        solver_forces[sensor, solver] += contact_force[row]
 
 
 @wp.kernel
@@ -88,13 +75,13 @@ def _reset_solver_forces(env_mask: wp.array(dtype=wp.bool), solver_forces_w: wp.
 
 
 @dataclass
-class _MJWarpContacts:
-    """An MJWarp solver of the coupled solver, with the buffers to read its contact forces."""
+class _OwnContacts:
+    """A solver of the coupled solver that reports the forces of its own contacts, with Newton's sensor for them."""
 
-    solver: object
     solver_index: int
-    contact_ids: wp.array
-    contact_wrenches: wp.array
+    sensor: SensorContact
+    row_sensors: wp.array
+    observables: SolverBase.Observables
 
 
 @dataclass
@@ -122,7 +109,7 @@ class MultiSolverContactSensor(ContactSensor):
     (:attr:`MultiSolverContactSensorData.solver_forces_w`, in the order of :attr:`solver_names`):
 
     * from the solver that owns the body, the force of that solver's own contacts, such as a foot on rigid
-      ground. It is read from MJWarp solvers; other solvers report no force for their own contacts.
+      ground. It is zero for a solver that does not report contact forces.
     * from the other solver, the force it puts on the body through the coupling: the proxy feedback of a
       proxy coupler, or the contacts between entries of an ADMM coupler.
 
@@ -166,19 +153,15 @@ class MultiSolverContactSensor(ContactSensor):
         if self.cfg.sensor_shape_prim_expr or self._generate_force_matrix:
             raise RuntimeError("MultiSolverContactSensor senses whole bodies and does not support filter objects.")
         self._solver_names = [entry.name for entry in solver_cfg.entries]
-        pattern = _compile_label_pattern(self.cfg.prim_path)
+        self._body_pattern = _compile_label_pattern(self.cfg.prim_path)
         bodies = [
             index
             for index, label in enumerate(self._backend_manager.backend.model.body_label)
-            if pattern.fullmatch(label)
+            if self._body_pattern.fullmatch(label)
         ]
         self._sensor_bodies = wp.array(bodies, dtype=wp.int32, device=self._device)
-        body_sensor = np.full(self._backend_manager.backend.model.body_count, -1, dtype=np.int32)
-        body_sensor[bodies] = np.arange(len(bodies), dtype=np.int32)
-        self._body_sensor = wp.array(body_sensor, dtype=wp.int32, device=self._device)
         self._solver_forces = wp.zeros((len(bodies), 2), dtype=wp.vec3f, device=self._device)
-        # the solvers are built after the sensors, so they are looked up on the first update
-        self._sensor_coupled_solver: wp.array | None = None
+        self._backend_manager.register_solver_init_callback(self._find_solvers, owner=self)
         return _SolverForceView(
             sensing_indices=bodies,
             total_force=wp.zeros(len(bodies), dtype=wp.vec3f, device=self._device),
@@ -193,55 +176,46 @@ class MultiSolverContactSensor(ContactSensor):
         self._data._solver_forces_w_ta = None
 
     def _find_solvers(self):
-        """Find the solver that couples to each sensor's body and the MJWarp solvers with their contact buffers."""
-        coupler = self._backend_manager.backend.solver_ops
-        body_solver = np.full(self._body_sensor.shape[0], -1, dtype=np.int32)
+        """Find the solver that owns each sensor's body and ask the solvers for the forces of their own contacts."""
+        backend = self._backend_manager.backend
+        coupler = backend.solver_ops
+        bodies = self._sensor_bodies.numpy()
+        body_solver = np.full(backend.model.body_count, -1, dtype=np.int32)
         for index, name in enumerate(self._solver_names):
             body_solver[coupler.entry_bodies[name]] = index
-        owner = body_solver[self._sensor_bodies.numpy()]
-        self._sensor_coupled_solver = wp.array(np.where(owner >= 0, 1 - owner, -1), dtype=wp.int32, device=self._device)
-        self._mjwarp_contacts = []
+        self._sensor_owner = wp.array(body_solver[bodies], dtype=wp.int32, device=self._device)
+        label_sensors = {backend.model.body_label[body]: sensor for sensor, body in enumerate(bodies)}
+        self._own_contacts = []
         for index, name in enumerate(self._solver_names):
-            entry = coupler.entries[name]
-            if isinstance(entry, MJWarpSolver) and not entry.cfg.use_mujoco_cpu:
-                capacity = entry.native.mjw_data.contact.geom.shape[0]
-                self._mjwarp_contacts.append(
-                    _MJWarpContacts(
-                        solver=entry.native,
-                        solver_index=index,
-                        contact_ids=wp.array(np.arange(capacity, dtype=np.int32), device=self._device),
-                        contact_wrenches=wp.zeros(capacity, dtype=wp.spatial_vector, device=self._device),
-                    )
+            # an entry's model holds only a part of the bodies, under its own indices
+            view = backend.solver.view(name)
+            if not label_sensors.keys() & set(view.body_label):
+                continue
+            observables = coupler.request_entry_contact_forces(name, backend.contacts)
+            if observables is not None:
+                sensor = SensorContact(view, sensing_bodies=self._body_pattern)
+                row_sensors = [label_sensors[view.body_label[body]] for body in sensor.sensing_indices]
+                self._own_contacts.append(
+                    _OwnContacts(index, sensor, wp.array(row_sensors, dtype=wp.int32, device=self._device), observables)
                 )
 
     def _update_buffers_impl(self, env_mask: wp.array):
-        if self._sensor_coupled_solver is None:
-            self._find_solvers()
         self._solver_forces.zero_()
         for body_wrenches in coupling_body_wrenches(self._backend_manager.backend.solver):
             wp.launch(
                 _add_coupling_forces,
                 dim=self._sensor_bodies.shape[0],
-                inputs=[self._sensor_bodies, self._sensor_coupled_solver, body_wrenches],
+                inputs=[self._sensor_bodies, self._sensor_owner, body_wrenches],
                 outputs=[self._solver_forces],
                 device=self._device,
             )
-        for contacts in self._mjwarp_contacts:
-            solver = contacts.solver
-            mjw.contact_force(solver.mjw_model, solver.mjw_data, contacts.contact_ids, True, contacts.contact_wrenches)
+        for own in self._own_contacts:
+            # the entry's step records the contacts that its forces belong to
+            own.sensor.update(None, own.observables.contacts, observables=own.observables)
             wp.launch(
-                _add_mjwarp_contact_forces,
-                dim=contacts.contact_ids.shape[0],
-                inputs=[
-                    solver.mjw_data.nacon,
-                    solver.mjw_data.contact.worldid,
-                    solver.mjw_data.contact.geom,
-                    solver.mjc_geom_to_newton_shape,
-                    solver.model.shape_body,
-                    self._body_sensor,
-                    contacts.contact_wrenches,
-                    contacts.solver_index,
-                ],
+                _add_own_contact_forces,
+                dim=own.row_sensors.shape[0],
+                inputs=[own.row_sensors, self._sensor_owner, own.solver_index, own.sensor.total_force],
                 outputs=[self._solver_forces],
                 device=self._device,
             )
