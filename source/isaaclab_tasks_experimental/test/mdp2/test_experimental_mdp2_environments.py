@@ -13,7 +13,7 @@ import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_tasks_experimental.mdp2.pour.config.franka.reset_cfg import TRAINING_STARTS
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import TRAINING_STARTS
 from newton import ShapeFlags
 
 from isaaclab.sim import SimulationContext
