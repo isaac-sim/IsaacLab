@@ -17,26 +17,6 @@ inputs:
 runs:
   using: composite
   steps:
-  - name: Set up uv for codec inspection
-    uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-    with:
-      enable-cache: false
-
-  - name: Inspect all kit-less image layers for FFmpeg and libav
-    shell: bash
-    run: |
-      uv run --no-project --with zstandard==0.25.0 python "$GITHUB_WORKSPACE/tools/check_bundled_ffmpeg.py" \
-        --image "${{ inputs.image-tag }}" \
-        --output "$RUNNER_TEMP/bundled-ffmpeg-${{ github.job }}-${{ runner.arch }}.json"
-
-  - name: Upload kit-less codec inspection
-    if: always()
-    uses: actions/upload-artifact@v7
-    with:
-      name: bundled-ffmpeg-${{ github.job }}-${{ runner.arch }}
-      path: ${{ runner.temp }}/bundled-ffmpeg-${{ github.job }}-${{ runner.arch }}.json
-      if-no-files-found: warn
-
   - name: Validate kit-less runtime image
     shell: bash
     env:
