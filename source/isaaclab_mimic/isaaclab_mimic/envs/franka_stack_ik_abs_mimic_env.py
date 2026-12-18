@@ -75,7 +75,10 @@ class FrankaCubeStackIKAbsMimicEnv(ManagerBasedRLMimicEnv):
 
         target_pos = action[:, :3]
         target_quat = action[:, 3:7]
-        target_rot = PoseUtils.matrix_from_quat(target_quat)
+        norm = torch.linalg.vector_norm(target_quat, dim=-1, keepdim=True)
+        valid = torch.isfinite(norm) & (norm > 1.0e-6)
+        measured = self.get_robot_eef_pose(eef_name)[:, :3, :3]
+        target_rot = torch.where(valid.unsqueeze(-1), PoseUtils.matrix_from_quat(target_quat), measured)
 
         target_poses = PoseUtils.make_pose(target_pos, target_rot).clone()
 

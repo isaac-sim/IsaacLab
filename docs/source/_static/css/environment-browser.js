@@ -69,6 +69,7 @@
             ["Isaac-Velocity-Flat-H1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/h1_flat.jpg", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-H1-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/h1_flat.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-H2", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-MicroDuck-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/microduck_flat.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-UnitreeGo2", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/go2_flat.jpg", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-UnitreeGo2-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/go2_flat.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
@@ -130,7 +131,9 @@
             ["IsaacContrib-PickPlace-GR1T2-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/gr_1_pick_place.jpg", {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
             ["IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "", "newton_mjwarp,ovphysx", "", "", "environment-previews/gr_1_pick_place_waist.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-PickPlace-Locomanipulation-G1-Abs", "", "newton_mjwarp,ovphysx", "newton_optix,newton_warp,ovrtx", "", "environment-previews/g1_pick_place_locomanipulation.jpg", {}, {}, {"newton_mjwarp|newton_optix|": ["optix"], "newton_mjwarp|newton_warp|": [], "newton_mjwarp|ovrtx|": ["ovrtx"], "newton_mjwarp||": ["ovrtx"], "ovphysx|newton_optix|": ["optix", "ovphysx"], "ovphysx|newton_warp|": ["ovphysx"], "ovphysx|ovrtx|": ["ovphysx", "ovrtx"], "ovphysx||": ["ovphysx", "ovrtx"], "|newton_optix|": ["optix", "ovphysx"], "|newton_warp|": ["ovphysx"], "|ovrtx|": ["ovphysx", "ovrtx"], "||": ["ovphysx", "ovrtx"]}],
+            ["IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel", "", "ovphysx", "", "", "environment-previews/agibot_place_mug.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow", "", "ovphysx", "", "", "environment-previews/agibot_place_mug.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
+            ["IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel", "", "ovphysx", "", "", "environment-previews/agibot_place_toy.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow", "", "ovphysx", "", "", "environment-previews/agibot_place_toy.jpg", {}, {}, {"ovphysx||": ["ovphysx"], "||": ["ovphysx"]}],
             ["IsaacContrib-Reach-OpenArm", "rl_games,rsl_rl,skrl", "", "", "", "environment-previews/openarm_uni_reach.jpg", {}, {}, {"||": ["ovphysx"]}],
             ["IsaacContrib-Reach-OpenArmBi", "rl_games,rsl_rl", "", "", "", "environment-previews/openarm_bi_reach.jpg", {}, {}, {"||": ["ovphysx"]}],
@@ -820,6 +823,7 @@
         newton_mjwarp: "mjwarp",
         newton_kamino: "kamino",
         newton_mjwarp_vbd_proxy: "mjwarp + vbd",
+        newton_steel: "steel",
         ovphysx: "ovphysx",
     };
     const backendOrder = Object.keys(backendLabels);

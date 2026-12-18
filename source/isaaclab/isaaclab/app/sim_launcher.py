@@ -131,12 +131,12 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
     )
     arg_group.add_argument(
-        "--verbose",  # Also read from sys.argv by the Kit launcher
+        "--verbose",
         action="store_true",
         help="Enable verbose-level log output from the simulation.",
     )
     arg_group.add_argument(
-        "--info",  # Also read from sys.argv by the Kit launcher
+        "--info",
         action="store_true",
         help="Enable info-level log output from the simulation.",
     )

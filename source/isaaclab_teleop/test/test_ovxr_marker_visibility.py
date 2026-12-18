@@ -96,7 +96,7 @@ def test_tracking_markers_render_in_eyes_but_not_sensor_after_motion_and_reset(m
                 sim.reset()
                 scene.reset()
             markers.visualize(translations=torch.tensor([[1.3, 0.0, marker_z]], device=device))
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim_cfg.dt)
             with host.publication_guard():
                 ordinal = host.publish_complete_scene(frame_index)

@@ -346,15 +346,15 @@ class MDP2Env:
         # its physics steps reaches the render interval, as in MDP1.
         interval, decimation = self.cfg.sim.render_interval, self.cfg.decimation
         physics_steps = self.common_step_counter * decimation
-        if physics_steps // interval > (physics_steps - decimation) // interval and self.sim.is_rendering:
-            self.sim.render()
+        if physics_steps // interval > (physics_steps - decimation) // interval and self.sim.needs_visualization_step:
+            self.sim.step_visualization()
         for recorder in self.video_recorders:
             recorder.step()
 
     def _idle(self) -> None:
         """Keep the viewer responsive while an external term waits."""
-        if self.sim.is_rendering:
-            self.sim.render()
+        if self.sim.needs_visualization_step:
+            self.sim.step_visualization()
 
     def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of a control step, in the order of the config's ``step``, each with whether a CUDA graph

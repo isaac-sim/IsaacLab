@@ -12,13 +12,11 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCKER_DIR = REPO_ROOT / "docker"
 SHIM_INSTALLER = DOCKER_DIR / "scripts" / "install_carb_env_shim.sh"
-SHIMMED_DOCKERFILES = ["Dockerfile.base", "Dockerfile.curobo"]
 
 
-@pytest.mark.parametrize("dockerfile_name", SHIMMED_DOCKERFILES)
-def test_dockerfiles_run_shared_carb_env_shim_installer(dockerfile_name: str):
-    """Verify each Isaac Sim Dockerfile runs the shared Carbonite environment shim installer."""
-    dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
+def test_base_dockerfile_runs_carb_env_shim_installer():
+    """The Isaac Sim base image still needs the Carbonite environment shim."""
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
 
     assert "COPY docker/scripts/install_carb_env_shim.sh /tmp/install_carb_env_shim.sh" in dockerfile_text
     assert 'RUN /bin/bash /tmp/install_carb_env_shim.sh "${ISAACSIM_ROOT_PATH}"' in dockerfile_text

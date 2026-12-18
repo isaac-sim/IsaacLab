@@ -146,7 +146,7 @@ def main() -> None:
         frame = 0
         while sim.is_running() and (args_cli.max_steps < 0 or frame < args_cli.max_steps):
             scene.update(sim.get_physics_dt())
-            sim.render()
+            sim.step_visualization()
             frame += 1
 
 
