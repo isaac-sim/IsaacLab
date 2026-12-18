@@ -6,7 +6,7 @@
 """Script to evaluate a trained policy from robomimic across multiple evaluation settings.
 
 This script loads a trained robomimic policy and evaluates it in an Isaac Lab environment
-across multiple evaluation settings (lighting, textures, etc.) and seeds. It saves the results
+across multiple lighting evaluation settings and seeds. It saves the results
 to a specified output directory.
 
 Args:
@@ -75,6 +75,8 @@ import torch
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 
 from isaaclab_tasks.utils import parse_env_cfg
+
+EVALUATION_SETTINGS = ("vanilla", "light_intensity", "light_color", "light_texture", "all")
 
 
 def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.device) -> tuple[bool, dict]:
@@ -253,7 +255,7 @@ def evaluate_models(env_cfg, success_term) -> None:
     seeds = random.sample(range(0, 10000), args_cli.num_seeds) if args_cli.seeds is None else args_cli.seeds
 
     # Define evaluation settings
-    settings = ["vanilla", "light_intensity", "light_color", "light_texture", "table_texture", "robot_texture", "all"]
+    settings = list(EVALUATION_SETTINGS)
 
     # Create log directory if it doesn't exist
     os.makedirs(args_cli.log_dir, exist_ok=True)
