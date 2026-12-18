@@ -805,6 +805,10 @@ class OVRTXRenderer(BaseRenderer):
     def prepare_stage(self, stage: Usd.Stage, num_envs: int) -> None:
         """Load, clone, and bind the shared scene before any camera products are registered."""
         logger.info("Preparing stage (%d envs)...", num_envs)
+        # Population must discover OmniSensorAPI before runtime capture rates are written.
+        for prim in stage.Traverse():
+            if prim.IsA(UsdGeom.Camera):
+                prim.AddAppliedSchema("OmniSensorAPI")
         env_paths = self._env_paths = self.scene.clone_env_paths
         light_partitions = _resolve_env_light_partitions(stage, env_paths, copies=self.scene.clone_copies)
         if self.cfg.temp_usd_dir is not None or not self.backend.cfg.use_ovstage or not self.scene.ordinal:
@@ -1458,10 +1462,18 @@ class OVRTXRenderer(BaseRenderer):
         )
         try:
             self._add_render_products(render_data, spec)
+            frame_rate = (1.0, spec.cfg.update_period) if spec.cfg.update_period > 0.0 else (0.0, 1.0)
+            frame_rates = np.tile(np.asarray(frame_rate, dtype=np.float64), (spec.num_instances, 1))
+            frame_rate_attr = "omni:sensor:frameRateHz" if uses_ovrtx_08() else "omni:sensor:frameRate"
             if self.backend.cfg.use_ovstage:
                 render_data.camera_xform_binding = render_data.resources.enter_context(self.scene.query(camera_paths))
+                self.scene.stage.write_attribute(
+                    render_data.camera_xform_binding, frame_rate_attr, ordinal=self.scene.ordinal,
+                    tensors=frame_rates, is_array=False,
+                ).wait()  # fmt: skip
                 self._camera_poses.initialize_binding(self.scene, render_data, camera_partitions)
             else:
+                self.backend.renderer.write_attribute(camera_paths, frame_rate_attr, frame_rates)
                 render_data.camera_xform_binding = self.backend.renderer.bind_attribute(
                     prim_paths=camera_paths,
                     attribute_name="omni:xform",
@@ -1965,7 +1977,13 @@ class OVRTXRenderer(BaseRenderer):
     def _process_render_products(
         self, render_data: Sequence[OVRTXCameraRenderData], products: RenderProductSetOutputs
     ) -> None:
-        """Populate camera outputs only after every requested product returned a frame."""
+        """Keep previous images between scheduled captures; validate every tile of a new capture."""
+        render_data = [
+            data
+            for data in render_data
+            if data.spec.cfg.update_period <= 0.0
+            or any(path in products and products[path].frames for path in data.render_product_paths)
+        ]
         for data in render_data:
             for path in data.render_product_paths:
                 if path not in products or not products[path].frames:
@@ -2194,28 +2212,23 @@ class OVRTXRenderer(BaseRenderer):
         self.meshes[name].update(*args, **kwargs)
 
     def render(self, *render_data: str) -> None:
-        """Render all requested camera products in one native submission.
-
-        Every registered render product is submitted, not just the requested ones: OVRTX
-        batches products within a step, and naming only a subset makes each product that
-        re-enters the set on a later step far more expensive. Only ``render_data`` is read
-        back, so products left out of the request keep their previous outputs.
+        """Step every registered camera product and publish the captures that are ready.
 
         If the first frame fails, the renderer can move a camera sensor to smaller render products and render again.
 
         Args:
-            render_data: Cameras whose poses and output buffers have been prepared. Omit all paths to skip rendering.
+            render_data: Accepted for compatibility. Every registered camera participates in each step.
 
         Raises:
-            RuntimeError: If the scene is uninitialized, if a requested product returns no frame, or if the
+            RuntimeError: If the scene is uninitialized, if an unscheduled product returns no frame, or if the
                 first frame fails and the search gives up.
             Exception: If a scene write of the search fails.
         """
-        if not render_data:
+        if self.backend.renderer is None or not self._camera_render_data:
             return
         if not self._initialized_scene:
             raise RuntimeError("Scene not initialized. Call initialize() first.")
-        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
+        cameras = list(self._camera_render_data.values())
         failed = next((data for data in cameras if data.first_frame_error is not None), None)
         if failed is not None:
             raise RuntimeError(
@@ -2223,13 +2236,11 @@ class OVRTXRenderer(BaseRenderer):
                 " because its first frame failed and no smaller group of environments rendered."
                 " The error above gives the cause."
             ) from failed.first_frame_error
-        if self.backend.renderer is None or not self._camera_render_data:
-            return
         # TODO: Remove the split search once OVRTX renders a tiled image of any size.
         # After _MAX_SMALLER_LAYOUTS smaller layouts, the plan halves no sensor, so the loop ends.
         for num_smaller_layouts in itertools.count():
             try:
-                self._render_batch_once(cameras)
+                self._render_batch_once()
                 break
             except RuntimeError as error:
                 plan = _plan_split(list(self.backend.unrendered), error, num_smaller_layouts)
@@ -2369,11 +2380,11 @@ class OVRTXRenderer(BaseRenderer):
                         list(targets), name, np.repeat(value, len(targets), axis=0), semantic=info.semantic
                     )
 
-    def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``."""
+    def _render_batch_once(self) -> None:
+        """Step every registered camera product and read back the captures that are ready."""
+        render_data = tuple(self._camera_render_data.values())
         products = self.backend.render_products.copy()
-        # OVRTX uses the step delta only for temporal effects such as motion blur and motion
-        # vectors, so it must match the simulated time between rendered frames.
+        # Advance the sensor clock as well as temporal effects such as motion blur and motion vectors.
         delta_time = self._sim.get_rendering_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
