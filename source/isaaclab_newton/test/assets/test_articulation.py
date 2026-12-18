@@ -778,7 +778,7 @@ def test_world_jointed_base_frame(tmp_path, axis: str, gravity: tuple[float, flo
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
         actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
     )
-    with build_simulation_context(sim_cfg=newton_sim_cfg()) as sim:
+    with build_simulation_context(sim_cfg=newton_sim_cfg(gravity=_GRAVITY)) as sim:
         robot = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
         n = robot.num_instances
