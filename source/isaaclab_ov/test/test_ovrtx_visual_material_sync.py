@@ -124,7 +124,14 @@ class _PathRecorder:
 
 def _renderer(*, use_ovstage: bool = False):
     events: list[str] = []
-    sim = SimpleNamespace(device="cpu", get_visualization_dt=lambda: 1.0 / 60.0, get_scene_data_provider=lambda: None)
+    sim = SimpleNamespace(
+        device="cpu",
+        is_playing=lambda: True,
+        is_stopped=lambda: False,
+        visualizers=[],
+        get_visualization_dt=lambda: 1.0 / 60.0,
+        get_scene_data_provider=lambda: None,
+    )
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=sim)
     renderer.backend = SimpleNamespace(
         render_products=set(), unrendered={}, cfg=SimpleNamespace(use_ovstage=use_ovstage)
