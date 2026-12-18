@@ -15,6 +15,7 @@ __all__ = [
     "HapticFeedbackReceiver",
     "IsaacTeleopCfg",
     "IsaacTeleopDevice",
+    "MDP2XrEnv",
     "OvLibrariesXrCameraFeedCfg",
     "OvLibrariesXrCfg",
     "OvLibrariesXrDesktopMirrorCfg",
@@ -77,3 +78,4 @@ from .session_lifecycle import cloudxr_eula_accepted
 from .system_check import SystemCheckItem, SystemCheckResult, check_system_requirements
 from .teleop_input import teleop_action
 from .xr_cfg import XrAnchorRotationMode, XrCfg, remove_camera_configs
+from .xr_env import MDP2XrEnv

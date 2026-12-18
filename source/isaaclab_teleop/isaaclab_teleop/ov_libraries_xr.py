@@ -141,6 +141,11 @@ class OvLibrariesXrSession:
         return self._bootstrap.closed if self._owner is None else self._owner.retirement_complete
 
     @property
+    def simulation_context(self) -> SimulationContext:
+        """Simulation context that :meth:`prepare` created, which the environment has to reuse."""
+        return self._bootstrap.simulation_context
+
+    @property
     def shutdown_requested(self) -> bool:
         """Whether the OVXR session requested application shutdown."""
         return self._owner is not None and self._owner.shutdown_requested

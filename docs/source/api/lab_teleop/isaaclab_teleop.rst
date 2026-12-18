@@ -11,6 +11,7 @@ isaaclab_teleop
 
     IsaacTeleopCfg
     IsaacTeleopDevice
+    MDP2XrEnv
     XrCameraFeedCfg
     XrCameraFeedLayoutCfg
     HapticFeedbackCfg
@@ -123,6 +124,8 @@ See :ref:`isaac-teleop-mdp2` for the workflow.
 .. autofunction:: teleop_action
 
 .. autofunction:: requested_reset
+
+.. autoclass:: MDP2XrEnv
 
 Haptic Feedback
 ---------------

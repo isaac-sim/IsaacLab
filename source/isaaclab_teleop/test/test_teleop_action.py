@@ -160,8 +160,8 @@ def test_operator_reset_starts_new_episodes_in_every_world(monkeypatch, ends_epi
 def test_retarget_turns_the_device_action_into_the_columns_of_every_world(monkeypatch):
     """``retarget`` gets the device's action and the inputs it names, and gives the action of each world, which
     has to be finite. An operator who does not start active controls the task once the device says so. A device
-    that shows cameras in a headset is refused, as the action has no XR presentation."""
-    with pytest.raises(ValueError, match="XR presentation"):
+    that shows camera feeds in a headset is refused, as a headset shows none for an MDP2 task."""
+    with pytest.raises(ValueError, match="camera feeds"):
         teleop_action(replace(CFG, xr_camera_feeds=[XrCameraFeedCfg(camera_name="wrist")]), {})
     seen = []
 

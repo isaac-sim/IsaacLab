@@ -460,8 +460,42 @@ the keyboard this way:
 
    uv run --extra teleop python scripts/environments/teleoperation/teleop_franka_reach_mdp2.py --viz newton
 
-Keyboard, gamepad and SpaceMouse devices are supported. A device that needs an XR presentation, the recording of
-demonstrations, and handing the actions back to the policy within an episode are not supported for MDP2 tasks yet.
+With ``xr``, a headset presents the task to the operator, and the device reads the operator's hands and controllers
+through the headset's session, as ``--ovxr`` does for a manager-based task (see :ref:`ovxr-teleoperation`):
+
+.. code-block:: python
+
+   from isaaclab_teleop import CLOUDXR_JS_ENV, OvLibrariesXrCfg
+
+   teleop_action(
+       IsaacTeleopCfg(pipeline_builder=controller_pose_pipeline, xr_cfg=XrCfg(anchor_pos=(-0.1, -0.5, -1.05))),
+       {"arm": mdp2.actions.arm},
+       inputs={"robot": robot},
+       retarget=to_arm_action,
+       xr=OvLibrariesXrCfg(cloudxr_env_file=CLOUDXR_JS_ENV),  # The profile that the headset connects through
+   )
+
+The session renders the scene itself and has to exist before the scene does, so the task needs
+:class:`~isaaclab_teleop.MDP2XrEnv` as its environment, which prepares the session where it creates its simulation
+and shows it every step:
+
+.. code-block:: python
+
+   gym.register(id=..., entry_point="isaaclab_teleop:MDP2XrEnv", kwargs={"env_cfg_entry_point": ...})
+
+The session starts with the first step, which blocks while its renderer starts; connect the headset once the
+renderer reports that it is ready (see :ref:`cloudxr-teleoperation`). The operator starts from the headset, the step
+waits after a reset until the session took the new scene, and the program ends where a step starts after the
+operator left. A headset presents one world and takes the place of the visualizers.
+``scripts/environments/teleoperation/teleop_franka_reach_xr_mdp2.py`` moves the hand of ``Isaac-Reach-Franka-MDP2``
+with the right controller of a headset this way:
+
+.. code-block:: bash
+
+   uv run --extra ovxr python scripts/environments/teleoperation/teleop_franka_reach_xr_mdp2.py
+
+Camera feeds in the headset, the recording of demonstrations, and handing the actions back to the policy within an
+episode are not supported for MDP2 tasks yet.
 
 
 .. _isaac-teleop-control-states:
