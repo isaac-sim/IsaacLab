@@ -92,8 +92,11 @@ asset-root override takes precedence over the selected profile.
          set ISAACSIM_ASSET_ROOT=
          set ISAACSIM_ASSET_REGION_PROFILE=china
 
-Isaac Lab's asset helpers apply the profile automatically and read each profile's object storage
-through its CDN.
+Isaac Lab's asset helpers apply the profile automatically and send requests for each profile's
+storage endpoint directly to its CDN. They follow HTTP redirects only when the scheme, host,
+and effective port stay the same. For regional assets, this means redirects must stay on the
+CDN's origin.
+
 ``configure_asset_region_profile()`` is deprecated and no longer needed.
 
 To return to the primary service, clear ``ISAACSIM_ASSET_ROOT`` and select the ``us`` profile.

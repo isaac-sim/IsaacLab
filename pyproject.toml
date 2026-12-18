@@ -55,7 +55,7 @@ dependencies = [
     "pillow>=13.0.0",
     "botocore",  # omni.replicator.core S3 backend
     "starlette>=1.3.1",  # livestream; minimum patched for current security advisories
-    "ovstorage==0.3.0",
+    "ovstorage==0.5.0",
     "filelock",
     "lazy_loader>=0.4",
     # ----- project template generator -----
