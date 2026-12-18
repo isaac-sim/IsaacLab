@@ -540,7 +540,10 @@ no simulation context or USD stage. The MDP reads and writes the simulation only
 A backend steps one control step at a time, resets the masked worlds, records CUDA graphs on its own stream, and
 states in its :class:`~isaaclab_experimental.envs.Capabilities` what a graph may hold of that work: the environment
 runs the rest between the graphs, as it does for OvPhysX. :class:`~isaaclab_experimental.simulators.AnalyticBackend`
-is a reference backend of unit point masses. ``MDP2SplitEnv``, video recorders, and logged images need a rigid-body
+is a reference backend of unit point masses. A simulation that keeps its own state, on any device and in any precision,
+subclasses :class:`~isaaclab_experimental.simulators.BatchedSimulator`: it declares its arrays and steps and resets
+the masked worlds, and the base class gives the MDP ``float32`` views or mirrors of them and seeds the resets with the
+``scene`` stream's keys of the episodes that start. ``MDP2SplitEnv``, video recorders, and logged images need a rigid-body
 scene.
 
 

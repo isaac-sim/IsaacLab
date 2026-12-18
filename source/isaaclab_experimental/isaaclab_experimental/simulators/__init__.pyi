@@ -6,6 +6,11 @@
 __all__ = [
     "AnalyticBackend",
     "AnalyticSimulatorCfg",
+    "BatchedSimulator",
+    "FieldSpec",
+    "Stream",
 ]
 
 from .analytic import AnalyticBackend, AnalyticSimulatorCfg
+from .batched import BatchedSimulator, FieldSpec
+from .streams import Stream

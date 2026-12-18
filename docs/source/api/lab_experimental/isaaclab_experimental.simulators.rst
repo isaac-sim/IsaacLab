@@ -10,8 +10,20 @@ isaaclab\_experimental.simulators
 
    AnalyticBackend
    AnalyticSimulatorCfg
+   BatchedSimulator
+   FieldSpec
+   Stream
 
 .. autoclass:: AnalyticBackend
 
 .. autoclass:: AnalyticSimulatorCfg
+   :members:
+
+.. autoclass:: BatchedSimulator
+   :members: declare, step, reset_worlds
+
+.. autoclass:: FieldSpec
+   :members:
+
+.. autoclass:: Stream
    :members:
