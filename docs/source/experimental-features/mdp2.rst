@@ -543,7 +543,9 @@ runs the rest between the graphs, as it does for OvPhysX. :class:`~isaaclab_expe
 is a reference backend of unit point masses. A simulation that keeps its own state, on any device and in any precision,
 subclasses :class:`~isaaclab_experimental.simulators.BatchedSimulator`: it declares its arrays and steps and resets
 the masked worlds, and the base class gives the MDP ``float32`` views or mirrors of them and seeds the resets with the
-``scene`` stream's keys of the episodes that start. ``MDP2SplitEnv``, video recorders, and logged images need a rigid-body
+``scene`` stream's keys of the episodes that start. :mod:`~isaaclab_experimental.simulators.conformance` holds the
+checks that a backend should pass, such as that a masked reset restarts only the masked worlds, hidden state included,
+and that captured steps match eager ones. ``MDP2SplitEnv``, video recorders, and logged images need a rigid-body
 scene.
 
 

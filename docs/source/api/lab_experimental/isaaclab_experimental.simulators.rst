@@ -27,3 +27,9 @@ isaaclab\_experimental.simulators
 
 .. autoclass:: Stream
    :members:
+
+Conformance checks
+------------------
+
+.. automodule:: isaaclab_experimental.simulators.conformance
+   :members:

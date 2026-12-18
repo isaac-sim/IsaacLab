@@ -73,6 +73,7 @@ class BatchedSimulator:
         self.sim_device = getattr(cfg, "sim_device", None) or cfg.device
         self.streams: list = []  # Streams that the base class resets and advances, see Stream
         entities = self.declare()
+        self.entities = entities  # As declared: the simulator's arrays and the MDP's view of them
         schemas: dict[str, mdp2.EntitySchema] = {}
         views: dict[str, dict[str, ProxyArray]] = {}
         self._pull: list[tuple[torch.Tensor, torch.Tensor]] = []  # (view, storage): storage -> view after the work
