@@ -17,11 +17,13 @@ newton = pytest.importorskip("newton")
 
 from isaaclab_newton.assets.mpm_object import MPMObject, MPMObjectCfg
 from isaaclab_newton.assets.mpm_object.mpm_object_data import MPMObjectData
+from isaaclab_newton.envs.mdp import randomize_mpm_material
 from isaaclab_newton.physics import MPMSolverCfg, NewtonCfg, NewtonManager
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 from newton.solvers import SolverImplicitMPM
 
 from isaaclab.assets import RigidObjectCfg
+from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass
@@ -66,6 +68,10 @@ def test_mpm_object_initializes_from_interactive_scene():
         media.set_material_mask(material={"density": density * 2}, env_mask=mask)
         expected = density.clone()
         expected[0] *= 2
+        torch.testing.assert_close(media.data.particle_material("density").torch, expected)
+
+        with pytest.raises(ValueError, match="device"):
+            media.set_material_mask(material={"density": density, "friction": torch.ones(2, 1)}, env_mask=mask)
         torch.testing.assert_close(media.data.particle_material("density").torch, expected)
 
         callback_count = len(sim.backend_manager._callbacks)
@@ -282,5 +288,31 @@ def test_density_sets_the_masses_and_keeps_kinematic_particles(mpm_object: MPMOb
     mass, inv_mass = model.particle_mass.numpy().copy(), model.particle_inv_mass.numpy().copy()
     mpm_object.set_material_index(material={"density": torch.tensor([[0.0], [float("nan")]])})
     mpm_object.set_material_mask(material={"density": torch.tensor([[-1.0], [float("inf")]])})
+    mpm_object.set_material_index(material={"density": torch.tensor([[1e-43], [1e-37]])})
     np.testing.assert_array_equal(model.particle_mass.numpy(), mass)
     np.testing.assert_array_equal(model.particle_inv_mass.numpy(), inv_mass)
+
+
+def test_material_event_samples_per_environment(mpm_object: MPMObject) -> None:
+    """A reset shares each draw across particles and leaves unselected environments untouched."""
+    env = SimpleNamespace(scene={"sand": mpm_object}, num_envs=2, device="cpu")
+    params = {"asset_cfg": SceneEntityCfg("sand"), "parameter_ranges": {"young_modulus": (0.0, 1e9)}}
+    cfg = EventTermCfg(func=randomize_mpm_material, mode="reset", params=params)
+    with pytest.raises(ValueError, match="young_modulus"):
+        randomize_mpm_material(cfg, env)
+
+    cfg.params.update(parameter_ranges={"friction": (0.3, 0.9), "density": (1000, 3000)}, distribution="log_uniform")
+    term = randomize_mpm_material(cfg, env)
+    before = mpm_object.data.particle_material("friction").torch.clone()
+    term(env, slice(1, 2), **cfg.params)
+    friction = mpm_object.data.particle_material("friction").torch
+    torch.testing.assert_close(friction[0], before[0])
+    assert 0.3 <= friction[1, 0] <= 0.9 and torch.all(friction[1] == friction[1, 0])
+    density = mpm_object.data.particle_material("density").torch
+    assert 1000 <= density[1, 0] == density[1, 2] <= 3000
+    assert density[1, 1] == 0
+
+    term(env, None, **cfg.params)
+    friction = mpm_object.data.particle_material("friction").torch
+    assert torch.all(friction == friction[:, :1])
+    assert friction[0, 0] != friction[1, 0]

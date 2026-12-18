@@ -165,7 +165,7 @@ class MPMObject(BaseDeformableObject):
         self,
         *,
         material: dict[str, torch.Tensor | wp.array | ProxyArray],
-        env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
+        env_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
     ) -> None:
         """Set particle material properties using compact rows in environment index order.
 
@@ -177,7 +177,7 @@ class MPMObject(BaseDeformableObject):
             env_ids: Environment indices. Defaults to all environments.
 
         Raises:
-            ValueError: An unknown material name was supplied. No fields are written.
+            ValueError: A field name is unknown or its array is on the wrong device. No fields are written.
         """
         self._set_material(material, self._resolve_env_ids(env_ids))
 
@@ -224,6 +224,8 @@ class MPMObject(BaseDeformableObject):
                 raise ValueError(f"Unknown MPM material parameter {name!r}; expected one of {MATERIAL_PARAMETERS}.")
             columns = 1 if values.shape[-1] == 1 else self._particles_per_object
             arrays[name] = self._as_warp(values, wp.float32, (rows, columns), name)
+            if arrays[name].device != self._particle_offsets.device:
+                raise ValueError(f"MPM material {name!r} must be on device {self.device}.")
 
         model = self._backend_manager.backend.model
         for name, values in arrays.items():
