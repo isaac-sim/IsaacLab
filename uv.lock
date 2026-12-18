@@ -6332,18 +6332,18 @@ wheels = [
 
 [[package]]
 name = "warp-optix"
-version = "0.3.2"
+version = "0.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pyoptix" },
     { name = "warp-lang" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/92/cf54a86c2e95863470e6df1eec1607fa0184e6545afb87797dac91def26b/warp_optix-0.3.2.tar.gz", hash = "sha256:4d8991e6919fb82b606781df8f21e39b32b0b6b6193bc4ef93bc020c7dd044a0", size = 1062758, upload-time = "2026-12-02T08:14:29.935Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/9b/1271f871ab1e8080f11e950dca173f48aea6fcb773f44ff0ece3f35f4fd3/warp_optix-0.3.3.tar.gz", hash = "sha256:a9c5c3981b6079eb056c3598d47f90b63bafd348e939e6fe49394ba00df31aeb", size = 1091107, upload-time = "2026-12-08T08:40:17.342620Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/90/a3/55b96bd465aa235a1f846d5bb3332152617614e2102e7363438576b4dd9b/warp_optix-0.3.2-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4a11295eb6b882a8fb8e3408fdca756a4f271522079feb85f066686d37128487", size = 569463, upload-time = "2026-12-02T08:14:25.913Z" },
-    { url = "https://files.pythonhosted.org/packages/2f/8f/0e3de9ebd62c7b54073c098243198d8d84a9d3fa0964234e03adbb0fa0d2/warp_optix-0.3.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:91e5b77c8737d3f1f84d733fec6fd3505b22998a490ca2d7d3b6ed9516ec0a38", size = 588520, upload-time = "2026-12-02T08:14:27.31Z" },
-    { url = "https://files.pythonhosted.org/packages/96/95/ea6d02d48157a76343e4493a872bed52cd6eaddfd1e7d43ac43c06265f0b/warp_optix-0.3.2-cp312-cp312-win_amd64.whl", hash = "sha256:6c0582fc7d9f1b2f698eb75b9e56901c41ac6653f2251d199503fffbe7dd3afd", size = 529768, upload-time = "2026-12-02T08:14:28.458Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/a3/ceea001c3a5e60818813dbe2ca575e5c21e0e71470253c6330897fe4a922/warp_optix-0.3.3-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7ae96d83cca5480674b1a1173088ca1819702ad5e9e0fa205b8c1d010bb3e28e", size = 821374, upload-time = "2026-12-08T08:40:13.122044Z" },
+    { url = "https://files.pythonhosted.org/packages/64/29/ce85f5dc2ceccf17171de1719be0f41ba466c7d453dcd3c16748e65b0971/warp_optix-0.3.3-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f36c1151b66234db445e1622dcb01257fb43db1796d905a3f92d7c1a7ad08e8b", size = 861540, upload-time = "2026-12-08T08:40:14.623653Z" },
+    { url = "https://files.pythonhosted.org/packages/21/4a/c71e9c992ef6be8992d718f24fed20e26986cb95eb81f136cffb709d5ae5/warp_optix-0.3.3-cp312-cp312-win_amd64.whl", hash = "sha256:b3ac45b360f272b2147297ff85566a80c7e2f6c066e0625795196c0cfea13744", size = 704368, upload-time = "2026-12-08T08:40:16.007699Z" },
 ]
 
 [[package]]
