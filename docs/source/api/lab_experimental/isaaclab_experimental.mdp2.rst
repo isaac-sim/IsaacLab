@@ -99,6 +99,7 @@ Scene data
 .. autoclass:: FieldSelector
 .. autoclass:: SubsetSelector
 .. autoclass:: TaskCfg
+   :members: to_task_cfg
 .. autoclass:: DirectAction
 .. autoclass:: Action
 .. autoclass:: ActionRate

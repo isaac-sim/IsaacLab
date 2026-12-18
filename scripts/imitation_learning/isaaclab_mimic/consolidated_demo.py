@@ -155,7 +155,7 @@ class RateLimiter:
         next_wakeup_time = self.last_time + self.sleep_duration
         while time.time() < next_wakeup_time:
             time.sleep(self.render_period)
-            env.unwrapped.sim.render()
+            env.unwrapped.sim.step_visualization()
 
         self.last_time = self.last_time + self.sleep_duration
 
@@ -272,7 +272,7 @@ def env_loop(env, env_action_queue, shared_datagen_info_pool, asyncio_event_loop
         rate_limiter = RateLimiter(args_cli.step_hz)
 
     # simulate environment -- run everything in inference mode
-    with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
+    with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while True:
             actions = torch.zeros(env.unwrapped.action_space.shape)
 

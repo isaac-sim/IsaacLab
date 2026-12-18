@@ -361,9 +361,8 @@ class BaseVisualizer(ABC):
     def pumps_app_update(self) -> bool:
         """Whether this visualizer calls omni.kit.app.get_app().update() in step().
 
-        Returns True for visualizers that already pump the Kit
-        app loop, so SimulationContext.render() can skip its own app.update() call
-        and avoid double-rendering.
+        :meth:`~isaaclab.sim.SimulationContext.step_visualization` uses this flag to skip
+        these visualizers when app pumping is disabled.
         """
         return False
 
@@ -439,7 +438,7 @@ class BaseVisualizer(ABC):
         """
         parsed_url = urlparse(viewer_url)
         visualizer_label = visualizer_name.removesuffix("Visualizer").lower()
-        title = f" {visualizer_label} (listening *:{parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
+        title = f" {visualizer_label} (port {parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
         label = "URL"
         label_width = len(label)
         value_width = max(len(viewer_url), len(title) + 2, 21)

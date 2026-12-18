@@ -3,6 +3,86 @@ Changelog
 
 .. towncrier release notes start
 
+26.0.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated visual shape loading to use ``SimulationContext.needs_visualization_step``.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``DriveBam.State.delay_seed`` and ``DriveBam.State.reset_count``. The per-actuator
+  ``reset_seed`` array now tracks the sequence on device, initialized from the drive's ``delay_seed``.
+
+Fixed
+^^^^^
+
+* Fixed repeated BAM command delay sequences on CUDA graph replay by advancing the reset seed on the device.
+* Fixed Newton GL loading of USD assets with BAM drives when OVPhysX runs the simulation.
+
+
+25.1.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added particle prims as :class:`~isaaclab.scene.CollisionGroupCfg` members on Newton: a shape whose groups filter
+  the particle prims it can reach no longer collides with particles.
+* Added :class:`~isaaclab_newton.sensors.TactileSensor`, :class:`~isaaclab_newton.sensors.TactileSensorCfg`,
+  and :class:`~isaaclab_newton.sensors.TactileSensorData` wrapping Newton's experimental
+  :class:`newton.sensors.SensorTactile` for hydroelastic normal surface deformation sensing
+  and optional 2D max-pooled tactile maps.
+* Updated :class:`~isaaclab_newton.physics.HydroelasticSDFCfg` to expose the remaining Newton 1.9
+  ``HydroelasticSDF.Config`` options (``pre_prune_contacts``, ``buffer_mult_broad``,
+  ``buffer_mult_iso``, ``buffer_mult_contact``, ``contact_buffer_fraction``,
+  ``contact_reduction_hashtable_size_factor``, ``grid_size``, ``moment_matching``,
+  ``pressure_func``, ``pressure_data``, ``mc_edge_clamp_min``, and ``generate_damping``).
+
+
+25.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added support for :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit` in
+  :class:`~isaaclab_newton.assets.SurfaceGripper`.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``NewtonWarpRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+* Reduce Newton kernel launches for BAM actuators, contact sensors, joint coordinates and particle state.
+  Share particle kernels between MPM and deformable objects and parallelize large particle means on CUDA.
+* Added an explicit error for unsupported sensor configurations during Newton camera registration.
+* Updated Newton camera registration to use ``SensorRenderSpec`` and its ``prim_paths`` field.
+
+Fixed
+^^^^^
+
+* Fixed Newton Warp and Newton OptiX camera images saturating to white under scene-authored dome and distant lights
+  by scaling the lights by the camera's exposure when they are handed to Newton: RTX's default exposure unless the
+  camera prim has the neutral exposure :attr:`~isaaclab.sensors.ExposureCfg.mode` ``"neutral"`` authors. Newton's own default light is not scaled. Scenes
+  that authored dome or distant light intensities as Newton radiance (about 1) must use RTX-scale intensities
+  (multiply by 1250) or ``ExposureCfg(mode="neutral")``.
+
+
+24.1.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``action_names`` to :class:`~isaaclab_newton.envs.mdp.actions.NewtonDifferentialInverseKinematicsAction` and
+  :class:`~isaaclab_newton.envs.mdp.actions.NewtonInverseKinematicsAction`, the names their :attr:`clip` already
+  matches against, so the Newton IK presets report the same action names as the core task-space terms.
+
+
 24.0.0 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,50 @@ Changelog
 
 .. towncrier release notes start
 
+5.9.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.reflections`,
+  :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.observations` and :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.actions`,
+  which describe symmetry augmentation by reflection planes and the data pattern of each observation and action term,
+  such as vector components, joints, bodies, rays or images. Joints take their signs from their asset's joint axes,
+  and their axes and default positions must reflect onto their mirror joints'.
+* Added :func:`~isaaclab_rl.rsl_rl.compile_symmetry`, which compiles them once from the environment's term layout into
+  one gather per observation group and combination of reflections, and rejects patterns that do not match the terms.
+
+Changed
+^^^^^^^
+
+* Changed :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.data_augmentation_func` to default to None, in which case the
+  RSL-RL runner compiles the configured reflections with :func:`~isaaclab_rl.rsl_rl.compile_symmetry`. Runners built
+  directly from ``to_dict(agent_cfg)`` instead of with ``create_rsl_rl_runner`` must set it themselves.
+
+
+5.8.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Preserved the final TensorBoard metrics when a Ray Tune training process exited between polling intervals.
+
+
+5.8.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ray Tune log directory detection for RSL-RL and skrl training runs with a custom run name
+  by logging the experiment name after appending its suffix.
+* Fixed :class:`~isaaclab_rl.rl_games.RlGamesVecEnvWrapper` raising a ``KeyError`` when explicit ``obs_groups``
+  omit ``"states"`` or ``"obs"``. Missing keys now take the defaults used when ``obs_groups`` is None: ``policy`` as
+  observations and ``critic``, when the environment provides it, as states. Unknown keys raise a ``ValueError``.
+
+
 5.8.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 
