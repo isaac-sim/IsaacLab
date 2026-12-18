@@ -46,6 +46,9 @@ _QUEUED_BYTES_MAX = 1 << 20
 _READ_BYTES = 1 << 16
 """Most that one look at the socket reads [bytes]."""
 
+_CATCH_UP = 0.1
+"""How late a step may start, as a part of a control step, without making the step after it late too."""
+
 _REQUESTS_PER_LOOK = 16
 """Most requests that one look at the socket answers, so that an agent that keeps sending holds no step back."""
 
@@ -115,8 +118,9 @@ def agent_action(
             those that ran with it.
         timeout: The longest that a step waits for the agent [s] before it raises; None waits without limit.
         real_time: Whether a task that does not wait for its agent starts each of its steps no sooner than one
-            control step of time after the last one started, so that the agent's commands reach the task at its
-            own speed. A waiting task takes its pace from its agent.
+            control step of time after the last one was due, so that the agent's commands reach the task at its
+            own speed; a step that starts late by more than a tenth of a control step is not caught up with. A
+            waiting task takes its pace from its agent.
         stop_on_disconnect: Whether the program that steps the task ends when its agent disconnects, also while a
             command of the agent runs, such as for a simulator that the agent's process started. Otherwise the
             task listens for the next agent, and a task that does not wait goes on with what it holds.
@@ -305,11 +309,14 @@ class _AgentServer:
         self._state: dict[str, Any] = {"step": 0, "episode_step": 0, "episodes": 0, "last_episode": None}
 
     def _pace(self) -> None:
-        """Hold the step that starts back until one control step after the last one started."""
+        """Hold the step that starts back until one control step after the last one was due. A step that starts
+        late by more than a part of a control step is not caught up with: the next one is due after it."""
         wait = self._next_start - time.monotonic()
         if wait > 0.0:
             time.sleep(wait)
-        self._next_start = time.monotonic() + self._step_dt
+        now = time.monotonic()
+        late = now - self._next_start >= _CATCH_UP * self._step_dt
+        self._next_start = (now if late else self._next_start) + self._step_dt
 
     def _settle(self) -> None:
         """Count the step that the command was last given for, if its physics ran since. A step that failed, or

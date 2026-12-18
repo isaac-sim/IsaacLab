@@ -442,7 +442,8 @@ def test_replies_count_the_steps_that_ran_and_a_stop_ends_the_program_before_a_s
 
 def test_task_that_does_not_wait_bounds_what_one_step_does_for_its_agent(monkeypatch):
     """Without a simulator: a task that does not wait gives a held command once, which the task then keeps in the
-    worlds that go on with their episode, and starts its steps at least a control step apart. One step answers a
+    worlds that go on with their episode, and starts its steps a control step apart without catching up with a
+    late one. One step answers a
     few requests only, takes no more bytes than a few requests' worth, and drops an agent that does not finish a
     request or does not take its reply in time."""
     clock, slept = [100.0], []
@@ -479,6 +480,12 @@ def test_task_that_does_not_wait_bounds_what_one_step_does_for_its_agent(monkeyp
         task.run_step()
         clock[0] += 0.001
         assert task.poll() is None and slept == [0.009]
+        task.run_step()
+        clock[0] += 0.0105  # A little late, which does not make the next one late
+        assert task.poll() is None and slept == [0.009]
+        task.run_step()
+        clock[0] += 0.005
+        assert task.poll() is None and slept == [0.009, 0.0045]
 
         connection.sendall(encode_message({"op": "status"}) * 40)
         time.sleep(0.2)  # Until the requests are there to read

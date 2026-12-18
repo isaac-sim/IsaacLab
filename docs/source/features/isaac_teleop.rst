@@ -506,8 +506,8 @@ NumPy, but importing it as part of ``isaaclab_teleop`` needs Isaac Lab installed
 
 By default a step waits for the agent's command, so the agent takes all the time it needs. With
 ``on_missing=mdp2.OnMissing.HOLD`` the steps go on, such as next to an operator who drives other actions of the task:
-a command applies from the step after it arrives until the next one replaces it, and the steps start at least one
-control step of time apart unless ``real_time=False``. Every reply carries the step counters of the first world, the
+a command applies from the step after it arrives until the next one replaces it, and the steps start a control
+step of time apart, as an operator's do, unless ``real_time=False``. Every reply carries the step counters of the first world, the
 number of its finished episodes, and how the last one ended. A command's reply counts the steps that ran with it;
 if the task closes first, the reply says so.
 
