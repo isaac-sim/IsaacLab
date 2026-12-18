@@ -41,45 +41,37 @@ Only the resetting worlds clear their MPM history.
 
 ### Reuse the same starts
 
-To compare runs on identical starts, save an MDP2 reset file and pass its path to
-training or playback. This example uses 128 worlds to generate 20,000 shared starts.
-The `source.num_states` setting controls the total across all stages.
+To compare runs on identical starts, save an MDP2 reset file and load it with
+`mdp.FromFile` in place of the generated starts. This example uses 128 worlds.
 
 ```bash
 uv run python scripts/tools/generate_reset_states.py --task Isaac-Pour-Franka-MDP2 \
-    --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42 env.task.events.reset.params.source.num_states=20000
-uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
-    --num_envs 8 --device cuda:0 env.task.events.reset.params.source.path=pour.pt
+    --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42
 ```
 
-A file takes precedence over generation. Playback samples uniformly from **all** starts
-in the file, which can include cups already in the gripper. Relative input paths resolve
-from the Isaac Lab root. To verify the file, also set
-`env.task.events.reset.params.source.sha256` to its SHA-256 digest (for example,
-the first field of `sha256sum pour.pt`). Omit both overrides to generate fresh starts.
-
-To override the cup or robot USD, set `ISAACLAB_FRANKA_POUR_CUPS_USD_PATH` or
-`ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH` to a compatible local file.
+Playback then samples uniformly from **all** starts in the file, which can include cups
+already in the gripper.
 
 ## Fill and delivery
 
-`env.source_fill_level` sets the fill height as a fraction of the source cavity. The task
-rounds it to complete layers. The default of 0.70 produces 250 particles. The delivery target
-sets the fraction that must reach the receiver. Both fractions must lie in `(0, 1]`.
-For a half-full cup and 80% delivery, append
-`env.source_fill_level=0.50 env.task.commands.target.params.fraction=0.80` to the training command.
+The default fill of 0.70 of the source cavity produces 250 particles. To change it, set the
+media grid bounds with `fill_bounds` and size the MPM entry's `max_active_cells_per_world`
+to at least the particle count. The delivery target sets the fraction that must reach the
+receiver.
 
 Edit the named groups in [franka_env_cfg.py](config/franka/franka_env_cfg.py) before
 building the environment.
 
 ```python
 import isaaclab_tasks_experimental  # Register experimental tasks.
+from isaaclab_experimental.mdp2 import mdp
 from isaaclab_tasks.utils import resolve_task_config
 
 cfg, _ = resolve_task_config("Isaac-Pour-Franka-MDP2", None, overrides=[])
 cfg.task.commands.target.params["fraction"] = 0.80
 cfg.task.rewards.action_rate.weight = -2e-4
 cfg.task.quantities.failure.params["max_spill"] = 0.05
+cfg.task.events.reset.params["source"] = mdp.FromFile("pour.pt")
 ```
 
 ## Learning signals
@@ -101,8 +93,7 @@ satisfies the final milestone. Local progress affects sampling only.
 ## Particle simulation
 
 The 15 mm grid and `particles_per_cell=2.0` target 7.5 mm particle spacing. The sparse grid
-reserves 256 cells per world for the default fill. Capacity follows the particle count at
-startup. Each coupled substep runs one MPM step with `pic27` collider, `Q1` velocity and
+reserves 256 cells per world for the default fill. Each coupled substep runs one MPM step with `pic27` collider, `Q1` velocity and
 `P0` strain bases. The hollow cup meshes contain the particles. The receiver's solid box
 handles rigid contact.
 

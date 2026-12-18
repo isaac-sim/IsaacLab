@@ -8,8 +8,6 @@
 from __future__ import annotations
 
 import math
-import os
-from typing import Literal
 
 import numpy as np
 from isaaclab_newton.assets import MPMObjectCfg
@@ -37,10 +35,6 @@ from .geometry import MPM_COLLIDER_MARGIN, SOURCE_CUP_GEOMETRY
 RIGID_ENTRY = "arm"
 MPM_ENTRY = "media"
 
-_CUPS_USD_PATH = os.environ.get(
-    "ISAACLAB_FRANKA_POUR_CUPS_USD_PATH", f"{ISAACLAB_NUCLEUS_DIR}/Contrib/MPM/Pour/franka_pour_cups.usda"
-)
-
 ARM_JOINT_NAMES = tuple(f"panda_joint{index}" for index in range(1, 8))
 FINGER_JOINT_NAMES = ("panda_finger_joint1", "panda_finger_joint2")
 _ARM_HOME = (
@@ -59,25 +53,6 @@ DEFAULT_FILL_LEVEL = 0.70
 _MEDIA_FILL_RESOLUTION = 0.005
 _MPM_VOXEL_SIZE = 0.015
 _MPM_PARTICLES_PER_CELL = 2.0
-
-
-def _cup_asset_cfg(
-    name: Literal["Source", "Target"], position: tuple[float, float, float], friction: float
-) -> RigidObjectCfg:
-    """The source is dynamic and the receiver is fixed. Both come from the same USD."""
-    source = name == "Source"
-    return RigidObjectCfg(
-        prim_path=f"{{ENV_REGEX_NS}}/{name}Cup",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=position),
-        spawn=UsdFileCfg(
-            usd_path=_CUPS_USD_PATH,
-            variants={"cupType": name.lower()},
-            mass_props=MassCfg(mass=0.05) if source else None,
-            rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=not source),
-            physics_material=RigidBodyMaterialBaseCfg(static_friction=friction, dynamic_friction=friction),
-        ),
-    )
-
 
 # Link 5 uses three convex pieces. Each other arm link has one.
 _ARM_COLLISION_PROXIES = {f"link{i}_c" for i in (0, 1, 2, 3, 4, 6, 7)} | {"link5_c0", "link5_c1", "link5_c2"}
@@ -136,9 +111,8 @@ def spawn_static_table(
 
 
 def fill_bounds(fill_level: float) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Center the fill volume in the cup and quantize its height independently of MPM resolution."""
-    if not 0.0 < fill_level <= 1.0:
-        raise ValueError(f"source_fill_level must lie in (0, 1], got {fill_level}.")
+    """Center a fill of the given fraction of the cavity height in the cup, quantized independently of MPM
+    resolution. Returns the media grid bounds in the cup frame [m]."""
     cup = SOURCE_CUP_GEOMETRY
     spacing = _MEDIA_FILL_RESOLUTION
     clearance = max(spacing, MPM_COLLIDER_MARGIN)
@@ -156,6 +130,32 @@ def fill_bounds(fill_level: float) -> tuple[tuple[float, float, float], tuple[fl
 
 
 _FILL_LOWER, _FILL_UPPER = fill_bounds(DEFAULT_FILL_LEVEL)
+
+
+# The source is dynamic and the receiver is fixed. Both come from the same USD.
+SOURCE_CUP_CFG = RigidObjectCfg(
+    prim_path="{ENV_REGEX_NS}/SourceCup",
+    init_state=RigidObjectCfg.InitialStateCfg(pos=(0.5, 0.0, 0.0)),
+    spawn=UsdFileCfg(
+        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Contrib/MPM/Pour/franka_pour_cups.usda",
+        variants={"cupType": "source"},
+        mass_props=MassCfg(mass=0.05),
+        rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=False),
+        physics_material=RigidBodyMaterialBaseCfg(static_friction=2.0, dynamic_friction=2.0),
+    ),
+)
+TARGET_CUP_CFG = replace(
+    SOURCE_CUP_CFG,
+    prim_path="{ENV_REGEX_NS}/TargetCup",
+    init_state=RigidObjectCfg.InitialStateCfg(pos=(0.5, -0.18, 0.0)),
+    spawn=replace(
+        SOURCE_CUP_CFG.spawn,
+        variants={"cupType": "target"},
+        mass_props=None,
+        rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=True),
+        physics_material=RigidBodyMaterialBaseCfg(static_friction=0.8, dynamic_friction=0.8),
+    ),
+)
 
 
 @configclass
@@ -181,7 +181,6 @@ class PourSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
     )
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.usd_path = os.environ.get("ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH", robot.spawn.usd_path)
     robot.spawn.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
     robot.spawn.func = spawn_franka_with_arm_collisions
     # Both schema fragments must enable self-collision on the arm.
@@ -201,8 +200,8 @@ class PourSceneCfg(InteractiveSceneCfg):
     robot.init_state.joint_pos.update(dict(zip(ARM_JOINT_NAMES, _ARM_HOME, strict=True)))
     robot.init_state.joint_pos["panda_finger_joint.*"] = GRIPPER_OPEN_POSITION
 
-    source_cup: RigidObjectCfg = _cup_asset_cfg("Source", (0.5, 0.0, 0.0), friction=2.0)
-    target_cup: RigidObjectCfg = _cup_asset_cfg("Target", (0.5, -0.18, 0.0), friction=0.8)
+    source_cup: RigidObjectCfg = SOURCE_CUP_CFG
+    target_cup: RigidObjectCfg = TARGET_CUP_CFG
     media: MPMObjectCfg = MPMObjectCfg(
         prim_path="{ENV_REGEX_NS}/Media",
         spawn=MPMGridCfg(
@@ -222,7 +221,7 @@ class PourSceneCfg(InteractiveSceneCfg):
             ),
             visual_color=(0.85, 0.72, 0.45),
         ),
-        init_state=MPMObjectCfg.InitialStateCfg(pos=source_cup.init_state.pos),
+        init_state=MPMObjectCfg.InitialStateCfg(pos=SOURCE_CUP_CFG.init_state.pos),
     )
 
 
@@ -254,6 +253,8 @@ class PourPhysicsCfg(PresetCfg):
                         collider_basis="pic27",
                         solver="jacobi",
                         separate_worlds=True,
+                        # At most one active cell per particle: the default fill has 250 particles per world.
+                        max_active_cells_per_world=256,
                     ),
                     bodies=[SPILL_FLOOR_LABEL_PATTERN],
                     all_particles=True,
