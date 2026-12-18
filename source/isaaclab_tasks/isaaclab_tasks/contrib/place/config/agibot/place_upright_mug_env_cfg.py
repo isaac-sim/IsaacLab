@@ -130,6 +130,7 @@ class TerminationsCfg:
     )
 
 
+@configclass
 class AgibotPlaceUprightMugEnvCfg(PlaceToy2BoxEnvCfg):
     """Left-arm upright mug placement scene and teleoperation settings."""
 

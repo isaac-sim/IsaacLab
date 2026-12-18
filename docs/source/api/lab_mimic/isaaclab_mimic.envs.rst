@@ -13,6 +13,10 @@
     franka_stack_ik_rel_mimic_env_cfg.FrankaCubeStackIKRelMimicEnvCfg
     franka_stack_ik_abs_mimic_env.FrankaCubeStackIKAbsMimicEnv
     franka_stack_ik_abs_mimic_env_cfg.FrankaCubeStackIKAbsMimicEnvCfg
+    galbot_stack_ik_rel_mimic_env.IKGalbotCubeStackRelMimicEnv
+    galbot_stack_ik_abs_mimic_env.IKGalbotCubeStackAbsMimicEnv
+    galbot_suction_stack_ik_mimic_env_cfg.IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg
+    galbot_suction_stack_ik_mimic_env_cfg.IKGalbotRightArmSuctionCubeStackAbsMimicEnvCfg
     pick_place_mimic_env.PickPlaceRelMimicEnv
     pick_place_mimic_env.PickPlaceAbsMimicEnv
 
