@@ -442,6 +442,10 @@ class NewtonBackend:
         self._non_finite_worlds = TimestampedBuffer(wp.zeros(self.model.world_count, dtype=wp.bool, device=self.device))
         self.fk_mask = wp.zeros(self.model.articulation_count, dtype=wp.bool, device=self.device)
         """Articulations whose forward kinematics must be evaluated."""
+        self.particle_world_mask = wp.zeros(self.model.world_count + 1, dtype=wp.bool, device=self.device)
+        """Worlds whose particle state was authored, in the layout of :attr:`world_mask`."""
+        self.particles_authored = False
+        """Whether :attr:`particle_world_mask` flags worlds whose solver particle history must restart."""
         self.kinematics_dirty = False
         """Whether joint coordinates changed since the last forward kinematics."""
         self.transforms_may_change_on_graph_replay = False
@@ -603,7 +607,7 @@ class NewtonBackend:
             articulation_mask: View-local articulations to flag. None selects every articulation of the view.
             consume_mask: Clear the flagged env_mask entries after reading them. Caller masks are otherwise unchanged.
         """
-        self._flag_kinematics()
+        self._request_forward()
         if env_mask is None or articulation_ids is None:
             self.world_mask[: self.model.world_count].fill_(True)
             self.fk_mask.fill_(True)
@@ -623,7 +627,7 @@ class NewtonBackend:
             env_mask: Environments to flag, shaped (world_count,). None selects every world.
             consume_mask: Clear the flagged env_mask entries after reading them.
         """
-        self._flag_kinematics()
+        self._request_forward()
         if env_mask is None:
             self.world_mask[: self.model.world_count].fill_(True)
             return
@@ -635,14 +639,35 @@ class NewtonBackend:
             device=self.device,
         )
 
-    def _flag_kinematics(self) -> None:
+    def invalidate_particle_state(self, env_mask: wp.array | None = None, *, consume_mask: bool = False) -> None:
+        """Schedule a restart of the solver's particle history, such as MPM strain, in the masked worlds.
+
+        Args:
+            env_mask: Environments to flag, shaped (world_count,). None selects every world.
+            consume_mask: Clear the flagged env_mask entries after reading them.
+        """
+        self._request_forward()
+        self.particles_authored = True
+        if env_mask is None:
+            self.particle_world_mask[: self.model.world_count].fill_(True)
+            return
+        wp.launch(
+            _flag_worlds,
+            dim=env_mask.shape[0],
+            inputs=[env_mask, consume_mask],
+            outputs=[self.particle_world_mask],
+            device=self.device,
+        )
+
+    def _request_forward(self) -> None:
         """Request solver reset and FK at the next :meth:`forward`, also in each replay of a graph being recorded."""
         self.kinematics_dirty = True
         if self.device.is_capturing:
             self._captured_writes_unapplied = True
 
     def forward(self) -> None:
-        """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags.
+        """Reset solver internals and evaluate FK for the flagged worlds and articulations, restart the particle
+        history of the worlds with authored particles, then clear the flags.
 
         A graph that records state writes also records the :meth:`forward` that follows them, which then runs in each
         replay. Only graphs that end with unapplied writes make every later :meth:`forward` run.
@@ -659,6 +684,10 @@ class NewtonBackend:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
         ops.reset(state, self.world_mask)
         ops.eval_fk(state, self.world_mask, self.fk_mask)
+        if self.particles_authored:
+            ops.reset_particle_history(state, self.particle_world_mask)
+            self.particle_world_mask.zero_()
+            self.particles_authored = False
         self.fk_mask.zero_()
         self.world_mask.zero_()
         self.kinematics_dirty = False

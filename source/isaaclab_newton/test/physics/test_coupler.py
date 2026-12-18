@@ -40,9 +40,11 @@ from isaaclab_newton.physics.coupling import (
     CouplerSolver,
     coupler,
 )
+from isaaclab_newton.physics.mpm_solver import MPMWorldReset
 from isaaclab_newton.physics.newton_builder import create_builder, register_builder_attributes, usd_schema_resolvers
+from isaaclab_newton.physics.newton_solver import NewtonSolver
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub, solver_driver
-from newton import ModelBuilder, ShapeFlags
+from newton import ModelBuilder, ShapeFlags, StateFlags
 from newton.solvers.experimental.coupled import SolverCoupledADMM, SolverCoupledProxy
 
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
@@ -70,6 +72,8 @@ class _FakeArray:
 class _FakeModel:
     """Fields consulted by the coupler's pure configuration helpers."""
 
+    world_count: int = 1
+    device: str = "cpu"
     body_count: int = 3
     body_label: list[str] = field(
         default_factory=lambda: [
@@ -566,58 +570,38 @@ def test_nested_solver_scopes_mujoco_joint_properties(entry_solver_cfg, expected
     assert model.joint_damping.numpy()[-1] == pytest.approx(expected_damping)
 
 
-@pytest.mark.parametrize(("mask_values", "should_reset"), [([True, False], True), ([False, False], False)])
-def test_single_world_mpm_reset_promotes_local_mask(monkeypatch, mask_values, should_reset):
-    """The only selected local MPM world uses the full-grid reset path."""
-    state_0 = object()
-    calls: list[tuple[object, object | None, int | None]] = []
-    solver = SimpleNamespace(
-        model=SimpleNamespace(world_count=1),
-        reset=lambda state, world_mask=None, flags=None: calls.append((state, world_mask, flags)),
+@pytest.mark.parametrize(
+    ("entry", "world_count", "mask_values", "expected"),
+    [
+        (CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True), 1, [True, False], "all"),
+        (CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True), 1, [False, False], None),
+        (CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True), 2, [True, False, False], "mask"),
+        (CouplerEntryCfg(name="rigid", solver_cfg=XPBDSolverCfg()), 1, [True, False], "mask"),
+    ],
+    ids=["single_mpm_world", "unselected_mpm_world", "mpm_worlds", "rigid_world"],
+)
+def test_coupled_reset_follows_forward_kinematics(monkeypatch, entry, world_count, mask_values, expected):
+    """Entries reset after FK, so MPM colliders record their authored poses. A single MPM world resets whole."""
+    calls = []
+    monkeypatch.setattr(NewtonSolver, "eval_fk", lambda self, state, world_mask, fk_mask: calls.append("fk"))
+    mask = wp.array(mask_values, dtype=wp.bool, device="cpu")
+    native = SimpleNamespace(
+        model=SimpleNamespace(world_count=world_count, device=wp.get_device("cpu")),
+        reset=lambda state, world_mask=None, flags=None: calls.append(("all" if world_mask is None else "mask", flags)),
     )
-    mask = _FakeArray(np.asarray(mask_values, dtype=np.bool_))
-    solver_cfg = CouplerProxyCfg(entries=[CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True)])
+    driver = solver_driver(CouplerSolver, CouplerProxyCfg(entries=[entry]), native)
+    driver.world_reset = MPMWorldReset(native, native.model) if driver.has_mpm_entry else None
 
-    solver_driver(CouplerSolver, solver_cfg, solver).reset(state_0, mask)
+    driver.reset(None, mask)
+    driver.eval_fk(None, mask, None)
+    driver.reset_particle_history(None, mask)
 
-    assert calls == ([(state_0, None, 0)] if should_reset else [])
-
-
-def test_single_world_non_mpm_reset_does_not_read_mask_on_host(monkeypatch):
-    """A non-MPM coupled reset must keep the device mask on the device."""
-    state = object()
-    calls: list[tuple[object, object, int]] = []
-    solver = SimpleNamespace(
-        model=SimpleNamespace(world_count=1),
-        reset=lambda reset_state, world_mask=None, flags=0: calls.append((reset_state, world_mask, flags)),
-    )
-
-    class _DeviceMask:
-        def numpy(self):
-            raise AssertionError("non-MPM reset unexpectedly copied its mask to the host")
-
-    mask = _DeviceMask()
-    solver_cfg = CouplerProxyCfg(entries=[CouplerEntryCfg(name="rigid", solver_cfg=XPBDSolverCfg())])
-
-    solver_driver(CouplerSolver, solver_cfg, solver).reset(state, mask)
-
-    assert calls == [(state, mask, 0)]
-
-
-def test_multi_world_mpm_reset_is_not_promoted(monkeypatch):
-    """A partial multi-world MPM reset must not clear every world's grid."""
-    state = object()
-    calls: list[tuple[object, object, int]] = []
-    solver = SimpleNamespace(
-        model=SimpleNamespace(world_count=2),
-        reset=lambda reset_state, world_mask=None, flags=0: calls.append((reset_state, world_mask, flags)),
-    )
-    mask = _FakeArray(np.asarray([True, False, False], dtype=np.bool_))
-    solver_cfg = CouplerProxyCfg(entries=[CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True)])
-
-    solver_driver(CouplerSolver, solver_cfg, solver).reset(state, mask)
-
-    assert calls == [(state, mask, 0)]
+    resets = [] if expected is None else [(expected, 0)]
+    if expected is not None and driver.has_mpm_entry:
+        resets.append((expected, StateFlags.PARTICLE))
+    assert calls == ["fk", *resets]
+    # Resetting a single MPM world synchronizes, so the writes that request it run outside graphs.
+    assert driver.supports_reset_capture() is not (driver.has_mpm_entry and world_count == 1)
 
 
 @pytest.mark.parametrize(
@@ -670,13 +654,15 @@ def test_proxy_selects_expected_outer_collision_pipeline(monkeypatch, case, expe
     monkeypatch.setattr(
         coupler,
         "_build_proxy_coupled_solver",
-        lambda model, entries, proxies, cfg, mode: recorded_proxies.extend(proxies)
-        or SimpleNamespace(
-            kind="proxy",
-            solver=lambda name: None,
-            get_proxy_contacts=lambda source, destination: (
-                None if case in {"destination_fallback", "destination_factory_fallback"} else object()
-            ),
+        lambda model, entries, proxies, cfg, mode: (
+            recorded_proxies.extend(proxies)
+            or SimpleNamespace(
+                kind="proxy",
+                solver=lambda name: None,
+                get_proxy_contacts=lambda source, destination: (
+                    None if case in {"destination_fallback", "destination_factory_fallback"} else object()
+                ),
+            )
         ),
     )
     driver = CouplerSolver(proxy_cfg, model, _NG, _CELL_TEMPLATE)

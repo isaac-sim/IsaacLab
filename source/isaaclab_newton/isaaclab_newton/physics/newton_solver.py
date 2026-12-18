@@ -186,6 +186,11 @@ class NewtonSolver:
         """
         return True
 
+    def supports_reset_capture(self) -> bool:
+        """Whether a graph can record the history reset of :meth:`reset` and :meth:`eval_fk` for a world mask, and
+        so the state writes that request it."""
+        return True
+
     # ----- Contacts -----
 
     def uses_collision_pipeline(self) -> bool:
@@ -262,6 +267,10 @@ class NewtonSolver:
     def eval_fk(self, state: State, world_mask: wp.array | None, fk_mask: wp.array | None) -> None:
         """Update body state from the joint coordinates of the masked articulations; ``None`` selects everything."""
         eval_fk(self.native.model, state.joint_q, state.joint_qd, state, fk_mask)
+
+    def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
+        """Restart solver-owned particle history, such as MPM strain, in the worlds of a ``(world_count + 1,)`` mask
+        whose particle state was authored. Runs after :meth:`eval_fk`. Solvers without particle history do nothing."""
 
     def check_step(self) -> None:
         """Raise mandatory asynchronous solver failures after completed work."""

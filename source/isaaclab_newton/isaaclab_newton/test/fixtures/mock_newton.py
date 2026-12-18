@@ -98,6 +98,7 @@ def backend_stub(**fields):
     backend.step_observables = None
     backend.replays_leave_kinematics_pending = False
     backend._captured_writes_unapplied = False
+    backend.particles_authored = False
     backend.__dict__.update(fields)
     return backend
 

@@ -1232,9 +1232,7 @@ def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplie
         transforms_may_change_on_graph_replay=False,
         model_changes=set(),
         timestamp=0,
-        _scene_data_backend=SimpleNamespace(transforms_timestamp=0, geometry_timestamp=0),
     )
-    manager._scene_data_backend = manager.backend._scene_data_backend
 
     with wp.ScopedCapture(device="cpu"):
         manager.invalidate_body_state()
@@ -1260,6 +1258,8 @@ def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
         ),
         world_mask=wp.zeros(4, dtype=wp.bool, device="cpu"),
         fk_mask=wp.zeros(6, dtype=wp.bool, device="cpu"),
+        particle_world_mask=wp.zeros(4, dtype=wp.bool, device="cpu"),
+        particles_authored=False,
         kinematics_dirty=False,
         transforms_may_change_on_graph_replay=False,
     )
@@ -1284,6 +1284,13 @@ def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
     assert manager.backend.world_mask.numpy().tolist() == [False, True, False, False]
     assert body_mask.numpy().tolist() == [False, True, False]
     assert manager.backend.kinematics_dirty
+
+    # Particle writes restart the particle history of their own worlds only.
+    manager.invalidate_particle_state(wp.array([False, False, True], dtype=wp.bool, device="cpu"))
+
+    assert manager.backend.particle_world_mask.numpy().tolist() == [False, False, True, False]
+    assert manager.backend.world_mask.numpy().tolist() == [False, True, False, False]
+    assert manager.backend.particles_authored
 
 
 def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_world():

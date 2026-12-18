@@ -42,9 +42,9 @@ from isaaclab_newton.physics import (
 from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
-from isaaclab_newton.physics.newton_solver import solver_kwargs
+from isaaclab_newton.physics.newton_solver import NewtonSolver, solver_kwargs
 from isaaclab_newton.test.fixtures.mock_newton import solver_driver
-from newton import ModelBuilder
+from newton import ModelBuilder, StateFlags
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
 from isaaclab.sim import SimulationContext
@@ -637,13 +637,27 @@ def test_mpm_step_projects_particles_out_of_colliders_only_when_configured(proje
     assert calls == (["step", "project"] if project_outside else ["step"])
 
 
-def test_mpm_keeps_solver_history_on_automatic_resets():
-    """Automatic world resets must not clear shared-grid MPM history; tasks reset it explicitly."""
+@pytest.mark.parametrize(
+    ("separate_worlds", "expected"), [(True, ["fk", 0, StateFlags.PARTICLE]), (False, ["fk"])], ids=["split", "shared"]
+)
+def test_mpm_restarts_history_after_forward_kinematics_unless_worlds_share_the_grid(
+    monkeypatch, separate_worlds, expected
+):
+    """Colliders record their authored poses. A grid that several worlds share keeps their history."""
+    calls = []
+    monkeypatch.setattr(NewtonSolver, "eval_fk", lambda self, state, world_mask, fk_mask: calls.append("fk"))
+    driver = solver_driver(MPMSolver, MPMSolverCfg(separate_worlds=separate_worlds))
+    driver.solver_class = lambda model, config, **kwargs: SimpleNamespace(
+        model=model, reset=lambda state, world_mask, flags: calls.append(flags)
+    )
+    driver.native = driver.build(SimpleNamespace(world_count=2, device=wp.get_device("cpu")), None, None)
+    mask = wp.zeros(3, dtype=wp.bool, device="cpu")
 
-    def reject_reset(*args, **kwargs):
-        raise AssertionError("automatic resets must not clear implicit-MPM history")
+    driver.reset(None, mask)
+    driver.eval_fk(None, mask, None)
+    driver.reset_particle_history(None, mask)
 
-    solver_driver(MPMSolver, MPMSolverCfg(), SimpleNamespace(reset=reject_reset)).reset(None, None)
+    assert calls == expected
 
 
 @pytest.mark.parametrize(

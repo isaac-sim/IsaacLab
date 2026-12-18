@@ -18,6 +18,7 @@ from isaaclab.assets.deformable_object.base_deformable_object import BaseDeforma
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, resolve_ids
 
+from isaaclab_newton.assets import kernels as shared_kernels
 from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
 
 from ..deformable_object.kernels import (
@@ -214,6 +215,11 @@ class MPMObject(BaseDeformableObject):
                 outputs=[getattr(state, target) for target in targets],
                 device=self.device,
             )
+        if selection.dtype == wp.bool:
+            self._backend_manager.invalidate_particle_state(selection)
+            return
+        env_mask = shared_kernels.mask_from_ids(selection, self._ALL_INDICES, self._ALL_ENV_MASK, self._index_env_mask)
+        self._backend_manager.invalidate_particle_state(env_mask, consume_mask=env_mask is self._index_env_mask)
 
     def _set_material(self, material: dict[str, torch.Tensor | wp.array | ProxyArray], selection: wp.array) -> None:
         # Validate the whole request before writing any field.
@@ -280,6 +286,7 @@ class MPMObject(BaseDeformableObject):
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self._num_instances,), dtype=wp.bool, device=self.device)
+        self._index_env_mask = wp.zeros((self._num_instances,), dtype=wp.bool, device=self.device)
 
         state = self._backend_manager.backend.state_0
         if state is None or state.particle_q is None or state.particle_qd is None:
@@ -312,7 +319,7 @@ class MPMObject(BaseDeformableObject):
             yield state_1
 
     def _invalidate_caches(self, pos: bool = False, vel: bool = False) -> None:
-        """Invalidate gathered data buffers after a particle write and flag the render sync."""
+        """Invalidate gathered data buffers after a particle write."""
         if pos:
             self._data._nodal_pos_w.timestamp = -1.0
             self._data._root_pos_w.timestamp = -1.0
@@ -320,7 +327,6 @@ class MPMObject(BaseDeformableObject):
             self._data._nodal_vel_w.timestamp = -1.0
             self._data._root_vel_w.timestamp = -1.0
         self._data._nodal_state_w.timestamp = -1.0
-        self._backend_manager._mark_particles_dirty()
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         raise NotImplementedError("Debug visualization is not implemented for MPMObject.")

@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 import warp as wp
-from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State
+from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State, StateFlags
 from newton.solvers import SolverBase
 from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledADMM, SolverCoupledProxy
 
@@ -24,6 +24,7 @@ from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from isaaclab.utils import instantiate
 from isaaclab.utils.string import resolve_matching_names
 
+from ..mpm_solver import MPMWorldReset
 from ..mpm_solver_cfg import MPMSolverCfg
 from ..newton_collision_cfg import NewtonCollisionPipelineCfg
 from ..newton_manager_cfg import NewtonSolverCfg
@@ -291,7 +292,9 @@ class CouplerSolver(NewtonSolver):
         self.entries: dict[str, NewtonSolver] = {}
         """Driver of each entry's solver, by entry name; filled while Newton builds the entries."""
         entries = [_coupled_entry(entry, mode, env_template, self.entries) for entry in resolved_entries]
-        return self.build_coupled(model, entries, proxies, mode)
+        solver = self.build_coupled(model, entries, proxies, mode)
+        self.world_reset = MPMWorldReset(solver, model) if self.has_mpm_entry else None
+        return solver
 
     def build_coupled(
         self,
@@ -346,18 +349,30 @@ class CouplerSolver(NewtonSolver):
             kwargs["shape_pairs_filtered"] = self.native.view(self.cfg.outer_contact_entry).shape_contact_pairs
         return super().create_collision_pipeline(**kwargs)
 
+    @property
+    def has_mpm_entry(self) -> bool:
+        """Whether an entry runs implicit MPM."""
+        return any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
+
+    def supports_reset_capture(self) -> bool:
+        return self.world_reset is None or self.world_reset.capturable
+
     def reset(self, state: State, world_mask: wp.array) -> None:
-        """Reset every entry for masked worlds, promoting a selected single MPM world to the full-reset path."""
-        solver = self.native
-        has_mpm_entry = any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
-        if solver.model.world_count == 1 and has_mpm_entry:
-            selected = world_mask.numpy()
-            if not selected.any():
-                return
-            if selected[0] and not selected[-1]:
-                solver.reset(state, world_mask=None, flags=0)
-                return
-        solver.reset(state, world_mask=world_mask, flags=0)
+        """Defer the reset to :meth:`eval_fk`, so that the entries receive the authored body poses."""
+
+    def eval_fk(self, state: State, world_mask: wp.array | None, fk_mask: wp.array | None) -> None:
+        """Update body poses, then reset every entry for the masked worlds. MPM entries record their colliders' new
+        poses, so the first step after a reset sees no collider motion."""
+        super().eval_fk(state, world_mask, fk_mask)
+        if self.world_reset is not None:
+            self.world_reset(state, world_mask, 0)
+        elif world_mask is not None:
+            self.native.reset(state, world_mask=world_mask, flags=0)
+
+    def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
+        """Restart the particle history of the MPM entries in the masked worlds."""
+        if self.world_reset is not None:
+            self.world_reset(state, world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
         """Raise mandatory asynchronous failures from every entry's solver."""
