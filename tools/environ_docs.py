@@ -140,6 +140,7 @@ _NEWTON_MJWARP_EXCLUSIONS = frozenset(
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel",

@@ -157,9 +157,15 @@ def test_task_space_clip_matches_task_space_names(monkeypatch: pytest.MonkeyPatc
     expected = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.1], [-0.01, 0.03, -0.05, -1.0, 1.0, -0.1]])
 
     action.process_actions(raw)
+    controller = action._ik_controller
+    target_pos = controller.ee_pos_des.clone()
+    target_quat = controller.ee_quat_des.clone()
+
     # Previewing another recording must leave the active target unchanged.
     torch.testing.assert_close(action.compute_command(-raw), -expected)
     torch.testing.assert_close(action.processed_actions, expected)
+    torch.testing.assert_close(controller.ee_pos_des, target_pos)
+    torch.testing.assert_close(controller.ee_quat_des, target_quat)
 
 
 def test_task_space_clip_with_joint_names_raises() -> None:

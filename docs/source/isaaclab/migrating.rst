@@ -3645,6 +3645,22 @@ Several tasks and tools remain available without Kit.
 * The tactile example ``examples/sensors/tacsl_sensor.py`` uses OVPhysX.
 
 
+.. _migrating-rmpflow:
+
+Migrating RMPflow tasks to differential IK
+------------------------------------------
+
+The RMPflow controller could run without starting Kit, but it used the Lula library bundled with
+Isaac Sim. Some robot configurations also loaded motion policies from Isaac Sim extensions.
+Standalone Isaac Lab does not ship these dependencies.
+
+For pose control, replace ``RMPFlowActionCfg`` with ``DifferentialInverseKinematicsActionCfg`` and
+configure :class:`~isaaclab.controllers.DifferentialIKControllerCfg` for relative or absolute poses.
+Before replaying existing recordings, check the end-effector frame, pose representation, action
+limits and gripper commands. Changing the task ID alone does not convert recorded actions.
+Use Isaac Lab 3.1 with Isaac Sim for workflows that still require RMPflow.
+
+
 Getting Help
 ------------
 
