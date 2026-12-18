@@ -95,9 +95,6 @@ _SPLIT_CAMERA_POSITIONS = (
 # Tolerances (atol, rtol) of the color means. HDR color scales with the camera exposure, so its tolerance is relative.
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
-_RENDERING_DT = 0.025
-"""Simulated time between rendered frames reported by the fake simulation context [s]."""
-
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
     return CameraCfg(
@@ -139,6 +136,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
+    renderer.backend.last_camera_render_time = None
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -207,9 +205,11 @@ def _simulation_registry(monkeypatch):
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
         plan=None,
+        simulation_time=0.0,
     )
     sim.render_context = sim._render_context
-    sim.get_visualization_dt = lambda: _RENDERING_DT
+    sim.get_visualization_dt = lambda: 0.025
+    sim.backend_manager.get_simulation_time = lambda: sim.simulation_time
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -524,8 +524,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not processed
 
     assert len(submissions) == 1
-    # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
-    assert submissions[0]["delta_time"] == _RENDERING_DT
+    assert submissions[0]["delta_time"] == 0.0
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
@@ -1799,6 +1798,71 @@ def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererC
     return other
 
 
+@pytest.mark.parametrize(
+    ("use_ovstage", "asynchronous"), [(False, False), (True, False), (False, True)], ids=["legacy", "ovstage", "async"]
+)
+def test_ovrtx_camera_clock_follows_physics_across_shared_renderers(monkeypatch, use_ovstage, asynchronous):
+    """Only elapsed physics time advances a shared engine, including retries and delayed submissions."""
+    renderer, _ = _make_search_cameras(monkeypatch, use_ovstage, 4, [("auto", 32)])
+    renderer.cfg.async_rendering = asynchronous
+    renderer._needs_transform_initialization = not use_ovstage
+    other = _add_renderer_on_shared_engine(renderer, OVRTXRendererCfg(async_rendering=asynchronous))
+    monkeypatch.setattr(other, "_process_render_frame", MagicMock())
+    _add_search_camera(other, "other", 4, "auto", 16)
+    sim = SimulationContext.instance()
+    # A late first capture has no history. Visualization must never supply a sensor time step.
+    sim.simulation_time = 10.0
+    sim.get_visualization_dt = MagicMock(side_effect=AssertionError("visualization clock read"))
+    deltas = []
+    fail_next = False
+
+    def step(*, render_products, delta_time, **kwargs):
+        nonlocal fail_next
+        deltas.append(delta_time)
+        if fail_next:
+            fail_next = False
+            raise RuntimeError(_FAILED_FRAME)
+        return {path: types.SimpleNamespace(frames=[object()]) for path in render_products}
+
+    def step_async(**kwargs):
+        operation = MagicMock()
+        try:
+            operation.wait.return_value.fetch.return_value = step(**kwargs)
+        except RuntimeError as error:
+            operation.wait.side_effect = error
+        return operation
+
+    renderer.backend.renderer.step = step
+    renderer.backend.renderer.step_async = step_async
+
+    renderer.render(*renderer._camera_render_data)
+    assert deltas == ([0.0] if use_ovstage else [0.0, 0.0])
+    deltas.clear()
+    for time, owner in ((10.0, other), (10.02, renderer), (10.025, other), (10.025, renderer)):
+        sim.simulation_time = time
+        owner.render(*owner._camera_render_data)
+    assert deltas == pytest.approx([0.0, 0.02, 0.005, 0.0])
+
+    # A failed native submission consumed this interval; its smaller-layout retry must use zero.
+    _add_search_camera(renderer, "late", 4, "auto", 64)
+    sim.simulation_time = 10.04
+    fail_next = True
+    deltas.clear()
+    renderer.render(*renderer._camera_render_data)
+    assert deltas == pytest.approx([0.015, 0.0])
+
+    # Resetting a camera does not reset the clock of other cameras on the same engine.
+    other.reset(next(iter(other._camera_render_data)))
+    other.render(*other._camera_render_data)
+    assert deltas[-1] == 0.0
+    # A clock rewind starts a new baseline instead of submitting a negative native time step.
+    deltas.clear()
+    for time in (0.0, 0.01):
+        sim.simulation_time = time
+        renderer.render(*renderer._camera_render_data)
+    assert deltas == pytest.approx([0.0, 0.01])
+
+
 def test_ovrtx_split_search_covers_every_renderer_of_a_shared_engine(monkeypatch):
     """One step renders the products of every renderer on the engine, so the search can halve another one's sensor."""
     renderer, (small,) = _make_search_cameras(monkeypatch, True, 16, [("auto", 32)])
@@ -2748,7 +2812,6 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     ordinal = 0
 
     def submit(render_products, delta_time):
-        assert delta_time == _RENDERING_DT
         operation = MagicMock()
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
         if batch:
