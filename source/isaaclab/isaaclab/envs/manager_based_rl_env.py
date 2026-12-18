@@ -127,6 +127,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- termination manager
         self.termination_manager = TerminationManager(self.cfg.terminations, self)
         logger.info(f"Termination Manager: {self.termination_manager}")
+        # the termination manager updates its flags in place, so every step reads them through these names
+        self.reset_terminated = self.termination_manager.terminated
+        self.reset_time_outs = self.termination_manager.time_outs
         # -- reward manager
         self.reward_manager = RewardManager(self.cfg.rewards, self)
         logger.info(f"Reward Manager: {self.reward_manager}")
@@ -207,39 +210,29 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.extras.pop("final_obs", None)
         self.extras.pop("images", None)
         self.step_physics(action)
-        terminated, truncated = self.compute_dones_and_rewards()
-        env_ids, truncated = self.env_ids_to_reset(truncated)
-        if len(env_ids) > 0:
-            self.reset_envs(env_ids)
-        return self.observe(), self.reward_buf, terminated, truncated, self.extras
-
-    def compute_dones_and_rewards(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Advance the episode counters, then compute the terminations and rewards of the step.
-
-        Returns:
-            The terminated and the timed-out flags. Shape is (num_envs,).
-        """
-        self.episode_length_buf += 1  # step in current episode (per env)
-        self.common_step_counter += 1  # total step (common for all envs)
         self.reset_buf = self.termination_manager.compute()
-        self.reset_terminated = self.termination_manager.terminated
-        self.reset_time_outs = self.termination_manager.time_outs
         self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
-        return self.reset_terminated, self.reset_time_outs
 
-    def env_ids_to_reset(self, truncated: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Select the environments whose episodes ended, or every environment when a visualizer requested a reset.
+        # External truncations belong to the transition, not the task outcomes used during reset.
+        truncated = self.reset_time_outs
+        if self.sim.consume_reset_request():
+            truncated = truncated | ~self.reset_buf
+            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
+        else:
+            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+        if len(reset_env_ids) > 0:
+            self.reset_envs(reset_env_ids)
+        return self.observe(), self.reward_buf, self.reset_terminated, truncated, self.extras
+
+    def step_physics(self, action: torch.Tensor) -> None:
+        """Apply actions, advance one control interval, and advance the episode counters.
 
         Args:
-            truncated: The truncated flags of the step. Shape is (num_envs,).
-
-        Returns:
-            The indices of the environments to reset, and the truncated flags, which a requested reset sets for the
-            episodes that had not ended.
+            action: Actions with shape (num_envs, action_dim).
         """
-        if self.sim.consume_reset_request():
-            return torch.arange(self.num_envs, device=self.device, dtype=torch.int32), truncated | ~self.reset_buf
-        return self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int(), truncated
+        super().step_physics(action)
+        self.episode_length_buf += 1  # step in current episode (per env)
+        self.common_step_counter += 1  # total step (common for all envs)
 
     def reset_envs(self, env_ids: torch.Tensor) -> None:
         """Reset the environments ``env_ids`` within a step, and re-render the RTX sensors that observe them.

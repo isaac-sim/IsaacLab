@@ -31,8 +31,9 @@ def recording_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepRe
     env.extras.pop("final_obs", None)
     env.extras.pop("images", None)
     env.step_physics(action)
-    terminated, truncated = env.compute_dones_and_rewards()
-    return env.observe(), env.reward_buf, terminated, truncated, env.extras
+    env.reset_buf = env.termination_manager.compute()
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    return env.observe(), env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 def record_initial_state(

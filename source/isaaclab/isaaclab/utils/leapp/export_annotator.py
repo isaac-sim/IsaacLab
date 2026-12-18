@@ -741,8 +741,6 @@ def step_for_export(env: ManagerBasedRLEnv, action: torch.Tensor):
     env.episode_length_buf += 1
     env.common_step_counter += 1
     env.reset_buf = env.termination_manager.compute()
-    env.reset_terminated = env.termination_manager.terminated
-    env.reset_time_outs = env.termination_manager.time_outs
     env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
     env.command_manager.compute(dt=env.step_dt)
     if "interval" in env.event_manager.active_terms:

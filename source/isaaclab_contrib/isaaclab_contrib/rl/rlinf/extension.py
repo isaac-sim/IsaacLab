@@ -457,12 +457,13 @@ def _final_obs_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepR
     env.extras.pop("final_obs", None)
     env.extras.pop("images", None)
     env.step_physics(action)
-    terminated, truncated = env.compute_dones_and_rewards()
-    env_ids, truncated = env.env_ids_to_reset(truncated)
+    env.reset_buf = env.termination_manager.compute()
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+    env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
     if len(env_ids) > 0:
         env.extras["final_obs"] = env.observation_manager.compute()
         env.reset_envs(env_ids)
-    return env.observe(), env.reward_buf, terminated, truncated, env.extras
+    return env.observe(), env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 def _step_with_terminal_success(env, actions: torch.Tensor, auto_reset: bool) -> tuple:
@@ -632,9 +633,9 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     isaaclab.app.launch_simulation(isaac_env_cfg, {"enable_cameras": True, "multi_gpu": False})
                 )
 
-                # a task that declares its own step owns its terminal observations
-                if self._isaaclab_cfg.get("success_observation") and isaac_env_cfg.step_fn is None:
-                    isaac_env_cfg.step_fn = _final_obs_step
+                # success observations read terminal observations; a task that declares its own step owns them
+                success_step = _final_obs_step if self._isaaclab_cfg.get("success_observation") else None
+                isaac_env_cfg.step_fn = isaac_env_cfg.step_fn or success_step
                 env = gym.make(self.isaaclab_env_id, cfg=isaac_env_cfg, render_mode="rgb_array").unwrapped
 
                 return env, sim_app
