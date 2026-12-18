@@ -54,6 +54,7 @@ def test_kinematic_rigid_object_scale_and_pose_are_rendered() -> None:
 def test_intrinsic_updates_preserve_shared_ray_storage(device):
     """Uniform updates reuse the ray field; nonuniform calibration fails without changing rays."""
     data = NewtonWarpRenderer.RenderData.__new__(NewtonWarpRenderer.RenderData)
+    data.device = wp.get_device(device)
     data._distortion = None
     data.width, data.height = 16, 8
     data._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=device)
@@ -66,6 +67,14 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     matrices = camera.intrinsic_matrices
     frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device=device))
     parameters = ProxyArray(wp.empty((5, 2), dtype=wp.float32, device=device))
+    wrong_dtype = ProxyArray(wp.zeros(1, dtype=wp.mat33d, device=device))
+    with pytest.raises(RuntimeError, match="dtype"):
+        renderer.update_sensor_intrinsics("/Render/Camera", wrong_dtype, parameters)
+    assert data.camera_rays is None
+    off_device = ProxyArray(wp.array([matrix], dtype=wp.mat33f, device="cpu"))
+    with pytest.raises(ValueError, match="device"):
+        renderer.update_sensor_intrinsics("/Render/Camera", off_device, parameters)
+    assert data.camera_rays is None
     # A calibration change can precede the first capture and must still validate every view.
     different = np.stack([matrix, matrix])
     different[1, 0, 0] *= 0.5
@@ -91,3 +100,7 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     with pytest.raises(ValueError, match="identical camera intrinsics"):
         renderer.update_sensor_intrinsics("/Render/Camera", matrices, parameters)
     np.testing.assert_array_equal(data.camera_rays.numpy(), after)
+    matrices.warp.assign(np.stack([matrix, matrix]))
+    data.camera_rays.zero_()  # Custom rays must survive subsequent captures.
+    renderer.prepare_capture("/Render/Camera", camera, frame)
+    assert not data.camera_rays.numpy().any()

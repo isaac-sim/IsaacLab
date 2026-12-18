@@ -121,9 +121,9 @@ class BaseRenderer(ABC):
         pass
 
     def prepare_capture(self, render_data: str, camera_data: CameraData, frame: ProxyArray) -> None:
-        """Snapshot metadata for the next capture when its image will be delivered asynchronously.
+        """Prepare the next capture after updating sensor poses and before calling :meth:`render`.
 
-        Synchronous renderers need no snapshot. Delayed captures publish their pose, calibration,
+        Backends may initialize capture state here. Delayed captures publish their pose, calibration,
         and frame indices through ``camera_data.info[output_name]["capture"]`` without changing
         the live camera fields.
 
@@ -161,9 +161,9 @@ class BaseRenderer(ABC):
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
-            positions: Camera positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
+            positions: Sensor positions in world frame. Shape ``(N,)``, dtype ``wp.vec3f``.
                 Use ``.torch`` for a ``(N, 3)`` tensor view.
-            orientations: Camera orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
+            orientations: Sensor orientations as quaternions ``(x, y, z, w)``. Shape ``(N,)``,
                 dtype ``wp.quatf``. Use ``.torch`` for a ``(N, 4)`` tensor view.
         """
         pass
@@ -174,6 +174,7 @@ class BaseRenderer(ABC):
         The camera commits its public buffers after this succeeds. Backends validate restrictions before
         modifying runtime state. They consume the arrays before returning or order their reads on the
         producing Warp stream so the camera can reuse their storage on the next call.
+        Both calibration buffers are ``ProxyArray`` instances with ``.warp`` and ``.torch`` views.
 
         Args:
             render_data: The capture data path.

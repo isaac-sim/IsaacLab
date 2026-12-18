@@ -232,27 +232,26 @@ class RenderData:
             if self.camera_rays is None:
                 self.camera_rays = self._build_distortion_rays()
             return  # The camera retains its fixed OpenCV calibration.
+        if intrinsics.device != self.device:
+            raise ValueError(f"Expected camera intrinsics on device {self.device}, got {intrinsics.device}.")
         if intrinsics.shape[0] > 1:
             self._intrinsic_status.zero_()
             wp.launch(
                 _check_shared_intrinsics,
                 intrinsics.shape[0],
                 [intrinsics, self._intrinsic_status],
-                device=intrinsics.device,
+                device=self.device,
             )
             if self._intrinsic_status.numpy()[0]:
                 raise ValueError(
                     "Newton Warp requires identical camera intrinsics across environments: its native ray field "
                     "is shared across worlds. Use a uniform calibration batch or a renderer with per-view intrinsics."
                 )
-        if self.camera_rays is None:
-            self.camera_rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=intrinsics.device)
-        wp.launch(
-            _update_camera_rays,
-            (self.height, self.width),
-            [intrinsics, self.camera_rays],
-            device=intrinsics.device,
-        )
+        rays = self.camera_rays
+        if rays is None:
+            rays = wp.empty((self.height, self.width, 1, 2), dtype=wp.vec3f, device=self.device)
+        wp.launch(_update_camera_rays, (self.height, self.width), [intrinsics, rays], device=self.device)
+        self.camera_rays = rays
 
     def _build_distortion_rays(self) -> wp.array(dtype=wp.vec3f, ndim=4):
         """Return the ``(H, W, 1, 2)`` rays of an OpenCV camera; coefficients are zero without lens distortion."""
