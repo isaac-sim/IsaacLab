@@ -63,20 +63,6 @@ def test_configured_step_owns_execution_per_environment(monkeypatch):
         replace(cfg, step_fn=partial(configured_step)).validate_config()
 
 
-def final_obs_step(env, action):
-    """Rollout step that keeps the observations of the ended episodes, composed from the step methods."""
-    env.extras.pop("final_obs", None)
-    env.extras.pop("images", None)
-    env.step_physics(action)
-    env.reset_buf = env.termination_manager.compute()
-    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-    env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
-    if len(env_ids) > 0:
-        env.extras["final_obs"] = env.observation_manager.compute()
-        env.reset_envs(env_ids)
-    return env.observe(), env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
-
-
 def _make_env_with_policy_obs_terms(
     num_envs: int,
     terms: list[tuple[str, tuple[int, ...], tuple[float, float] | None]],
@@ -253,11 +239,10 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         group = ObservationGroupCfg()
         group.value = ObservationTermCfg(func=lambda env: state)
         env.observation_manager = ObservationManager({"policy": group}, env)
-        # a manager-based rollout composes its terminal-observation step from the environment's step methods
-        env.step = MethodType(final_obs_step, env)
+        # a manager-based rollout declares the RL entry points' terminal-observation step
+        env.step = MethodType(pytest.importorskip("isaaclab_rl.entrypoints.common").rollout_step, env)
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
-        env.reset_terminated, env.reset_time_outs = done, timeout
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
         env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
     else:
@@ -340,7 +325,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         assert calls.count("render") == (3 if rendering else 0)
     # reset_to does the same for manager-based environments
     if env_kind == "manager":
-        env.step = MethodType(final_obs_step, env)
+        env.step = MethodType(pytest.importorskip("isaaclab_rl.entrypoints.common").rollout_step, env)
         env.step(actions)
         assert "final_obs" in env.extras
         env.reset_to({}, None)

@@ -37,8 +37,7 @@ logger = logging.getLogger(__name__)
 def _physics_can_handle_actions(env: ManagerBasedEnv) -> bool:
     """Whether nothing runs between the physics steps of one environment step.
 
-    Renders and sensors that refresh on update at times other than
-    whole environment steps all run there.
+    Renders and sensors that refresh on update at times other than whole environment steps all run there.
 
     Args:
         env: Environment with its managers loaded.
@@ -234,6 +233,7 @@ class ManagerBasedEnv:
         report_activity("Setting up managers")
         self.load_managers()
         report_activity(None)
+        self.sim.backend_manager.set_decimation(self.cfg.decimation)
 
         # Wire live plots into all active visualizers (Newton, Rerun, Viser).
         # Skipped when truly headless (no GUI and no standalone visualizers active).
@@ -518,6 +518,16 @@ class ManagerBasedEnv:
         # return observations
         return self.obs_buf, self.extras
 
+    def _handle_physics_actions(self):
+        """Let the physics backend run the actions, asset writes and decimation loop inside its step when it can.
+
+        Decided on the first step, so code that wraps the action manager after construction can mark it not graphable.
+        """
+        self._physics_handles_actions = _physics_can_handle_actions(self) and self.sim.backend_manager.handle_actions(
+            self.action_manager, self.scene
+        )
+        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
         """Execute one time-step of the environment's dynamics.
 
@@ -544,36 +554,9 @@ class ManagerBasedEnv:
         Returns:
             A tuple containing the observations and extras.
         """
-        self.step_physics(action)
-
-        # post-step: step interval event
-        if "interval" in self.event_manager.active_terms:
-            self.event_manager.apply(mode="interval", dt=self.step_dt)
-
-        # advance video recorders (after render, before obs)
-        for recorder in self.video_recorders:
-            recorder.step()
-
-        self.obs_buf = self.observation_manager.compute(update_history=True)
-
-        return self.obs_buf, self.extras
-
-    def step_physics(self, action: torch.Tensor) -> None:
-        """Apply actions and advance one control interval, including rendering and scene updates.
-
-        Reuses backend action and decimation batching when compatible. Manager computations,
-        episode resets, and observation sampling remain in the calling step function.
-
-        Args:
-            action: Actions with shape (num_envs, action_dim).
-        """
         self.action_manager.process_action(action.to(self.device))
         if self._physics_handles_actions is None:
-            self.sim.backend_manager.set_decimation(self.cfg.decimation)
-            self._physics_handles_actions = _physics_can_handle_actions(
-                self
-            ) and self.sim.backend_manager.handle_actions(self.action_manager, self.scene)
-            self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+            self._handle_physics_actions()
 
         # Read once to avoid repeating the visualization settings lookup across physics substeps.
         needs_visualization_step = self.sim.needs_visualization_step
@@ -590,6 +573,18 @@ class ManagerBasedEnv:
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
                 self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
+
+        # post-step: step interval event
+        if "interval" in self.event_manager.active_terms:
+            self.event_manager.apply(mode="interval", dt=self.step_dt)
+
+        # advance video recorders (after render, before obs)
+        for recorder in self.video_recorders:
+            recorder.step()
+
+        self.obs_buf = self.observation_manager.compute(update_history=True)
+
+        return self.obs_buf, self.extras
 
     @staticmethod
     def seed(seed: int = -1) -> int:

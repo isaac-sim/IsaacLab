@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from isaaclab.envs import ManagerBasedRLEnv
+
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.contrib.dr_legs.dr_legs_env import dr_legs_step
 from isaaclab_tasks.utils.parse_cfg import parse_env_cfg
@@ -45,21 +47,10 @@ def test_dr_legs_stability_profile_matches_physics_backend(
     assert (env_cfg.events.randomize_joint_params is not None) is expected_armature_randomization
 
 
-def test_dr_legs_discards_non_finite_rewards():
+def test_dr_legs_discards_non_finite_rewards(monkeypatch):
     """Keep an invalid solver reward from reaching the trainer."""
     rewards = torch.tensor([float("nan"), float("inf"), float("-inf"), 1.0, float("nan")])
-    terminated = torch.tensor([True, True, True, True, False])
-    time_outs = torch.zeros(5, dtype=torch.bool)
-    env = SimpleNamespace(
-        extras={},
-        step_dt=0.1,
-        reset_terminated=terminated,
-        reset_time_outs=time_outs,
-        step_physics=lambda action: None,
-        termination_manager=SimpleNamespace(compute=lambda: torch.zeros(5, dtype=torch.bool)),
-        reward_manager=SimpleNamespace(compute=lambda dt: rewards),
-        observe=lambda: {},
-    )
-    _, actual_rewards, _, _, _ = dr_legs_step(env, torch.empty(0))
+    monkeypatch.setattr(ManagerBasedRLEnv, "step", lambda env, action: ({}, rewards, None, None, {}))
+    _, actual_rewards, _, _, _ = dr_legs_step(SimpleNamespace(), torch.empty(0))
 
     torch.testing.assert_close(actual_rewards, torch.tensor([0.0, 0.0, 0.0, 1.0, 0.0]))

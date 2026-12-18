@@ -16,7 +16,7 @@ import torch
 
 from ..managers import CommandManager, CurriculumManager, RewardManager, TerminationManager
 from ..utils import index_fill_
-from .common import VecEnvObs, VecEnvStepReturn
+from .common import VecEnvStepReturn
 from .manager_based_env import ManagerBasedEnv
 from .manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
 
@@ -127,9 +127,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- termination manager
         self.termination_manager = TerminationManager(self.cfg.terminations, self)
         logger.info(f"Termination Manager: {self.termination_manager}")
-        # the termination manager updates its flags in place, so every step reads them through these names
-        self.reset_terminated = self.termination_manager.terminated
-        self.reset_time_outs = self.termination_manager.time_outs
         # -- reward manager
         self.reward_manager = RewardManager(self.cfg.rewards, self)
         logger.info(f"Reward Manager: {self.reward_manager}")
@@ -209,8 +206,34 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # terminal observations and published images belong to the step that captured them
         self.extras.pop("final_obs", None)
         self.extras.pop("images", None)
-        self.step_physics(action)
+        self.action_manager.process_action(action.to(self.device))
+        if self._physics_handles_actions is None:
+            self._handle_physics_actions()
+
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
+
+        # physics-owned decimation covers all substeps in one call
+        steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
+        for _ in range(self.cfg.decimation // steps_per_call):
+            self._sim_step_counter += steps_per_call
+            if not self._physics_handles_actions:
+                self.action_manager.apply_action()
+                self.scene.write_data_to_sim()
+            self.sim.step(visualize=False)
+            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
+            self.scene.update(dt=self.physics_dt * steps_per_call)
+
+        # post-step:
+        # -- update env counters (used for curriculum generation)
+        self.episode_length_buf += 1  # step in current episode (per env)
+        self.common_step_counter += 1  # total step (common for all envs)
+        # -- check terminations
         self.reset_buf = self.termination_manager.compute()
+        self.reset_terminated = self.termination_manager.terminated
+        self.reset_time_outs = self.termination_manager.time_outs
         self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
 
         # External truncations belong to the transition, not the task outcomes used during reset.
@@ -221,44 +244,23 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
-            self.reset_envs(reset_env_ids)
-        return self.observe(), self.reward_buf, self.reset_terminated, truncated, self.extras
+            self._reset_idx(reset_env_ids)
+            self.sim.forward()
+            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
+                for _ in range(self.cfg.num_rerenders_on_reset):
+                    self.sim.step_visualization()
 
-    def step_physics(self, action: torch.Tensor) -> None:
-        """Apply actions, advance one control interval, and advance the episode counters.
-
-        Args:
-            action: Actions with shape (num_envs, action_dim).
-        """
-        super().step_physics(action)
-        self.episode_length_buf += 1  # step in current episode (per env)
-        self.common_step_counter += 1  # total step (common for all envs)
-
-    def reset_envs(self, env_ids: torch.Tensor) -> None:
-        """Reset the environments ``env_ids`` within a step, and re-render the RTX sensors that observe them.
-
-        Args:
-            env_ids: The indices of the environments to reset.
-        """
-        self._reset_idx(env_ids)
-        self.sim.forward()
-        if self.render_enabled and self.sim.needs_visualization_step and self.has_rtx_sensors:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
-
-    def observe(self) -> VecEnvObs:
-        """Update the commands and interval events, advance the video recorders, and compute the observations.
-
-        Returns:
-            The observations, after the resets of the step.
-        """
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:
             self.event_manager.apply(mode="interval", dt=self.step_dt)
+        # -- advance video recorders (after render and resets, before final obs)
         for recorder in self.video_recorders:
             recorder.step()
+        # -- compute observations
+        # note: done after reset to get the correct observations for reset envs
         self.obs_buf = self.observation_manager.compute(update_history=True)
-        return self.obs_buf
+
+        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.

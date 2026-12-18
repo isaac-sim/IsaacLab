@@ -159,10 +159,11 @@ def test_recorder_storage_boundary(source_checkout_root):
     assert "record_step" not in mdp.__all__
     assert "record_step" not in recorders.__all__
     assert "record_step" not in vars(capture_functions)
-    lifecycle_operations = {"process_action", "apply_action", "step", "_reset_idx", "export_episodes", "set_decimation"}
     capture_source = ast.parse(inspect.getsource(capture_functions))
+    # recording_step leaves ended episodes for the workflow to export and reset
     assert not any(
-        isinstance(node, ast.Attribute) and node.attr in lifecycle_operations for node in ast.walk(capture_source)
+        isinstance(node, ast.Attribute) and node.attr in {"_reset_idx", "export_episodes"}
+        for node in ast.walk(capture_source)
     )
     assert not {"RecorderManager", "RecorderManagerBaseCfg", "RecorderTerm", "RecorderTermCfg"} & set(managers.__all__)
     for package in ("isaaclab", "isaaclab_experimental", "isaaclab_tasks", "isaaclab_neural"):

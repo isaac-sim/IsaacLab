@@ -539,14 +539,44 @@ def rollout_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepRetu
     """
     env.extras.pop("final_obs", None)
     env.extras.pop("images", None)
-    env.step_physics(action)
+    env.action_manager.process_action(action.to(env.device))
+    if env._physics_handles_actions is None:
+        env._handle_physics_actions()
+    needs_visualization_step = env.sim.needs_visualization_step
+    steps_per_call = env.cfg.decimation if env._physics_handles_decimation else 1
+    for _ in range(env.cfg.decimation // steps_per_call):
+        env._sim_step_counter += steps_per_call
+        if not env._physics_handles_actions:
+            env.action_manager.apply_action()
+            env.scene.write_data_to_sim()
+        env.sim.step(visualize=False)
+        if env._sim_step_counter % env.cfg.sim.render_interval == 0 and needs_visualization_step:
+            env.sim.step_visualization(skip_app_pumping=not env.render_enabled)
+        env.scene.update(dt=env.physics_dt * steps_per_call)
+
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
     env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
     env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+
     env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
     if len(env_ids) > 0:
         env.extras["final_obs"] = env.observation_manager.compute()
-        env.reset_envs(env_ids)
-    return env.observe(), env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
+        env._reset_idx(env_ids)
+        env.sim.forward()
+        if env.render_enabled and needs_visualization_step and env.has_rtx_sensors:
+            for _ in range(env.cfg.num_rerenders_on_reset):
+                env.sim.step_visualization()
+
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 def create_isaaclab_env(
