@@ -419,8 +419,9 @@ Teleoperate an MDP2 Task
 
 A task written with :ref:`MDP2 <mdp2>` takes an operator's input as one more action of its configuration, and needs
 no teleoperation loop. :func:`~isaaclab_teleop.teleop_action` returns that action for an Isaac Capture device: it
-polls the device where each control step starts and stands in for the policy for the actions of the task that it
-names, so the task scales, clips and applies the operator's action as it does a policy's.
+polls the device where each control step starts, until the device gives the step its action, and stands in for the
+policy for the actions of the task that it names, so the task scales, clips and applies the operator's action as it
+does a policy's.
 
 .. code-block:: python
 
@@ -439,13 +440,24 @@ names, so the task scales, clips and applies the operator's action as it does a 
 
 Any program that steps the task then runs the teleoperation, such as ``isaaclab zero_agent`` or ``isaaclab play``.
 The step waits, without advancing the physics, while the operator has paused or the device has no frame, or, with
-``start_active=False``, until the operator engages. Steps start no faster than real time, so that the operator sees
-the task at its own speed; ``real_time=False`` steps as fast as the device gives frames. ``retarget`` turns the
-device's action into the task's action space; without it, every world gets the device's action as it is.
+``start_active=False``, until the operator engages. It waits without a limit, and ends the program, with
+:class:`SystemExit`, if the last viewer closes meanwhile. Steps start at least one control step of time apart, so
+that the operator sees the task at its own speed; ``real_time=False`` steps as fast as the device gives frames.
+``retarget`` turns the device's action into the task's action space, and may pass a frame over; without it, every
+world gets the device's action as it is.
+
+- **One device for every world.** Every world gets the operator's action, and the device's retargeters start over
+  where the first world starts an episode.
+- **One use.** An action holds one device, so a task uses it once, and an update of the task keeps it as it is.
+- **What the action leaves out.** It does not apply the action conditioner, the action validator or the initial
+  hand-tracking check of the device's configuration, and refuses a configuration that sets one; ``retarget`` is
+  where a task checks and shapes the device's action. It does not drive haptic feedback.
 
 The operator's reset resets every world where the next step starts. For the program that steps the task to see the
 episodes end, and for an episode budget to record them, add :func:`~isaaclab_teleop.requested_reset` to the task's
-terminations: the episodes then end, as time-outs, in the step in which the operator asks.
+terminations: the episodes then end, as time-outs, in the step in which the operator asks. Either way the step of
+the reset runs at once, with the action that the task last got, and the operator, whom the reset pauses, engages
+again to go on. A reset before the operator's first action waits for that action.
 
 .. code-block:: python
 

@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 _EPISODE_FIELDS = {"episode_length": mdp2.episode_length, "steps": mdp2.steps}
 """The fields from which the action tells where an episode starts, which it reads under these names."""
 
+_UNAPPLIED = ("action_conditioner", "action_validator", "require_initial_bimanual_hand_tracking", "prepare_environment")
+"""The options of a device config that only the teleoperation of manager-based tasks applies."""
+
 
 def teleop_action(
     cfg: IsaacTeleopCfg,
@@ -44,8 +47,8 @@ def teleop_action(
     """Return an action of an MDP2 task through which an operator gives other actions of the task.
 
     The action is an :class:`~isaaclab_experimental.mdp2.ExternalTerm` that polls the device where each control
-    step starts, in the thread that steps the environment, and stands in for the policy for the actions that
-    ``outputs`` names:
+    step starts, in the thread that steps the environment, until the device gives the step its action, and stands
+    in for the policy for the actions that ``outputs`` names:
 
     .. code-block:: python
 
@@ -54,13 +57,22 @@ def teleop_action(
             "teleop": teleop_action(se3_keyboard_teleop_cfg(), {"arm": mdp2.actions.arm}, retarget=to_arm_action),
         }
 
-    The step waits, without advancing the physics, while the operator has paused or the device has no frame, and
-    the operator's reset resets every world where the next step starts, or ends their episodes with
-    :func:`~isaaclab_teleop.requested_reset`. The step of a reset runs at once, with the action that the task last
-    got, also when the device pauses with it; a reset that comes before the operator's first action waits for that
-    action, as its step has none to run with. Steps start no faster than real time, so that the operator sees the
-    task at its own speed. The device starts with the first step, on the visualizers of the task's simulation, and
-    closes with the environment, so an action serves one environment or task group at a time: build one for each.
+    The step waits, without advancing the physics, while the operator has paused or the device has no frame. It
+    waits without a limit, and ends the program if the last viewer closes meanwhile. Steps start at least one
+    control step of time apart, so that the operator sees the task at its own speed.
+
+    The operator's reset resets every world where the next step starts, or ends their episodes in its step if
+    :func:`~isaaclab_teleop.requested_reset` is among the task's terminations. The step of a reset runs at once,
+    also when the device pauses with it, with the action that the task last got: what the device gives with the
+    reset is not applied. A reset that comes before the operator's first action waits for that action, as its
+    step has none to run with.
+
+    Every world gets the operator's action, and the device follows the episodes of the first world: its
+    retargeters start over where that world starts an episode. The device starts with the first step, on the
+    visualizers of the task's simulation, and closes with the environment. An action holds one device, so a task
+    uses it once, and an update of the task keeps it as it is: build one action for each use. The action
+    conditioner, action validator and initial hand-tracking check of ``cfg`` are not applied, so a ``cfg`` that
+    sets one is refused, and haptic feedback is not driven.
 
     Keyboard, gamepad and SpaceMouse devices need no more. With ``xr``, a headset presents the task to the operator,
     whose hands and controllers the device reads through the headset's session:
@@ -69,10 +81,14 @@ def teleop_action(
 
         teleop_action(cfg, {"arm": mdp2.actions.arm}, xr=OvLibrariesXrCfg(cloudxr_env_file=CLOUDXR_JS_ENV))
 
-    The task then needs :class:`~isaaclab_teleop.MDP2XrEnv` as its environment, which prepares the session before
-    the scene and shows it every step, one world and no visualizers. The session starts with the first step, which
-    blocks while its renderer starts, and the step also waits after a reset until the session took the new scene.
-    The program ends, with :class:`SystemExit`, where a step starts after the operator left or an interrupt.
+    The task then needs :class:`~isaaclab_teleop.MDP2XrEnv` as its environment, which prepares the session where
+    it is built, before the scene, and shows it the scene once after every step; it has one world, no
+    visualizers and no camera feeds. The session's renderer starts with the first step, which blocks meanwhile.
+    While a step waits, the session is offered the scene every control step. After a reset the operator's input
+    is read only once the session took the new scene, which it may show later. The operator starts from the
+    headset, over the control channel of ``cfg``. The program ends, with :class:`SystemExit`, where a step starts
+    or ends after the operator left or an interrupt, which the session takes over in the main thread while it
+    renders; a session that failed raises its error when the environment closes.
 
     Args:
         cfg: The Isaac Capture pipeline, such as :func:`~isaaclab_teleop.se3_keyboard_teleop_cfg`.
@@ -80,13 +96,15 @@ def teleop_action(
         inputs: The fields, subsets and scene entities that ``retarget`` reads, by argument name. The action reads
             ``mdp2.episode_length`` and ``mdp2.steps`` itself, under these names.
         retarget: Called with the device's action, a tensor of shape ``(device_dim,)``, and the ``inputs`` that it
-            names; returns the columns of the named actions for every world, shape ``(num_worlds, columns)``, which
-            must be finite. Without it, every world gets the device's action as it is.
+            names; returns the columns of the named actions for every world, shape ``(num_worlds, columns)``, or
+            None to pass the frame over, which makes the step wait for the next one. Without it, every world gets
+            the device's action as it is. Either way the columns must be finite.
         start_active: Whether the operator controls the task from the first step. Otherwise the step waits until
             the operator engages, unless ``cfg`` says that teleoperation is active by default. With None, the
             operator of a desktop device does, and the operator of a headset starts from it.
-        real_time: Whether a step starts no sooner than one control step of wall-clock time after the last one.
-            Without it, the task steps as fast as the device gives frames, such as to replay a recorded session.
+        real_time: Whether a step starts no sooner than one control step of wall-clock time after the last one
+            started, so that a late step makes the following ones late too. Without it, the task steps as fast as
+            the device gives frames, such as to replay a recorded session.
         cloudxr_env_file: The runtime profile of the device's own OpenXR session, which needs no headset. With None,
             the device launches no runtime and uses the one that is running. Not used with ``xr``, whose session
             the device borrows.
@@ -97,6 +115,17 @@ def teleop_action(
         raise ValueError(
             "'teleop_action' shows no camera feeds in a headset: remove the 'xr_camera_feeds' of its config and the"
             " 'camera_feeds' of 'xr'."
+        )
+    if xr is not None and not (start_active or cfg.teleoperation_active_default or cfg.control_channel_uuid):
+        raise ValueError(
+            "The operator of this headset could not start: the config has no control channel for the headset's"
+            " start. Give it one, or pass 'start_active=True'."
+        )
+    unapplied = [name for name in _UNAPPLIED if getattr(cfg, name)]
+    if unapplied:
+        raise ValueError(
+            f"'teleop_action' does not apply {unapplied} of its config: do what they do in 'retarget', which may"
+            " return None to pass a frame over."
         )
     headset = None if xr is None else Headset(cfg, xr)
     source = _CaptureInput(cfg, tuple(inputs), retarget, start_active, real_time, cloudxr_env_file, headset)
@@ -142,18 +171,21 @@ class _CaptureInput:
 
     def bind(self, ctx: mdp2.TermContext, step_dt: float) -> None:
         """Keep the simulation of the task, on whose device and visualizers the device runs, and the duration of
-        its control step."""
-        self._sim, self._step_dt = ctx.scene_data.sim, step_dt
+        its control step. A task config keeps its terms, so every environment of the config binds this object anew,
+        one after another; a second use in the environment that has it is refused, before it changes anything."""
+        sim = ctx.scene_data.sim
+        if self._sim is sim:
+            raise ValueError(
+                "This teleop action is already part of this environment's task. It holds one device: build one"
+                " action, with 'teleop_action', for each use, and keep it as it is in an update of the task."
+            )
+        self._sim, self._step_dt = sim, step_dt
         self.resets.bind(ctx)
 
     def start(self) -> None:
-        """Create the device and start its session. A task config keeps its terms, so every environment of the
-        config starts this object anew, one after another: the object holds one device."""
+        """Create the device and start its session."""
         if self._device is not None:
-            raise RuntimeError(
-                "This teleop action already runs in another environment or task group. Build one action, with"
-                " 'teleop_action', for each of them."
-            )
+            raise RuntimeError("This teleop action still runs in an environment that was not closed.")
         self._active, self._reset_step, self._due = self._cfg.teleoperation_active_default, -1, 0.0
         self._last = None
         headset = self.headset
@@ -178,16 +210,17 @@ class _CaptureInput:
             return None
         device, headset = self._device, self.headset
         episode_length, step = inputs["episode_length"], int(inputs["steps"].flatten()[0])
-        started = bool((episode_length == 0).any())
+        started = bool(episode_length[0] == 0)
         if step != self._reset_step and started:
-            # A world started an episode: the retargeters start over, once however often the step polls. So does
-            # the anchor of a headset, which gets its pose from the scene that the session takes next.
+            # The first world started an episode: the retargeters start over, once however often the step polls.
+            # The worlds share the device, so the episodes of the others do not restart it. So does the anchor
+            # of a headset, which gets its pose from the scene that the session takes next.
             self._reset_step = step
             device.notify_reset()
         if headset is not None:
-            # The headset is offered the scene on the grid of control steps also while the step waits, for the
-            # operator or for the session, so the grid moves on with every poll.
-            self._due = self._due + self._step_dt if now - self._due < self._step_dt else now + self._step_dt
+            # The headset is offered the scene every control step also while the step waits, for the operator or
+            # for the session.
+            self._due = now + self._step_dt
             if not headset.offer(step, started):
                 return None
         target = None if headset is None else headset.target_frame(device)
@@ -195,37 +228,42 @@ class _CaptureInput:
         events = device.last_control_events
         if events.is_active is not None:
             self._active = events.is_active
-        columns = None
         if events.should_reset:
             # The step runs, also for an operator who has paused: the reset takes effect in it or where the next
-            # one starts. A reset mostly comes without a frame, and the task then keeps the action it last got.
+            # one starts. It runs with the action that the task last got, not with what the device gives with the
+            # reset, which the operator did not mean for the task.
             self.resets.ask(post)
-            post(lambda env: device.reset())
             columns = self._last
-        elif not self._active:
-            return None
-        if action is not None:
-            if self._retarget is None:
-                columns = action.repeat(episode_length.shape[0], 1)
-            else:
-                named = {name: inputs[name] for name in self._inputs}
-                columns = self._retarget(action, **hook_arguments(self._retarget, named))
-                if not torch.isfinite(columns).all():
-                    raise ValueError("The action that 'retarget' returned must be finite.")
+        elif not self._active or action is None:
+            columns = None
+        elif self._retarget is None:
+            columns = action.repeat(episode_length.shape[0], 1)
+        else:
+            named = {name: inputs[name] for name in self._inputs}
+            columns = self._retarget(action, **hook_arguments(self._retarget, named))
         if columns is None:
+            if not self._sim.is_running():
+                raise SystemExit(0)  # The last viewer closed while the step waited, which no later step could see
             return None
-        if headset is None:
-            # The steps keep to a grid of control steps, which starts over after a wait that was longer than one.
-            self._due = self._due + self._step_dt if now - self._due < self._step_dt else now + self._step_dt
+        if not torch.isfinite(columns).all():
+            raise ValueError("The action of the device, or what 'retarget' returned for it, must be finite.")
+        self._due = now + self._step_dt
         self._last = columns
         return columns
 
     def close(self) -> None:
-        """End the device's session, and then the headset's, which the device borrowed."""
+        """End the device's session, then the headset's, which the device borrowed, and let go of the task, which
+        another environment may then take the place of."""
+        device, self._device = self._device, None
+        self._sim = self._last = None
+        self.resets.release()
         try:
-            if self._device is not None:
-                self._device.__exit__(None, None, None)
-                self._device = None
+            if device is not None:
+                device.__exit__(None, None, None)
+        except Exception as error:
+            if self.headset is None:
+                raise
+            self.headset.fail(error)  # The environment raises it once the session is closed too
         finally:
             if self.headset is not None:
                 self.headset.close()

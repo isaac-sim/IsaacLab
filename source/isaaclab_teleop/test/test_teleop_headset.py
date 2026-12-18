@@ -6,13 +6,17 @@
 """Tests for a headset that presents an MDP2 task to the operator of its teleop action, on Cartpole with a stand-in
 device and a stand-in headset session."""
 
+import contextlib
 import dataclasses
 import signal
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
-pytest.importorskip("isaaccapture.ovxr_session_manager", reason="The headset session needs Isaac Capture's OVXR")
+# The session's module imports these when it is imported, which the tests' own imports below do.
+for module in ("isaaccapture.ovxr_session_manager", "ovrtx", "ovstage"):
+    pytest.importorskip(module, reason="The headset session needs Isaac Capture's OVXR and its renderer")
 
 import isaaclab_tasks_experimental  # noqa: E402, F401
 import isaaclab_teleop.teleop_input  # noqa: E402
@@ -26,16 +30,17 @@ from isaaclab_teleop import (  # noqa: E402
     OvLibrariesXrCameraFeedCfg,
     OvLibrariesXrCfg,
     OvLibrariesXrSession,
+    requested_reset,
     teleop_action,
 )
 
 from isaaclab.sim import SimulationCfg, SimulationContext  # noqa: E402
 from isaaclab.utils import replace  # noqa: E402
-from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg  # noqa: E402
+from isaaclab.visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg  # noqa: E402
 
 from isaaclab_tasks.utils import resolve_task_config  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
+pytestmark = [pytest.mark.ov, pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")]
 
 TASK = "Isaac-Cartpole-MDP2"
 RUNNING, ENGAGED = ControlEvents(), ControlEvents(is_active=True)
@@ -47,11 +52,13 @@ XR = OvLibrariesXrCfg()
 class Session:
     """Stands in for an :class:`~isaaclab_teleop.OvLibrariesXrSession`: it creates the simulation, takes a scene
     once it turned ``busy`` offers away, which places the anchor of the device that borrows it, and logs what it is
-    asked, as the device does, in ``log``."""
+    asked, as the device does, in ``log``. With a ``failure``, it raises that as it closes, as a session whose
+    renderer failed does."""
 
     def __init__(self, sim_cfg: SimulationCfg, cfg: OvLibrariesXrCfg, log: list[str]) -> None:
         self.simulation_context = SimulationContext(sim_cfg)
         self.cfg, self.log, self.busy, self.shutdown_requested = cfg, log, 0, False
+        self.shutdowns, self.failure = 0, None
         self.renderer: dict[str, Any] = {}  # What the renderer was started with
         self.physics_steps: list[int] = []  # The physics step of each scene that the session was offered
         self.target = np.eye(4, dtype=np.float32)
@@ -82,9 +89,12 @@ class Session:
 
     def request_shutdown(self) -> None:
         self.shutdown_requested = True
+        self.shutdowns += 1
 
     def close(self) -> None:
         self.log.append("session closed")
+        if self.failure is not None:
+            raise self.failure
 
 
 class Device:
@@ -102,6 +112,7 @@ class Device:
         self.targets: list[np.ndarray | None] = []  # The frame that each poll's targets were relative to
         self.last_control_events = RUNNING
         self.placed = False  # Whether the anchor has a pose of the scene since the last reset
+        self.during_poll: Callable[[], None] | None = None  # Called in each poll, such as to end the session
 
     @property
     def external_anchor_state(self) -> "Device":
@@ -128,19 +139,27 @@ class Device:
         if not self.placed:
             raise RuntimeError("The anchor has no pose of the scene since the reset.")
         self.log.append("poll")
+        if self.during_poll is not None:
+            self.during_poll()
         self.targets.append(target_T_world)
         action, self.last_control_events = self.frames[min(self.polls, len(self.frames) - 1)]
         self.polls += 1
         return action
 
 
-def cartpole_cfg(teleop: mdp2.Action | None, num_envs: int = 1) -> Any:
-    """Return Cartpole's config, with ``teleop`` as one more action of its task if given."""
+def cartpole_cfg(teleop: mdp2.Action | None, num_envs: int = 1, ends_episodes: bool = False) -> Any:
+    """Return Cartpole's config, with ``teleop`` as one more action of its task if given. With ``ends_episodes``,
+    the operator's reset ends the episodes as a termination of the task."""
     env_cfg, _ = resolve_task_config(TASK, None, overrides=["physics=newton_mjwarp"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = num_envs
     if teleop is not None:
-        env_cfg.task = replace(env_cfg.task, actions={**env_cfg.task.actions, "teleop": teleop})
+        terminations = {"operator_reset": requested_reset(teleop)} if ends_episodes else {}
+        env_cfg.task = replace(
+            env_cfg.task,
+            actions={**env_cfg.task.actions, "teleop": teleop},
+            terminations={**env_cfg.task.terminations, **terminations},
+        )
     return env_cfg
 
 
@@ -149,13 +168,18 @@ def frame(*values: float) -> torch.Tensor:
     return torch.tensor(values, device="cuda:0")
 
 
-def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
+@pytest.mark.parametrize("ends_episodes", [False, True])
+def test_headset_presents_the_task_that_its_operator_steps(monkeypatch, ends_episodes):
     """The environment is built on the simulation of the headset session, which the device borrows. The session's
     renderer starts once the device's session is open, and the operator starts from the headset. The session is
-    shown every step once, when it ends, and is offered the scene while the step waits. After a reset, the
-    operator's input is read only once the session took the new scene. The program ends where a step starts after
-    an interrupt, which asks the session to shut down, and the session closes after the device."""
-    log, sessions, options = [], [], {}
+    shown every step once, when it ends, and is offered the scene while the step waits. After a reset, the device
+    is told first and the operator's input is read only once the session took the new scene; the scene of an
+    episode that started within a step is not shown before that. An update of the task that brings another
+    teleop action is refused and leaves the session as it was. The program ends where a step starts after an
+    interrupt, which asks the session to shut down, or where a step ends after the session shut down. The session
+    closes after the device, and an interrupt after it reaches the handler that was there before it, also when a
+    launcher put the session's back. A session that fails as it closes raises that when the environment closes."""
+    log, sessions, options, interrupts = [], [], {}, []
     device = Device([(None, RUNNING), (frame(0.5), ENGAGED), (None, RESET), (frame(0.25), ENGAGED)], log)
     monkeypatch.setattr(
         isaaclab_teleop.teleop_input, "create_isaac_teleop_device", lambda cfg, **given: options.update(given) or device
@@ -163,8 +187,9 @@ def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
     monkeypatch.setattr(
         OvLibrariesXrSession, "prepare", lambda sim_cfg, cfg: sessions.append(Session(sim_cfg, cfg, log)) or sessions[0]
     )
-    interrupt = signal.getsignal(signal.SIGINT)
-    env = MDP2XrEnv(cartpole_cfg(teleop_action(CFG, {"cart": mdp2.actions.joint_effort}, xr=XR)))
+    before = signal.signal(signal.SIGINT, lambda signum, frame: interrupts.append(signum))
+    env_cfg = cartpole_cfg(teleop_action(CFG, {"cart": mdp2.actions.joint_effort}, xr=XR), ends_episodes=ends_episodes)
+    env = MDP2XrEnv(env_cfg)
     try:
         session = sessions[0]
         assert env.sim is session.simulation_context and session.cfg is XR
@@ -188,29 +213,73 @@ def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
 
         del log[:]
         env.step(action)  # The operator asks for a reset: the step runs with the last action
-        env.step(action)  # The worlds reset where this step starts
+        env.step(action)  # The new episode's scene goes to the session where this step starts
         # The scene that a step left is shown once, when the step ends, and not again where the next one starts.
-        assert log == ["poll", "scene", "frame", "reset", "notify_reset", "scene!", "poll", "scene", "frame"]
+        shown = [] if ends_episodes else ["scene", "frame"]  # Not the scene of an episode that started in the step
+        assert log == ["poll", *shown, "notify_reset", "scene!", "poll", "scene", "frame"]
         assert (env.state.actions.torch == 0.25).all() and env.episode_length_buf.tolist() == [1]
 
-        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
-        assert session.shutdown_requested
+        other = teleop_action(CFG, {"cart": mdp2.actions.joint_effort}, xr=XR)
+        with pytest.raises(ValueError, match="has to keep its teleop action"):
+            env.update_task(replace(env_cfg.task, actions={**env_cfg.task.actions, "teleop": other}))
+        del log[:]
+        env.step(action)
+        assert log == ["poll", "scene", "frame"]
+
+        del log[:]
+        if ends_episodes:
+            device.during_poll = session.request_shutdown  # As a session whose operator left, or that failed
+            session.failure = RuntimeError("The renderer failed.")
+        else:
+            signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
         with pytest.raises(SystemExit):
             env.step(action)
+        assert session.shutdown_requested and not interrupts
+        assert log == (["poll"] if ends_episodes else [])  # The step's end, or its start, ended the program
+        # As a launcher does around closing its environment, which then puts the handler back that it found.
+        found = signal.signal(signal.SIGINT, signal.SIG_DFL)
+        with pytest.raises(RuntimeError, match="The renderer failed.") if ends_episodes else contextlib.nullcontext():
+            env.close()
+        signal.signal(signal.SIGINT, found)
+        assert log[-2:] == ["device exited", "session closed"] and SimulationContext.instance() is None
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        assert interrupts == [signal.SIGINT] and session.shutdowns == 1
     finally:
-        env.close()
-    assert log[-2:] == ["device exited", "session closed"]
-    assert signal.getsignal(signal.SIGINT) is interrupt
+        signal.signal(signal.SIGINT, before)
+        with contextlib.suppress(Exception):
+            env.close()
+
+
+def test_environment_that_fails_to_build_leaves_no_session_or_simulation(monkeypatch):
+    """An environment whose construction fails after its session was prepared closes the session and its
+    simulation, and the teleop action then serves an environment that builds."""
+    log, sessions = [], []
+    monkeypatch.setattr(
+        OvLibrariesXrSession,
+        "prepare",
+        lambda sim_cfg, cfg: sessions.append(Session(sim_cfg, cfg, log)) or sessions[-1],
+    )
+    teleop = teleop_action(CFG, {"cart": mdp2.actions.joint_effort}, xr=XR)
+    env_cfg = cartpole_cfg(teleop)
+    env_cfg.images = {"view": ImageViewCfg(source="absent")}  # A camera that the scene does not have
+    with pytest.raises(ValueError, match="'absent' is not one"):
+        MDP2XrEnv(env_cfg)
+    assert log == ["session closed"] and SimulationContext.instance() is None
+    env = MDP2XrEnv(cartpole_cfg(teleop))
+    assert env.sim is sessions[1].simulation_context
+    env.close()
 
 
 def test_headset_needs_its_environment_with_one_world_and_no_visualizers():
     """A task without a teleop action that has a headset, with more worlds than one, or with a visualizer is refused
     before its simulation is created, and an action with a headset does not start in another environment. A
     headset that shows camera feeds is refused, as its session needs sensors that the task does not update every
-    step."""
+    step, and so is one whose operator could not start."""
     feed = OvLibrariesXrCameraFeedCfg(name="wrist", camera_cfg=object())
     with pytest.raises(ValueError, match="camera feeds"):
         teleop_action(CFG, {}, xr=OvLibrariesXrCfg(camera_feeds=(feed,)))
+    with pytest.raises(ValueError, match="could not start"):  # No channel for the headset's start, and none asked
+        teleop_action(replace(CFG, control_channel_uuid=None), {}, xr=XR)
     teleop = teleop_action(CFG, {"cart": mdp2.actions.joint_effort}, xr=XR)
     with pytest.raises(ValueError, match="one teleop action with 'xr'"):
         MDP2XrEnv(cartpole_cfg(teleop_action(CFG, {"cart": mdp2.actions.joint_effort})))
