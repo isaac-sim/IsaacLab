@@ -2137,12 +2137,11 @@ class OVRTXRenderer(BaseRenderer):
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
 
-    def update_camera(
+    def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
-        intrinsics: ProxyArray,
     ) -> None:
         """Update camera poses using the camera's reusable conversion buffers."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
@@ -2155,7 +2154,7 @@ class OVRTXRenderer(BaseRenderer):
             asynchronous=self.cfg.async_rendering,
         )
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
+    def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Publish calibration columns from GPU memory into the renderer-owned scene."""
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is None:
@@ -2166,12 +2165,13 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders((path,))
         if errors:
             raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
-        stream = wp.get_stream(parameters.device).cuda_stream or 1
+        parameters_wp = parameters.warp
+        stream = wp.get_stream(parameters_wp.device).cuda_stream or 1
         if self.backend.cfg.use_ovstage:
             self.scene.stage.write_attributes(
                 data.camera_xform_binding,
                 [
-                    ovstage.WriteDesc(attribute=name, tensors=parameters[row], is_array=False, cuda_stream=stream)
+                    ovstage.WriteDesc(attribute=name, tensors=parameters_wp[row], is_array=False, cuda_stream=stream)
                     for row, name in enumerate(_CAMERA_INTRINSIC_ATTRIBUTES)
                 ],
                 ordinal=self.scene.ordinal,
@@ -2181,7 +2181,7 @@ class OVRTXRenderer(BaseRenderer):
             try:
                 for row, binding in enumerate(data.intrinsic_bindings):
                     operations.append(
-                        binding.write_async(parameters[row], data_access=DataAccess.ASYNC, cuda_stream=stream)
+                        binding.write_async(parameters_wp[row], data_access=DataAccess.ASYNC, cuda_stream=stream)
                     )
             finally:
                 for operation in operations:
