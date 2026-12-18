@@ -1145,6 +1145,10 @@ class ArticulationData(BaseArticulationData):
         """Projection of the gravity direction on base frame.
 
         Shape is (num_instances), dtype = wp.vec3f. In torch this resolves to (num_instances, 3).
+
+        .. note::
+            It is computed from :attr:`root_link_quat_w`. Under a root joint with degrees of freedom, that is the
+            base with the root joint at zero, so this does not follow a base the joint rotates.
         """
         if self._projected_gravity_b.data is None:
             self._projected_gravity_b.data = ProxyArray(wp.empty(self._num_instances, wp.vec3f, self.device))
@@ -1168,7 +1172,9 @@ class ArticulationData(BaseArticulationData):
 
         .. note::
             This quantity is computed by assuming that the forward-direction of the base
-            frame is along x-direction, i.e. :math:`(1, 0, 0)`.
+            frame is along x-direction, i.e. :math:`(1, 0, 0)`. Like :attr:`projected_gravity_b`, it is computed
+            from :attr:`root_link_quat_w`, so under a root joint with degrees of freedom it does not follow a base
+            the joint rotates.
         """
         if self._heading_w.data is None:
             self._heading_w.data = ProxyArray(wp.empty(self._num_instances, wp.float32, self.device))
