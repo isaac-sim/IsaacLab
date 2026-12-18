@@ -124,7 +124,7 @@ def test_box_acquisition_lift_release_and_rebind(device, isaac_gripper, heavy):
             state.joint_q.assign(pose)
             state.joint_qd.assign(velocity)
             eval_fk(model, state.joint_q, state.joint_qd, state)
-            sim.step(render=False)
+            sim.step(visualize=False)
 
         try:
             for reset_index in range(2):

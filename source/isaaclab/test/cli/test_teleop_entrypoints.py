@@ -252,7 +252,7 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     if has_keyboard:
         expected = torch.tensor([[0.25, -0.5, effort, 1.0] for effort in (100.0, 30.0, 30.0, 100.0)])
         torch.testing.assert_close(torch.cat(steps), expected)
-        assert sim.render.call_count == 2
+        assert sim.step_visualization.call_count == 2
         assert closed == ["capture", "environment"]
     else:
         factory.assert_not_called()

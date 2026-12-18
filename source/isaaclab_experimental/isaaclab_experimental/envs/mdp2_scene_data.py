@@ -402,7 +402,7 @@ class InteractiveSceneData:
             if before_physics is not None:
                 before_physics()
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             self.update(self.step_dt / self.physics_steps)
             self.refresh()
 

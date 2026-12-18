@@ -31,7 +31,7 @@ on:
         required: false
     inputs:
       config_ref:
-        description: 'Git ref whose .github/workflows/config.yaml supplies the CI image pins'
+        description: 'Git ref whose .github/workflows/config.yaml supplies the CI configuration'
         required: false
         type: string
         default: ''
@@ -98,7 +98,6 @@ jobs:
       with:
         triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
         triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
-        # config.yaml changes can change the Docker base image.
         patterns: |
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
@@ -120,8 +119,6 @@ jobs:
     name: Load Config
     runs-on: ubuntu-latest
     outputs:
-      isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
-      isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
       isaaclab_image_name: ${{ steps.load.outputs.isaaclab_image_name }}
       ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
@@ -140,15 +137,11 @@ jobs:
       run: |
         set -euo pipefail
         f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
         echo "isaaclab_image_name=$(yq -r .isaaclab_image_name "$f")" >> "$GITHUB_OUTPUT"
         echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
         echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-    # NOTE: the default ci_image_tag formula is intentionally duplicated in
-    # arm-ci.yml's config job. Reusable x86 runs can select another repository
-    # and append a referenced-config identity; the independent ARM image cannot.
-    # Keep the shared ref/SHA portion in sync if either formula changes.
+    # Keep the ref/SHA portion in sync with arm-ci.yml. Reusable x86 runs can
+    # also select another repository and append a referenced-config identity.
     - id: image_tag
       shell: bash
       env:
@@ -293,8 +286,6 @@ jobs:
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
 
@@ -726,8 +717,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
         include-files: "test_curobo_planner_franka.py"
@@ -771,8 +760,9 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         include-files: >-
           test_contrib_environments_kitless.py,
-          test_video_recording.py
-        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
+          test_video_recording.py,
+          test_convert_dataset.py
+        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0 pyarrow"
         warp-cache: restore
         ovrtx-shader-cache: restore
         # Keep the shared GPU to one two-worker test file at a time.

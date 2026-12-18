@@ -292,7 +292,7 @@ class RateLimiter:
         next_wakeup_time = self.last_time + self.sleep_duration
         while time.time() < next_wakeup_time:
             time.sleep(self.render_period)
-            env.sim.render()
+            env.sim.step_visualization()
 
         self.last_time = self.last_time + self.sleep_duration
 
@@ -355,6 +355,9 @@ def create_environment_config(
     except Exception as e:
         logger.error(f"Failed to parse environment configuration: {e}")
         exit(1)
+
+    if getattr(env_cfg, "recording_task", None):
+        raise ValueError(f"{args_cli.task} is for generation only. Record and annotate on {env_cfg.recording_task}.")
 
     teleop_cfg = select_teleop_cfg(
         env_cfg,
