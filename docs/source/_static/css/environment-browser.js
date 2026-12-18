@@ -69,6 +69,7 @@
             ["Isaac-Velocity-Flat-H1", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/h1_flat.jpg", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-H1-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/h1_flat.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-H2", "rsl_rl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
+            ["Isaac-Velocity-Flat-MicroDuck-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/microduck_flat.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-UnitreeGo2", "rsl_rl,skrl", "newton_kamino,newton_mjwarp,newton_steel,ovphysx", "", "", "environment-previews/go2_flat.jpg", {}, {}, {"newton_kamino||": [], "newton_mjwarp||": [], "newton_steel||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-UnitreeGo2-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "environment-previews/go2_flat.jpg", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],
             ["Isaac-Velocity-Flat-WalkStand-UnitreeGo2-MDP2", "rsl_rl", "newton_mjwarp,ovphysx", "", "", "", {}, {}, {"newton_mjwarp||": [], "ovphysx||": ["ovphysx"], "||": []}],

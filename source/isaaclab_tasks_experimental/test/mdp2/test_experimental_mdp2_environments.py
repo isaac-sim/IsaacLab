@@ -30,6 +30,7 @@ MDP2_TASKS = sorted(
 NUM_GRAPHS = {
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
+    "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
     "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 1,
 }
 """Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
