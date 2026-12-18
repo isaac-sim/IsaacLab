@@ -10,6 +10,7 @@ import math
 import threading
 import time
 from collections.abc import Collection
+from functools import partial
 
 import pytest
 import torch
@@ -18,6 +19,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import MISSING
 from isaaclab_experimental.mdp2.fusion import Fusion
 
+from isaaclab.utils import configclass
 from isaaclab.utils.warp import ProxyArray
 
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
@@ -1997,18 +1999,90 @@ def test_shaped_groups_stack_channel_first_frames():
         )
 
 
+def test_declarative_task_observation_layout():
+    """An inherited policy keeps term order, group settings and per-instance overrides through composition and
+    compilation, a group set to None is dropped, and a subclass without ``@configclass`` is rejected rather than
+    ignored."""
+
+    @configclass
+    class Policy(mdp2.ObservationGroup):
+        velocity = mdp2.Observation(joint_vel, inputs={"joint_vel": robot.joint_vel})
+        unused = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+
+    @configclass
+    class ExtendedPolicy(Policy):
+        unused = None
+        position = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+        concatenate = False
+
+    class Forgotten(Policy):
+        unused = None
+
+    with pytest.raises(TypeError, match="add @configclass"):
+        mdp2.TaskCfg(observations={"policy": Forgotten()}).to_task_cfg()
+
+    @configclass
+    class Observations:
+        policy: ExtendedPolicy = ExtendedPolicy()
+        critic: Policy | None = Policy()
+
+    @configclass
+    class Task(mdp2.TaskCfg):
+        observations: Observations = Observations()
+
+    task = Task()
+    task.observations.policy.velocity.scale = 2.0
+    task.observations.critic = None
+    scene = PointMassScene(num_worlds=1, device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.compose(task, mdp2.TaskCfg(terminations={"timeout": mdp2.TimeLimit(1.0)})))
+    mdp = builder.finalize(device=DEVICE, backend="torch")
+    state, observations = mdp.state(scene), mdp.observations()
+    scene.data("robot", "joint_vel").torch.fill_(3.0)
+    scene.data("robot", "joint_pos").torch.fill_(4.0)
+    mdp2.observe(mdp, state, observations, ProxyArray(wp.ones(1, dtype=wp.bool, device=DEVICE)))
+    assert list(observations) == ["policy/velocity", "policy/position"]
+    assert observations["policy/velocity"].torch.flatten().tolist() == [6.0]
+    assert observations["policy/position"].torch.flatten().tolist() == [4.0]
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        mdp2.uses.joint_pos_rel,
+        mdp2.uses.joint_vel_rel,
+        partial(mdp2.uses.joint_pos_target_l2, target=0.0),
+        mdp2.uses.joint_vel_l1,
+        partial(mdp2.uses.joint_pos_out_of_bounds, bounds=(-1.0, 1.0)),
+        partial(mdp2.uses.reset_joints, position_range=(0.0, 0.0), velocity_range=(0.0, 0.0)),
+    ],
+)
+def test_uses_select_every_joint_of_an_entity(use):
+    """A use constructor given an entity binds the same fields as given all of its joints, and rejects bodies."""
+    assert use(robot) == use(robot.joints(".*"))
+    with pytest.raises(ValueError, match="Expected joints"):
+        use(robot.bodies(".*"))
+
+
 def test_compose_merges_tasks_in_order():
     """Composed tasks merge term by term in the order of the parts, a later part removes a use by setting it to None,
     a part fills the uses that another leaves MISSING, and two parts that define the same use conflict."""
     event = mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_vel})
     observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
     scene_part = mdp2.TaskCfg(events={"place": event}, observations={"policy": {"a": observation}})
-    embodiment = mdp2.TaskCfg(
-        events={"reset_arm": event, "hold": event, "settle": MISSING}, observations={"policy": {"b": observation}}
-    )
+
+    @configclass
+    class EventsCfg:
+        reset_arm = event
+        hold = event
+        settle: mdp2.Event = MISSING
+
+    embodiment = mdp2.TaskCfg(events=EventsCfg(), observations={"policy": {"b": observation}})
     task_part = mdp2.TaskCfg(events={"hold": None, "settle": event, "reset_arm": MISSING})
     task = mdp2.compose(scene_part, embodiment, task_part)
     assert list(task.observations["policy"].terms) == ["a", "b"] and task.events["hold"] is None
+    milestone = mdp2.Milestone(mdp2.quantities.a)
+    assert mdp2.compose(mdp2.sequence(first=milestone)).subtasks["first"] is milestone
 
     with pytest.raises(ValueError, match=r"leaves \['events.settle'\] MISSING"):
         mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema).add_task(embodiment)

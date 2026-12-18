@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+1.5.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``Isaac-Velocity-Flat-MicroDuck-MDP2`` task and RSL-RL preset to MDP2 with Newton MJWarp and OVPhysX.
+
+
 1.4.1 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

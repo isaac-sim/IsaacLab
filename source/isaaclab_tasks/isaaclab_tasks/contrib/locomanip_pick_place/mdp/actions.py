@@ -7,12 +7,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import torch
 
 from isaaclab.assets.articulation import Articulation
 from isaaclab.managers.action_manager import ActionTerm
+from isaaclab.utils import index_fill_
 from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.io.torchscript import load_torchscript_model
 
@@ -71,6 +73,11 @@ class AgileBasedLowerBodyAction(ActionTerm):
     @property
     def processed_actions(self) -> torch.Tensor:
         return self._processed_actions
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        """Clear the previous locomotion policy joint outputs before computing the reset observation."""
+        index_fill_(self._raw_actions, env_ids, 0.0)
+        index_fill_(self._processed_actions, env_ids, 0.0)
 
     def _compose_policy_input(self, base_command: torch.Tensor, obs_tensor: torch.Tensor) -> torch.Tensor:
         """Compose the policy input by concatenating repeated commands with observations.

@@ -522,7 +522,7 @@ def test_live_ovd_recording(tmp_path):
                 UsdPhysics.RigidBodyAPI.Apply(cube.GetPrim())
                 UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
                 sim.reset()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 manager = sim.backend_manager
                 physx = manager.get_physx_instance()
                 if physics.ovd_recording_capable is not True:
@@ -538,10 +538,10 @@ def test_live_ovd_recording(tmp_path):
                     constructor.assert_not_called()
                 physx.start_recording(ovphysx.OmniPvdDestination.file(capture))
                 for _ in range(3):
-                    sim.step(render=False)
+                    sim.step(visualize=False)
                 physx.stop_recording()
                 stopped_at = manager.get_simulation_time()
-                sim.step(render=False)
+                sim.step(visualize=False)
                 assert manager.get_simulation_time() > stopped_at
             # A live owner permits both a matching request and an inherited setting before stage attachment.
             capable = default.replace(ovd_recording_capable=True)
@@ -938,7 +938,7 @@ def test_physics_readiness_preserves_priorities_and_stage_writes_across_resets(m
         for rebuild in (False, True):
             events.clear()
             if rebuild:
-                manager._warmup_done = False
+                manager._request_stage_reload()
             sim.reset()
             construction = [("model_init", (False, False))] if rebuild else []
             assert events == construction + [

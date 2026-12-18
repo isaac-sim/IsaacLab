@@ -22,7 +22,15 @@ from isaaclab_tasks.utils import PresetCfg
 from isaaclab_assets.robots.anymal import ANYMAL_D_CFG
 
 from ... import mdp as velocity
-from ...velocity_env_cfg import DECIMATION, GROUND_MATERIAL, SIM_DT, FlatVelocitySceneCfg, robot, scene
+from ...velocity_env_cfg import (
+    DECIMATION,
+    GROUND_MATERIAL,
+    SIM_DT,
+    FlatVelocitySceneCfg,
+    contact_forces_on,
+    robot,
+    scene,
+)
 from .flat_env_cfg import TASK as FLAT_TASK
 from .flat_env_cfg import AnymalDFlatEnvCfg
 
@@ -172,5 +180,6 @@ class AnymalDTrailEnvCfg(AnymalDFlatEnvCfg):
             spawn=replace(ANYMAL_D_CFG.spawn, variants={"Colliders": "minimal"}),
             init_state=replace(ANYMAL_D_CFG.init_state, pos=(0.0, 0.0, 0.65)),
         ),
+        contact_forces=contact_forces_on("(base|.*_FOOT)"),
     )
     task: mdp2.TaskCfg = TASK
