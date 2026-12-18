@@ -18,6 +18,7 @@ from isaaclab_newton.physics import MPMSolverCfg, NewtonCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 
 from isaaclab.assets import RigidObjectCfg
+from isaaclab.cloner import CloneCfg, InclusionSet
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.utils import configclass
@@ -80,6 +81,54 @@ def test_mpm_object_initializes_from_interactive_scene():
             sim.step(render=False)
             scene.update(sim.cfg.dt)
             assert torch.all(media.data.particle_pos_w.torch[..., 2] < default_state[..., 2])
+
+
+def test_mpm_object_in_some_environments_only():
+    """An object that only some environments hold maps environments to its instances and skips the others."""
+
+    @configclass
+    class MPMSceneCfg(InteractiveSceneCfg):
+        # the first half of the environments holds the particles
+        clone_cfg = CloneCfg(clone_combinations=[InclusionSet(assets=["media"]), InclusionSet(assets=[])])
+        media = MPMObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Sand",
+            spawn=MPMGridCfg(
+                lower=(0.0, 0.0, 0.0),
+                upper=(0.1, 0.1, 0.1),
+                voxel_size=0.1,
+                particle_placement="cell_center",
+                visible=False,
+            ),
+        )
+
+    sim_cfg = SimulationCfg(
+        dt=1.0 / 120.0,
+        device="cuda:0",
+        gravity=(0.0, 0.0, -9.81),
+        physics=NewtonCfg(solver_cfg=MPMSolverCfg(max_iterations=2, voxel_size=0.05), use_cuda_graph=False),
+    )
+
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(MPMSceneCfg(num_envs=4, env_spacing=1.0), sim)
+        sim.reset()
+
+        media = scene["media"]
+        assert media.num_instances == 2
+        assert media.env_ids.tolist() == [0, 1]
+        assert media.instance_ids().tolist() == [0, 1]
+        assert media.instance_ids(torch.tensor([1, 3], device=sim.device)).tolist() == [1]
+
+        default_state = media.data.default_particle_state_w.torch.clone()
+        shifted_state = default_state.clone()
+        shifted_state[..., 2] += 0.05
+        media.write_particle_state_to_sim_index(shifted_state)
+
+        # an environment without particles resets nothing
+        media.reset(env_ids=[3])
+        torch.testing.assert_close(media.data.particle_state_w.torch, shifted_state)
+        media.reset(env_ids=[1, 2])
+        torch.testing.assert_close(media.data.particle_state_w.torch[0], shifted_state[0])
+        torch.testing.assert_close(media.data.particle_state_w.torch[1], default_state[1])
 
 
 def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():

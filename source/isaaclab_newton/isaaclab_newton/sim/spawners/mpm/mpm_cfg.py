@@ -9,6 +9,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import MISSING
 from typing import Literal
 
+import numpy as np
+
 from isaaclab.sim.spawners.materials.visual_materials_cfg import VisualMaterialCfg
 from isaaclab.sim.spawners.spawner_cfg import SpawnerCfg
 from isaaclab.utils import configclass
@@ -195,6 +197,45 @@ class MPMGridCfg(MPMParticleSpawnerCfg):
     represented cube volume matches the lattice-cell volume. Boundary placement
     uses half the largest lattice-cell size.
     """
+
+    def get_particle_count(self) -> int:
+        """Number of particles of the lattice."""
+        # Imported here so that importing the configuration does not load the simulation utilities.
+        from .mpm import _grid_parameters  # noqa: PLC0415
+
+        return int(np.prod(_grid_parameters(self)[1]))
+
+    def get_max_active_cell_count(self) -> int:
+        """Estimate of the most MPM grid cells that hold particles of this box at one time.
+
+        A cell of the MPM grid is active while it holds a particle. The estimate is the number of cells of size
+        :attr:`voxel_size` in the box grown by one cell on every side, which leaves room for material that heaps
+        up or slumps, and it is never more than the number of particles. Multiply it by the number of
+        environments for :attr:`~isaaclab_newton.physics.MPMSolverCfg.max_active_cell_count`. Material that
+        moves further than one cell out of the box, such as a column that collapses, needs more cells.
+        """
+        cells = self._get_box_cell_count(self.voxel_size, margin=1)
+        return min(cells, self.get_particle_count())
+
+    def get_max_surface_cell_count(self) -> int:
+        """Estimate of the most cells that the drawn surface of this box needs at one time.
+
+        Newton reconstructs the surface on a grid of :attr:`ParticleSurfaceCfg.voxel_size` that reaches the kernel
+        radius plus three cells beyond the particles. The estimate is the number of cells of that grid around
+        the box grown by one MPM cell on every side, as in :meth:`get_max_active_cell_count`. Multiply it by the
+        number of environments for :attr:`ParticleSurfaceCfg.max_grid_cells`.
+        """
+        surface = self.visual_surface
+        kernel_radius = 3.0 * surface.voxel_size if surface.kernel_radius is None else surface.kernel_radius
+        reach = kernel_radius + 3.0 * surface.voxel_size + self.voxel_size
+        return self._get_box_cell_count(surface.voxel_size, margin=int(np.ceil(reach / surface.voxel_size - 1.0e-6)))
+
+    def _get_box_cell_count(self, voxel_size: float, margin: int) -> int:
+        """Number of cells of size ``voxel_size`` [m] in the box grown by ``margin`` cells on every side."""
+        extent = np.asarray(self.upper, dtype=float) - np.asarray(self.lower, dtype=float)
+        # the tolerance keeps a box of a whole number of cells from gaining a cell through rounding
+        cells = np.ceil(extent / voxel_size - 1.0e-6).astype(int) + 2 * margin
+        return int(np.prod(cells))
 
 
 @configclass

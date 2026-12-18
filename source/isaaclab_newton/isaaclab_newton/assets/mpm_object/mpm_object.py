@@ -81,6 +81,25 @@ class MPMObject(BaseDeformableObject):
         return self._particles_per_object
 
     @property
+    def env_ids(self) -> torch.Tensor:
+        """Environment that holds each instance. Shape is (num_instances,).
+
+        A scene can give the object to only some of its environments, see
+        :attr:`~isaaclab.cloner.CloneCfg.clone_combinations`. The object's data and its write methods are
+        indexed by instance; :meth:`instance_ids` converts environment indices.
+        """
+        return self._env_ids
+
+    def instance_ids(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> torch.Tensor:
+        """Return the instances that the selected environments hold; environments without one are skipped.
+
+        Args:
+            env_ids: Environment indices. Defaults to None (all environments).
+        """
+        instance_ids = self._instance_of_env[slice(None) if env_ids is None else env_ids]
+        return instance_ids[instance_ids >= 0]
+
+    @property
     def streaming_pool(self):
         """Newton's streaming pool of this object, or None without :attr:`MPMObjectCfg.streaming`.
 
@@ -94,23 +113,24 @@ class MPMObject(BaseDeformableObject):
         return self._particle_mask
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
-        """Reset selected particle instances to their default particle state.
+        """Reset the particles of the selected environments to their default particle state.
 
-        A streaming pool forgets the sand it kept for the selected environments and places their pools anew.
+        Environments that do not hold the object are skipped. A streaming pool forgets the sand it kept for
+        the selected environments and places their pools anew.
         """
+        # Newton's mask has one entry per environment and a last one for global entities.
+        selected = np.zeros(self._instance_of_env.shape[0] + 1, dtype=bool)
         if env_mask is not None:
-            self.write_nodal_state_to_sim_mask(self.data.default_nodal_state_w.warp, env_mask=env_mask)
+            selected[:-1] = wp.to_torch(env_mask).cpu().numpy() if isinstance(env_mask, wp.array) else env_mask.cpu()
+        elif env_ids is None or isinstance(env_ids, slice):
+            selected[:-1][slice(None) if env_ids is None else env_ids] = True
         else:
-            self.write_nodal_state_to_sim_index(self.data.default_nodal_state_w.warp, env_ids=env_ids, full_data=True)
+            selected[:-1][torch.as_tensor(env_ids).cpu().numpy()] = True
+        self.write_nodal_state_to_sim_mask(
+            self.data.default_nodal_state_w.warp,
+            env_mask=wp.array(selected[self._env_ids.cpu().numpy()], dtype=wp.bool, device=self.device),
+        )
         if self._streaming_pool is not None:
-            # Newton's mask has one entry per environment and a last one for global entities.
-            selected = np.zeros(self._num_instances + 1, dtype=bool)
-            if env_mask is not None:
-                selected[:-1] = self._resolve_mask(env_mask).numpy()
-            elif env_ids is None or isinstance(env_ids, slice):
-                selected[:-1][slice(None) if env_ids is None else env_ids] = True
-            else:
-                selected[:-1][torch.as_tensor(env_ids).cpu().numpy()] = True
             self._streaming_pool.reset(wp.array(selected, dtype=wp.bool, device=self.device))
 
     def write_data_to_sim(self):
@@ -372,7 +392,16 @@ class MPMObject(BaseDeformableObject):
         )
 
         self._particle_offsets = wp.array(offsets, dtype=wp.int32, device=self.device)
-        mask = np.zeros(self._backend_manager.backend.model.particle_count, dtype=bool)
+        model = self._backend_manager.backend.model
+        # a model with a single world keeps its particles in the global world
+        worlds = model.particle_world.numpy()[list(offsets)]
+        env_ids = worlds if np.all(worlds >= 0) else np.arange(self._num_instances)
+        self._env_ids = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
+        self._instance_of_env = torch.full(
+            (max(model.world_count, self._num_instances),), -1, dtype=torch.long, device=self.device
+        )
+        self._instance_of_env[self._env_ids] = torch.arange(self._num_instances, device=self.device)
+        mask = np.zeros(model.particle_count, dtype=bool)
         mask[(np.asarray(offsets)[:, None] + np.arange(self._particles_per_object)).ravel()] = True
         self._particle_mask = wp.array(mask, dtype=wp.bool, device=self.device)
         self._data = MPMObjectData(
@@ -458,7 +487,7 @@ class MPMObject(BaseDeformableObject):
             raise ValueError(f"StreamingCfg.surface_prim_path matches no collision shape: {cfg.surface_prim_path!r}.")
         # The pools start at the environment origins, on the surface at the object's spawn height.
         plan = self._sim.get_clone_plan()
-        origins = np.zeros((self._num_instances, 3), dtype=np.float32)
+        origins = np.zeros((model.world_count, 3), dtype=np.float32)
         if plan is not None and plan.positions is not None:
             origins[:] = np.asarray(plan.positions, dtype=np.float32)
         backend.invalidate_graph()

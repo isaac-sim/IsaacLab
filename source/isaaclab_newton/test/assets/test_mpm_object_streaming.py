@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import newton
 import numpy as np
 import pytest
+import torch
 import warp as wp
 from isaaclab_newton.assets import MPMObject, MPMObjectCfg, ParticleCacheCfg, StreamingCfg
 from isaaclab_newton.assets.mpm_object.mpm_object_data import MPMObjectData
@@ -169,6 +170,8 @@ def _make_streaming_scene(device, num_envs: int, cache_property: list[str] | Non
     asset._backend_manager, asset._device, asset._check_shapes = manager, str(device), True
     asset._sim = SimpleNamespace(get_clone_plan=lambda: SimpleNamespace(positions=np.array(origins)))
     asset._num_instances, asset._particles_per_object = num_envs, count
+    asset._env_ids = torch.arange(num_envs, device=device)
+    asset._instance_of_env = torch.arange(num_envs, device=device)
     asset._particle_offsets = wp.array(np.arange(num_envs) * count, dtype=wp.int32, device=device)
     asset._ALL_INDICES = wp.array(np.arange(num_envs), dtype=wp.int32, device=device)
     asset._ALL_ENV_MASK = wp.ones(num_envs, dtype=wp.bool, device=device)

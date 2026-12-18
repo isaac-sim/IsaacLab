@@ -184,3 +184,21 @@ def test_mpm_program_configs_do_not_load_pxr_before_simulation_launch(module):
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_mpm_grid_estimates_its_cell_capacities():
+    cfg = MPMGridCfg(
+        lower=(-0.8, -0.8, 0.0),
+        upper=(0.8, 0.8, 0.25),
+        voxel_size=0.04,
+        particles_per_cell=1.25,
+        particle_placement="cell_center",
+        visual_surface=ParticleSurfaceCfg(voxel_size=0.02),
+    )
+    assert cfg.get_particle_count() == 50 * 50 * 8
+    # 40 x 40 x 7 cells hold the box; one more cell on every side leaves room for material that heaps up
+    assert cfg.get_max_active_cell_count() == 42 * 42 * 9
+    # the surface grid reaches 8 of its cells past the box: one MPM cell, the kernel radius and three cells
+    assert cfg.get_max_surface_cell_count() == 96 * 96 * 29
+    # with fewer particles than cells, the particles bound the active cells
+    assert cfg.replace(particles_per_cell=0.5).get_max_active_cell_count() == 20 * 20 * 4
