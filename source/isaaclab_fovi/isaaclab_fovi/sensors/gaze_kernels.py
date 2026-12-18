@@ -167,7 +167,8 @@ def gaze_pose(
 
 @wp.func
 def line_of_sight(angles_deg: wp.vec2f, frame: wp.mat33f) -> wp.vec3f:
-    """The physical camera's ROS-frame direction of the gaze (tilt, pan) [deg]; ``frame`` is the mount roll."""
+    """The physical camera's ROS-frame direction of the gaze (tilt, pan) [deg]; ``frame`` rotates the upright image
+    frame, in which gazes are measured, to the physical camera's frame."""
     return frame * gaze_rotation(angles_deg) * wp.vec3f(0.0, 0.0, 1.0)
 
 

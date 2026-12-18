@@ -429,8 +429,8 @@ class GazeAction(ActionTerm):
       :attr:`~isaaclab_fovi.mdp.GazeRigCfg.max_step_deg` per step. Each step the software gaze is re-aimed at the
       fixation it holds in the world, so as the head catches up the retina returns toward the optical axis and the
       fixation stays put. Within each step the camera holds its line of sight while the head turns
-      (:attr:`~isaaclab_fovi.sensors.FoveatedCamera.holds_gaze`), on the renderers that turn the pose by the gaze
-      (Newton and OVRTX); Isaac RTX images lag the head's turn by up to a step.
+      (:attr:`~isaaclab_fovi.sensors.FoveatedCamera.holds_gaze`), on cameras whose pose updates turn them by the gaze
+      (:attr:`~isaaclab_fovi.sensors.FoveatedCamera.turns_pose_by_gaze`).
     * ``"dual"`` (experimental): the rig's joints as in physical gaze and then the retina as in software gaze, each
       moved independently by the policy.
 
@@ -700,7 +700,7 @@ class GazeAction(ActionTerm):
         if self._mode_code == HYBRID and self.camera.turns_pose_by_gaze:
             # The head keeps turning through each step's physics; the camera holds its line of sight against it until
             # the next step re-aims the software gaze.
-            self.camera.holds_gaze = True
+            self.camera.hold_gaze()
         self._rig_launch: tuple[tuple, wp.Launch] | None = None
         self._rig_reset_launches: dict[bool, wp.Launch] = {}
         self._heads_launch: tuple[wp.array, wp.Launch] | None = None
@@ -768,7 +768,13 @@ class GazeAction(ActionTerm):
             )
         launch.set_dim(count)
         launch.launch(warp_stream(self.device))
-        self._write_gaze()
+        if self.camera.holds_gaze:
+            # A reset environment looks along its mount, which reset_to restores only after this, until its next
+            # step; the others keep the line of sight they hold.
+            self.camera.release_gaze(self._reset_ids.torch[:count] if indexed else None)
+            self._own_gaze_writes = self.camera.gaze_writes
+        else:
+            self._write_gaze()
 
     def _write_gaze(self) -> None:
         """Publish the camera's stored gaze, which the kernels wrote, and note the write as this term's own."""
