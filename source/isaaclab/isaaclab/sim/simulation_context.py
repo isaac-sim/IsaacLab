@@ -342,10 +342,11 @@ class SimulationContext:
         return self._has_offscreen_render
 
     def is_running(self) -> bool:
-        """Return whether the simulation should keep running.
+        """Return whether a viewer-controlled loop should keep running.
 
-        Without visualizers it keeps running until the caller stops. Once visualizers were started, it keeps
-        running while one of them is still open, so closing the last one ends the loop.
+        Runs that start without visualizers keep going until the caller stops them. Once a visualizer has
+        started, the predicate stays true while at least one visualizer is running. A caller that continues
+        driving physics with :meth:`step` can keep simulating after closing its visualizers.
         """
         return not self._visualizers_started or any(viz.is_running() and not viz.is_closed for viz in self._visualizers)
 
@@ -588,33 +589,31 @@ class SimulationContext:
     def step(self, render: bool = True) -> None:
         """Step physics and optionally render.
 
-        If the timeline is paused (e.g. via the GUI), this method blocks and keeps
-        the visualizer responsive until the timeline is resumed or stopped.
+        A paused visualizer keeps this call waiting and its controls responsive
+        until playback resumes, a single step is requested, or the last window
+        closes. Closing the last window during the wait ends this call before
+        physics advances. Playback loops can use :meth:`is_running` to stop at
+        window close.
 
         Args:
             render: Whether to render the scene after stepping. Defaults to True.
         """
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
-        self._wait_while_paused()
-        if not self.is_running():
+        if not self._wait_while_paused():
             return
         self._physics_step_count += self.backend_manager.step()
         self.backend_manager.check_step()
         if render and self.is_rendering:
             self.render()
 
-    def _wait_while_paused(self) -> None:
-        """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
+    def _wait_while_paused(self) -> bool:
+        """Pump paused visualizers and return false if the last window closes during the wait."""
         self.backend_manager.wait_for_playing()
         while self.is_running() and any(viz.is_training_paused() and viz.is_running() for viz in self._visualizers):
-            # Leave reset requests pending for the environment to restore task and policy state.
-            if (
-                self._reset_requested
-                or any(viz.is_reset_requested() for viz in self._visualizers)
-                or any(viz.consume_step_request() for viz in self._visualizers)
-            ):
-                break
+            # Reset stays pending for the environment while the viewer is paused.
+            if any(viz.consume_step_request() for viz in self._visualizers):
+                return True
             visualizers_to_remove = []
             # Every window needs a UI frame to generate its own transport requests.
             for viz in self._visualizers:
@@ -625,6 +624,9 @@ class SimulationContext:
                     logger.error("Error stepping visualizer '%s': %s", type(viz).__name__, exc)
                     visualizers_to_remove.append(viz)
             self._remove_visualizers(visualizers_to_remove)
+            if not self.is_running():
+                return False
+        return True
 
     def after_replay(self, num_steps: int) -> None:
         """Do the host work of :meth:`step` for steps whose device work a CUDA graph replayed.

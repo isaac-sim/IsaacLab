@@ -162,6 +162,7 @@ def _run(args_cli: argparse.Namespace) -> None:
             )
             cleanup.callback(lambda: close_env(env))
             dt = env.unwrapped.step_dt
+            is_running = env.unwrapped.sim.is_running
 
             screen.stage("Loading policy")
             env = SkrlVecEnvWrapper(env, ml_framework=args_cli.ml_framework)
@@ -190,4 +191,4 @@ def _run(args_cli: argparse.Namespace) -> None:
                 states = env.state()
 
             screen.close()
-            run_playback(step, dt=dt, args_cli=args_cli, env_cfg=env_cfg)
+            run_playback(step, dt=dt, args_cli=args_cli, env_cfg=env_cfg, is_running=is_running)

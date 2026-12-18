@@ -220,4 +220,11 @@ def play_policy(env, policy, args_cli, env_cfg, *, max_steps=None):
         obs, _, dones, _ = env.step(policy(obs))
         policy.reset(dones)
 
-    run_playback(step, dt=env.unwrapped.step_dt, args_cli=args_cli, env_cfg=env_cfg, max_steps=max_steps)
+    run_playback(
+        step,
+        dt=env.unwrapped.step_dt,
+        args_cli=args_cli,
+        env_cfg=env_cfg,
+        max_steps=max_steps,
+        is_running=env.unwrapped.sim.is_running,
+    )

@@ -14,7 +14,7 @@ import textwrap
 from contextlib import nullcontext
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -364,7 +364,8 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     viewer.renderer = SimpleNamespace(is_key_down=lambda symbol: symbol == key.W)
 
     gui = ViewerGui.__new__(ViewerGui)
-    gui.workspace_enabled = False
+    gui.workspace_enabled = True
+    gui.console_capture = None
     gui.ui = SimpleNamespace(
         is_available=True,
         is_capturing=lambda: True,
@@ -383,8 +384,6 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     gui._cam_vel = np.zeros(3, dtype=np.float32)
     gui._cam_damp_tau = 0.01
     gui._loading_splash_active = False
-    fake_implot = SimpleNamespace(create_context=lambda: object(), set_imgui_context=lambda context: None)
-    monkeypatch.setitem(sys.modules, "imgui_bundle", SimpleNamespace(implot=fake_implot))
     viewer.gui = gui
     monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
 
@@ -400,55 +399,50 @@ def test_newton_viewer_camera_keys_ignore_mouse_capture(monkeypatch):
     np.testing.assert_array_equal(viewer.camera.pos, moved)
 
 
-class _FakeTrainingControlsImgui:
-    """Minimal imgui double that drives ``_render_training_controls`` by label."""
+def test_newton_visualizer_consumes_workspace_step_and_reset_requests(monkeypatch):
+    from newton.viewer import ViewerGL
 
-    def __init__(self, clicked_label: str | None = None):
-        self._clicked_label = clicked_label
-
-    def button(self, label):
-        return label == self._clicked_label
-
-    def text(self, _text):
-        pass
-
-    def slider_float(self, _label, value, _min_value, _max_value, _format):
-        return False, value
-
-    class HoveredFlags_:
-        allow_when_disabled = 1
-
-    def is_item_hovered(self, *_flags):
-        return False
-
-    def set_tooltip(self, _text):
-        pass
-
-
-def test_newton_gl_viewer_rendering_pause_state_stays_in_sync_with_space_key():
-    """Space toggles ``_paused`` directly (Newton's own key handler); the "Pause Rendering"
-    button and ``is_rendering_paused()`` must reflect that instead of a separately tracked flag,
-    or the UI desyncs from the actual paused state that gates rendering.
-    """
     viewer = NewtonViewerGL.__new__(NewtonViewerGL)
+    viewer.renderer = SimpleNamespace()
     viewer._paused = False
-    viewer._paused_training = False
-    viewer._reset_requested = False
-    viewer.window_cfg = WindowCfg()
+    viewer._step_requested = False
+    viewer._history = history = SimpleNamespace(replaying=True, playback_speed=1.0, advance=Mock(), clear=Mock())
+    viewer.gui = SimpleNamespace(
+        _viewer=viewer,
+        console_capture=None,
+        should_ignore_keyboard_input=lambda: False,
+        ui=SimpleNamespace(imgui=SimpleNamespace(same_line=lambda: None)),
+    )
+    monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
+    NewtonViewerGL.__init__(viewer, window_cfg=WindowCfg())
+    visualizer = NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))
+    visualizer._viewer = viewer
 
-    assert viewer.is_rendering_paused() is False
+    workspace = viewer.gui.workspace
+    clicked = "##workspace_step"
+    workspace.widgets.icon_button = lambda name, *args, **kwargs: name == clicked
+    workspace.widgets.button = lambda name: name == clicked
 
-    # Simulate Newton's own Space key handler (newton/_src/viewer/viewer_gui.py), which
-    # toggles ``_paused`` directly and bypasses the Isaac Lab "Pause Rendering" button.
-    viewer._paused = not viewer._paused
+    assert not workspace.can_edit_control()
+    assert visualizer.is_training_paused()
+    assert not visualizer.consume_step_request()
+    history.advance.assert_not_called()
+    workspace._transport()
+    assert not visualizer.consume_step_request()
+    history.advance.assert_called_once_with(1.0)
 
-    assert viewer.is_rendering_paused() is True
-    viewer._render_training_controls(_FakeTrainingControlsImgui())  # must not raise: no click
+    history.replaying = False
+    workspace._transport()
+    assert visualizer.consume_step_request()
+    assert not visualizer.consume_step_request()
+    assert visualizer.is_training_paused()
 
-    # The button must read the post-Space state and toggle it back correctly.
-    resume_click = _FakeTrainingControlsImgui(clicked_label="Resume Rendering")
-    viewer._render_training_controls(resume_click)
-    assert viewer.is_rendering_paused() is False
+    clicked = "Restart"
+    workspace._transport()
+    assert visualizer.is_reset_requested()
+    history.clear.assert_called_once_with()
+    assert visualizer.consume_reset_request()
+    assert not visualizer.consume_reset_request()
 
 
 def test_newton_gl_viewer_skips_picking_only_while_a_fullscreen_image_is_shown(monkeypatch):
@@ -582,7 +576,7 @@ class _Viewer:
         self.show_contacts = False
         self.show_lidar_hits = False
         self.paused = False
-        self._workspace_enabled = False
+        self.gui = None
         self.logged_state = None
         self.logged_contacts = None
         self.logged_arrows = None
@@ -617,7 +611,7 @@ class _Viewer:
         self.events.append("log_mesh")
         self.logged_mesh = (name, points, indices, kwargs)
 
-    def log_contacts(self, contacts, state):
+    def log_contacts(self, contacts, state, observables=None):
         self.logged_contacts = (contacts, state)
 
     def log_arrows(self, name, starts, ends, colors):
@@ -742,16 +736,26 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
 
     new_model = SimpleNamespace(body_label=["/Object"])
     new_state = object()
-    backend = SimpleNamespace(model=new_model, state_0=new_state, geometry_change_version=3)
-    sim = SimpleNamespace(get_or_create_backend=Mock(return_value=backend), backend_manager=Mock())
+    backend = SimpleNamespace(
+        model=new_model,
+        state_0=new_state,
+        geometry_change_version=3,
+        solver=object(),
+        collision_pipeline=object(),
+        control=object(),
+    )
+    sim = SimpleNamespace(get_or_create_backend=Mock(return_value=backend), backend_manager=Mock(backend_name="newton"))
     monkeypatch.setattr(SimulationContext, "instance", Mock(side_effect=AssertionError("No global resource lookup")))
 
     viewer = _Viewer()
     viewer.picking_enabled = False
     viewer.set_model = Mock()
+    viewer.set_solver = Mock()
+    viewer.set_collision_pipeline = Mock()
+    viewer.set_control = Mock()
+    viewer.gui = SimpleNamespace()
     viewer.renderer = SimpleNamespace()
     viewer.register_ui_callback = Mock()
-    viewer._render_training_controls = Mock()
     viewer.set_visible_worlds = Mock()
     viewer.set_world_offsets = Mock()
     visualizer = _make_newton_visualizer(viewer)
@@ -771,10 +775,10 @@ def test_newton_visualizer_hard_reset_rebinds_viewer_model(monkeypatch, picking)
     sim.get_or_create_backend.assert_called_with(cfg)
     viewer.set_model.assert_called_once_with(new_model)
     assert visualizer._geometry_change_version == 3
-    assert viewer._view_controls == visualizer._draw_streaming_view_controls
-    assert viewer.register_ui_callback.call_args_list == [
-        call(viewer._render_training_controls, position="side"),
-    ]
+    viewer.set_solver.assert_called_once_with(backend.solver)
+    viewer.set_collision_pipeline.assert_called_once_with(backend.collision_pipeline)
+    viewer.set_control.assert_called_once_with(backend.control)
+    viewer.register_ui_callback.assert_called_once_with(visualizer._draw_workspace_controls, position="side")
     viewer.set_visible_worlds.assert_called_once_with([1, 3])
     viewer.set_world_offsets.assert_called_once_with((2.0, 0.0, 0.0))
     assert viewer.show_contacts is True
@@ -1189,35 +1193,20 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     assert acquired.call_count == 3
 
 
-def test_newton_live_plots_read_updated_scalar_and_array_history():
-    from newton._src.viewer.plot_logger import PlotLogger
-
+def test_newton_live_plots_forward_scalar_samples():
     viewer = _Viewer()
-    viewer._plot_logger = plots = PlotLogger(4, get_window=lambda: None)
-    viewer.log_scalar = plots.log_scalar
-    viewer.gui = SimpleNamespace(ui=SimpleNamespace(dpi_scale=1.0))
-    viewer._implot = Mock(begin_plot=Mock(return_value=True))
-    imgui = Mock(collapsing_header=Mock(return_value=True))
-    imgui.get_content_region_avail.return_value.x = 200
-    plots._render_array_heatmap = Mock()
+    logged = []
+    viewer.log_scalar = lambda name, value: logged.append((name, value))
     visualizer = _make_newton_visualizer(
-        viewer, cfg=VisualizerCfg(live_plots_update_interval=1, backend=NewtonGLBackendCfg())
+        viewer, cfg=VisualizerCfg(live_plots_update_interval=1, enable_markers=False, backend=NewtonGLBackendCfg())
     )
     samples = iter((1.25, 2.5))
     visualizer.add_live_plots({}, scalars={"metrics": {"loss": lambda: next(samples)}})
 
-    for value in (1.25, 2.5):
-        visualizer._render_live_plots()
-        visualizer._live_plots_panel_imgui(imgui)
-        viewer._implot.plot_line.assert_called()
-        label, array = viewer._implot.plot_line.call_args.args
-        assert label == "loss" and array[-1] == value
-    np.testing.assert_allclose(array[-2:], [1.25, 2.5])
+    visualizer.step(0.1)
+    visualizer.step(0.1)
 
-    heatmap = np.arange(4, dtype=np.float32).reshape(2, 2)
-    plots.log_array("heatmap", heatmap)
-    visualizer._live_plots_panel_imgui(imgui)
-    plots._render_array_heatmap.assert_called_once_with(imgui, "heatmap", heatmap, 180.0, dpi_scale=1.0)
+    assert logged == [("metrics/loss", 1.25), ("metrics/loss", 2.5)]
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -1420,31 +1409,6 @@ def test_newton_gl_background_color(color: tuple[float, float, float] | None) ->
     expected_lower = cfg.backend.sky_lower_color if color is None else color
     assert visualizer._viewer.renderer.sky_upper == expected_upper
     assert visualizer._viewer.renderer.sky_lower == expected_lower
-
-
-def test_term_summary_reads_the_first_docstring_line_of_a_term_function():
-    from isaaclab_visualizers.newton.newton_visualizer import term_summary
-
-    def track_velocity(env):
-        """Reward tracking of the commanded velocity.
-
-        More detail that the tooltip leaves out.
-        """
-
-    def undocumented(env):
-        pass
-
-    class Manager:
-        terms = {"track": SimpleNamespace(func=track_velocity), "plain": SimpleNamespace(func=undocumented)}
-
-        def get_term_cfg(self, name):
-            return self.terms[name]
-
-    manager = Manager()
-    assert term_summary(manager, "track") == "Reward tracking of the commanded velocity."
-    assert term_summary(manager, "plain") == ""
-    assert term_summary(manager, "missing") == ""
-    assert term_summary(object(), "anything") == ""  # Managers without a term accessor.
 
 
 def test_the_rtx_view_keeps_following_the_tracking_camera_and_returns_to_it():

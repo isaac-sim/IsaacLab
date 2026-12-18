@@ -760,7 +760,7 @@ share button in the native UI.
 
 **Choosing how many environments are drawn**
 
-Every Newton viewer has a **Visible Envs** slider in its left panel that sets how many
+In the docked Newton viewer, the **Visible Envs** slider in the **Controls** tab sets how many
 environments are drawn. It changes only what is rendered, not the simulation. In the RTX view the OVRTX renderer is
 shared with scene cameras, so the hidden environments also drop out of their images while the RTX view is shown;
 the HUD notes this next to the slider. Deformable (soft) objects are not hidden in the RTX view.

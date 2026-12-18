@@ -211,8 +211,8 @@ def test_update_visualizers_removes_closed_nonrunning_and_failed(caplog):
     assert any("Error stepping visualizer" in r.message for r in caplog.records)
 
 
-def test_is_running_until_the_last_visualizer_closes():
-    """Headless runs keep going; once the last visualizer closes and is dropped, the run ends."""
+def test_last_visualizer_close_ends_viewer_loops_without_stopping_physics():
+    """Keep the loop exit signal separate from the simulator's ability to step."""
     assert _make_context([]).is_running()
 
     stopped_viz = _FakeVisualizer(running=False)
@@ -221,6 +221,8 @@ def test_is_running_until_the_last_visualizer_closes():
 
     assert ctx._visualizers == []
     assert not ctx.is_running()
+    ctx.step(render=False)
+    assert ctx._physics_step_count == 1
 
 
 def test_update_visualizers_skips_zero_dt_for_paused_app_pumping_visualizer():
@@ -254,7 +256,7 @@ def test_paused_simulation_handles_transport_requests(control, request_view):
 
     def update(index, dt):
         events.append((index, dt))
-        # Stop a starved window on its second frame so a broken scheduler cannot hang the test.
+        # Close on a second update to finish the paused reset case and bound the test.
         if events.count((index, dt)) > 1:
             views[index]._running = False
         elif index != request_view:
@@ -271,8 +273,11 @@ def test_paused_simulation_handles_transport_requests(control, request_view):
         viz.step = lambda dt, index=index: update(index, dt)
     ctx.step(render=False)
 
-    assert sorted(events) == [(index, 0.0) for index in range(len(views))]
-    assert ctx.backend_manager.step_calls == (0 if control == "close" else 1)
+    expected_events = [(index, 0.0) for index in range(len(views))]
+    if control == "reset":
+        expected_events.append((request_view, 0.0))
+    assert sorted(events) == sorted(expected_events)
+    assert ctx.backend_manager.step_calls == (1 if control == "step" else 0)
     if control == "reset":
         assert ctx.consume_reset_request()
         assert not ctx.consume_reset_request()

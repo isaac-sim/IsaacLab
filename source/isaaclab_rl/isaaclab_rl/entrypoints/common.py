@@ -1089,9 +1089,15 @@ Playback.
 
 
 def run_playback(
-    step: Callable[[], None], *, dt: float, args_cli: argparse.Namespace, env_cfg: Any, max_steps: int | None = None
+    step: Callable[[], None],
+    *,
+    dt: float,
+    args_cli: argparse.Namespace,
+    env_cfg: Any,
+    max_steps: int | None = None,
+    is_running: Callable[[], bool] | None = None,
 ) -> None:
-    """Step a policy until interrupted, or until the requested video clip is complete.
+    """Step a policy until the viewer closes, the run is interrupted, or the step budget is reached.
 
     Args:
         step: Callable that infers one action and steps the environment. Runs under
@@ -1100,12 +1106,13 @@ def run_playback(
         args_cli: Parsed command-line arguments providing ``video``, ``video_length`` and ``real_time``.
         env_cfg: Environment config whose video recorders bound a ``--video`` run until each finishes its first clip.
         max_steps: Optional step limit when not recording a video.
+        is_running: Optional simulation predicate checked before each playback step.
     """
     max_steps = video_playback_steps(args_cli, env_cfg) or max_steps
     logger.info("Policy playback is running, press Ctrl+C to exit...")
     step_count = 0
     with contextlib.suppress(KeyboardInterrupt):
-        while max_steps is None or step_count < max_steps:
+        while (max_steps is None or step_count < max_steps) and (is_running is None or is_running()):
             start_time = time.time()
             with torch.inference_mode():
                 step()

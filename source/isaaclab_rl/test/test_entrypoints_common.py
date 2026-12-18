@@ -51,6 +51,20 @@ class _FakeEnv(gym.Env):
         self.closed = True
 
 
+def test_run_playback_ends_when_simulation_stops() -> None:
+    """Stop playback before generating another transition after viewer close."""
+    steps = []
+    rl_common.run_playback(
+        lambda: steps.append(None),
+        dt=0.01,
+        args_cli=argparse.Namespace(real_time=False),
+        env_cfg=SimpleNamespace(),
+        max_steps=3,
+        is_running=lambda: len(steps) < 1,
+    )
+    assert len(steps) == 1
+
+
 def _make_sensor(output: dict[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(data=SimpleNamespace(output=output))
 

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import contextlib
-import inspect
 import logging
 import math
 import os
@@ -128,45 +127,8 @@ def marker_tooltip(prim_path: str) -> str:
     return _MARKER_TIPS.get(prim_path.rsplit("/", 1)[-1], "Show or hide this marker group")
 
 
-def term_summary(manager, term: str) -> str:
-    """Return the first docstring line of a manager term's function, or an empty string when it has none.
-
-    Args:
-        manager: Environment manager that owns the term.
-        term: Name of the term within the manager.
-    """
-    for getter in ("get_term_cfg", "get_term"):
-        try:
-            found = getattr(manager, getter)(term)
-        except Exception:  # Not every manager has the accessor, and some take a group as well.
-            continue
-        target = getattr(found, "func", found)
-        doc = inspect.getdoc(target) or ""
-        line = next((line.strip() for line in doc.splitlines() if line.strip()), "")
-        if line and not line.startswith(("Initialize self", "Initialise self")):
-            return line if len(line) <= 120 else line[:117] + "..."
-    return ""
-
-
 DEFAULT_TILED_ENVS = 16
 """Environments a multi-environment scene camera tiles when it is first shown."""
-
-_BACKEND_DISPLAY_NAMES = {"physx": "PhysX", "ovphysx": "OVPhysX", "newton": "Newton MJWarp"}
-
-
-def _imgui_optional_checkbox(imgui, label: str, value: bool, available: bool, tip: str, hint: str = "") -> bool:
-    """Render a checkbox greyed out with the reason as tooltip when *available* is False, else with *hint*."""
-    if not available:
-        imgui.begin_disabled()
-    _, new_val = imgui.checkbox(label, value)
-    if not available:
-        imgui.end_disabled()
-        hover_tooltip(imgui, tip)
-        return value
-    if hint:
-        hover_tooltip(imgui, hint)
-    return new_val
-
 
 # ---------------------------------------------------------------------------
 # Newton GL window with Isaac Lab controls
@@ -174,10 +136,12 @@ def _imgui_optional_checkbox(imgui, label: str, value: bool, available: bool, ti
 
 
 class NewtonViewerGL(ViewerGL):
-    """Newton GL window with Isaac Lab controls and device-image presentation."""
+    """Newton GL window with Isaac Lab controls and device-image presentation.
 
-    _workspace_enabled = False
-    _contacts_available = True
+    Workspace integration shims for the pinned Newton revision live here. The public
+    hooks they need are tracked in https://github.com/newton-physics/newton/issues/6172.
+    """
+
     _lidar_available = False
     show_lidar_hits = False
     """Whether lidar hits are copied onto the host and drawn in the OpenGL view."""
@@ -187,13 +151,10 @@ class NewtonViewerGL(ViewerGL):
     keyboard_frame_hook: Callable[[], object] | None = None
     """Called after every frame while a :class:`NewtonKeyEventSource` listens, to track ImGui keyboard ownership."""
     _owner = None
-    _show_stats = False
-    """Whether the performance and model statistics overlay in the top-right corner is open."""
     image_matches_camera = False
     """Whether the fullscreen image is rendered from :attr:`camera`, so picking rays and window fill are valid."""
     _overlay_capture = None
     """Publisher that also receives the line and arrow overlays, while the OVRTX view draws them."""
-    _view_controls = None
 
     PICKING_ARROW_SCALE = 4.0
     """Screen-space size of the arrow drawn while dragging a body in the OpenGL view, relative to a contact arrow."""
@@ -238,20 +199,15 @@ class NewtonViewerGL(ViewerGL):
             self._overlay_capture.record(name, starts, ends, colors, width, hidden, arrow=True)
         super().log_arrows(name, starts, ends, colors, width=width, hidden=hidden)
 
-    def __init__(self, *args, window_cfg: WindowCfg, metadata: dict | None = None, **kwargs):
+    def __init__(self, *args, window_cfg: WindowCfg, **kwargs):
         super().__init__(*args, **kwargs)
         if hasattr(self.renderer, "set_title"):
             self.renderer.set_title("Newton Visualizer")  # Newton's default caption is "Newton Viewer".
         self._enlarge_picking_arrow()
-        self._paused_training = False
         self._reset_requested = False
-        self._metadata = metadata or {}
         self.window_cfg = window_cfg
-        self._live_plots_callback = None
         self.marker_groups = ()
         self._close_requested = False
-        backend = self._metadata.get("physics_backend", "Unknown")
-        self._backend_display = _BACKEND_DISPLAY_NAMES.get(backend, backend)
         self.particle_color: tuple[float, float, float] | None = None
         self._particle_color_buffer: wp.array | None = None
         self._particle_color_buffer_value: tuple[float, float, float] | None = None
@@ -268,31 +224,42 @@ class NewtonViewerGL(ViewerGL):
 
         if draw_texture is not None:
             self.renderer.render_texture = render_texture
-        self._implot = self._implot_ctx = None
         if self.gui is not None:
-            self.gui.is_capturing = self.gui.should_ignore_keyboard_input
-            self._workspace_enabled = self.gui.workspace_enabled
-            if self._workspace_enabled:
-                from newton._src.viewer.gui.workspace import ViewerWorkspace
+            self._configure_workspace()
 
-                self.gui.workspace = ViewerWorkspace(self.gui)
-                # Policy and solver inputs belong to Isaac Lab.
-                self.gui.workspace.can_edit_control = lambda: False
-                self.set_reset_callback(self._request_reset)
-            else:
-                from imgui_bundle import implot
+    def _configure_workspace(self) -> None:
+        """Set up the docked workspace before Newton draws its first frame."""
+        from newton._src.viewer.gui.workspace import ViewerWorkspace
 
-                self._patch_viewer_panel()
-                self._implot = implot
-                self._implot_ctx = implot.create_context()
-                implot.set_imgui_context(self.gui.ui.imgui.get_current_context())
-                # Live plots are drawn in the sidebar, not Newton's floating window.
-                self.gui._render_scalar_plots = lambda: None
+        self.gui.is_capturing = self.gui.should_ignore_keyboard_input
+        # The pinned Newton viewer has no setup hook for read-only policy and solver inputs.
+        self.gui.workspace = ViewerWorkspace(self.gui)
+        self.gui.workspace.can_edit_control = lambda: False
+        self.set_reset_callback(self._request_reset)
+
+    def _configure_program_browser(
+        self,
+        catalog: dict[str, list[tuple[str, str]]],
+        select: Callable[[str], None],
+        restart: Callable[[], None],
+        current: str | None,
+    ) -> None:
+        """Bind the program catalog and restart action to the workspace."""
+        if self.gui is not None:
+            self.gui.configure_example_browser(catalog, select)
+            # Newton's browser setup does not yet accept the current program.
+            self.gui._example_current = current
+            self.set_reset_callback(restart)
 
     def _request_reset(self) -> None:
         self._reset_requested = True
+        # Newton's history has no public clear hook on the viewer.
         if self._history is not None:
             self._history.clear()
+
+    def _is_replaying_history(self) -> bool:
+        # Newton's viewer has no public history playback query.
+        return self._history is not None and self._history.replaying
 
     @property
     def camera_speed(self) -> float:
@@ -318,164 +285,6 @@ class NewtonViewerGL(ViewerGL):
         requested = self._reset_requested
         self._reset_requested = False
         return requested
-
-    def _patch_viewer_panel(self) -> None:
-        """Replace Newton's left panel with an IsaacLab-oriented layout.
-
-        Section order:
-
-        1. **Simulation** (open) — physics backend, model info, playback and environment controls.
-        2. **Live Plots** (closed) — injected when :meth:`~NewtonGLVisualizer.add_live_plots`
-           is called.
-        3. **Model Overlays** and **Visualization Markers** (closed) — debug visibility controls.
-        4. **Rendering Options** (open) — VSync, the renderer and camera source, and renderer-specific options.
-        5. **Controls** (closed) — camera keyboard reference.
-        6. **Selection API** (closed) — Newton's selection panel.
-
-        The top-level Newton ``Pause / Step`` row is suppressed; pause/resume is
-        handled by the IsaacLab controls inside **Simulation**.
-        """
-        import newton as nt
-
-        gui = self.gui
-
-        def _render_left_panel(_g=gui):
-            if not _g.is_available:
-                return
-
-            viewer = _g._viewer
-            imgui = _g.ui.imgui
-            io = _g.ui.io
-            s = _g.ui.dpi_scale
-            nav_highlight_color = _g.ui.get_theme_color(imgui.Col_.nav_cursor, (1.0, 1.0, 1.0, 1.0))
-
-            imgui.set_next_window_pos(imgui.ImVec2(10 * s, 10 * s), imgui.Cond_.first_use_ever)
-            imgui.set_next_window_size(
-                imgui.ImVec2(363 * s, io.display_size[1] - 20 * s),
-                imgui.Cond_.first_use_ever,
-            )
-            panel_h = io.display_size[1] - 20 * s
-            imgui.set_next_window_size_constraints(
-                imgui.ImVec2(160 * s, panel_h),
-                imgui.ImVec2(io.display_size[0], panel_h),
-            )
-
-            if not imgui.begin(f"Newton Viewer v{nt.__version__}"):
-                imgui.end()
-                return
-
-            imgui.separator()
-
-            # Layers panel callback (ViewerGL built-in, only shown with >1 layer).
-            for callback in _g._ui_callbacks.get("panel", []):
-                callback(imgui)
-
-            # --- Simulation -------------------------------------------------
-            imgui.set_next_item_open(True, imgui.Cond_.appearing)
-            if imgui.collapsing_header("Simulation"):
-                imgui.separator()
-                imgui.text(f"Physics: {viewer._backend_display}")
-                if viewer.model is not None:
-                    axis_names = ["X", "Y", "Z"]
-                    imgui.text(f"Up Axis: {axis_names[viewer.model.up_axis]}")
-                    gravity = viewer._metadata["gravity"]
-                    imgui.text(f"Gravity: ({gravity[0]:.2f}, {gravity[1]:.2f}, {gravity[2]:.2f})")
-                imgui.separator()
-                for callback in _g._ui_callbacks.get("side", []):
-                    callback(imgui)
-                if viewer._has_environment_controls():
-                    viewer._render_environment_controls(imgui)
-
-            # --- Live Plots -------------------------------------------------
-            live_plots_cb = viewer._live_plots_callback
-            if live_plots_cb is not None:
-                live_plots_cb(imgui)
-
-            # --- Model overlays ---------------------------------------------
-            if viewer.model is not None:
-                imgui.set_next_item_open(False, imgui.Cond_.appearing)
-                if imgui.collapsing_header("Model Overlays"):
-                    imgui.separator()
-                    if viewer._fullscreen_image_active and not viewer.image_matches_camera:
-                        imgui.text_disabled("OpenGL only")
-                        hover_tooltip(
-                            imgui, "Switch the Renderer to OpenGL to draw joints, contacts, and other overlays"
-                        )
-                    elif viewer.image_matches_camera:
-                        viewer._draw_model_overlays(imgui, rtx=True)
-                        imgui.text_disabled("Collision, visual, edges, and wireframes: OpenGL only")
-                        hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
-                    else:
-                        viewer._draw_model_overlays(imgui)
-            if viewer.marker_groups:
-                imgui.set_next_item_open(False, imgui.Cond_.appearing)
-                if imgui.collapsing_header("Visualization Markers"):
-                    viewer._draw_marker_controls(imgui)
-
-            # --- Rendering Options ------------------------------------------
-            imgui.set_next_item_open(True, imgui.Cond_.appearing)
-            if imgui.collapsing_header("Rendering Options"):
-                imgui.separator()
-                _c, viewer.vsync = imgui.checkbox("VSync", viewer.vsync)
-                if viewer._view_controls is not None:
-                    # these controls draw the rendering callbacks in their Lighting & Appearance group
-                    viewer._view_controls(imgui)
-                else:
-                    for callback in _g._ui_callbacks.get("rendering", []):
-                        callback(imgui)
-
-            # --- Controls ---------------------------------------------------
-            imgui.set_next_item_open(False, imgui.Cond_.appearing)
-            if imgui.collapsing_header("Controls"):
-                imgui.separator()
-                picking = viewer.picking_enabled and (
-                    not viewer._fullscreen_image_active or viewer.image_matches_camera
-                )
-                sections = [
-                    (
-                        "Camera",
-                        [
-                            "WASD - Move",
-                            "Shift + WASD - Move 2x faster",
-                            "QE - Up / down",
-                            "Left Click - Look around",
-                            "Middle Click - Orbit",
-                            "Shift + Middle Click - Pan",
-                            "Ctrl + Middle Click - Dolly",
-                            "Scroll - Dolly",
-                            "Ctrl + Scroll - FOV zoom",
-                            "F - Frame the model",
-                        ],
-                    ),
-                    (
-                        "Objects",
-                        ["Right Click - Pick and drag"] if picking else [],
-                    ),
-                    (
-                        "Playback",
-                        [
-                            "Space - Pause / resume rendering",
-                            ". - Step a frame (rendering paused)",
-                        ],
-                    ),
-                    ("Window", ["H - Show / hide the UI"]),
-                ]
-                for title, lines in sections:
-                    if not lines:
-                        continue
-                    imgui.push_style_color(imgui.Col_.text, imgui.ImVec4(*nav_highlight_color))
-                    imgui.text(title)
-                    imgui.pop_style_color()
-                    for line in lines:
-                        imgui.text(line)
-                    imgui.spacing()
-
-            # --- Selection API ----------------------------------------------
-            _g._render_selection_panel()
-
-            imgui.end()
-
-        gui._render_left_panel = _render_left_panel
 
     def _has_environment_controls(self) -> bool:
         """Return whether more than one environment can be shown, so the Environments section is useful."""
@@ -531,140 +340,14 @@ class NewtonViewerGL(ViewerGL):
                     marker.set_visibility(False)
             hover_tooltip(imgui, "Hide every marker group")
 
-    def _draw_model_overlays(self, imgui, rtx: bool = False) -> None:
-        """Draw Newton's per-overlay toggles; the OVRTX view draws only the line and arrow overlays."""
-        renderer = self.renderer
-
-        def tip(text: str) -> None:
-            hover_tooltip(imgui, text)
-
-        _c, self.show_joints = imgui.checkbox("Show Joints", self.show_joints)
-        tip("Draw the model's joints")
-        if self.show_joints:
-            _, renderer.joint_scale = imgui.slider_float("Joint Scale", renderer.joint_scale, 0.25, 5.0)
-            tip("Size of the joint drawings")
-        _contacts_available = self._contacts_available
-        self.show_contacts = _imgui_optional_checkbox(
-            imgui,
-            "Show Contacts",
-            self.show_contacts,
-            _contacts_available,
-            "No contact sensors in this environment",
-            "Draw contacts as arrows",
-        )
-        if self.show_contacts and _contacts_available:
-            _, renderer.arrow_length_scale = imgui.slider_float(
-                "Contact Length", renderer.arrow_length_scale, 0.25, 5.0
-            )
-            tip("Length of the contact arrows")
-            _, renderer.arrow_scale = imgui.slider_float("Contact Width", renderer.arrow_scale, 0.25, 5.0)
-            tip("Width of the contact arrows")
-        _lidar_available = (not rtx) and self._lidar_available
-        self.show_lidar_hits = _imgui_optional_checkbox(
-            imgui,
-            "Show Lidar Hits",
-            self.show_lidar_hits,
-            _lidar_available,
-            "OpenGL only" if rtx else "No lidar sensors in this environment",
-            "Copy and draw lidar hits",
-        )
-        _model = self.model
-        _has_particles = _model.particle_count > 0
-        _has_springs = _model.spring_count > 0
-        if rtx:
-            self.show_springs = _imgui_optional_checkbox(
-                imgui,
-                "Show Springs",
-                self.show_springs,
-                _has_springs,
-                "No spring constraints in this environment",
-                "Draw spring constraints",
-            )
-            _c, self.show_com = imgui.checkbox("Show Center of Mass", self.show_com)
-            tip("Draw each body's center of mass")
-            _c, self.show_inertia_boxes = imgui.checkbox("Show Inertia Boxes", self.show_inertia_boxes)
-            tip("Draw each body's inertia as a box")
-            return
-        _has_cloth = _model.tri_count > 0
-        self.show_particles = _imgui_optional_checkbox(
-            imgui,
-            "Show Particles",
-            self.show_particles,
-            _has_particles,
-            "No particle bodies in this environment",
-            "Draw simulation particles",
-        )
-        self.show_springs = _imgui_optional_checkbox(
-            imgui,
-            "Show Springs",
-            self.show_springs,
-            _has_springs,
-            "No spring constraints in this environment",
-            "Draw spring constraints",
-        )
-        _c, self.show_com = imgui.checkbox("Show Center of Mass", self.show_com)
-        tip("Draw each body's center of mass")
-        if self.show_com:
-            _, renderer.com_scale = imgui.slider_float("COM Scale", renderer.com_scale, 0.25, 5.0)
-            tip("Size of the center-of-mass markers")
-        self.show_triangles = _imgui_optional_checkbox(
-            imgui,
-            "Show Cloth",
-            self.show_triangles,
-            _has_cloth,
-            "No cloth/triangle meshes in this environment",
-            "Draw cloth and triangle meshes",
-        )
-        _c, self.show_collision = imgui.checkbox("Show Collision", self.show_collision)
-        tip("Draw collision shapes")
-        _c, renderer.draw_edges = imgui.checkbox("Show Edges", renderer.draw_edges)
-        tip("Draw mesh edges")
-        _sdf_labels = ["Off", "Margin", "Margin + Gap"]
-        _, new_sdf_idx = imgui.combo("Gap + Margin", int(self.sdf_margin_mode), _sdf_labels)
-        tip("Draw the collision margin, and optionally the gap, around shapes")
-        self.sdf_margin_mode = self.SDFMarginMode(new_sdf_idx)
-        if self.sdf_margin_mode != self.SDFMarginMode.OFF:
-            _, renderer.wireframe_line_width = imgui.slider_float(
-                "Wireframe Width (px)", renderer.wireframe_line_width, 0.5, 5.0
-            )
-            tip("Line width of the margin and gap drawings")
-        _c, self.show_visual = imgui.checkbox("Show Visual", self.show_visual)
-        tip("Draw the visual meshes")
-        _c, self.show_inertia_boxes = imgui.checkbox("Show Inertia Boxes", self.show_inertia_boxes)
-        tip("Draw each body's inertia as a box")
-
-    def _render_training_controls(self, imgui):
-        """Render the Isaac Lab playback controls inside the Simulation section."""
-        pause_label = "Resume Simulation" if self._paused_training else "Pause Simulation"
-        if imgui.button(pause_label):
-            self._paused_training = not self._paused_training
-        hover_tooltip(
-            imgui,
-            "Stop or resume stepping the simulation. The window keeps updating",
-        )
-
-        rendering_label = "Resume Rendering" if self._paused else "Pause Rendering"
-        if imgui.button(rendering_label):
-            self._paused = not self._paused
-        hover_tooltip(imgui, "Freeze or resume the window image (Space). The simulation keeps running")
-
-        if imgui.button("Reset Episode"):
-            self._reset_requested = True
-        hover_tooltip(imgui, "Reset every environment on the next step")
-
     def is_training_paused(self) -> bool:
         """Return whether the simulation is paused or the timeline is showing a recorded frame."""
-        if self._workspace_enabled:
-            return self.is_paused() or (self._history is not None and self._history.replaying)
-        return self._paused_training
+        return self.is_paused() or self._is_replaying_history()
 
     def consume_step_request(self) -> bool:
         """Consume the native single-step request for live physics or history playback."""
-        return self._workspace_enabled and self._step_requested and self.should_step()
-
-    def is_rendering_paused(self) -> bool:
-        """Return whether the viewer is holding the displayed frame."""
-        return super().is_rendering_paused() if self._workspace_enabled else self._paused
+        # Newton's step hook also advances history, so first check that a step was requested.
+        return self.gui is not None and self._step_requested and self.should_step()
 
     def request_close(self) -> None:
         """Close the window once the current frame ends."""
@@ -673,10 +356,10 @@ class NewtonViewerGL(ViewerGL):
     def begin_frame(self, time: float) -> None:
         """Update mesh VAOs in their owning context because VAOs are not shared between viewers."""
         self.renderer.window.switch_to()
-        if self._workspace_enabled:
-            workspace = self.gui.workspace
-            workspace.bind()
-            if self._history is not None and self._history.replaying and not self.is_paused():
+        if self.gui is not None:
+            # Bind history before the first state is logged for a new model.
+            self.gui.workspace.bind()
+            if self._is_replaying_history() and not self.is_paused():
                 self.should_step()
         super().begin_frame(time)
 
@@ -894,17 +577,13 @@ class NewtonVisualizerBase(BaseVisualizer):
             write_desktop_entry("isaaclab-newton-gl-viewer", "Newton", "Newton", _NEWTON_ICON_DIR / "icon_64.png")
         with wp.ScopedDevice(sim.device):
             self._viewer = NewtonViewerGL(
-                width=self.cfg.window.size[0], height=self.cfg.window.size[1], headless=self._runtime_headless,
-                metadata={
-                    "num_envs": sim.get_scene_data_provider().num_envs,
-                    "physics_backend": self.physics_backend,
-                    "gravity": sim.cfg.gravity,
-                },
+                width=self.cfg.window.size[0],
+                height=self.cfg.window.size[1],
+                headless=self._runtime_headless,
                 window_cfg=self.cfg.window,
                 capture_logs=True,
-            )  # fmt: skip
+            )
         self._viewer.marker_groups = sim.vis_marker_registry.get_groups().values()
-        self._viewer._view_controls = self._draw_streaming_view_controls
         self._viewer.camera_keys_suspended = not self._camera_keys_enabled
         if not self._runtime_headless:
             # keyboard input is optional: a failure here must not stop the visualizer from starting
@@ -2062,7 +1741,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._num_envs = num_envs
         self._viewer._owner = self
         self._apply_visible_worlds()
-        self._viewer._paused = False
         self._viewer.picking_enabled = self._picking_enabled
         self._configure_viewer()
 
@@ -2115,10 +1793,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                 " rigid-body force input."
             )
         self._is_initialized = True
-        # Inform the viewer whether contact data is available so the UI can grey
-        # out "Show Contacts" when neither native Newton contacts nor a ContactSensor
-        # exists in the scene.
-        self._viewer._contacts_available = newton_backend_active or bool(scene_data_provider.get_contact_sensors())
         self._viewer._lidar_available = scene_has_lidar(sim)
 
     def _bind_viewer_model(self) -> None:
@@ -2126,14 +1800,12 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         viewer = self._viewer
         viewer.set_model(self.backend.model)
         self._geometry_change_version = self.backend.geometry_change_version
-        if viewer._workspace_enabled:
+        if viewer.gui is not None:
             if self.physics_backend == "newton":
                 viewer.set_solver(self.backend.solver)
                 viewer.set_collision_pipeline(self.backend.collision_pipeline)
                 viewer.set_control(self.backend.control)
             viewer.register_ui_callback(self._draw_workspace_controls, position="side")
-        else:
-            viewer.register_ui_callback(viewer._render_training_controls, position="side")
 
     def _draw_workspace_controls(self, imgui) -> None:
         """Expose Isaac Lab camera and marker controls in Newton's Controls tab."""
@@ -2167,7 +1839,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         try:
             if appearance is not None and self.rtx_rendering and appearance.available and appearance.poll():
                 self.current_image_view.invalidate()  # a sky finished downloading, whether or not its panel is open
-            if viewer._workspace_enabled:
+            if viewer.gui is not None:
                 # Single-step and paused redraws must report actual physics time.
                 self._sim_time = self._sim.get_physics_step_count() * self._sim.get_physics_dt()
             viewer.begin_frame(self._sim_time)
@@ -2196,13 +1868,11 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                     if self.physics_backend == "newton":
                         contacts = self.backend.contacts
                         if contacts is not None:
-                            if viewer._workspace_enabled:
-                                viewer.log_contacts(contacts, state, observables=self.backend.contact_observables)
-                            else:
-                                viewer.log_contacts(contacts, state)
+                            observables = self.backend.contact_observables if viewer.gui is not None else None
+                            viewer.log_contacts(contacts, state, observables=observables)
                         else:
                             self._log_scene_contact_sensor_arrows()
-                        if viewer._workspace_enabled and self.backend.solver_observables is not None:
+                        if viewer.gui is not None and self.backend.solver_observables is not None:
                             viewer.log_observables(self.backend.solver_observables)
                     else:
                         self._log_scene_contact_sensor_arrows()
@@ -2480,7 +2150,6 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self.backend = backend
         self._transform_mapping = self._sim.get_scene_data_provider().create_mapping(list(backend.model.body_label))
         self._bind_viewer_model()
-        self._viewer._view_controls = self._draw_streaming_view_controls
         if self._picking_enabled:
             self._viewer.wind = None
         self._apply_visible_worlds()
@@ -2579,11 +2248,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         current: str | None,
     ) -> None:
         """Use Newton's native browser and restart button for packaged programs."""
-        viewer = self._viewer
-        if viewer is not None and viewer.gui is not None:
-            viewer.gui.configure_example_browser(catalog, select)
-            viewer.gui._example_current = current
-            viewer.set_reset_callback(restart)
+        if self._viewer is not None:
+            self._viewer._configure_program_browser(catalog, select, restart, current)
 
     def register_ui_callback(self, callback: Callable[[Any], None], position: str = "side") -> None:
         """Add a panel to the viewer's ImGui interface.
@@ -2605,88 +2271,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._viewer.request_close()
 
     def supports_live_plots(self) -> bool:
-        """Newton GL supports live scalar/array plots via the ImGui sidebar."""
+        """Newton GL supports live plots through its native plot window."""
         return True
-
-    def add_live_plots(
-        self,
-        managers: dict,
-        scalars: dict | None = None,
-        term_names: dict[str, list[str]] | None = None,
-        env_idx: int = 0,
-    ) -> None:
-        """Register manager terms and scalars for the live-plot sidebar.
-
-        Calls the base implementation to populate :attr:`_live_plot_sources`, then registers
-        the Live Plots collapsing section in the Newton viewer sidebar.
-
-        Args:
-            managers: Mapping of manager name to manager instance.
-            scalars: Optional mapping of group name to a dict of ``{term_name: callable}``.
-            term_names: Optional per-manager allowlists of term names to include.
-            env_idx: Environment index to sample each step.  Defaults to ``0``.
-        """
-        super().add_live_plots(managers, scalars=scalars, term_names=term_names, env_idx=env_idx)
-        if not self._live_plot_sources or self._viewer is None:
-            return
-        self._viewer._live_plots_callback = self._live_plots_panel_imgui
-
-    def _live_plots_panel_imgui(self, imgui) -> None:
-        """Render logged scalars and arrays in the Newton GL sidebar."""
-        viewer = self._viewer
-        plots, implot = viewer._plot_logger, viewer._implot
-        if not plots._scalar_buffers and not plots._array_buffers:
-            return
-        imgui.set_next_item_open(False, imgui.Cond_.appearing)
-        expanded = imgui.collapsing_header("Live Plots")
-        hover_tooltip(imgui, "Plot task values such as rewards and observations while it runs")
-        if not expanded:
-            return
-        imgui.separator()
-        scale = viewer.gui.ui.dpi_scale
-
-        groups: dict[str, list[str]] = {}
-        for name in plots._scalar_buffers:
-            base, bracket, component = name.rpartition("[")
-            if not bracket or not component.endswith("]") or not component[:-1].isdigit():
-                base = name
-            groups.setdefault(base, []).append(name)
-
-        for base_name in sorted(groups, key=lambda name: not name.startswith("episode/")):
-            term_label = base_name.rsplit("/", 1)[-1]
-            shown = imgui.collapsing_header(term_label)
-            hover_tooltip(imgui, self._live_plot_tooltip(base_name))
-            if not shown:
-                continue
-            if implot.begin_plot(f"##{base_name}", imgui.ImVec2(-1, 180 * scale)):
-                auto = implot.AxisFlags_.auto_fit.value
-                implot.setup_axes("", "", auto, auto)
-                implot.setup_finish()
-                for name in groups[base_name]:
-                    array = plots._scalar_arrays[name]
-                    if array is None:
-                        history = plots._scalar_buffers[name]
-                        array = np.full(plots._plot_history_size, np.nan, dtype=np.float32)
-                        array[len(array) - len(history) :] = history
-                        plots._scalar_arrays[name] = array
-                    implot.plot_line(name[len(base_name) :] or term_label, array)
-                implot.end_plot()
-
-        panel_width = imgui.get_content_region_avail().x
-        for name, array in plots._array_buffers.items():
-            shown = imgui.collapsing_header(name)
-            hover_tooltip(imgui, self._live_plot_tooltip(name))
-            if shown:
-                plots._render_array_heatmap(imgui, name, array, panel_width - 20 * scale, dpi_scale=scale)
-
-    def _live_plot_tooltip(self, name: str) -> str:
-        """Describe a plotted ``<manager>/<term>`` from the term's docstring, or name where it comes from."""
-        manager_name, _, term = name.partition("/")
-        source = next((source for source in self._live_plot_sources if source.manager_name == manager_name), None)
-        if source is None or not term:
-            return name
-        summary = term_summary(getattr(source, "_manager", None), term)
-        return summary or f"{term} from the {manager_name.replace('_', ' ')}"
 
     def _render_live_plots(self) -> None:
         """Push manager-term scalars to the Newton viewer's built-in plot panel."""
