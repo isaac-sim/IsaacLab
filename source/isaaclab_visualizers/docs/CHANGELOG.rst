@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+6.0.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated on-demand Newton visualization to use ``SimulationContext.needs_visualization_step``.
+
+
 6.0.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~
 

@@ -74,7 +74,7 @@ class KaminoPADMMCfg:
     use_acceleration: bool = True
     """Whether to use Nesterov-type acceleration (APADMM)."""
 
-    use_graph_conditionals: bool = False
+    use_graph_conditionals: bool = True
     """Whether to use CUDA graph conditional nodes in the iterative solver."""
 
     warmstart_mode: Literal["none", "internal", "containers"] = "containers"
@@ -112,7 +112,7 @@ class KaminoSCCCfg:
     bilateral_solve_interval: int = 1
     """SCC iterations between repeated direct bilateral solves."""
 
-    bilateral_solver_type: Literal["LLTB", "LLTBRCM"] = "LLTB"
+    bilateral_solver_type: Literal["LLTB", "LLTBRCM"] = "LLTBRCM"
     """Direct linear solver for the bilateral constraint block."""
 
     bilateral_solver_kwargs: dict[str, Any] = field(default_factory=dict)

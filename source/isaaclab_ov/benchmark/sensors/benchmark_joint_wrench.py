@@ -5,8 +5,7 @@
 
 """Benchmark the OVPhysX JointWrench sensor update path.
 
-Runs against the OVPhysX backend. Also times the blocking native
-``LINK_INCOMING_JOINT_FORCE`` read in isolation.
+It also times the blocking native ``LINK_INCOMING_JOINT_FORCE`` read in isolation.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_joint_wrench.py --num_envs 4096
@@ -24,7 +23,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("ovphysx",),
     default_physics_variant="ovphysx",
-    add_device=True,
 )
 args_cli = parser.parse_args()
 

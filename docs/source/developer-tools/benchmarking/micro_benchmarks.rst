@@ -166,7 +166,8 @@ For example, run the complete Newton MJWarp contact-sensor workload:
        --num_envs 4096 --warmup_steps 50 --num_steps 500 \
        --decimation 4 --history_length 0
 
-The contact commands below use backend-specific cadence controls. Other
+``--decimation`` and ``--history_length`` apply only to Newton contact benchmarks.
+OVPhysX updates the sensor every physics step. Other
 components are ``frame_transformer``, ``imu``, ``pva``, ``joint_wrench``, and
 ``ray_caster``.
 

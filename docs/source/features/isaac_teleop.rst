@@ -240,7 +240,8 @@ window.
 
 .. note::
 
-   Tasks with ``clip_to_soft_joint_limits`` enabled constrain commanded positions to the soft joint limits.
+   Differential IK leaves joint targets unbounded by default. Tasks with ``clip_to_soft_joint_limits``
+   enabled constrain commanded positions to the soft limits. Joint-limit avoidance is configured separately.
    Actual joint positions can still deviate from these targets while the drives track them.
 
 

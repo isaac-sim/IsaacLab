@@ -103,7 +103,7 @@ class MicrobenchmarkFactory:
         try:
             descriptor = self._PHYSICS[physics]
         except KeyError as exc:
-            available = ", ".join(self.physics_variants())
+            available = ", ".join(f"physics={name}" for name in self.physics_variants())
             raise ValueError(f"Unknown physics variant '{physics}'. Available variants: {available}.") from exc
 
         if component not in self._ASSET_COMPONENTS | self._SENSOR_COMPONENTS:

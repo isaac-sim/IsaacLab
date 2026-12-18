@@ -3,6 +3,27 @@ Changelog
 
 .. towncrier release notes start
 
+26.0.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated visual shape loading to use ``SimulationContext.needs_visualization_step``.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``DriveBam.State.delay_seed`` and ``DriveBam.State.reset_count``. The per-actuator
+  ``reset_seed`` array now tracks the sequence on device, initialized from the drive's ``delay_seed``.
+
+Fixed
+^^^^^
+
+* Fixed repeated BAM command delay sequences on CUDA graph replay by advancing the reset seed on the device.
+* Fixed Newton GL loading of USD assets with BAM drives when OVPhysX runs the simulation.
+
+
 25.1.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 
