@@ -144,8 +144,6 @@ class TensorManagerEnv(ManagerBasedRLEnv):
         self.event_manager = SimpleNamespace(active_terms=[])
         self.reward_manager = RewardManager({}, self)
         self.termination_manager = TerminationManager({}, self)
-        self.reset_terminated = self.termination_manager.terminated
-        self.reset_time_outs = self.termination_manager.time_outs
         self.scene = _TensorScene(width, device)
         self._generator = torch.Generator(device=device).manual_seed(17)
 

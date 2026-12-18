@@ -22,24 +22,16 @@ def nist_step(env: "NISTEnv", action: torch.Tensor) -> VecEnvStepReturn:
     if invalid_action.any():
         action = action.clone()
         action[invalid_action] = 0.0
-    env.extras.pop("final_obs", None)
-    env.extras.pop("images", None)
-    env.step_physics(action)
-    env.reset_buf = env.termination_manager.compute()
-    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-    env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
-    if len(env_ids) > 0:
-        env.reset_envs(env_ids)
-    observations, reward = env.observe(), env.reward_buf
+    observations, reward, terminated, truncated, extras = ManagerBasedRLEnv.step(env, action)
     invalid = invalid_action | ~torch.isfinite(reward) | env._invalid_observation_rows(observations)
     if invalid.any():
         env._recover(observations, invalid)
         reward[invalid] = 0.0
-        env.reset_terminated[invalid] = True
-        env.reset_time_outs[invalid] = False
+        terminated[invalid] = True
+        truncated[invalid] = False
         env.reset_buf[invalid] = True
-        env.extras.setdefault("log", {})["Info/NonfiniteRecovery"] = invalid.sum().item()
-    return observations, reward, env.reset_terminated, env.reset_time_outs, env.extras
+        extras.setdefault("log", {})["Info/NonfiniteRecovery"] = invalid.sum().item()
+    return observations, reward, terminated, truncated, extras
 
 
 class NISTEnv(ManagerBasedRLEnv):

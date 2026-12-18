@@ -241,21 +241,37 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
     namespace = {"torch": torch}
     exec(compile(ast.Module(body=[future_import, step_node], type_ignores=[]), "<generated-env>", "exec"), namespace)
     terminated = torch.tensor([True, False])
+    policy_observations = iter(
+        [{"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}, {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])}]
+    )
     env = types.SimpleNamespace(
-        cfg=types.SimpleNamespace(num_amp_observations=2),
+        cfg=types.SimpleNamespace(num_amp_observations=2, decimation=1, sim=types.SimpleNamespace(render_interval=1)),
         num_envs=2,
+        device="cpu",
         amp_observation_size=4,
         amp_observation_buffer=torch.tensor([[[1.0, 10.0], [0.0, 9.0]], [[2.0, 20.0], [0.0, 19.0]]]),
         extras={},
         step_dt=0.1,
-        reset_terminated=terminated,
-        reset_time_outs=torch.tensor([False, False]),
-        step_physics=lambda action: None,
-        termination_manager=types.SimpleNamespace(compute=lambda: terminated),
+        physics_dt=0.1,
+        render_enabled=False,
+        has_rtx_sensors=False,
+        video_recorders=[],
+        _physics_handles_actions=True,
+        _physics_handles_decimation=True,
+        _sim_step_counter=0,
+        common_step_counter=0,
+        episode_length_buf=torch.zeros(2, dtype=torch.long),
+        _reset_idx=lambda env_ids: None,
+        action_manager=types.SimpleNamespace(process_action=lambda action: None),
+        sim=types.SimpleNamespace(needs_visualization_step=False, step=lambda **kwargs: None, forward=lambda: None),
+        scene=types.SimpleNamespace(update=lambda dt: None),
+        termination_manager=types.SimpleNamespace(
+            compute=lambda: terminated, terminated=terminated, time_outs=torch.tensor([False, False])
+        ),
         reward_manager=types.SimpleNamespace(compute=lambda dt: torch.zeros(2)),
-        observation_manager=types.SimpleNamespace(compute=lambda: {"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}),
-        reset_envs=lambda env_ids: None,
-        observe=lambda: {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])},
+        command_manager=types.SimpleNamespace(compute=lambda dt: None),
+        event_manager=types.SimpleNamespace(active_terms=[]),
+        observation_manager=types.SimpleNamespace(compute=lambda **kwargs: next(policy_observations)),
     )
 
     _, _, _, _, returned_extras = namespace["amp_step"](env, torch.zeros((2, 1)))

@@ -45,24 +45,10 @@ Episode resets
 ~~~~~~~~~~~~~~
 
 By default, ``step`` resets terminated, truncated, and visualizer-requested environments before it
-samples observations. A task or workflow that runs the step differently declares its own step as
+samples observations. A task or workflow that runs the step differently declares its own step function as
 :attr:`~isaaclab.envs.ManagerBasedRLEnvCfg.step_fn`, which the environment binds as ``step`` when it is
-constructed. It writes the step from :meth:`~isaaclab.envs.ManagerBasedRLEnv.step_physics`, the managers, and
-:meth:`~isaaclab.envs.ManagerBasedRLEnv.reset_envs` and :meth:`~isaaclab.envs.ManagerBasedRLEnv.observe`:
-
-.. code-block:: python
-
-    def my_step(env, action):
-        env.step_physics(action)
-        env.reset_buf = env.termination_manager.compute()
-        env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-        env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
-        if len(env_ids) > 0:
-            env.reset_envs(env_ids)
-        return env.observe(), env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
-
-An environment with a custom step does not advertise ``autoreset_mode`` metadata, and only the default step
-honors a visualizer's reset request.
+constructed. The function owns the whole step: it either wraps the default step, as the NIST and DR Legs tasks do,
+or writes out the step it needs. An environment with a custom step does not advertise ``autoreset_mode`` metadata.
 
 * Recording workflows declare :func:`~isaaclab.envs.mdp.recorders.recording_step`, which leaves ended episodes
   unreset so the workflow can capture and export them, then reset them. The :ref:`recorder-capture` example shows
