@@ -245,6 +245,24 @@ The fused ``wp.func`` path is what makes MDP2 fast: one kernel per statement ins
 78 → 121 µs and Lift 234 → 293 µs per step at 4096 worlds, also inside a graph. Library terms use it; Python hooks and
 stages are for what does not fit it.
 
+A learner that graphs its own rollout can record the environment's steps in it, where
+:attr:`~isaaclab_experimental.envs.MDP2Env.steps_recordable`: :meth:`~isaaclab_experimental.envs.MDP2Env.capture`
+records a function, such as the policy's forward and :meth:`~isaaclab_experimental.envs.MDP2Env.record_step` for each
+step, on the stream that the simulation captures on, and :meth:`~isaaclab_experimental.envs.MDP2Env.advance` does the
+host work of the steps that a replay ran:
+
+.. code-block:: python
+
+   env.step(policy(env.observations["policy"]))  # loads the kernels
+
+   def rollout():
+       for _ in range(num_steps):
+           env.record_step(policy(env.observations["policy"]))
+
+   graph = env.capture(rollout)
+   wp.capture_launch(graph)
+   env.advance(num_steps)
+
 A captured step replays what was recorded, so three things are fixed after the first steps, without an error if
 they change:
 

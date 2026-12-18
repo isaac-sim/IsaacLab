@@ -28,7 +28,7 @@ from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import rng
-from isaaclab_experimental.mdp2.capture import capture_work
+from isaaclab_experimental.mdp2.capture import capture_work, torch_in_warp_capture
 from isaaclab_experimental.mdp2.fusion import Fusion
 from isaaclab_experimental.mdp2.plan import Call
 
@@ -198,6 +198,66 @@ class MDP2Env:
         return self._runs is not None
 
     @property
+    def steps_recordable(self) -> bool:
+        """Whether :meth:`capture` can record control steps: on CUDA with :attr:`~MDP2EnvCfg.capture`, every part
+        of a step capturable, as the simulator's :class:`~isaaclab_experimental.envs.Capabilities` and the task's
+        terms state, and no external terms, whose workers exchange with the environment on the host at each step."""
+        return self._capturable and not self._external and all(capturable for capturable, _ in self._work)
+
+    def capture(self, fn: Callable[[], None]) -> wp.Graph:
+        """Record ``fn`` as one CUDA graph that can hold control steps, such as a learner's whole rollout: for each
+        step, its policy's forward and :meth:`record_step`. Replay it with ``wp.capture_launch``, then call
+        :meth:`advance` with the steps it ran.
+
+        The graph records on the stream that the simulation captures on, and Torch work in ``fn`` joins it, allocating
+        from the environment's graph memory pool. Capturing runs nothing and loads no kernels: step the environment
+        once, and run ``fn``'s own Torch work once, before. A graph holds the addresses of the task's buffers:
+        :meth:`update_task` invalidates it.
+
+        Raises:
+            RuntimeError: If steps cannot be recorded (see :attr:`steps_recordable`), or the environment has not
+                stepped yet.
+        """
+        if not self.steps_recordable:
+            raise RuntimeError("This environment's steps cannot be recorded: see MDP2Env.steps_recordable.")
+        if not self._stepped:
+            raise RuntimeError("Step the environment once before recording its steps, which loads their kernels.")
+
+        def run() -> None:
+            # Torch launches join the Warp capture, on the stream the physics captures on.
+            with torch_in_warp_capture(self.device, self._pool):
+                fn()
+
+        return self.simulator.capture(run)
+
+    def record_step(self, action: torch.Tensor | None = None) -> None:
+        """Run the work of one control step on the current stream, for a graph that :meth:`capture` records: apply
+        ``action`` (if given, else what :attr:`actions` holds), step the physics, evaluate the MDP, reset the worlds
+        whose episodes ended, and observe, into the buffers that :meth:`step` writes. The host's bookkeeping is left to
+        :meth:`advance`, and the functions that :meth:`post` queued run at the next :meth:`step`. Outside a capture,
+        it runs the step eagerly."""
+        if action is not None:
+            if action.shape != self.actions.torch.shape:
+                raise ValueError(
+                    f"Expected actions of shape {tuple(self.actions.torch.shape)}, got {tuple(action.shape)}."
+                )
+            self.actions.torch.copy_(action)
+        for _, work in self._work:
+            work()
+
+    def advance(self, steps: int, replayed: bool = True) -> None:
+        """Account on the host for ``steps`` control steps that :meth:`record_step` ran, as :meth:`step` does after
+        each: the step counter, the simulator's host work, such as counting physics steps and rendering, and the
+        video recorders.
+
+        Args:
+            steps: Control steps run since the last call.
+            replayed: Whether they ran as a replayed graph, rather than eagerly.
+        """
+        for _ in range(steps):
+            self._end_step(replayed)
+
+    @property
     def observations(self) -> VecEnvObs:
         """The observations of every group, as Torch views of buffers that each step overwrites."""
         return self._observations
@@ -329,12 +389,14 @@ class MDP2Env:
             for run in self._runs:
                 run()
 
-    def _end_step(self) -> None:
-        """Count a control step, and run the simulator's host work after it, such as rendering if rendering is on."""
+    def _end_step(self, replayed: bool | None = None) -> None:
+        """Count a control step, and run the simulator's host work after it, such as rendering if rendering is on.
+        ``replayed`` says whether the step ran as graphs, by default whether the steps are captured."""
+        replayed = self._runs is not None if replayed is None else replayed
         self._stepped = True
         self.common_step_counter += 1
         # The graphs replayed the physics steps, but not their host work, such as counting them.
-        self.simulator.end_step(self._runs is not None and self._simulate_capturable)
+        self.simulator.end_step(replayed and self._simulate_capturable)
         for recorder in self.video_recorders:
             recorder.step()
 
@@ -763,8 +825,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             self.extras,
         )
 
-    def _end_step(self) -> None:
-        super()._end_step()
+    def _end_step(self, replayed: bool | None = None) -> None:
+        super()._end_step(replayed)
         self._log_steps += 1  # The steps that read_logs averages over, also of a group that MDP2SplitEnv steps
 
     def read_logs(self) -> dict[str, torch.Tensor]:
