@@ -23,7 +23,8 @@ import torch
 from isaaclab_neural.record.recording import NeRDDynamicsRecorder
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.envs import ManagerBasedRLEnv, step_without_reset
+from isaaclab.envs import ManagerBasedRLEnv
+from isaaclab.envs.mdp.recorders import recording_step
 from isaaclab.utils.io import dump_yaml
 
 import isaaclab_tasks  # noqa: F401
@@ -52,7 +53,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = args.seed
-    env_cfg.step_fn = step_without_reset
+    env_cfg.step_fn = recording_step
     with launch_simulation(env_cfg, args):
         env = ManagerBasedRLEnv(env_cfg)
         capture = NeRDDynamicsRecorder(

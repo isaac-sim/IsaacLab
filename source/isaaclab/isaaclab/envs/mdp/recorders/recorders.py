@@ -12,7 +12,27 @@ import torch
 from isaaclab.utils.datasets import EpisodeRecorder
 
 if TYPE_CHECKING:
-    from ... import ManagerBasedEnv
+    from ... import ManagerBasedEnv, ManagerBasedRLEnv
+    from ...common import VecEnvStepReturn
+
+
+def recording_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Step of a recording workflow, declared as its :attr:`~isaaclab.envs.ManagerBasedRLEnvCfg.step_fn`.
+
+    The ended episodes stay unreset, so the workflow captures and exports them, then resets them.
+
+    Args:
+        env: Environment being recorded.
+        action: Batched actions with shape (num_envs, action_dim).
+
+    Returns:
+        Observations, rewards, terminated and truncated flags, and extras of the transition.
+    """
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    return env.observe(), env.reward_buf, terminated, truncated, env.extras
 
 
 def record_initial_state(

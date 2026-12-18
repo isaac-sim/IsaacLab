@@ -45,24 +45,31 @@ Episode resets
 ~~~~~~~~~~~~~~
 
 By default, ``step`` resets terminated, truncated, and visualizer-requested environments before it
-samples observations. A workflow that runs the step differently declares its own step as
+samples observations. It is written out with the environment's step methods:
+
+.. code-block:: python
+
+    def step(self, action):
+        self.step_physics(action)
+        terminated, truncated = self.compute_dones_and_rewards()
+        env_ids, truncated = self.env_ids_to_reset(truncated)
+        if len(env_ids) > 0:
+            self.reset_envs(env_ids)
+        return self.observe(), self.reward_buf, terminated, truncated, self.extras
+
+A task or workflow that runs the step differently writes its own step with the same methods and declares it as
 :attr:`~isaaclab.envs.ManagerBasedRLEnvCfg.step_fn`, which the environment binds as ``step`` when it is
-constructed. Recording workflows that must capture or export an episode before it resets set
-``env_cfg.step_fn = step_without_reset``. ``step`` then returns the ended episode's transition, and the
-caller resets terminated environments and handles :meth:`~isaaclab.sim.SimulationContext.consume_reset_request`.
-An environment with a custom step does not advertise ``autoreset_mode`` metadata. The
-:ref:`recorder-capture` example shows the sequence.
+constructed. An environment with a custom step does not advertise ``autoreset_mode`` metadata.
 
-The default ``step`` and :func:`~isaaclab.envs.step_without_reset` use ``step_physics`` for action
-processing, backend batching, rendering, and scene updates. LEAPP export declares its own step as
-``step_fn``: annotation runs on the first action application, while subsequent physics substeps read
-fresh state.
-Training-only terms are omitted in configuration.
-
-Terminal-observation capture is a rollout requirement, not a task setting. Entry points request it
-with ``gym.make(task, cfg=env_cfg, compute_final_obs=True)`` when the learner needs pre-reset observations
-in ``extras["final_obs"]``. RSL-RL takes the choice from its runner configuration; TorchRL training
-requests it for timeout bootstrapping.
+* Recording workflows declare :func:`~isaaclab.envs.mdp.recorders.recording_step`, which leaves ended episodes
+  unreset so the workflow can capture and export them, then reset them. The :ref:`recorder-capture` example shows
+  the sequence.
+* RL rollouts that bootstrap from terminal observations declare a step that stores the observations of the ended
+  episodes in ``extras["final_obs"]`` before resetting them. The RL entry points declare
+  :func:`~isaaclab_rl.entrypoints.common.rollout_step` unless the task declares its own step, which then owns its
+  terminal observations.
+* LEAPP export declares its own step: annotation runs on the first action application, while subsequent physics
+  substeps read fresh state. Training-only terms are omitted in configuration.
 
 Dataset recording is explicit. Environments do not construct a recorder manager or dispatch
 capture callbacks during step, reset, reset_to, or close. Recording workflows own their episode
