@@ -146,7 +146,7 @@ jobs:
       shell: bash
       run: |
         python3 tools/check_bundled_ffmpeg.py \
-          --image "${{ needs.config.outputs.ci_image_tag }}-arm64" \
+          --image "${{ steps.image_tag.outputs.ci_image_tag }}" \
           --output bundled-ffmpeg-arm64.json
 
     - name: Upload ARM codec inspection
@@ -216,10 +216,10 @@ jobs:
         path: reports/
         retention-days: 7
 
-  arm-kitless-codecs:
-    name: Kit-less codec inspection
+  arm-kit-codecs:
+    name: Kit codec inspection
     runs-on: [self-hosted, arm64]
-    needs: [changes, config]
+    needs: [changes]
     if: needs.changes.outputs.should_run == 'true'
     timeout-minutes: 90
     steps:
@@ -228,27 +228,34 @@ jobs:
         fetch-depth: 1
         lfs: true
 
-    - name: Build kit-less image (linux/arm64)
+    - name: Resolve Kit image pins
+      id: kit_pins
+      shell: bash
+      run: |
+        echo "image=$(yq -r .isaacsim_image_name .github/workflows/config.yaml)" >> "$GITHUB_OUTPUT"
+        echo "tag=$(yq -r .isaacsim_image_tag .github/workflows/config.yaml)" >> "$GITHUB_OUTPUT"
+
+    - name: Build Kit image (linux/arm64)
       uses: ./.github/actions/docker-build
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-kitless-arm64
-        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
-        isaacsim-version: '24.04'
-        dockerfile-path: docker/Dockerfile.kitless
+        image-tag: isaac-lab-codec-ci:${{ github.run_id }}-${{ github.run_attempt }}-kit-arm64
+        isaacsim-base-image: ${{ steps.kit_pins.outputs.image }}
+        isaacsim-version: ${{ steps.kit_pins.outputs.tag }}
+        dockerfile-path: docker/Dockerfile.base
         platform: linux/arm64
         evict-stale-cache: "true"
 
-    - name: Inspect all ARM kit-less image layers for FFmpeg and libav
+    - name: Inspect all ARM Kit image layers for FFmpeg and libav
       shell: bash
       run: |
         python3 tools/check_bundled_ffmpeg.py \
-          --image "${{ needs.config.outputs.ci_image_tag }}-kitless-arm64" \
-          --output bundled-ffmpeg-kitless-arm64.json
+          --image "isaac-lab-codec-ci:${{ github.run_id }}-${{ github.run_attempt }}-kit-arm64" \
+          --output bundled-ffmpeg-kit-arm64.json
 
-    - name: Upload ARM kit-less codec inspection
+    - name: Upload ARM Kit codec inspection
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: bundled-ffmpeg-kitless-arm64
-        path: bundled-ffmpeg-kitless-arm64.json
+        name: bundled-ffmpeg-kit-arm64
+        path: bundled-ffmpeg-kit-arm64.json
         if-no-files-found: warn
