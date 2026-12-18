@@ -6,6 +6,7 @@
 """Tests for a headset that presents an MDP2 task to the operator of its teleop action, on Cartpole with a stand-in
 device and a stand-in headset session."""
 
+import dataclasses
 import signal
 from typing import Any
 
@@ -219,6 +220,14 @@ def test_headset_needs_its_environment_with_one_world_and_no_visualizers():
     nested.task = mdp2.compose(cartpole=nested.task)
     with pytest.raises(ValueError, match="one world"):  # The headset of an action of a subtask is found as well
         MDP2XrEnv(nested)
+    declared = cartpole_cfg(teleop, num_envs=2)
+    uses = [
+        (name, Any, dataclasses.field(default_factory=lambda use=use: use))
+        for name, use in declared.task.actions.items()
+    ]
+    declared.task = replace(declared.task, actions=dataclasses.make_dataclass("Actions", uses)())
+    with pytest.raises(ValueError, match="one world"):  # And that of a task that declares its actions in a class
+        MDP2XrEnv(declared)
     env_cfg = cartpole_cfg(teleop)
     env_cfg.sim.visualizer_cfgs = VisualizerCfg(backend=VisualizerBackendCfg())
     with pytest.raises(ValueError, match="remove the visualizers"):

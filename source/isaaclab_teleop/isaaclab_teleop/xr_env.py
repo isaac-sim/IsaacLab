@@ -43,7 +43,7 @@ class MDP2XrEnv(MDP2RLEnv):
     def _create_sim(self) -> SimulationContext:
         """Prepare the headset session of the task's teleop action, and return the simulation that it created."""
         cfg = self.cfg
-        headsets = _headsets(cfg.task)
+        headsets = _headsets(cfg.task.to_task_cfg())  # With every role and subtask as a dictionary of its uses
         if len(headsets) != 1:
             raise ValueError(f"An MDP2XrEnv needs one teleop action with 'xr' in its task; found {len(headsets)}.")
         if cfg.scene.num_envs != 1:
