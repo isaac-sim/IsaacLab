@@ -2403,6 +2403,133 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     assert "has no valid data" not in capfd.readouterr().out
 
 
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.parametrize("visualization_dt", [0.005, 0.025])
+def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, tmp_path):
+    """Rolling-shutter captures of a moving camera keep their physics cadence at different viewer rates."""
+    import json
+    import os
+    from pathlib import Path
+
+    import ovrtx
+    from PIL import Image
+
+    from pxr import Gf, Sdf, UsdGeom
+
+    from isaaclab.utils.math import convert_camera_frame_orientation_convention
+
+    if not torch.cuda.is_available():
+        pytest.skip("OVRTX rendering requires CUDA")
+    sim = SimulationContext.instance()
+    sim.device = "cuda:0"
+    sim.get_visualization_dt = lambda: visualization_dt
+    stage, renderer = _make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg(motion_bvh="enable"))
+    camera_path = "/World/envs/env_0/Camera"
+    camera = UsdGeom.Camera.Define(stage, camera_path)
+    camera.CreateProjectionAttr("orthographic")
+    camera.CreateHorizontalApertureAttr(60.0)
+    camera.CreateVerticalApertureAttr(60.0)
+    camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
+    prim = camera.GetPrim()
+    prim.AddAppliedSchema("OmniRtxRollingShutterAPI")
+    prim.CreateAttribute("omni:rtx:rollingShutter:scanOrder", Sdf.ValueTypeNames.Token).Set("topToBottom")
+    prim.CreateAttribute("omni:rtx:rollingShutter:lineOffset", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(1, 25600))
+    prim.CreateAttribute("omni:rtx:rollingShutter:lineExposure", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(1, 1000))
+
+    def box(name, position, size, color):
+        cube = UsdGeom.Cube.Define(stage, f"/World/envs/env_0/{name}")
+        cube.CreateSizeAttr(1.0)
+        cube.CreateDisplayColorAttr([color])
+        cube.AddTranslateOp().Set(Gf.Vec3d(*position))
+        cube.AddScaleOp().Set(Gf.Vec3f(*size))
+
+    # An overhead view of a toy robot on a calibration board makes the skew visible in context.
+    for row in range(12):
+        for column in range(12):
+            value = 0.25 if (row + column) % 2 else 0.65
+            box(
+                f"Tile{row}_{column}",
+                ((column - 5.5) * 0.5, (row - 5.5) * 0.5, -0.1),
+                (0.5, 0.5, 0.1),
+                (value, value, value),
+            )
+    orange, blue, dark = (1.0, 0.15, 0.02), (0.02, 0.25, 0.85), (0.015, 0.02, 0.035)
+    box("Torso", (0, -0.05, 0.3), (1.25, 1.45, 0.5), orange)
+    box("Head", (0, 1.2, 0.4), (1.5, 0.9, 0.65), blue)
+    box("Face", (0, 1.2, 0.76), (1.2, 0.64, 0.1), (0.8, 0.9, 0.95))
+    for side in (-1, 1):
+        name = "Left" if side < 0 else "Right"
+        box(f"{name}Eye", (side * 0.3, 1.28, 0.84), (0.18, 0.2, 0.08), dark)
+        box(f"{name}Arm", (side * 1.0, -0.05, 0.3), (0.4, 1.3, 0.4), blue)
+        box(f"{name}Hand", (side * 1.0, -0.85, 0.3), (0.5, 0.35, 0.4), dark)
+        box(f"{name}Leg", (side * 0.4, -1.25, 0.25), (0.4, 0.7, 0.4), blue)
+        box(f"{name}Foot", (side * 0.4, -1.75, 0.3), (0.65, 0.35, 0.5), dark)
+    box("Mouth", (0, 1.03, 0.84), (0.55, 0.06, 0.08), dark)
+    box("Antenna", (0, 1.85, 0.4), (0.08, 0.4, 0.08), dark)
+    box("AntennaTip", (0, 2.1, 0.4), (0.22, 0.16, 0.16), orange)
+    end_times = []
+    native_step = ovrtx.Renderer.step
+
+    def record_step(native, *args, **kwargs):
+        result = native_step(native, *args, **kwargs)
+        end_times.append(result.simulation_end_time)
+        return result
+
+    monkeypatch.setattr(ovrtx.Renderer, "step", record_step)
+    artifact_dir = Path(os.environ.get("ISAACLAB_ROLLING_SHUTTER_ARTIFACTS", tmp_path))
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        renderer.prepare_stage(stage, 1)
+        cfg = _make_camera_cfg(["rgb", "motion_vectors", "distance_to_image_plane"])
+        cfg.height = cfg.width = 512
+        path, data = _add_live_camera(renderer, cfg, (camera_path,), torch.tensor([[0.0, 0, 5]], device="cuda:0"))
+        quats = convert_camera_frame_orientation_convention(
+            torch.tensor([[0.0, 0, 0, 1.0]], device="cuda:0"), origin="opengl", target="world"
+        )
+        for frame in range(1, 5):
+            sim.simulation_time = frame * 0.02
+            positions = torch.tensor([[(frame - 4) * 0.2, 0, 5]], device="cuda:0")
+            renderer.update_camera(
+                path,
+                ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)),
+                ProxyArray(wp.from_torch(quats, dtype=wp.quatf)),
+                None,
+            )
+            renderer.render(path)
+            renderer.read_output(path, data)
+        stem = f"rolling-shutter-viewer-{visualization_dt:g}"
+        rgb = data.output["rgb"].torch[0].cpu().numpy()
+        Image.fromarray(rgb).save(artifact_dir / f"{stem}.png")
+        vectors = data.output["motion_vectors"].torch[0].cpu().numpy()
+        np.save(artifact_dir / f"{stem}-motion.npy", vectors)
+        (artifact_dir / f"{stem}.json").write_text(
+            json.dumps(
+                {
+                    "visualization_dt": visualization_dt,
+                    "physics_capture_dt": 0.02,
+                    "native_end_times": end_times,
+                    "motion_max": float(np.abs(vectors).max()),
+                },
+                indent=2,
+            )
+        )
+        # The orange torso must remain visible before comparing its skew and the reference grid to the golden.
+        orange = (rgb[:, :, 0].astype(float) > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 100)
+        torso_rows = np.arange(225, 287)
+        assert orange[torso_rows].any(axis=1).all(), "The center scan lines must see the torso"
+        golden_path = Path(__file__).parent / "golden_images/rolling_shutter/physics_20ms.png"
+        with Image.open(golden_path) as golden:
+            difference = rgb.astype(float) - np.asarray(golden).astype(float)
+        changed_fraction = np.mean(np.linalg.norm(difference, axis=2) > 10.0)
+        assert changed_fraction <= 0.02, f"{changed_fraction:.2%} of pixels differ from the physics-time golden"
+        assert end_times[-1] == pytest.approx(0.08)
+        assert np.isfinite(vectors).all()
+    finally:
+        renderer.close()
+        sim.close_backend(renderer.backend)
+
+
 def _assert_split_outputs_match(
     reference: dict[str, ProxyArray], outputs: dict[str, ProxyArray], names: list[str]
 ) -> None:
