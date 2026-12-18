@@ -214,7 +214,7 @@ def test_generator_registers_single_agent_rl_config_entry_points_for_all_librari
             env_cfg_source = (task_dir / f"{env_cfg_filename}.py").read_text()
             assert "self.amp_observation_space = spaces.Box" in env_source
             assert "def collect_reference_motions(" in env_source
-            assert "compute_final_obs = True" in env_cfg_source
+            assert f'step_fn = "{{DIR}}.{env_filename}:amp_step"' in env_cfg_source
 
         _unregister(task_id)
 
@@ -234,40 +234,47 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
     task = generated[0]["task"]
     env_source = (Path(task["dir"]) / f"{task['env_filename']}.py").read_text()
     module = ast.parse(env_source)
-    env_class_node = next(node for node in module.body if isinstance(node, ast.ClassDef))
-
-    class FakeManagerBasedRLEnv:
-        def step(self, action):
-            return self.step_return
-
-    namespace = {
-        "ManagerBasedRLEnv": FakeManagerBasedRLEnv,
-        "torch": torch,
-    }
+    step_node = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "amp_step")
     future_import = next(
         node for node in module.body if isinstance(node, ast.ImportFrom) and node.module == "__future__"
     )
-    exec(
-        compile(ast.Module(body=[future_import, env_class_node], type_ignores=[]), "<generated-env>", "exec"),
-        namespace,
+    namespace = {"torch": torch}
+    exec(compile(ast.Module(body=[future_import, step_node], type_ignores=[]), "<generated-env>", "exec"), namespace)
+    terminated = torch.tensor([True, False])
+    policy_observations = iter(
+        [{"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}, {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])}]
     )
-    env_class = namespace["TestEnv"]
-    env = object.__new__(env_class)
-    env.cfg = types.SimpleNamespace(num_amp_observations=2)
-    env.num_envs = 2
-    env.amp_observation_size = 4
-    env.amp_observation_buffer = torch.tensor([[[1.0, 10.0], [0.0, 9.0]], [[2.0, 20.0], [0.0, 19.0]]])
-    observations = {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])}
-    extras = {"final_obs": {"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}}
-    env.step_return = (
-        observations,
-        torch.zeros(2),
-        torch.tensor([True, False]),
-        torch.tensor([False, False]),
-        extras,
+    env = types.SimpleNamespace(
+        cfg=types.SimpleNamespace(num_amp_observations=2, decimation=1, sim=types.SimpleNamespace(render_interval=1)),
+        num_envs=2,
+        device="cpu",
+        amp_observation_size=4,
+        amp_observation_buffer=torch.tensor([[[1.0, 10.0], [0.0, 9.0]], [[2.0, 20.0], [0.0, 19.0]]]),
+        extras={},
+        step_dt=0.1,
+        physics_dt=0.1,
+        render_enabled=False,
+        has_rtx_sensors=False,
+        video_recorders=[],
+        _physics_handles_actions=True,
+        _physics_handles_decimation=True,
+        _sim_step_counter=0,
+        common_step_counter=0,
+        episode_length_buf=torch.zeros(2, dtype=torch.long),
+        _reset_idx=lambda env_ids: None,
+        action_manager=types.SimpleNamespace(process_action=lambda action: None),
+        sim=types.SimpleNamespace(needs_visualization_step=False, step=lambda **kwargs: None, forward=lambda: None),
+        scene=types.SimpleNamespace(update=lambda dt: None),
+        termination_manager=types.SimpleNamespace(
+            compute=lambda: terminated, terminated=terminated, time_outs=torch.tensor([False, False])
+        ),
+        reward_manager=types.SimpleNamespace(compute=lambda dt: torch.zeros(2)),
+        command_manager=types.SimpleNamespace(compute=lambda dt: None),
+        event_manager=types.SimpleNamespace(active_terms=[]),
+        observation_manager=types.SimpleNamespace(compute=lambda **kwargs: next(policy_observations)),
     )
 
-    _, _, _, _, returned_extras = env.step(torch.zeros((2, 1)))
+    _, _, _, _, returned_extras = namespace["amp_step"](env, torch.zeros((2, 1)))
 
     torch.testing.assert_close(
         returned_extras["amp_obs"], torch.tensor([[3.0, 30.0, 1.0, 10.0], [4.0, 40.0, 2.0, 20.0]])

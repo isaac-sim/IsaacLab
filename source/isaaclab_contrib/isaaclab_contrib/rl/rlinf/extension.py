@@ -65,6 +65,8 @@ from .config import validate_image_config
 if TYPE_CHECKING:
     import torch
 
+    from isaaclab.envs import ManagerBasedRLEnv, VecEnvStepReturn
+
 logger = logging.getLogger(__name__)
 
 _registered = False
@@ -447,6 +449,53 @@ def _register_isaaclab_envs() -> None:
     logger.debug(f"REGISTER_ISAACLAB_ENVS now contains: {list(REGISTER_ISAACLAB_ENVS.keys())}")
 
 
+def _final_obs_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Isaac Lab step that keeps the observations of the ended episodes in ``extras["final_obs"]``.
+
+    Configured success observations read their success metric from these terminal observations.
+    """
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.action_manager.process_action(action.to(env.device))
+    if env._physics_handles_actions is None:
+        env._handle_physics_actions()
+    needs_visualization_step = env.sim.needs_visualization_step
+    steps_per_call = env.cfg.decimation if env._physics_handles_decimation else 1
+    for _ in range(env.cfg.decimation // steps_per_call):
+        env._sim_step_counter += steps_per_call
+        if not env._physics_handles_actions:
+            env.action_manager.apply_action()
+            env.scene.write_data_to_sim()
+        env.sim.step(visualize=False)
+        if env._sim_step_counter % env.cfg.sim.render_interval == 0 and needs_visualization_step:
+            env.sim.step_visualization(skip_app_pumping=not env.render_enabled)
+        env.scene.update(dt=env.physics_dt * steps_per_call)
+
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+
+    env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+    if len(env_ids) > 0:
+        env.extras["final_obs"] = env.observation_manager.compute()
+        env._reset_idx(env_ids)
+        env.sim.forward()
+        if env.render_enabled and needs_visualization_step and env.has_rtx_sensors:
+            for _ in range(env.cfg.num_rerenders_on_reset):
+                env.sim.step_visualization()
+
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
+
+
 def _step_with_terminal_success(env, actions: torch.Tensor, auto_reset: bool) -> tuple:
     """Use RLinf's step, preserving terminal info when explicit success metrics need it."""
     if not env._isaaclab_cfg.get("success_observation"):
@@ -607,9 +656,6 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     num_envs=self.cfg.init_params.num_envs,
                     overrides=list(self.cfg.init_params.get("env_overrides", None) or ()),
                 )
-                isaac_env_cfg.compute_final_obs = isaac_env_cfg.compute_final_obs or bool(
-                    self._isaaclab_cfg.get("success_observation")
-                )
                 sim_app = contextlib.ExitStack()
                 # Each RLinf env worker owns one GPU; Kit's renderer enumerates GPUs through Vulkan, which
                 # ignores CUDA_VISIBLE_DEVICES, so pin it to the worker's GPU or concurrent workers crash it.
@@ -617,6 +663,9 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     isaaclab.app.launch_simulation(isaac_env_cfg, {"enable_cameras": True, "multi_gpu": False})
                 )
 
+                # success observations read terminal observations; a task that declares its own step owns them
+                success_step = _final_obs_step if self._isaaclab_cfg.get("success_observation") else None
+                isaac_env_cfg.step_fn = isaac_env_cfg.step_fn or success_step
                 env = gym.make(self.isaaclab_env_id, cfg=isaac_env_cfg, render_mode="rgb_array").unwrapped
 
                 return env, sim_app

@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 __all__ = [
     "add_common_export_args",
     "create_graph_configs",
+    "configure_export_env",
     "finalize_export_args",
     "get_checkpoint_path",
     "is_two_tensor_lstm_state",
@@ -132,6 +133,25 @@ def run_export(
     return 0 if exported else 1
 
 
+def configure_export_env(env_cfg: Any) -> None:
+    """Select the explicit export step and omit training terms before environment construction.
+
+    Direct environments retain their own annotated step implementation.
+
+    Args:
+        env_cfg: Task configuration used to construct the export environment.
+    """
+    from isaaclab.envs import ManagerBasedRLEnvCfg
+
+    if isinstance(env_cfg, ManagerBasedRLEnvCfg):
+        from isaaclab.utils.leapp.export_annotator import step_for_export
+
+        env_cfg.step_fn = step_for_export
+        env_cfg.rewards = {}
+        env_cfg.terminations = {}
+        env_cfg.curriculum = {}
+
+
 def prepare_export_env(env: Any, args_cli: argparse.Namespace, *, required_obs_groups: set[str]) -> str:
     """Patch a Gymnasium environment for LEAPP tracing and return the name of its policy node.
 
@@ -149,13 +169,13 @@ def prepare_export_env(env: Any, args_cli: argparse.Namespace, *, required_obs_g
     # concrete environment classes and the LEAPP runtime load simulation modules, so import them
     # only after launch_simulation has initialized the selected backend
     from isaaclab.envs import ManagerBasedRLEnv
-    from isaaclab.utils.leapp import patch_env_for_export
+    from isaaclab.utils.leapp import ExportPatcher
     from isaaclab.utils.leapp.utils import ensure_env_spec_id
 
     policy_node_name = ensure_env_spec_id(env)
     if isinstance(env.unwrapped, ManagerBasedRLEnv):
         export_method = args_cli.export_method or "onnx-dynamo"
-        patch_env_for_export(env, export_method=export_method, required_obs_groups=required_obs_groups)
+        ExportPatcher(export_method, required_obs_groups=required_obs_groups).setup(env)
     elif args_cli.export_method is not None:
         raise ValueError(_EXPORT_METHOD_ERROR)
     return policy_node_name

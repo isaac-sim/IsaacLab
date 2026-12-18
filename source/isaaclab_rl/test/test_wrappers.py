@@ -59,7 +59,6 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
     cfg.episode_length_s = _EPISODE_STEPS * cfg.decimation * cfg.sim.dt
     cfg.seed = 42
     cfg.is_finite_horizon = finite_horizon
-    cfg.compute_final_obs = compute_final_obs
     if library in ("rsl_rl", "rl_games", "sb3") and task == "Isaac-Cartpole" and not finite_horizon:
         from isaaclab.managers import TerminationTermCfg
 
@@ -67,6 +66,15 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
             return (env.episode_length_buf >= _EPISODE_STEPS) & (torch.arange(env.num_envs, device=env.device) == 0)
 
         cfg.terminations.simultaneous_failure = TerminationTermCfg(func=simultaneous_failure)
+    if compute_final_obs:
+        from isaaclab.envs import ManagerBasedRLEnvCfg
+
+        from isaaclab_rl.entrypoints.common import rollout_step
+
+        if isinstance(cfg, ManagerBasedRLEnvCfg):
+            cfg.step_fn = rollout_step
+        else:
+            cfg.compute_final_obs = True
     with launch_simulation(cfg):
         env = gym.make(task, cfg=cfg)
         try:
@@ -83,7 +91,7 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
         ("rsl_rl", False, "Isaac-Cartpole", None, False),
         ("rsl_rl", True, "Isaac-Cartpole-Direct", None, True),
         ("rl_games", False, "Isaac-Cartpole", None, False),
-        ("sb3", False, "Isaac-Cartpole", None, False),
+        ("sb3", False, "Isaac-Cartpole", None, True),
         ("sb3", True, "Isaac-Cartpole-Direct", None, False),
         ("skrl", False, "Isaac-Cartpole-Direct", None, False),
         ("torchrl", False, "Isaac-Cartpole", None, True),

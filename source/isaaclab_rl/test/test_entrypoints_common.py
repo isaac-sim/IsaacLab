@@ -236,7 +236,7 @@ def test_normalize_task_name_removes_namespace(task: str, expected: str) -> None
 def test_create_isaaclab_env_uses_registered_torch_env_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """The shared factory preserves the existing Gym path when no frontend is selected."""
     expected_env = object()
-    env_cfg = object()
+    env_cfg = SimpleNamespace()
     calls: list[tuple[Any, ...]] = []
 
     def fake_make(task: str, **kwargs: Any) -> Any:
@@ -246,13 +246,17 @@ def test_create_isaaclab_env_uses_registered_torch_env_by_default(monkeypatch: p
     monkeypatch.setattr(rl_common.gym, "make", fake_make)
     args_cli = argparse.Namespace(video=False, frontend="torch")
 
-    env = create_isaaclab_env("Isaac-Test", env_cfg, args_cli, convert_marl_to_single_agent=False)
+    env = create_isaaclab_env(
+        "Isaac-Test", env_cfg, args_cli, convert_marl_to_single_agent=False, compute_final_obs=True
+    )
 
     assert env is expected_env
     assert len(calls) == 1
     assert calls[0][0] == "Isaac-Test"
     assert calls[0][1]["cfg"] is env_cfg
     assert "render_mode" not in calls[0][1]
+    # configurations other than manager-based ones request terminal observations through their field
+    assert env_cfg.compute_final_obs is True
 
 
 def test_create_isaaclab_env_uses_selected_warp_frontend(monkeypatch: pytest.MonkeyPatch) -> None:

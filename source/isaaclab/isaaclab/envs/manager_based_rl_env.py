@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
+from types import MethodType
 from typing import Any, ClassVar
 
 import gymnasium as gym
@@ -86,8 +87,12 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # initialize data and constants
         # -- set the framerate of the gym video recorder wrapper so that the playback speed of the
         #    produced video matches the simulation
-        self.metadata["render_fps"] = 1 / self.step_dt
+        self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
+        if self.cfg.step_fn is not None:
+            self.step = MethodType(self.cfg.step_fn, self)
+            # A custom step owns resets; the default step's Gym metadata no longer applies.
+            self.metadata.pop("autoreset_mode", None)
         logger.info("Completed setting up the environment...")
 
     """
@@ -205,8 +210,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         if self._physics_handles_actions is None:
             self._handle_physics_actions()
 
-        self.recorder_manager.record_pre_step()
-
         # Read once to avoid repeating the visualization settings lookup across physics substeps.
         needs_visualization_step = self.sim.needs_visualization_step
 
@@ -218,7 +221,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            self.recorder_manager.record_post_physics_decimation_step()
             # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
                 self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
@@ -234,8 +236,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.reset_time_outs = self.termination_manager.time_outs
         self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
 
-        self.recorder_manager.record_post_step()
-
         # External truncations belong to the transition, not the task outcomes used during reset.
         truncated = self.reset_time_outs
         if self.sim.consume_reset_request():
@@ -244,15 +244,11 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         else:
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
-            if self.cfg.compute_final_obs:
-                self.extras["final_obs"] = self.observation_manager.compute()
-            self.recorder_manager.record_pre_reset(reset_env_ids)
             self._reset_idx(reset_env_ids)
             self.sim.forward()
             if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
                     self.sim.step_visualization()
-            self.recorder_manager.record_post_reset(reset_env_ids)
 
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:
@@ -398,9 +394,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.extras["log"].update(info)
         # -- termination manager
         info = self.termination_manager.reset(env_ids)
-        self.extras["log"].update(info)
-        # -- recorder manager
-        info = self.recorder_manager.reset(env_ids)
         self.extras["log"].update(info)
 
         index_fill_(self.episode_length_buf, env_ids, 0)

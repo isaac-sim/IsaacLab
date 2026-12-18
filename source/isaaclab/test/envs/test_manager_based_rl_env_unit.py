@@ -7,17 +7,60 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import gymnasium as gym
 import numpy as np
 import pytest
 import torch
 
-from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedRLEnv
+from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv, ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.utils import replace
 
 pytestmark = pytest.mark.unit
+
+
+def configured_step(self, action):
+    self.common_step_counter += 1
+    return {"policy": action}, action.sum(dim=-1), self.reset_buf, self.reset_buf, {}
+
+
+def test_configured_step_owns_execution_per_environment(monkeypatch):
+    """A configured step receives its environment and bypasses the default stepping pipeline."""
+
+    def initialize_base(env, cfg):
+        env.cfg = cfg
+        env._is_closed = True
+        env.sim = SimpleNamespace(get_setting=lambda path: False)
+
+    monkeypatch.setattr(ManagerBasedEnv, "__init__", initialize_base)
+
+    cfg = ManagerBasedRLEnvCfg(
+        step_fn=configured_step, decimation=2, scene=InteractiveSceneCfg(num_envs=2, env_spacing=1.0)
+    )
+    cfg.sim.device = "cpu"
+    env = ManagerBasedRLEnv(cfg)
+    default_cfg = replace(cfg, step_fn=None)
+    default_env = ManagerBasedRLEnv(default_cfg)
+
+    action = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    observations, rewards, terminated, truncated, extras = env.step(action)
+
+    assert observations["policy"] is action
+    torch.testing.assert_close(rewards, torch.tensor([3.0, 7.0]))
+    assert not terminated.any() and not truncated.any()
+    assert extras == {}
+    assert env.common_step_counter == 1
+    assert default_env.common_step_counter == 0
+    assert default_env.step.__func__ is ManagerBasedRLEnv.step
+    assert "autoreset_mode" not in env.metadata
+    assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
+    from functools import partial
+
+    with pytest.raises(ValueError, match="module-level"):
+        replace(cfg, step_fn=partial(configured_step)).validate_config()
 
 
 def _make_env_with_policy_obs_terms(
@@ -196,13 +239,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         group = ObservationGroupCfg()
         group.value = ObservationTermCfg(func=lambda env: state)
         env.observation_manager = ObservationManager({"policy": group}, env)
-        env.recorder_manager = SimpleNamespace(
-            record_pre_step=lambda: None,
-            record_post_step=lambda: None,
-            record_post_physics_decimation_step=lambda: None,
-            record_pre_reset=lambda ids: None,
-            record_post_reset=lambda ids: torch.testing.assert_close((image if rendering else poses)[ids], state[ids]),
-        )
+        # a manager-based rollout declares the RL entry points' terminal-observation step
+        env.step = MethodType(pytest.importorskip("isaaclab_rl.entrypoints.common").rollout_step, env)
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
@@ -261,6 +299,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
     # External truncation must not change the task's own end reasons during reset.
+    # Only the default manager-based step honors a visualizer's reset request, and it keeps no terminal observations.
+    if env_kind == "manager":
+        env.step = MethodType(ManagerBasedRLEnv.step, env)
     for task_terminated, task_timeout in ((False, False), (True, False), (False, True)):
         done[:] = torch.tensor([task_terminated, False])
         timeout[:] = torch.tensor([task_timeout, False])
@@ -269,7 +310,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         calls.clear()
         _, _, terminated, truncated, _ = env.step(actions)
         for agent in agents:
-            torch.testing.assert_close(terminal(agent), torch.tensor([[31.0], [41.0]]))
+            if env_kind != "manager":
+                torch.testing.assert_close(terminal(agent), torch.tensor([[31.0], [41.0]]))
             torch.testing.assert_close(
                 terminated[agent] if agent else terminated, torch.tensor([task_terminated, False])
             )
@@ -283,6 +325,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         assert calls.count("render") == (3 if rendering else 0)
     # reset_to does the same for manager-based environments
     if env_kind == "manager":
+        env.step = MethodType(pytest.importorskip("isaaclab_rl.entrypoints.common").rollout_step, env)
         env.step(actions)
         assert "final_obs" in env.extras
         env.reset_to({}, None)

@@ -5,10 +5,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import MISSING
+from types import FunctionType
+from typing import TYPE_CHECKING
+
+import torch
 
 from ..utils import configclass
+from .common import VecEnvStepReturn
 from .manager_based_env_cfg import ManagerBasedEnvCfg
+
+if TYPE_CHECKING:
+    from .manager_based_rl_env import ManagerBasedRLEnv
 
 
 @configclass
@@ -19,6 +28,19 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     """The environment class constructed from this configuration."""
 
     # general settings
+    step_fn: Callable[[ManagerBasedRLEnv, torch.Tensor], VecEnvStepReturn] | str | None = None
+    """Function bound as the environment's ``step`` method during initialization.
+
+    The function receives the environment and a batch of actions and returns observations,
+    rewards, terminated flags, truncated flags, and extras. It owns the complete step,
+    including physics, counters, resets, observations, and any recorder calls.
+    Defaults to None, which uses the environment class's ``step`` implementation.
+    Use a module-level function or its ``module:qualname`` reference so configuration
+    dumps can reconstruct it. Bind runtime dependencies in the calling workflow,
+    rather than storing closures or partial functions in configuration.
+    Changing this setting after initialization does not rebind the method.
+    """
+
     is_finite_horizon: bool = False
     """Whether the learning task is treated as a finite or infinite horizon problem for the agent.
     Defaults to False, which means the task is treated as an infinite horizon problem.
@@ -39,22 +61,6 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     Note:
         The base :class:`ManagerBasedRLEnv` class does not use this flag directly. It is used by the environment
         wrappers to determine what type of done signal to send to the corresponding learning agent.
-    """
-
-    compute_final_obs: bool = False
-    """Whether to capture the terminal observation before a Same-Step autoreset and expose it.
-
-    Under Same-Step autoreset (see :attr:`~isaaclab.envs.ManagerBasedRLEnv.metadata`), an environment
-    that terminates is reset within the same :meth:`~isaaclab.envs.ManagerBasedRLEnv.step` call, so the
-    returned observation belongs to the *new* episode. When this flag is True, the observation is
-    computed once more *before* the reset and stored under ``extras["final_obs"]``, so wrappers can
-    report it as the true terminal observation for value bootstrapping.
-
-    Defaults to False, which preserves the previous behavior: no terminal observation is captured,
-    ``extras["final_obs"]`` is not populated, and the extra observation computation is skipped.
-
-    Note:
-        Currently consumed by the :class:`~isaaclab_rl.sb3.Sb3VecEnvWrapper` wrapper.
     """
 
     episode_length_s: float = MISSING
@@ -94,6 +100,12 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
 
     Please refer to the :class:`isaaclab.managers.CommandManager` class for more details.
     """
+
+    def validate_config(self):
+        """Require custom steps to have a reconstructible configuration reference."""
+        if self.step_fn is not None and not isinstance(self.step_fn, str):
+            if not isinstance(self.step_fn, FunctionType) or "<" in self.step_fn.__qualname__:
+                raise ValueError("step_fn must be a module-level function or a module:qualname string")
 
     def play_mode(self):
         """Adjust the configuration for interactive playback and policy inference.

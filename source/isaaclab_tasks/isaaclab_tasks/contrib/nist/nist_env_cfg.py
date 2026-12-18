@@ -205,6 +205,7 @@ class NISTEnvCfg(ManagerBasedRLEnvCfg):
     """NIST environment with reset-selectable assembly pairs."""
 
     class_type: type | str = "{DIR}.nist_env:NISTEnv"
+    step_fn = "{DIR}.nist_env:nist_step"
     scene: NISTSceneCfg = NISTSceneCfg()
     observations: NISTObservationsCfg = NISTObservationsCfg()
     events: NISTEventCfg = NISTEventCfg()

@@ -210,6 +210,7 @@ def _check_export_flow(
         )
     checkpoint = _CREATORS[backend](_CheckpointEnv(checkpoint_task, backend), agent_cfg, tmp_path)
     env_cfg = resolve_presets(load_cfg_from_registry(checkpoint_task, "env_cfg_entry_point"))
+    env_cfg.decimation = 3
     connected = backend == "rsl_rl" and task == MANAGER_TASK and not direct
     env = (
         _DirectTensorEnv(env_cfg, task=task, checkpoint_task=checkpoint_task, backend=backend)
@@ -280,7 +281,15 @@ def _check_export_flow(
             module.export_rsl_rl_agent(args, env_cfg, agent_cfg)
         assert not (tmp_path / task / f"{task}.onnx").exists()
         return
+    targets_before = len(env.scene["robot"].targets) if not direct else 0
     assert getattr(module, f"export_{backend}_agent")(args, env_cfg, agent_cfg)
+    if not direct:
+        assert env._sim_step_counter == 2 * env_cfg.decimation
+        assert env.common_step_counter == 2
+        assert len(env.scene["robot"].targets) - targets_before == 2 * env_cfg.decimation
+        assert "process_action" not in vars(env.action_manager)
+        assert "apply_action" not in vars(env.action_manager)
+        assert env_cfg.rewards == env_cfg.terminations == env_cfg.curriculum == {}
 
     artifact_dir = tmp_path / task
     pipeline = artifact_dir / f"{task}.yaml"

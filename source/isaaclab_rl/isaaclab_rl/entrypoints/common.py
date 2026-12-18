@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import gymnasium as gym
 import torch
@@ -38,6 +38,9 @@ from isaaclab.utils.dict import print_dict
 from isaaclab.utils.images import make_camera_output_grid, normalize_camera_output_for_display
 from isaaclab.utils.io import dump_yaml
 from isaaclab.utils.module import preserve_attribute
+
+if TYPE_CHECKING:
+    from isaaclab.envs import ManagerBasedRLEnv, VecEnvStepReturn
 
 logger = logging.getLogger(__name__)
 
@@ -522,12 +525,67 @@ Environment creation.
 """
 
 
+def rollout_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Step of a rollout that bootstraps from terminal observations, declared as the environment's ``step_fn``.
+
+    Before the ended episodes reset, ``extras["final_obs"]`` takes the observations they ended with.
+
+    Args:
+        env: Environment of the rollout.
+        action: Batched actions with shape (num_envs, action_dim).
+
+    Returns:
+        Observations, rewards, terminated and truncated flags, and extras of the transition.
+    """
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.action_manager.process_action(action.to(env.device))
+    if env._physics_handles_actions is None:
+        env._handle_physics_actions()
+    needs_visualization_step = env.sim.needs_visualization_step
+    steps_per_call = env.cfg.decimation if env._physics_handles_decimation else 1
+    for _ in range(env.cfg.decimation // steps_per_call):
+        env._sim_step_counter += steps_per_call
+        if not env._physics_handles_actions:
+            env.action_manager.apply_action()
+            env.scene.write_data_to_sim()
+        env.sim.step(visualize=False)
+        if env._sim_step_counter % env.cfg.sim.render_interval == 0 and needs_visualization_step:
+            env.sim.step_visualization(skip_app_pumping=not env.render_enabled)
+        env.scene.update(dt=env.physics_dt * steps_per_call)
+
+    env.episode_length_buf += 1
+    env.common_step_counter += 1
+    env.reset_buf = env.termination_manager.compute()
+    env.reset_terminated = env.termination_manager.terminated
+    env.reset_time_outs = env.termination_manager.time_outs
+    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
+
+    env_ids = env.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
+    if len(env_ids) > 0:
+        env.extras["final_obs"] = env.observation_manager.compute()
+        env._reset_idx(env_ids)
+        env.sim.forward()
+        if env.render_enabled and needs_visualization_step and env.has_rtx_sensors:
+            for _ in range(env.cfg.num_rerenders_on_reset):
+                env.sim.step_visualization()
+
+    env.command_manager.compute(dt=env.step_dt)
+    if "interval" in env.event_manager.active_terms:
+        env.event_manager.apply(mode="interval", dt=env.step_dt)
+    for recorder in env.video_recorders:
+        recorder.step()
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
+
+
 def create_isaaclab_env(
     task: str,
     env_cfg: Any,
     args_cli: argparse.Namespace,
     *,
     convert_marl_to_single_agent: bool,
+    compute_final_obs: bool = False,
 ) -> gym.Env:
     """Create the Isaac Lab Gymnasium environment.
 
@@ -536,6 +594,8 @@ def create_isaaclab_env(
         env_cfg: Isaac Lab environment config.
         args_cli: Parsed command-line arguments.
         convert_marl_to_single_agent: Whether to convert direct MARL environments to single-agent environments.
+        compute_final_obs: Whether the rollout consumer needs observations from before episode resets. A manager-based
+            task gets :func:`rollout_step` unless it declares its own ``step_fn``.
 
     Returns:
         The created Gymnasium environment.
@@ -548,6 +608,12 @@ def create_isaaclab_env(
             if not env_cfg.log_dir:
                 raise ValueError("Deployment USD export requires the training run's log_dir.")
             env_cfg.scene.export_usd_path = str(Path(env_cfg.log_dir).resolve() / "deployment.usda")
+    # a manager-based task that declares its own step owns its terminal observations
+    if compute_final_obs:
+        if not isinstance(env_cfg, ManagerBasedRLEnvCfg):
+            env_cfg.compute_final_obs = True
+        elif env_cfg.step_fn is None:
+            env_cfg.step_fn = rollout_step
     if args_cli.frontend == "torch":
         env = gym.make(task, cfg=env_cfg)
     else:

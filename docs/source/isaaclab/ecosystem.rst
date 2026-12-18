@@ -169,10 +169,9 @@ complementary patterns:
 
 * **Manager-based** environments defer every behavioral concern to typed, composable
   *manager* objects (``ObservationManager``, ``RewardManager``, ``TerminationManager``,
-  ``EventManager``, ``CurriculumManager``, ``CommandManager``, ``ActionManager``,
-  ``RecorderManager``). Each manager is driven by small, reusable MDP term functions that live
-  in :mod:`isaaclab.envs.mdp`. This makes it easy to mix and match terms across tasks and to
-  test individual components in isolation.
+  ``EventManager``, ``CurriculumManager``, ``CommandManager``, ``ActionManager``). Each manager
+  is driven by small, reusable MDP term functions that live in :mod:`isaaclab.envs.mdp`. This makes it
+  easy to mix and match terms across tasks and to test individual components in isolation.
 
 * **Direct** environments implement ``_get_observations``, ``_get_rewards``,
   ``_get_dones``, and ``_reset_idx`` directly in a subclass, similar to the Isaac Gym style.
