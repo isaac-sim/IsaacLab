@@ -201,15 +201,17 @@ def test_retarget_turns_the_device_action_into_the_columns_of_every_world(monkey
 def test_steps_start_a_control_step_apart_and_the_device_follows_the_first_world(monkeypatch):
     """Without a simulator: a step starts no sooner than one control step after the last one was due. A late step
     is not caught up with, while one that is a little late does not delay the next. The device is told of an
-    episode's start in the first world only. A wait ends the program once the last viewer closed, and a device
-    action that is not finite is refused. Closing lets go of the task, so the action serves the next one."""
+    episode's start in the first world only, also of one that started while the action did not run. A wait ends
+    the program once the last viewer closed, and a device action that is not finite is refused before
+    ``retarget`` can hide that. Closing lets go of the task, so the action serves the next one."""
     clock, running, posted = [0.0], [True], []
     device = Device([(torch.tensor([0.5]), RUNNING)])
     monkeypatch.setattr(isaaclab_teleop.teleop_input, "create_isaac_teleop_device", lambda cfg, **given: device)
     monkeypatch.setattr(isaaclab_teleop.teleop_input, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     sim = SimpleNamespace(device="cpu", visualizers=(), is_running=lambda: running[0])
     ctx = SimpleNamespace(scene_data=SimpleNamespace(sim=sim), num_worlds=2)
-    term = teleop_action(CFG, {"cart": mdp2.actions.joint_effort}).term
+    clamped = lambda action: action.clamp(-1.0, 1.0).repeat(2, 1)  # noqa: E731
+    term = teleop_action(CFG, {"cart": mdp2.actions.joint_effort}, retarget=clamped).term
 
     def poll(at: float, step: int, lengths: list[int]) -> torch.Tensor | None:
         """Poll the action at a time [s], where the step of this number starts with these episode lengths."""
@@ -226,15 +228,17 @@ def test_steps_start_a_control_step_apart_and_the_device_follows_the_first_world
     assert poll(0.0395, 3, [1, 2]) is not None  # A little late, which does not make the next one late
     assert poll(0.0485, 4, [2, 3]) is None and poll(0.049, 4, [2, 3]) is not None
     assert device.calls == ["enter", "start", "notify_reset", "notify_reset"]
+    assert poll(0.0595, 9, [3, 3]) is not None  # After steps of another stage of the task, in which an episode started
+    assert device.calls[-1] == "notify_reset" and len(device.calls) == 5
 
     device.frames = [(None, PAUSED)]
-    assert poll(0.07, 5, [3, 4]) is None
+    assert poll(0.07, 10, [4, 4]) is None
     running[0] = False
     with pytest.raises(SystemExit):
-        poll(0.08, 5, [3, 4])
-    device.frames = [(torch.tensor([float("nan")]), ENGAGED)]
-    with pytest.raises(ValueError, match="must be finite"):
-        poll(0.09, 5, [3, 4])
+        poll(0.08, 10, [4, 4])
+    device.frames = [(torch.tensor([float("inf")]), ENGAGED)]
+    with pytest.raises(ValueError, match="action of the device must be finite"):
+        poll(0.09, 10, [4, 4])
     term.close()
     assert device.calls[-1] == "exit" and not posted
     term.init(ctx, step_dt=0.01)  # The same simulation again, as nothing uses the action now

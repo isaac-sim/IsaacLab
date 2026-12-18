@@ -408,7 +408,7 @@ def test_replies_count_the_steps_that_ran_and_a_stop_ends_the_program_before_a_s
     """Without a simulator: a waiting task gives the command's action until its steps ran, counting a step only once
     its physics ran, and replies with what the agent observes after them. A stop ends the program at once, with no
     further action and nothing left for a later step. A task that closes after a command's last step still gives
-    its reply, with the observations after that step, and lets go of the task."""
+    its reply, with the observations after that step and the episode that ended in it, and lets go of the task."""
     agent, port = make_agent()
     task = Task(agent)
     with connect(port) as connection:
@@ -436,7 +436,20 @@ def test_replies_count_the_steps_that_ran_and_a_stop_ends_the_program_before_a_s
         task.term.close()
         reply, observations = read_message(connection)
         assert (reply["applied_steps"], reply["step"], reply["stopped"]) == (1, 1, True)
-        assert observations["joint_pos"].tolist() == [0.5, 0.5]
+        assert observations["joint_pos"].tolist() == [0.5, 0.5] and not reply["reset"]
+
+    agent, port = make_agent()
+    task = Task(agent)
+    with connect(port) as connection:
+        connection.sendall(encode_message({"op": "reset"}))
+        assert task.poll_until(lambda columns: columns is not None).tolist() == [[0.0], [0.0]]
+        task.run_step()
+        task.fields["time_out"].fill_(True)  # The step ended the episodes, as the termination of a reset does
+        task.fields["episode_length"].zero_()
+        task.term.close()
+        reply = read_message(connection)[0]
+        assert (reply["reset"], reply["stopped"], reply["episodes"], reply["step"]) == (True, True, 1, 1)
+        assert reply["last_episode"] == {"index": 0, "length": 1, "terminated": False, "time_out": True}
     task.term.init(task.ctx, step_dt=0.01)  # The same simulation again, as nothing uses the action now
 
 
