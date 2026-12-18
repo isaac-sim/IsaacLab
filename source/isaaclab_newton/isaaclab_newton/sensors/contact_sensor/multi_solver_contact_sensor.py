@@ -28,7 +28,21 @@ def _add_coupling_forces(
     body_wrenches: wp.array(dtype=wp.spatial_vector),
     solver_forces: wp.array2d(dtype=wp.vec3f),
 ):
-    """Add the coupling force on each sensor's body to the solver that is not the body's source solver."""
+    """Write the force that the other solver puts on each sensed body through the coupling.
+
+    Example: a robot's foot is moved by the rigid solver and stands on sand of the MPM solver. The coupled
+    solver reports the push of the sand on the foot. This kernel stores that push in the foot's row, in the
+    column of the MPM solver.
+
+    Args:
+        sensor_bodies: Model index of the body of each sensor. Shape is (num_sensors,).
+        sensor_source: For each sensor, the column of the solver that moves its body, or -1 if no solver of
+            the coupled solver moves it. Shape is (num_sensors,).
+        body_wrenches: Wrench [N, N·m] that the coupling puts on each body of the model, from the coupled
+            solver. Shape is (num_bodies,).
+        solver_forces: Force [N] on each sensor's body from each of the two solvers. The coupling force is
+            added to the column of the solver that does not move the body. Shape is (num_sensors, 2).
+    """
     sensor = wp.tid()
     if sensor_source[sensor] >= 0:
         solver_forces[sensor, 1 - sensor_source[sensor]] += wp.spatial_top(body_wrenches[sensor_bodies[sensor]])
@@ -42,7 +56,20 @@ def _add_source_contact_forces(
     contact_force: wp.array(dtype=wp.vec3),
     solver_forces: wp.array2d(dtype=wp.vec3f),
 ):
-    """Add a solver's contact force on each sensor's body, for the bodies whose source solver it is."""
+    """Write the force of the contacts that one solver resolves on the sensed bodies it moves.
+
+    Example: a robot's foot is moved by the rigid solver and stands on rigid ground. The rigid solver resolves
+    that contact. This kernel stores the contact force in the foot's row, in the column of the rigid solver.
+    Bodies that ``solver`` does not move are skipped: what it does to them is the coupling force.
+
+    Args:
+        row_sensors: Sensor of each row of ``contact_force``. Shape is (num_rows,).
+        sensor_source: For each sensor, the column of the solver that moves its body. Shape is (num_sensors,).
+        solver: Column of the solver that ``contact_force`` comes from.
+        contact_force: Total contact force [N] on each body that Newton's contact sensor found in this
+            solver's model. Shape is (num_rows,).
+        solver_forces: Force [N] on each sensor's body from each of the two solvers. Shape is (num_sensors, 2).
+    """
     row = wp.tid()
     sensor = row_sensors[row]
     if sensor_source[sensor] == solver:
@@ -56,7 +83,15 @@ def _store_solver_forces(
     total_force: wp.array(dtype=wp.vec3f),
     solver_forces_w: wp.array3d(dtype=wp.vec3f),
 ):
-    """Sum the solvers' forces into each sensor's total force and store them for the updated environments."""
+    """Add up the two solvers' forces for each sensor and copy the forces to the sensor data.
+
+    Args:
+        env_mask: Environments whose sensor data is updated in this call. Shape is (num_envs,).
+        solver_forces: Force [N] on each sensor's body from each solver. Shape is (num_envs * num_sensors, 2).
+        total_force: Sum over the solvers, which :class:`ContactSensor` turns into the net force, its history
+            and the air and contact times. Shape is (num_envs * num_sensors,).
+        solver_forces_w: The sensor data's copy of ``solver_forces``. Shape is (num_envs, num_sensors, 2).
+    """
     env, sensor = wp.tid()
     row = env * solver_forces_w.shape[1] + sensor
     total = wp.vec3f(0.0)
@@ -69,6 +104,7 @@ def _store_solver_forces(
 
 @wp.kernel
 def _reset_solver_forces(env_mask: wp.array(dtype=wp.bool), solver_forces_w: wp.array3d(dtype=wp.vec3f)):
+    """Set the per-solver forces of the reset environments to zero."""
     env, sensor, solver = wp.tid()
     if env_mask[env]:
         solver_forces_w[env, sensor, solver] = wp.vec3f(0.0)
@@ -76,17 +112,27 @@ def _reset_solver_forces(env_mask: wp.array(dtype=wp.bool), solver_forces_w: wp.
 
 @dataclass
 class _SourceContacts:
-    """A source solver that reports contact forces, with Newton's sensor for them."""
+    """What is needed to read the contact forces of one solver on the sensed bodies it moves."""
 
     solver_index: int
+    """Column of the solver in the per-solver forces."""
+
     sensor: SensorContact
+    """Newton's contact sensor on the solver's part of the model; it adds up the contact forces for each body."""
+
     row_sensors: wp.array
+    """Sensor of each row of the Newton sensor's total force."""
+
     observables: SolverBase.Observables
+    """The solver's outputs; its ``contact_f`` holds the force of each contact of the last step."""
 
 
 @dataclass
 class _SolverForceView:
-    """The part of Newton's contact sensor that :class:`ContactSensor` reads, filled from the solvers' forces."""
+    """Stand-in for Newton's contact sensor: the fields that :class:`ContactSensor` reads from it.
+
+    :class:`MultiSolverContactSensor` fills ``total_force`` with the sum of the solvers' forces.
+    """
 
     sensing_indices: list[int]
     total_force: wp.array
@@ -98,28 +144,29 @@ class _SolverForceView:
 
 
 class MultiSolverContactSensor(ContactSensor):
-    """A contact sensor for bodies that several solvers act on.
+    """A contact sensor for bodies under a coupled solver, where two solvers put force on one body.
 
-    A coupled solver (:class:`~isaaclab_newton.physics.coupling.CouplerCfg`) lets several solvers act on
-    each other: bodies of one solver touch the rigid ground of that solver and the material of another,
-    such as sand or snow of an MPM solver, or cloth, cables and soft bodies of a VBD solver. Newton's coupled
-    solvers do not report contact forces, so :class:`ContactSensor` cannot be used with them.
+    Under a coupled solver (:class:`~isaaclab_newton.physics.coupling.CouplerCfg`) every body is moved by one
+    solver, its source solver, and can also be pushed by the other solver. Example: a robot is moved by a
+    rigid solver (MJWarp) and walks over rigid ground and over sand of an MPM solver. Then a foot gets
 
-    This sensor reports the force that each solver of the coupled solver puts on each of its bodies
-    (:attr:`MultiSolverContactSensorData.solver_forces_w`, in the order of :attr:`solver_names`):
+    * a force from the rigid solver, its source solver: the contacts between the foot and the rigid ground,
+      which the rigid solver resolves itself;
+    * a force from the MPM solver: the push of the sand on the foot. No solver has this as a contact; the
+      coupled solver passes it from the MPM solver to the rigid solver (the proxy feedback of a proxy coupler,
+      or the contacts between entries of an ADMM coupler).
 
-    * from the body's source solver (the solver that owns and moves the body), the force of the contacts
-      that this solver resolves, such as a foot on rigid ground. It is zero for a solver that does not report
-      contact forces.
-    * from the other solver, the force it puts on the body through the coupling: the proxy feedback of a
-      proxy coupler, or the contacts between entries of an ADMM coupler.
+    Newton's coupled solvers do not report contact forces, so :class:`ContactSensor` cannot be used with them.
+    This sensor reports both forces for each of its bodies:
 
-    The net force is the sum over the solvers. Its history and the air and contact times follow from it, so
-    terms written for a contact sensor work on a coupled solver without change, also where some environments
-    hold a material and others only rigid ground.
+    * :attr:`MultiSolverContactSensorData.solver_forces_w`: the force from each solver, in the order of
+      :attr:`solver_names`. The force from a body's source solver is read from that solver's contact forces;
+      it is zero if the solver does not report contact forces.
+    * :attr:`MultiSolverContactSensorData.net_forces_w`: their sum. The history and the air and contact times
+      follow from the sum, so terms written for a contact sensor work on a coupled solver without change.
 
-    The sensor reports one force for each body and solver. The force therefore counts as normal force, has
-    no contact point, and cannot be split by filter object. The coupled solver must have two entries.
+    The sensor reports one force for each body and solver. The force therefore counts as normal force, has no
+    contact point, and cannot be split by filter object. The coupled solver must have two entries.
     """
 
     cfg: MultiSolverContactSensorCfg
@@ -177,7 +224,10 @@ class MultiSolverContactSensor(ContactSensor):
         self._data._solver_forces_w_ta = None
 
     def _find_solvers(self):
-        """Find the source solver of each sensor's body and ask the source solvers for their contact forces."""
+        """Look up which solver moves each sensed body and ask those solvers to report their contact forces.
+
+        Runs once, when the coupled solver has been built.
+        """
         backend = self._backend_manager.backend
         coupler = backend.solver_ops
         bodies = self._sensor_bodies.numpy()
