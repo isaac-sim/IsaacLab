@@ -119,7 +119,7 @@ def test_truncation_preserves_policy_fault_before_partial_reset() -> None:
     env._get_dones = lambda: (torch.zeros_like(timeouts), timeouts)
     actions = torch.zeros(2, 1)
 
-    # Noise scales the reading to 3 before drift adds 2 per observation, starting at reset.
+    # Noise scales the reading to 3. Drift adds 2 at reset and another 2 per control step.
     obs, _ = env.reset()
     torch.testing.assert_close(obs["policy"], torch.tensor([[5.0], [5.0]]))
     obs, *_ = env.step(actions)
@@ -131,3 +131,33 @@ def test_truncation_preserves_policy_fault_before_partial_reset() -> None:
     torch.testing.assert_close(extras["final_obs"]["policy"][0], torch.tensor([9.0]))
     torch.testing.assert_close(extras["final_obs"]["critic"][0], torch.tensor([1.0]))
     torch.testing.assert_close(obs["policy"], torch.tensor([[5.0], [9.0]]))
+
+
+def test_terminal_capture_does_not_freeze_a_continuing_environment() -> None:
+    """A new freeze must sample the continuing environment after its interval event."""
+    cfg = DirectRLEnvCfg(
+        decimation=1,
+        compute_final_obs=True,
+        events=True,
+        observation_fault_model=FaultModelCfg(faults=[FaultSpecCfg(kind="freeze", onset=1)]),
+    )
+    env = _make_env(cfg)
+    env.observation_fault_model = instantiate(cfg.observation_fault_model, num_envs=2, device="cpu")
+    state = torch.ones(2, 1)
+    env._get_observations = lambda: {"policy": state}
+    env.event_manager = SimpleNamespace(available_modes=["interval"], apply=lambda **kwargs: state.add_(10))
+    timeouts = torch.tensor([True, False])
+    env._get_dones = lambda: (torch.zeros_like(timeouts), timeouts)
+    actions = torch.zeros(2, 1)
+
+    env.reset()
+    obs, _, _, _, extras = env.step(actions)
+    # Environment 0 ends before the event. Environment 1 sees its first frozen sample afterwards.
+    torch.testing.assert_close(extras["final_obs"]["policy"][0], torch.tensor([1.0]))
+    torch.testing.assert_close(obs["policy"][1], torch.tensor([11.0]))
+
+    timeouts[:] = torch.tensor([False, True])
+    state.add_(5)
+    obs, _, _, _, extras = env.step(actions)
+    torch.testing.assert_close(extras["final_obs"]["policy"][1], torch.tensor([11.0]))
+    torch.testing.assert_close(obs["policy"][1], torch.tensor([26.0]))

@@ -447,7 +447,7 @@ class DirectRLEnv(gym.Env):
             truncated = truncated | ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
             if self.cfg.compute_final_obs:
-                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations(update_history=False))
             self._reset_idx(reset_env_ids)
         else:
             reset_env_ids = self._reset_envs_from_buffer()
@@ -682,8 +682,9 @@ class DirectRLEnv(gym.Env):
             # apply the same policy noise and faults as the returned obs so the
             # bootstrapped terminal value matches the distribution the policy is trained on.
             if self.cfg.compute_final_obs:
-                # copy, since resetting may update the task buffers that observations borrow
-                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+                # Read the full batch without freezing continuing rows before interval events.
+                # Copy the result since resets may overwrite borrowed task buffers.
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations(update_history=False))
             self._reset_idx(reset_env_ids)
         return reset_env_ids
 
@@ -743,13 +744,13 @@ class DirectRLEnv(gym.Env):
         """
         raise NotImplementedError(f"Please implement the '_apply_action' method for {self.__class__.__name__}.")
 
-    def _compute_observations(self) -> VecEnvObs:
+    def _compute_observations(self, *, update_history: bool = True) -> VecEnvObs:
         """Apply noise, then scheduled faults, to the policy observation only."""
         obs = self._get_observations()
         if self.cfg.observation_noise_model:
             obs["policy"] = self._observation_noise_model(obs["policy"])
         if self.observation_fault_model is not None:
-            obs["policy"] = self.observation_fault_model(obs["policy"])
+            obs["policy"] = self.observation_fault_model(obs["policy"], update_history=update_history)
         return obs
 
     @abstractmethod

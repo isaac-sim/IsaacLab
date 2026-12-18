@@ -6,6 +6,7 @@
 """Contracts for scheduled observation faults."""
 
 import json
+from pathlib import Path
 
 import pytest
 import torch
@@ -16,7 +17,7 @@ from isaaclab.utils.faults import FaultModel, FaultModelCfg, FaultSpecCfg
 pytestmark = pytest.mark.unit
 
 
-def test_freeze_and_partial_reset():
+def test_freeze_and_partial_reset() -> None:
     """A reset replaces only the selected environment's frozen reading, even for borrowed image data."""
     cfg = FaultModelCfg(faults=[FaultSpecCfg(kind="freeze", index_range=(1, 2))])
     model = FaultModel(cfg, num_envs=2, device="cpu")
@@ -34,24 +35,25 @@ def test_freeze_and_partial_reset():
     torch.testing.assert_close(image, torch.arange(10, 18, dtype=torch.float64).view_as(image))
 
 
-def test_dropout_window_and_recovery():
+def test_dropout_window_and_recovery() -> None:
     """Onset, duration and recovery count control steps, independent of the number of reads."""
     cfg = FaultModelCfg(faults=[FaultSpecCfg(kind="dropout", env_ids=[1], onset=1, duration=2, recovery=2)])
     model = FaultModel(cfg, num_envs=2, device="cpu")
     model.reset()
     for value in (6.0, 0.0, 0.0, 2.0, 4.0, 6.0):
         assert model.active.tolist() == [[False], [value != 6.0]]
-        torch.testing.assert_close(model(torch.full((2,), 6.0)), torch.tensor([6.0, value]))
+        for _ in range(2):
+            torch.testing.assert_close(model(torch.full((2,), 6.0)), torch.tensor([6.0, value]))
         model.advance()
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_schedule_replay_after_asynchronous_resets(device, tmp_path):
+def test_schedule_replay_after_asynchronous_resets(device: str, tmp_path: Path) -> None:
     """Changing the reset order must preserve per-episode draws and their recorded values."""
     cfg = FaultModelCfg(faults=[FaultSpecCfg(kind="dropout", onset=(1, 100), duration=(2, 101))])
     model = FaultModel(cfg, num_envs=3, device=device, seed=13, log_dir=str(tmp_path))
     model.reset()
-    first = model.onset.clone()
+    first = model.onset
     model.reset(torch.tensor([2, 0], device=device))
     replay = FaultModel(cfg, num_envs=3, device=device, seed=13)
     replay.reset()
@@ -60,7 +62,7 @@ def test_schedule_replay_after_asynchronous_resets(device, tmp_path):
     replay.reset([2])
     for actual, expected in ((model.onset, replay.onset), (model.duration, replay.duration)):
         torch.testing.assert_close(actual[[0, 2]], expected[[0, 2]])
-    assert not torch.equal(model.onset, first)
+    assert model.episode_count.tolist() == [1, 0, 1]
     torch.testing.assert_close(model.onset[1], first[1])
     header, initial, reset = [json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()]
     assert header["model"]["faults"][0]["onset"] == [1, 100]
@@ -77,23 +79,43 @@ def test_schedule_replay_after_asynchronous_resets(device, tmp_path):
     torch.testing.assert_close(model.onset, first)
     model.seed(14)
     model.reset()
-    assert not torch.equal(model.onset, first)
+    fresh = FaultModel(cfg, num_envs=3, device=device, seed=14)
+    fresh.reset()
+    torch.testing.assert_close(model.onset, fresh.onset)
+    torch.testing.assert_close(model.duration, fresh.duration)
 
 
-def test_nominal_control(tmp_path):
-    """A recorded null spec leaves readings and policy randomness untouched."""
+def test_schedule_inspection_cannot_change_faults_or_episode_numbers() -> None:
+    """Editing inspection snapshots leaves active faults and subsequent reset bookkeeping intact."""
+    model = FaultModel(FaultModelCfg(faults=[FaultSpecCfg(kind="dropout", duration=1)]), 2, "cpu")
+    model.reset()
+    model.onset[0] = 2
+    model.duration[1] = 0
+    model.episode_count.fill_(99)
+    torch.testing.assert_close(model(torch.ones(2)), torch.zeros(2))
+    model.reset([1])
+    assert model.episode_count.tolist() == [0, 1]
+
+
+def test_nominal_control(tmp_path: Path) -> None:
+    """A null spec records episode boundaries without changing readings or policy randomness."""
     model = FaultModel(FaultModelCfg(), num_envs=2, device="cpu", log_dir=str(tmp_path))
     data = torch.randn(2, 3)
     state = torch.get_rng_state()
     model.reset()
     model.advance()
+    model.reset([1])
     torch.testing.assert_close(model(data), data)
     assert model.active.shape == (2, 0)
     assert torch.equal(torch.get_rng_state(), state)
-    assert json.loads(next(tmp_path.glob("*.jsonl")).read_text())["model"]["faults"] == []
+    assert model.episode_count.tolist() == [0, 1]
+    header, initial, reset = [json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()]
+    assert header["model"]["faults"] == []
+    assert initial["episode"] == [0, 0]
+    assert reset == {"seed": 0, "env_ids": [1], "episode": [1], "onset": [[]], "duration": [[]]}
 
 
-def test_invalid_schedule_and_components():
+def test_invalid_schedule_and_components() -> None:
     """Invalid time ranges and silently truncated component slices would change the evaluation."""
     with pytest.raises(ValueError, match="duration"):
         FaultModel(FaultModelCfg(faults=[FaultSpecCfg(kind="dropout", duration=(5, 2))]), 2, "cpu")

@@ -346,13 +346,16 @@ steps. Cartpole runs at 60 policy steps per second and the reset observation is 
 The mask counts only the first episode in each environment, including its final reward.
 Faults apply in list order after noise to the floating-point ``policy`` tensor, including the
 terminal observation in ``extras["final_obs"]`` when enabled. Critic observations stay unchanged.
+Terminal capture reuses frozen readings without starting a freeze in a continuing environment.
 Inspect ``env.unwrapped.observation_fault_model.active`` during the rollout to see which faults are
-active in each environment without passing that information to the policy.
+active in each environment without passing that information to the policy. The model's
+``episode_count``, ``onset`` and ``duration`` properties return independent snapshots.
 
 For intermittent faults, use inclusive ranges such as ``onset=(30, 90)`` and ``duration=(10, 30)``.
 The seed, environment ID and episode number determine each draw, so resetting other environments
-does not change it. Setting ``log_dir`` records the specifications and the schedules drawn at reset
-in ``observation_faults.jsonl``. This copies schedule data to the host at reset.
+does not change it. Setting ``log_dir`` writes the specification and one record per nonempty reset
+batch to ``observation_faults.jsonl``. In the nominal run, each reset record lists the environments
+that reset, their episode numbers and empty timing lists. Recording copies data to the host at reset.
 
 
 In this tutorial, we learnt how to create a direct workflow task environment for reinforcement learning. We declared
