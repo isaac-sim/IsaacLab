@@ -101,7 +101,7 @@ def teleop_action(
         retarget: Called with the device's action, a tensor of shape ``(device_dim,)``, and the ``inputs`` that it
             names; returns the columns of the named actions for every world, shape ``(num_worlds, columns)``, or
             None to pass the frame over, which makes the step wait for the next one. Without it, every world gets
-            the device's action as it is. Either way the columns must be finite.
+            the device's action as it is. The device's action and the columns must be finite.
         start_active: Whether the operator controls the task from the first step. Otherwise the step waits until
             the operator engages, unless ``cfg`` says that teleoperation is active by default. With None, the
             operator of a desktop device does, and the operator of a headset starts from it.
@@ -170,7 +170,7 @@ class _CaptureInput:
         self._sim: SimulationContext | None = None  # The simulation of the task that the action is part of
         self._device: IsaacTeleopDevice | None = None
         self._active = True  # Whether the operator has not paused
-        self._reset_step = -1  # The step whose episode start the device was last told of
+        self._episode_start: int | None = None  # The step at which the episode began that the device was told of
         self._last: torch.Tensor | None = None  # The action that the task last got, for a step without a frame
 
     def bind(self, ctx: mdp2.TermContext, step_dt: float) -> None:
@@ -190,7 +190,7 @@ class _CaptureInput:
         """Create the device and start its session."""
         if self._device is not None:
             raise RuntimeError("This teleop action still runs in an environment that was not closed.")
-        self._active, self._reset_step, self._due = self._cfg.teleoperation_active_default, -1, 0.0
+        self._active, self._episode_start, self._due = self._cfg.teleoperation_active_default, None, 0.0
         self._last = None
         headset = self.headset
         # With a headset, the device reads the operator through the session that presents the task.
@@ -214,12 +214,14 @@ class _CaptureInput:
             return None
         device, headset = self._device, self.headset
         episode_length, step = inputs["episode_length"], int(inputs["steps"].flatten()[0])
-        started = bool(episode_length[0] == 0)
-        if step != self._reset_step and started:
-            # The first world started an episode: the retargeters start over, once however often the step polls.
-            # The worlds share the device, so the episodes of the others do not restart it. So does the anchor
-            # of a headset, which gets its pose from the scene that the session takes next.
-            self._reset_step = step
+        episode_start = step - int(episode_length[0])
+        started = episode_start != self._episode_start
+        if started:
+            # The first world started an episode, also if it did while this action did not run, as in a later
+            # stage of a task: the retargeters start over, once however often the step polls. The worlds share
+            # the device, so the episodes of the others do not restart it. So does the anchor of a headset,
+            # which gets its pose from the scene that the session takes next.
+            self._episode_start = episode_start
             device.notify_reset()
         if headset is not None:
             # The headset is offered the scene every control step also while the step waits, for the operator or
@@ -240,6 +242,8 @@ class _CaptureInput:
             columns = self._last
         elif not self._active or action is None:
             columns = None
+        elif not torch.isfinite(action).all():
+            raise ValueError("The action of the device must be finite.")  # Before 'retarget' can hide that
         elif self._retarget is None:
             columns = action.repeat(episode_length.shape[0], 1)
         else:
@@ -250,7 +254,7 @@ class _CaptureInput:
                 raise SystemExit(0)  # The last viewer closed while the step waited, which no later step could see
             return None
         if not torch.isfinite(columns).all():
-            raise ValueError("The action of the device, or what 'retarget' returned for it, must be finite.")
+            raise ValueError("The action that 'retarget' returned must be finite.")
         if headset is None:
             self._due = self._after(now)
         self._last = columns

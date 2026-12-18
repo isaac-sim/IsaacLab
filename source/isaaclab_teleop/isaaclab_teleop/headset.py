@@ -132,7 +132,7 @@ class Headset:
 
         Args:
             step: The task's step counter.
-            started: Whether the first world started an episode where this step starts.
+            started: Whether the first world started an episode since the action was last called.
         """
         presentation = self._presentation
         if presentation.session.shutdown_requested:
