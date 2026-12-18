@@ -99,7 +99,7 @@ jobs:
     runs-on: [self-hosted, arm64]
     needs: [changes]
     if: needs.changes.outputs.should_run == 'true'
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v6
       with:
@@ -141,26 +141,6 @@ jobs:
         # The Spark runner is long-lived self-hosted with no ECR, so its local
         # deps-cache tags accumulate; evict ones older than 14 days each run.
         evict-stale-cache: "true"
-
-    - name: Set up uv for codec inspection
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        enable-cache: false
-
-    - name: Inspect all ARM image layers for FFmpeg and libav
-      shell: bash
-      run: |
-        uv run --no-project --with zstandard==0.25.0 python tools/check_bundled_ffmpeg.py \
-          --image "${{ steps.image_tag.outputs.ci_image_tag }}" \
-          --output bundled-ffmpeg-arm64.json
-
-    - name: Upload ARM codec inspection
-      if: always()
-      uses: actions/upload-artifact@v7
-      with:
-        name: bundled-ffmpeg-arm64
-        path: bundled-ffmpeg-arm64.json
-        if-no-files-found: warn
 
     - name: Resolve OV runtime pins from pyproject
       uses: ./.github/actions/resolve-ov-pins
@@ -220,57 +200,3 @@ jobs:
         name: arm-ci-reports
         path: reports/
         retention-days: 7
-
-  arm-kit-codecs:
-    name: Kit codec inspection
-    runs-on: [self-hosted, arm64]
-    needs: [changes]
-    if: needs.changes.outputs.should_run == 'true'
-    timeout-minutes: 90
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-
-    - name: Resolve Kit image pins
-      id: kit_pins
-      shell: bash
-      run: |
-        set -euo pipefail
-        config=.github/workflows/config.yaml
-        image="$(awk '$1 == "isaacsim_image_name:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
-        tag="$(awk '$1 == "isaacsim_image_tag:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
-        test -n "$image" && test -n "$tag"
-        echo "image=$image" >> "$GITHUB_OUTPUT"
-        echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-    - name: Build Kit image (linux/arm64)
-      uses: ./.github/actions/docker-build
-      with:
-        image-tag: isaac-lab-codec-ci:${{ github.run_id }}-${{ github.run_attempt }}-kit-arm64
-        isaacsim-base-image: ${{ steps.kit_pins.outputs.image }}
-        isaacsim-version: ${{ steps.kit_pins.outputs.tag }}
-        dockerfile-path: docker/Dockerfile.base
-        platform: linux/arm64
-        evict-stale-cache: "true"
-
-    - name: Set up uv for codec inspection
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        enable-cache: false
-
-    - name: Inspect all ARM Kit image layers for FFmpeg and libav
-      shell: bash
-      run: |
-        uv run --no-project --with zstandard==0.25.0 python tools/check_bundled_ffmpeg.py \
-          --image "isaac-lab-codec-ci:${{ github.run_id }}-${{ github.run_attempt }}-kit-arm64" \
-          --output bundled-ffmpeg-kit-arm64.json
-
-    - name: Upload ARM Kit codec inspection
-      if: always()
-      uses: actions/upload-artifact@v7
-      with:
-        name: bundled-ffmpeg-kit-arm64
-        path: bundled-ffmpeg-kit-arm64.json
-        if-no-files-found: warn

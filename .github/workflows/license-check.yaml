@@ -321,13 +321,6 @@ jobs:
 
         : > bundled-components.tsv
 
-    - name: Inspect all image layers for embedded FFmpeg and libav
-      shell: bash
-      run: |
-        uv run --no-project --with zstandard==0.25.0 python tools/check_bundled_ffmpeg.py \
-          --image "${{ steps.config.outputs.image_tag }}" \
-          --output bundled-ffmpeg-inspection.json
-
     - name: Check licenses against policy and exceptions
       shell: bash
       run: |
@@ -630,7 +623,6 @@ jobs:
           trivy-isaaclab-licenses.json
           bundled-components.tsv
           bundled-ffmpeg-inspection.txt
-          bundled-ffmpeg-inspection.json
           docker-license-summary.md
         if-no-files-found: warn
         retention-days: 14

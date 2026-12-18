@@ -47,16 +47,9 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/tools-tests.yml
 
-      - name: Install native archive test tools
-        run: |
-          if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends 7zip libarchive13t64
-          fi
-
       # These tests run without Isaac Sim; flaky and pytest-xdist enable retry and parallel crash tests.
       - name: Install test dependencies
-        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml jsonschema zstandard==0.25.0
+        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml jsonschema
 
       - name: Run tools tests
         env:
@@ -64,7 +57,6 @@ jobs:
           PYTHONPATH: tools
         # Explicit files avoid tests that need Isaac Sim; --noconftest prevents the full-suite orchestrator from running.
         run: python3 -m pytest tools/test_crash_journal.py tools/test_file_scheduler.py
-          tools/test_check_bundled_ffmpeg.py
           .github/actions/_lib/test_registry_credential_fallback.py
           .github/actions/_lib/test_performance_workflow.py
           .github/actions/upload-omni-github-test-results/test_junit_to_omni_github_results.py -v --noconftest

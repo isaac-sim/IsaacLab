@@ -65,7 +65,6 @@ jobs:
           ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
           ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
           ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
-          ^tools/check_bundled_ffmpeg\.py$ :: Bundled codec inspection
           ^\.github/workflows/kitless-docker\.yml$ :: This workflow file
           ^\.github/actions/detect-changes/ :: Change-detection action
           ^\.github/actions/_lib/compute-deps-hash/ :: Dependency-cache identity
