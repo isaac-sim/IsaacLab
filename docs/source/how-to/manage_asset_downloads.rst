@@ -119,11 +119,16 @@ with ``curl`` can return HTTP 403 because it bypasses the profile's CDN routing.
 Downloads fail behind HTTPS inspection
 --------------------------------------
 
-The asset client trusts only its bundled certificate authorities, so a proxy or antivirus web shield
-that re-signs HTTPS traffic makes downloads fail with
+If a proxy or antivirus web shield re-signs HTTPS traffic using a certificate authority (CA)
+that the asset client does not trust, downloads can fail with
 ``RuntimeError: Unable to copy file: 'https://omniverse-content-production.s3-us-west-2.amazonaws.com/...'``.
-The error names the storage URL, but files come from the profile's CDN. Exclude from inspection only
-the hosts your workflow uses: ``dcb18d6mfegct.cloudfront.net`` for the ``us`` profile (the default),
+The error names the storage URL, but files come from the profile's CDN.
+
+Before starting Isaac Lab, set ``SSL_CERT_FILE`` to the path of a PEM file containing the CA
+certificate used for HTTPS inspection. The asset client trusts this CA in addition to its bundled CAs.
+
+If you cannot provide the CA certificate, exclude only the hosts your workflow uses from inspection:
+``dcb18d6mfegct.cloudfront.net`` for the ``us`` profile (the default),
 ``assets.simready.cn`` for the ``china`` profile, and ``raw.githubusercontent.com`` for
 :attr:`~isaaclab.utils.assets.NEWTON_ASSET_DIR`. Alternatively, set ``ISAACSIM_ASSET_ROOT`` and
 ``NEWTON_ASSET_DIR`` to local copies of the Isaac and Newton assets.
