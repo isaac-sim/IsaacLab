@@ -799,6 +799,8 @@ class OVRTXRenderer(BaseRenderer):
                     defer_render_copies=share_ovstage,
                 )
             )
+        # OVRTXBackend has no simulation context, so the renderer supplies the initial physics time.
+        # The registry passes it only at engine creation, preserving the clock when another renderer joins.
         self.backend = self._sim.get_or_create_backend(
             backend_cfg, initial_simulation_time=self._sim.backend_manager.get_simulation_time()
         )
