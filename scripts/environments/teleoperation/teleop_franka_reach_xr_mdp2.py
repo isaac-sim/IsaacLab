@@ -42,6 +42,9 @@ from isaaclab_rl.entrypoints import run_zero_agent_cli  # noqa: E402
 
 TASK_ID = "Isaac-Reach-Franka-XR-MDP2"
 DAMPING = 0.05  # Of the least-squares step, which keeps the joints slow near a singular pose
+UNTRACKED = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+"""What the pipeline gives until the controller is tracked, at its start and after every reset: no pose, which
+is not the pose of a tracked controller, whose orientation the pipeline turns by a quarter."""
 
 
 def controller_pose_pipeline():
@@ -71,12 +74,15 @@ def controller_pose_pipeline():
 
 def arm_action(
     pose: torch.Tensor, robot: Articulation, joint_ids: torch.Tensor, body_ids: torch.Tensor
-) -> torch.Tensor:
-    """Return the task's arm action that moves the hand towards the pose of the controller.
+) -> torch.Tensor | None:
+    """Return the task's arm action that moves the hand towards the pose of the controller, or None, which makes
+    the step wait, while the controller has not been tracked since the start or the last reset.
 
     The task's action is a joint position, so the difference between the pose [m, xyzw] and the hand's, in the world
-    frame, becomes a change of the joint positions by one damped least-squares step.
+    frame, becomes a change of the joint positions by one damped least-squares step, within the joints' limits.
     """
+    if pose.tolist() == list(UNTRACKED):
+        return None  # Not a pose to reach for: it is the origin of the world, far from where the hand is
     hand = robot.data.body_link_pose_w.torch[:, body_ids[0]]
     target = pose.expand(len(hand), 7)
     error = torch.cat(math_utils.compute_pose_error(hand[:, :3], hand[:, 3:7], target[:, :3], target[:, 3:7]), dim=-1)
@@ -84,8 +90,9 @@ def arm_action(
     jacobian = robot.data.body_link_jacobian_w.torch[:, body_ids[0] - 1][:, :, joint_ids]
     gram = jacobian @ jacobian.mT + DAMPING**2 * torch.eye(6, device=pose.device)
     step = (jacobian.mT @ torch.linalg.solve(gram, error.unsqueeze(-1))).squeeze(-1)
-    joint_pos = robot.data.joint_pos.torch[:, joint_ids]
-    return (joint_pos + step - robot.data.default_joint_pos.torch[:, joint_ids]) / TASK.actions["arm_action"].scale
+    limits = robot.data.joint_pos_limits.torch[:, joint_ids]
+    target = torch.clamp(robot.data.joint_pos.torch[:, joint_ids] + step, limits[..., 0], limits[..., 1])
+    return (target - robot.data.default_joint_pos.torch[:, joint_ids]) / TASK.actions["arm_action"].scale
 
 
 @configclass
