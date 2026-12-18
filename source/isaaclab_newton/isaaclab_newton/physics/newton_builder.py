@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 
 import numpy as np
@@ -180,6 +181,39 @@ def usd_schema_resolvers(cfg: NewtonSolverCfg | None) -> list[SchemaResolver]:
     ):
         resolvers.append(SchemaResolverMjc())
     return resolvers
+
+
+def _prim_path_pattern(prim_paths: Sequence[str]) -> re.Pattern[str]:
+    """Pattern of the prims at or below ``prim_paths``, whole-path regular expressions."""
+    return re.compile(f"(?:{'|'.join(prim_paths)})(?:/.*)?")
+
+
+def add_prim_path_shape_group(builder: ModelBuilder, prim_paths: Sequence[str], flags: ShapeFlags) -> str:
+    """Make the shapes at or below ``prim_paths`` that have any of ``flags`` a shape group that queries can select.
+
+    The shared shape BVH holds the group's shapes, and ray casts and cameras limited to the group skip the others.
+    Equal paths and flags share one group.
+
+    Args:
+        builder: Builder of the model the queries run on, before it is finalized.
+        prim_paths: Prim path expressions, matched like :func:`~isaaclab.sim.utils.find_matching_prims`.
+        flags: Shape flags a shape needs any of.
+
+    Returns:
+        Name of the group, the ``shape_group`` of the Newton queries.
+    """
+    name = f"{flags.name}:{'|'.join(prim_paths)}"
+    if name not in builder.default_bvh_cfg.shape_groups:
+        builder.add_shape_group(name, shapes=_prim_path_pattern(prim_paths), flags=flags)
+        builder.default_bvh_cfg.shape_groups += (name,)
+    return name
+
+
+def unmatched_prim_paths(model: Model, prim_paths: Sequence[str], flags: ShapeFlags) -> list[str]:
+    """Expressions of ``prim_paths`` without a shape of a finalized ``model`` that has any of ``flags``."""
+    shape_flags = model.shape_flags.numpy()
+    labels = [label for label, shape_flag in zip(model.shape_label, shape_flags, strict=True) if shape_flag & flags]
+    return [path for path in prim_paths if not any(map(_prim_path_pattern([path]).fullmatch, labels))]
 
 
 def create_builder(physics_cfg: NewtonCfg | None = None, up_axis: str | None = None, **kwargs) -> ModelBuilder:

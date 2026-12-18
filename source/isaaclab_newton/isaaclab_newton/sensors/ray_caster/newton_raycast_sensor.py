@@ -16,6 +16,7 @@ from isaaclab.sensors.ray_caster.base_ray_caster import BaseRayCaster
 from isaaclab.utils.warp import ProxyArray
 
 from ...physics import NewtonBuilderCfg, newton_backend
+from ...physics.newton_builder import add_prim_path_shape_group, unmatched_prim_paths
 from .newton_raycast_sensor_cfg import NewtonRaycastSensorCfg
 from .newton_raycast_sensor_data import NewtonRaycastSensorData
 
@@ -61,11 +62,12 @@ def _resolve_bvh_hits_kernel(
 
 
 class NewtonRaycastSensor(BaseRayCaster):
-    """Ray-cast sensor that queries the whole Newton scene through the model's shape BVH.
+    """Ray-cast sensor that queries the Newton scene through the model's shape BVH.
 
-    Rays are cast with :func:`newton.intersect_ray` against every collision
-    shape in the sensor's own world plus the global world (e.g. terrain), so
-    dynamic bodies are hit without configuring target meshes. The full update
+    Rays are cast with :func:`newton.intersect_ray` against the collision shapes
+    at or below :attr:`~isaaclab.sensors.RayCasterCfg.mesh_prim_paths`, or every
+    collision shape when it is empty, in the sensor's own world plus the global
+    world (e.g. terrain), so dynamic bodies are hit too. The full update
     (sensor pose, ray transform, BVH query, hit resolve) uses a sensor-owned
     CUDA graph and the registry-owned model's shared acceleration structures.
     """
@@ -78,7 +80,13 @@ class NewtonRaycastSensor(BaseRayCaster):
             raise ValueError(f"max_distance must be positive, received {cfg.max_distance}.")
         super().__init__(cfg, sim)
         builder = self._sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=self._sim.cfg.physics))
-        builder.default_bvh_cfg.shape_flags |= newton.ShapeFlags.COLLIDE_SHAPES
+        self._shape_group = None
+        if cfg.mesh_prim_paths:
+            self._shape_group = add_prim_path_shape_group(
+                builder, cfg.mesh_prim_paths, newton.ShapeFlags.COLLIDE_SHAPES
+            )
+        else:
+            builder.default_bvh_cfg.shape_flags |= newton.ShapeFlags.COLLIDE_SHAPES
         self._data = NewtonRaycastSensorData()
         self._graph = None
 
@@ -110,6 +118,12 @@ class NewtonRaycastSensor(BaseRayCaster):
     def _initialize_impl(self) -> None:
         super()._initialize_impl()
         self.backend = self._backend_manager.backend
+        if self._shape_group is not None and (
+            unmatched := unmatched_prim_paths(
+                self.backend.model, self.cfg.mesh_prim_paths, newton.ShapeFlags.COLLIDE_SHAPES
+            )
+        ):
+            raise RuntimeError(f"No collision shapes found for ray casting at mesh_prim_paths {unmatched}.")
         self._transform_mapping = self._scene_data_provider.create_mapping(list(self.backend.model.body_label))
         ray_count = self._num_envs * self.num_rays
         self._ray_starts_w_ta = ProxyArray(self._ray_starts_w)
@@ -137,6 +151,7 @@ class NewtonRaycastSensor(BaseRayCaster):
             ray_directions=self._ray_directions_w_flat,
             ray_worlds=self._ray_worlds,
             enable_global_world=not bool(getattr(self.cfg, "global_world_only", False)),
+            shape_group=self._shape_group,
             out_dist=self._hit_dist,
             out_normal=self._hit_normal,
         )

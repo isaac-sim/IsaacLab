@@ -46,6 +46,15 @@ class NewtonWarpRendererCfg(RendererCfg):
     enable_backface_culling: bool = False
     """Cull back-facing triangles."""
 
+    visible_prim_paths: list[str] = []
+    """Prim path expressions of the geometry the cameras see; empty sees every visible shape.
+
+    Each expression is matched against whole prim paths like
+    :func:`~isaaclab.sim.utils.find_matching_prims`, and selects the visible shapes at or below
+    the prims it matches. Cameras that see different geometry need different renderer
+    configurations, which share one scene.
+    """
+
     max_distance: float = 1000.0
     """Maximum ray distance [m].
 
@@ -148,8 +157,8 @@ class NewtonWarpRendererCfg(RendererCfg):
 class NewtonOptixRendererCfg(NewtonWarpRendererCfg):
     """Configuration for the Newton OptiX renderer, which ray traces in hardware on RTX GPUs.
 
-    Requires the ``optix`` extra. It does not support particles or deformable surfaces, and it
-    ignores :attr:`use_cuda_graph`.
+    Requires the ``optix`` extra. It does not support particles, deformable surfaces or
+    :attr:`visible_prim_paths`, and it ignores :attr:`use_cuda_graph`.
     """
 
     renderer_type: str = "newton_optix"

@@ -18,11 +18,12 @@ to measure terrain height around the robot.
 The single-mesh :class:`~sensors.RayCaster` implementation depends on the physics
 backend. With PhysX and OV PhysX, configured meshes are loaded into `Warp <https://nvidia.github.io/warp/>`_
 when the sensor initializes and must remain static. With Newton, the sensor
-queries the live scene BVH and therefore sees every collision shape in its
-environment, global terrain, and dynamic bodies. Newton ignores
-:attr:`~sensors.RayCasterCfg.mesh_prim_paths`; use
-:class:`isaaclab_newton.sensors.NewtonRaycastSensorCfg` to make that behavior
-explicit and to access Newton-specific options.
+queries the live scene BVH and hits the collision shapes at or below
+:attr:`~sensors.RayCasterCfg.mesh_prim_paths`, static or dynamic, in its
+environment and the global terrain; an empty list hits every collision shape. Use
+:class:`isaaclab_newton.sensors.NewtonRaycastSensorCfg` to access Newton-specific
+options. Newton cameras limit their geometry the same way with
+:attr:`isaaclab_newton.renderers.NewtonWarpRendererCfg.visible_prim_paths`.
 
 For explicitly selected moving geometry, :class:`~sensors.MultiMeshRayCaster` and
 :class:`~sensors.MultiMeshRayCasterCamera` load their target meshes once and bind

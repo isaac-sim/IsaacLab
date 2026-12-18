@@ -20,12 +20,16 @@ if TYPE_CHECKING:
 class NewtonRaycastSensorCfg(RayCasterCfg):
     """Configuration for the Newton BVH ray-cast sensor.
 
-    Unlike :class:`~isaaclab.sensors.RayCasterCfg`, no target meshes are
-    configured: rays are cast against every collision shape in the Newton
-    scene through the model's shape BVH, including dynamic bodies.
+    Rays are cast through the model's shape BVH against the collision shapes at or
+    below :attr:`mesh_prim_paths`, including those of dynamic bodies.
     """
 
     class_type: type[NewtonRaycastSensor] | str = "{DIR}.newton_raycast_sensor:NewtonRaycastSensor"
 
     mesh_prim_paths: list[str] = []
-    """Unused. Rays hit every shape in the Newton scene BVH."""
+    """Prim path expressions of the geometry the rays hit; empty hits every collision shape.
+
+    Each expression is matched against whole prim paths like
+    :func:`~isaaclab.sim.utils.find_matching_prims`, and selects the collision shapes at or below
+    the prims it matches, static or dynamic.
+    """
