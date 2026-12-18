@@ -611,6 +611,38 @@ Porting from Arena
      - :func:`~isaaclab_experimental.mdp2.compose`, and :func:`~isaaclab_experimental.mdp2.rename` for a part twice
 
 
+USD layouts
+-----------
+
+A USD layout is a file whose rigid bodies and articulations are the objects a task acts on, optionally with a
+randomization contract (``usd_randomizer``) that says how they vary: where they are placed, how far their joints are
+open, the conditions every layout keeps, such as settled and stable, and their masses.
+:func:`~isaaclab_experimental.mdp2.usd_layout.usd_layout` returns a task part that brings the file into every world,
+with an entity per rigid body or articulation named by its path (``Shelf/Mug`` is ``Shelf_Mug``). An articulation is
+a prim with the articulation root API above revolute or prismatic joints. Task parts may bring scene entities (``TaskCfg.entities``), which
+:func:`~isaaclab_experimental.mdp2.compose` merges as it merges uses, so a layout binds to any task with
+:func:`~isaaclab_experimental.mdp2.rename`:
+
+.. code-block:: python
+
+   from isaaclab_experimental.mdp2.usd_layout import usd_layout
+
+   TASK = mdp2.compose(usd_layout("/data/kitchen.usda"), mdp2.rename(REACH_OBJECT, object="Shelf_Mug"))
+
+What runs depends on what the contract's samples change, not on operator types:
+
+- **Body poses and joint positions** (``state:linear:physics:position`` or ``state:angular:physics:position`` on a
+  revolute or prismatic joint) are solved at startup by the contract's reference solver, cached in
+  ``~/.cache/isaaclab/usd_layouts`` until the file changes, and become the shared reset states of the ``layout`` event,
+  a :data:`~isaaclab_experimental.mdp2.mdp.reset_to_states`. An articulation's pose is its root link's. Without a
+  contract, bodies and joints reset as authored.
+- **Masses** are drawn per world at startup with the contract's keyed draws.
+- Any other change is logged and left as authored.
+
+Solving needs ``usd-randomizer`` with its solver, and Newton for contracts that settle or check stability. Files must
+be Z-up and in meters.
+
+
 Limitations
 -----------
 
