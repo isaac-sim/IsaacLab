@@ -25,6 +25,35 @@ from .workcell import (
 if TYPE_CHECKING:
     from pxr import Usd
 
+    from .env_cfg import GB300SharpaInsertionEnvCfg
+
+
+def configure_visual_scene(cfg: GB300SharpaInsertionEnvCfg) -> None:
+    """Declare the Newton switch and the full USD scenery for the launcher's RTX camera."""
+    viewers = [viz.backend for viz in cfg.sim.visualizer_cfgs if viz.backend.visualizer_type == "newton"]
+    if not viewers:
+        return
+    root = os.environ.get(
+        "ISAACLAB_SHARPA_RJ45_VISUAL_ROOT", f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaRJ45"
+    ).rstrip("/")
+    cfg.switch_front_usd = f"{root}/Environments/GB300/switch_front_c0ddcdf9d4ef.usdc"
+    if any(viewer.rtx_camera_path for viewer in viewers):
+        usd_only = ("isaaclab.cloner:UsdReplicateContext",)
+        cfg.scene.visual_scene = AssetBaseCfg(
+            prim_path="{ENV_REGEX_NS}/VisualScene",
+            spawn=sim_utils.UsdFileCfg(usd_path=f"{root}/Environments/Datacenter/datacenter.usdc"),
+            cloning_contexts=usd_only,
+        )
+        x, y, z = GB300_PRESENTATION_TRANSLATION_E
+        cfg.scene.visual_racks = AssetBaseCfg(
+            prim_path="{ENV_REGEX_NS}/VisualRacks",
+            init_state=AssetBaseCfg.InitialStateCfg(
+                pos=(x, y, z + FLOOR_OFFSET_M), rot=GB300_PRESENTATION_ROTATION_XYZW
+            ),
+            spawn=sim_utils.UsdFileCfg(usd_path=f"{root}/Environments/GB300/external.usd", func=_spawn_visual_racks),
+            cloning_contexts=usd_only,
+        )
+
 
 def _spawn_visual_racks(
     prim_path: str,
@@ -42,23 +71,3 @@ def _spawn_visual_racks(
         sim_utils.create_prim(rack_path, translation=(0.0, index * spacing, 0.0))
         sim_utils.spawn_from_usd(f"{rack_path}/Asset", cfg).SetInstanceable(True)
     return root
-
-
-VISUAL_ROOT = os.environ.get(
-    "ISAACLAB_SHARPA_RJ45_VISUAL_ROOT", f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaRJ45"
-).rstrip("/")
-SWITCH_FRONT_USD = f"{VISUAL_ROOT}/Environments/GB300/switch_front_c0ddcdf9d4ef.usdc"
-USD_ONLY = ("isaaclab.cloner:UsdReplicateContext",)
-
-DATACENTER_CFG = AssetBaseCfg(
-    prim_path="{ENV_REGEX_NS}/VisualScene",
-    spawn=sim_utils.UsdFileCfg(usd_path=f"{VISUAL_ROOT}/Environments/Datacenter/datacenter.usdc"),
-    cloning_contexts=USD_ONLY,
-)
-_x, _y, _z = GB300_PRESENTATION_TRANSLATION_E
-RACKS_CFG = AssetBaseCfg(
-    prim_path="{ENV_REGEX_NS}/VisualRacks",
-    init_state=AssetBaseCfg.InitialStateCfg(pos=(_x, _y, _z + FLOOR_OFFSET_M), rot=GB300_PRESENTATION_ROTATION_XYZW),
-    spawn=sim_utils.UsdFileCfg(usd_path=f"{VISUAL_ROOT}/Environments/GB300/external.usd", func=_spawn_visual_racks),
-    cloning_contexts=USD_ONLY,
-)

@@ -14,7 +14,7 @@ from isaaclab.assets import ArticulationCfg
 from .assets import (
     RIZON_SHARPA_ARM_JOINT_NAMES,
     RIZON_SHARPA_RIGHT_HAND_JOINT_NAMES,
-    configured_rizon_sharpa_usd,
+    RIZON_SHARPA_USD_PATH,
 )
 
 ROBOT_BASE_POSITION_E = (0.40706384, -0.44981234, 1.78624670)
@@ -45,7 +45,7 @@ PREGRASP_HAND_RAD = (
     1.4,
     1.0,
 )
-# Load the middle pad against the housing through the example's closing ramp.
+# Start the middle-pad preload on the first command and ramp it over 0.2 s.
 CLOSE_HAND_RAD = tuple(
     position - 0.01 if name == "right_middle_MCP_FE" else position
     for name, position in zip(RIZON_SHARPA_RIGHT_HAND_JOINT_NAMES, PREGRASP_HAND_RAD, strict=True)
@@ -55,9 +55,10 @@ CLOSE_HAND_RAD = tuple(
 RIZON_SHARPA_CFG = ArticulationCfg(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=configured_rizon_sharpa_usd(),
+        usd_path=RIZON_SHARPA_USD_PATH,
         func="isaaclab_tasks.contrib.gb300_sharpa_insertion.sharpa_contacts:spawn_sharpa_contact_meshes",
         collision_props={
+            # Millimeter-scale grasps do not need the default 10 mm search halo.
             "/.*": [NewtonCollisionCfg(contact_gap=0.001)],
             # Tucked digits are visual-only for this three-finger scripted pinch.
             "/right_(?:ring|pinky)_.*/.*": [sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)],

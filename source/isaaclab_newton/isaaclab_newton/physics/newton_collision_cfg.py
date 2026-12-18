@@ -311,6 +311,13 @@ class NewtonCollisionPipelineCfg:
     sdf_all_shapes: SDFAllShapesCfg | None = None
     """Optional strict SDF provisioning for every finite colliding shape."""
 
+    contact_matching: Literal["disabled", "latest", "sticky"] = "disabled"
+    """Frame-to-frame rigid contact matching mode.
+
+    Both matching modes enable deterministic contact ordering. ``"latest"`` matches against the
+    previous frame's contact points. ``"sticky"`` can retain the previous contact anchors.
+    """
+
     def to_pipeline_args(self) -> dict[str, Any]:
         """Build keyword arguments for :class:`newton.CollisionPipeline`.
 

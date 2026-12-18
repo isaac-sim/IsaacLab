@@ -510,14 +510,14 @@ def _run(args: argparse.Namespace) -> int:
 
     from isaaclab.app import launch_simulation
     from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-    from isaaclab.utils import clone, instantiate
+    from isaaclab.utils import instantiate
     from isaaclab.utils.math import subtract_frame_transforms
 
     from isaaclab_tasks.contrib.gb300_sharpa_insertion import mdp
     from isaaclab_tasks.contrib.gb300_sharpa_insertion.assets import RIZON_SHARPA_RIGHT_HAND_JOINT_NAMES
     from isaaclab_tasks.contrib.gb300_sharpa_insertion.env_cfg import GB300SharpaInsertionEnvCfg
     from isaaclab_tasks.contrib.gb300_sharpa_insertion.robot_cfg import CLOSE_HAND_RAD
-    from isaaclab_tasks.contrib.gb300_sharpa_insertion.visual_scene import DATACENTER_CFG, RACKS_CFG, SWITCH_FRONT_USD
+    from isaaclab_tasks.contrib.gb300_sharpa_insertion.visual_scene import configure_visual_scene
     from isaaclab_tasks.contrib.gb300_sharpa_insertion.workcell import head_goal_for_socket
 
     cfg = GB300SharpaInsertionEnvCfg()
@@ -531,12 +531,7 @@ def _run(args: argparse.Namespace) -> int:
             )
         ]
     with launch_simulation(cfg, args):
-        viewers = [viz.backend for viz in cfg.sim.visualizer_cfgs if viz.backend.visualizer_type == "newton"]
-        if viewers:
-            cfg.switch_front_usd = SWITCH_FRONT_USD
-        if any(viewer.rtx_camera_path for viewer in viewers):
-            cfg.scene.visual_scene = clone(DATACENTER_CFG)
-            cfg.scene.visual_racks = clone(RACKS_CFG)
+        configure_visual_scene(cfg)
         env = instantiate(cfg)
         try:
             observations, _ = env.reset(seed=args.seed)

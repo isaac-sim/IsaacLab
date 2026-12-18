@@ -182,7 +182,9 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
             collision_decimation=1,
             use_cuda_graph=True,
             default_shape_cfg=NewtonShapeCfg(mu=1.0, ke=1.0e4, kd=0.1),
-            collision_cfg=NewtonCollisionPipelineCfg(sdf_hydroelastic_config=HydroelasticSDFCfg()),
+            collision_cfg=NewtonCollisionPipelineCfg(
+                sdf_hydroelastic_config=HydroelasticSDFCfg(), contact_matching="latest"
+            ),
             solver_cfg=CouplerProxyCfg(
                 outer_contact_entry="rigid",
                 proxies=[
@@ -197,7 +199,7 @@ class GB300SharpaInsertionEnvCfg(ManagerBasedEnvCfg):
                 entries=[
                     CouplerEntryCfg(
                         name="rigid",
-                        bodies=RIGID_BODIES,
+                        bodies=RIGID_BODIES.copy(),
                         substeps=2,
                         solver_cfg=MJWarpSolverCfg(
                             cone="elliptic",
