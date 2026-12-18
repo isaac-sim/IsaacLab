@@ -32,6 +32,7 @@ from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_device
 launch_test_simulation(SimulationCfg(physics=NewtonCfg()))
 
 import logging
+import math
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -668,8 +669,8 @@ def test_invalid_articulation_cfg_fails_initialization(device: str, invalid_fiel
             sim.reset()
 
 
-def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
-    """Author a two-link robot with an offset child-side world joint."""
+def _author_world_jointed_robot(usd_path: str, root_joint_type: type[UsdPhysics.Joint], axis: str = "X") -> None:
+    """Author a two-link robot with an offset child-side world joint of the given type, moving along ``axis``."""
     stage = Usd.Stage.CreateNew(usd_path)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
     for name in ("base", "link"):
@@ -681,11 +682,9 @@ def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
         if name == "base":
             mass.CreateCenterOfMassAttr(Gf.Vec3f(0.0, 0.0, 0.05))
     # body0 targets the asset prim, neither a rigid body nor a collider, so the joint attaches the base to the world
-    if moving:
-        root_joint = UsdPhysics.PrismaticJoint.Define(stage, "/Robot/root_joint")
-        root_joint.CreateAxisAttr("X")
-    else:
-        root_joint = UsdPhysics.FixedJoint.Define(stage, "/Robot/root_joint")
+    root_joint = root_joint_type.Define(stage, "/Robot/root_joint")
+    if root_joint_type is not UsdPhysics.FixedJoint:
+        root_joint.CreateAxisAttr(axis)
     root_joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.1))
     root_joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.1))
     root_joint.CreateBody0Rel().SetTargets(["/Robot"])
@@ -701,7 +700,7 @@ def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
 def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
     """Read and write the root of a world-jointed articulation as its base with the root joint at zero."""
     usd_path = str(tmp_path / "world_jointed.usda")
-    _author_world_jointed_robot(usd_path, moving)
+    _author_world_jointed_robot(usd_path, UsdPhysics.PrismaticJoint if moving else UsdPhysics.FixedJoint)
     articulation_cfg = ArticulationCfg(
         prim_path="/World/Env_[^/]*/Robot",
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path, fix_root_link=None if moving else True),
@@ -765,6 +764,29 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         expected_reset_pose[:, :3] += scene.env_origins
         torch.testing.assert_close(data.body_link_pose_w.torch[1, root], expected_reset_pose[1])
         torch.testing.assert_close(data.joint_pos.torch[1], data.default_joint_pos.torch[1])
+
+
+@pytest.mark.parametrize(
+    ("axis", "gravity", "heading"), [("X", (0.0, -math.sin(1.0), -math.cos(1.0)), 0.0), ("Z", (0.0, 0.0, -1.0), 1.0)]
+)
+def test_world_jointed_base_frame(tmp_path, axis: str, gravity: tuple[float, float, float], heading: float) -> None:
+    """Gravity and heading follow the base that a revolute root joint turns, not the root."""
+    usd_path = str(tmp_path / "world_jointed.usda")
+    _author_world_jointed_robot(usd_path, UsdPhysics.RevoluteJoint, axis)
+    articulation_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Robot",
+        spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
+        actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
+    )
+    with build_simulation_context(sim_cfg=newton_sim_cfg()) as sim:
+        robot = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
+        sim.reset()
+        n = robot.num_instances
+        hinge = robot.joint_names.index("root_joint")
+        robot.write_joint_position_to_sim_index(position=torch.ones((n, 1)), joint_ids=[hinge])
+        # read right after the write: the hinge turned the base 1 rad, the root stays where it was
+        torch.testing.assert_close(robot.data.projected_gravity_b.torch, torch.tensor(gravity).expand(n, 3))
+        torch.testing.assert_close(robot.data.heading_w.torch, torch.full((n,), heading))
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))

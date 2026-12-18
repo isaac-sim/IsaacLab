@@ -1147,20 +1147,18 @@ class ArticulationData(BaseArticulationData):
         """Projection of the gravity direction on base frame.
 
         Shape is (num_instances), dtype = wp.vec3f. In torch this resolves to (num_instances, 3).
-
-        .. note::
-            It is computed from :attr:`root_link_quat_w`. Under a root joint with degrees of freedom, that is the
-            base with the root joint at zero, so this does not follow a base the joint rotates.
         """
         if self._projected_gravity_b.data is None:
             self._projected_gravity_b.data = ProxyArray(wp.empty(self._num_instances, wp.vec3f, self.device))
         if self._projected_gravity_b.timestamp < self._timestamp:
+            if not self._root_view.is_floating_base:
+                self._backend_manager.forward()
             self._read_launch_cache.launch(
                 "projected_gravity_b",
                 wp.launch,
                 shared_kernels.projected_gravity_b_kernel,
                 dim=self._num_instances,
-                inputs=[self.GRAVITY_VEC_W, self.root_link_quat_w],
+                inputs=[self.GRAVITY_VEC_W, self._base_link_quat_w],
                 outputs=[self._projected_gravity_b.data],
             )
             self._projected_gravity_b.timestamp = self._timestamp
@@ -1174,19 +1172,19 @@ class ArticulationData(BaseArticulationData):
 
         .. note::
             This quantity is computed by assuming that the forward-direction of the base
-            frame is along x-direction, i.e. :math:`(1, 0, 0)`. Like :attr:`projected_gravity_b`, it is computed
-            from :attr:`root_link_quat_w`, so under a root joint with degrees of freedom it does not follow a base
-            the joint rotates.
+            frame is along x-direction, i.e. :math:`(1, 0, 0)`.
         """
         if self._heading_w.data is None:
             self._heading_w.data = ProxyArray(wp.empty(self._num_instances, wp.float32, self.device))
         if self._heading_w.timestamp < self._timestamp:
+            if not self._root_view.is_floating_base:
+                self._backend_manager.forward()
             self._read_launch_cache.launch(
                 "heading_w",
                 wp.launch,
                 warp_math.heading[1],
                 dim=self._num_instances,
-                inputs=[self.FORWARD_VEC_B, self.root_link_quat_w],
+                inputs=[self.FORWARD_VEC_B, self._base_link_quat_w],
                 outputs=[self._heading_w.data],
             )
             self._heading_w.timestamp = self._timestamp
@@ -1599,6 +1597,13 @@ class ArticulationData(BaseArticulationData):
             )
             self._sim_bind_root_com_vel_w = wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
             self._root_com_vel_w_read = wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
+        # Gravity and heading read the base, which a root joint with degrees of freedom moves away from the root.
+        base_pose_w = (
+            self._sim_bind_root_link_pose_w
+            if self._root_view.is_floating_base
+            else self._sim_bind_body_link_pose_w[:, 0]
+        )
+        self._base_link_quat_w = self._get_quat_from_transform(base_pose_w)
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]
