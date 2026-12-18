@@ -15,24 +15,13 @@ from isaaclab_newton.cloner import newton_builder_world_hook
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.utils.assets import retrieve_file_path
 
-from .assets import configured_rizon_sharpa_usd
-
 if TYPE_CHECKING:
     import newton
     import numpy as np
 
-    from .env_cfg import GB300SharpaInsertionEnvCfg
-
 
 class GB300SharpaInsertionEnv(ManagerBasedEnv):
     """Insert a physically attached Ethernet connector into a GB300 switch."""
-
-    def __init__(self, cfg: GB300SharpaInsertionEnvCfg):
-        from .sharpa_contacts import spawn_sharpa_contact_meshes
-
-        cfg.scene.robot.spawn.usd_path = configured_rizon_sharpa_usd()
-        cfg.scene.robot.spawn.func = spawn_sharpa_contact_meshes
-        super().__init__(cfg)
 
     def _init_sim(self) -> None:
         from .cable import add_connectors
