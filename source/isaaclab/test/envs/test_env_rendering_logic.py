@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# need to set "enable_cameras" true to be able to do rendering tests
-
 from isaaclab_newton.physics import NewtonCfg
 
 from isaaclab.test.utils import launch_test_simulation

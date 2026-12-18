@@ -151,7 +151,7 @@ def term_summary(manager, term: str) -> str:
 DEFAULT_TILED_ENVS = 16
 """Environments a multi-environment scene camera tiles when it is first shown."""
 
-_BACKEND_DISPLAY_NAMES = {"physx": "PhysX", "ovphysx": "OVPhysX", "newton": "Newton MJWarp"}
+_BACKEND_DISPLAY_NAMES = {"ovphysx": "OVPhysX", "newton": "Newton MJWarp"}
 
 
 def _imgui_optional_checkbox(imgui, label: str, value: bool, available: bool, tip: str, hint: str = "") -> bool:
@@ -2506,14 +2506,9 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                         ends.append(positions + directions * CONTACT_ARROW_LENGTH)
                         continue
 
-                if data.pos_w is not None:
-                    positions = data.pos_w.torch
-                elif self.physics_backend == "physx":
-                    # PhysX exposes body-major poses even when pose tracking is disabled.
-                    poses = wp.to_torch(sensor.body_physx_view.get_transforms())
-                    positions = poses.view(forces.shape[1], forces.shape[0], 7).transpose(0, 1)[..., :3]
-                else:
+                if data.pos_w is None:
                     continue
+                positions = data.pos_w.torch
                 forces, positions = forces[env_ids], positions[env_ids]
                 active = torch.linalg.norm(forces, dim=-1) > sensor.cfg.force_threshold
                 positions = positions[active]

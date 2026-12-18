@@ -687,9 +687,9 @@ class SimulationContext:
                     visualizers_to_remove.append(viz)
                     continue
                 if viz.is_rendering_paused():
-                    # Keep non-Kit visualizer event loops responsive while rendering is paused.
+                    # Keep standalone visualizer event loops responsive while rendering is paused.
                     # Newton/Rerun/Viser need step(0.0) so GL/UI can process input (e.g. Resume).
-                    # Kit is skipped: step() would call app.update(), which must not run during pause.
+                    # App-pumping visualizers are skipped while paused.
                     if not viz.pumps_app_update():
                         viz.step(0.0)
                     continue

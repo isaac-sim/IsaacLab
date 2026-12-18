@@ -88,14 +88,15 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
 
 @pytest.mark.parametrize(
-    "backend,viewer,hard_reset",
+    "backend,viewer",
     [
-        ("ovphysx", False, False),
-        ("physx", False, True),
-        ("ovphysx", True, False),
+        ("ovphysx", False),
+        ("ovphysx", True),
+        ("newton", False),
+        ("newton", True),
     ],
 )
-def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer, hard_reset):
+def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer):
     """A viewer preserves backend reset policy."""
     calls = []
 
@@ -160,10 +161,7 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         )
         presentation = OvxrPresentation(session)
     replay._run_single_replay(env, cfg, None, 0, 2, Device(), presentation)
-    expected = ["device-enter"]
-    if hard_reset:
-        expected.append("sim-reset")
-    expected.extend(["env-reset", "device-reset"])
+    expected = ["device-enter", "env-reset", "device-reset"]
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
     assert calls == [*expected, "device-exit"]

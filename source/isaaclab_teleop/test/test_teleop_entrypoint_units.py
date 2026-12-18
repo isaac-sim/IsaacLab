@@ -874,17 +874,15 @@ def test_replay_without_ovxr_rejects_a_task_target_frame(monkeypatch, ovxr, reje
 
 
 @pytest.mark.parametrize(
-    "backend,viewer,hard_reset",
+    "backend,viewer",
     [
-        ("ovphysx", False, False),
-        ("ovphysx", True, False),
-        ("physx", False, True),
-        (None, False, True),
-        ("newton", False, False),
-        ("newton", True, False),
+        ("ovphysx", False),
+        ("ovphysx", True),
+        ("newton", False),
+        ("newton", True),
     ],
 )
-def test_recorded_environment_reset_preserves_backend_policy_and_hand_cursor(monkeypatch, backend, viewer, hard_reset):
+def test_recorded_environment_reset_preserves_backend_policy_and_hand_cursor(monkeypatch, backend, viewer):
     """The imported replay loop preserves backend reset order and the input cursor."""
     from isaaclab_teleop.entrypoints import teleop_replay_agent as replay
 
@@ -954,11 +952,10 @@ def test_recorded_environment_reset_preserves_backend_policy_and_hand_cursor(mon
     )
     monkeypatch.setattr(replay, "NvmlGpuStatsProvider", lambda: SimpleNamespace(summary=lambda: {}))
     replay._run_single_replay(env, SimpleNamespace(), None, 1, 2, Device(), presentation)
-    initial = ["sim-reset"] if hard_reset else []
-    initial += ["env-reset", "device-reset", "start"]
+    initial = ["env-reset", "device-reset", "start"]
     if viewer:
         initial.append("publish-reset")
-    recorded = ["sim-reset"] if hard_reset else []
+    recorded = []
     # The recorded RESET was already consumed by the control channel, so only the
     # notification resets retargeters and withholds pre-reset actions.
     recorded += ["recorder-reset", "env-reset", "device-reset", "device-notify-reset", "start"]

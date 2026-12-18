@@ -85,7 +85,6 @@ from ._ovxr_runtime import (
     close_teleop_resources,
     hold_teleop_frame,
     pace_ovxr_control_loop,
-    requires_hard_sim_reset,
     warn_rejected_teleop_frame,
 )
 
@@ -476,15 +475,13 @@ def process_success_condition(env: gym.Env, success_term: object | None, success
     return success_step_count, False
 
 
-def _reset_sim_buffer(env: gym.Env) -> bool:
+def _reset_sim_buffer() -> bool:
     """Return whether to rebuild the simulator before a recording attempt.
 
-    With ``--ovxr`` this follows the replay agent: kitless physics keeps its solver and the stage
+    With ``--ovxr`` this follows the replay agent: physics backends keep their solver and the stage
     leased to the XR render worker.
     """
-    return args_cli.reset_sim_buffer_each_episode and (
-        not args_cli.using_ovxr or requires_hard_sim_reset(env.scene.physics_backend)
-    )
+    return args_cli.reset_sim_buffer_each_episode and not args_cli.using_ovxr
 
 
 def handle_reset(
@@ -516,7 +513,7 @@ def handle_reset(
         Reset success step count (0).
     """
     print("Resetting environment...")
-    if _reset_sim_buffer(env):
+    if _reset_sim_buffer():
         env.sim.reset()
     env.recorder_manager.reset()
     env.reset()
@@ -690,7 +687,7 @@ def run_simulation_loop(  # noqa: C901
         nonlocal running_recording_instance, label_text, skipped_tracking_frames
 
         # Reset before starting
-        if _reset_sim_buffer(env):
+        if _reset_sim_buffer():
             env.sim.reset()
         env.reset()
         teleop_interface.reset()

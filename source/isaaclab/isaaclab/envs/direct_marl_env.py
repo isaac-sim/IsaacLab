@@ -191,7 +191,7 @@ class DirectMARLEnv(gym.Env):
 
         # initialize data and constants
         self._sim_step_counter = 0
-        # -- controls camera/Kit rendering in step().
+        # -- controls camera and app-pumping rendering in step().
         # Disable visualizers that pump the application loop during a simulation step.
         self.render_enabled: bool = True
         # -- counter for curriculum
