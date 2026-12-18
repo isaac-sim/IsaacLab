@@ -68,17 +68,6 @@ class SimulationCfg:
     The material is created at the path: ``{physics_prim_path}/defaultMaterial``.
     """
 
-    use_fabric: bool = True
-    """Enable/disable reading of physics buffers directly. Default is True.
-
-    When running the simulation, updates in the states in the scene is normally synchronized with USD.
-    This leads to an overhead in reading the data and does not scale well with massive parallelization.
-    This flag allows disabling the synchronization and reading the data directly from the physics buffers.
-
-    It is recommended to set this flag to :obj:`True` when running the simulation with a large number
-    of primitives in the scene.
-    """
-
     render_interval: int = 1
     """The number of physics simulation steps per rendering step. Default is 1."""
 

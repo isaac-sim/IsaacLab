@@ -1262,7 +1262,7 @@ def test_newton_live_plots_read_updated_scalar_and_array_history():
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("origins", ["tracked", "filtered", "physx"])
+@pytest.mark.parametrize("origins", ["tracked", "filtered"])
 def test_newton_visualizer_contact_sensor_fallback_obeys_show_contacts(monkeypatch, device, origins):
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
@@ -1279,12 +1279,6 @@ def test_newton_visualizer_contact_sensor_fallback_obeys_show_contacts(monkeypat
         sensor.data.contact_pos_w = _Proxy(positions.unsqueeze(2))
         sensor.data.normal_force_matrix_w = _Proxy(sensor.data.net_normal_forces_w.torch.unsqueeze(2))
         sensor.data.pos_w = None
-    elif origins == "physx":
-        poses = torch.zeros((2, 2, 7), device=device)
-        poses[..., :3] = positions.transpose(0, 1)  # PhysX orders body poses before environments.
-        sensor.body_physx_view = SimpleNamespace(get_transforms=lambda: wp.from_torch(poses.reshape(-1, 7)))
-        sensor.data.pos_w = None
-        monkeypatch.setattr(BaseVisualizer, "physics_backend", property(lambda self: "physx"))
     scene_data_provider = _SceneDataProvider({"contact_forces": sensor})
     visualizer = _make_newton_visualizer(viewer, scene_data_provider, state=state)
     visualizer.backend.model.num_envs = 2

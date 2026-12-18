@@ -194,7 +194,7 @@ class SmokeResult:
     fatal_patterns: tuple[str, ...] = ()
 
 
-# newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
+# newton ships the NVIDIA Ant model, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
 _CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 

@@ -268,7 +268,6 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     viewer: ViewerCfg = ViewerCfg(
         eye=(0.2, -0.2, 2.2),
         lookat=(-0.40, 0.0, 1.10),
-        cam_prim_path="/OmniverseKit_Persp",
     )
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()

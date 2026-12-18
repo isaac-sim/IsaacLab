@@ -6,6 +6,7 @@
 """Sim-free tests for the GR1T2 bounded Pink action boundary."""
 
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -259,7 +260,8 @@ def test_kinematics_model_loads_without_the_kit_exporter(config_type, backend):
     from isaaclab.controllers.pink_ik.pink_kinematics_configuration import PinkKinematicsConfiguration
 
     cfg = config_type()
-    assert cfg.actions.upper_body_ik.controller.urdf_path is None
+    urdf_path = cfg.actions.upper_body_ik.controller.urdf_path
+    assert urdf_path is not None and Path(urdf_path).is_file()
     controlled_joints = list(cfg.actions.upper_body_ik.pink_controlled_joint_names)
     spawn_usd = cfg.scene.robot.spawn.usd_path
     cfg.sim.physics = OvPhysxCfg() if backend == "ovphysx" else NewtonCfg()
@@ -267,9 +269,7 @@ def test_kinematics_model_loads_without_the_kit_exporter(config_type, backend):
     action = cfg.actions.upper_body_ik
     assert action.pink_controlled_joint_names == controlled_joints
     assert cfg.scene.robot.spawn.usd_path == spawn_usd
-    assert action.controller.urdf_path is not None, (
-        "Standalone-backend IK must not invoke Isaac Sim's USD-to-URDF exporter"
-    )
+    assert action.controller.urdf_path == urdf_path
     kinematics = PinkKinematicsConfiguration(
         controlled_joint_names=action.pink_controlled_joint_names,
         urdf_path=action.controller.urdf_path,

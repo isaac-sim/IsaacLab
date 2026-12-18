@@ -36,7 +36,6 @@ from .common import (
     apply_env_overrides,
     apply_video_recording,
     close_env,
-    enable_cameras_for_video,
     normalize_task_name,
     pre_launch_video_config,
     video_playback_steps,
@@ -207,14 +206,6 @@ def _create_action_term_zero_policy(term: Any, env: Any) -> Callable[[], torch.T
 
         return differential_ik_policy
 
-    if "RMPFlowAction" in term_types and not term.cfg.use_relative_mode:
-
-        def rmpflow_policy() -> torch.Tensor:
-            ee_pos, ee_quat = term._compute_frame_pose()
-            return _unscale_action(torch.cat((ee_pos, ee_quat), dim=-1), term._scale)
-
-        return rmpflow_policy
-
     if "OperationalSpaceControllerAction" in term_types and term._pose_abs_idx is not None:
         term_actions = torch.zeros_like(term.raw_actions)
 
@@ -253,9 +244,6 @@ def _unscale_action(command: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
 def _parse_args(argv: list[str] | None, policy: PolicyName) -> argparse.Namespace:
     """Parse the command line of a checkpoint-free agent and hand the remainder to Hydra."""
     parser = argparse.ArgumentParser(description=_DESCRIPTIONS[policy])
-    parser.add_argument(
-        "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-    )
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     parser.add_argument(
@@ -264,6 +252,5 @@ def _parse_args(argv: list[str] | None, policy: PolicyName) -> argparse.Namespac
     add_video_args(parser, action=f"the {policy} agent run")
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + hydra_args
     return args_cli

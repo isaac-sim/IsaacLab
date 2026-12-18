@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from collections.abc import Callable
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING
@@ -439,8 +438,8 @@ class ActionsCfg:
         asset_name="robot",
         # Configuration for the IK controller
         # The frames names are the ones present in the URDF file
-        # The urdf has to be generated from the USD that is being used in the scene
         controller=PinkIKControllerCfg(
+            urdf_path=os.path.join(os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"),
             articulation_name="robot",
             base_link_name="base_link",
             num_hand_joints=22,
@@ -614,9 +613,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
     rewards = None
     curriculum = None
 
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
-
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3), right arm quat (4),
     #                 left hand joint pos (11), right hand joint pos (11)]
@@ -673,10 +669,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 120  # 120Hz
         self.sim.render_interval = 2
         self.num_rerenders_on_reset = 3
-
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
-        self.actions.upper_body_ik.controller.usd_path = self.scene.robot.spawn.usd_path
-        self.actions.upper_body_ik.controller.urdf_output_dir = self.temp_urdf_dir
 
         if ISAACLAB_TELEOP_AVAILABLE:
             from isaaclab_teleop import GloveHapticFeedbackCfg, IsaacTeleopCfg, XrCameraFeedCfg, XrCfg
@@ -780,9 +772,6 @@ def _use_bounded_pink_action_term(env_cfg: ManagerBasedRLEnvCfg) -> GR1T2Bounded
         settings = {name: value for name, value in vars(action_cfg).items() if name != "class_type"}
         action_cfg = GR1T2BoundedPinkIKActionCfg(**settings)
         env_cfg.actions.upper_body_ik = action_cfg
-    action_cfg.controller.urdf_path = os.path.join(
-        os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"
-    )
     return action_cfg
 
 

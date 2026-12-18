@@ -88,14 +88,15 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
 
 @pytest.mark.parametrize(
-    "backend,viewer,hard_reset",
+    "backend,viewer",
     [
-        ("ovphysx", False, False),
-        ("physx", False, True),
-        ("ovphysx", True, False),
+        ("ovphysx", False),
+        ("ovphysx", True),
+        ("newton", False),
+        ("newton", True),
     ],
 )
-def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer, hard_reset):
+def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer):
     """A viewer preserves backend reset policy."""
     calls = []
 
@@ -160,10 +161,7 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         )
         presentation = OvxrPresentation(session)
     replay._run_single_replay(env, cfg, None, 0, 2, Device(), presentation)
-    expected = ["device-enter"]
-    if hard_reset:
-        expected.append("sim-reset")
-    expected.extend(["env-reset", "device-reset"])
+    expected = ["device-enter", "env-reset", "device-reset"]
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
     assert calls == [*expected, "device-exit"]
@@ -254,7 +252,6 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             ovxr=True,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="fixture.mcap",
             num_replays=requested,
@@ -353,7 +350,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             num_envs=1,
             device="cpu",
             ovxr=False,
-            require_kit=False,
             cloudxr_env="standalone",
             auto_launch_cloudxr=True,
             replay_file="fixture.mcap",
@@ -757,7 +753,6 @@ def test_required_hand_data_is_counted_before_the_batch(monkeypatch, case):
             ovxr=False,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="capture.mcap",
             num_replays=2,

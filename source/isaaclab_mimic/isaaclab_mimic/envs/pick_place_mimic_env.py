@@ -15,10 +15,16 @@ from .franka_stack_ik_rel_mimic_env import FrankaCubeStackIKRelMimicEnv
 
 class PickPlaceRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
     """
-    Isaac Lab Mimic environment wrapper class for DiffIK / RmpFlow Relative Pose Control env.
+    Isaac Lab Mimic environment wrapper class for DiffIK Relative Pose Control env.
 
     This MimicEnv is used when all observations are in the robot base frame.
     """
+
+    def action_to_target_eef_pose(self, action: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Annotate the wrist target using the same bounded pose increment as the IK controller."""
+        arm = self.action_manager.get_term("arm_action")
+        command = arm.compute_command(action[:, : arm.action_dim])
+        return super().action_to_target_eef_pose(command)
 
     def get_object_poses(self, env_ids: Sequence[int] | None = None):
         """
@@ -98,7 +104,7 @@ class PickPlaceRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
 
 class PickPlaceAbsMimicEnv(FrankaCubeStackIKAbsMimicEnv):
     """
-    Isaac Lab Mimic environment wrapper class for DiffIK / RmpFlow Absolute Pose Control env.
+    Isaac Lab Mimic environment wrapper class for DiffIK Absolute Pose Control env.
 
     This MimicEnv is used when all observations are in the robot base frame.
     """

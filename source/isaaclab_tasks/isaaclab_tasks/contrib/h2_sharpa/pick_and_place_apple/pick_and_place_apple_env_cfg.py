@@ -240,7 +240,6 @@ class PickAndPlaceAppleEnvCfg(ManagerBasedRLEnvCfg):
     viewer: ViewerCfg = ViewerCfg(
         eye=(0.6, -0.2, 2.4),
         lookat=(-0.45, 0.0, 1.22),
-        cam_prim_path="/OmniverseKit_Persp",
     )
 
     observations: ObservationsCfg = ObservationsCfg()

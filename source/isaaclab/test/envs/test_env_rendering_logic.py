@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# need to set "enable_cameras" true to be able to do rendering tests
-
 from isaaclab_newton.physics import NewtonCfg
 
 from isaaclab.test.utils import launch_test_simulation
@@ -325,12 +323,8 @@ def create_manager_based_env_no_visualizer(render_interval: int):
 def test_headless_offscreen_render_does_not_pump_kit_every_step():
     """Regression test for issue #6316.
 
-    With headless video recording (offscreen render enabled) but no continuous-rendering
-    consumer (GUI, RTX sensors, visualizers, XR), the per-step decimation loop must NOT call
-    :meth:`~isaaclab.sim.SimulationContext.step_visualization` (which pumps Kit's ``app.update()``). Frames
-    are produced on demand only when :meth:`render` is explicitly called (e.g. by the
-    ``RecordVideo`` wrapper). Before the fix, ``is_rendering`` reported offscreen rendering as
-    continuous rendering, so Kit was pumped on every environment step.
+    Offscreen recording alone must not trigger a visualization step in the decimation loop.
+    The recording wrapper requests frames on demand through :meth:`render`.
     """
     env = None
     original_render = None

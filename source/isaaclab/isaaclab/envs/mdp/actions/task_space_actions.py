@@ -210,14 +210,27 @@ class DifferentialInverseKinematicsAction(ActionTerm):
     Operations.
     """
 
-    def process_actions(self, actions: torch.Tensor):
-        # store the raw actions
-        self._raw_actions[:] = actions
-        self._processed_actions[:] = self.raw_actions * self._scale + self._offset
+    def compute_command(self, actions: torch.Tensor) -> torch.Tensor:
+        """Scale, offset and clip a batch of IK actions without changing the active controller target.
+
+        Args:
+            actions: Raw arm actions of shape (num_envs, action_dim).
+
+        Returns:
+            The command that would be sent to the IK controller, with the same shape as the input.
+        """
+        command = actions * self._scale + self._offset
         if self.cfg.clip is not None:
-            self._processed_actions = torch.clamp(
-                self._processed_actions, min=self._clip[:, :, 0], max=self._clip[:, :, 1]
-            )
+            command = torch.clamp(command, min=self._clip[:, :, 0], max=self._clip[:, :, 1])
+        return command
+
+    def process_actions(self, actions: torch.Tensor):
+        self._raw_actions[:] = actions
+        command = self.compute_command(self.raw_actions)
+        if self.cfg.clip is None:
+            self._processed_actions[:] = command
+        else:
+            self._processed_actions = command
         # obtain quantities from simulation
         ee_pos_curr, ee_quat_curr = self._compute_frame_pose()
         # set command into controller
