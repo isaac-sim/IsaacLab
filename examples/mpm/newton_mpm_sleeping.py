@@ -3,15 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Move a kinematic sphere through settled sand using GPU particle sleeping.
+"""Move a kinematic sphere through sand with optional particle sleeping.
 
 .. code-block:: bash
 
     uv run isaaclab example mpm-sleeping --no-sleeping
-    uv run isaaclab example mpm-sleeping --sleeping
+    uv run --no-sync isaaclab example mpm-sleeping --sleeping
 
 The second command requires Newton's experimental sleeping and compact PIC APIs.
-The level bed starts at rest. The sphere requests nearby material every substep.
+The sphere requests nearby material every substep. The open edges can slump
+under full simulation. Sleeping holds those distant edges in place.
 """
 
 from __future__ import annotations
@@ -32,11 +33,16 @@ if TYPE_CHECKING:
     from isaaclab.sim import SimulationCfg
 
 
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description="Move a kinematic sphere through sand with optional particle sleeping.")
 parser.add_argument("--max_steps", type=int, default=480, help="Frames to run. Negative runs until the viewer closes.")
-parser.add_argument("--sleeping", action=argparse.BooleanOptionalAction, default=False)
+parser.add_argument(
+    "--sleeping",
+    action=argparse.BooleanOptionalAction,
+    default=False,
+    help="Sleep quiet patches and bound active particles.",
+)
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 FPS = 60.0
@@ -73,7 +79,7 @@ def _wake_near_ball(q: wp.array[wp.vec3], body_q: wp.array[wp.transform], wake: 
 
 def create_sim_cfg() -> SimulationCfg:
     """Keep the kinematic controller inside the solver's captured substep."""
-    from isaaclab_newton.physics import MPMSleepingCfg, MPMSolver, MPMSolverCfg, NewtonCfg
+    from isaaclab_newton.physics import MPMSolver, MPMSolverCfg, NewtonCfg
     from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
     import isaaclab.sim as sim_utils
@@ -113,7 +119,7 @@ def create_sim_cfg() -> SimulationCfg:
                 class_type=MovingBallSolver,
                 voxel_size=VOXEL_SIZE,
                 grid_type="sparse",
-                sleeping=MPMSleepingCfg() if args_cli.sleeping else None,
+                sleeping=args_cli.sleeping,
                 max_active_particle_count=16384 if args_cli.sleeping else -1,
                 max_active_cell_count=32768,
                 max_leaf_node_count=1024,
@@ -195,10 +201,10 @@ def main() -> None:
         sim.reset()
         frames = 0
         while sim.is_running() and (args_cli.max_steps < 0 or frames < args_cli.max_steps):
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim.get_physics_dt())
-            if sim.is_rendering:
-                sim.render()
+            if sim.needs_visualization_step:
+                sim.step_visualization()
             frames += 1
         state = sim.backend_manager.backend.state_0
         if not np.isfinite(state.particle_q.numpy()).all():

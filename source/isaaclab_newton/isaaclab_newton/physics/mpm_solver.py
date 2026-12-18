@@ -17,7 +17,6 @@ from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
 from isaaclab.sim import SimulationContext
-from isaaclab.utils import to_dict
 
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_solver import NewtonSolver
@@ -73,7 +72,9 @@ def _make_solver_config(solver_cfg: MPMSolverCfg, scene_prim: Usd.Prim | None = 
     }
     if solver_cfg.max_active_particle_count != -1:
         if not hasattr(SolverImplicitMPM.Config, "max_active_particle_count"):
-            raise RuntimeError("Bounded evaluation requires Newton with Config.max_active_particle_count.")
+            raise RuntimeError(
+                "Bounded evaluation requires newton-physics/newton#6042 (Config.max_active_particle_count)."
+            )
         values["max_active_particle_count"] = solver_cfg.max_active_particle_count
     if scene_prim is None:
         return SolverImplicitMPM.Config(**values)
@@ -233,8 +234,8 @@ class MPMSolver(NewtonSolver):
 
     @classmethod
     def coupling_error(cls, cfg: MPMSolverCfg, in_place: bool) -> str | None:
-        """MPM entries step in place, and the per-substep collider projection runs outside Newton's coupled step."""
-        if cfg.sleeping is not None:
+        """Coupled MPM requires in-place stepping without sleeping or collider projection."""
+        if cfg.sleeping:
             return "enables MPMSolverCfg.sleeping, which requires exclusive ownership of particle flags and masses"
         if cfg.project_outside_colliders:
             return (
@@ -249,17 +250,14 @@ class MPMSolver(NewtonSolver):
         """Construct implicit MPM from the configuration authored on the active physics scene."""
         config = mpm_solver_config(self.cfg)
         initial = None
-        if self.cfg.sleeping is not None:
+        if self.cfg.sleeping:
             if self.cfg.project_outside_colliders:
                 raise ValueError("Sleeping requires project_outside_colliders=False to preserve inactive particles.")
-            try:
-                from newton.solvers.experimental.mpm_activity import ParticleSleeping
-            except ImportError as exc:
-                raise RuntimeError(
-                    "Particle sleeping requires Newton with experimental.mpm_activity.ParticleSleeping."
-                ) from exc
+            from newton.solvers.experimental.mpm_activity import ParticleSleeping
 
-            self._sleeping = ParticleSleeping(model, config, **to_dict(self.cfg.sleeping))
+            self._sleeping = ParticleSleeping(
+                model, config, velocity_threshold=self.cfg.sleep_velocity_threshold, sleep_time=self.cfg.sleep_time
+            )
             self.particle_wake = wp.zeros(model.particle_count, dtype=wp.bool, device=model.device)
             if 0 < self.cfg.max_active_particle_count < model.particle_count:
                 # Newton sizes the initial grid from the flags. Timers start fully settled,
@@ -299,25 +297,27 @@ class MPMSolver(NewtonSolver):
         *,
         observables: SolverBase.Observables | None = None,
     ) -> None:
-        """Run one implicit MPM substep, optionally projecting particles out of collider interiors."""
-        if self.cfg.sleeping is not None:
+        """Step MPM in place with the temporary sleep mask or optional collider projection."""
+        if self.cfg.sleeping:
             self._sleeping.pre_step(state_in, dt, wake=self.particle_wake)
-            self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+            try:
+                self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+                self.native.step(state_in, state_out, control, contacts, dt)
+            finally:
+                self._sleeping.post_step(state_in)
+                self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+            return
+
         self.native.step(state_in, state_out, control, contacts, dt)
-        if self.cfg.sleeping is not None:
-            self._sleeping.post_step(state_out)
-            self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
         if self.cfg.project_outside_colliders:
             self.native.project_outside(state_out, state_out, dt)
 
-    def reset(self, state: State, world_mask: wp.array | None) -> None:
-        """Reset settling timers while keeping implicit-MPM history across automatic asset resets.
+    def reset(self, state: State, world_mask: wp.array) -> None:
+        """Keep particle history and sleep timers across rigid-body and articulation writes."""
 
-        Shared-grid MPM cannot reset history for a subset of worlds. Tasks with independent MPM worlds that need an
-        exact history reset call :func:`reset_mpm_solver_state` after authoring their state.
-        """
-
-        if self.cfg.sleeping is not None:
+    def reset_sleep_timers(self, world_mask: wp.array | None) -> None:
+        """Mark selected MPM worlds as settled without resetting shared grid history."""
+        if self.cfg.sleeping:
             self._sleeping.reset(world_mask)
 
     def check_step(self) -> None:
@@ -331,7 +331,7 @@ def reset_mpm_solver_state(
     world_mask: wp.array(dtype=wp.bool) | None = None,
     flags: StateFlags | int | None = None,
 ) -> None:
-    """Reset MPM and coupled-solver history after task state is rewritten.
+    """Reset solver history and mark selected sleeping worlds as settled after rewriting particle state.
 
     When :paramref:`state` is omitted, both distinct backend state buffers are reset so a later buffer swap cannot
     restore stale history. A mask follows Newton's canonical ``world_count + 1`` contract, where the last entry
@@ -371,6 +371,5 @@ def reset_mpm_solver_state(
         raise RuntimeError("Newton state is not initialized; provide an explicit state to reset.")
     for candidate in states:
         solver.reset(candidate, world_mask=reset_mask, flags=flags)
-    ops = getattr(backend, "solver_ops", None)
-    if isinstance(ops, MPMSolver) and ops.cfg.sleeping is not None:
-        ops.reset(states[0], reset_mask)
+    if isinstance(backend.solver_ops, MPMSolver):
+        backend.solver_ops.reset_sleep_timers(world_mask)

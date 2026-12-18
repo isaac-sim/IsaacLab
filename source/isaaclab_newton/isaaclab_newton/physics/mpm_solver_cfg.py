@@ -7,26 +7,12 @@
 
 from __future__ import annotations
 
+from dataclasses import field
 from typing import Literal
 
 from isaaclab.utils import configclass
 
 from .newton_manager_cfg import NewtonSolverCfg
-
-
-@configclass
-class MPMSleepingCfg:
-    """Approximate a settled bed with active patches and stationary support particles.
-
-    The application must request particles near moving colliders through
-    :attr:`MPMSolver.particle_wake`. Motion and external forces also wake particles.
-    """
-
-    velocity_threshold: float = 0.01
-    """Wake a patch above this particle speed in m/s."""
-
-    sleep_time: float = 0.5
-    """Time in seconds a patch must stay quiet before sleeping."""
 
 
 @configclass
@@ -83,6 +69,14 @@ class MPMSolverCfg(NewtonSolverCfg):
     A positive value reserves persistent capacity for rebuildable sparse grids and bounds active
     subsets of dense and fixed grids. ``-1`` keeps sparse allocation dynamic and uses exact active
     counts for the other grid types.
+    """
+
+    max_active_particle_count: int = field(default=-1, kw_only=True)
+    """Maximum active and support particles across all worlds, or -1 for full evaluation.
+
+    A positive limit requires a rebuildable sparse grid, ``integration_scheme="pic"``, and grid-based
+    strain and contact bases. Full particle history stays allocated. Without sleeping, all particles
+    start active unless the application supplies a smaller initial mask before solver construction.
     """
 
     max_leaf_node_count: int = -1
@@ -149,16 +143,17 @@ class MPMSolverCfg(NewtonSolverCfg):
     ``SolverImplicitMPM.Config``.
     """
 
-    sleeping: MPMSleepingCfg | None = None
-    """Opt into Newton's experimental sleeping helper for standalone, settled PIC material.
+    # sleeping (Isaac Lab substep control)
+    sleeping: bool = False
+    """Use Newton's experimental sleeping helper for settled material.
 
-    The helper restores flags and masses after each substep. Use sparse or fixed grids with grid-based
-    strain and contacts. Leave disabled for coupled solvers and unsettled initial states.
+    Requires a standalone sparse or fixed grid with ``integration_scheme="pic"`` and grid-based strain
+    and contact bases. Coupled solvers and :attr:`project_outside_colliders` are incompatible.
+    Request particles near moving colliders through :attr:`MPMSolver.particle_wake`.
     """
 
-    max_active_particle_count: int = -1
-    """Total active and support particle slots across all worlds, or -1 for full evaluation.
+    sleep_velocity_threshold: float = 0.01
+    """Particle speed above which a patch wakes [m/s]."""
 
-    A positive capacity requires rebuildable sparse PIC with grid-based strain and contacts.
-    All particle state remains allocated. Reserve enough slots for peak activity, up to the model's particle count.
-    """
+    sleep_time: float = 0.5
+    """Time a previously active patch must stay quiet before sleeping [s]."""

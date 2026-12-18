@@ -24,7 +24,6 @@ __all__ = [
     "MJWarpSolverCfg",
     "MjWarpActuatorBridge",
     "MPMSolver",
-    "MPMSleepingCfg",
     "MPMSolverCfg",
     "NewtonBackend",
     "NewtonBackendCfg",
@@ -68,7 +67,7 @@ from .mjwarp_solver import MJWarpSolver
 from .mjwarp_solver_cfg import MJWarpSolverCfg
 from .monitor_cfg import MJWarpOverflowMonitorCfg, NewtonMonitorCfg
 from .mpm_solver import MPMSolver, reset_mpm_solver_state
-from .mpm_solver_cfg import MPMSleepingCfg, MPMSolverCfg
+from .mpm_solver_cfg import MPMSolverCfg
 from .newton_backend import NewtonBackend, NewtonCloneRecord
 from .newton_backend_cfg import NewtonBackendCfg
 from .newton_builder import create_builder

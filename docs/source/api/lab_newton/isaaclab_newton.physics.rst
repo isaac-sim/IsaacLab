@@ -41,7 +41,6 @@
     KaminoSCCSolverCfg
     KaminoDVICfg
     KaminoDVISolverCfg
-    MPMSleepingCfg
     MPMSolverCfg
     HydroelasticSDFCfg
 
@@ -206,11 +205,6 @@ Physics Configuration
   :members: dynamics_solver_cfg
   :inherited-members:
   :show-inheritance:
-
-.. autoclass:: MPMSleepingCfg
-  :members:
-  :show-inheritance:
-  :exclude-members: __init__
 
 .. autoclass:: MPMSolverCfg
   :members:
