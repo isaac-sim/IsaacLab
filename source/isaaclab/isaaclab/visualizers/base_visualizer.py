@@ -375,10 +375,15 @@ class BaseVisualizer(ABC):
         return self._env_ids
 
     def get_rendering_dt(self) -> float | None:
-        """Get rendering time step.
+        """Return an optional time step override for simulation visualization updates.
+
+        :meth:`~isaaclab.sim.SimulationContext.get_visualization_dt` uses the first positive
+        override from the active visualizers in registration order.
 
         Returns:
-            Rendering time step override, or ``None`` to use interface default.
+            Visualization time step in seconds, or ``None`` to use the simulation's configured
+            time step unless another visualizer provides an override. Nonpositive overrides
+            are ignored.
         """
         return None
 

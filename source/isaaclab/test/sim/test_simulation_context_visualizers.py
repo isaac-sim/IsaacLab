@@ -691,6 +691,22 @@ def _make_context_with_settings(
     return ctx
 
 
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [([], 0.01), ([None, 0.0, -0.1], 0.01), ([None, 0.0, -0.1, 0.02, 0.03], 0.02)],
+)
+def test_visualization_dt_preserves_overrides_and_deprecated_alias(overrides, expected):
+    ctx = _make_context_with_settings({})
+    for dt in overrides:
+        visualizer = _FakeVisualizer()
+        visualizer.get_rendering_dt = lambda dt=dt: dt
+        ctx.visualizers.append(visualizer)
+
+    assert ctx.get_visualization_dt() == expected
+    with pytest.warns(DeprecationWarning, match="get_visualization_dt"):
+        assert ctx.get_rendering_dt() == expected
+
+
 @pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
 def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
     import isaaclab_ov.app as ov_app

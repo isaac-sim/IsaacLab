@@ -2374,7 +2374,7 @@ class OVRTXRenderer(BaseRenderer):
         products = self.backend.render_products.copy()
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_rendering_dt()
+        delta_time = self._sim.get_visualization_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
