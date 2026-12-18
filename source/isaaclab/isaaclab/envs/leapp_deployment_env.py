@@ -367,13 +367,13 @@ class LeappDeploymentEnv:
         # If RTX sensors are present, rerender after reset to refresh their outputs.
         if self.has_rtx_sensors and getattr(self.cfg, "num_rerenders_on_reset", 0) > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         if getattr(self.cfg, "wait_for_textures", False) and self.has_rtx_sensors:
             assets_loading = getattr(self.sim.backend_manager, "assets_loading", None)
             if callable(assets_loading):
                 while assets_loading():
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         self.inference.reset()
 
@@ -410,13 +410,13 @@ class LeappDeploymentEnv:
         self._write_outputs(outputs)
 
         # 6. Decimation loop
-        is_rendering = self.sim.is_rendering
+        needs_visualization_step = self.sim.needs_visualization_step
         for _ in range(self.cfg.decimation):
             self._sim_step_counter += 1
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
+            self.sim.step(visualize=False)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt)
 
         return outputs

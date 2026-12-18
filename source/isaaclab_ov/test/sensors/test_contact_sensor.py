@@ -1218,6 +1218,6 @@ def _perform_sim_step(sim: SimulationContext, scene: InteractiveScene, sim_dt: f
     # write data to simulation
     scene.write_data_to_sim()
     # simulate
-    sim.step(render=False)
+    sim.step(visualize=False)
     # update buffers at sim dt
     scene.update(dt=sim_dt)

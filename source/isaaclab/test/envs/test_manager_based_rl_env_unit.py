@@ -157,12 +157,12 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
 
     env.sim = SimpleNamespace(
         device="cpu",
-        is_rendering=rendering,
+        needs_visualization_step=rendering,
         is_playing=lambda: True,
         consume_reset_request=lambda: manual_reset_requested.pop() if manual_reset_requested else False,
         step=simulate,
         forward=forward,
-        render=render,
+        step_visualization=render,
     )
     env.scene = SimpleNamespace(
         num_envs=2,

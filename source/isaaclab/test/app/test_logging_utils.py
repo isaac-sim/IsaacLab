@@ -44,6 +44,20 @@ def _isolated_root(monkeypatch: pytest.MonkeyPatch):
         root.setLevel(saved_level)
 
 
+@pytest.mark.parametrize(("flag", "level"), [("info", logging.INFO), ("verbose", logging.DEBUG)])
+def test_launcher_verbosity_limits_noisy_libraries(monkeypatch, caplog, flag, level) -> None:
+    """Verbose launcher output keeps third-party diagnostics at warning level."""
+    libraries = ("websockets", "matplotlib", "h5py")
+    with _isolated_root(monkeypatch) as root:
+        for name in libraries:
+            caplog.set_level(logging.NOTSET, logger=name)
+        logging_utils.configure_console_logging({flag: True})
+
+        assert root.level == level
+        for name in libraries:
+            assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
+
+
 def test_console_handlers_print_isaaclab_info_and_all_warnings(monkeypatch, capsys):
     """Isaac Lab INFO goes to stdout, other INFO is dropped, and warnings from any logger reach stderr."""
     with _isolated_root(monkeypatch) as root:

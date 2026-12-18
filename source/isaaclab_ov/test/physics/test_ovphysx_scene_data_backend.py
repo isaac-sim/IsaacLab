@@ -70,7 +70,10 @@ def test_manager_forced_rewarm_invalidates_bindings_before_loading(manager, monk
     from isaaclab.physics import PhysicsEvent
 
     calls = []
-    monkeypatch.setattr(manager, "_warmup_done", False)
+    manager._warmup_done = True
+    manager._cfg.reload_stage_on_reset = True
+    manager._last_reset_step = 0
+    manager._sim = SimpleNamespace(get_physics_step_count=lambda: 4)
     manager.backend.stage = object()
     monkeypatch.setattr(manager, "_warmup_and_load", lambda: calls.append("warmup"))
     monkeypatch.setattr(manager, "dispatch_event", lambda event, payload=None: calls.append(event))

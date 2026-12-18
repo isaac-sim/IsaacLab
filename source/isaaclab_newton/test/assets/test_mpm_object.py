@@ -75,7 +75,7 @@ def test_mpm_object_initializes_from_interactive_scene():
             media.reset(env_ids=[0])
             torch.testing.assert_close(media.data.particle_state_w.torch[0], default_state[0])
 
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim.cfg.dt)
             assert torch.all(media.data.particle_pos_w.torch[..., 2] < default_state[..., 2])
 
@@ -123,7 +123,7 @@ def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():
             device=collider.device,
         )
         collider.write_root_link_pose_to_sim_index(root_pose=root_pose)
-        sim.step(render=False)
+        sim.step(visualize=False)
 
         body_labels = list(sim.backend_manager.backend.model.body_label)
         body_idx = body_labels.index("/World/envs/env_0/KinematicBox")
@@ -174,7 +174,7 @@ def test_mpm_object_publishes_points_without_kit_visualizer():
 
         before = np.stack([values.numpy() for values in publication.values()])
         for _ in range(3):
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim.get_physics_dt())
             publication = provider.get_geometry_points()
         actual = np.stack([values.numpy() for values in publication.values()])
