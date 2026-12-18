@@ -23,7 +23,9 @@ from rich.cells import cell_len
 from rich.console import Console, RenderableType
 from rich.text import Text
 
+import isaaclab.sim as sim_utils
 from isaaclab.app import loading_screen
+from isaaclab.utils import assets
 
 _ALT_SCREEN_ON = "\x1b[?1049h"
 _ALT_SCREEN_OFF = "\x1b[?1049l"
@@ -128,6 +130,50 @@ def _prepare_redirect(screen: loading_screen.LoadingScreen, monkeypatch: pytest.
     monkeypatch.setattr(screen, "_redirect", redirect)
     monkeypatch.setattr(screen, "_restore", restore)
     return output
+
+
+def test_asset_progress_during_download_and_after_failure(monkeypatch, tmp_path):
+    """A nested download keeps the active USD index visible and restores the scene activity on failure."""
+    screen = loading_screen.LoadingScreen(1, enabled=True, logo=False)
+    _prepare_redirect(screen, monkeypatch)
+
+    def fail_download(url, target):
+        stage, item = _render(screen._display, 80).splitlines()
+        assert "Creating scene" in stage
+        assert "Loading asset [1/2] object_2: green_bowl.usd" in item and "private" not in item
+        raise FileNotFoundError("missing asset")
+
+    monkeypatch.setattr(assets.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(assets, "_ASSET_SOURCES", {})
+    monkeypatch.setattr(assets, "_remote_copy", fail_download)
+    bowl = sim_utils.UsdFileCfg(usd_path="https://example.org/props/green_bowl.usd?token=private")
+    cfg = sim_utils.MultiAssetSpawnerCfg(
+        assets_cfg=[bowl, sim_utils.SphereCfg(radius=0.1), bowl, bowl],
+        spawn_paths=[None, "/World/Empty", "/World/Bowl1", "/World/Bowl2"],
+    )
+    with sim_utils.use_stage(sim_utils.create_new_stage(set_current=False)), screen:
+        screen.stage("Creating environment")
+        loading_screen.report_activity("Creating scene")
+        with pytest.raises(FileNotFoundError, match="missing asset"):
+            cfg.func("/World/object_2", cfg)
+        restored = _render(screen._display, 80)
+        assert "Creating scene" in restored and "Loading asset" not in restored
+        screen.close()
+
+
+def test_multi_usd_progress_in_plain_logs(tmp_path, caplog):
+    """A large batch without a live screen logs milestones, not one line per file."""
+    source = tmp_path / "cube.usda"
+    source.write_text('#usda 1.0\n(defaultPrim = "Cube")\ndef Xform "Cube" {}\n')
+    cfg = sim_utils.MultiUsdFileCfg(usd_path=[str(source)] * 20)
+    with sim_utils.use_stage(sim_utils.create_new_stage(set_current=False)), caplog.at_level(logging.INFO):
+        cfg.func("/World/asset_.*", cfg)
+
+    updates = [message for message in caplog.messages if "Loading asset" in message]
+    assert 0 < len(updates) <= 11
+    assert "[1/20]" in updates[0] and "cube.usda" in updates[0]
+    assert any("[10/20]" in message for message in updates)
+    assert "[20/20]" in updates[-1]
 
 
 def test_live_lifecycle_restores_normal_screen(monkeypatch: pytest.MonkeyPatch, _local_greetings):
