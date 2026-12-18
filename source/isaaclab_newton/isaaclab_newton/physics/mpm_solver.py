@@ -17,6 +17,7 @@ from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
 from isaaclab.sim import SimulationContext
+from isaaclab.utils import replace
 
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_solver import NewtonSolver
@@ -237,7 +238,10 @@ class MPMSolver(NewtonSolver):
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
         """Construct implicit MPM from the configuration authored on the active physics scene."""
-        return self.solver_class(model, mpm_solver_config(self.cfg), temporary_store=TemporaryStore())
+        cfg = self.cfg
+        if cfg.max_active_cells_per_world > 0:
+            cfg = replace(cfg, max_active_cell_count=cfg.max_active_cells_per_world * model.world_count)
+        return self.solver_class(model, mpm_solver_config(cfg), temporary_store=TemporaryStore())
 
     def applies_body_forces(self) -> bool:
         return False

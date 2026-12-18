@@ -42,10 +42,14 @@ class Constant(enum.Enum):
     """A param value that the builder resolves, such as ``params={"step_dt": mdp2.step_dt}``."""
 
     STEP_DT = enum.auto()  # Duration of one control step [s]
+    EPISODE_LENGTH_S = enum.auto()  # Duration of the task's time limit [s]
 
 
 step_dt = Constant.STEP_DT
 """Duration of one control step [s], resolved by the builder."""
+
+episode_length_s = Constant.EPISODE_LENGTH_S
+"""Duration of the task's :class:`TimeLimit` [s], resolved by the builder."""
 
 
 class EventMode(enum.Enum):

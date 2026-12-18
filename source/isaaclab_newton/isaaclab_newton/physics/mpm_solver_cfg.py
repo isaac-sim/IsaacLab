@@ -70,6 +70,13 @@ class MPMSolverCfg(NewtonSolverCfg):
     counts for the other grid types.
     """
 
+    max_active_cells_per_world: int = -1
+    """Active grid-cell capacity per world.
+
+    A positive value replaces :attr:`max_active_cell_count` with this value times the number of worlds when the
+    solver is built, so the capacity follows ``num_envs``.
+    """
+
     max_leaf_node_count: int = -1
     """Maximum sparse-grid leaf-node count shared by all worlds.
 
