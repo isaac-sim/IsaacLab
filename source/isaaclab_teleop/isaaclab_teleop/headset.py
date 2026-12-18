@@ -43,6 +43,7 @@ class Headset:
         self._signals: Any = None  # The handlers that send an interrupt to the session, an OvxrShutdownSignals
         self._env: MDP2Env | None = None  # The environment that the session presents
         self._step = -1  # The step whose start the session was last told of
+        self._shown = False  # Whether the session was shown the scene since it was last offered it
 
     def prepare(self, sim_cfg: SimulationCfg) -> SimulationContext:
         """Prepare the session and return the simulation that it created, which the environment has to use."""
@@ -51,7 +52,7 @@ class Headset:
 
         session = OvLibrariesXrSession.prepare(sim_cfg, self._xr)
         self._presentation = OvxrPresentation(session, excluded_visual_meshes=self._cfg.xr_cfg.excluded_visual_meshes)
-        self._env, self._step = None, -1
+        self._env, self._step, self._shown = None, -1, False
         return session.simulation_context
 
     def attach(self, env: MDP2Env) -> None:
@@ -94,6 +95,7 @@ class Headset:
         """Offer the scene that a step left to the session, so that the operator sees a step when it ends."""
         if self._presentation is not None and self._presentation.started:
             self._presentation.publish(self._env, changed=True)
+            self._shown = True
 
     def offer(self, step: int, started: bool) -> bool:
         """Offer the scene to the session where a step starts or waits, and return whether the operator's input may
@@ -110,7 +112,10 @@ class Headset:
         first, self._step = step != self._step, step
         # The session is told of a reset once, however often the step polls, and not of one that it still waits for.
         reset = first and started and not presentation.reset_pending
-        presentation.publish(self._env, changed=True, reset=reset, report_timing=False)
+        # A scene that the session was just shown is not offered again. One that waits is, on every poll, as what
+        # the operator sees of it may change without a step.
+        changed, self._shown = not self._shown, False
+        presentation.publish(self._env, changed=changed, reset=reset, report_timing=False)
         return not presentation.reset_pending
 
     def target_frame(self, device: IsaacTeleopDevice) -> np.ndarray | None:

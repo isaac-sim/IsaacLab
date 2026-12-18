@@ -139,9 +139,9 @@ def frame(*values: float) -> torch.Tensor:
 def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
     """The environment is built on the simulation of the headset session, which the device borrows. The session's
     renderer starts once the device's session is open, and the operator starts from the headset. The session is
-    shown every step when it ends, and is offered the scene while the step waits. After a reset, the operator's
-    input is read only once the session took the new scene. The program ends where a step starts after an
-    interrupt, which asks the session to shut down, and the session closes after the device."""
+    shown every step once, when it ends, and is offered the scene while the step waits. After a reset, the
+    operator's input is read only once the session took the new scene. The program ends where a step starts after
+    an interrupt, which asks the session to shut down, and the session closes after the device."""
     log, sessions, options = [], [], {}
     device = Device([(None, RUNNING), (frame(0.5), ENGAGED), (None, RESET), (frame(0.25), ENGAGED)], log)
     monkeypatch.setattr(
@@ -175,7 +175,8 @@ def test_headset_presents_the_task_that_its_operator_steps(monkeypatch):
         del log[:]
         env.step(action)  # The operator asks for a reset: the step runs with the last action
         env.step(action)  # The worlds reset where this step starts
-        assert log == ["scene", "poll", "scene", "frame", "reset", "scene!", "notify_reset", "poll", "scene", "frame"]
+        # The scene that a step left is shown once, when the step ends, and not again where the next one starts.
+        assert log == ["poll", "scene", "frame", "reset", "scene!", "notify_reset", "poll", "scene", "frame"]
         assert (env.state.actions.torch == 0.25).all() and env.episode_length_buf.tolist() == [1]
 
         signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
