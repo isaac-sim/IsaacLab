@@ -5,6 +5,8 @@
 
 """Exercise the artifact boundary that package metadata and PATH checks cannot cover."""
 
+import gzip
+import hashlib
 import io
 import json
 import shutil
@@ -121,6 +123,46 @@ def test_deleted_payload_in_lower_image_layer_is_rejected(tmp_path, native_paylo
         assert any(item.get("implementation_markers") for item in report["findings"])
     finally:
         subprocess.run(["docker", "image", "rm", image], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("compression", ["gzip", "zstd"])
+def test_compressed_image_archive_includes_small_empty_layer(tmp_path, native_payload, monkeypatch, compression):
+    """Containerd exports compressed layers; even a tiny empty layer must match RootFS."""
+    import check_bundled_ffmpeg as scanner_module
+    import zstandard
+
+    layers = []
+    for payload in (native_payload, b""):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as archive:
+            member = tarfile.TarInfo("hidden/opaque.so")
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+        layers.append(buffer.getvalue())
+    encode = gzip.compress if compression == "gzip" else zstandard.ZstdCompressor().compress
+    assert len(encode(layers[-1])) < 1024
+    image_archive = tmp_path / "image.tar"
+    with tarfile.open(image_archive, "w") as archive:
+        for index, layer in enumerate(layers):
+            encoded = encode(layer)
+            member = tarfile.TarInfo(f"blobs/sha256/layer-{index}")
+            member.size = len(encoded)
+            archive.addfile(member, io.BytesIO(encoded))
+    expected = ["sha256:" + hashlib.sha256(layer).hexdigest() for layer in layers]
+    info = {"Id": "sha256:fixture", "Architecture": "amd64", "RootFS": {"Layers": expected}, "Config": {"Env": []}}
+    monkeypatch.setattr(scanner_module.subprocess, "check_output", lambda *args, **kwargs: json.dumps([info]))
+    popen = subprocess.Popen
+
+    def save_image(command, **kwargs):
+        assert command == ["docker", "image", "save", info["Id"]]
+        return popen(["cat", str(image_archive)], **kwargs)
+
+    monkeypatch.setattr(scanner_module.subprocess, "Popen", save_image)
+    scanner = scanner_module.Scanner()
+    scanner.image("fixture")
+    assert scanner.report["layers"] == expected
+    assert not scanner.report["errors"]
+    assert any(item.get("implementation_markers") for item in scanner.report["findings"])
 
 
 def test_payload_inside_deb_data_archive_is_rejected(tmp_path, native_payload):

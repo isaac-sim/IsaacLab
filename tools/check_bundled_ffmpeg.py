@@ -506,17 +506,23 @@ class Scanner:
         try:
             with tarfile.open(fileobj=process.stdout, mode="r|", bufsize=1024 * 1024) as outer:
                 for member in outer:
-                    if not member.isfile() or member.size < 1024:
+                    if not member.isfile():
                         continue
                     stream = outer.extractfile(member)
                     header = stream.read(512)
-                    if not (header[257:262] == b"ustar" or header == b"\0" * 512 or header.startswith(b"\x1f\x8b")):
+                    if not (
+                        header[257:262] == b"ustar"
+                        or header == b"\0" * 512
+                        or header.startswith((b"\x1f\x8b", b"\x28\xb5\x2f\xfd"))
+                    ):
                         continue
-                    decoded = (
-                        gzip.GzipFile(fileobj=_Reader(stream, header))
-                        if header.startswith(b"\x1f\x8b")
-                        else _Reader(stream, header)
-                    )
+                    decoded = _Reader(stream, header)
+                    if header.startswith(b"\x1f\x8b"):
+                        decoded = gzip.GzipFile(fileobj=decoded)
+                    elif header.startswith(b"\x28\xb5\x2f\xfd"):
+                        import zstandard
+
+                        decoded = zstandard.ZstdDecompressor().stream_reader(decoded)
                     digest = hashlib.sha256()
                     reader = _Reader(decoded, digest=digest)
                     with tarfile.open(fileobj=reader, mode="r|", bufsize=1024 * 1024) as archive:
