@@ -398,7 +398,7 @@ class BinocularGazeAction(ActionTerm):
             self._joint_ids_wp = wp.array(self._joint_ids, dtype=wp.int32, device=self.device)
             self._signs = wp.vec2f(*cfg.rig.joint_signs)
             # Indexing the selected joints copies them, so the targets own their storage.
-            self._targets = ProxyArray(wp.from_torch(self.rig.data.default_joint_pos.torch[:, self._joint_ids]))
+            self._targets = ProxyArray.from_torch(self.rig.data.default_joint_pos.torch[:, self._joint_ids])
         self._joints = wp.vec2i(*self._joint_ids)
         self.reset()
 
