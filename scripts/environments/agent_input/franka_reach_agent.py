@@ -15,8 +15,8 @@ import argparse
 import numpy as np
 from isaaclab_teleop.agent_client import DEFAULT_PORT, AgentClient
 
-OFFSETS = (np.array([0.3, -0.2, 0.2, 0.3, 0.0, 0.2, 0.0]), np.array([-0.3, 0.2, -0.2, -0.3, 0.0, -0.2, 0.0]))
-"""Where the arm goes, as offsets of its seven joints from their default positions [rad]."""
+OFFSETS = (np.array([0.3, -0.2, 0.2, 0.3, 0.0, 0.2, 0.0]), np.array([-0.3, 0.2, -0.2, -0.2, 0.0, -0.2, 0.0]))
+"""Where the arm goes, as offsets of its seven joints from their default positions [rad], within their limits."""
 
 
 def main() -> None:
@@ -35,9 +35,16 @@ def main() -> None:
             for offset in OFFSETS:
                 # The reply comes once the steps ran, with the observations after them.
                 reply = agent.act(default + offset, steps=60, observe=True)
+                if reply["stopped"]:
+                    print(f"The task stopped after {reply['applied_steps']} steps of the command.")
+                    return
                 reached = reply["observations"]["joint_pos"][:7] - default
                 print(f"step {reply['step']}: arm at default + {np.round(reached, 2)}")
-            episode = agent.reset()["last_episode"]
+            reply = agent.reset()
+            if reply["stopped"]:
+                print("The task stopped before its episode ended.")
+                return
+            episode = reply["last_episode"]
             print(f"episode {episode['index']}: {episode['length']} steps")
         if args.stop:
             agent.stop()
