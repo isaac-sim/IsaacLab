@@ -120,14 +120,15 @@ def _bad_orientation(
     limit_angle: float,
 ) -> bool:
     gravity = projected_gravity_b(world, root_link_pose_w, gravity_w)
-    return wp.abs(wp.acos(-gravity[2])) > limit_angle
+    return wp.acos(-gravity[2]) > limit_angle
 
 
 def _bad_orientation_torch(
     root_link_pose_w: torch.Tensor, gravity_w: torch.Tensor, *, limit_angle: float
 ) -> torch.Tensor:
     gravity = projected_gravity_torch(root_link_pose_w, gravity_w)
-    return gravity[:, 2].neg().acos().abs() > limit_angle
+    # Rounding can push the cosine just past -1 for an upside-down root, where acos is NaN; wp.acos clamps it.
+    return torch.acos((-gravity[:, 2]).clamp(-1.0, 1.0)) > limit_angle
 
 
 bad_orientation = Term(torch=_bad_orientation_torch, warp=_bad_orientation)
