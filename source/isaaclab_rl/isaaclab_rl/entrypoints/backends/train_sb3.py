@@ -40,6 +40,7 @@ from ..common import (
     create_isaaclab_env,
     dump_train_configs,
     enable_cameras_for_video,
+    env_num_envs,
     pre_launch_video_config,
     resolve_checkpoint_selector,
     set_hydra_args,
@@ -117,7 +118,7 @@ def run(argv: list[str]) -> None:
             apply_env_overrides(args_cli, env_cfg)
             agent_cfg = cli_args.update_sb3_cfg(agent_cfg, args_cli)
             if args_cli.max_iterations is not None:
-                agent_cfg["n_timesteps"] = args_cli.max_iterations * agent_cfg["n_steps"] * env_cfg.scene.num_envs
+                agent_cfg["n_timesteps"] = args_cli.max_iterations * agent_cfg["n_steps"] * env_num_envs(env_cfg)
             env_cfg.seed = agent_cfg["seed"]
 
             log_root_path = os.path.abspath(os.path.join("logs", "sb3", args_cli.task))
@@ -130,7 +131,7 @@ def run(argv: list[str]) -> None:
             (Path(log_dir) / "command.txt").write_text(" ".join(sys.orig_argv))
 
             checkpoint_path = _resolve_checkpoint(args_cli, log_root_path)
-            agent_cfg = process_sb3_cfg(agent_cfg, env_cfg.scene.num_envs)
+            agent_cfg = process_sb3_cfg(agent_cfg, env_num_envs(env_cfg))
             policy_arch = agent_cfg.pop("policy")
             n_timesteps = agent_cfg.pop("n_timesteps")
             norm_args = {}

@@ -34,6 +34,38 @@ def torch_in_warp_capture(device: str, pool: torch.cuda.MemPool) -> Iterator[Non
         yield
 
 
+def capture_work(
+    work: Sequence[tuple[bool, Callable[[], None]]],
+    device: str,
+    pool: torch.cuda.MemPool,
+    record: Callable[[Callable[[], None]], wp.Graph],
+    sync: Callable[[], None],
+) -> list[Callable[[], None]]:
+    """Capture each run of consecutive capturable ``work``, each item with whether a graph can capture it, as one
+    CUDA graph, and return the graph replays and the other work between them, in order.
+
+    ``record(fn)`` records a graph of ``fn``, such as on the stream that a simulation captures its step on, and Torch
+    launches join it, allocating from ``pool``, which must live as long as the graphs. ``sync`` runs after each run of
+    eager work, which may change the simulation outside the MDP's writes that replayed graphs do not pass on. Capturing
+    runs only the host work.
+    """
+    runs = []
+    for capturable, group in itertools.groupby(work, lambda item: item[0]):
+        steps = [step for _, step in group]
+        if not capturable:
+            runs += [*steps, sync]
+            continue
+
+        def run_all(steps: list[Callable[[], None]] = steps) -> None:
+            # Torch launches, of either backend, join the Warp capture, on the stream the simulation captures on.
+            with torch_in_warp_capture(device, pool):
+                for step in steps:
+                    step()
+
+        runs.append(functools.partial(wp.capture_launch, record(run_all)))
+    return runs
+
+
 class CapturedMDP:
     """The runtime functions of an MDP, bound to fixed buffers and replayed as CUDA graphs.
 

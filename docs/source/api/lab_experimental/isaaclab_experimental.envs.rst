@@ -13,6 +13,8 @@ The following classes are part of the public :mod:`isaaclab_experimental.envs` A
 .. autosummary::
    :nosignatures:
 
+   Capabilities
+   InteractiveSceneBackend
    InteractiveSceneData
    MDP2Env
    MDP2EnvCfg
@@ -20,8 +22,15 @@ The following classes are part of the public :mod:`isaaclab_experimental.envs` A
    MDP2RLEnvCfg
    MDP2SplitEnv
    ResetStep
+   SimulatorBackend
+   SimulatorCfg
    Stage
    Step
+
+.. autoclass:: Capabilities
+   :members:
+
+.. autoclass:: InteractiveSceneBackend
 
 .. autoclass:: InteractiveSceneData
    :members:
@@ -42,6 +51,12 @@ The following classes are part of the public :mod:`isaaclab_experimental.envs` A
    :members:
 
 .. autoclass:: ResetStep
+   :members:
+
+.. autoclass:: SimulatorBackend
+   :members:
+
+.. autoclass:: SimulatorCfg
    :members:
 
 .. autoclass:: Stage

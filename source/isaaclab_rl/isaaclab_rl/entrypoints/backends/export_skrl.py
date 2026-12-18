@@ -29,7 +29,7 @@ from isaaclab.utils.seed import configure_seed
 import isaaclab_tasks  # noqa: F401
 
 from ...skrl import SkrlVecEnvWrapper, check_skrl_version, import_skrl_runner, resolve_skrl_algorithm
-from ..common import resolve_published_checkpoint
+from ..common import resolve_published_checkpoint, set_env_num_envs
 from .export_common import (
     add_common_export_args,
     finalize_export_args,
@@ -100,7 +100,7 @@ def export_skrl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dic
     check_skrl_version()
     runner_cls = import_skrl_runner("torch")
     algorithm = resolve_skrl_algorithm(agent_cfg)
-    env_cfg.scene.num_envs = 1
+    set_env_num_envs(env_cfg, 1)
     env_cfg.seed = agent_cfg["seed"]
 
     experiment_cfg = agent_cfg["agent"]["experiment"]

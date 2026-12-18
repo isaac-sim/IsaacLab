@@ -31,7 +31,7 @@ from isaaclab.utils.seed import configure_seed
 import isaaclab_tasks  # noqa: F401
 
 from ...rl_games import RlGamesVecEnvWrapper, register_rl_games_env
-from ..common import resolve_published_checkpoint
+from ..common import resolve_published_checkpoint, set_env_num_envs
 from . import cli_args_rl_games as cli_args
 from .export_common import (
     add_common_export_args,
@@ -109,7 +109,7 @@ def export_rl_games_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg:
 
     agent_cfg = cli_args.update_rl_games_cfg(agent_cfg, args_cli)
     params = agent_cfg["params"]
-    env_cfg.scene.num_envs = 1
+    set_env_num_envs(env_cfg, 1)
     env_cfg.seed = params["seed"]
 
     log_root_path = os.path.abspath(os.path.join("logs", "rl_games", params["config"]["name"]))

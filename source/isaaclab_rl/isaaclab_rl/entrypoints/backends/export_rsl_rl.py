@@ -28,7 +28,7 @@ from isaaclab.utils.assets import retrieve_file_path
 import isaaclab_tasks  # noqa: F401
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg
-from ..common import resolve_published_checkpoint, resolve_seed
+from ..common import resolve_published_checkpoint, resolve_seed, set_env_num_envs
 from .export_common import (
     add_common_export_args,
     finalize_export_args,
@@ -138,7 +138,7 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
     if args_cli.device is not None:
         agent_cfg.device = args_cli.device
 
-    env_cfg.scene.num_envs = 1
+    set_env_num_envs(env_cfg, 1)
     # certain randomizations occur in the environment initialization so we set the seed here
     env_cfg.seed = agent_cfg.seed
 
