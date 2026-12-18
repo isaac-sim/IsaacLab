@@ -84,7 +84,11 @@ def _simulation_registry(monkeypatch):
         _backend_registry=registry,
         _render_context=RenderContext(registry),
         backend_manager=types.SimpleNamespace(
-            clone_context_type=None, backend=None, _clone_recipes=[], apply_collision_filter=lambda plan, groups: None
+            clone_context_type=None,
+            backend=None,
+            _clone_recipes=[],
+            apply_collision_filter=lambda plan, groups: None,
+            get_simulation_time=lambda: 0.0,
         ),
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
