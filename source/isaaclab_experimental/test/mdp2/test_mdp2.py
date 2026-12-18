@@ -1236,6 +1236,26 @@ def test_joint_pos_target_l2_wraps_the_error():
         assert transition.rewards.torch.item() == pytest.approx(expected, rel=1e-4), backend
 
 
+def test_episode_length_s_resolves_to_the_time_limit():
+    """A param of mdp2.episode_length_s reads the task's time limit, which it then requires."""
+    scene = PointMassScene(num_worlds=1, device=DEVICE)
+    inputs = {"joint_pos": robot.joint_pos}
+    limit = mdp2.Term(torch=lambda joint_pos, *, value: torch.full_like(joint_pos[:, 0], value))
+    reward = mdp2.Reward(limit, inputs=inputs, params={"value": mdp2.episode_length_s})
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_reward("limit", reward)
+    builder.add_termination("time_out", mdp2.TimeLimit(episode_length_s=2.5))
+    mdp = builder.finalize(device=DEVICE, backend="torch")
+    state, transition = mdp.state(scene), mdp.transition()
+    mdp2.evaluate(mdp, state, transition)
+    assert transition.rewards.torch.item() == pytest.approx(2.5 * mdp.step_dt)
+
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_reward("limit", reward)
+    with pytest.raises(ValueError, match="episode_length_s, but its task has no TimeLimit"):
+        builder.finalize(device=DEVICE, backend="torch")
+
+
 def test_observation_history():
     """The group holds the last values oldest first, and a new episode starts with its first value repeated."""
     for backend in ("torch", "warp"):

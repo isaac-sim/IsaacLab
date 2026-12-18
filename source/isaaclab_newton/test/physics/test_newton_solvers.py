@@ -674,6 +674,17 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
     assert mpm_supports_graph_capture(SimpleNamespace(**(values | overrides))) is expected
 
 
+def test_mpm_scales_the_per_world_cell_capacity_by_the_world_count():
+    """A per-world capacity becomes Newton's shared active-cell capacity across every world."""
+    built = []
+    driver = solver_driver(MPMSolver, MPMSolverCfg(max_active_cells_per_world=256))
+    driver.solver_class = lambda model, config, **kwargs: built.append(config)
+
+    driver.build(SimpleNamespace(world_count=7), None, None)
+
+    assert built[0].max_active_cell_count == 7 * 256
+
+
 def test_mpm_checks_sparse_grid_status():
     calls = []
     solver = object.__new__(SolverImplicitMPM)

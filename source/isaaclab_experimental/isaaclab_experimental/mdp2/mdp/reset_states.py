@@ -758,6 +758,13 @@ def _init(
         and any(value.shape[0] != num_groups for value in states.values())
     ):
         raise ValueError("Every output needs the same number of states, per group of worlds unless they are shared.")
+    for name, value in states.items():
+        output = ctx.outputs[name]
+        if value.shape[leading:] != output.shape[1:] or value.dtype != output.dtype or not value.isfinite().all():
+            raise ValueError(
+                f"The reset states for {name} must be finite {output.dtype} with trailing shape"
+                f" {tuple(output.shape[1:])}, got {value.dtype} {tuple(value.shape)}."
+            )
 
     strata_shape = None if strata is None else tuple(strata.values())
     stratum = None if strata is None else _strata(states, strata)

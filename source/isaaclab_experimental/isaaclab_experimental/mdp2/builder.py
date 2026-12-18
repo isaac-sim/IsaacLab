@@ -30,6 +30,7 @@ from .config import (
     Action,
     ActionRate,
     Command,
+    Constant,
     DirectAction,
     Entity,
     Event,
@@ -185,6 +186,7 @@ class CompileContext:
     )
     subsets: dict[SubsetSelector, tuple[int, ...]] = field(default_factory=dict)
     tasks: tuple[TaskNode, ...] = ()  # The task tree, parents first, if the MDP tracks progress
+    constants: dict[Constant, float | None] = field(default_factory=dict)  # Values of the constant params
     modes: dict[str, TaskMode] = field(default_factory=dict)  # How the subtasks of each task run, by path
     staged: dict[str, bool] = field(default_factory=dict)  # Whether the uses of each task start during an episode
     renamed: dict[str, str] = field(default_factory=dict)  # Uses merged into others, see _share_across_stages
@@ -642,6 +644,7 @@ class MDPBuilder:
         if len(time_limits) > 1:
             context.errors.append(f"Only one time limit is allowed, found {', '.join(map(str, time_limits))}.")
         time_limit = time_limits[0].cfg.episode_length_s if time_limits else None
+        context.constants = {step_dt: self.schema.step_dt, Constant.EPISODE_LENGTH_S: time_limit}
 
         # Action terms may read commands and quantities, whose uses compile first, with the uses that they read.
         providers = {selector: entry for entry in schedule for selector in entry.provides}
@@ -957,6 +960,8 @@ class MDPBuilder:
             selector = term_state(str(entry), name)
             context.mdp_fields[selector] = ArrayLayout(wp.float32, len(shape), {}, () if name in shared else shape[1:])
 
+        if any(isinstance(value, Constant) and context.constants[value] is None for value in params.values()):
+            context.errors.append(f"{entry} reads mdp2.episode_length_s, but its task has no TimeLimit.")
         context.ops[cfg.phase].append(
             TermOp(
                 name=str(entry),
@@ -970,7 +975,10 @@ class MDPBuilder:
                     {**cfg.inputs, **outputs, **command, **{name: tunable(str(entry), name) for name in tunables}}
                 ),
                 params=MappingProxyType(
-                    {name: self.schema.step_dt if value is step_dt else value for name, value in params.items()}
+                    {
+                        name: context.constants[value] if isinstance(value, Constant) else value
+                        for name, value in params.items()
+                    }
                 ),
                 state=MappingProxyType(
                     {
