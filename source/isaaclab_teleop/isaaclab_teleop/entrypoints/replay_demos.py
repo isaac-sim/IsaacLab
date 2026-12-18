@@ -267,7 +267,6 @@ def main():
         raise FileNotFoundError(f"The dataset file {args_cli.dataset_file} does not exist.")
     dataset_file_handler = HDF5DatasetFileHandler()
     dataset_file_handler.open(args_cli.dataset_file)
-    env_name = dataset_file_handler.get_env_name()
     episode_count = dataset_file_handler.get_num_episodes()
 
     if episode_count == 0:
@@ -278,10 +277,12 @@ def main():
     if len(episode_indices_to_replay) == 0:
         episode_indices_to_replay = list(range(episode_count))
 
-    if args_cli.task is not None:
-        env_name = args_cli.task.split(":")[-1]
-    if env_name is None:
+    if args_cli.task is None:
+        args_cli.task = dataset_file_handler.get_env_name()
+    if not args_cli.task:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
+
+    env_name = args_cli.task.split(":")[-1]
 
     num_envs = args_cli.num_envs
     if args_cli.reset_sim_buffer_each_episode and num_envs != 1:
@@ -292,6 +293,8 @@ def main():
 
     env_cfg, _ = resolve_task_config(env_name, "")
     env_cfg.scene.num_envs = num_envs
+    if args_cli.reset_sim_buffer_each_episode and hasattr(env_cfg.sim.physics, "reload_stage_on_reset"):
+        env_cfg.sim.physics.reload_stage_on_reset = True
 
     # extract success checking function to invoke in the main loop
     success_term = _prepare_success_term(env_cfg, disable_terminations=True)

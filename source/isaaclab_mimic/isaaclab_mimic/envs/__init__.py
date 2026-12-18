@@ -7,6 +7,8 @@
 
 import gymnasium as gym
 
+import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401 -- register the steering-wheel task
+
 import isaaclab_tasks  # noqa: F401 -- ensures base gym registrations exist before mimic overrides them
 
 ##
@@ -70,11 +72,15 @@ gym.register(
 # SkillGen
 ##
 
+# These IDs replace the isaaclab_tasks registrations, so they keep the robomimic training preset.
+_FRANKA_STACK_BC_CFG = "isaaclab_tasks.contrib.stack.config.franka.agents:robomimic/bc_rnn_low_dim.json"
+
 gym.register(
     id="IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen",
     entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_stack_ik_rel_skillgen_env_cfg:FrankaCubeStackIKRelSkillgenEnvCfg",
+        "robomimic_bc_cfg_entry_point": _FRANKA_STACK_BC_CFG,
     },
     disable_env_checker=True,
 )
@@ -84,6 +90,7 @@ gym.register(
     entry_point=f"{__name__}.franka_stack_ik_rel_mimic_env:FrankaCubeStackIKRelMimicEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_bin_stack_ik_rel_mimic_env_cfg:FrankaBinStackIKRelMimicEnvCfg",
+        "robomimic_bc_cfg_entry_point": _FRANKA_STACK_BC_CFG,
     },
     disable_env_checker=True,
 )
