@@ -50,7 +50,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -76,7 +76,7 @@ How-to Guides
 
          .. container:: guide-metadata
 
-            :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag:`PhysX`
 
       .. container:: guide-entry
 
@@ -102,11 +102,11 @@ How-to Guides
 
          :doc:`Interacting with a surface gripper </source/how-to/run_surface_gripper>`
 
-         Configure a scene-owned Newton suction tool or operate an authored PhysX gripper.
+         Configure a scene-owned Newton suction tool.
 
          .. container:: guide-metadata
 
-            :guide-tag-newton:`Newton` :guide-tag:`PhysX` :guide-tag:`Isaac Sim`
+            :guide-tag-newton:`Newton`
 
       .. container:: guide-entry
 
@@ -158,7 +158,7 @@ How-to Guides
 
          :doc:`Managing asset downloads </source/how-to/manage_asset_downloads>`
 
-         Cache remote assets, migrate Nucleus setups, and select a regional asset service.
+         Use a local asset root, migrate a Nucleus setup, or select a regional asset service.
 
       .. container:: guide-entry
 

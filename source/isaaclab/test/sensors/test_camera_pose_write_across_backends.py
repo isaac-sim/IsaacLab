@@ -161,7 +161,7 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
             root_velocity=torch.tensor([[0.0, 0.0, 1.0, 0.0, 0.0, 0.0]], device=device)
         )
         for step in range(1, 3):
-            sim.step(render=False)
+            sim.step(visualize=False)
             camera.update(sim.get_physics_dt())
             expected_z = CLOSE_M + 0.5 + step * sim.get_physics_dt()
             data = camera.data

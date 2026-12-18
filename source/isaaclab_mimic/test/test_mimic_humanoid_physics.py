@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Humanoid Mimic tasks prepare their selected physics backend on construction; the SDG task keeps Isaac Sim PhysX."""
+"""Humanoid Mimic tasks prepare their selected physics backend on construction."""
 
 from copy import deepcopy
 
@@ -78,9 +78,9 @@ def test_gr1t2_mimic_environment_constructs_tasks_without_backend_preparation(mo
     _construct(monkeypatch, task, cfg)
 
 
-def test_humanoid_sdg_task_offers_only_isaac_sim_physx():
-    """The SDG environment does not run the standalone backend preparation, so it keeps Isaac Sim PhysX."""
-    from isaaclab_isaacsim.physics import PhysxCfg
+def test_humanoid_sdg_task_uses_ovphysx() -> None:
+    """The steering wheel task selects OVPhysX and rejects unsupported physics presets."""
+    from isaaclab_ov.physics import OvPhysxCfg
 
     import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401 -- registers the SDG task ID
 
@@ -89,7 +89,7 @@ def test_humanoid_sdg_task_offers_only_isaac_sim_physx():
 
     task = "Isaac-G1-SteeringWheel-Locomanipulation"
     cfg = parse_env_cfg(task, device="cpu", num_envs=1)
-    assert type(cfg.sim.physics) is PhysxCfg
-    for selector in ("physics=ovphysx", "physics=newton_mjwarp"):
+    assert isinstance(cfg.sim.physics, OvPhysxCfg)
+    for selector in ("physics=physx", "physics=newton_mjwarp"):
         with pytest.raises(ValueError, match="did not match a selectable preset"):
             parse_env_cfg(task, device="cpu", num_envs=1, overrides=[selector])

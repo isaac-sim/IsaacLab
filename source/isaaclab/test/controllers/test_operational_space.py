@@ -690,7 +690,7 @@ def test_franka_velocity_feedback_matches_jacobian(sim):
     joint_vel = torch.zeros_like(robot.data.default_joint_vel.torch)
     joint_vel[:, arm_joint_ids] = torch.linspace(0.1, 0.7, len(arm_joint_ids), device=sim_context.device)
     robot.write_joint_state_to_sim_index(position=robot.data.default_joint_pos.torch, velocity=joint_vel)
-    sim_context.step(render=False)
+    sim_context.step(visualize=False)
     robot.update(sim_context.get_physics_dt())
 
     # Angular motion and the hand's COM offset must expose the reference-point mismatch.
@@ -1560,7 +1560,7 @@ def _run_op_space_controller(
         goal_marker.visualize(ee_target_pose_w[:, 0:3], ee_target_pose_w[:, 3:7])
 
         # perform step
-        sim.step(render=False)
+        sim.step(visualize=False)
         # update buffers
         robot.update(sim_dt)
 
