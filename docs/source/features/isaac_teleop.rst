@@ -491,7 +491,8 @@ actions of the task that the action names:
 
    "agent": agent_action({"arm": mdp2.actions.arm}, 7, inputs={"joint_pos": robot.joint_pos}),
 
-It connects with :class:`~isaaclab_teleop.AgentClient`, whose module imports only the standard library and NumPy:
+It connects with :class:`~isaaclab_teleop.AgentClient`. The client's module needs only the standard library and
+NumPy, but importing it as part of ``isaaclab_teleop`` needs Isaac Lab installed where the agent runs:
 
 .. code-block:: python
 
@@ -504,16 +505,31 @@ It connects with :class:`~isaaclab_teleop.AgentClient`, whose module imports onl
 
 By default a step waits for the agent's command, so the agent takes all the time it needs. With
 ``on_missing=mdp2.OnMissing.HOLD`` the steps go on, such as next to an operator who drives other actions of the task:
-a command applies from the step after it arrives until the next one replaces it, and the steps start no faster than
-real time unless ``real_time=False``. Every reply carries the step counters, the number of finished episodes, and
-how the last one ended.
+a command applies from the step after it arrives until the next one replaces it, and the steps start at least one
+control step of time apart unless ``real_time=False``. Every reply carries the step counters of the first world, the
+number of its finished episodes, and how the last one ended. A command's reply counts the steps that ran with it;
+if the task closes first, the reply says so.
+
+- **The agent's stop ends the program.** Its ``stop`` request, and its disconnect with ``stop_on_disconnect=True``,
+  end the program that steps the task, with :class:`SystemExit`, before another step's physics. A program that
+  embeds the task catches that to go on.
+- **The action serves its socket between steps.** It looks at the socket in the thread that steps, where each step
+  starts and while a waiting step waits, and answers a few requests at a time. An agent that sends more than a few
+  requests' worth ahead of their replies, or does not take a reply within ten seconds, is disconnected.
+- **Trust.** The socket has no authentication. Whoever can reach it can read the fields that the task names, give
+  the named actions to every world, reset the task and end its program. By default it listens on
+  ``127.0.0.1:5730``, which other users of the machine can reach as well: run the task on a host that is trusted,
+  the more so when the agent runs model-written code, and bind another address only on a network that is trusted.
+- **Without waiting, the task keeps what it holds.** After the agent disconnects, a task that does not wait goes
+  on with the last command's action in the worlds that have not started a new episode.
 
 As for an operator, ``retarget`` turns the agent's action into the task's action space, so that the agent gives it
 in units of its own, such as joint targets in radians for an action that the task scales. The subsets and scene
 entities among ``inputs`` are for ``retarget`` alone; the agent reads the fields.
 :func:`~isaaclab_teleop.requested_reset` also takes this action: the agent's ``reset`` then ends the episodes as
-time-outs, which its reply reports. With ``stop_on_disconnect=True`` the program that steps the task ends when its
-agent disconnects, such as a simulator that the agent's process started.
+time-outs, which its reply reports; without it, the reset resets every world between two steps, which starts an
+episode budget over. With ``stop_on_disconnect=True`` the program that steps the task ends when its agent
+disconnects, such as a simulator that the agent's process started.
 
 ``scripts/environments/agent_input/franka_reach_mdp2.py`` steps ``Isaac-Reach-Franka-MDP2`` this way, and
 ``franka_reach_agent.py`` next to it is its agent, which gives the arm's joint targets in radians:
