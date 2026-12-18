@@ -13,10 +13,7 @@ from isaaclab_experimental.mdp2 import Term, TermContext
 
 from isaaclab.utils import math as math_utils
 
-from .geometry import CUP_GRASP_HEIGHT, CUP_GRASP_TCP_QUAT_C, SOURCE_CUP_GEOMETRY
-from .mdp import cups_overlap
-from .policy import tcp_pose
-from .scene import TCP_OFFSET
+from .mdp import CUP_GRASP_HEIGHT, CUP_GRASP_TCP_QUAT_C, SOURCE_CUP_GEOMETRY, TCP_OFFSET, cups_overlap, tcp_pose
 
 # Joint angles [rad] at two reaches (0.40 and 0.65 m) for a horizontal grasp, on the table and 0.176 m up.
 # The base sweeps the workspace. Rolling the last joint tilts the cup about the tool axis.

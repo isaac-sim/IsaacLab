@@ -3,19 +3,17 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Per-world contact geometry for the coupled Newton solvers."""
+"""Franka pouring environment, which configures Newton collision geometry for each imported world."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import warp as wp
+from isaaclab_experimental.envs import MDP2RLEnv
+from isaaclab_newton.cloner import newton_builder_world_hook
 from newton import BodyFlags, ModelBuilder, ShapeFlags
 
-from .geometry import MPM_COLLIDER_MARGIN, TARGET_CUP_GEOMETRY
-
-if TYPE_CHECKING:
-    from .config.franka.franka_env_cfg import FrankaPourEnvCfg
+from ...mdp import MPM_COLLIDER_MARGIN, TARGET_CUP_GEOMETRY
+from .franka_env_cfg import FrankaPourEnvCfg
 
 # Keep unrelated Newton flags (e.g. sites) when assigning a contact role.
 _CONTACT_FLAGS = ShapeFlags.COLLIDE_SHAPES | ShapeFlags.COLLIDE_PARTICLES | ShapeFlags.VISIBLE
@@ -161,3 +159,13 @@ class PourWorldBuilder:
             color=(0.3, 0.3, 0.3),
             label=f"{root}/SpillFloor/Collision",
         )
+
+
+class FrankaPourEnv(MDP2RLEnv):
+    """Franka pouring with proxy-coupled cups and granular media."""
+
+    cfg: FrankaPourEnvCfg
+
+    def _init_sim(self) -> None:
+        with newton_builder_world_hook(PourWorldBuilder(self.cfg)):
+            super()._init_sim()

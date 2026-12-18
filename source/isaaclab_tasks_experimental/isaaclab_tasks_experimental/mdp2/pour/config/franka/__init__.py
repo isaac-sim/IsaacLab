@@ -9,7 +9,7 @@ import gymnasium as gym
 
 gym.register(
     id="Isaac-Pour-Franka-MDP2",
-    entry_point="isaaclab_tasks_experimental.mdp2.pour.pour_env:FrankaPourEnv",
+    entry_point="isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env:FrankaPourEnv",
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_env_cfg:FrankaPourEnvCfg",

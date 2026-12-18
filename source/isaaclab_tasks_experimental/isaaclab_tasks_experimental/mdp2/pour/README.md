@@ -26,7 +26,7 @@ uv run isaaclab play --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
 
 Training generates 2,048 starts once at startup and shares them across all worlds.
 No reset dataset download is required. Each of the eight stages in
-[reset_cfg.py](config/franka/reset_cfg.py) contributes 256 starts by default.
+[franka_env_cfg.py](config/franka/franka_env_cfg.py) contributes 256 starts by default.
 
 - `reach`, `approach`, `align` and `close` start with the source cup on the table.
 - `lift`, `carry`, `tip` and `pour` start with the cup in the gripper.
