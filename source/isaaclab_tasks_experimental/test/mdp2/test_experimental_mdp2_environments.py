@@ -5,8 +5,6 @@
 
 """Smoke tests that build and step every experimental MDP2 task on Newton MJWarp and, where offered, OvPhysX."""
 
-import hashlib
-
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import pytest
@@ -15,6 +13,7 @@ import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.reset_cfg import TRAINING_STARTS
 from newton import ShapeFlags
 
 from isaaclab.sim import SimulationContext
@@ -64,8 +63,6 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
                     replace(item, num_states=1) if isinstance(item, mdp.FromTask) else item for item in source.sources
                 ],
             )
-    if task_name == "Isaac-Pour-Franka-MDP2":
-        env_cfg.task.events.reset.params["source"].num_states = 16
     env = gym.make(task_name, cfg=env_cfg)
     try:
         obs, _ = env.reset(seed=0)
@@ -249,6 +246,11 @@ def test_lift_randomizes_materials_and_gravity_on_ovphysx():
         env.close()
 
 
+def _pour_starts(per_stage: int) -> mdp.FromSources:
+    """The training starts of Franka Pour with a given number per stage."""
+    return replace(TRAINING_STARTS, sources=[replace(item, num_states=per_stage) for item in TRAINING_STARTS.sources])
+
+
 def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
     """Preserve the grasp, joint preload and curriculum command across a save and task change."""
     cfg, _ = resolve_task_config("Isaac-Pour-Franka-MDP2", None, overrides=[])
@@ -258,7 +260,7 @@ def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
         u = env.unwrapped
         generated = mdp.get_reset_states(u.state)
         states = generated.states
-        assert generated.size == cfg.task.events.reset.params["source"].num_states
+        assert generated.size == 8 * 256
         held = states["reset_info"][:, 1].bool()
         assert held.sum() == generated.size // 2
         assert (states["source_pose"][~held, 2].abs() < 1e-5).all()
@@ -274,27 +276,20 @@ def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
         path = tmp_path / "starts.pt"
         generated.save(path)
         task = type(cfg.task)()
-        source = task.events.reset.params["source"]
-        source.path = str(path)
-        source.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        task.events.reset.params["source"] = mdp.FromFile(path)
         u.update_task(task)
         bank = mdp.get_reset_states(u.state)
         for key, value in bank.states.items():
             torch.testing.assert_close(value, states[key], rtol=0, atol=0)
 
-        # A modified bank must be rejected before it can write to the simulation.
+        # A damaged bank must be rejected before it can write to the simulation.
         changed = type(cfg.task)()
         damaged = tmp_path / "damaged.pt"
-        modified = changed.events.reset.params["source"]
-        modified.path = str(damaged)
-        modified.sha256 = source.sha256
+        changed.events.reset.params["source"] = mdp.FromFile(damaged)
         states["joint_pos"] = states["joint_pos"].clone()
         states["joint_pos"][0, 0] = float("nan")
         torch.save({"states": states, "groups": None}, damaged)
-        with pytest.raises(ValueError, match="SHA-256"):
-            u.update_task(changed)
-        modified.sha256 = None
-        with pytest.raises(ValueError, match="finite.*joint_pos"):
+        with pytest.raises(ValueError, match="joint_pos must be finite"):
             u.update_task(changed)
 
 
@@ -318,12 +313,12 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
     cfg, _ = resolve_task_config(name, None, overrides=[])
     cfg.scene.num_envs = 3
     cfg.sim.device = "cuda:0"
-    cfg.task.events.reset.params["source"].num_states = 32
+    cfg.task.events.reset.params["source"] = _pour_starts(4)
     cfg.step.insert(cfg.step.index(Step.EVALUATE), Stage(transfer))
     with gym.make(name, cfg=cfg) as env:
         u = env.unwrapped
         task = type(cfg.task)()
-        task.events.reset.params["source"].num_states = 32
+        task.events.reset.params["source"] = _pour_starts(4)
         task.commands.target.params["fraction"] = 0.75
         u.update_task(task)
         bank = mdp.get_reset_states(u.state)

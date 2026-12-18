@@ -94,16 +94,6 @@ no reset dataset download.
 Each reset restores the robot and both cups, then refills the source cup.
 The default fill uses a 5 × 5 × 10 particle lattice on a 15 mm MPM grid.
 
-``env.source_fill_level`` sets the fraction of the source cup height to fill
-(default 0.70). The transfer target applies to the resulting particle count.
-For example, start half full and require 80% delivery.
-
-.. code-block:: bash
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
-     --num_envs 8 --device cuda:0 \
-     env.source_fill_level=0.50 env.task.commands.target.params.fraction=0.80
-
 Playback samples uniformly from 32 reach starts in one world. The robot must
 pick up the cup from the table before pouring.
 
@@ -112,21 +102,23 @@ pick up the cup from the table before pouring.
    uv run isaaclab play --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
      --checkpoint /path/to/model.pt --device cuda:0 --viz newton
 
-To reuse the same starts across runs, save an MDP2 reset file. Run these
-commands from the repository root to generate 20,000 starts across all
-eight stages and use them for training.
+To reuse the same starts across runs, save an MDP2 reset file from the
+repository root, then load it with ``mdp.FromFile`` in place of the generated
+starts.
 
 .. code-block:: bash
 
    uv run python scripts/tools/generate_reset_states.py --task Isaac-Pour-Franka-MDP2 \
-     --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42 env.task.events.reset.params.source.num_states=20000
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Pour-Franka-MDP2 \
-     --num_envs 8 --device cuda:0 env.task.events.reset.params.source.path=pour.pt
+     --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42
+
+.. code-block:: python
+
+   from isaaclab_experimental.mdp2 import mdp
+
+   cfg.task.events.reset.params["source"] = mdp.FromFile("pour.pt")
 
 The file replaces generated starts in both training and playback. Playback
 samples uniformly from the full file, including any starts with a grasp.
-To verify a file, also set ``env.task.events.reset.params.source.sha256`` to
-its SHA-256 digest. Omit the path and digest to generate starts at startup.
 
 
 Coupling with rigid bodies

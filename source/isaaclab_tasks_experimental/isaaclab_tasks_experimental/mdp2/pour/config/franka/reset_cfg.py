@@ -3,21 +3,14 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Shared starts from generator tasks or an MDP2 reset file."""
+"""Shared starts from one generator task per stage."""
 
-import hashlib
-from dataclasses import dataclass
-from pathlib import Path
-
-import torch
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
 
-from isaaclab.paths import ISAACLAB_ROOT
-
 from ... import reset
 from ...geometry import SOURCE_CUP_GEOMETRY
-from ...scene import ARM_JOINT_NAMES, FINGER_JOINT_NAMES, GRIPPER_OPEN_POSITION
+from ...scene import GRIPPER_OPEN_POSITION
 from .policy_cfg import GRIPPER_CLOSE_POSITION, HAND, robot, scene, source_cup, target_cup
 
 JOINTS = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel, "joint_pos_target": robot.joint_pos_target}
@@ -90,54 +83,6 @@ STAGES = {
 }
 
 
-@dataclass
-class PourStarts:
-    """Generate a shared bank once, or use a saved bank from the same Panda scene."""
-
-    num_states: int = 2048
-    table_only: bool = False
-    path: str | None = None
-    sha256: str | None = None
-
-    def __call__(self, ctx: mdp2.TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
-        if groups is not None:
-            raise ValueError("Pour starts must be shared across worlds.")
-        if tuple(ctx.entity("joint_pos").joint_names) != ARM_JOINT_NAMES + FINGER_JOINT_NAMES:
-            raise ValueError("Pour starts require the Panda arm joints in order, followed by the two fingers.")
-        if self.path is not None:
-            return self._load(ctx, ISAACLAB_ROOT / Path(self.path).expanduser())
-        if self.sha256 is not None:
-            raise ValueError("A reset file path is required with sha256.")
-        if self.table_only:
-            return mdp.FromTask(STAGES["reach"], num_states=32)(ctx, groups)
-        if self.num_states < len(STAGES):
-            raise ValueError(f"Pouring needs at least {len(STAGES)} reset states to cover all stages.")
-        count, extra = divmod(self.num_states, len(STAGES))
-        return mdp.FromSources(
-            [
-                mdp.FromTask(task, num_states=count + int(i < extra), max_rolls=20000)
-                for i, task in enumerate(STAGES.values())
-            ]
-        )(ctx, groups)
-
-    def _load(self, ctx: mdp2.TermContext, path: Path) -> dict[str, torch.Tensor]:
-        """Check a native file against the live Panda outputs before uploading it to the reset buffers."""
-        if self.sha256 is not None:
-            with path.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != self.sha256:
-                    raise ValueError("The reset file SHA-256 does not match.")
-        states = mdp.FromFile(path)(ctx, None)
-        for key, output in ctx.outputs.items():
-            value = states.get(key)
-            if not isinstance(value, torch.Tensor) or value.ndim == 0 or value.shape[1:] != output.shape[1:]:
-                raise ValueError(f"Expected reset field {key} with trailing shape {output.shape[1:]}.")
-            if value.dtype != output.dtype or value.shape[0] == 0 or not torch.isfinite(value).all():
-                raise ValueError(f"Expected finite, nonempty {output.dtype} reset field {key}.")
-        for name in ("source_pose", "target_pose"):
-            norm = torch.linalg.vector_norm(states[name][:, 3:], dim=1)
-            if not torch.allclose(norm, torch.ones_like(norm), atol=1e-4):
-                raise ValueError(f"Expected unit quaternions for {name}.")
-        limits = ctx.entity("joint_pos").data.joint_pos_limits.torch[0]
-        if not ((states["joint_pos"] >= limits[:, 0]) & (states["joint_pos"] <= limits[:, 1])).all():
-            raise ValueError("Reset positions exceed the Panda joint limits.")
-        return states
+# Training shares 256 starts per stage. Playback starts from the table.
+TRAINING_STARTS = mdp.FromSources([mdp.FromTask(task, num_states=256, max_rolls=20000) for task in STAGES.values()])
+TABLE_STARTS = mdp.FromTask(STAGES["reach"], num_states=32)

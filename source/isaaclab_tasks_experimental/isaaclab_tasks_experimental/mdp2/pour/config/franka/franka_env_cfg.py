@@ -5,7 +5,6 @@
 
 """Franka pours granular media from a grasped cup into a stationary receiver."""
 
-import numpy as np
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
@@ -20,16 +19,8 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 from ... import mdp as pour
 from ... import media, progress
 from ... import reset as starts
-from ...scene import (
-    DEFAULT_FILL_LEVEL,
-    MPM_ENTRY,
-    TCP_OFFSET,
-    PourPhysicsCfg,
-    PourSceneCfg,
-    fill_bounds,
-)
+from ...scene import TCP_OFFSET, PourPhysicsCfg, PourSceneCfg
 from .policy_cfg import (
-    EPISODE_LENGTH_S,
     HAND,
     ActionsCfg,
     PolicyCfg,
@@ -39,7 +30,7 @@ from .policy_cfg import (
     source_cup,
     target_cup,
 )
-from .reset_cfg import STATE, PourStarts
+from .reset_cfg import STATE, TABLE_STARTS, TRAINING_STARTS
 
 particles = mdp2.Entity("media")
 CUPS = {"source": source_cup.root_link_pose_w, "target": target_cup.root_link_pose_w}
@@ -161,7 +152,7 @@ class RewardsCfg:
 class TerminationsCfg:
     failure = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.failure})
     success = mdp2.Termination(mdp.is_true, inputs={"value": mdp2.progress.done})
-    time_out = mdp2.TimeLimit(episode_length_s=EPISODE_LENGTH_S)
+    time_out = mdp2.TimeLimit(episode_length_s=12.0)
 
 
 @configclass
@@ -176,7 +167,7 @@ class EventsCfg:
         },
         outputs=STATE,
         params={
-            "source": PourStarts(),
+            "source": TRAINING_STARTS,
             "shared": True,
             "sampler": ResetStateSamplerCfg(
                 history_length=50,
@@ -224,12 +215,7 @@ class FrankaPourEnvCfg(MDP2RLEnvCfg):
     grasp_contact_kf: float = 1.0e3
     collider_margin: float = 0.002
 
-    source_fill_level: float = DEFAULT_FILL_LEVEL
-    """Initial source-cup fill height as a fraction of the usable cavity height."""
-
     particle_max_velocity: float = 10.0
-    mpm_cell_capacity_alignment: int = 256
-    mpm_cell_cap_override: int | None = None
     task: FrankaPourTaskCfg = FrankaPourTaskCfg()
     decimation: int = 4
 
@@ -243,32 +229,4 @@ class FrankaPourEnvCfg(MDP2RLEnvCfg):
         super().play_mode()
         self.scene.num_envs = 1
         self.task.events.reset.params["sampler"] = None
-        source = self.task.events.reset.params["source"]
-        if isinstance(source, PourStarts):
-            source.table_only = True
-
-    def configure_media(self) -> None:
-        """Apply scene and particle overrides before Newton allocates the sparse grid."""
-        cup = self.scene.source_cup.init_state
-        media = self.scene.media
-        media.init_state.pos, media.init_state.rot = cup.pos, cup.rot
-        grid = media.spawn
-        grid.lower, grid.upper = fill_bounds(self.source_fill_level)
-        (solver,) = (entry.solver_cfg for entry in self.sim.physics.solver_cfg.entries if entry.name == MPM_ENTRY)
-        capacity = self.mpm_cell_cap_override
-        if capacity is None:
-            if solver.grid_type != "sparse":
-                return
-            alignment = self.mpm_cell_capacity_alignment
-            if alignment <= 0:
-                raise ValueError("mpm_cell_capacity_alignment must be positive.")
-            # One active cell per particle at most. The default 5 x 5 x 10 fill takes 256 cells per world.
-            extent = np.asarray(grid.upper, dtype=np.float32) - np.asarray(grid.lower, dtype=np.float32)
-            counts = np.maximum(np.ceil(grid.particles_per_cell * extent / grid.voxel_size), 1)
-            if grid.particle_placement == "boundary":
-                counts += 1
-            per_world = (int(np.prod(counts)) + alignment - 1) // alignment * alignment
-            capacity = per_world * self.scene.num_envs
-        if capacity <= 0:
-            raise ValueError("The MPM active-cell capacity must be positive.")
-        solver.max_active_cell_count = capacity
+        self.task.events.reset.params["source"] = TABLE_STARTS

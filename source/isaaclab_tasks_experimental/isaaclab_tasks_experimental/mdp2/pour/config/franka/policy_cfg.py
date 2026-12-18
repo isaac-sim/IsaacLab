@@ -13,7 +13,6 @@ from isaaclab.utils import configclass
 from ... import policy
 from ...scene import GRIPPER_OPEN_POSITION, TCP_BODY_NAME, TCP_OFFSET
 
-EPISODE_LENGTH_S = 12.0
 GRIPPER_CLOSE_POSITION = 0.021
 
 robot = mdp2.Entity("robot")
@@ -59,7 +58,7 @@ class PolicyCfg:
     time_remaining = mdp2.Observation(
         policy.time_remaining,
         inputs={"episode_length": mdp2.episode_length},
-        params={"episode_length_s": EPISODE_LENGTH_S, "step_dt": mdp2.step_dt},
+        params={"episode_length_s": mdp2.episode_length_s, "step_dt": mdp2.step_dt},
     )
     pour_target_fraction = mdp2.Observation(mdp.value, inputs={"value": mdp2.commands.target})
     tcp_pose = mdp2.Observation(
