@@ -699,7 +699,7 @@ def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
 
 @pytest.mark.parametrize("moving", [False, True], ids=["fixed", "prismatic"])
 def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
-    """Read and relocate the physical root link of a world-jointed articulation."""
+    """Read and write the root of a world-jointed articulation as its base with the root joint at zero."""
     usd_path = str(tmp_path / "world_jointed.usda")
     _author_world_jointed_robot(usd_path, moving)
     articulation_cfg = ArticulationCfg(
@@ -715,25 +715,23 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         root = robot.body_names.index("base")
         data = robot.data
         original_pose = data.body_link_pose_w.torch[:, root].clone()
-        if moving:
-            slider = robot.joint_names.index("root_joint")
-            robot.write_joint_position_to_sim_index(position=torch.tensor([[0.25]]), joint_ids=[slider], env_ids=[1])
-            robot.write_joint_velocity_to_sim_index(velocity=torch.tensor([[0.5]]), joint_ids=[slider], env_ids=[1])
-            original_pose[1, 0] += 0.25
-
-        # Read the root first so an FK refresh from a body getter cannot hide stale data.
+        # The joint frames sit 0.1 above the base on both sides: the root is the base, not the world mount.
         torch.testing.assert_close(data.root_link_pose_w.torch, original_pose)
-        expected_velocity = torch.zeros((2, 6))
-        if moving:
-            expected_velocity[1, 0] = 0.5
-        torch.testing.assert_close(data.root_link_vel_w.torch, expected_velocity)
 
         if moving:
-            target = data.root_link_pose_w.torch.clone()
-            target[1, :3] += torch.tensor([0.7, 0.1, 0.2])
+            # Env 0 writes the root before the slider and env 1 after it; both land the base at the same pose.
+            slider = robot.joint_names.index("root_joint")
+            target = original_pose.clone()
+            target[:, :3] += torch.tensor([0.7, 0.1, 0.2])
+            robot.write_root_link_pose_to_sim_index(root_pose=target[:1], env_ids=torch.tensor([0], dtype=torch.int64))
+            robot.write_joint_position_to_sim_index(position=torch.full((2, 1), 0.25), joint_ids=[slider])
+            robot.write_joint_velocity_to_sim_index(velocity=torch.full((2, 1), 0.5), joint_ids=[slider])
             robot.write_root_link_pose_to_sim_index(root_pose=target[1:], env_ids=torch.tensor([1], dtype=torch.int64))
+            # The slider moves the base, not the root.
+            torch.testing.assert_close(data.root_link_pose_w.torch, target)
+            target[:, 0] += 0.25
             torch.testing.assert_close(data.body_link_pose_w.torch[:, root], target)
-            torch.testing.assert_close(data.joint_pos.torch[1, slider], torch.tensor(0.25))
+            torch.testing.assert_close(data.joint_pos.torch[:, slider], torch.full((2,), 0.25))
         else:
             target = original_pose.clone()
             target[:, 2] += 0.05
@@ -745,7 +743,9 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             robot.update(sim.cfg.dt)
             torch.testing.assert_close(data.body_com_pose_w.torch[:, root], target)
 
-        # The root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
+        # The root does not move with the joints, so it reads zero velocity and root velocity writes leave it so.
+        expected_velocity = torch.zeros((2, 6))
+        torch.testing.assert_close(data.root_link_vel_w.torch, expected_velocity)
         robot.write_root_com_velocity_to_sim_index(root_velocity=torch.ones_like(expected_velocity))
         robot.write_root_link_velocity_to_sim_mask(root_velocity=torch.ones_like(expected_velocity))
         torch.testing.assert_close(data.root_com_vel_w.torch, expected_velocity)
@@ -763,7 +763,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         robot.update(sim.cfg.dt)
         expected_reset_pose = data.default_root_pose.torch.clone()
         expected_reset_pose[:, :3] += scene.env_origins
-        torch.testing.assert_close(data.body_link_pose_w.torch[:, root], expected_reset_pose)
+        torch.testing.assert_close(data.body_link_pose_w.torch[1, root], expected_reset_pose[1])
         torch.testing.assert_close(data.joint_pos.torch[1], data.default_joint_pos.torch[1])
 
 

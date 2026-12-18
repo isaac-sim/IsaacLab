@@ -95,10 +95,11 @@ class Articulation(BaseArticulation):
     However, the articulation class has currently been tested with revolute and prismatic joints.
     The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
     system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
-    system. A root link jointed to the world by any other joint, such as the slider of a cart, is neither.
-    The root state always reports the root link. For a root that is not floating, a root pose write moves
-    the world joint's anchor so the root link reaches the pose at the current joint coordinates, and the
-    root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
+    system. A base jointed to the world by any other joint, such as the slider of a cart, is neither, and
+    that joint's degrees of freedom are regular joints. The root state reports the base with the root joint
+    at zero, ``joint_X_p * inverse(joint_X_c)``. For a root that is not floating, it does not move with the
+    joints: a root pose write moves the world joint's anchor without reading the joint coordinates, the
+    root velocity is zero, and a root velocity write leaves it unchanged.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -3591,9 +3592,9 @@ class Articulation(BaseArticulation):
             raise NotImplementedError("Spatial tendons are not supported yet.")
 
     def _place_world_joint_anchor(self, env_ids: wp.array | torch.Tensor, env_mask: wp.array | None = None) -> None:
-        """Move the world joint's anchor so the root link stays at its written pose at the current joint coordinates."""
+        """Move the world joint's anchor so the base sits at the written root pose with the root joint at zero."""
         backend = self._backend_manager.backend
-        model, state = backend.model, backend.state_0
+        model = backend.model
         wp.launch(
             articulation_kernels.place_world_joint_anchor_kernel(env_ids),
             dim=env_ids.shape[0],
@@ -3603,13 +3604,6 @@ class Articulation(BaseArticulation):
                 self.data._sim_bind_root_link_pose_w,
                 self.root_view.articulation_ids,
                 model.articulation_start,
-                model.joint_type,
-                model.joint_q_start,
-                model.joint_qd_start,
-                model.joint_dof_dim,
-                state.joint_q,
-                state.joint_qd,
-                model.joint_axis,
                 model.joint_X_c,
             ],
             outputs=[model.joint_X_p],
