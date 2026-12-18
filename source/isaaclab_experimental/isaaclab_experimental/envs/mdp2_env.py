@@ -70,13 +70,18 @@ class MDP2Env:
         self.cfg = cfg
         # The MDP's random streams start from the seed that was set, also when -1 asks for a random one.
         self._seed = 0 if cfg.seed is None else configure_seed(cfg.seed)
-        self.sim = SimulationContext(cfg.sim)
+        self.sim = self._create_sim()
         try:
             self._init_sim()
         except Exception:
             self.sim.close()
             raise
         self._is_closed = False
+
+    def _create_sim(self) -> SimulationContext:
+        """Create the simulation of the environment. A subclass may give one that was made for the environment, such
+        as by a session that presents it in a headset and has to exist before the scene."""
+        return SimulationContext(self.cfg.sim)
 
     def _init_sim(self) -> None:
         """Build the scene and the MDP; on failure, the caller clears the simulation context."""
