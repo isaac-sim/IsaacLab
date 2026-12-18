@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 import warp as wp
+from typing_extensions import deprecated
 
 from ..utils import validate
 from ..utils.backend_utils import FactoryBase
@@ -374,18 +375,16 @@ class BaseVisualizer(ABC):
         """
         return self._env_ids
 
+    def get_visualization_dt(self) -> float | None:
+        """Get visualizer time step."""
+        raise NotImplementedError
+
+    @deprecated("BaseVisualizer.get_rendering_dt() is deprecated. Use BaseVisualizer.get_visualization_dt() instead.")
     def get_rendering_dt(self) -> float | None:
-        """Return an optional time step override for simulation visualization updates.
-
-        :meth:`~isaaclab.sim.SimulationContext.get_visualization_dt` uses the first positive
-        override from the active visualizers in registration order.
-
-        Returns:
-            Visualization time step in seconds, or ``None`` to use the simulation's configured
-            time step unless another visualizer provides an override. Nonpositive overrides
-            are ignored.
-        """
-        return None
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        if type(self).get_visualization_dt is BaseVisualizer.get_visualization_dt:
+            return None
+        return self.get_visualization_dt()
 
     def set_camera_view(self, eye: tuple, target: tuple) -> None:
         """Set camera view position.
