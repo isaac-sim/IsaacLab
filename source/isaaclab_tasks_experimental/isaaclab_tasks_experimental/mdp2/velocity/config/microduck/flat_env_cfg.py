@@ -6,6 +6,8 @@
 
 """Flat-ground MicroDuck velocity tracking with Newton BAM servos or OVPhysX position drives."""
 
+import math
+
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
@@ -38,6 +40,8 @@ command_inputs = {"steps": mdp2.steps}
 base = VELOCITY_TASK.events
 trunk = robot.bodies("trunk_base")
 feet = robot.bodies("ankle_left", "ankle_right")
+root = {"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w}
+gravity = {"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w}
 
 
 def _vector(fn, width, init=None, **kwargs):
@@ -135,9 +139,9 @@ POLICY = {
     **POSE,
 }
 CRITIC = {
-    "base_lin_vel": mdp2.Observation(_vector(microduck.base_lin_vel, 3), inputs={"robot": robot}),
-    "base_ang_vel": mdp2.Observation(_vector(microduck.base_ang_vel, 3), inputs={"robot": robot}),
-    "projected_gravity": mdp2.Observation(_vector(microduck.projected_gravity, 3), inputs={"robot": robot}),
+    "base_lin_vel": mdp2.Observation(mdp.base_lin_vel, inputs=root),
+    "base_ang_vel": mdp2.Observation(mdp.base_ang_vel, inputs=root),
+    "projected_gravity": mdp2.Observation(mdp.projected_gravity, inputs=gravity),
     "joint_pos": _read(q.position, 14),
     "joint_vel": mdp2.Observation(_vector(microduck.velocity, 14, microduck.servos), inputs={"robot": robot}),
     "actions": ACTIONS,
@@ -153,17 +157,24 @@ REWARDS = {
         mdp2.Term(torch=microduck.track_xy), inputs={"command": velocity, "robot": robot}, weight=4.0
     ),
     "track_ang_vel": mdp2.Reward(
-        mdp2.Term(torch=microduck.track_yaw), inputs={"command": velocity, "robot": robot}, weight=4.0
+        mdp.track_ang_vel_z_world_exp,
+        inputs={"command": velocity, "root_com_vel_w": robot.root_com_vel_w},
+        params={"std": 0.35},
+        weight=4.0,
     ),
     "upright": mdp2.Reward(mdp2.Term(torch=microduck.upright), inputs={"robot": robot}, weight=2.0),
     "pose": mdp2.Reward(
         mdp2.Term(torch=microduck.pose, init=microduck.pose_scales),
         inputs={"command": velocity, "position": q.position},
     ),
-    "body_ang_vel": mdp2.Reward(mdp2.Term(torch=microduck.body_ang_vel), inputs={"robot": robot}, weight=-0.05),
+    "body_ang_vel": mdp2.Reward(mdp.ang_vel_xy_l2, inputs=root, weight=-0.05),
     "dof_pos_limits": mdp2.Reward(
-        mdp2.Term(torch=microduck.dof_pos_limits),
-        inputs={"pos": robot.joint_pos, "limits": robot.soft_joint_pos_limits},
+        mdp.joint_pos_limits,
+        inputs={
+            "joint_pos": robot.joint_pos,
+            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+            "joint_ids": robot.joints(".*"),
+        },
         weight=-1.0,
     ),
     "action_rate_l2": mdp2.Reward(
@@ -251,7 +262,7 @@ TASK = mdp2.TaskCfg(
     events=EVENTS,
     terminations={
         "time_out": mdp2.TimeLimit(episode_length_s=20.0),
-        "fell_over": mdp2.Termination(mdp2.Term(torch=microduck.fell_over), inputs={"robot": robot}),
+        "fell_over": mdp2.Termination(mdp.bad_orientation, inputs=gravity, params={"limit_angle": math.radians(70.0)}),
         "nan_state": mdp2.Termination(
             mdp2.Term(torch=microduck.nan_state),
             inputs={
