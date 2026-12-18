@@ -109,6 +109,12 @@ def test_capture_versions_renames_and_defaults():
     assert v.isaaclab_release == "3.0.0"
 
 
+def test_capture_versions_reads_legacy_isaacsim_metadata() -> None:
+    md = [StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0")]
+    bm = _Bm({"VersionInfo": _Rec(MeasurementData(measurements=[], metadata=md, artefacts=[]))})
+    assert capture_versions(bm).isaaclab_physx == "2.1.0"
+
+
 def test_capture_resources_peaks():
     gpu = _Rec(
         MeasurementData(

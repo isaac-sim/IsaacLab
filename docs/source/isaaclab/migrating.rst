@@ -3599,7 +3599,7 @@ The following Isaac Sim and Kit interfaces were removed along with the ``isaacla
 * Remove ``--disable_fabric`` from commands and ``use_fabric`` from ``SimulationCfg`` and
   ``parse_env_cfg()`` calls. Pass task overrides as ``overrides=[...]``. The standalone backends
   manage scene updates directly. These options did not switch them to USD.
-* The RMPflow controller and ``RMPFlowActionCfg``; use :class:`~isaaclab.controllers.DifferentialIKControllerCfg`
+* The RMPflow controller and ``RMPFlowActionCfg``. See :ref:`migrating-rmpflow`.
 * USD-to-URDF conversion in Pink IK (``PinkIKControllerCfg.usd_path`` and ``urdf_output_dir``); set
   ``PinkIKControllerCfg.urdf_path``
 * The Kit extension helpers ``enable_extension``, ``disable_extension`` and ``get_extension_path``, and
@@ -3614,7 +3614,7 @@ Several tasks and tools remain available without Kit.
 
 * ``scripts/tools/check_instanceable.py`` measures clone and setup times using OVPhysX.
 * ``IsaacContrib-PickPlace-G1-InspireFTP-Abs`` uses OVPhysX at 240 Hz with the same 20 Hz control rate.
-  Its Pink action derives a temporary kinematics model from the robot USD at initialization.
+  Its Pink action loads the packaged ``G1_inspire_kinematics.urdf``.
 * ``Isaac-G1-SteeringWheel-Locomanipulation`` uses OVPhysX for
   :ref:`data generation <generate-the-dataset-with-manipulation-and-point-to-point-navigation>` and
   :ref:`GR00T policy rollout <finetune-groot-n15-for-locomanipulation>`. Its Pink IK controller requires Linux.
