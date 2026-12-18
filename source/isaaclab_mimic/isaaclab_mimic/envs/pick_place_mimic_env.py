@@ -20,6 +20,12 @@ class PickPlaceRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
     This MimicEnv is used when all observations are in the robot base frame.
     """
 
+    def action_to_target_eef_pose(self, action: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Annotate the wrist target using the same bounded pose increment as the IK controller."""
+        arm = self.action_manager.get_term("arm_action")
+        command = arm.compute_command(action[:, : arm.action_dim])
+        return super().action_to_target_eef_pose(command)
+
     def get_object_poses(self, env_ids: Sequence[int] | None = None):
         """
         Gets the pose of each object (including rigid objects and articulated objects) in the robot base frame.

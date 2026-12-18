@@ -68,3 +68,6 @@ class IKGalbotLeftArmGripperCubeStackAbsMimicEnvCfg(IKGalbotLeftArmGripperCubeSt
         super().__post_init__()
         self.actions.arm_action.controller = replace(self.actions.arm_action.controller, use_relative_mode=False)
         self.actions.arm_action.clip = None
+        # Keyboard and SpaceMouse provide relative poses. Generate absolute poses from those recordings.
+        self.teleop_devices = None
+        self.recording_task = "Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0"

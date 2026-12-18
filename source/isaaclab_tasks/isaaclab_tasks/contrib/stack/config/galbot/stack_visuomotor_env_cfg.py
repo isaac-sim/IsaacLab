@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
+import os
+import warnings
+
 import isaaclab.sim as sim_utils
 from isaaclab.devices.device_base import DevicesCfg
 from isaaclab.devices.keyboard import Se3KeyboardCfg
@@ -21,6 +24,17 @@ from . import stack_joint_pos_env_cfg
 # Pre-defined configs
 ##
 from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
+
+
+def absolute_gripper_action(close_position: float) -> mdp.AbsBinaryJointPositionActionCfg:
+    """Map measured finger positions in metres to parallel gripper commands."""
+    return mdp.AbsBinaryJointPositionActionCfg(
+        asset_name="robot",
+        threshold=0.030,
+        joint_names=["left_gripper_.*_joint"],
+        open_command_expr={"left_gripper_.*_joint": 0.035},
+        close_command_expr={"left_gripper_.*_joint": close_position},
+    )
 
 
 ##
@@ -179,19 +193,16 @@ class GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg(GalbotLeftArmCubeStack
         # post init of parent
         super().__post_init__()
 
+        if "USE_RELATIVE_MODE" in os.environ:
+            warnings.warn(
+                "This Galbot policy expects joint positions. Unset USE_RELATIVE_MODE. "
+                "For wrist control use IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         self.actions.arm_action = mdp.JointPositionActionCfg(
             asset_name="robot", joint_names=["left_arm_joint.*"], scale=1.0, use_default_offset=False
         )
         # Keep the close target near the 0.0235 m positions in the joint policy data.
         self.actions.gripper_action = absolute_gripper_action(close_position=0.023)
-
-
-def absolute_gripper_action(close_position: float) -> mdp.AbsBinaryJointPositionActionCfg:
-    """Map measured finger positions in metres to parallel gripper commands."""
-    return mdp.AbsBinaryJointPositionActionCfg(
-        asset_name="robot",
-        threshold=0.030,
-        joint_names=["left_gripper_.*_joint"],
-        open_command_expr={"left_gripper_.*_joint": 0.035},
-        close_command_expr={"left_gripper_.*_joint": close_position},
-    )

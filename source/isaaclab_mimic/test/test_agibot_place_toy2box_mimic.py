@@ -4,11 +4,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
 
+from isaaclab.envs.mdp.actions.task_space_actions import DifferentialInverseKinematicsAction
+from isaaclab.utils.math import axis_angle_from_quat, quat_from_matrix
+
 from isaaclab_mimic.envs.agibot_place_toy2box_ik_rel_mimic_env import IKAgibotPlaceToy2BoxMimicEnv
+from isaaclab_mimic.envs.agibot_place_toy2box_ik_rel_mimic_env_cfg import IKAgibotPlaceToy2BoxMimicEnvCfg
 
 
 @pytest.mark.parametrize(
@@ -37,3 +42,29 @@ def test_truck_clearance(target_z: float, gripper: float, expected_z: float) -> 
     action = env.target_eef_pose_to_action({"agibot": target}, {"agibot": torch.tensor([gripper])}, env_id=1)
     torch.testing.assert_close(action, torch.tensor([0.8, 0.1, expected_z, 0.0, 0.0, 0.0, gripper]))
     assert target[2, 3] == target_z
+
+
+def test_annotation_uses_bounded_wrist_command() -> None:
+    """A recorded action can exceed both the translation and rotation limits of the wrist."""
+    env = object.__new__(IKAgibotPlaceToy2BoxMimicEnv)
+    env.cfg = IKAgibotPlaceToy2BoxMimicEnvCfg()
+    env.cfg.actions.arm_action.scale = 0.5
+    env.cfg.actions.arm_action.offset = (0.0, -0.005, 0.0, 0.0, 0.0, 0.0)
+    robot = Mock(num_joints=7, is_fixed_base=True, num_base_dofs=0)
+    robot.find_joints.return_value = (list(range(7)), env.cfg.actions.arm_action.joint_names)
+    robot.find_bodies.return_value = ([1], [env.cfg.actions.arm_action.body_name])
+    scene = SimpleNamespace(num_envs=1, device="cpu", scene={"robot": robot}, sim=Mock())
+    arm = DifferentialInverseKinematicsAction(env.cfg.actions.arm_action, scene)
+    env.action_manager = Mock()
+    env.action_manager.get_term.return_value = arm
+    env.obs_buf = {
+        "policy": {"eef_pos": torch.tensor([[0.4, 0.0, 0.2]]), "eef_quat": torch.tensor([[0.0, 0.0, 0.0, 1.0]])}
+    }
+    raw = torch.tensor([[0.08, -0.01, 0.0, 0.0, 0.0, -0.4, 1.0]])
+
+    (target,) = env.action_to_target_eef_pose(raw).values()
+
+    torch.testing.assert_close(target[:, :3, 3], torch.tensor([[0.425, -0.01, 0.2]]))
+    torch.testing.assert_close(
+        axis_angle_from_quat(quat_from_matrix(target[:, :3, :3])), torch.tensor([[0.0, 0.0, -0.12]])
+    )

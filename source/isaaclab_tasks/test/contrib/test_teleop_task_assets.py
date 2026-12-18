@@ -69,7 +69,7 @@ def test_g1_hand_contact_sensors_resolve_to_rigid_hand_links(task):
     assert matched["left"].isdisjoint(matched["right"])
 
 
-@pytest.fixture(params=["gr1t2", "g1_inspire"])
+@pytest.fixture(scope="module", params=["gr1t2", "g1_inspire"])
 def pink_asset(request):
     """Pair each spawned USD with the Pink model used for standalone control."""
     if request.param == "g1_inspire":
