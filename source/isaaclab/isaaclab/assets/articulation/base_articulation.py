@@ -35,6 +35,25 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _has_dofs(joint_prim) -> bool:
+    """Whether a joint has degrees of freedom.
+
+    A typed joint has them unless it is fixed. A generic joint frees only the axes whose limit has low < high: Newton
+    locks an axis without a limit, or with a blocked bound, and OVPhysX loads such a joint as fixed.
+    """
+    from pxr import UsdPhysics  # noqa: PLC0415
+
+    if joint_prim.GetTypeName() != "PhysicsJoint":
+        return not joint_prim.IsA(UsdPhysics.FixedJoint)
+    for axis in ("transX", "transY", "transZ", "rotX", "rotY", "rotZ"):
+        if joint_prim.HasAPI(UsdPhysics.LimitAPI, axis):
+            limit = UsdPhysics.LimitAPI(joint_prim, axis)
+            low, high = limit.GetLowAttr().Get(), limit.GetHighAttr().Get()
+            if low is not None and high is not None and low < high:
+                return True
+    return False
+
+
 def _as_bool_mask(mask: torch.Tensor | wp.array | None) -> wp.array | None:
     """Coerce legacy nonzero-selectable masks to the ``wp.bool`` masks the command API expects.
 
@@ -55,8 +74,11 @@ class BaseArticulation(AssetBase):
     However, the articulation class has currently been tested with revolute and prismatic joints.
     The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
     system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
-    system. Some backends, such as Newton, also allow a root link jointed to the world by another joint,
-    such as the slider of a cart; such a root is neither. In every case, the root state reports the root link.
+    system. The root state reports the base, the root joint's child, as it sits with the root joint at zero:
+    for a fixed or free root joint, the base itself. Newton also loads a root joint with degrees of freedom,
+    such as the slider of a cart, whose degrees of freedom are then regular joints; its root is the base's
+    pose at the joint's zero, which the joints do not move. PhysX-based backends drop such a joint's degrees
+    of freedom, so they reject it at initialization.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -377,6 +399,44 @@ class BaseArticulation(AssetBase):
             the backend-specific way.
         """
         raise NotImplementedError()
+
+    def _check_root_joint(self) -> None:
+        """Reject a root joint with degrees of freedom, which PhysX-based backends drop.
+
+        Newton loads a joint with degrees of freedom between the world and a body, such as a cart's slider, as regular
+        joints; PhysX-based backends drop its degrees of freedom, so they call this before building their view. It
+        checks the first prim the asset's path matches, as every clone is the same.
+
+        Raises:
+            ValueError: If an enabled articulation joint with degrees of freedom has a rigid body on one end only.
+        """
+        from pxr import Usd, UsdPhysics  # noqa: PLC0415
+
+        from ...sim.utils import get_first_matching_ancestor_prim, resolve_matching_prims_from_source  # noqa: PLC0415
+
+        matches = resolve_matching_prims_from_source(self.cfg.prim_path, raise_if_no_matches=False)
+        if not matches:
+            return
+        stage = matches[0][0].GetStage()
+
+        def body(rel):
+            targets = rel.GetTargets()
+            if not targets or not stage.GetPrimAtPath(targets[0]):
+                return None
+            return get_first_matching_ancestor_prim(targets[0], lambda p: p.HasAPI(UsdPhysics.RigidBodyAPI), stage)
+
+        for prim in Usd.PrimRange(matches[0][0], Usd.TraverseInstanceProxies()):
+            joint = UsdPhysics.Joint(prim)
+            if not joint or not joint.GetJointEnabledAttr().Get() or joint.GetExcludeFromArticulationAttr().Get():
+                continue
+            ends = body(joint.GetBody0Rel()), body(joint.GetBody1Rel())
+            if (ends[0] is None) != (ends[1] is None) and _has_dofs(prim):
+                raise ValueError(
+                    f"Joint '{prim.GetPath()}' attaches '{(ends[0] or ends[1]).GetPath()}' to the world with degrees"
+                    " of freedom, which PhysX-based backends drop. Fix an anchor body to the world with a fixed joint"
+                    " that carries the articulation root schema, and connect the base to the anchor through this"
+                    " joint, as Isaac Lab's cartpole does with its rail."
+                )
 
     def _resolve_and_install_ordering_maps(self) -> None:
         """Resolve configured articulation name orderings and store maps on :attr:`data`.

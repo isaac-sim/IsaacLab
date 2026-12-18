@@ -3540,6 +3540,7 @@ class Articulation(BaseArticulation):
     """
 
     def _initialize_impl(self):
+        self._check_root_joint()
         # obtain global simulation view
         self._physics_sim_view = self._backend_manager.get_physics_sim_view()
 

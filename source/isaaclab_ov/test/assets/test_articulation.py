@@ -814,6 +814,55 @@ def test_setting_invalid_articulation_root_prim_path(device: str) -> None:
         assert not articulation.is_initialized
 
 
+def _author_world_jointed_robot(usd_path: str, root_joint_type: type[UsdPhysics.Joint]) -> None:
+    """Author a base and a hinged link, the base attached to the world by a root joint of the given type."""
+    stage = Usd.Stage.CreateNew(usd_path)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
+    for name in ("base", "link"):
+        body = UsdGeom.Xform.Define(stage, f"/Robot/{name}").GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(body)
+        mass = UsdPhysics.MassAPI.Apply(body)
+        mass.CreateMassAttr(1.0)
+        mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01))
+    # body0 names the asset prim, which is not a rigid body, so the root joint attaches the base to the world
+    root_joint = root_joint_type.Define(stage, "/Robot/root_joint")
+    root_joint.CreateBody0Rel().SetTargets(["/Robot"])
+    root_joint.CreateBody1Rel().SetTargets(["/Robot/base"])
+    UsdPhysics.ArticulationRootAPI.Apply(root_joint.GetPrim())
+    hinge = UsdPhysics.RevoluteJoint.Define(stage, "/Robot/hinge")
+    hinge.CreateBody0Rel().SetTargets(["/Robot/base"])
+    hinge.CreateBody1Rel().SetTargets(["/Robot/link"])
+    stage.Save()
+
+
+@pytest.mark.parametrize(
+    "root_joint_type",
+    [UsdPhysics.FixedJoint, UsdPhysics.Joint, UsdPhysics.PrismaticJoint],
+    ids=["fixed", "generic_without_limits", "prismatic"],
+)
+def test_world_jointed_root(tmp_path: Path, root_joint_type: type[UsdPhysics.Joint]) -> None:
+    """A root joint without degrees of freedom loads with the base as root; one with them is rejected."""
+    usd_path = str(tmp_path / "world_jointed.usda")
+    _author_world_jointed_robot(usd_path, root_joint_type)
+    sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device="cpu")
+    with build_simulation_context(device="cpu", sim_cfg=sim_cfg, auto_add_lighting=False) as sim:
+        robot = Articulation(
+            ArticulationCfg(
+                prim_path="/World/Robot", spawn=sim_utils.UsdFileCfg(usd_path=usd_path), actuators=_implicit()
+            ),
+            sim,
+        )
+        if root_joint_type is UsdPhysics.PrismaticJoint:
+            # OVPhysX would drop the slider, which Newton keeps as a regular joint
+            with pytest.raises(ValueError, match="degrees of freedom"):
+                sim.reset()
+            return
+        sim.reset()
+        assert robot.is_fixed_base and robot.num_base_dofs == 0
+        base = robot.body_names.index("base")
+        torch.testing.assert_close(robot.data.root_link_pose_w.torch, robot.data.body_link_pose_w.torch[:, base])
+
+
 @pytest.mark.parametrize("scene", _ALL_DEVICES, indirect=True)
 def test_articulation_initialization_and_partial_state(scene: _ArticulationScene) -> None:
     """Prove ordering and indexed state writes against the real OVPhysX view."""

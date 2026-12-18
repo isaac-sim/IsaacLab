@@ -3909,6 +3909,7 @@ class Articulation(BaseArticulation):
 
     def _initialize_impl(self) -> None:
         """Initialize the articulation from the OVPhysX simulation backend."""
+        self._check_root_joint()
         # obtain global simulation view
         physx_instance = self._backend_manager.get_physx_instance()
         if physx_instance is None:
