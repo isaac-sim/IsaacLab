@@ -23,7 +23,7 @@ def test_viewer_cfg_default_no_warning():
     """ViewerCfg() with all defaults must not emit a DeprecationWarning."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        ViewerCfg()  # must not raise
+        assert ViewerCfg().to_dict()["cam_prim_path"] == "/OmniverseKit_Persp"
         ViewerCfg(eye=(7.5, 7.5, 7.5))
 
 

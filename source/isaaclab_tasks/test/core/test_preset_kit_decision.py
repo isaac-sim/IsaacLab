@@ -6,7 +6,7 @@
 """Tests for preset resolution.
 
 These tests verify that given presets (e.g. ``presets=newton_mjwarp,ovrtx``) resolve to the
-expected configurations. No GPU required — safe for CI and beginners.
+expected configurations. No GPU required.
 """
 
 import sys

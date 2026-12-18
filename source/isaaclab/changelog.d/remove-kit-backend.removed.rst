@@ -13,7 +13,8 @@
   assets and sensors, and the Kit stage backend of :class:`~isaaclab.sim.SimulationContext`.
 * **Breaking:** Removed the ``frametime_recorders`` argument of :class:`~isaaclab.benchmark.BaseIsaacLabBenchmark`, the
   ``enable_cameras``, ``experience`` and ``kit_args`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`
-  and the Kit and Isaac Sim entries of the benchmark version metadata.
+  and the Kit and Isaac Sim entries of the benchmark version metadata. Pass the ``backend_type`` alias
+  by keyword so a positional frametime flag cannot be mistaken for a formatter.
 * **Breaking:** Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
   :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
   on the USD stage.

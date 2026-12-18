@@ -228,6 +228,7 @@ class BaseIsaacLabBenchmark:
         use_recorders: bool = True,
         output_prefix: str | None = None,
         workflow_metadata: dict | None = None,
+        *,
         backend_type: str | list[str] | None = None,
     ):
         """Initialize common benchmark state and recorders.

@@ -353,6 +353,12 @@ def test_benchmark_updates_recorders_and_cleans_up(tmp_path):
     assert benchmark._manual_recorders is None
 
 
+def test_legacy_frametime_flag_cannot_select_a_formatter(tmp_path) -> None:
+    """The former positional frametime flag must not bind to the backend_type alias."""
+    with pytest.raises(TypeError, match="positional"):
+        BaseIsaacLabBenchmark("legacy", None, str(tmp_path), False, None, None, False)
+
+
 def test_formatter_selection_and_output_filenames(tmp_path):
     default_benchmark = BaseIsaacLabBenchmark(
         "default", formatter_type="   ", output_path=str(tmp_path), use_recorders=False
