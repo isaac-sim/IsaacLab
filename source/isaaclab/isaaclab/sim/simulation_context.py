@@ -34,7 +34,7 @@ from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
 from ..utils.version import has_kit
-from ..visualizers.base_visualizer import BaseVisualizer, VisualizationDtCompat
+from ..visualizers.base_visualizer import BaseVisualizer
 from ..visualizers.image_view import ImageView
 from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
@@ -77,7 +77,7 @@ def _with_free_view(
     return cameras
 
 
-class SimulationContext(VisualizationDtCompat):
+class SimulationContext:
     """Controls simulation lifecycle including physics stepping and rendering.
 
     This singleton class manages:
@@ -928,6 +928,13 @@ class SimulationContext(VisualizationDtCompat):
         sim_utils.clear_stage(predicate=_predicate)
 
     # Deprecated APIs
+
+    @deprecated(
+        "SimulationContext.get_rendering_dt() is deprecated. Use SimulationContext.get_visualization_dt() instead."
+    )
+    def get_rendering_dt(self) -> float:
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        return self.get_visualization_dt()
 
     @property
     def physics_manager(self) -> PhysicsManager:

@@ -1,2 +1,3 @@
-* Renamed ``get_rendering_dt()`` to ``get_visualization_dt()`` on ``SimulationContext`` and
-  ``BaseVisualizer`` to clarify which time step the methods describe.
+* **Breaking:** Renamed the time step hook on ``SimulationContext`` and ``BaseVisualizer`` to
+  ``get_visualization_dt()``. Rename any ``get_rendering_dt()`` overrides and corresponding
+  ``super()`` calls so visualization steps use the custom time step.

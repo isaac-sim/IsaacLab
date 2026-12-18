@@ -716,21 +716,6 @@ def test_visualization_dt_uses_first_positive_override_or_configured_interval():
         assert ctx.get_rendering_dt() == 0.02
 
 
-def test_visualization_dt_preserves_legacy_overrides():
-    class LegacyVisualizer(_FakeVisualizer):
-        def get_rendering_dt(self):
-            return 0.02
-
-    class LegacyContext(SimulationContext):
-        def get_rendering_dt(self):
-            return 2 * super().get_rendering_dt()
-
-    ctx = object.__new__(LegacyContext)
-    ctx._visualizers = [LegacyVisualizer()]
-    with pytest.warns(DeprecationWarning, match="get_visualization_dt"):
-        assert ctx.get_visualization_dt() == 0.04
-
-
 @pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
 def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
     import isaaclab_ov.app as ov_app
