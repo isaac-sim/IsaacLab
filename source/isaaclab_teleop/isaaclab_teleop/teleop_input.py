@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 _EPISODE_FIELDS = {"episode_length": mdp2.episode_length, "steps": mdp2.steps}
 """The fields from which the action tells where an episode starts, which it reads under these names."""
 
+_CATCH_UP = 0.1
+"""How late a step may start, as a part of a control step, without making the step after it late too."""
+
 _UNAPPLIED = ("action_conditioner", "action_validator", "require_initial_bimanual_hand_tracking", "prepare_environment")
 """The options of a device config that only the teleoperation of manager-based tasks applies."""
 
@@ -58,8 +61,8 @@ def teleop_action(
         }
 
     The step waits, without advancing the physics, while the operator has paused or the device has no frame. It
-    waits without a limit, and ends the program if the last viewer closes meanwhile. Steps start at least one
-    control step of time apart, so that the operator sees the task at its own speed.
+    waits without a limit, and ends the program if the last viewer closes meanwhile. Steps start a control step
+    of time apart, and no closer than nine tenths of one, so that the operator sees the task at its own speed.
 
     The operator's reset resets every world where the next step starts, or ends their episodes in its step if
     :func:`~isaaclab_teleop.requested_reset` is among the task's terminations. The step of a reset runs at once,
@@ -103,8 +106,9 @@ def teleop_action(
             the operator engages, unless ``cfg`` says that teleoperation is active by default. With None, the
             operator of a desktop device does, and the operator of a headset starts from it.
         real_time: Whether a step starts no sooner than one control step of wall-clock time after the last one
-            started, so that a late step makes the following ones late too. Without it, the task steps as fast as
-            the device gives frames, such as to replay a recorded session.
+            was due. A step that starts late by more than a tenth of a control step is not caught up with: the
+            following ones are due after it. Without ``real_time``, the task steps as fast as the device gives
+            frames, such as to replay a recorded session.
         cloudxr_env_file: The runtime profile of the device's own OpenXR session, which needs no headset. With None,
             the device launches no runtime and uses the one that is running. Not used with ``xr``, whose session
             the device borrows.
@@ -247,9 +251,15 @@ class _CaptureInput:
             return None
         if not torch.isfinite(columns).all():
             raise ValueError("The action of the device, or what 'retarget' returned for it, must be finite.")
-        self._due = now + self._step_dt
+        self._due = self._after(now)
         self._last = columns
         return columns
+
+    def _after(self, now: float) -> float:
+        """Return the time before which the step after one that starts now does not start: a control step after
+        this one was due, so that steps that keep to their time keep to real time, or after now if this one is
+        late by more than a part of a control step, so that the next one does not follow it closely."""
+        return (self._due if now - self._due < _CATCH_UP * self._step_dt else now) + self._step_dt
 
     def close(self) -> None:
         """End the device's session, then the headset's, which the device borrowed, and let go of the task, which

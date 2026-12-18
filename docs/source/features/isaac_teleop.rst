@@ -441,8 +441,9 @@ does a policy's.
 Any program that steps the task then runs the teleoperation, such as ``isaaclab zero_agent`` or ``isaaclab play``.
 The step waits, without advancing the physics, while the operator has paused or the device has no frame, or, with
 ``start_active=False``, until the operator engages. It waits without a limit, and ends the program, with
-:class:`SystemExit`, if the last viewer closes meanwhile. Steps start at least one control step of time apart, so
-that the operator sees the task at its own speed; ``real_time=False`` steps as fast as the device gives frames.
+:class:`SystemExit`, if the last viewer closes meanwhile. Steps start a control step of time apart, so that the
+operator sees the task at its own speed, and a step that starts late by more than a tenth of one is not caught up
+with; ``real_time=False`` steps as fast as the device gives frames.
 ``retarget`` turns the device's action into the task's action space, and may pass a frame over; without it, every
 world gets the device's action as it is.
 
