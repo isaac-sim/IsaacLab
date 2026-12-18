@@ -1146,8 +1146,9 @@ def test_euler_xyz_from_quat():
         torch.testing.assert_close(output, wrapped)
 
 
+@pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_euler_xyz_from_quat_gimbal_lock(dtype):
+def test_euler_xyz_from_quat_gimbal_lock(device: str, dtype: torch.dtype) -> None:
     """Test euler_xyz_from_quat preserves orientation at and near gimbal lock (pitch = ±π/2)."""
     half_sqrt2 = math.sqrt(0.5)
     # Exact gimbal-lock quaternions in xyzw order (both pitch = +π/2 and pitch = -π/2)
@@ -1160,9 +1161,9 @@ def test_euler_xyz_from_quat_gimbal_lock(dtype):
             [0.0, half_sqrt2, 0.0, half_sqrt2],  # roll=0, pitch=+π/2, yaw=0
             [0.0, -half_sqrt2, 0.0, half_sqrt2],  # roll=0, pitch=-π/2, yaw=0
         ],
+        device=device,
         dtype=dtype,
     )
-    # Also include near-gimbal quaternions generated from known Euler triples
     near_eulers = torch.tensor(
         [
             [0.4, math.pi / 2 - 1e-6, -0.9],
@@ -1170,6 +1171,7 @@ def test_euler_xyz_from_quat_gimbal_lock(dtype):
             [0.8, -math.pi / 2 + 1e-6, 1.3],
             [-2.5, -math.pi / 2 + 1e-4, -0.6],
         ],
+        device=device,
         dtype=dtype,
     )
     near_quats = math_utils.quat_from_euler_xyz(near_eulers[:, 0], near_eulers[:, 1], near_eulers[:, 2])
@@ -1201,6 +1203,33 @@ def test_euler_xyz_from_quat_gimbal_lock(dtype):
     assert ((r_w >= 0.0) & (r_w < 2 * math.pi)).all()
     assert ((p_w >= 0.0) & (p_w < 2 * math.pi)).all()
     assert ((y_w >= 0.0) & (y_w < 2 * math.pi)).all()
+
+    # Preserve tiny pitch precision near identity without w ± y cancellation
+    q_tiny = torch.tensor([[0.0, 5e-9, 0.0, 1.0]], device=device, dtype=dtype)
+    _, p_tiny, _ = math_utils.euler_xyz_from_quat(q_tiny)
+    torch.testing.assert_close(p_tiny, torch.tensor([1e-8], device=device, dtype=dtype), rtol=1e-4, atol=0.0)
+
+    # Preserve nonsingular float64 angles close to π/2 (avoid over-eager float32 threshold)
+    if dtype == torch.float64:
+        q_f64_near = math_utils.quat_from_euler_xyz(
+            torch.tensor([0.3], device=device, dtype=dtype),
+            torch.tensor([math.pi / 2 - 1e-8], device=device, dtype=dtype),
+            torch.tensor([1.0], device=device, dtype=dtype),
+        )
+        r_f64, p_f64, y_f64 = math_utils.euler_xyz_from_quat(q_f64_near)
+        torch.testing.assert_close(r_f64, torch.tensor([0.3], device=device, dtype=dtype), atol=1e-5, rtol=0.0)
+        torch.testing.assert_close(
+            p_f64, torch.tensor([math.pi / 2 - 1e-8], device=device, dtype=dtype), atol=1e-12, rtol=0.0
+        )
+        torch.testing.assert_close(y_f64, torch.tensor([1.0], device=device, dtype=dtype), atol=1e-5, rtol=0.0)
+
+    # Preserve integer quaternion input compatibility
+    q_int = torch.tensor([[0, 0, 0, 1]], device=device, dtype=torch.int64)
+    r_i, p_i, y_i = math_utils.euler_xyz_from_quat(q_int)
+    assert r_i.is_floating_point() and p_i.is_floating_point() and y_i.is_floating_point()
+    torch.testing.assert_close(r_i, torch.zeros_like(r_i))
+    torch.testing.assert_close(p_i, torch.zeros_like(p_i))
+    torch.testing.assert_close(y_i, torch.zeros_like(y_i))
 
 
 @pytest.mark.parametrize("device", test_devices())
