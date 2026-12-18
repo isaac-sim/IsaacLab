@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import math
 from collections import deque
@@ -477,7 +478,10 @@ def _recorded_cameras(recorders: Sequence[Any]) -> list[str]:
 def _make_simulator(cfg: MDP2EnvCfg) -> SimulatorBackend:
     """Build the config's simulator, or, without one, the rigid-body backend of its scene."""
     if cfg.simulator is not None:
-        return cfg.simulator.class_type(cfg.simulator, cfg.decimation)
+        simulator_cfg = cfg.simulator
+        if simulator_cfg.device is None:
+            simulator_cfg = dataclasses.replace(simulator_cfg, device=cfg.sim.device)
+        return simulator_cfg.class_type(simulator_cfg, cfg.decimation)
     if cfg.scene is None:
         raise ValueError("MDP2EnvCfg needs a scene or a simulator.")
     from .mdp2_interactive_scene import InteractiveSceneBackend  # noqa: PLC0415  (Newton only for rigid bodies)

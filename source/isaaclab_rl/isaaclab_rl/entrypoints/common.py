@@ -351,6 +351,18 @@ Environment configuration.
 """
 
 
+def env_num_envs(env_cfg: Any) -> int:
+    """Return the number of environments of a config: its simulator's, if it gives one, else its scene's."""
+    simulator = getattr(env_cfg, "simulator", None)
+    return (simulator if simulator is not None else env_cfg.scene).num_envs
+
+
+def set_env_num_envs(env_cfg: Any, num_envs: int) -> None:
+    """Set the number of environments of a config: on its simulator, if it gives one, else on its scene."""
+    simulator = getattr(env_cfg, "simulator", None)
+    (simulator if simulator is not None else env_cfg.scene).num_envs = num_envs
+
+
 def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """Apply the common environment overrides from the command line.
 
@@ -363,7 +375,7 @@ def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
         env_cfg: Isaac Lab environment config.
     """
     if args_cli.num_envs is not None:
-        env_cfg.scene.num_envs = args_cli.num_envs
+        set_env_num_envs(env_cfg, args_cli.num_envs)
     if getattr(args_cli, "disable_fabric", False):
         env_cfg.sim.use_fabric = False
     if getattr(args_cli, "export_io_descriptors", False):
@@ -472,11 +484,13 @@ def show_run_summary(
             "Task": args_cli.task,
             "Workflow": _workflow_name(env_cfg),
             "RL library": library,
-            "Physics": _physics_backend_name(env_cfg.sim.physics),
+            "Physics": _physics_backend_name(env_cfg.sim.physics)
+            if getattr(env_cfg, "simulator", None) is None
+            else type(env_cfg.simulator).__name__,
             "Renderer": "n/a (no camera sensors)" if renderer is None else renderer,
             "Visualizer": ", ".join(visualizers) or "headless",
             "Device": env_cfg.sim.device,
-            "Environments": str(getattr(args_cli, "num_envs", None) or env_cfg.scene.num_envs),
+            "Environments": str(getattr(args_cli, "num_envs", None) or env_num_envs(env_cfg)),
         },
     )
 

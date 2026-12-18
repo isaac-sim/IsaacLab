@@ -34,6 +34,7 @@ from ..common import (
     normalize_task_name,
     resolve_checkpoint_selector,
     resolve_published_checkpoint,
+    set_env_num_envs,
 )
 from .export_common import (
     add_common_export_args,
@@ -186,7 +187,7 @@ def export_sb3_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: dict
         logger.info(f"No checkpoint found for task: {args_cli.task}")
         return False
 
-    env_cfg.scene.num_envs = 1
+    set_env_num_envs(env_cfg, 1)
     env_cfg.seed = agent_cfg["seed"]
     log_dir = os.path.dirname(checkpoint_path)
     env_cfg.log_dir = log_dir

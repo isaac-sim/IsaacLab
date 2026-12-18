@@ -91,7 +91,9 @@ class SimulatorCfg:
     class_type: type = MISSING
     num_envs: int = MISSING
     physics_dt: float = MISSING  # [s]
-    device: str = "cuda:0"
+    # Device of the MDP and of the scene data; None for the environment config's sim.device, which the launchers
+    # resolve from --device
+    device: str | None = None
 
 
 def default_capture(device: str, fn: Callable[[], None]) -> wp.Graph:
