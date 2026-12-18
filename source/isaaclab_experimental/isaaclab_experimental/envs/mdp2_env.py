@@ -831,10 +831,11 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         repeats was done as ``progress/<path>/count``, for a task with tunable values, the tunings its world had
         applied as ``revision``, and, with episode streams, the episode's number in the order episodes started, which
         its random values follow, as ``episode_number``: rows of runs with any number of worlds join on it. Rows of
-        episodes that ended in the same step are ordered by world. Waits for the device.
+        episodes that ended in the same step are ordered by world. Reset events can also record their state with
+        ``record_state``. Scalars have shape ``(episodes,)`` and vectors ``(episodes, width)``. Waits for the device.
         """
         rows = self._records[: self.episodes_completed]
-        return {name: rows[:, k] for k, name in enumerate(self._record_columns)}
+        return {name: rows[:, columns] for name, columns in self._record_columns.items()}
 
     def episode_events(self) -> dict[str, dict[str, torch.Tensor]]:
         """Return, for each task that repeats, a row per time it was done in an episode of the budget, as columns by
@@ -863,21 +864,38 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._active = torch.zeros(self.num_envs, dtype=torch.bool, device=device)
         self._ended = torch.zeros(self.num_envs, dtype=torch.bool, device=device)  # Episodes that ended this step
         self._episode_index = torch.zeros(self.num_envs, device=device)
-        recorded = [op for op in self.mdp.ops[mdp2.Phase.QUANTITIES] if op.record]
-        self._recorded = [self.state.arrays[op.writes[0]].torch for op in recorded]
-        self._num_quantities = len(recorded)
-        self._record_columns = ["world", "episode", "length", "terminated", "truncated"]
-        self._record_columns += [op.name.split(".", 1)[1] for op in recorded]
-        self._record_columns += [f"termination/{name}" for name in self._termination_names]
+        self._worlds = torch.arange(self.num_envs, device=device)
+
+        # Bind views once. The captured step copies the entire row before reset events write new samples.
+        self._recorded: list[torch.Tensor] = []
+        self._record_columns: dict[str, int | slice] = {}
+        width = 0
+
+        def record(name: str, values: torch.Tensor) -> None:
+            nonlocal width
+            columns = values[:, None] if values.ndim == 1 else values
+            self._recorded.append(columns)
+            self._record_columns[name] = width if values.ndim == 1 else slice(width, width + columns.shape[1])
+            width += columns.shape[1]
+
+        record("world", self._worlds)
+        record("episode", self._episode_index)
+        record("length", self.state.episode_length.torch)
+        record("terminated", self.transition.terminated.torch)
+        record("truncated", self.transition.truncated.torch)
+        for op in self.mdp.ops[mdp2.Phase.QUANTITIES]:
+            if op.record:
+                record(op.name.split(".", 1)[1], self.state.arrays[op.writes[0]].torch)
+        for k, name in enumerate(self._termination_names):
+            record(f"termination/{name}", self.transition.termination_terms.torch[:, k])
         completes = list(dict.fromkeys(path for tree in self.mdp.tasks for path in sorted(tree.completes)))
-        self._recorded += [self.state.arrays[mdp2.progress_field(path, "done_at")].torch for path in completes]
-        self._record_columns += [f"progress/{path or 'task'}" for path in completes]
+        for path in completes:
+            record(f"progress/{path or 'task'}", self.state.arrays[mdp2.progress_field(path, "done_at")].torch)
         if "" in completes:  # Not for a task whose only completions are tracked
-            self._recorded.append(self.state.arrays[mdp2.progress_field("", "score")].torch)
-            self._record_columns.append("progress/score")
+            record("progress/score", self.state.arrays[mdp2.progress_field("", "score")].torch)
         repeats = list(dict.fromkeys(node.path for tree in self.mdp.tasks for node in tree.nodes if node.repeat))
-        self._recorded += [self.state.arrays[mdp2.progress_field(path, "count")].torch for path in repeats]
-        self._record_columns += [f"progress/{path or 'task'}/count" for path in repeats]
+        for path in repeats:
+            record(f"progress/{path or 'task'}/count", self.state.arrays[mdp2.progress_field(path, "count")].torch)
         # A task that repeats is done at most once per step, so its rows fit the steps of the budget.
         self._event_paths = repeats
         self._events = self._num_events = None
@@ -888,14 +906,13 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             self._events = torch.empty(len(repeats), capacity, 3, dtype=torch.int32, device=device)
             self._num_events = torch.zeros(len(repeats), dtype=torch.int32, device=device)
         if self.state.revision is not None:
-            self._recorded.append(self.state.revision.torch)
-            self._record_columns.append("revision")
+            record("revision", self.state.revision.torch)
         if self.state.episode_number is not None:  # Recorded before the reset renumbers the world
-            self._recorded.append(self.state.episode_number.torch)
-            self._record_columns.append("episode_number")
+            record("episode_number", self.state.episode_number.torch)
+        for name, selector in self.mdp.recorded_state.items():
+            record(name, self.state.arrays[selector].torch)
         # Double precision holds episode numbers exactly, beyond the 2**24 that single precision does.
-        self._records = torch.zeros(budget + 1, len(self._record_columns), dtype=torch.float64, device=device)
-        self._worlds = torch.arange(self.num_envs, device=device)
+        self._records = torch.zeros(budget + 1, width, dtype=torch.float64, device=device)
 
     def _restart_episode_budget(self) -> None:
         """Start the first episodes of the budget, in the first worlds."""
@@ -919,17 +936,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
 
         # Rows of the ended episodes, in world order after those of earlier steps; the others write the spare row.
         rows = torch.where(ended, self._completed + rank - 1, self._budget)
-        values = [
-            self._worlds,
-            self._episode_index,
-            self.state.episode_length.torch,
-            transition.terminated.torch,
-            transition.truncated.torch,
-            *self._recorded[: self._num_quantities],
-            *transition.termination_terms.torch.unbind(1),
-            *self._recorded[self._num_quantities :],
-        ]
-        self._records.index_copy_(0, rows, torch.stack([value.double() for value in values], dim=1))
+        self._records.index_copy_(0, rows, torch.cat([value.double() for value in self._recorded], dim=1))
         self._completed.add_(rank[-1])
         self._episode_index.add_(ended.float())
 

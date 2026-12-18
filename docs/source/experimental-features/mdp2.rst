@@ -325,6 +325,17 @@ episode ended.
        obs, *_ = env.step(policy(obs["policy"], obs["camera_obs"]))
    success_rate = env.episode_records()["termination/success"].mean()
 
+To keep a reset sample with the episode that used it, map the event's state name to an episode record
+name. For example, if a reset term stores the mass it drew in ``value``, set
+``record_state={"value": "gear.mass"}`` on its :class:`~isaaclab_experimental.mdp2.Event`. Read the samples
+from ``env.episode_records()["gear.mass"]``. Each row holds the state at episode end, before that world
+resets again. The setting adds no quantity or training metric.
+
+Declare the sample as ``mdp2.State(persistent=True)`` so it survives the state reset that follows the
+event. A scalar per world gives a tensor of shape ``(episodes,)``. A vector such as
+``mdp2.State(("worlds", 3), persistent=True)`` gives ``(episodes, 3)``. All world configs must record the
+same fields under the same names, distinct from other episode record columns.
+
 
 External terms
 --------------

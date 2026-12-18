@@ -188,6 +188,7 @@ class CompileContext:
     renamed: dict[str, str] = field(default_factory=dict)  # Uses merged into others, see _share_across_stages
     compiled: set[tuple[str, ...]] = field(default_factory=set)  # Uses compiled early, for the actions that read them
     supplied: dict[str, ScheduleEntry] = field(default_factory=dict)  # External actions by the action they give
+    recorded_state: dict[FieldSelector, str] = field(default_factory=dict)  # Reset event state to episode record name
 
 
 class MDPBuilder:
@@ -585,6 +586,7 @@ class MDPBuilder:
         if len(set(tags)) < len(tags):
             repeated = sorted({tag for tag in tags if tags.count(tag) > 1})
             errors.append(f"Several recorded quantities log under {repeated}: give them distinct tags.")
+        recorded_state = _recorded_event_state(contexts, ops[Phase.QUANTITIES], errors)
         if errors:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
@@ -615,6 +617,7 @@ class MDPBuilder:
             tasks=trees,
             slots=slots,
             tuned=tuned,
+            recorded_state=recorded_state,
         )
 
     def _compile_actions(
@@ -886,7 +889,7 @@ class MDPBuilder:
             if dims is not None:
                 state_shapes[name] = dims if name in shared else (self.schema.num_worlds, *dims)
         if isinstance(cfg, Event):
-            _check_event(entry, errors)
+            _check_event(entry, state_shapes, context)
         if isinstance(cfg, Quantity) and cfg.record and output_shape:
             errors.append(f"{entry}: a recorded quantity must have shape ('worlds',), got {output_shape}.")
         if isinstance(cfg, Command) and implementation is not None and implementation.reset is not None:
@@ -1180,13 +1183,49 @@ def _record_tag(cfg: TermCfg, name: str) -> str | None:
     return cfg.record if isinstance(cfg.record, str) else f"Metrics/{name.split('.', 1)[1]}"
 
 
-def _check_event(entry: ScheduleEntry, errors: list[str]) -> None:
-    """Record why an event cannot be compiled: its interval or its commit."""
-    cfg = entry.cfg
+def _check_event(entry: ScheduleEntry, state_shapes: dict[str, tuple[int, ...]], context: CompileContext) -> None:
+    """Check the event's timing and collect the per-world state it records."""
+    cfg, errors = entry.cfg, context.errors
     if (cfg.mode is EventMode.INTERVAL) != (cfg.interval_range_s is not None):
         errors.append(f"{entry}: interval events need an interval_range_s, and other events cannot have one.")
     if cfg.commit is True and cfg.mode not in (EventMode.RESET, EventMode.START):
         errors.append(f"{entry}: only reset and start events can ask for a commit.")
+    if cfg.record_state and cfg.mode is not EventMode.RESET:
+        errors.append(f"{entry}: only reset events can record state.")
+    for name, column in cfg.record_state.items():
+        if not isinstance(column, str) or not column.strip():
+            errors.append(f"{entry}: the episode record name for {name!r} must be a nonempty string.")
+        else:
+            context.recorded_state[term_state(str(entry), name)] = column
+        if name not in cfg.term.state:
+            errors.append(f"{entry}: cannot record unknown state {name!r}.")
+        elif name in state_shapes:
+            shape = state_shapes[name]
+            spec = cfg.term.state[name]
+            if spec.shape[:1] != ("worlds",) or len(shape) > 2 or (len(shape) == 2 and shape[1] <= 0):
+                errors.append(f"{entry}: recorded state {name!r} must be a scalar or nonempty vector per world.")
+            elif not spec.persistent:
+                errors.append(f"{entry}: recorded state {name!r} needs persistent=True to keep the reset sample.")
+
+
+def _recorded_event_state(
+    contexts: list[CompileContext], quantities: tuple[TermOp, ...], errors: list[str]
+) -> Mapping[str, FieldSelector]:
+    """Bind each episode record name to one state field, shared by all world configs of that use."""
+    fields = contexts[0].recorded_state
+    if any(context.recorded_state != fields for context in contexts[1:]):
+        errors.append("All world configs must record the same event state under the same names.")
+    reserved = {"world", "episode", "length", "terminated", "truncated", "revision", "episode_number"}
+    reserved.update(op.name.split(".", 1)[1] for op in quantities if op.record)
+    recorded = {}
+    for selector, name in fields.items():
+        if name in reserved or name.startswith(("termination/", "progress/")):
+            errors.append(f"{selector}: episode record name {name!r} is reserved.")
+        elif name in recorded:
+            errors.append(f"{selector} and {recorded[name]} both record state as {name!r}.")
+        else:
+            recorded[name] = selector
+    return MappingProxyType(recorded)
 
 
 def _names_action(selector: object) -> bool:
