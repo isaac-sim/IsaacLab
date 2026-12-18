@@ -226,7 +226,11 @@ class DifferentialInverseKinematicsAction(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor):
         self._raw_actions[:] = actions
-        self._processed_actions[:] = self.compute_command(self.raw_actions)
+        command = self.compute_command(self.raw_actions)
+        if self.cfg.clip is None:
+            self._processed_actions[:] = command
+        else:
+            self._processed_actions = command
         # obtain quantities from simulation
         ee_pos_curr, ee_quat_curr = self._compute_frame_pose()
         # set command into controller

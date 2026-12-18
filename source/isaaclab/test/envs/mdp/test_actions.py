@@ -167,6 +167,12 @@ def test_task_space_clip_matches_task_space_names(monkeypatch: pytest.MonkeyPatc
     torch.testing.assert_close(controller.ee_pos_des, target_pos)
     torch.testing.assert_close(controller.ee_quat_des, target_quat)
 
+    # A later step must not overwrite a clipped command retained by the caller.
+    previous = action.processed_actions
+    action.process_actions(-raw)
+    torch.testing.assert_close(previous, expected)
+    torch.testing.assert_close(action.processed_actions, -expected)
+
 
 def test_task_space_clip_with_joint_names_raises() -> None:
     """Joint-name keys do not describe task-space components and are rejected instead of mis-indexing."""
