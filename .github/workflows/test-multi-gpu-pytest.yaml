@@ -164,7 +164,7 @@ jobs:
           fetch-depth: 1
           lfs: true
 
-      # Builds from ubuntu rather than the Isaac Sim image, and already installs ``ov[all]``:
+      # Builds from NGC Ubuntu rather than the Isaac Sim image, and already installs ``ov[all]``:
       # with no Isaac Sim there is no prebundled ``packaging`` for ovphysx's ``<24`` cap to
       # overwrite, which is exactly why that install cannot go in Dockerfile.base.
       - uses: ./.github/actions/ecr-build-push-pull
@@ -172,8 +172,8 @@ jobs:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
         with:
           image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
-          isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-          isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
+          isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
+          isaacsim-version: '24.04'
           dockerfile-path: docker/Dockerfile.kitless
           cache-tag: cache-kitless
 
@@ -372,8 +372,8 @@ jobs:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
         with:
           image-tag: ${{ env.CI_KITLESS_IMAGE_TAG }}
-          isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-          isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
+          isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
+          isaacsim-version: '24.04'
           dockerfile-path: docker/Dockerfile.kitless
           cache-tag: cache-kitless
           pull-on-deps-hit: 'true'

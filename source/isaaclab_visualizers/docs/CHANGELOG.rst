@@ -3,6 +3,48 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Restricted Viser and Rerun listeners to loopback. Remove wildcard or remote addresses
+  from viewer configurations and use secure port forwarding for remote access.
+
+Fixed
+^^^^^
+
+* Fixed Viser ground-plane rendering with Newton's shared array conversion helper, preserving grid caching and pose updates.
+* Fixed relocated Isaac Sim 6.3 sky texture paths in the Newton RTX appearance controls.
+
+
+4.2.7 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Kit XR teleoperation without ``--visualizer kit`` showing nothing in the headset. ``--xr`` adds a headless
+  Kit visualizer, which skipped ``app.update()``, so Kit XR never advanced. The Kit visualizer now updates the app
+  on every step while XR is enabled, as a windowed Kit visualizer does, and an RGB capture from a headless XR
+  session renders a new frame.
+
+
+4.2.6 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's RTX view showing a frozen frame in scripts that never call
+  :meth:`~isaaclab.scene.InteractiveScene.update`. The window now renders its own OVRTX viewer camera for each
+  presented frame; scene sensors keep the scene's cadence.
+* Fixed scene-camera views freezing in loops that render without stepping physics, such as
+  ``examples/demos/microduck_warehouse.py``. The view cached its image by physics step, which such loops never
+  advance.
+
+
 4.2.5 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

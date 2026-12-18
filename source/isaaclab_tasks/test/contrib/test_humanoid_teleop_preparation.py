@@ -268,7 +268,7 @@ def test_prepared_task_spawn_callbacks_survive_public_config_roundtrip(monkeypat
             assert root == stage.GetPrimAtPath(path)
             if asset is cfg.scene.packing_table:
                 assert not stage.GetPrimAtPath(path + "/Table").HasAPI(UsdPhysics.CollisionAPI)
-                assert stage.GetPrimAtPath(path + "/Table/Mesh").HasAPI(UsdPhysics.CollisionAPI)
+                assert stage.GetPrimAtPath(path + "/Table/Mesh_collider").HasAPI(UsdPhysics.CollisionAPI)
             elif asset is cfg.scene.object:
                 assert (
                     stage.GetPrimAtPath(path + "/hub_detail").GetAttribute("physics:approximation").Get()

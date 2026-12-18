@@ -3,6 +3,26 @@ Changelog
 
 .. towncrier release notes start
 
+5.7.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Preserved the final TensorBoard metrics when a Ray Tune training process exited between polling intervals.
+
+
+5.7.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_rl.rl_games.RlGamesVecEnvWrapper` raising a ``KeyError`` when explicit ``obs_groups``
+  omit ``"states"`` or ``"obs"``. Missing keys now take the defaults used when ``obs_groups`` is None: ``policy`` as
+  observations and ``critic``, when the environment provides it, as states. Unknown keys raise a ``ValueError``.
+
+
 5.7.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

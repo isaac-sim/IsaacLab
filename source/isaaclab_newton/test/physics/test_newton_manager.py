@@ -24,6 +24,7 @@ import warp as wp
 from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
+    HydroelasticSDFCfg,
     KaminoPADMMSolverCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
@@ -48,6 +49,7 @@ from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton import ModelFlags
 from newton.actuators import ActuatorControlPID
+from newton.geometry import HydroelasticSDF
 from newton.sensors import SensorContact
 from newton.solvers import SolverBase, SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
@@ -166,6 +168,27 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     args = NewtonCollisionPipelineCfg().to_pipeline_args()
     assert args["max_triangle_pairs"] is None
     assert args["include_static_kinematic_pairs"] is True
+
+
+def test_hydroelastic_sdf_cfg_matches_newton_config():
+    """HydroelasticSDFCfg must match Newton's HydroelasticSDF.Config fields and defaults."""
+    assert vars(HydroelasticSDFCfg()) == vars(HydroelasticSDF.Config())
+
+    # Original positional order must remain backward-compatible.
+    pos_cfg = HydroelasticSDFCfg(False, 0.5, False, True, True)
+    assert pos_cfg.reduce_contacts is False
+    assert pos_cfg.buffer_fraction == 0.5
+    assert pos_cfg.normal_matching is False
+    assert pos_cfg.anchor_contact is True
+    assert pos_cfg.output_contact_surface is True
+
+    args = NewtonCollisionPipelineCfg(
+        sdf_hydroelastic_config=HydroelasticSDFCfg(output_contact_surface=True, mc_edge_clamp_min=0.0)
+    ).to_pipeline_args()
+    hydro_cfg = args["sdf_hydroelastic_config"]
+    assert isinstance(hydro_cfg, HydroelasticSDF.Config)
+    assert hydro_cfg.output_contact_surface is True
+    assert hydro_cfg.mc_edge_clamp_min == 0.0
 
 
 @pytest.mark.kitless

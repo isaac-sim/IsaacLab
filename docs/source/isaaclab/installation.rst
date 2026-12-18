@@ -83,7 +83,8 @@ cover the default Newton and PyTorch training environment; Isaac Sim is an optio
    * - Python
      - Python 3.12. The automatic ``uv`` setup manages the environment.
    * - Platform
-     - Ubuntu 22.04+ on x86_64, Linux aarch64 (including DGX Spark), or Windows 11 on x86_64.
+     - Ubuntu 24.04 on x86_64, Linux aarch64 (including DGX Spark), or Windows 11 on x86_64.
+       Windows on Arm is unsupported. The repository's ``uv`` lockfile only supports x86_64 on Windows.
    * - GPU training
      - A CUDA-capable NVIDIA GPU supported by the selected Newton solver and PyTorch.
        The default CUDA 13 stack requires Turing or newer (compute capability 7.5+).
@@ -94,10 +95,10 @@ cover the default Newton and PyTorch training environment; Isaac Sim is an optio
      - RAM and VRAM needs depend on the task, number of parallel environments, and camera workload.
        Isaac Sim's workstation memory requirements do not apply to a Newton-only installation.
 
-This release uses Warp 1.17. Its prebuilt wheels include the CUDA components needed by Warp,
+This release uses Warp |warp_version|. Its prebuilt wheels include the CUDA components needed by Warp,
 so a separate CUDA Toolkit installation is not needed for standard wheel-based use. See
-`Warp installation <https://nvidia.github.io/warp/v1.17/user_guide/installation.html>`__ and
-`compatibility <https://nvidia.github.io/warp/v1.17/user_guide/compatibility.html>`__ for its
+`Warp installation <https://nvidia.github.io/warp/stable/user_guide/installation.html>`__ and
+`compatibility <https://nvidia.github.io/warp/stable/user_guide/compatibility.html>`__ for its
 platform and GPU requirements.
 
 Building optional CUDA extensions from source, such as ``flash-attn`` for RLinf,
@@ -107,8 +108,7 @@ See :ref:`rlinf-flash-attn-toolkit` for CUDA 13.0 setup and the GR00T SDPA alter
 .. hint::
 
    The default environment also installs **PyTorch with CUDA 13.0**, which sets the driver
-   minimum above. Warp 1.17's CUDA 12 wheels alone can run with older drivers; meeting only
-   Warp's minimum is not enough for the default GPU training environment. See the
+   minimum above. Meeting only Warp's minimum is not enough for the default GPU training environment. See the
    `PyTorch CUDA 13.0 requirements <https://pytorch.org/blog/pytorch-2-12-release-blog/>`__.
 
 Optional Isaac Sim and rendering
@@ -602,6 +602,25 @@ requires Ubuntu 22.04 or newer on Linux. For driver requirements, see the `techn
 On Windows, enable `long-path support
 <https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=registry#enable-long-paths-in-windows-10-version-1607-and-later>`__
 before building.
+
+On Ubuntu, the Isaac Sim 6.3 source build requires GCC 11.x. If your default compiler is
+a different version (for example, GCC 13 on Ubuntu 24.04), install GCC and G++ 11 and
+select them in the shell where you will run the build:
+
+.. code-block:: bash
+
+   sudo apt update
+   sudo apt install gcc-11 g++-11
+   compiler_dir="$(mktemp -d)"
+   ln -s /usr/bin/gcc-11 "$compiler_dir/gcc"
+   ln -s /usr/bin/g++-11 "$compiler_dir/g++"
+   export PATH="$compiler_dir:$PATH"
+   export CC="$compiler_dir/gcc" CXX="$compiler_dir/g++"
+   gcc -dumpfullversion
+   g++ -dumpfullversion
+
+Both commands should print an 11.x version. Repeat the compiler selection in each new
+build shell. This leaves the system compiler unchanged.
 
 Clone Isaac Sim next to the Isaac Lab checkout. From the Isaac Lab root, run the source-build
 command. It incrementally builds Isaac Sim and links the live release tree as ``_isaac_sim``:

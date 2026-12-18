@@ -223,8 +223,10 @@ RUN chmod 755 \
  && chmod 750 \
         ${DOCKER_USER_HOME}
 
-# copy the rest of the files
-COPY --chown=isaaclab:isaaclab . ${ISAACLAB_PATH}/
+# The workspace manifests, source and tools are already installed above.
+COPY --parents --chmod=a-w \
+    VERSION LICENSE LICENSE-mimic README.md CONTRIBUTORS.md CITATION.cff conftest.py \
+    apps/ docker/ docs/licenses/ examples/ notebooks/ scripts/ skills/ ${ISAACLAB_PATH}/
 
 # Pre-create every docker-compose named-volume mount point and hand it to the
 # non-root runtime user. docker-compose.yaml is the single source of truth for

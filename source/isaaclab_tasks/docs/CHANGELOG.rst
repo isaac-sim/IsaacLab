@@ -3,6 +3,49 @@ Changelog
 
 .. towncrier release notes start
 
+33.0.5 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the lights of ``IsaacContrib-TableTop-PickPlace-Franka`` to RTX-scale intensities, which Newton cameras
+  now expose like RTX, so its images stay as before.
+
+Fixed
+^^^^^
+
+* Fixed Isaac Sim 6.3 SimReady object, sky, and material paths used by manipulation tasks,
+  and replaced an unavailable air-filter prop with a single-body beverage can within the existing
+  size and mass limits.
+
+
+33.0.4 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the packing table missing from the Newton visualizer in the GR1T2 pick-place and G1 pick-place tasks on
+  OVPhysX and Newton. The table's meshes stay visual-only, and guide-purpose copies of them carry the collision,
+  because the Newton visualizer hides colliders on bodies that also have visual geometry.
+* Fixed the missing Rizon Sharpa bundle error to explain how to use the public asset or a local bundle.
+* Restored GR1T2 robot self-contact in OVPhysX and Newton teleoperation and filtered neighboring finger collisions within each hand to keep the compliant finger drives stable.
+* Fixed the SO-101 leader-arm task ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` keeping the follower's gripper
+  closed for half of the leader's travel and never opening it fully. The leader is now calibrated with its gripper
+  fully closed, and the task maps that zero onto the follower's -10 deg closed stop. Recalibrate a leader whose
+  calibration was taken with the gripper at mid travel.
+
+
+33.0.3 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Enabled PhysX scene queries for Galbot and UR10 suction stacking tasks so cups can attach without the Kit GUI.
+
+
 33.0.2 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

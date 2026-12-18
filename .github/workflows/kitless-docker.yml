@@ -133,14 +133,14 @@ jobs:
         echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-kitless" >> "$GITHUB_OUTPUT"
         echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-kitless"
 
-    # Same ECR cache as build.yaml. This image builds from ubuntu:24.04, so the
+    # Same ECR cache as build.yaml. This image builds from nvcr.io/nvidia/base/ubuntu:24.04, so the
     # isaacsim-* inputs only pin the base whose digest feeds the deps hash; the
     # ISAACSIM_* build-args are undeclared here and ignored.
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ steps.tag.outputs.image_tag }}
-        isaacsim-base-image: ubuntu
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: "24.04"
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless

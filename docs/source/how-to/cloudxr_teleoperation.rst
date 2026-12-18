@@ -22,7 +22,7 @@ Prerequisites
 You need:
 
 * Isaac Lab installed with the ``ovxr`` extra (see :ref:`ovxr-teleoperation-install`).
-* An Ubuntu 22.04 or 24.04 workstation with an x86_64 CPU and an NVIDIA GPU. For 45 FPS with
+* An Ubuntu 24.04 workstation with an x86_64 CPU and an NVIDIA GPU. For 45 FPS with
   120 Hz physics, use an AMD Ryzen Threadripper 7960X or faster CPU, an RTX PRO 6000 or RTX 5090 or
   faster GPU, and 64 GB RAM. For drivers, see the `Technical Requirements
   <https://docs.omniverse.nvidia.com/materials-and-rendering/latest/common/technical-requirements.html>`_.
@@ -500,8 +500,10 @@ Troubleshooting
 ---------------
 
 ``A CloudXR runtime is already serving ~/.cloudxr/run``
-   A CloudXR service from an earlier session, such as a keyboard session, is still running. Stop
-   it, then start again:
+   Another teleoperation session is still running, or a CloudXR service is, such as one started
+   with ``python -m isaaccapture.cloudxr.service start``. Isaac Lab stops the runtime a session
+   starts when that session ends, and leaves a service that was already running alone. Close the
+   other session or stop the service, then start again:
 
    .. code-block:: bash
 

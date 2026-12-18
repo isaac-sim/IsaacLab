@@ -65,8 +65,10 @@ class KitVisualizer(BaseVisualizer):
         """
         super().__init__(cfg)
         settings = get_settings_manager()
+        # Kit XR advances only on app.update(), so an XR session pumps the app even when headless.
+        self._xr_enabled = bool(settings.get("/isaaclab/xr/enabled"))
         # Livestreaming and XR need Kit and have no replacement yet, so they do not warn.
-        if not (settings.get("/isaaclab/livestream") or settings.get("/isaaclab/xr/enabled")):
+        if not (settings.get("/isaaclab/livestream") or self._xr_enabled):
             warnings.warn(
                 "The Kit visualizer (KitBackendCfg, '--viz kit') is deprecated and will be removed in 3.2. Use the"
                 " Newton GL visualizer (NewtonGLBackendCfg, '--viz newton_gl') for the interactive window,"
@@ -194,9 +196,9 @@ class KitVisualizer(BaseVisualizer):
         self._app_pumped_this_step = False
         self._sim_time += dt
 
-        # Headless mode: skip the app update and camera panel refresh; rendering is
+        # Headless mode without XR: skip the app update and camera panel refresh; rendering is
         # triggered on demand by render_rgb_array() / render_tiled_rgb_array().
-        if self._runtime_headless:
+        if not self.pumps_app_update():
             return
         provider = self._sim.get_scene_data_provider()
         rendered = self._fabric.update_transforms(provider)
@@ -340,8 +342,13 @@ class KitVisualizer(BaseVisualizer):
             with contextlib.suppress(Exception):
                 self._rgb_render_product.resume()
 
-        # A pose write after this step's app update needs a new frame.
-        stale = not self._app_pumped_this_step or self._fabric.rendered_transforms_timestamp != rendered
+        # A pose write after this step's app update needs a new frame. So does every headless XR capture:
+        # its step updated the app while the capture's render product was paused.
+        stale = (
+            (self._runtime_headless and self._xr_enabled)
+            or not self._app_pumped_this_step
+            or self._fabric.rendered_transforms_timestamp != rendered
+        )
         if stale and self._pump_kit_app_update():
             self._fabric.rendered_transforms_timestamp = rendered
 
@@ -455,8 +462,8 @@ class KitVisualizer(BaseVisualizer):
                 self.kit_manager_visualizers[source.manager_name] = DirectScalarLiveVisualizer(source)
 
     def pumps_app_update(self) -> bool:
-        """Headless Kit updates on capture; only a windowed step updates the app."""
-        return not self._runtime_headless
+        """Windowed and XR steps update the app; headless Kit without XR updates only on capture."""
+        return not self._runtime_headless or self._xr_enabled
 
     def set_camera_view(
         self, eye: tuple[float, float, float] | list[float], target: tuple[float, float, float] | list[float]

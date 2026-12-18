@@ -3,6 +3,59 @@ Changelog
 
 .. towncrier release notes start
 
+52.2.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab.scene.InteractiveSceneCfg.export_usd_localize_assets` to download the remote assets of a
+  USD export into ``<name>_files/`` next to it and reference the downloads, so that an import that reads local
+  files only, such as Newton's, opens the export on the machine that wrote it.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab.sensors.ExposureCfg` to also set the exposure Newton renderers apply to scene-authored
+  dome and distant lights: RTX's default exposure (1/1250), or none when the camera prim has the neutral exposure
+  ``mode="neutral"`` authors. PPISP on the deprecated ``CameraCfg.isp_cfg`` path now selects neutral exposure on
+  every renderer.
+* Changed :func:`~isaaclab.utils.assets.unmirror_file_path` to also map a temporary rewritten copy of a local USD
+  layer back to that layer, instead of returning ``""``.
+
+Fixed
+^^^^^
+
+* Fixed the USD export failing when a local USD layer the scene spawned references remote assets; the export
+  references that layer instead of its temporary rewritten copy.
+* Created private, unique output directories for asset conversions without an explicit USD directory.
+* Fixed :func:`~isaaclab.envs.mdp.rewards.body_ang_vel_xy_l2` returning a ``(num_envs, 3)`` tensor of mixed body
+  rates when more than one body is selected, including with the default ``SceneEntityCfg("robot")``. The term now
+  returns one value per environment, the squared roll and pitch rates summed over the selected bodies.
+* Fixed :func:`~isaaclab.envs.mdp.rewards.joint_pos_target_l2` wrapping the joint positions to ``[-pi, pi]`` instead of
+  their deviations from ``target``, which made the penalty jump when a joint crossed pi for targets other than zero.
+  It now wraps each deviation, as the MDP2 term does; the result for ``target=0`` is unchanged.
+
+
+52.1.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed slow parsing of malformed slice strings in task configurations.
+
+
+52.1.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab.envs.mdp.randomize_rigid_body_inertia` modifying its cached default inertia when called
+  for all environments and bodies, which made repeated randomizations accumulate instead of starting from the defaults.
+
+
 52.1.1 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -3,7 +3,8 @@
 OvRTX LiDAR
 ===========
 
-``OVRTXLidar`` is an Isaac Lab :class:`~isaaclab.sensors.SensorBase` that measures a point cloud.
+``OVRTXLidar`` is an Isaac Lab sensor that integrates the OVRTX `Lidar generic WPM model`_
+to simulate lidar and capture a point cloud.
 Core defines the common ``LidarCfg`` and ``LidarData`` types. The concrete ``OVRTXLidarCfg``
 selects the sensor implementation and describes the firing pattern for the OvRTX renderer.
 
@@ -124,3 +125,10 @@ Run the manager-based task for 32 steps on a CUDA device:
    uv run --extra ovrtx isaaclab random_agent --task IsaacContrib-Cartpole-Lidar --num_envs 4 --max_steps 32
 
 Use ``--task IsaacContrib-Cartpole-Lidar-Direct`` to run the direct workflow.
+
+References
+----------
+
+* `Lidar generic WPM model`_
+
+.. _Lidar generic WPM model: https://nvidia-omniverse.github.io/ovrtx/0.7.0/sensors/nonvisual/lidar_wpm/index.html

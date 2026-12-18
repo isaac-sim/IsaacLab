@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+4.1.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Restricted reset state loading to tensors and other supported data types with ``weights_only=True``.
+
+
 4.1.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

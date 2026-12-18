@@ -8,10 +8,11 @@
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/01_assets/run_surface_gripper.py --device=cpu
+    uv run --extra isaacsim python scripts/tutorials/01_assets/run_surface_gripper.py --device=cpu
 
-When running this script make sure the --device flag is set to cpu. This is because the surface gripper is
-currently only supported on the CPU.
+This tutorial uses the Isaac Sim surface gripper and requires the ``isaacsim`` extra. Keep ``--device=cpu``
+because this implementation supports only the CPU. For the Newton surface gripper on the default installation,
+see ``run_conveyor_suction.py``.
 """
 
 """Parse the command-line arguments first."""

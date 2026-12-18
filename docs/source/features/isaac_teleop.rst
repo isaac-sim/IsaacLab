@@ -389,7 +389,9 @@ The workflow is:
 #. Run ``isaaclab teleop record`` with the task and any selectors it needs.
 #. For XR tasks, connect your headset and press **Play**. For keyboard or SpaceMouse, click the
    viewer window and use the device directly.
-#. Successful demonstrations are written to the HDF5 file. OVXR recordings are state-only.
+#. Successful demonstrations are written to the HDF5 file. OVXR recordings include the task's
+   camera observations; cameras that render with OVRTX need a CUDA device, so ``--device cpu``
+   records without them (see :ref:`ovxr-teleoperation-record`).
 #. Generate more demonstrations and train a policy with :ref:`teleoperation-imitation-learning`.
 
 
@@ -673,22 +675,27 @@ Prerequisites
      cd /path/to/IsaacCapture
      ./install/plugins/so101_leader/so101_leader_plugin calibrate /dev/ttyACM0 so101_leader.calib
 
-  It runs two interactive steps (hold the arm at mid-range, then sweep every joint through its full
-  range) and writes the calibration file, which the plugin reads at startup to map raw encoder
-  values to joint angles. An existing LeRobot calibration ``.json`` can be passed instead. Running
-  without calibration produces incorrect joint mappings and the follower arm will not track the
-  leader.
+  It runs two interactive steps (hold the arm at mid-range with the gripper fully closed, then sweep
+  every joint through its full range) and writes the calibration file, which the plugin reads at
+  startup to map raw encoder values to joint angles. Running without calibration produces incorrect
+  joint mappings and the follower arm will not track the leader.
 
   .. figure:: ../_static/teleop/so101-leader-calibration-pose.jpg
      :width: 60%
-     :alt: SO-101 leader arm held in the mid-range calibration pose
+     :alt: SO-101 leader arm held in the mid-range calibration pose with the gripper fully closed
 
-     SO-101 leader arm in the mid-range pose used for the first calibration step.
+     SO-101 leader arm in the mid-range pose used for the first calibration step, with the gripper
+     fully closed.
 
-  .. tip::
+  .. important::
 
-     In the mid-range step, also set the gripper to the midpoint of its travel, as pictured.
-     Leaving it fully open or closed can produce an incorrect gripper mapping.
+     Close the gripper fully in the mid-range step, even though the plugin's prompt asks for the
+     middle of every joint's range. The task maps the leader's closed gripper onto the follower's
+     closed stop, so the leader's full travel opens and closes the follower's jaw.
+     A calibration taken with the gripper at mid travel or open keeps the follower's jaw closed for
+     part of the leader's travel and stops it short of fully open; recalibrate if your file was made
+     that way. A LeRobot calibration ``.json`` sets the gripper's zero at the middle of its range, so
+     use the plugin's ``calibrate`` subcommand for this task.
 
 Run the simulation
 ^^^^^^^^^^^^^^^^^^
@@ -922,6 +929,26 @@ Copy a shipped profile and edit it:
 Edit ``~/my-cloudxr.env`` to change any values (e.g. ``NV_CXR_ENABLE_PUSH_DEVICES=1`` for
 Manus gloves), then pass it via ``--cloudxr_env ~/my-cloudxr.env``.
 
+Keep the runtime running between sessions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The CloudXR runtime that a session starts stops when that session ends, so the headset connects
+again on the next run.
+
+Kit XR (``--xr``) sessions and keyboard, gamepad and SpaceMouse sessions can share one runtime
+instead, for example to leave the headset connected between runs or to run several sessions at
+once. Start the service yourself first; these sessions attach to a running service and leave it
+running:
+
+.. code-block:: bash
+
+   uv run --no-sync python -m isaaccapture.cloudxr.service start
+   # ... run any number of Kit XR or keyboard, gamepad and SpaceMouse sessions ...
+   uv run --no-sync python -m isaaccapture.cloudxr.service stop
+
+OVXR (``--ovxr``) sessions always start their own runtime and do not attach to a running service.
+Stop the service before you start one; see :ref:`cloudxr-teleoperation-troubleshooting`.
+
 Disable auto-launch
 ~~~~~~~~~~~~~~~~~~~
 
@@ -1113,6 +1140,8 @@ Kit XR presentation (deprecated)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Kit XR presents PiP through Kit Scene UI and adds placement, DLSS, and scene-partitioning options.
+Use OVXR for XR teleoperation; its camera panels are described in
+:ref:`ovxr-teleoperation-camera-panels`.
 
 To run fixed-base G1 upper-body teleoperation with its default head-locked PiP:
 
@@ -1525,19 +1554,18 @@ Optimize XR Performance
 .. dropdown:: Run headless (skip the local viewport)
    :open:
 
-   OVXR opens no local window unless you pass ``--ovxr_desktop_mirror``. With Kit XR, passing
-   ``--visualizer kit`` opens the local Kit viewport, which renders a window on the host
-   in addition to the XR view. On a server or cloud instance -- or whenever you do not need the
-   local window -- run headless so only the XR view is rendered, freeing GPU for the headset:
+   OVXR runs headless: it opens no local window unless you pass ``--ovxr_desktop_mirror``, so only
+   the XR view is rendered, which frees GPU for the headset. Use it on a server or cloud instance,
+   or whenever you do not need a local window:
 
    .. code-block:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop run \
+      uv run --extra ovxr isaaclab teleop run \
           --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
-          --xr physics=isaacsim_physx
+          --device cpu physics=ovphysx --ovxr
 
-   In headless Kit XR the OpenXR/AR session **starts automatically** -- there is no local viewport to
-   click **Start XR**, so Isaac Lab begins streaming as soon as a CloudXR client connects.
+   With Kit XR (deprecated), omit ``--visualizer``: the OpenXR/AR session then **starts
+   automatically**, and Isaac Lab begins streaming as soon as a CloudXR client connects.
 
    .. note::
 
@@ -2035,7 +2063,7 @@ Known Issues
 
 * ``A CloudXR runtime is already serving ~/.cloudxr/run`` when starting OVXR
 
-  A CloudXR service from an earlier session is still running; see
+  Another teleoperation session or a CloudXR service is still running; see
   :ref:`cloudxr-teleoperation-troubleshooting`.
 
 * ``[omni.usd] TF_PYTHON_EXCEPTION`` when starting/stopping AR Mode (Kit XR)
