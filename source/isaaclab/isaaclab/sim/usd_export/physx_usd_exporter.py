@@ -21,7 +21,7 @@ from pxr import Usd, UsdGeom, UsdPhysics, Vt
 
 from ...assets.articulation.articulation_data import ArticulationData
 from ...assets.rigid_object.rigid_object_data import RigidObjectData
-from ..utils.queries import find_matching_prim_paths, resolve_matching_prims_from_source
+from ..utils.queries import find_matching_prim_paths, get_body_colliders, resolve_matching_prims_from_source
 from .base_usd_exporter import (
     JOINT_DATA_FIELDS,
     JOINT_STATE_ATTRIBUTES,
@@ -169,7 +169,7 @@ class PhysxUsdExporter(BaseUsdExporter):
             edits += self._compute_mass_edits(
                 prim, float(values["body_mass"]), values["body_com_pos_b"], values["body_inertia"], export_names
             )
-            colliders = self._find_owned_colliders(stage, path)
+            colliders = [str(collider.GetPath()) for collider in get_body_colliders(stage.GetPrimAtPath(path))]
             # The engine reports shapes per body, without their prim identities.
             uniform = {
                 name: self._get_uniform_shape_value(values[name], path, name)
@@ -561,18 +561,6 @@ class PhysxUsdExporter(BaseUsdExporter):
             if prim.HasAPI(UsdPhysics.RigidBodyAPI):
                 return str(prim.GetPath())
         raise RuntimeError(f"No rigid body below '{root.GetPath()}'.")
-
-    @staticmethod
-    def _find_owned_colliders(stage: Usd.Stage, body: str) -> list[str]:
-        """Colliders owned by a body: its collision prims, excluding those of nested bodies."""
-        colliders = []
-        iterator = iter(Usd.PrimRange(stage.GetPrimAtPath(body), Usd.TraverseInstanceProxies()))
-        for prim in iterator:
-            if str(prim.GetPath()) != body and prim.HasAPI(UsdPhysics.RigidBodyAPI):
-                iterator.PruneChildren()
-            elif prim.HasAPI(UsdPhysics.CollisionAPI):
-                colliders.append(str(prim.GetPath()))
-        return colliders
 
     @staticmethod
     def _get_uniform_shape_value(values: np.ndarray, path: str, name: str) -> np.ndarray | None:

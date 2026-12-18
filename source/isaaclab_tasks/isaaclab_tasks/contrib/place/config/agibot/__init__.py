@@ -31,13 +31,22 @@ gym.register(
 )
 
 ##
-# Agibot Left Arm: place upright mug task, with RmpFlow
+# AgiBot left arm: upright mug placement with RMPFlow or relative IK
 ##
 gym.register(
     id="IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     kwargs={
         "env_cfg_entry_point": f"{__name__}.place_upright_mug_rmp_rel_env_cfg:RmpFlowAgibotPlaceUprightMugEnvCfg",
+    },
+    disable_env_checker=True,
+)
+
+gym.register(
+    id="IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.place_upright_mug_ik_rel_env_cfg:IKRelAgibotPlaceUprightMugEnvCfg",
     },
     disable_env_checker=True,
 )

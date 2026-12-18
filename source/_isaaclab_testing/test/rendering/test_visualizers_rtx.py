@@ -108,7 +108,7 @@ def test_newton_rtx_mpm_points_follow_world_state():
             fluid.write_particle_state_to_sim_index(state)
             # Allow Newton's in-flight perspective frame to complete at each held pose.
             for _ in range(3):
-                sim.step(render=False)
+                sim.step(visualize=False)
                 scene.update(sim.get_physics_dt())
                 pixels = visualizer.render_rgb_array()
             color = pixels.astype(np.int16)
@@ -372,7 +372,7 @@ def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lig
         origin = scene.env_origins[0].cpu().numpy()
         visualizer.set_camera_view(origin + (0.0, -6.0, 2.0), origin + (0.0, -2.0, 2.0))
         for _ in range(40):
-            sim.step(render=False)
+            sim.step(visualize=False)
             pixels = visualizer.render_rgb_array()
         background = pixels[8:24, 8:24].mean(axis=(0, 1))
         color = pixels[56:72, 56:72].mean(axis=(0, 1))

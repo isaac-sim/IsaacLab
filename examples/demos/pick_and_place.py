@@ -345,7 +345,7 @@ def main() -> None:
                 if teleop.last_control_events.is_active is not None:
                     teleoperation_active = teleop.last_control_events.is_active
                 if cmd is None or not teleoperation_active:
-                    pick_and_place.sim.render()
+                    pick_and_place.sim.step_visualization()
                     continue
                 actions[:, :2] = cmd[:2]
                 # Latch Q/E on the device. The 66 N head needs some upward effort even on descent

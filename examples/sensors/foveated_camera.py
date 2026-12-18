@@ -835,7 +835,7 @@ def main() -> None:
                 pan = int(viewer.is_key_down("j")) - int(viewer.is_key_down("l"))
                 gaze.steer(tilt * 50 * elapsed, pan * 50 * elapsed)
             scene.update(sim.get_physics_dt())
-            sim.render()
+            sim.step_visualization()
             if viewers:
                 # The comparison is redrawn from the viewer's frame of the eye, only when that frame changes or the
                 # gaze or foveation it overlays does. The viewer keeps showing one frame until the eye moves, its gaze
