@@ -199,10 +199,10 @@ def test_retarget_turns_the_device_action_into_the_columns_of_every_world(monkey
 
 
 def test_steps_start_a_control_step_apart_and_the_device_follows_the_first_world(monkeypatch):
-    """Without a simulator: a step starts no sooner than one control step after the last one started, also after
-    a late one. The device is told of an episode's start in the first world only. A wait ends the program once
-    the last viewer closed, and a device action that is not finite is refused. Closing lets go of the task, so
-    the action serves the next one."""
+    """Without a simulator: a step starts no sooner than one control step after the last one was due. A late step
+    is not caught up with, while one that is a little late does not delay the next. The device is told of an
+    episode's start in the first world only. A wait ends the program once the last viewer closed, and a device
+    action that is not finite is refused. Closing lets go of the task, so the action serves the next one."""
     clock, running, posted = [0.0], [True], []
     device = Device([(torch.tensor([0.5]), RUNNING)])
     monkeypatch.setattr(isaaclab_teleop.teleop_input, "create_isaac_teleop_device", lambda cfg, **given: device)
@@ -221,18 +221,20 @@ def test_steps_start_a_control_step_apart_and_the_device_follows_the_first_world
     assert poll(0.0, 0, [0, 0]).tolist() == [[0.5], [0.5]]
     assert poll(0.005, 1, [1, 1]) is None and device.polls == 1  # Too early, so the device is not polled
     assert poll(0.019, 1, [1, 0]) is not None  # Late, and only the second world started an episode
-    assert poll(0.02, 2, [0, 1]) is None  # Not on the grid of the first step: a step after the late one
+    assert poll(0.02, 2, [0, 1]) is None  # Not when it was due before the late step, but a step after that one
     assert poll(0.029, 2, [0, 1]) is not None
+    assert poll(0.0395, 3, [1, 2]) is not None  # A little late, which does not make the next one late
+    assert poll(0.0485, 4, [2, 3]) is None and poll(0.049, 4, [2, 3]) is not None
     assert device.calls == ["enter", "start", "notify_reset", "notify_reset"]
 
     device.frames = [(None, PAUSED)]
-    assert poll(0.05, 3, [1, 2]) is None
+    assert poll(0.07, 5, [3, 4]) is None
     running[0] = False
     with pytest.raises(SystemExit):
-        poll(0.06, 3, [1, 2])
+        poll(0.08, 5, [3, 4])
     device.frames = [(torch.tensor([float("nan")]), ENGAGED)]
     with pytest.raises(ValueError, match="must be finite"):
-        poll(0.07, 3, [1, 2])
+        poll(0.09, 5, [3, 4])
     term.close()
     assert device.calls[-1] == "exit" and not posted
     term.init(ctx, step_dt=0.01)  # The same simulation again, as nothing uses the action now
