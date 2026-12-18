@@ -57,11 +57,15 @@ def test_factory_resolves_exact_physics_variant(
     assert command.component == component
 
 
-def test_every_discoverable_workload_resolves_to_a_packaged_script() -> None:
-    """Every advertised physics/component pair must launch an existing entrypoint."""
+def test_microbenchmark_backend_support() -> None:
+    """Only assets support legacy PhysX. All supported pairs must resolve to packaged scripts."""
     factory = MicrobenchmarkFactory()
     for physics in MicrobenchmarkFactory.physics_variants():
         for component in MicrobenchmarkFactory.components():
+            if component not in factory._PHYSICS[physics].components:
+                with pytest.raises(ValueError, match="physics=ovphysx"):
+                    factory.build_command(physics, component, [])
+                continue
             script = factory.build_command(physics, component, []).script
             assert script.is_file(), f"{physics}/{component}: missing {script}"
 
@@ -83,6 +87,20 @@ def test_factory_rejects_passthrough_physics_variant_override(override: list[str
     """Passthrough arguments must not replace the exact selected physics variant."""
     with pytest.raises(ValueError, match="physics_variant"):
         MicrobenchmarkFactory().build_command("newton_kamino", "articulation", override)
+
+
+def test_microbenchmark_cli_rejects_physx_sensor(capsys: pytest.CaptureFixture[str]) -> None:
+    """Point sensor users to supported backends before launching a benchmark."""
+    with mock.patch("isaaclab.benchmark.microbenchmark.run_python_command") as run_python:
+        with pytest.raises(SystemExit) as exc_info:
+            run_microbenchmark_cli(["--component", "contact_sensor", "physics=physx"])
+
+    assert exc_info.value.code == 2
+    run_python.assert_not_called()
+    error = capsys.readouterr().err
+    assert "physics=ovphysx" in error
+    assert "physics=newton_mjwarp" in error
+    assert "physics=newton_kamino" in error
 
 
 def test_microbenchmark_cli_launches_selected_command() -> None:
