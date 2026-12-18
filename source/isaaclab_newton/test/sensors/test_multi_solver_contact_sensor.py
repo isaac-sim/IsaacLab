@@ -3,14 +3,21 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for the contact sensor that reports the force the other solvers of a coupled solver put on bodies."""
+"""Tests for the contact sensor that reports the force each solver of a coupled solver puts on bodies."""
 
 import pytest
 import torch
 from isaaclab_newton.assets import MPMObjectCfg
-from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, VBDSolverCfg
+from isaaclab_newton.physics import (
+    MJWarpSolverCfg,
+    MPMSolverCfg,
+    NewtonCfg,
+    SteelSolverCfg,
+    VBDSolverCfg,
+    XPBDSolverCfg,
+)
 from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-from isaaclab_newton.sensors import CoupledContactSensorCfg
+from isaaclab_newton.sensors import MultiSolverContactSensorCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
 from newton.solvers.experimental.coupled import SolverCoupledADMM
 
@@ -28,7 +35,7 @@ GRAVITY = 9.81
 
 @configclass
 class _BoxSceneCfg(InteractiveSceneCfg):
-    """A box with a coupled contact sensor, over a ground plane."""
+    """A box with a multi-solver contact sensor, over a ground plane."""
 
     ground = AssetBaseCfg(prim_path="/World/Ground", spawn=sim_utils.GroundPlaneCfg())
     box = RigidObjectCfg(
@@ -42,7 +49,7 @@ class _BoxSceneCfg(InteractiveSceneCfg):
         ),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.3)),
     )
-    contact = CoupledContactSensorCfg(prim_path="{ENV_REGEX_NS}/Box", history_length=1, track_air_time=True)
+    contact = MultiSolverContactSensorCfg(prim_path="{ENV_REGEX_NS}/Box", history_length=1, track_air_time=True)
 
 
 @configclass
@@ -135,7 +142,7 @@ def _material_cases() -> list:
 
 
 @pytest.mark.parametrize("scene_cfg_type, material_entry, proxy", _material_cases())
-def test_coupled_sensor_reports_a_box_landing_on_a_material(scene_cfg_type, material_entry, proxy):
+def test_sensor_reports_a_box_landing_on_a_material(scene_cfg_type, material_entry, proxy):
     """The sensor reads no force while the box falls and an upward force once the material stops it."""
     with build_simulation_context(sim_cfg=_coupled_sim_cfg(material_entry, proxy)) as sim:
         scene = InteractiveScene(scene_cfg_type(num_envs=2, env_spacing=2.0, lazy_sensor_update=False), sim)
@@ -152,6 +159,7 @@ def test_coupled_sensor_reports_a_box_landing_on_a_material(scene_cfg_type, mate
             forces.append(sensor.data.net_forces_w.torch[:, 0].clone())
             contact_times.append(sensor.data.current_contact_time.torch[:, 0].clone())
             torch.testing.assert_close(sensor.data.net_normal_forces_w.torch, sensor.data.net_forces_w.torch)
+            torch.testing.assert_close(sensor.data.solver_forces_w.torch.sum(dim=2), sensor.data.net_forces_w.torch)
         forces = torch.stack(forces)
         contact_times = torch.stack(contact_times)
 
@@ -163,11 +171,58 @@ def test_coupled_sensor_reports_a_box_landing_on_a_material(scene_cfg_type, mate
             # the sand carries the box, so the force settles at the box's weight
             weight = torch.tensor([0.0, 0.0, BOX_MASS * GRAVITY], device=sim.device).expand(2, 3)
             torch.testing.assert_close(forces[-40:].mean(dim=0), weight, rtol=0.0, atol=0.05 * BOX_MASS * GRAVITY)
+            # all of it comes from the sand's solver
+            assert sensor.solver_names == ["rigid", "sand"]
+            torch.testing.assert_close(sensor.data.solver_forces_w.torch[:, 0, 1], sensor.data.net_forces_w.torch[:, 0])
+
+
+@configclass
+class _BoxBesideSandSceneCfg(_BoxOnSandSceneCfg):
+    """The box falls onto the rigid ground, away from the sand of its environment."""
+
+    box = _BoxSceneCfg().box.replace(init_state=RigidObjectCfg.InitialStateCfg(pos=(2.0, 0.0, 0.3)))
+
+
+@pytest.mark.parametrize(
+    "rigid_solver_cfg",
+    [None, MJWarpSolverCfg(), XPBDSolverCfg(), VBDSolverCfg(), SteelSolverCfg()],
+    ids=["mjwarp", "mjwarp_native_contact_detection", "xpbd", "vbd", "steel"],
+)
+def test_sensor_reports_a_box_landing_on_rigid_ground(rigid_solver_cfg):
+    """The sensor reads the box's weight from the contacts of the box's source solver when no sand is under it."""
+    _, material_entry, proxy = _material_cases()[0].values
+    sim_cfg = _coupled_sim_cfg(material_entry, proxy)
+    if rigid_solver_cfg is not None:
+        sim_cfg.physics.solver_cfg.entries[0].solver_cfg = rigid_solver_cfg
+    # the box's entry, not the sand's, collides with the ground
+    sim_cfg.physics.solver_cfg.entries[0].include_static_shapes = True
+    sim_cfg.physics.solver_cfg.entries[1].include_static_shapes = False
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(_BoxBesideSandSceneCfg(num_envs=2, env_spacing=6.0, lazy_sensor_update=False), sim)
+        sim.reset()
+        scene.reset()
+
+        sensor = scene["contact"]
+        forces = []
+        for _ in range(240):
+            scene.write_data_to_sim()
+            sim.step(render=False)
+            scene.update(sim.cfg.dt)
+            forces.append(sensor.data.net_forces_w.torch[:, 0].clone())
+        forces = torch.stack(forces)
+
+        assert torch.all(forces[0] == 0.0)
+        weight = torch.tensor([0.0, 0.0, BOX_MASS * GRAVITY], device=sim.device).expand(2, 3)
+        torch.testing.assert_close(forces[-40:].mean(dim=0), weight, rtol=0.0, atol=0.05 * BOX_MASS * GRAVITY)
+        assert torch.all(sensor.data.current_contact_time.torch[:, 0] > 0.0)
+        # all of it comes from the box's source solver
+        torch.testing.assert_close(sensor.data.solver_forces_w.torch[:, 0, 0], sensor.data.net_forces_w.torch[:, 0])
+        assert torch.all(sensor.data.solver_forces_w.torch[:, 0, 1] == 0.0)
 
 
 @configclass
 class _TwoBoxesOnSandSceneCfg(InteractiveSceneCfg):
-    """A light and a heavy box under one coupled contact sensor, over a bed of MPM sand."""
+    """A light and a heavy box under one multi-solver contact sensor, over a bed of MPM sand."""
 
     ground = AssetBaseCfg(prim_path="/World/Ground", spawn=sim_utils.GroundPlaneCfg())
     light = _BoxSceneCfg().box.replace(
@@ -177,10 +232,10 @@ class _TwoBoxesOnSandSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Box_heavy", init_state=RigidObjectCfg.InitialStateCfg(pos=(0.2, 0.0, 0.3))
     )
     sand = _BoxOnSandSceneCfg().sand
-    contact = CoupledContactSensorCfg(prim_path="{ENV_REGEX_NS}/Box_.*", history_length=1)
+    contact = MultiSolverContactSensorCfg(prim_path="{ENV_REGEX_NS}/Box_.*", history_length=1)
 
 
-def test_coupled_sensor_reports_each_body_it_covers():
+def test_sensor_reports_each_body_it_covers():
     """One sensor over two boxes reads each box's own weight, in the order of its body names."""
     _, material_entry, proxy = _material_cases()[0].values
     proxy.bodies = ["{ENV_REGEX_NS}/Box_.*"]
@@ -211,7 +266,7 @@ def test_coupled_sensor_reports_each_body_it_covers():
     not hasattr(SolverCoupledADMM, "get_coupling_body_wrenches"),
     reason="The installed Newton does not report the coupling wrenches of an ADMM coupler.",
 )
-def test_coupled_sensor_reports_a_box_landing_on_a_cable_under_admm():
+def test_sensor_reports_a_box_landing_on_a_cable_under_admm():
     """Under an ADMM coupler the sensor reads the contact force between the box and the VBD cable."""
     sim_cfg = _coupled_sim_cfg(*_material_cases()[1].values[1:])
     proxy_cfg = sim_cfg.physics.solver_cfg

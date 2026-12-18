@@ -7,8 +7,9 @@ __all__ = [
     "ContactSensor",
     "ContactSensorData",
     "ContactSensorCfg",
-    "CoupledContactSensor",
-    "CoupledContactSensorCfg",
+    "MultiSolverContactSensor",
+    "MultiSolverContactSensorCfg",
+    "MultiSolverContactSensorData",
     "FrameTransformer",
     "FrameTransformerData",
     "Imu",
@@ -37,8 +38,9 @@ from .contact_sensor import (
     ContactSensor,
     ContactSensorCfg,
     ContactSensorData,
-    CoupledContactSensor,
-    CoupledContactSensorCfg,
+    MultiSolverContactSensor,
+    MultiSolverContactSensorCfg,
+    MultiSolverContactSensorData,
 )
 from .frame_transformer import FrameTransformer, FrameTransformerData
 from .imu import Imu, ImuData
