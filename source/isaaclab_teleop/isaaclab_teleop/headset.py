@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import signal
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -45,6 +46,7 @@ class Headset:
         self._env: MDP2Env | None = None  # The environment that the session presents
         self._step = -1  # The step whose start the session was last told of
         self._shown = False  # Whether the session was shown the scene since it was last offered it
+        self._follows = False  # Whether the device's anchor follows the scene, which then gives it its pose
         self._draining = False  # Whether the session closes, which an interrupt does not cut into
         self._handlers: dict[int, Any] = {}  # The handlers that the session's signals had before it took them
         self.failure: Exception | None = None  # What first went wrong with the device or the session as they closed
@@ -95,6 +97,7 @@ class Headset:
         from .entrypoints._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S
 
         presentation = self._presentation
+        self._follows = device.external_anchor_state is not None
         self._take_signals()
         extensions = device.required_openxr_extensions
         if not presentation.start(
@@ -103,20 +106,22 @@ class Headset:
             raise SystemExit(0)
         presentation.mark_changed(self._env, reset=True)  # The first scene counts as one after a reset
 
-    def show(self, restarted: bool) -> None:
+    def show(self, restarted: Callable[[], bool]) -> None:
         """Offer the scene that a step left to the session, so that the operator sees a step when it ends, and end
-        the program if the session shut down, also while its action does not run. The scene of an episode that
-        started in the step waits for the next step's start, where the device is told of the episode first.
+        the program if the session shut down, also while its action does not run. With an anchor that follows the
+        scene, the scene of an episode that started in the step waits for the next step's start, where the device
+        is told of the episode first: the anchor gets its pose from the scene that the session takes after that.
 
         Args:
-            restarted: Whether the first world started an episode in the step.
+            restarted: Returns whether the first world started an episode in the step. It reads the task's
+                state, which waits for the step, so it is called only for an anchor that follows the scene.
         """
         presentation = self._presentation
         if presentation is None or not presentation.started:
             return
         if presentation.session.shutdown_requested:
             raise SystemExit(0)  # The operator left, or the program was interrupted
-        if not restarted:
+        if not (self._follows and restarted()):
             presentation.publish(self._env, changed=True)
             self._shown = True
 

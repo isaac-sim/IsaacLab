@@ -215,7 +215,8 @@ def test_headset_presents_the_task_that_its_operator_steps(monkeypatch, ends_epi
         env.step(action)  # The operator asks for a reset: the step runs with the last action
         env.step(action)  # The new episode's scene goes to the session where this step starts
         # The scene that a step left is shown once, when the step ends, and not again where the next one starts.
-        shown = [] if ends_episodes else ["scene", "frame"]  # Not the scene of an episode that started in the step
+        # The device's anchor follows the scene, so the scene of an episode that started in the step is not shown.
+        shown = [] if ends_episodes else ["scene", "frame"]
         assert log == ["poll", *shown, "notify_reset", "scene!", "poll", "scene", "frame"]
         assert (env.state.actions.torch == 0.25).all() and env.episode_length_buf.tolist() == [1]
 

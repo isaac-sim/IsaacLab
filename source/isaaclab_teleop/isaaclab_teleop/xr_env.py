@@ -80,9 +80,10 @@ class MDP2XrEnv(MDP2RLEnv):
         return self._headset.prepare(cfg.sim)
 
     def _end_step(self) -> None:
-        """Count a control step, and show it in the headset, unless an episode started in it."""
+        """Count a control step, and show it in the headset, unless an episode started in it that the headset's
+        anchor has to follow first."""
         super()._end_step()
-        self._headset.show(restarted=bool(self.episode_length_buf[0] == 0))
+        self._headset.show(restarted=lambda: bool(self.episode_length_buf[0] == 0))
 
     def _abandon(self, error: BaseException) -> None:
         """Close what was built of an environment whose construction failed after its session was prepared, so

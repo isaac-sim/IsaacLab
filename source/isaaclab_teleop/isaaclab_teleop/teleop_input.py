@@ -224,7 +224,7 @@ class _CaptureInput:
         if headset is not None:
             # The headset is offered the scene every control step also while the step waits, for the operator or
             # for the session.
-            self._due = now + self._step_dt
+            self._due = self._after(now)
             if not headset.offer(step, started):
                 return None
         target = None if headset is None else headset.target_frame(device)
@@ -251,7 +251,8 @@ class _CaptureInput:
             return None
         if not torch.isfinite(columns).all():
             raise ValueError("The action of the device, or what 'retarget' returned for it, must be finite.")
-        self._due = self._after(now)
+        if headset is None:
+            self._due = self._after(now)
         self._last = columns
         return columns
 
