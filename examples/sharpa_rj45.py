@@ -564,7 +564,7 @@ def _run(args: argparse.Namespace) -> int:
             with torch.inference_mode():
                 while env.sim.is_running() and step < args.num_steps:
                     if not env.sim.is_playing():
-                        env.sim.render()
+                        env.sim.step_visualization()
                         continue
                     if failure_step is None:
                         command, fingers = machine.update(
