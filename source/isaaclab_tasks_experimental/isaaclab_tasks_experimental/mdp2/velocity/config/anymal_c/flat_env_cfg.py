@@ -19,6 +19,7 @@ from ...velocity_env_cfg import (
     FlatVelocityPhysicsCfg,
     FlatVelocitySceneCfg,
     contact_forces,
+    contact_forces_on,
     joints,
     robot,
     scene,
@@ -107,6 +108,9 @@ class AnymalCFlatEnvCfg(FlatVelocityEnvCfg):
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_ANYMAL_C_MJWARP, default=_ANYMAL_C_MJWARP)
     )
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
-        num_envs=4096, env_spacing=2.5, robot=replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        num_envs=4096,
+        env_spacing=2.5,
+        robot=replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
+        contact_forces=contact_forces_on("(base|.*_THIGH|.*_SHANK|.*_FOOT)"),
     )
     task: mdp2.TaskCfg = TASK

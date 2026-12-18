@@ -184,7 +184,7 @@ def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
         sim.reset()
 
         def capture() -> np.ndarray:
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim.get_physics_dt())
             camera.update(sim.get_physics_dt(), force_recompute=True)
             return camera.data.output["rgb_hdr"].warp.numpy()

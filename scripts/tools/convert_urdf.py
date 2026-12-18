@@ -120,7 +120,7 @@ def preview(usd_path: str, sim_cfg: sim_utils.SimulationCfg) -> None:
     sim.reset()
 
     while sim.visualizers and sim.is_running():
-        sim.render()
+        sim.step_visualization()
 
 
 def main():

@@ -3,6 +3,41 @@ Changelog
 
 .. towncrier release notes start
 
+58.2.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``SimulationContext.step_visualization()`` to advance visualizers and invoke post-visualization callbacks.
+* Added ``SimulationContext.needs_visualization_step`` to indicate when visualization should advance periodically.
+* Added ``add_post_visualization_callback()`` and ``remove_post_visualization_callback()`` to ``SimulationContext``.
+* Added the keyword-only ``visualize`` argument to ``SimulationContext.step()`` to control visualization after physics.
+
+Changed
+^^^^^^^
+
+* Changed ``isaaclab microbenchmark`` to reject ``physics=physx`` for sensors before launching a child process.
+  Use ``physics=ovphysx``, ``physics=newton_mjwarp`` or ``physics=newton_kamino`` for sensors.
+  The ``physics=physx`` selector still works for asset benchmarks.
+* **Breaking:** Removed the unused ``add_device`` and ``env_spacing`` benchmark helper arguments.
+  Omit both arguments. Sensor benchmarks always accept ``--device`` and contact scenes use 2 m spacing.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``SimulationContext.render()`` in favor of ``SimulationContext.step_visualization()``.
+* Deprecated ``SimulationContext.is_rendering`` in favor of the ``SimulationContext.needs_visualization_step`` property.
+* Deprecated ``add_render_callback()`` and ``remove_render_callback()`` in favor of
+  ``add_post_visualization_callback()`` and ``remove_post_visualization_callback()``, respectively.
+* Deprecated the positional and keyword ``render`` argument to ``SimulationContext.step()``. Use ``visualize=`` instead.
+
+Fixed
+^^^^^
+
+* Fixed task discovery in the bundled wheel so replay can load Mimic and steering-wheel recordings.
+
+
 58.1.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 

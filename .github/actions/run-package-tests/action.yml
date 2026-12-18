@@ -14,11 +14,14 @@ inputs:
     description: 'Docker image tag'
     required: true
   isaacsim-base-image:
-    description: 'Base image repository of the Dockerfile; Dockerfile.kitless builds from it joined with isaacsim-version'
+    description: >
+      Base image repository. Dockerfile.kitless and Dockerfile.curobo use the repository
+      and tag together as BASE_IMAGE_ARG. Dockerfile.base uses ISAACSIM_BASE_IMAGE_ARG
+      and ISAACSIM_VERSION_ARG separately.
     default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:
-    description: 'Base image tag'
+    description: 'Base image tag, optionally pinned by digest'
     default: '24.04'
     required: false
   dockerfile-path:

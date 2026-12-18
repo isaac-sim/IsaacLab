@@ -53,7 +53,8 @@ def teleop_action(
     The step waits, without advancing the physics, while the operator has paused or the device has no frame, and
     the operator's reset resets every world where the next step starts, or ends their episodes with
     :func:`~isaaclab_teleop.requested_reset`. The step of a reset runs at once, with the action that the task last
-    got, also when the device pauses with it. Steps start no faster than real time, so that the operator sees the
+    got, also when the device pauses with it; a reset that comes before the operator's first action waits for that
+    action, as its step has none to run with. Steps start no faster than real time, so that the operator sees the
     task at its own speed. The device starts with the first step, on the visualizers of the task's simulation, and
     closes with the environment, so an action serves one environment or task group at a time: build one for each.
     Keyboard, gamepad and SpaceMouse devices are supported; a device that needs an XR presentation is not.

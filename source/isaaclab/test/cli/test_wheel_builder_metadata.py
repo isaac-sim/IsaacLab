@@ -100,6 +100,11 @@ def test_wheel_console_uses_compatibility_dispatcher(generated_wheel_project: di
     assert generated_wheel_project["scripts"]["isaaclab"] == "isaaclab.__main__:main"
 
 
+def test_wheel_registers_mimic_tasks(generated_wheel_project: dict):
+    """Replay discovers bundled Mimic tasks without a separate Mimic installation."""
+    assert generated_wheel_project["entry-points"]["isaaclab.tasks"]["mimic"] == "isaaclab_mimic.envs"
+
+
 def test_wheel_builder_omits_integrations_without_published_wheels(
     source_checkout_root: Path, generated_wheel_project: dict
 ):
