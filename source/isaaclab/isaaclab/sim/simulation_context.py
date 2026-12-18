@@ -34,7 +34,7 @@ from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
 from ..utils.version import has_kit
-from ..visualizers.base_visualizer import BaseVisualizer
+from ..visualizers.base_visualizer import BaseVisualizer, VisualizationDtCompat
 from ..visualizers.image_view import ImageView
 from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
@@ -77,7 +77,7 @@ def _with_free_view(
     return cameras
 
 
-class SimulationContext:
+class SimulationContext(VisualizationDtCompat):
     """Controls simulation lifecycle including physics stepping and rendering.
 
     This singleton class manages:
@@ -497,29 +497,8 @@ class SimulationContext:
 
         This value does not set individual camera sensors' capture rates.
         """
-        if type(self).get_rendering_dt is not SimulationContext.get_rendering_dt:
-            warnings.warn(
-                "SimulationContext.get_rendering_dt() is deprecated. Override get_visualization_dt() instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            return self.get_rendering_dt()
-        return self._resolve_visualization_dt()
-
-    def _resolve_visualization_dt(self) -> float:
-        """Select the first positive override in registration order."""
         for viz in self._visualizers:
-            if type(viz).get_visualization_dt is not BaseVisualizer.get_visualization_dt:
-                viz_dt = viz.get_visualization_dt()
-            elif type(viz).get_rendering_dt is not BaseVisualizer.get_rendering_dt:
-                warnings.warn(
-                    "BaseVisualizer.get_rendering_dt() is deprecated. Override get_visualization_dt() instead.",
-                    DeprecationWarning,
-                    stacklevel=3,
-                )
-                viz_dt = viz.get_rendering_dt()
-            else:
-                continue
+            viz_dt = viz.get_visualization_dt()
             if viz_dt is not None and viz_dt > 0:
                 return float(viz_dt)
         return self._viz_dt
@@ -949,16 +928,6 @@ class SimulationContext:
         sim_utils.clear_stage(predicate=_predicate)
 
     # Deprecated APIs
-
-    @deprecated(
-        "SimulationContext.get_rendering_dt() is deprecated. Use SimulationContext.get_visualization_dt() instead."
-    )
-    def get_rendering_dt(self) -> float:
-        """Deprecated alias for :meth:`get_visualization_dt`."""
-        # A legacy override calling super() must not dispatch back to itself.
-        if type(self).get_rendering_dt is not SimulationContext.get_rendering_dt:
-            return self._resolve_visualization_dt()
-        return self.get_visualization_dt()
 
     @property
     def physics_manager(self) -> PhysicsManager:

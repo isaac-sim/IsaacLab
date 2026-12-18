@@ -703,9 +703,8 @@ def test_visualization_dt_uses_first_positive_override_or_configured_interval():
     ctx = _make_context_with_settings({})
     assert ctx.get_visualization_dt() == 0.01
     default = _FakeVisualizer()
-    with pytest.raises(NotImplementedError):
-        default.get_visualization_dt()
-    ctx.visualizers.extend([default, TimedVisualizer(None), TimedVisualizer(0.0), TimedVisualizer(-0.1)])
+    assert default.get_visualization_dt() is None
+    ctx.visualizers.extend([default, TimedVisualizer(0.0), TimedVisualizer(-0.1)])
     assert ctx.get_visualization_dt() == 0.01
 
     first = TimedVisualizer(0.02)

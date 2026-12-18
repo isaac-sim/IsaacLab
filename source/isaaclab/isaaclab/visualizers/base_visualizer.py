@@ -46,7 +46,27 @@ _USD_DEFAULT_VERTICAL_APERTURE_MM = 15.2908
 _VISUALIZER_MAX_TILES = 100
 
 
-class BaseVisualizer(ABC):
+class VisualizationDtCompat:
+    """Support either time step method during deprecation without checking overrides on every step."""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # Bind the alias to the defining class so super() in a legacy override reaches its parent.
+        if "get_rendering_dt" in vars(cls) and "get_visualization_dt" not in vars(cls):
+            cls.get_visualization_dt = deprecated("Override get_visualization_dt() instead of get_rendering_dt().")(
+                cls.get_rendering_dt
+            )
+        elif "get_visualization_dt" in vars(cls) and "get_rendering_dt" not in vars(cls):
+
+            @deprecated("get_rendering_dt() is deprecated. Use get_visualization_dt() instead.")
+            def get_rendering_dt(self):
+                """Deprecated alias for :meth:`get_visualization_dt`."""
+                return cls.get_visualization_dt(self)
+
+            cls.get_rendering_dt = get_rendering_dt
+
+
+class BaseVisualizer(VisualizationDtCompat, ABC):
     """Base class for all visualizer backends.
 
     Lifecycle: __init__() -> initialize() -> step() (repeated) -> close()
@@ -377,14 +397,7 @@ class BaseVisualizer(ABC):
 
     def get_visualization_dt(self) -> float | None:
         """Get visualizer time step."""
-        raise NotImplementedError
-
-    @deprecated("BaseVisualizer.get_rendering_dt() is deprecated. Use BaseVisualizer.get_visualization_dt() instead.")
-    def get_rendering_dt(self) -> float | None:
-        """Deprecated alias for :meth:`get_visualization_dt`."""
-        if type(self).get_visualization_dt is BaseVisualizer.get_visualization_dt:
-            return None
-        return self.get_visualization_dt()
+        return None
 
     def set_camera_view(self, eye: tuple, target: tuple) -> None:
         """Set camera view position.
