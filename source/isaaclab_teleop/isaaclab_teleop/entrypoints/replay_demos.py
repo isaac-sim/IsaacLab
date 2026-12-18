@@ -281,6 +281,7 @@ def main():
         args_cli.task = dataset_file_handler.get_env_name()
     if not args_cli.task:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
+    env_name = args_cli.task.split(":")[-1]
 
     env_name = args_cli.task.split(":")[-1]
 
