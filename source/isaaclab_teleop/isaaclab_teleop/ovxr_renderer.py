@@ -1182,7 +1182,9 @@ class OvxrRenderer(BaseRenderer):
         camera.render_data = data
         self._camera_render_data[data_path] = data
 
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
+    def set_outputs(
+        self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
+    ) -> None:
         """Do nothing: this renderer writes no camera outputs."""
 
     def prepare_capture(self, render_data: str, camera_data: Any, frame: ProxyArray) -> None:
@@ -1213,7 +1215,7 @@ class OvxrRenderer(BaseRenderer):
         if render_data:
             raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
-    def read_output(self, render_data: str, camera_data: Any) -> None:
+    def read_output(self, render_data: str, camera_data: Any = None) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
     def cleanup(self, render_data: str) -> None:

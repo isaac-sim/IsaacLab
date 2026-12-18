@@ -332,33 +332,45 @@ environment's geometry.
 Asynchronous Rendering
 ----------------------
 
-:attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.async_rendering` returns a camera's previous capture
-while rendering its next image. This allows rendering to overlap simulation and Python work.
-The first capture, including after reset, waits for a fresh image. The ovstage path stays synchronous.
+OVRTX submits camera renders asynchronously, including when attached to OVStage. The first
+access to ``camera.data.output`` or ``camera.data.info`` waits for the selected capture and
+starts extracting its pixels into the registered buffers. Repeated accesses
+reuse the same image and metadata. Camera tensor processors and foveated sampling count as
+readers, so they can trigger extraction during a sensor update.
 
-Latency is one capture, not necessarily one physics or control step. State observations remain
-current, so enabling this option changes the policy's observation timing; training may need to
-account for that delay. Physics and policy computation may also use the GPU.
+By default, readers get the current capture. Enable
+:attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.async_rendering` to read the previous capture
+while the current one renders. This delay of one camera capture may span several physics
+or control steps. State observations remain current, so training may need to account for
+the difference in timing.
 
 For a camera capturing once per environment step, steady-state operation is:
 
 .. code-block:: text
 
-   Synchronous:   physics k -> submit image k -> wait/read image k -> policy
-   Asynchronous:  physics k -> submit image k -> wait/read image k-1 -> policy
-                                   |                                 |
-                                   +---- image k renders ------------+--> physics k+1
+   Current frame:   physics k -> submit image k -> other work -> read image k   -> policy
+   Previous frame:  physics k -> submit image k -> other work -> read image k-1 -> policy
+                                   |                                           |
+                                   +---- image k renders ----------------------+--> physics k+1
 
-The first image is returned immediately after priming and repeated once on the next capture.
+The first capture, including after reset, produces a fresh image. In previous-frame mode
+the next capture offers that same image once more. A camera retains the current submission
+and, in previous-frame mode, its predecessor. If submissions overtake the reader, releasing
+a superseded operation can block submission. Its image is skipped without extracting pixels.
+
+Startup may wait during submission to validate the render product layout. On OVStage a
+committed ordinal sets the earliest scene state a render can see. The next stage writer
+therefore waits for the queued step to consume the scene before changing it. This wait
+does not extract camera images.
 
 Each camera owns its pending observations. Reading camera A never changes camera B's pixels or
 metadata, even when they share a native render submission. Reset discards that camera's pending
 observations. A partial environment reset re-primes the whole tiled camera product, without
 invalidating other cameras.
 
-Live fields such as ``camera.data.pos_w`` and ``camera.data.intrinsic_matrices`` remain current.
-Use the capture metadata when pairing delayed pixels with a pose or calibration, for example
-when deprojecting depth:
+Reading live fields such as ``camera.data.pos_w`` and ``camera.data.intrinsic_matrices`` does
+not trigger image extraction. Use the capture metadata when pairing delayed pixels with a
+pose or calibration, as in this depth example.
 
 .. code-block:: python
 
@@ -368,9 +380,10 @@ when deprojecting depth:
    position, orientation = capture["pos_w"], capture["quat_w_world"]
    intrinsics, frame = capture["intrinsic_matrices"], capture["frame"]
 
-Capture metadata remains unchanged on later captures. Direct renderer callers use
-:meth:`~isaaclab.renderers.BaseRenderer.prepare_capture` before submitting a capture and
-:meth:`~isaaclab.renderers.BaseRenderer.read_output` to publish it.
+The saved ``capture`` dictionary remains unchanged on later captures. If you keep an output
+dictionary, buffer or tensor across captures, access ``camera.data.output`` before
+reusing it. Reading a cached view directly bypasses the camera's accessors. GPU extraction
+is ordered on the reader's current Warp and Torch streams.
 
 SDP fills renderer-owned transform and geometry buffers, including deformable meshes, particles,
 and cables. Two buffers alternate per write and are reused only after OVRTX consumes them.
@@ -412,23 +425,43 @@ Batching camera renders
 
 :meth:`~isaaclab.renderers.BaseRenderer.render` accepts zero or more capture paths
 registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
-rendering, then read each camera's output. Calling ``renderer.render()`` performs no rendering.
+rendering. Register output buffers and metadata destinations once after creating each capture.
+Use ``CameraData.bind_outputs()`` to register the destinations and automatically complete
+each observation when a reader accesses its pixels or metadata.
+Calling ``renderer.render()`` performs no rendering.
 
 .. code-block:: python
 
+   first_camera_data.bind_outputs(renderer, first_path, first_camera_data.output)
+   second_camera_data.bind_outputs(renderer, second_path, second_camera_data.output)
+
+   # Before each submission, snapshot the metadata for renderers with delayed captures.
+   renderer.prepare_capture(first_path, first_camera_data, first_frame)
+   renderer.prepare_capture(second_path, second_camera_data, second_frame)
    renderer.render(first_path, second_path)
-   renderer.read_output(first_path, first_camera_data)
-   renderer.read_output(second_path, second_camera_data)
+   first_pixels = first_camera_data.output
 
 Pass a single path with ``renderer.render(first_path)`` or unpack a collection with ``renderer.render(*paths)``.
-OVRTX steps all registered render products together and publishes the requested cameras' observations.
+OVRTX steps all registered render products together and advances the requested cameras' observations.
+Callers using plain buffers can register and read them directly.
+
+.. code-block:: python
+
+   renderer.set_outputs(path, buffers, output_info=info)
+   renderer.render(path)
+   # Other work can run here.
+   renderer.read_output(path)
+   depth = buffers["depth"]
+
+Newton Warp enqueues writes directly into the registered buffers. Work on the same Warp stream
+follows those writes automatically, so ``read_output(path)`` has no extra work to do.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
 batch implementation prepares the remaining due captures for submission.
 :meth:`~isaaclab.renderers.RenderContext.render_into_cameras` groups these requests by renderer
-instance, renders each group, and reads its outputs. The context does not retain a pending-camera
-queue. Each camera retains its own update period and reset state.
+instance and submits each group. Each camera retains its own update period, output buffers
+and reset state.
 
 With lazy sensor updates, reading a camera's ``data`` refreshes only that camera's sensor buffers
 and capture timestamps. It does not refresh peer camera sensors sharing the renderer.
@@ -473,6 +506,12 @@ Implement ``create_render_data(self, spec, *, data_path: str) -> None``. Store t
 the supplied path and reject an occupied path before allocating resources. The path stays valid
 until cleanup, including when the backend changes its native tile layout. Camera sensors supply
 a unique path for each registration, even when multiple sensors observe the same camera prim.
+
+Accept the keyword-only ``output_info`` mapping in ``set_outputs`` and update it in place with
+metadata matching the registered pixels. If reading requires additional work, implement
+``read_output(self, render_data: str, camera_data=None) -> None`` to complete only that camera's observation.
+Repeated calls must reuse the selected frame. Renderers that already order their writes on
+the consuming stream can use the default implementation.
 
 .. note::
 

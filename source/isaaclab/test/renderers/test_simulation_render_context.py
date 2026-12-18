@@ -186,45 +186,40 @@ def test_scene_state_does_not_skip_writes_within_a_physics_step(sim):
 def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
     """Profiling preserves call order and collects timings without printing."""
     renderer = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
-    data, camera = object(), CameraData()
+    data = object()
 
     with profile_renderers(sim.render_context, active=profile) as timings:
-        sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
-        sim.render_context.render_into_camera(renderer, data, camera, physics_step_count=1)
+        sim.render_context.render_into_camera(renderer, data, physics_step_count=1)
+        sim.render_context.render_into_camera(renderer, data, physics_step_count=1)
 
     assert renderer.mock_calls == [
         call.update_transforms(),
         call.update_geometries(),
         call.render(data),
-        call.read_output(data, camera),
         call.update_transforms(),
         call.update_geometries(),
         call.render(data),
-        call.read_output(data, camera),
     ]
     assert len(timings) == (2 if profile else 0)
     assert all(scope == RENDER_PROFILE_SCOPE and elapsed >= 0.0 for scope, elapsed in timings)
     assert RENDER_PROFILE_SCOPE not in capsys.readouterr().out
 
 
-def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
+def test_render_into_cameras_groups_renderer_paths(sim):
     first = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     second = sim.get_or_create_backend(RendererCfg(class_type=_renderer, renderer_type="second"))
     data = [object() for _ in range(3)]
-    cameras = [CameraData() for _ in data]
 
     sim.render_context.render_into_cameras([], physics_step_count=1)
     first.render.assert_not_called()
     second.render.assert_not_called()
     sim.render_context.render_into_cameras(
-        [(first, data[0], cameras[0]), (second, data[1], cameras[1]), (first, data[2], cameras[2])],
+        [(first, data[0]), (second, data[1]), (first, data[2])],
         physics_step_count=1,
     )
 
     first.render.assert_called_once_with(data[0], data[2])
     second.render.assert_called_once_with(data[1])
-    assert first.read_output.call_args_list == [call(data[0], cameras[0]), call(data[2], cameras[2])]
-    second.read_output.assert_called_once_with(data[1], cameras[1])
     for renderer in (first, second):
         renderer.update_transforms.assert_called_once_with()
         renderer.update_geometries.assert_called_once_with()
@@ -296,6 +291,7 @@ class _CpuCamera(Camera):
         self._data = CameraData.allocate([], 1, 1, 2, "cpu", {})
         self._data.create_buffers(2, "cpu")
         self._render_outputs = {}
+        self._data.bind_outputs(self._renderer, self._render_data, self._render_outputs)
         self._frame = ProxyArray(wp.zeros(2, dtype=wp.int64, device="cpu"))
         self._pose_pending = wp.zeros(2, dtype=wp.bool, device="cpu")
         self._has_pending_poses = False
@@ -375,8 +371,15 @@ def camera_batch_context(sim, monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
     renderer = sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer))
     batches = []
-    renderer.render.side_effect = lambda *requests: batches.append([(rd.name, rd.pose) for rd in requests])
-    renderer.read_output.side_effect = lambda rd, data: data.info.update(pose=rd.pose)
+    destinations = {}
+    renderer.set_outputs.side_effect = lambda rd, outputs, *, output_info: destinations.update({rd.name: output_info})
+
+    def render(*requests):
+        batches.append([(rd.name, rd.pose) for rd in requests])
+        for rd in requests:
+            destinations[rd.name].update(pose=rd.pose)
+
+    renderer.render.side_effect = render
     return ctx, renderer, batches
 
 
@@ -620,16 +623,44 @@ def test_camera_processors_receive_the_due_environments(camera_batch_context, la
     assert masks == ([None, None] if async_rendering else [[True, True], [False, True]])
 
 
+def test_eager_camera_completes_only_when_a_processor_or_reader_uses_its_outputs(camera_batch_context):
+    """A processor consuming cached buffers must see the new frame without forcing readback for its peers."""
+    _, renderer, _ = camera_batch_context
+    pixels = {}
+
+    def register(path, buffers, *, output_info):
+        pixels[path.name] = buffers["depth"] = ProxyArray(wp.zeros(2, dtype=wp.float32, device="cpu"))
+
+    renderer.set_outputs.side_effect = register
+    renderer.read_output.side_effect = lambda path: pixels[path.name].warp.fill_(3.0)
+    renderer.render.side_effect = None
+
+    def process(buffers, env_mask):
+        np.testing.assert_array_equal(buffers["depth"].warp.numpy(), 3.0)
+        return {}
+
+    processed = _CpuCamera(renderer, "processed", processors=[process], async_rendering=True)
+    raw = _CpuCamera(renderer, "raw", async_rendering=True)
+    InteractiveScene.update(_camera_scene([processed, raw]), 0.01)
+    np.testing.assert_array_equal(pixels["raw"].warp.numpy(), 0.0)
+    _ = raw.data.info
+    np.testing.assert_array_equal(pixels["raw"].warp.numpy(), 3.0)
+    renderer.render.assert_called_once_with(processed._render_data, raw._render_data)
+
+
 def test_processor_outputs_carry_capture_metadata_and_match_their_configuration(camera_batch_context):
     """A first-published output takes its inputs' capture metadata; unlisted output names are an error."""
     _, renderer, _ = camera_batch_context
 
-    def read_output(rd, data):
-        # Like OVRTX with delayed captures: fill the metadata of every existing info key.
-        for name in data.info:
-            data.info[name] = {"capture": {"frame": rd.pose}}
+    render = renderer.render.side_effect
 
-    renderer.read_output.side_effect = read_output
+    def publish(*requests):
+        render(*requests)
+        # Like OVRTX with delayed captures: fill the metadata of every existing info key.
+        for name in camera._data.info:
+            camera._data.info[name] = {"capture": {"frame": camera.pose}}
+
+    renderer.render.side_effect = publish
     processor = Mock(return_value={"rgb": object()})
     camera = _CpuCamera(renderer, "camera", processors=[processor], outputs=["rgb"])
     camera._data.info["depth"] = None
@@ -662,20 +693,19 @@ def test_failed_processor_close_still_releases_the_camera(camera_batch_context):
     assert camera._tensor_processors == [] and camera._render_data is None and not camera.is_initialized
 
 
-@pytest.mark.parametrize("failure", ["render", "read_output"])
-def test_failed_eager_capture_can_retry_one_camera(camera_batch_context, failure):
+def test_failed_eager_capture_can_retry_one_camera(camera_batch_context):
     """Failed captures leave timestamps outdated, and lazy retries do not capture peer cameras."""
     _, renderer, batches = camera_batch_context
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
     scene = _camera_scene(cameras)
-    original = getattr(renderer, failure)
+    original = renderer.render
 
-    setattr(renderer, failure, Mock(side_effect=RuntimeError("capture failed")))
+    renderer.render = Mock(side_effect=RuntimeError("capture failed"))
     with pytest.raises(RuntimeError, match="capture failed"):
         InteractiveScene.update(scene, 0.1)
     for camera in cameras:
         np.testing.assert_array_equal(camera._timestamp_last_update.numpy(), [-1.0, -1.0])
-    setattr(renderer, failure, original)
+    renderer.render = original
     batches.clear()
 
     assert cameras[0].data.info["pose"] == 0.0

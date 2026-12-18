@@ -14,6 +14,7 @@ import contextlib
 import logging
 from collections.abc import Iterator, Sequence
 from functools import cache
+from weakref import ReferenceType
 
 import numpy as np
 import ovstage
@@ -194,6 +195,9 @@ class OvstageBackendCfg(BackendCfg):
 class OvstageBackend:
     """Own a detached stage and its paths until the simulation has closed its consumers."""
 
+    pending_reader: ReferenceType | None = None
+    """Last asynchronous stage reader, retained by the consumer until it completes."""
+
     def __init__(self, cfg: OvstageBackendCfg):
         """Create the stage identified by its consumer configuration and population domains.
 
@@ -210,6 +214,26 @@ class OvstageBackend:
         self.resources = contextlib.ExitStack()
         """Release borrowers before paths and stage, in reverse registration order."""
         self.reset()
+
+    @property
+    def ordinal(self) -> int:
+        """Return the next write ordinal once the preceding reader has consumed the stage.
+
+        A committed ordinal is a lower bound on what a renderer sees. On a stage without
+        history, even the first write of the next ordinal could change an in-flight image.
+        Waiting here protects all writers, including those sharing the stage with physics.
+        The renderer still owns the result and decides when to fetch it.
+        """
+        if self.pending_reader is not None:
+            reader = self.pending_reader()
+            self.pending_reader = None
+            if reader is not None:
+                reader.wait()
+        return self._ordinal
+
+    @ordinal.setter
+    def ordinal(self, value: int) -> None:
+        self._ordinal = value
 
     @property
     def render_copies_pending(self) -> bool:
@@ -299,6 +323,7 @@ class OvstageBackend:
 
     def close(self) -> None:
         """Release borrowers, then the path dictionary and stage."""
+        self.pending_reader = None
         self._deferred_render_copies = None
         self._render_copy_error = None
         self.resources.close()

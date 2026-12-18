@@ -109,8 +109,15 @@ class BaseRenderer(ABC):
         pass
 
     @abstractmethod
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
-        """Store reference to output buffers for writing during render.
+    def set_outputs(
+        self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
+    ) -> None:
+        """Register output buffers and a metadata destination for subsequent captures.
+
+        The destinations are plain containers, so any sensor can register them.
+
+        References remain bound until registration is replaced or the capture is cleaned up.
+        Renderers write only requested captures, including metadata matching delayed images.
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
@@ -118,6 +125,9 @@ class BaseRenderer(ABC):
                 to pre-allocated :class:`~isaaclab.utils.warp.ProxyArray` wrappers where
                 rendered data will be written. Use ``.warp`` for the underlying warp array
                 or ``.torch`` for a zero-copy tensor view.
+            output_info: Mapping from output name to metadata, updated in place with the pixels.
+                Its keys may differ from ``output_data`` when camera processors replace public
+                outputs. Omit only for legacy callers that publish metadata separately.
         """
         pass
 
@@ -196,7 +206,8 @@ class BaseRenderer(ABC):
     def render(self, *render_data: str) -> None:
         """Submit captures after all camera poses and shared scene state have been prepared.
 
-        Call :meth:`read_output` for each requested camera to publish its available observation.
+        Consumers access the registered destinations through the camera's output or metadata
+        properties. Direct buffer users call :meth:`read_output` before reading.
 
         Args:
             render_data: Distinct capture paths registered with this renderer.
@@ -204,19 +215,16 @@ class BaseRenderer(ABC):
         """
         pass
 
-    @abstractmethod
-    def read_output(self, render_data: str, camera_data: CameraData) -> None:
-        """Read rendered outputs from the renderer into the camera data container.
+    def read_output(self, render_data: str, camera_data: CameraData | None = None) -> None:
+        """Complete the selected observation on first use without submitting another capture.
 
-        Asynchronous renderers may return the previous capture with its matching metadata in
-        ``camera_data.info``. Publishing one camera must not change another camera's observations.
+        Reading one camera leaves other cameras' outputs unchanged. Repeated reads reuse the
+        same frame. Renderers that already order writes on the caller's stream need no work.
 
         Args:
             render_data: The capture data path from :meth:`create_render_data`.
-            camera_data: The :class:`~isaaclab.sensors.camera.camera_data.CameraData`
-                instance to populate.
+            camera_data: Optional metadata destination for callers without registered metadata.
         """
-        pass
 
     @abstractmethod
     def cleanup(self, render_data: str) -> None:

@@ -15,6 +15,8 @@ pytest.importorskip("torch")
 pytest.importorskip("warp")
 pytest.importorskip("pxr")
 
+from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer, RenderData
+from isaaclab_newton.renderers.newton_warp_renderer_cfg import NewtonWarpRendererCfg
 from isaaclab_newton.renderers.segmentation import NewtonSegmentationMapper
 
 from pxr import Usd
@@ -25,6 +27,7 @@ from pxr import Usd
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import make_clone_plan
 from isaaclab.renderers.segmentation_colors import BACKGROUND_ID, UNLABELLED_ID, pack_rgba, random_color_from_id
+from isaaclab.sensors.camera import CameraCfg, CameraData
 from isaaclab.sim.utils.semantics import add_labels
 
 
@@ -62,19 +65,31 @@ def _model(shape_paths):
     return SimpleNamespace(shape_label=list(shape_paths), device="cpu")
 
 
-def test_semantic_segmentation_shares_class_id_across_envs():
-    """All cartpole shapes across envs share one class id; the unlabelled ground is UNLABELLED."""
+def test_semantic_segmentation_registers_shared_class_ids_and_labels():
+    """Cartpoles share one class id and register their labels before any capture."""
     stage, shape_paths = _scene()
-    mapper = NewtonSegmentationMapper(_model(shape_paths), stage, _cfg(), None)
+    model = _model(shape_paths)
+    model.world_count = 2
+    mapper = NewtonSegmentationMapper(model, stage, _cfg(), None)
     mapper.build_mapping("semantic_segmentation", colorize=False)
     mapping = mapper.get_mapping("semantic_segmentation", colorize=False)
+    renderer = NewtonWarpRenderer.__new__(NewtonWarpRenderer)
+    renderer.cfg = NewtonWarpRendererCfg(colorize_semantic_segmentation=False)
+    camera_cfg = CameraCfg(width=1, height=1, prim_path="/World/Camera", spawn=None)
+    render_data = RenderData(model, SimpleNamespace(cfg=camera_cfg), mapper, renderer.cfg)
+    path = "/Render/Camera"
+    renderer._camera_render_data = {path: render_data}
+    camera_data = CameraData.allocate(["semantic_segmentation"], 1, 1, 2, "cpu", renderer.supported_output_types())
+    # The renderer needs only the buffers and a metadata mapping, not the camera's data container.
+    output_info = {"semantic_segmentation": None}
+    renderer.set_outputs(path, camera_data.output, output_info=output_info)
 
     ids = mapping.shape_to_id.numpy().tolist()
     # env_0 pole, env_0 cart, env_1 pole all share the cartpole class id; ground is UNLABELLED.
     assert ids[0] == ids[1] == ids[2]
     assert ids[0] >= 2
     assert ids[3] == UNLABELLED_ID
-    labels = mapping.info["idToLabels"]
+    labels = output_info["semantic_segmentation"]["idToLabels"]
     assert labels[BACKGROUND_ID] == {"class": "BACKGROUND"}
     assert labels[UNLABELLED_ID] == {"class": "UNLABELLED"}
     assert labels[ids[0]] == {"class": "cartpole"}

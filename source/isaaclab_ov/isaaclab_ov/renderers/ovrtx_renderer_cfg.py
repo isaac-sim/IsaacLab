@@ -85,13 +85,16 @@ class OVRTXRendererCfg(RendererCfg):
     """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
     async_rendering: bool = False
-    """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
+    """Select the previous camera capture instead of the current one. Defaults to False.
 
-    Each camera returns its previous capture while rendering its next image. The first capture
-    and the first capture after reset wait for a fresh image. Live pose and calibration fields
-    stay current. ``camera.data.info[output_name]["capture"]`` carries the image's matching
+    Camera submission is asynchronous in both modes, including on OVStage. When enabled,
+    readers can consume the previous capture while the next image renders. The first read of
+    ``camera.data.output`` or ``camera.data.info`` waits for the selected capture and starts extraction.
+    Access ``camera.data.output`` before reusing a cached buffer. The first read after
+    startup or reset gets a fresh image. Live pose and calibration fields stay current.
+    ``camera.data.info[output_name]["capture"]`` carries the image's matching
     ``pos_w``, ``quat_w_world``, ``intrinsic_matrices``, and per-environment ``frame`` indices.
-    The ovstage path does not support pipelining and renders synchronously.
+    Before changing an attached OVStage, the next writer waits for the render to consume it.
     """
 
     temp_usd_dir: str | None = None

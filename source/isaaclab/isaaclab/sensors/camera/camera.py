@@ -342,6 +342,8 @@ class Camera(SensorBase):
         finally:
             render_path = getattr(self, "_render_data", None)
             if render_path is not None:
+                if getattr(self, "_data", None) is not None:
+                    self._data._output_source = None
                 self._renderer.cleanup(render_path)
 
     def __str__(self) -> str:
@@ -780,7 +782,7 @@ class Camera(SensorBase):
         self._prepare_camera(env_mask)
 
         self._sim.render_context.render_into_camera(
-            self._renderer, self._render_data, self._data, self._sim.get_physics_step_count()
+            self._renderer, self._render_data, self._sim.get_physics_step_count()
         )
         self._apply_tensor_processors(env_mask)
 
@@ -799,7 +801,7 @@ class Camera(SensorBase):
 
         sim = ready[0]._sim
         sim.render_context.render_into_cameras(
-            [(camera._renderer, camera._render_data, camera._data) for camera in ready],
+            [(camera._renderer, camera._render_data) for camera in ready],
             sim.get_physics_step_count(),
         )
         for camera in ready:
@@ -825,6 +827,8 @@ class Camera(SensorBase):
         """Run the processors in order on the capture and publish their outputs."""
         if not self.cfg.tensor_processors:
             return
+        # Access the current observation before processors read the original, cached render buffers.
+        published = self._data.output
         # The current mask cannot describe an earlier asynchronous request's image.
         if getattr(self.cfg.renderer_cfg, "async_rendering", False):
             env_mask = None
@@ -841,7 +845,7 @@ class Camera(SensorBase):
                     f" {sorted(outputs)}, but its configuration lists the outputs {sorted(processor_cfg.outputs)}."
                 )
             buffers.update(outputs)
-        self._data.output.update(buffers)
+        published.update(buffers)
         # Processor outputs enter info at their first publication. Renderers fill only existing info keys, so a new
         # output takes the capture metadata of the render outputs it was computed from; later captures fill it.
         new_names = buffers.keys() - self._data.info.keys()
@@ -923,7 +927,7 @@ class Camera(SensorBase):
         self._update_poses()
         # A processor may publish an output under the name of a render output that it reads.
         self._render_outputs = dict(self._data.output)
-        self._renderer.set_outputs(self._render_data, self._render_outputs)
+        self._data.bind_outputs(self._renderer, self._render_data, self._render_outputs)
 
     def _read_authored_opencv_intrinsics(
         self, prim: Usd.Prim, width: int, height: int, env_id: int
@@ -1102,6 +1106,8 @@ class Camera(SensorBase):
             self._close_tensor_processors()
         finally:
             if self._render_data is not None:
+                if getattr(self, "_data", None) is not None:
+                    self._data._output_source = None
                 self._renderer.cleanup(self._render_data)
             self._render_data = None
             # call parent

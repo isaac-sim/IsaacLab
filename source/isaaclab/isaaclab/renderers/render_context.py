@@ -16,7 +16,6 @@ import torch
 import warp as wp
 
 from .. import cloner
-from ..sensors.camera.camera_data import CameraData
 from ..utils.string import string_to_callable
 from .base_renderer import BaseRenderer, VisualMaterialBatch
 from .renderer_cfg import RendererCfg
@@ -325,15 +324,14 @@ class RenderContext:
         self,
         renderer: BaseRenderer,
         render_data: str,
-        camera_data: CameraData,
         physics_step_count: int,
     ) -> None:
         """Sync scene state and capture one camera through :meth:`render_into_cameras`."""
-        self.render_into_cameras([(renderer, render_data, camera_data)], physics_step_count)
+        self.render_into_cameras([(renderer, render_data)], physics_step_count)
 
     def render_into_cameras(
         self,
-        requests: Sequence[tuple[BaseRenderer, str, CameraData]],
+        requests: Sequence[tuple[BaseRenderer, str]],
         physics_step_count: int,
     ) -> None:
         """Render prepared cameras in batches grouped by renderer instance.
@@ -342,7 +340,7 @@ class RenderContext:
         submission; the context does not retain cameras or manage sensor timing.
 
         Args:
-            requests: Tuples of renderer, capture data path, and output camera data.
+            requests: Tuples of renderer and capture data path with registered output destinations.
                 An empty sequence performs no work.
             physics_step_count: Current physics step for shared scene synchronization.
         """
@@ -351,14 +349,12 @@ class RenderContext:
 
         self.update_scene_state(physics_step_count)
 
-        groups: dict[int, tuple[BaseRenderer, list[tuple[str, CameraData]]]] = {}
-        for renderer, render_data, camera_data in requests:
-            groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
+        groups: dict[int, tuple[BaseRenderer, list[str]]] = {}
+        for renderer, render_data in requests:
+            groups.setdefault(id(renderer), (renderer, []))[1].append(render_data)
 
-        for renderer, cameras in groups.values():
-            renderer.render(*(render_data for render_data, _ in cameras))
-            for render_data, camera_data in cameras:
-                renderer.read_output(render_data, camera_data)
+        for renderer, paths in groups.values():
+            renderer.render(*paths)
 
     def reset_stage_prepare_flag(self) -> None:
         """Allow :meth:`ensure_prepare_stage` to run ``prepare_stage`` again (e.g. a new USD stage)."""

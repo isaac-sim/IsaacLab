@@ -420,9 +420,18 @@ class NewtonWarpRenderer(BaseRenderer):
         else:
             wp.copy(data.camera_rays, rays)
 
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
-        """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
+    def set_outputs(
+        self, render_data: str, output_data: dict[str, ProxyArray], *, output_info: dict[str, Any] | None = None
+    ) -> None:
+        """Store output buffers and publish static segmentation metadata into ``output_info``.
+
+        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`.
+        """
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        data.set_outputs(output_data)
+        if output_info is not None:
+            # Newton's segmentation labels are fixed when the scene is constructed.
+            output_info.update(data.segmentation_info())
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
@@ -546,10 +555,10 @@ class NewtonWarpRenderer(BaseRenderer):
         for dest, seg_mapping in render_data._seg_dests.values():
             seg_mapping.convert_shape_index_to_output(outputs.shape_index_image, dest)
 
-    def read_output(self, render_data: str, camera_data: CameraData) -> None:
-        """Publish segmentation metadata; pixel outputs alias the camera buffers bound in :meth:`set_outputs`.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
-        camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
+    def read_output(self, render_data: str, camera_data: CameraData | None = None) -> None:
+        """Publish labels only for legacy callers. Same-stream reads already follow the render kernels."""
+        if camera_data is not None:
+            camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
 
     def cleanup(self, render_data: str) -> None:
         """Release the camera's buffers and captured query.
