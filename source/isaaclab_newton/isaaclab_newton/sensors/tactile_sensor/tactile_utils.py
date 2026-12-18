@@ -1,0 +1,256 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Helpers for :class:`~isaaclab_newton.sensors.TactileSensor`: heatmaps, taxel layouts, and soft fingertip pads."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import newton
+import numpy as np
+
+# Inferno-like colormap stops matching Newton's example_sensor_tactile.
+_INFERNO_STOPS = np.array(
+    [
+        [0.00, 0.00, 0.02],
+        [0.26, 0.04, 0.41],
+        [0.73, 0.22, 0.33],
+        [0.98, 0.55, 0.04],
+        [0.99, 1.00, 0.64],
+    ],
+    dtype=np.float32,
+)
+
+
+def colorize_deformation_map(
+    deformation_map: np.ndarray,
+    valid_map: np.ndarray,
+    *,
+    full_scale_m: float = 0.0015,
+    off_pad_rgb: tuple[float, float, float] = (0.16, 0.16, 0.16),
+) -> np.ndarray:
+    """Map a ``(H, W)`` tactile deformation depth map [m] onto an ``(H, W, 3)`` ``uint8`` RGB heatmap.
+
+    Args:
+        deformation_map: 2D array of indentation depths [m], e.g.
+            ``sensor.data.deformation_map.torch[env_id, sensor_id].cpu().numpy()``.
+        valid_map: 2D boolean array marking pixels that lie on the sensing pad.
+        full_scale_m: Indentation depth [m] mapped to the top of the colormap. Must be positive.
+        off_pad_rgb: Normalized ``(r, g, b)`` fill color in ``[0, 1]`` for off-pad pixels.
+
+    Returns:
+        Colorized ``(H, W, 3)`` ``uint8`` RGB image.
+    """
+    if not (math.isfinite(full_scale_m) and full_scale_m > 0.0):
+        raise ValueError(f"full_scale_m must be finite and positive, got {full_scale_m}.")
+    deform = np.asarray(deformation_map, dtype=np.float32)
+    valid = np.asarray(valid_map, dtype=bool)
+    if deform.ndim != 2 or valid.shape != deform.shape:
+        raise ValueError(
+            f"Expected matching 2D arrays for deformation_map and valid_map, got {deform.shape} and {valid.shape}."
+        )
+
+    scaled = np.clip(np.nan_to_num(deform, nan=0.0, posinf=full_scale_m, neginf=0.0) / full_scale_m, 0.0, 1.0)
+    scaled *= len(_INFERNO_STOPS) - 1
+    low = np.minimum(scaled.astype(np.int32), len(_INFERNO_STOPS) - 2)
+    frac = (scaled - low.astype(np.float32))[..., None]
+    cmap_rgb = _INFERNO_STOPS[low] * (1.0 - frac) + _INFERNO_STOPS[low + 1] * frac
+    off_pad = np.asarray(off_pad_rgb, dtype=np.float32)
+    rgb = np.where(valid[..., None], cmap_rgb, off_pad)
+    return np.clip(rgb * 255.0, 0.0, 255.0).astype(np.uint8)
+
+
+@dataclass(frozen=True)
+class TaxelLayout:
+    """Taxel surface positions, outward unit normals, and 2D grid mask for one sensing pad."""
+
+    points: np.ndarray
+    """Taxel positions in the sensing shape's local frame [m], shape ``(T, 3)``."""
+
+    normals: np.ndarray
+    """Outward unit normals at each taxel in the sensing shape's local frame, shape ``(T, 3)``."""
+
+    mask: np.ndarray
+    """Boolean 2D grid mask of shape ``(H, W)`` mapping ``True`` pixels in row-major order to ``points``."""
+
+    @property
+    def grid_shape(self) -> tuple[int, int]:
+        """2D height and width ``(H, W)`` of :attr:`mask`."""
+        return (int(self.mask.shape[0]), int(self.mask.shape[1]))
+
+
+def load_taxel_layout(path: str | Path, *, prefix: str = "finger") -> TaxelLayout:
+    """Load ``{prefix}_points``, ``{prefix}_normals``, and ``{prefix}_mask`` from a taxel layout ``.npz`` file.
+
+    Args:
+        path: Path to the ``.npz`` archive containing taxel arrays.
+        prefix: Key prefix inside the archive (e.g. ``"finger"`` or ``"thumb"``).
+
+    Returns:
+        :class:`TaxelLayout` holding the loaded arrays.
+    """
+    keys = (f"{prefix}_points", f"{prefix}_normals", f"{prefix}_mask")
+    with np.load(Path(path)) as data:
+        missing = [k for k in keys if k not in data.files]
+        if missing:
+            raise KeyError(f"Taxel layout archive {path} is missing keys {missing}; found {sorted(data.files)}.")
+        points = np.asarray(data[keys[0]], dtype=np.float32)
+        normals = np.asarray(data[keys[1]], dtype=np.float32)
+        mask = np.asarray(data[keys[2]], dtype=bool)
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(f"Expected {keys[0]!r} to have shape (T, 3), got {points.shape}.")
+    if normals.shape != points.shape:
+        raise ValueError(f"Expected {keys[1]!r} to match {keys[0]!r} shape {points.shape}, got {normals.shape}.")
+    if mask.ndim != 2:
+        raise ValueError(f"Expected {keys[2]!r} to be a 2D boolean mask, got shape {mask.shape}.")
+    if int(mask.sum()) != len(points):
+        raise ValueError(
+            f"Expected {keys[2]!r} True count ({int(mask.sum())}) to equal len({keys[0]!r}) ({len(points)})."
+        )
+    return TaxelLayout(points=points, normals=normals, mask=mask)
+
+
+@dataclass(frozen=True)
+class HydroelasticPadSpec:
+    """Describes one soft fingertip pad to add to a robot body so a :class:`TactileSensor` can read its contacts.
+
+    Robot USD files usually give fingertips a plain rigid collider. Tactile sensing instead needs a
+    *hydroelastic* collider: a mesh paired with a signed distance field (SDF) and a stiffness ``k_h``,
+    from which Newton computes a pressure field over the contact patch. Building a fine SDF at startup
+    is slow, so the pad's SDF is computed once offline and saved to a file ("pre-baked"); this spec points
+    at that file together with the pad mesh it was built from.
+
+    Pass one or more specs to :func:`make_hydroelastic_pad_hook`.
+    """
+
+    body_suffix: str
+    """End of the label of the robot body that carries the pad (e.g. ``"right_index_elastomer"``).
+
+    Exactly one body per environment must match.
+    """
+
+    mesh_path: str | Path
+    """Path to an ``.npz`` file holding the pad surface mesh as ``vertices`` ``(V, 3)`` [m] and ``faces`` ``(F, 3)``."""
+
+    sdf_path: str | Path
+    """Path to the SDF of :attr:`mesh_path`, saved offline and loaded with :meth:`newton.SDF.create_from_file`."""
+
+    shape_name: str
+    """Child name appended to the matched body label for the new shape (e.g. ``"index_pad"``)."""
+
+    kh: float
+    """Hydroelastic pressure gradient ``k_h`` [Pa/m]."""
+
+    gap: float = 0.001
+    """Newton contact gap [m]."""
+
+    margin: float = 0.0
+    """Newton contact margin [m]."""
+
+    mu: float = 0.12
+    """Coulomb sliding friction coefficient."""
+
+    is_visible: bool = False
+    """Whether the attached hydroelastic collision shape is rendered in the viewer."""
+
+    disable_shape_substring: str | None = None
+    """Substring of the body's original USD collider label to switch off so it does not collide alongside the pad."""
+
+    solimp: tuple[float, float, float, float, float] | None = None
+    """Optional ``mujoco:geom_solimp`` 5-tuple authored on the attached pad shape."""
+
+    priority: int | None = None
+    """Optional ``mujoco:geom_priority`` integer authored on the attached pad shape."""
+
+
+def make_hydroelastic_pad_hook(
+    pads: Sequence[HydroelasticPadSpec],
+) -> Callable[[newton.ModelBuilder, int, np.ndarray, np.ndarray], None]:
+    """Create a callback that adds hydroelastic fingertip pads to the robot in every environment.
+
+    Isaac Lab builds the Newton physics model by adding one copy of the scene per environment (a Newton
+    "world"). Shapes that are not described in USD, such as these pads, are added with a *world hook*: a
+    callback that runs once per world while the model is being built. Register the returned callback around
+    scene creation::
+
+        hook = make_hydroelastic_pad_hook([HydroelasticPadSpec(...)])
+        with newton_builder_world_hook(hook):
+            scene = InteractiveScene(scene_cfg)
+            sim.reset()
+
+    For each spec the callback finds the matching robot body, optionally disables its original collider, and
+    attaches the pad mesh with its pre-baked SDF. Meshes and SDFs are loaded once here and shared by all worlds.
+
+    Args:
+        pads: One :class:`HydroelasticPadSpec` per pad to attach.
+
+    Returns:
+        Callback for :func:`~isaaclab_newton.cloner.newton_builder_world_hook`.
+    """
+    loaded: list[tuple[HydroelasticPadSpec, newton.Mesh]] = []
+    for spec in pads:
+        with np.load(spec.mesh_path) as data:
+            vertices = data["vertices"]
+            faces = data["faces"]
+        mesh = newton.Mesh(
+            vertices,
+            faces.ravel(),
+            compute_inertia=False,
+            sdf=newton.SDF.create_from_file(Path(spec.sdf_path)),
+        )
+        loaded.append((spec, mesh))
+
+    def _configure_world(
+        builder: newton.ModelBuilder, world_idx: int, env_position: np.ndarray, env_rotation: np.ndarray
+    ) -> None:
+        del world_idx, env_position, env_rotation
+        world = builder.current_world
+        solimp_attr = builder.custom_attributes.get("mujoco:geom_solimp")
+        priority_attr = builder.custom_attributes.get("mujoco:geom_priority")
+
+        for spec, mesh in loaded:
+            matched_bodies = [
+                (i, str(lbl))
+                for i, lbl in enumerate(builder.body_label)
+                if builder.body_world[i] == world and str(lbl).endswith(spec.body_suffix)
+            ]
+            if len(matched_bodies) != 1:
+                raise RuntimeError(
+                    f"Expected exactly 1 body ending with {spec.body_suffix!r} in world {world}, "
+                    f"found {len(matched_bodies)}."
+                )
+            body_idx, body_label = matched_bodies[0]
+
+            if spec.disable_shape_substring is not None:
+                for shape_idx, label in enumerate(builder.shape_label):
+                    if builder.shape_body[shape_idx] == body_idx and spec.disable_shape_substring in str(label):
+                        builder.shape_flags[shape_idx] &= ~int(newton.ShapeFlags.COLLIDE_SHAPES)
+
+            pad_shape_idx = builder.add_shape_mesh(
+                body=body_idx,
+                mesh=mesh,
+                cfg=newton.ModelBuilder.ShapeConfig(
+                    is_hydroelastic=True,
+                    kh=spec.kh,
+                    margin=spec.margin,
+                    gap=spec.gap,
+                    density=0.0,
+                    is_visible=spec.is_visible,
+                    mu=spec.mu,
+                ),
+                label=f"{body_label}/{spec.shape_name}",
+            )
+            if spec.solimp is not None and solimp_attr is not None:
+                solimp_attr.values = solimp_attr.values or {}
+                solimp_attr.values[pad_shape_idx] = solimp_attr.dtype(*spec.solimp)
+            if spec.priority is not None and priority_attr is not None:
+                priority_attr.values = priority_attr.values or {}
+                priority_attr.values[pad_shape_idx] = int(spec.priority)
+
+    return _configure_world

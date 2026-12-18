@@ -26,9 +26,14 @@ __all__ = [
     "NewtonRaycastSensorData",
     "RayCaster",
     "RayCasterCamera",
+    "HydroelasticPadSpec",
     "TactileSensor",
     "TactileSensorCfg",
     "TactileSensorData",
+    "TaxelLayout",
+    "colorize_deformation_map",
+    "load_taxel_layout",
+    "make_hydroelastic_pad_hook",
 ]
 
 from .contact_sensor import ContactSensor, ContactSensorData, ContactSensorCfg
@@ -49,4 +54,13 @@ from .ray_caster import (
     RayCaster,
     RayCasterCamera,
 )
-from .tactile_sensor import TactileSensor, TactileSensorCfg, TactileSensorData
+from .tactile_sensor import (
+    HydroelasticPadSpec,
+    TactileSensor,
+    TactileSensorCfg,
+    TactileSensorData,
+    TaxelLayout,
+    colorize_deformation_map,
+    load_taxel_layout,
+    make_hydroelastic_pad_hook,
+)

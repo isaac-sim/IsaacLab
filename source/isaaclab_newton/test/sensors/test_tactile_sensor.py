@@ -477,3 +477,48 @@ def test_tactile_sensor_counterpart_filtering(device: str):
         sim.step()
         scene.update(SIM_DT)
         assert float(sensor.data.deformation.torch[0, 0].max().item()) > 1.5e-3
+
+
+def test_colorize_deformation_map():
+    """Verify heatmap colorization, off-pad masking, NaN handling, and validation."""
+    from isaaclab_newton.sensors import colorize_deformation_map
+
+    deform = np.array([[0.0, 0.00075], [0.0015, np.nan]], dtype=np.float32)
+    valid = np.array([[True, True], [True, False]], dtype=bool)
+    img = colorize_deformation_map(deform, valid, full_scale_m=0.0015, off_pad_rgb=(0.2, 0.4, 0.6))
+
+    assert img.shape == (2, 2, 3)
+    assert img.dtype == np.uint8
+    # Off-pad pixel receives exact off_pad_rgb even when deformation is NaN.
+    np.testing.assert_array_equal(img[1, 1], np.array([51, 102, 153], dtype=np.uint8))
+    # Peak deformation is brighter than zero deformation.
+    assert int(img[1, 0].sum()) > int(img[0, 1].sum()) > int(img[0, 0].sum())
+
+    for invalid_scale in (0.0, -0.001, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="full_scale_m"):
+            colorize_deformation_map(deform, valid, full_scale_m=invalid_scale)
+    with pytest.raises(ValueError, match="matching 2D arrays"):
+        colorize_deformation_map(deform, valid[:1, :])
+
+
+def test_load_taxel_layout(tmp_path):
+    """Verify ``load_taxel_layout`` loads prefixed taxel arrays and validates keys and shapes."""
+    from isaaclab_newton.sensors import load_taxel_layout
+
+    pts, nrm, mask = _make_pad_taxels(grid_res=4, masked=True)
+    archive = tmp_path / "taxel_layouts.npz"
+    np.savez(archive, finger_points=pts, finger_normals=nrm, finger_mask=mask)
+
+    layout = load_taxel_layout(archive, prefix="finger")
+    assert layout.grid_shape == (4, 4)
+    np.testing.assert_allclose(layout.points, pts)
+    np.testing.assert_allclose(layout.normals, nrm)
+    np.testing.assert_array_equal(layout.mask, mask)
+
+    with pytest.raises(KeyError, match="missing keys"):
+        load_taxel_layout(archive, prefix="thumb")
+
+    bad_archive = tmp_path / "bad_taxel_layouts.npz"
+    np.savez(bad_archive, finger_points=pts[:-1], finger_normals=nrm[:-1], finger_mask=mask)
+    with pytest.raises(ValueError, match="True count"):
+        load_taxel_layout(bad_archive, prefix="finger")
