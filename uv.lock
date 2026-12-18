@@ -1793,7 +1793,7 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "52.2.0"
+version = "52.2.1"
 source = { editable = "source/isaaclab" }
 
 [[package]]

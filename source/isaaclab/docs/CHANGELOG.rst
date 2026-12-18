@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+52.2.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Sharpa RJ45 insertion steering when the socket keepers capture the connector.
+
+
 52.2.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 
