@@ -40,8 +40,7 @@ if TYPE_CHECKING:
 
 
 _GRID_POOL_DTYPES = (torch.uint8, torch.float16, torch.float32)
-"""Dtypes :class:`GridPoolingLayer` pools as they are, fused on CUDA for ``"avg"`` and ``"max"``; others pool in
-float."""
+"""Dtypes :class:`GridPoolingLayer` pools without a float copy; see :func:`pool_hwc_buffer`."""
 
 
 def build_retinal_coords(
@@ -189,7 +188,7 @@ def pool_segmentation_buffer(
     neighbors: torch.Tensor, buf: torch.Tensor, visible: torch.Tensor | None = None
 ) -> torch.Tensor:
     """Pool a ``(B, N_hi, 1, C)`` segmentation buffer into ``(B, N_lo, 1, C)`` by majority vote, with fovi's
-    :func:`~fovi.arch.modal.modal_pool`, which on CUDA votes over up to 16 neighbours in place in one kernel.
+    :func:`~fovi.arch.modal.modal_pool`, whose CUDA kernel reads the strided buffer directly for up to 16 neighbours.
 
     Each output sample takes the most common full channel vector among its pooling neighbours (so neighbours
     ``[0, 0, 0]``, ``[0, 0, 0]``, ``[0, 0, 1]`` give ``[0, 0, 0]``), keeping the buffer's dtype: values are compared

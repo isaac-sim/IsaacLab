@@ -672,8 +672,8 @@ class FoveatedCamera(Camera):
     def _pool_output(self, name: str, samples: torch.Tensor) -> torch.Tensor:
         """Pool one output's high-resolution samples (B, N_hi, 1, C) to the retina's (B, N_lo, 1, C), in its dtype.
 
-        Segmentation takes each sample's modal label; other outputs are pooled with ``pool_mode``, fused on CUDA for
-        grid styles (see :func:`~isaaclab_fovi.sensors.pooling.pool_hwc_buffer`). With
+        Segmentation takes each sample's modal label; other outputs are pooled with ``pool_mode`` (see
+        :func:`~isaaclab_fovi.sensors.pooling.pool_hwc_buffer`). With
         :attr:`~FoveatedCameraCfg.mask_to_sensor_fov`, photoreceptors outside the physical camera's image at the
         current gaze are left out, so a pooled sample at the image edge is not darkened by them.
         """
