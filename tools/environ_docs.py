@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import copy
 import itertools
 import json
 import multiprocessing
@@ -23,15 +24,18 @@ import re
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
+import tomllib
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
 from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
@@ -163,6 +167,10 @@ class EnvironmentDocRow:
     training_checkpoint_libraries: tuple[str, ...] = ()
     # The task whose published checkpoints this one plays, when not its own.
     pretrained_checkpoint_task: str = ""
+    # Viewer choices of each launchable run and the extras each one requires.
+    visualizer_runs: dict[tuple[str | None, str | None, str | None], dict[str, tuple[str, ...]]] = field(
+        default_factory=dict
+    )
 
 
 def is_training_task(task_id: str) -> bool:
@@ -596,14 +604,9 @@ def _task_sort_key(row) -> tuple:
     return (base, is_vision, not is_direct)
 
 
-def _task_run_extras(task_name: str, run: tuple[str | None, str | None, str | None]) -> tuple[str, ...] | None:
-    """Return installation extras for a resolved run, or ``None`` for an invalid combination."""
-    try:
-        cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
-        validate(cfg)
-        configs, kit_sources = validate_launch(cfg)
-    except ValueError:
-        return None
+def _launch_extras(task_name: str, launch: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
+    """Return installation extras for the runtime configs returned by :func:`~isaaclab.app.validate_launch`."""
+    configs, kit_sources = launch
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
     if kit_sources:
         extras.add("isaacsim")
@@ -615,7 +618,32 @@ def _task_run_extras(task_name: str, run: tuple[str | None, str | None, str | No
         ):
             if isinstance(node, config_type):
                 extras.add(extra)
+        if (visualizer_type := getattr(node, "visualizer_type", None)) in optional_extras:
+            extras.add(visualizer_type)
     return tuple(sorted(extras))
+
+
+def _task_run_extras(
+    task_name: str,
+    run: tuple[str | None, str | None, str | None],
+    visualizer_names: tuple[str, ...],
+    optional_extras: frozenset[str],
+) -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]] | None:
+    """Return a resolved run's extras and its launchable viewers' extras, or ``None`` for an invalid combination."""
+    try:
+        cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+        validate(cfg)
+        extras = _launch_extras(task_name, validate_launch(copy.deepcopy(cfg)), optional_extras)
+    except ValueError:
+        return None
+    visualizers = {}
+    for name in visualizer_names:
+        try:
+            launch = validate_launch(copy.deepcopy(cfg), {"visualizer": name})
+        except ValueError:
+            continue
+        visualizers[name] = _launch_extras(task_name, launch, optional_extras)
+    return extras, visualizers
 
 
 def collect_environment_doc_rows(
@@ -632,6 +660,9 @@ def collect_environment_doc_rows(
     if specs is None:
         specs = list(gym.registry.values())
 
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as pyproject_file:
+        optional_extras = frozenset(tomllib.load(pyproject_file)["project"]["optional-dependencies"])
+
     rows: list[EnvironmentDocRow] = []
     # Each launch check resolves a full env config; workers spread them out. Each worker imports Isaac Lab,
     # so their number is capped, and they are spawned because forking this multi-threaded process can deadlock.
@@ -647,6 +678,7 @@ def collect_environment_doc_rows(
 
         preset_map = enumerate_task_presets(spec.id)
         run_extras = {}
+        visualizer_runs = {}
         if preset_map is not None:
             preset_map = dict(preset_map)
             preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(spec.id, preset_map)
@@ -654,9 +686,19 @@ def collect_environment_doc_rows(
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
+            visualizer_names = tuple(
+                name
+                for name in sorted(preset_map.get(PresetTarget.VISUALIZER, []))
+                if (name in VISUALIZER_TYPES or name == "none") and name not in VISUALIZER_ALIASES
+            )
             combinations = list(itertools.product(*([None, *names] for names in options)))
-            extras = pool.map(partial(_task_run_extras, spec.id), combinations)
-            run_extras = {run: required for run, required in zip(combinations, extras) if required is not None}
+            checked_runs = pool.map(
+                partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),
+                combinations,
+            )
+            launchable = [(run, checked) for run, checked in zip(combinations, checked_runs) if checked is not None]
+            run_extras = {run: extras for run, (extras, _) in launchable}
+            visualizer_runs = {run: visualizers for run, (_, visualizers) in launchable}
             if not run_extras:
                 raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
             # A displayed name no launchable combination uses can never produce a working command.
@@ -694,6 +736,7 @@ def collect_environment_doc_rows(
                 run_extras=run_extras,
                 training_checkpoint_libraries=training_checkpoint_libraries,
                 pretrained_checkpoint_task=checkpoint_task if checkpoint_task != spec.id else "",
+                visualizer_runs=visualizer_runs,
             )
         )
 
@@ -748,6 +791,10 @@ def render_environment_browser_task_rows(
             if aliases:
                 preview_image = max(aliases, key=lambda item: len(item[0]))[1]
         default_algorithms = {"skrl": "MAPPO"} if "MAPPO" in row.rl_libraries.get("skrl", []) else {}
+        visualizer_groups: dict[tuple[tuple[str, tuple[str, ...]], ...], list[str]] = {}
+        for run, choices in row.visualizer_runs.items():
+            choice_key = tuple(sorted(choices.items()))
+            visualizer_groups.setdefault(choice_key, []).append("|".join(name or "" for name in run))
         optional_values = [
             preview_image,
             row.pretrained_checkpoint_preset_compatibility,
@@ -755,8 +802,9 @@ def render_environment_browser_task_rows(
             {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
             row.training_checkpoint_libraries,
             row.pretrained_checkpoint_task,
+            [[runs, dict(choices)] for choices, runs in visualizer_groups.items()],
         ]
-        optional_defaults = ["", {}, {}, {}, (), ""]
+        optional_defaults = ["", {}, {}, {}, (), "", []]
         last_value = next(
             (
                 index
