@@ -141,8 +141,7 @@ class StateGenerator:
 
     With ``capture`` and scene data that supports capture, the first roll runs eagerly. Later rolls replay a CUDA
     graph for the proposal and another for each control step. The task's terms must be safe to capture, see
-    :class:`~isaaclab_experimental.mdp2.Term`. Newton MPM scene data sets ``generator_capturable=False``, so every
-    generator roll runs eagerly even when the environment step uses CUDA graphs.
+    :class:`~isaaclab_experimental.mdp2.Term`.
     """
 
     def __init__(
@@ -189,12 +188,7 @@ class StateGenerator:
             *evaluation,
             (True, functools.partial(self._rejected.logical_or_, terminated)),
         ]
-        self._capture = (
-            capture
-            and hasattr(scene_data, "capture")
-            and getattr(scene_data, "generator_capturable", True)
-            and wp.get_device(device).is_cuda
-        )
+        self._capture = capture and hasattr(scene_data, "capture") and wp.get_device(device).is_cuda
         self._pool = torch.cuda.MemPool() if self._capture else None  # Torch memory that the graphs use
         self._runs: tuple[list[Callable[[], None]], list[Callable[[], None]]] | None = None
         self._rolled = False

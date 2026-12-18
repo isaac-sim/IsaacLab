@@ -214,14 +214,6 @@ def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
     )
 
 
-def mpm_supports_reset_capture(model: Model, *, before_first_step: bool = False) -> bool:
-    """Whether an episode reset can run inside an otherwise capturable MPM step."""
-    # Before the first physics step, reset_mpm_grid_warmstart would read an uninitialized partition.
-    # A single world has no grid offsets for a masked reset. Its full reset clears sparse-grid
-    # rebuild status, which Newton forbids during capture even in a conditional graph.
-    return not before_first_step and model.world_count > 1
-
-
 def mpm_solver_config(cfg: MPMSolverCfg) -> SolverImplicitMPM.Config:
     """Return Newton's implicit MPM configuration, authored on the active physics scene first."""
     scene_prim = None

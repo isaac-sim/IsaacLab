@@ -28,9 +28,10 @@ train with RSL-RL:
    uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp \
        --checkpoint latest --viz newton
 
-Bind an MPM object with ``media = mdp2.Entity("media")``. Terms read or write ``media.particle_pos_w`` [m] and
-``media.particle_vel_w`` [m/s] as world-frame ``wp.vec3f`` arrays indexed by world and particle. Use
-``separate_worlds=True`` for independent resets.
+Bind a deformable object, such as MPM media, with ``media = mdp2.Entity("media")``. Terms read or write
+``media.nodal_pos_w`` [m] and ``media.nodal_vel_w`` [m/s] as world-frame ``wp.vec3f`` arrays indexed by world and
+node, which for MPM is a particle. Newton restarts the MPM history of the worlds whose state an event writes; use
+``separate_worlds=True`` so that worlds restart independently.
 
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 

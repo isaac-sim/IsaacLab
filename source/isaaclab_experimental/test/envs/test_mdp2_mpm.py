@@ -40,13 +40,13 @@ def test_particle_events_and_observations_follow_independent_worlds(num_envs):
         ),
     )
     media = mdp2.Entity("media")
-    particles = {"pos": media.particle_pos_w, "vel": media.particle_vel_w}
+    particles = {"pos": media.nodal_pos_w, "vel": media.nodal_vel_w}
     task = mdp2.TaskCfg(
         events={"drop": mdp2.Event(mdp2.Term(torch=drop), outputs=particles)},
         observations={
             "policy": {"motion": mdp2.Observation(mdp2.Term(torch=motion, shape=("worlds", 2)), inputs=particles)}
         },
-        terminations={"landed": mdp2.Termination(mdp2.Term(torch=landed), inputs={"pos": media.particle_pos_w})},
+        terminations={"landed": mdp2.Termination(mdp2.Term(torch=landed), inputs={"pos": media.nodal_pos_w})},
     )
     solver = MPMSolverCfg(
         max_iterations=2, voxel_size=0.05, separate_worlds=True, max_active_cell_count=1024, collider_basis="pic27"
@@ -63,6 +63,5 @@ def test_particle_events_and_observations_follow_independent_worlds(num_envs):
             assert (obs["policy"][:, 0] == 0.5).tolist() == [step % 2 == 0, False][:num_envs]
         assert env.is_captured
         assert env.scene_data.writes_capturable == (num_envs > 1)
-        assert not env.scene_data.generator_capturable
     finally:
         env.close()

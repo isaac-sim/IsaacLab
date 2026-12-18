@@ -468,12 +468,10 @@ class MDP2Env:
         """Commit the writes of the reset events since their last commit in the masked worlds, and of the interval
         events of the last step in the worlds where they ran. Part of the captured step."""
         if self._event_worlds is None:
-            self.scene_data.commit(mask.warp, self.mdp.final_reset_writes, reset_mask=mask.warp)
+            self.scene_data.commit(mask.warp, self.mdp.final_reset_writes)
             return
         torch.logical_or(mask.torch, self._event_worlds.torch, out=self._commit_mask.torch)
-        self.scene_data.commit(
-            self._commit_mask.warp, self.mdp.final_reset_writes | self.mdp.step_writes, reset_mask=mask.warp
-        )
+        self.scene_data.commit(self._commit_mask.warp, self.mdp.final_reset_writes | self.mdp.step_writes)
 
     def _reset_scene(self, mask: ProxyArray) -> None:
         """Reset the assets and sensors of the masked worlds, before the MDP's reset events."""

@@ -473,8 +473,8 @@ class QuantitiesCfg:
         pour.summary,
         inputs={
             **CUPS,
-            "positions": particles.particle_pos_w,
-            "velocities": particles.particle_vel_w,
+            "positions": particles.nodal_pos_w,
+            "velocities": particles.nodal_vel_w,
             "source_velocity": source_cup.root_link_vel_w,
             "origins": scene.env_origins,
         },
@@ -602,7 +602,7 @@ class EventsCfg:
     refill = mdp2.Event(
         starts.refill,
         inputs={"source_pose": source_cup.root_link_pose_w},
-        outputs={"positions": particles.particle_pos_w, "velocities": particles.particle_vel_w},
+        outputs={"positions": particles.nodal_pos_w, "velocities": particles.nodal_vel_w},
         # Run forward kinematics before the progress term measures the initial grasp.
         commit=True,
     )
