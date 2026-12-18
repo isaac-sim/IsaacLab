@@ -16,7 +16,6 @@ def add_sensor_benchmark_args(
     *,
     physics_variants: Sequence[str],
     default_physics_variant: str,
-    add_device: bool,
 ) -> None:
     """Add common workload and output arguments for sensor benchmarks.
 
@@ -24,7 +23,6 @@ def add_sensor_benchmark_args(
         parser: Parser receiving the arguments.
         physics_variants: Supported physics variants.
         default_physics_variant: Physics variant selected by default.
-        add_device: Whether to add the device argument.
     """
     parser.add_argument(
         "--physics_variant",
@@ -48,5 +46,4 @@ def add_sensor_benchmark_args(
         default="summary",
         help="Benchmark result formatter.",
     )
-    if add_device:
-        parser.add_argument("--device", default="cuda:0", help="Device used by the benchmark.")
+    parser.add_argument("--device", default="cuda:0", help="Device used by the benchmark.")
