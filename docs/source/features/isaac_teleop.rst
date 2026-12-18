@@ -441,8 +441,9 @@ does a policy's.
 Any program that steps the task then runs the teleoperation, such as ``isaaclab zero_agent`` or ``isaaclab play``.
 The step waits, without advancing the physics, while the operator has paused or the device has no frame, or, with
 ``start_active=False``, until the operator engages. It waits without a limit, and ends the program, with
-:class:`SystemExit`, if the last viewer closes meanwhile. Steps start at least one control step of time apart, so
-that the operator sees the task at its own speed; ``real_time=False`` steps as fast as the device gives frames.
+:class:`SystemExit`, if the last viewer closes meanwhile. Steps start a control step of time apart, so that the
+operator sees the task at its own speed, and a step that starts late by more than a tenth of one is not caught up
+with; ``real_time=False`` steps as fast as the device gives frames.
 ``retarget`` turns the device's action into the task's action space, and may pass a frame over; without it, every
 world gets the device's action as it is.
 
@@ -505,8 +506,8 @@ NumPy, but importing it as part of ``isaaclab_teleop`` needs Isaac Lab installed
 
 By default a step waits for the agent's command, so the agent takes all the time it needs. With
 ``on_missing=mdp2.OnMissing.HOLD`` the steps go on, such as next to an operator who drives other actions of the task:
-a command applies from the step after it arrives until the next one replaces it, and the steps start at least one
-control step of time apart unless ``real_time=False``. Every reply carries the step counters of the first world, the
+a command applies from the step after it arrives until the next one replaces it, and the steps start a control
+step of time apart, as an operator's do, unless ``real_time=False``. Every reply carries the step counters of the first world, the
 number of its finished episodes, and how the last one ended. A command's reply counts the steps that ran with it;
 if the task closes first, the reply says so.
 
