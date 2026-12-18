@@ -52,10 +52,12 @@ def test_dr_legs_discards_non_finite_rewards():
     time_outs = torch.zeros(5, dtype=torch.bool)
     env = SimpleNamespace(
         extras={},
-        reward_buf=rewards,
+        step_dt=0.1,
+        reset_terminated=terminated,
+        reset_time_outs=time_outs,
         step_physics=lambda action: None,
-        compute_dones_and_rewards=lambda: (terminated, time_outs),
-        env_ids_to_reset=lambda truncated: (torch.zeros(0, dtype=torch.int32), truncated),
+        termination_manager=SimpleNamespace(compute=lambda: torch.zeros(5, dtype=torch.bool)),
+        reward_manager=SimpleNamespace(compute=lambda dt: rewards),
         observe=lambda: {},
     )
     _, actual_rewards, _, _, _ = dr_legs_step(env, torch.empty(0))

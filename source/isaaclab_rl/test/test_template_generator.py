@@ -247,13 +247,13 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
         amp_observation_size=4,
         amp_observation_buffer=torch.tensor([[[1.0, 10.0], [0.0, 9.0]], [[2.0, 20.0], [0.0, 19.0]]]),
         extras={},
-        reward_buf=torch.zeros(2),
+        step_dt=0.1,
+        reset_terminated=terminated,
+        reset_time_outs=torch.tensor([False, False]),
         step_physics=lambda action: None,
-        compute_dones_and_rewards=lambda: (terminated, torch.tensor([False, False])),
-        env_ids_to_reset=lambda truncated: (terminated.nonzero().squeeze(-1), truncated),
-        observation_manager=types.SimpleNamespace(
-            compute=lambda: {"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}
-        ),
+        termination_manager=types.SimpleNamespace(compute=lambda: terminated),
+        reward_manager=types.SimpleNamespace(compute=lambda dt: torch.zeros(2)),
+        observation_manager=types.SimpleNamespace(compute=lambda: {"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}),
         reset_envs=lambda env_ids: None,
         observe=lambda: {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])},
     )
