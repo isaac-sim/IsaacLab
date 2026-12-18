@@ -29,7 +29,6 @@ Terms and task configuration
    ActionRate
    Observation
    ObservationGroup
-   ObservationGroupCfg
    Reward
    Termination
    TimeLimit
@@ -107,7 +106,6 @@ Scene data
    :members:
 .. autoclass:: Observation
 .. autoclass:: ObservationGroup
-.. autoclass:: ObservationGroupCfg
 .. autoclass:: Reward
 .. autoclass:: Termination
 .. autoclass:: TimeLimit

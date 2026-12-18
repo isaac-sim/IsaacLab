@@ -112,9 +112,9 @@ to a robot task that supplies the actions and resets.
 
 
     @configclass
-    class PolicyCfg(mdp2.ObservationGroupCfg):
+    class PolicyCfg(mdp2.ObservationGroup):
         joint_pos = uses.joint_pos_rel(robot)
-        joint_vel = uses.joint_vel_rel(robot)
+        joint_vel: mdp2.Observation | None = uses.joint_vel_rel(robot)
 
 
     @configclass
@@ -150,13 +150,14 @@ to a robot task that supplies the actions and resets.
 Assign the instance to ``env_cfg.task`` or pass it to ``mdp2.compose(robot_task, task)``.
 The builder and composition collect fields in declaration order, including inherited
 fields. Override a field in place or disable it with ``None``. A plain observation
-config concatenates its terms. Inherit from ``ObservationGroupCfg`` to also set
+config concatenates its terms. Inherit from ``ObservationGroup`` to also set
 ``concatenate``, ``shape``, ``history_by_step``, or ``history_newest_first``.
 
-Each role can still be a dictionary. The functions in ``mdp2.uses`` construct ordinary
-term uses, so explicit bindings, tunables, noise and custom terms work in either style.
-Call ``task.to_task_cfg()`` to inspect the dictionary representation. It shares the term
-objects with the authoring config. Make edits before building the MDP. No config lookup
+Each role can still be a dictionary, and ``subtasks`` stays one. The functions in :mod:`~isaaclab_experimental.mdp2.uses`
+construct ordinary term uses, so explicit bindings, tunables, noise and custom terms work in
+either style. ``compose``, ``play_mode`` and the builder work on the dictionary form, which
+``task.to_task_cfg()`` returns: code that reads a task's roles should call it. It shares the
+term objects with the authoring config. Make edits before building the MDP. No config lookup
 runs on a simulation step.
 
 
@@ -346,8 +347,9 @@ episode ended.
   CUDA graph, so that new episodes start with their own images; a step without ``Step.RENDER`` is an error when
   observations read cameras. Only observations may read cameras. With ``compute_final_obs``, the cameras also render
   before the evaluation, for the final observations.
-- **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict of uses,
-  concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`. With
+- **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict or a config
+  class of uses, concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`
+  (see `Declaring a task with config classes`_). With
   ``concatenate=False``, the group is observed as a dict of tensors with each term's own shape and type, such as
   ``uint8`` images. Histories are oldest first, or newest first with ``history_newest_first=True``, as some
   deployment runtimes expect, and each term holds its whole history in turn. With ``history_by_step=True``, each step
