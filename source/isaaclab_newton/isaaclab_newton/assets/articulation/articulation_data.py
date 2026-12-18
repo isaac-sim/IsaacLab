@@ -620,7 +620,9 @@ class ArticulationData(BaseArticulationData):
         Shape is (num_instances,), dtype = wp.transformf. In torch this resolves to (num_instances, 7).
 
         This quantity is the pose of the articulation root's actor frame relative to the world.
-        The orientation is provided in (x, y, z, w) format.
+        The orientation is provided in (x, y, z, w) format. Under a root joint with degrees of freedom, the root
+        is the base, the root joint's child, with that joint at zero; read the moving base from
+        :attr:`body_link_pose_w`.
         """
         return self._root_link_pose_w_ta
 
@@ -631,7 +633,7 @@ class ArticulationData(BaseArticulationData):
         Shape is (num_instances,), dtype = wp.spatial_vectorf. In torch this resolves to (num_instances, 6).
 
         This quantity contains the linear and angular velocities of the articulation root's actor frame
-        relative to the world.
+        relative to the world. It is zero unless the root joint is free.
         """
         if self._root_link_vel_w.data is None:
             self._root_link_vel_w.data = ProxyArray(wp.empty(self._num_instances, wp.spatial_vectorf, self.device))

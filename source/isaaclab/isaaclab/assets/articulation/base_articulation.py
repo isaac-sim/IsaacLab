@@ -40,7 +40,8 @@ def _has_dofs(joint_prim) -> bool:
     """Whether a joint has degrees of freedom.
 
     A typed joint has them unless it is fixed. A generic joint frees only the axes whose limit has low < high: Newton
-    locks an axis without a limit, or with a blocked bound, and OVPhysX loads such a joint as fixed.
+    locks an axis without a limit, or with a blocked bound, and OVPhysX loads such a joint as fixed when it carries
+    the articulation root schema.
     """
     from pxr import UsdPhysics  # noqa: PLC0415
 
