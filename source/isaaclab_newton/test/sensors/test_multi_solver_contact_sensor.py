@@ -8,7 +8,14 @@
 import pytest
 import torch
 from isaaclab_newton.assets import MPMObjectCfg
-from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, VBDSolverCfg, XPBDSolverCfg
+from isaaclab_newton.physics import (
+    MJWarpSolverCfg,
+    MPMSolverCfg,
+    NewtonCfg,
+    SteelSolverCfg,
+    VBDSolverCfg,
+    XPBDSolverCfg,
+)
 from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 from isaaclab_newton.sensors import MultiSolverContactSensorCfg
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
@@ -178,8 +185,8 @@ class _BoxBesideSandSceneCfg(_BoxOnSandSceneCfg):
 
 @pytest.mark.parametrize(
     "rigid_solver_cfg",
-    [None, MJWarpSolverCfg(), XPBDSolverCfg()],
-    ids=["mjwarp", "mjwarp_native_contact_detection", "xpbd"],
+    [None, MJWarpSolverCfg(), XPBDSolverCfg(), VBDSolverCfg(), SteelSolverCfg()],
+    ids=["mjwarp", "mjwarp_native_contact_detection", "xpbd", "vbd", "steel"],
 )
 def test_sensor_reports_a_box_landing_on_rigid_ground(rigid_solver_cfg):
     """The sensor reads the box's weight from the contacts of the box's source solver when no sand is under it."""
