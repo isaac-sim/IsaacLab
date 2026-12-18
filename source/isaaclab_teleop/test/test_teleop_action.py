@@ -6,6 +6,7 @@
 """Tests for an Isaac Capture device as the input of an MDP2 task, on Cartpole with a stand-in device."""
 
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import gymnasium as gym
@@ -95,7 +96,8 @@ def frame(*values: float) -> torch.Tensor:
 def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
     """The step waits while the device has no frame or the operator has paused; the task's action then scales the
     operator's as it does a policy's. The device runs on the simulation's device and visualizers, closes with the
-    environment, and starts anew for a second environment of the same action, but not for two at once."""
+    environment, and starts anew for a second environment of the same action. A second use in the environment
+    that has the action is refused, and leaves the first one's device as it was."""
     teleop = teleop_action(CFG, {"cart": mdp2.actions.joint_effort})
     device = Device([(None, RUNNING), (frame(0.25), PAUSED), (frame(0.5), ENGAGED)])
     env, options = make_env(monkeypatch, device, teleop)
@@ -107,8 +109,11 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
         assert (env.scene["robot"].data.joint_effort_target.torch[:, 0] == 50.0).all()
         assert options["sim_device"] == env.device and options["visualizers"] is env.sim.visualizers
         assert device.calls == ["enter", "start", "notify_reset"]  # The episodes that the reset started
-        with pytest.raises(RuntimeError, match="Build one action"):
-            teleop.term.start()  # As a second task group that uses the same action would
+        with pytest.raises(ValueError, match="already part of this environment's task"):
+            # As the task of a second group of worlds, or an update of the task that changes the action, would
+            teleop.term.init(SimpleNamespace(scene_data=env.scene_data, num_worlds=NUM_ENVS), step_dt=env.step_dt)
+        env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
+        assert device.polls == 4 and "exit" not in device.calls
     finally:
         env.close()
     assert device.calls[-1] == "exit"
@@ -126,13 +131,18 @@ def test_operator_gives_the_action_that_the_task_scales(monkeypatch):
 
 @pytest.mark.parametrize("ends_episodes", [False, True])
 def test_operator_reset_starts_new_episodes_in_every_world(monkeypatch, ends_episodes):
-    """The step in which the operator asks for a reset runs at once, with the action that the task last got: the
-    device has no frame for it and is paused from then on. The worlds then reset where the next step starts, or,
-    as a termination of the task, their episodes end in that step as time-outs. The next step waits for the
-    operator to engage again. The device is told of the new episodes once, and the steps start no faster than
-    real time."""
-    device = Device([(frame(0.5), RUNNING), (None, RESET), (None, PAUSED), (None, PAUSED), (frame(0.25), ENGAGED)])
-    env, _ = make_env(monkeypatch, device, ends_episodes=ends_episodes)
+    """The step in which the operator asks for a reset runs at once, with the action that the task last got and not
+    with what the device gives with the reset, and the device is paused from then on. The worlds then reset where
+    the next step starts, or, with the termination in the task, their episodes end in that step as time-outs;
+    building the termination for another task changes neither. The next step waits for the operator to engage
+    again. The device is told of the new episodes once, and is not asked to reset, which it would echo. The steps
+    start no faster than real time."""
+    device = Device(
+        [(frame(0.5), RUNNING), (frame(-0.75), RESET), (None, PAUSED), (None, PAUSED), (frame(0.25), ENGAGED)]
+    )
+    teleop = teleop_action(CFG, {"cart": mdp2.actions.joint_effort})
+    requested_reset(teleop)  # As a variant of the task with the termination would, before this one is built
+    env, _ = make_env(monkeypatch, device, teleop, ends_episodes=ends_episodes)
     try:
         env.reset()
         lengths, ended, polls, actions = [], [], [], []
@@ -147,7 +157,7 @@ def test_operator_reset_starts_new_episodes_in_every_world(monkeypatch, ends_epi
         assert actions == [0.5, 0.0 if ends_episodes else 0.5, 0.25]
         assert lengths == ([[1, 1], [0, 0], [1, 1]] if ends_episodes else [[1, 1], [2, 2], [1, 1]])
         assert ended == [(False, False), (False, ends_episodes), (False, False)]
-        assert device.calls == ["enter", "start", "notify_reset", "reset", "notify_reset"]
+        assert device.calls == ["enter", "start", "notify_reset", "notify_reset"]
         # These steps replay as a graph in a fraction of the time they last, so they take that long only by waiting.
         start = time.monotonic()
         for _ in range(8):
@@ -159,25 +169,70 @@ def test_operator_reset_starts_new_episodes_in_every_world(monkeypatch, ends_epi
 
 def test_retarget_turns_the_device_action_into_the_columns_of_every_world(monkeypatch):
     """``retarget`` gets the device's action and the inputs it names, and gives the action of each world, which
-    has to be finite. An operator who does not start active controls the task once the device says so. A device
-    that shows cameras in a headset is refused, as the action has no XR presentation."""
+    has to be finite, or None to pass a frame over. An operator who does not start active controls the task once
+    the device says so. A device that shows cameras in a headset is refused, as the action has no XR presentation,
+    and so is one with a check of its actions, which the action would not apply."""
     with pytest.raises(ValueError, match="XR presentation"):
         teleop_action(replace(CFG, xr_camera_feeds=[XrCameraFeedCfg(camera_name="wrist")]), {})
+    with pytest.raises(ValueError, match="does not apply \\['action_validator'\\]"):
+        teleop_action(replace(CFG, action_validator=lambda action: "rejected"), {})
     seen = []
 
-    def retarget(action: torch.Tensor, joint_pos: torch.Tensor) -> torch.Tensor:
+    def retarget(action: torch.Tensor, joint_pos: torch.Tensor) -> torch.Tensor | None:
         seen.append((action.tolist(), tuple(joint_pos.shape)))
-        return 2.0 * action[:1].repeat(joint_pos.shape[0], 1)
+        return None if action[1] == 0.0 else 2.0 * action[:1].repeat(joint_pos.shape[0], 1)
 
-    device = Device([(frame(0.1, 9.0), RUNNING), (frame(0.25, 9.0), ENGAGED), (frame(float("nan"), 9.0), RUNNING)])
+    frames = [(frame(0.1, 9.0), RUNNING), (frame(0.75, 0.0), ENGAGED), (frame(0.25, 9.0), RUNNING)]
+    device = Device([*frames, (frame(float("nan"), 9.0), RUNNING)])
     inputs = {"joint_pos": mdp2.Entity("robot").joint_pos, "joint_vel": mdp2.Entity("robot").joint_vel}
     env, _ = make_env(monkeypatch, device, inputs=inputs, retarget=retarget, start_active=False)
     try:
         env.reset()
         env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
-        assert seen == [([0.25, 9.0], (NUM_ENVS, 2))] and "start" not in device.calls
+        assert [action for action, _ in seen] == [[0.75, 0.0], [0.25, 9.0]] and "start" not in device.calls
+        assert seen[-1][1] == (NUM_ENVS, 2)
         assert (env.state.actions.torch == 0.5).all()
         with pytest.raises(ValueError, match="must be finite"):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
     finally:
         env.close()
+
+
+def test_steps_start_a_control_step_apart_and_the_device_follows_the_first_world(monkeypatch):
+    """Without a simulator: a step starts no sooner than one control step after the last one started, also after
+    a late one. The device is told of an episode's start in the first world only. A wait ends the program once
+    the last viewer closed, and a device action that is not finite is refused. Closing lets go of the task, so
+    the action serves the next one."""
+    clock, running, posted = [0.0], [True], []
+    device = Device([(torch.tensor([0.5]), RUNNING)])
+    monkeypatch.setattr(isaaclab_teleop.teleop_input, "create_isaac_teleop_device", lambda cfg, **given: device)
+    monkeypatch.setattr(isaaclab_teleop.teleop_input, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    sim = SimpleNamespace(device="cpu", visualizers=(), is_running=lambda: running[0])
+    ctx = SimpleNamespace(scene_data=SimpleNamespace(sim=sim), num_worlds=2)
+    term = teleop_action(CFG, {"cart": mdp2.actions.joint_effort}).term
+
+    def poll(at: float, step: int, lengths: list[int]) -> torch.Tensor | None:
+        """Poll the action at a time [s], where the step of this number starts with these episode lengths."""
+        clock[0] = at
+        return term.compute(post=posted.append, episode_length=torch.tensor(lengths), steps=torch.tensor([step] * 2))
+
+    term.init(ctx, step_dt=0.01)
+    term.start()
+    assert poll(0.0, 0, [0, 0]).tolist() == [[0.5], [0.5]]
+    assert poll(0.005, 1, [1, 1]) is None and device.polls == 1  # Too early, so the device is not polled
+    assert poll(0.019, 1, [1, 0]) is not None  # Late, and only the second world started an episode
+    assert poll(0.02, 2, [0, 1]) is None  # Not on the grid of the first step: a step after the late one
+    assert poll(0.029, 2, [0, 1]) is not None
+    assert device.calls == ["enter", "start", "notify_reset", "notify_reset"]
+
+    device.frames = [(None, PAUSED)]
+    assert poll(0.05, 3, [1, 2]) is None
+    running[0] = False
+    with pytest.raises(SystemExit):
+        poll(0.06, 3, [1, 2])
+    device.frames = [(torch.tensor([float("nan")]), ENGAGED)]
+    with pytest.raises(ValueError, match="must be finite"):
+        poll(0.07, 3, [1, 2])
+    term.close()
+    assert device.calls[-1] == "exit" and not posted
+    term.init(ctx, step_dt=0.01)  # The same simulation again, as nothing uses the action now
