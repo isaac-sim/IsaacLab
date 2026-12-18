@@ -445,7 +445,12 @@ class NewtonBackend:
         self.kinematics_dirty = False
         """Whether joint coordinates changed since the last forward kinematics."""
         self.transforms_may_change_on_graph_replay = False
-        """Whether state was written inside an outer graph capture; :meth:`forward` then always runs."""
+        """Whether state was written inside an outer graph capture, whose replays then bypass host invalidation."""
+        self.replays_leave_kinematics_pending = False
+        """Whether a graph records state writes but not the :meth:`forward` that applies them, so each replay leaves
+        solver reset and FK pending and :meth:`forward` always runs outside capture."""
+        self._captured_writes_unapplied = False
+        """Whether the graph being recorded wrote state since it last recorded :meth:`forward`."""
         self.model_changes: set[int] = set()
         """Model-property categories to notify the solver of at the next step."""
         self.warned_model_changes: set[int] = set()
@@ -598,7 +603,7 @@ class NewtonBackend:
             articulation_mask: View-local articulations to flag. None selects every articulation of the view.
             consume_mask: Clear the flagged env_mask entries after reading them. Caller masks are otherwise unchanged.
         """
-        self.kinematics_dirty = True
+        self._flag_kinematics()
         if env_mask is None or articulation_ids is None:
             self.world_mask[: self.model.world_count].fill_(True)
             self.fk_mask.fill_(True)
@@ -618,7 +623,7 @@ class NewtonBackend:
             env_mask: Environments to flag, shaped (world_count,). None selects every world.
             consume_mask: Clear the flagged env_mask entries after reading them.
         """
-        self.kinematics_dirty = True
+        self._flag_kinematics()
         if env_mask is None:
             self.world_mask[: self.model.world_count].fill_(True)
             return
@@ -630,10 +635,24 @@ class NewtonBackend:
             device=self.device,
         )
 
+    def _flag_kinematics(self) -> None:
+        """Request solver reset and FK at the next :meth:`forward`, also in each replay of a graph being recorded."""
+        self.kinematics_dirty = True
+        if self.device.is_capturing:
+            self._captured_writes_unapplied = True
+
     def forward(self) -> None:
-        """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags."""
+        """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags.
+
+        A graph that records state writes also records the :meth:`forward` that follows them, which then runs in each
+        replay. Only graphs that end with unapplied writes make every later :meth:`forward` run.
+        """
         self.notify_model_changes()
-        if not (self.kinematics_dirty or self.transforms_may_change_on_graph_replay):
+        capturing = bool(self.device.is_capturing)
+        if not capturing and self._captured_writes_unapplied:
+            self.replays_leave_kinematics_pending = True
+            self._captured_writes_unapplied = False
+        if not (self.kinematics_dirty or self.replays_leave_kinematics_pending):
             return
         ops, state = self.solver_ops, self.state_0
         if ops is None:
@@ -643,6 +662,8 @@ class NewtonBackend:
         self.fk_mask.zero_()
         self.world_mask.zero_()
         self.kinematics_dirty = False
+        if capturing:
+            self._captured_writes_unapplied = False
         self.timestamp += 1
 
     def notify_model_changes(self) -> None:

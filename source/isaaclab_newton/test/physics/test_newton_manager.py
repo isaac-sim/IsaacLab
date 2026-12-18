@@ -1203,6 +1203,52 @@ def test_forward_resolves_flagged_worlds_once_and_not_while_an_outer_graph_recor
     assert not world_mask.numpy().any() and not fk_mask.numpy().any()
 
 
+def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplied():
+    """A graph that records its writes and then forward applies them itself; one that skips forward does not."""
+    resets = []
+
+    class RecordingSolver(NewtonSolver):
+        def build(self, model, mode, env_template):
+            return object()
+
+        def reset(self, state, worlds):
+            resets.append(wp.get_device("cpu").is_capturing)
+
+        def eval_fk(self, state, worlds, articulations):
+            pass
+
+    manager = NewtonManager(NewtonCfg(solver_cfg=NewtonSolverCfg(class_type=RecordingSolver)))
+    manager._device = "cpu"
+    manager.backend = backend_stub(
+        cfg=manager._cfg,
+        state_0=object(),
+        solver=object(),
+        solver_ops=RecordingSolver(manager._cfg.solver_cfg, None, wp.DeterministicMode.NOT_GUARANTEED),
+        device=wp.get_device("cpu"),
+        model=SimpleNamespace(world_count=1),
+        world_mask=wp.zeros(2, dtype=wp.bool, device="cpu"),
+        fk_mask=wp.zeros(1, dtype=wp.bool, device="cpu"),
+        kinematics_dirty=False,
+        transforms_may_change_on_graph_replay=False,
+        model_changes=set(),
+        timestamp=0,
+        _scene_data_backend=SimpleNamespace(transforms_timestamp=0, geometry_timestamp=0),
+    )
+    manager._scene_data_backend = manager.backend._scene_data_backend
+
+    with wp.ScopedCapture(device="cpu"):
+        manager.invalidate_body_state()
+        manager.forward()
+    manager.forward()
+    assert resets == [True]
+
+    with wp.ScopedCapture(device="cpu"):
+        manager.invalidate_body_state()
+    manager.forward()
+    manager.forward()
+    assert resets == [True, False, False]
+
+
 @pytest.mark.parametrize("articulation_mask", [None, [False, True]], ids=["all_articulations", "masked"])
 def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
     """Masks select worlds and view-local articulations; a consumed mask is cleared and a caller mask is kept."""
