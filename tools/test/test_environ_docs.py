@@ -230,6 +230,7 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position": False,
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel": False,
