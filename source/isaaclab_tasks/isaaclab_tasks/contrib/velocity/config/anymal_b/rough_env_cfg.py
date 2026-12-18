@@ -21,3 +21,5 @@ class AnymalBRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         # scene
         self.scene.robot = replace(ANYMAL_B_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(base|.*_THIGH|.*_SHANK|.*_FOOT)"
