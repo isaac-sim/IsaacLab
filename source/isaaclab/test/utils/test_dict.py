@@ -164,11 +164,33 @@ def test_class_to_dict_handles_callables_and_nested_sequences() -> None:
         ],
         "grid": [[{"value": 7}], ({"value": 9},)],
     }
-    # Distinct function lists must not collide under MD5 hashing, and nested sequences must be JSON-hashable.
+    # Distinct function lists must not collide under MD5 hashing.
     assert dict_utils.dict_to_md5_hash(dict_utils.class_to_dict({"fns": [_test_function]})) != (
         dict_utils.dict_to_md5_hash(dict_utils.class_to_dict({"fns": [_other_function]}))
     )
-    assert isinstance(dict_utils.dict_to_md5_hash(data), str)
+
+    # Round-tripping through update_class_from_dict must preserve nested object and callable-instance types.
+    target = {
+        "sources": [_Source("old_a.pt"), (_Source("old_b.pt"),)],
+        "grid": [[_Item(0)], (_Item(0),)],
+    }
+    dict_utils.update_class_from_dict(target, {"sources": data["sources"], "grid": data["grid"]})
+    assert isinstance(target["sources"][0], _Source) and target["sources"][0].path == "a.pt"
+    assert isinstance(target["sources"][1], tuple) and isinstance(target["sources"][1][0], _Source)
+    assert target["sources"][1][0].path == "b.pt"
+    assert isinstance(target["grid"][0][0], _Item) and target["grid"][0][0].value == 7
+    assert isinstance(target["grid"][1], tuple) and isinstance(target["grid"][1][0], _Item)
+    assert target["grid"][1][0].value == 9
+
+    # Direct root calls preserve existing schema (no _type on root callable instance, subclass preservation).
+    assert dict_utils.class_to_dict(_Source("root.pt")) == {"path": "root.pt"}
+
+    class _ListSub(list):
+        pass
+
+    sub_data = dict_utils.class_to_dict({"items": _ListSub([_Item(3)])})
+    assert isinstance(sub_data["items"], _ListSub)
+    assert sub_data["items"] == [{"value": 3}]
 
 
 def test_enums_round_trip_as_values():

@@ -24,6 +24,34 @@ Dictionary <-> Class operations.
 """
 
 
+def _serialize_value(value: Any) -> Any:
+    """Serialize a nested attribute or sequence element for :func:`class_to_dict`."""
+    # Keep lazy callable references as strings; don't force callable introspection.
+    if isinstance(value, ResolvableString):
+        return str(value)
+    # Enum members carry a ``__dict__`` of internals, so serialize the value they stand for.
+    if isinstance(value, Enum):
+        return value.value
+    # Treat torch tensors specially because ``torch.Tensor.__dict__`` returns an empty dict.
+    if isinstance(value, torch.Tensor):
+        return value
+    # Named callables (functions, classes) serialize as callable reference strings.
+    if callable(value) and hasattr(value, "__name__"):
+        return callable_to_string(value)
+    # A callable instance is dumped as its type and fields.
+    if callable(value) and hasattr(value, "__dict__"):
+        return {"_type": callable_to_string(type(value)), **class_to_dict(value)}
+    # Recurse into lists and tuples before checking __dict__ so sequence subclasses keep their container type.
+    if isinstance(value, (list, tuple)):
+        if hasattr(value, "_fields"):
+            return type(value)(*(_serialize_value(v) for v in value))
+        return type(value)([_serialize_value(v) for v in value])
+    # Recurse into objects and dictionaries.
+    if hasattr(value, "__dict__") or isinstance(value, dict):
+        return class_to_dict(value)
+    return value
+
+
 def class_to_dict(obj: object) -> dict[Any, Any]:
     """Convert an object into dictionary recursively.
 
@@ -43,36 +71,26 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
     # Enum members carry a ``__dict__`` of internals, so serialize the value they stand for.
     if isinstance(obj, Enum):
         return obj.value
-    # We have to treat torch tensors specially because `torch.tensor.__dict__` returns an empty
-    # dict, which would mean that a torch.tensor would be stored as an empty dict. Instead we
-    # want to store it directly as the tensor.
-    if isinstance(obj, torch.Tensor):
-        return obj
-    # Named callables (functions, classes) serialize as importable strings.
-    if callable(obj) and hasattr(obj, "__name__"):
-        return callable_to_string(obj)
-    # Recurse into lists and plain tuples (leaving tuple subclasses like namedtuples unchanged).
-    if isinstance(obj, list):
-        return [class_to_dict(v) for v in obj]
-    if type(obj) is tuple:
-        return tuple(class_to_dict(v) for v in obj)
-
-    is_callable_instance = callable(obj) and hasattr(obj, "__dict__")
     # convert object to dictionary
     if isinstance(obj, dict):
         obj_dict = obj
+    elif isinstance(obj, torch.Tensor):
+        # We have to treat torch tensors specially because `torch.tensor.__dict__` returns an empty
+        # dict, which would mean that a torch.tensor would be stored as an empty dict. Instead we
+        # want to store it directly as the tensor.
+        return obj
     elif hasattr(obj, "__dict__"):
         obj_dict = obj.__dict__
     else:
         return obj
 
     # convert to dictionary
-    data = {"_type": callable_to_string(type(obj))} if is_callable_instance else {}
+    data = {}
     for key, value in obj_dict.items():
         # disregard builtin attributes
         if isinstance(key, str) and key.startswith("__"):
             continue
-        data[key] = class_to_dict(value)
+        data[key] = _serialize_value(value)
     return data
 
 
@@ -116,48 +134,10 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
                     continue
 
             # -- 2) iterable (list / tuple / etc.) ---------------------
-            elif isinstance(value, Iterable) and not isinstance(value, str):
-                # snapshot one-shot iterators, which the mapping check below would consume
-                if isinstance(value, Iterator):
-                    value = list(value)
-                # ---- 2a) flat iterable → replace wholesale ----------
-                if all(not isinstance(el, Mapping) for el in value):
-                    # class_to_dict serialized enum members as their values, so rebuild them
-                    # from the member type the existing container holds.
-                    if isinstance(obj_mem, Iterable) and not isinstance(obj_mem, str):
-                        enum_types = {type(el) for el in obj_mem if isinstance(el, Enum)}
-                        if len(enum_types) == 1:
-                            enum_type = enum_types.pop()
-                            value = [el if isinstance(el, Enum) else enum_type(el) for el in value]
-                    out_val = tuple(value) if isinstance(obj_mem, tuple) else value
-                    if isinstance(obj, dict):
-                        obj[key] = out_val
-                    else:
-                        setattr(obj, key, out_val)
+            elif isinstance(value, Iterable) and not isinstance(value, (str, bytes)):
+                value = _update_iterable_member(obj_mem, value, _ns=key_ns)
+                if value is obj_mem:
                     continue
-
-                # ---- 2b) existing value is None → abort -------------
-                if obj_mem is None:
-                    raise ValueError(
-                        f"[Config]: Cannot merge list under namespace: {key_ns} because the existing value is None."
-                    )
-
-                # ---- 2c) length mismatch → abort -------------------
-                if isinstance(obj_mem, Sized) and isinstance(value, Sized) and len(obj_mem) != len(value):
-                    raise ValueError(
-                        f"[Config]: Incorrect length under namespace: {key_ns}."
-                        f" Expected: {len(obj_mem)}, Received: {len(value)}."
-                    )
-
-                # Keep nested objects while also applying non-mapping replacements.
-                merged_value = list(value)
-                for i, item in enumerate(merged_value):
-                    if isinstance(item, Mapping):
-                        merged_value[i] = _update_mapping_member(obj_mem[i], item, _ns=f"{key_ns}/{i}")
-                if isinstance(obj_mem, list):
-                    obj_mem[:] = merged_value
-                    continue
-                value = tuple(merged_value) if isinstance(obj_mem, tuple) else merged_value
 
             # -- 3) callable attribute → keep string lazily resolvable --------------
             elif callable(obj_mem):
@@ -368,6 +348,68 @@ def print_dict(val, nesting: int = -4, start: bool = True):
             print(callable_to_string(val))
         else:
             print(val)
+
+
+def _snapshot_and_has_mapping(value: Iterable[Any]) -> tuple[Any, bool]:
+    """Snapshot one-shot iterators and check whether a sequence contains any nested mapping."""
+    if isinstance(value, torch.Tensor):
+        return value, False
+    if isinstance(value, Iterator):
+        value = list(value)
+    has_mapping = False
+    rebuilt: list[Any] | None = None
+    for idx, el in enumerate(value):
+        if isinstance(el, Mapping):
+            has_mapping = True
+        elif isinstance(el, (list, tuple, Iterator)):
+            snap, sub_has = _snapshot_and_has_mapping(el)
+            if snap is not el:
+                if rebuilt is None:
+                    rebuilt = list(value)
+                rebuilt[idx] = snap
+            if sub_has:
+                has_mapping = True
+    if rebuilt is not None:
+        value = tuple(rebuilt) if isinstance(value, tuple) else rebuilt
+    return value, has_mapping
+
+
+def _update_iterable_member(obj_mem: Any, value: Iterable[Any], _ns: str) -> Any:
+    """Update a sequence member, recursively merging nested mappings and sequences into existing objects."""
+    value, has_mapping = _snapshot_and_has_mapping(value)
+    if not has_mapping:
+        # class_to_dict serialized enum members as their values, so rebuild them
+        # from the member type the existing container holds.
+        if isinstance(obj_mem, Iterable) and not isinstance(obj_mem, (str, bytes, torch.Tensor)):
+            enum_types = {type(el) for el in obj_mem if isinstance(el, Enum)}
+            if len(enum_types) == 1:
+                enum_type = enum_types.pop()
+                value = [el if isinstance(el, Enum) else enum_type(el) for el in value]
+        if hasattr(obj_mem, "_fields"):
+            return type(obj_mem)(*value)
+        return tuple(value) if isinstance(obj_mem, tuple) else value
+
+    if obj_mem is None:
+        raise ValueError(f"[Config]: Cannot merge list under namespace: {_ns} because the existing value is None.")
+
+    if isinstance(obj_mem, Sized) and isinstance(value, Sized) and len(obj_mem) != len(value):
+        raise ValueError(
+            f"[Config]: Incorrect length under namespace: {_ns}. Expected: {len(obj_mem)}, Received: {len(value)}."
+        )
+
+    # Keep nested objects while also applying non-mapping replacements.
+    merged_value = list(value)
+    for i, item in enumerate(merged_value):
+        if isinstance(item, Mapping):
+            merged_value[i] = _update_mapping_member(obj_mem[i], item, _ns=f"{_ns}/{i}")
+        elif isinstance(item, (list, tuple, Iterator)):
+            merged_value[i] = _update_iterable_member(obj_mem[i], item, _ns=f"{_ns}/{i}")
+    if isinstance(obj_mem, list):
+        obj_mem[:] = merged_value
+        return obj_mem
+    if hasattr(obj_mem, "_fields"):
+        return type(obj_mem)(*merged_value)
+    return tuple(merged_value) if isinstance(obj_mem, tuple) else merged_value
 
 
 def _update_mapping_member(obj: Any, data: Mapping[str, Any], _ns: str) -> Any:
