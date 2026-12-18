@@ -11,11 +11,14 @@ from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.envs.common import VecEnvStepReturn
 
 
-class DrLegsRLEnv(ManagerBasedRLEnv):
-    """DR Legs environment that discards invalid solver rewards."""
-
-    def step(self, action: torch.Tensor) -> VecEnvStepReturn:
-        """Step the environment and keep rewards finite after solver failures."""
-        observations, rewards, terminated, time_outs, extras = super().step(action)
-        rewards[~torch.isfinite(rewards)] = 0.0
-        return observations, rewards, terminated, time_outs, extras
+def dr_legs_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Step of the DR Legs tasks, declared as their ``step_fn``, which discards invalid solver rewards."""
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    env.reward_buf[~torch.isfinite(env.reward_buf)] = 0.0
+    env_ids, truncated = env.env_ids_to_reset(truncated)
+    if len(env_ids) > 0:
+        env.reset_envs(env_ids)
+    return env.observe(), env.reward_buf, terminated, truncated, env.extras

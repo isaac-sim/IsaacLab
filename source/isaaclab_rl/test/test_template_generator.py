@@ -214,7 +214,7 @@ def test_generator_registers_single_agent_rl_config_entry_points_for_all_librari
             env_cfg_source = (task_dir / f"{env_cfg_filename}.py").read_text()
             assert "self.amp_observation_space = spaces.Box" in env_source
             assert "def collect_reference_motions(" in env_source
-            assert "compute_final_obs" not in env_cfg_source
+            assert f'step_fn = "{{DIR}}.{env_filename}:amp_step"' in env_cfg_source
 
         _unregister(task_id)
 
@@ -234,41 +234,31 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
     task = generated[0]["task"]
     env_source = (Path(task["dir"]) / f"{task['env_filename']}.py").read_text()
     module = ast.parse(env_source)
-    env_class_node = next(node for node in module.body if isinstance(node, ast.ClassDef))
-
-    class FakeManagerBasedRLEnv:
-        def step(self, action):
-            return self.step_return
-
-    namespace = {
-        "ManagerBasedRLEnv": FakeManagerBasedRLEnv,
-        "torch": torch,
-    }
+    step_node = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "amp_step")
     future_import = next(
         node for node in module.body if isinstance(node, ast.ImportFrom) and node.module == "__future__"
     )
-    exec(
-        compile(ast.Module(body=[future_import, env_class_node], type_ignores=[]), "<generated-env>", "exec"),
-        namespace,
-    )
-    env_class = namespace["TestEnv"]
-    env = object.__new__(env_class)
-    env.compute_final_obs = True
-    env.cfg = types.SimpleNamespace(num_amp_observations=2)
-    env.num_envs = 2
-    env.amp_observation_size = 4
-    env.amp_observation_buffer = torch.tensor([[[1.0, 10.0], [0.0, 9.0]], [[2.0, 20.0], [0.0, 19.0]]])
-    observations = {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])}
-    extras = {"final_obs": {"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}}
-    env.step_return = (
-        observations,
-        torch.zeros(2),
-        torch.tensor([True, False]),
-        torch.tensor([False, False]),
-        extras,
+    namespace = {"torch": torch}
+    exec(compile(ast.Module(body=[future_import, step_node], type_ignores=[]), "<generated-env>", "exec"), namespace)
+    terminated = torch.tensor([True, False])
+    env = types.SimpleNamespace(
+        cfg=types.SimpleNamespace(num_amp_observations=2),
+        num_envs=2,
+        amp_observation_size=4,
+        amp_observation_buffer=torch.tensor([[[1.0, 10.0], [0.0, 9.0]], [[2.0, 20.0], [0.0, 19.0]]]),
+        extras={},
+        reward_buf=torch.zeros(2),
+        step_physics=lambda action: None,
+        compute_dones_and_rewards=lambda: (terminated, torch.tensor([False, False])),
+        env_ids_to_reset=lambda truncated: (terminated.nonzero().squeeze(-1), truncated),
+        observation_manager=types.SimpleNamespace(
+            compute=lambda: {"policy": torch.tensor([[3.0, 30.0], [4.0, 40.0]])}
+        ),
+        reset_envs=lambda env_ids: None,
+        observe=lambda: {"policy": torch.tensor([[100.0, 1000.0], [4.0, 40.0]])},
     )
 
-    _, _, _, _, returned_extras = env.step(torch.zeros((2, 1)))
+    _, _, _, _, returned_extras = namespace["amp_step"](env, torch.zeros((2, 1)))
 
     torch.testing.assert_close(
         returned_extras["amp_obs"], torch.tensor([[3.0, 30.0, 1.0, 10.0], [4.0, 40.0, 2.0, 20.0]])
@@ -277,10 +267,6 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
         env.amp_observation_buffer,
         torch.tensor([[[100.0, 1000.0], [100.0, 1000.0]], [[4.0, 40.0], [2.0, 20.0]]]),
     )
-    # The same task's PPO entrypoint does not request AMP transition sampling.
-    env.compute_final_obs = False
-    extras.clear()
-    assert env.step(torch.zeros((2, 1)))[-1] == {}
 
 
 @pytest.mark.parametrize("external", [False, True])

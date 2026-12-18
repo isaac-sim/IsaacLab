@@ -66,8 +66,17 @@ def raw_env(library: str, task: str, finite_horizon: bool, compute_final_obs: bo
             return (env.episode_length_buf >= _EPISODE_STEPS) & (torch.arange(env.num_envs, device=env.device) == 0)
 
         cfg.terminations.simultaneous_failure = TerminationTermCfg(func=simultaneous_failure)
+    if compute_final_obs:
+        from isaaclab.envs import ManagerBasedRLEnvCfg
+
+        from isaaclab_rl.entrypoints.common import rollout_step
+
+        if isinstance(cfg, ManagerBasedRLEnvCfg):
+            cfg.step_fn = rollout_step
+        else:
+            cfg.compute_final_obs = True
     with launch_simulation(cfg):
-        env = gym.make(task, cfg=cfg, compute_final_obs=compute_final_obs)
+        env = gym.make(task, cfg=cfg)
         try:
             yield env
         finally:

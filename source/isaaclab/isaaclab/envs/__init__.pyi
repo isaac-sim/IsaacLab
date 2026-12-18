@@ -16,7 +16,6 @@ __all__ = [
     "ManagerBasedEnv",
     "ManagerBasedEnvCfg",
     "ManagerBasedRLEnv",
-    "step_without_reset",
     "ManagerBasedRLEnvCfg",
     "ManagerBasedRLMimicEnv",
     "multi_agent_to_single_agent",
@@ -41,7 +40,7 @@ from .direct_rl_env_cfg import DirectRLEnvCfg
 from .leapp_deployment_env import LeappDeploymentEnv
 from .manager_based_env import ManagerBasedEnv
 from .manager_based_env_cfg import ManagerBasedEnvCfg
-from .manager_based_rl_env import ManagerBasedRLEnv, step_without_reset
+from .manager_based_rl_env import ManagerBasedRLEnv
 from .manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
 from .manager_based_rl_mimic_env import ManagerBasedRLMimicEnv
 from .utils.marl import multi_agent_to_single_agent, multi_agent_with_one_agent

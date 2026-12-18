@@ -371,16 +371,16 @@ Recording workflows create :class:`isaaclab.utils.datasets.EpisodeRecorder` and 
 functions at the required points. Storage accepts batched tensors and nested dictionaries;
 it has no environment reference, term registry, or lifecycle dispatch.
 
-Declare :func:`~isaaclab.envs.step_without_reset` as the step so each step returns the completed
+Declare :func:`~isaaclab.envs.mdp.recorders.recording_step` as the step so each step returns the completed
 transition before the caller exports and resets it:
 
 .. code-block:: python
 
-    from isaaclab.envs import ManagerBasedRLEnv, step_without_reset
-    from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step
+    from isaaclab.envs import ManagerBasedRLEnv
+    from isaaclab.envs.mdp.recorders import record_initial_state, record_pre_step, record_post_step, recording_step
     from isaaclab.utils.datasets import EpisodeRecorder, EpisodeRecorderCfg
 
-    env_cfg.step_fn = step_without_reset
+    env_cfg.step_fn = recording_step
     env = ManagerBasedRLEnv(env_cfg)
     recorder = EpisodeRecorder(EpisodeRecorderCfg(), env.num_envs, env.device)
 

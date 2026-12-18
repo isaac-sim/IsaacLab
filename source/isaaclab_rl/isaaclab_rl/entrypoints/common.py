@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import gymnasium as gym
 import torch
@@ -38,6 +38,9 @@ from isaaclab.utils.dict import print_dict
 from isaaclab.utils.images import make_camera_output_grid, normalize_camera_output_for_display
 from isaaclab.utils.io import dump_yaml
 from isaaclab.utils.module import preserve_attribute
+
+if TYPE_CHECKING:
+    from isaaclab.envs import ManagerBasedRLEnv, VecEnvStepReturn
 
 logger = logging.getLogger(__name__)
 
@@ -522,6 +525,29 @@ Environment creation.
 """
 
 
+def rollout_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Step of a rollout that bootstraps from terminal observations, declared as the environment's ``step_fn``.
+
+    Before the ended episodes reset, ``extras["final_obs"]`` takes the observations they ended with.
+
+    Args:
+        env: Environment of the rollout.
+        action: Batched actions with shape (num_envs, action_dim).
+
+    Returns:
+        Observations, rewards, terminated and truncated flags, and extras of the transition.
+    """
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    env_ids, truncated = env.env_ids_to_reset(truncated)
+    if len(env_ids) > 0:
+        env.extras["final_obs"] = env.observation_manager.compute()
+        env.reset_envs(env_ids)
+    return env.observe(), env.reward_buf, terminated, truncated, env.extras
+
+
 def create_isaaclab_env(
     task: str,
     env_cfg: Any,
@@ -537,7 +563,8 @@ def create_isaaclab_env(
         env_cfg: Isaac Lab environment config.
         args_cli: Parsed command-line arguments.
         convert_marl_to_single_agent: Whether to convert direct MARL environments to single-agent environments.
-        compute_final_obs: Whether the rollout consumer needs observations from before episode resets.
+        compute_final_obs: Whether the rollout consumer needs observations from before episode resets. A manager-based
+            task gets :func:`rollout_step` unless it declares its own ``step_fn``.
 
     Returns:
         The created Gymnasium environment.
@@ -550,13 +577,19 @@ def create_isaaclab_env(
             if not env_cfg.log_dir:
                 raise ValueError("Deployment USD export requires the training run's log_dir.")
             env_cfg.scene.export_usd_path = str(Path(env_cfg.log_dir).resolve() / "deployment.usda")
+    # a manager-based task that declares its own step owns its terminal observations
+    if compute_final_obs:
+        if not isinstance(env_cfg, ManagerBasedRLEnvCfg):
+            env_cfg.compute_final_obs = True
+        elif env_cfg.step_fn is None:
+            env_cfg.step_fn = rollout_step
     if args_cli.frontend == "torch":
-        env = gym.make(task, cfg=env_cfg, compute_final_obs=compute_final_obs)
+        env = gym.make(task, cfg=env_cfg)
     else:
         # the warp frontend lives in the optional isaaclab_experimental package
         from isaaclab_experimental.deprecated.envs.frontend import WarpFrontend
 
-        env = WarpFrontend.build_env(env_cfg, task, compute_final_obs=compute_final_obs)
+        env = WarpFrontend.build_env(env_cfg, task)
     if convert_marl_to_single_agent and isinstance(env.unwrapped.cfg, DirectMARLEnvCfg):
         # Import the environment runtime only after simulation launch.
         from isaaclab.envs import multi_agent_to_single_agent

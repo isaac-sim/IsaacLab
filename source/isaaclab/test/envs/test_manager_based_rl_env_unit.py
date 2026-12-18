@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import gymnasium as gym
 import numpy as np
@@ -63,11 +63,23 @@ def test_configured_step_owns_execution_per_environment(monkeypatch):
     assert default_env.step.__func__ is ManagerBasedRLEnv.step
     assert "autoreset_mode" not in env.metadata
     assert default_env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
-    assert "compute_final_obs" not in to_dict(cfg)
     from functools import partial
 
     with pytest.raises(ValueError, match="module-level"):
         replace(cfg, step_fn=partial(configured_step)).validate_config()
+
+
+def final_obs_step(env, action):
+    """Rollout step that keeps the observations of the ended episodes, composed from the step methods."""
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    env_ids, truncated = env.env_ids_to_reset(truncated)
+    if len(env_ids) > 0:
+        env.extras["final_obs"] = env.observation_manager.compute()
+        env.reset_envs(env_ids)
+    return env.observe(), env.reward_buf, terminated, truncated, env.extras
 
 
 def _make_env_with_policy_obs_terms(
@@ -164,10 +176,10 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     cls = {"manager": ManagerBasedRLEnv, "direct": DirectRLEnv, "marl": DirectMARLEnv}[env_kind]
     env = object.__new__(cls)
     env._is_closed = True
-    env.compute_final_obs = True
     env.cfg = SimpleNamespace(
         decimation=1,
         sim=SimpleNamespace(render_interval=1, dt=0.01),
+        compute_final_obs=True,
         action_noise_model=None,
         observation_noise_model=None,
         num_rerenders_on_reset=2,
@@ -246,7 +258,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         group = ObservationGroupCfg()
         group.value = ObservationTermCfg(func=lambda env: state)
         env.observation_manager = ObservationManager({"policy": group}, env)
-
+        # a manager-based rollout composes its terminal-observation step from the environment's step methods
+        env.step = MethodType(final_obs_step, env)
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)

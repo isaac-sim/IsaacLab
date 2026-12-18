@@ -429,6 +429,7 @@ class {{ task.classname }}EnvCfg(ManagerBasedRLEnvCfg):
 {% if task.amp_selected %}
 
     # AMP settings
+    step_fn = "{DIR}.{{ task.env_filename }}:amp_step"
     num_amp_observations = 2
 {% endif %}
 
@@ -827,6 +828,33 @@ from isaaclab.envs import ManagerBasedRLEnv
 from .{{ task.env_cfg_filename }} import {{ task.classname }}EnvCfg
 
 
+def amp_step(env: {{ task.classname }}Env, action: torch.Tensor):
+    """Step of the task, declared as its ``step_fn``: AMP reads the observations each ended episode ended with."""
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    env_ids, truncated = env.env_ids_to_reset(truncated)
+    if len(env_ids) > 0:
+        env.extras["final_obs"] = env.observation_manager.compute()
+        env.reset_envs(env_ids)
+    observations = env.observe()
+
+    for index in reversed(range(env.cfg.num_amp_observations - 1)):
+        env.amp_observation_buffer[:, index + 1] = env.amp_observation_buffer[:, index]
+    policy_observations = observations["policy"].reshape(env.num_envs, -1)
+    env.amp_observation_buffer[:, 0] = policy_observations
+    if len(env_ids) > 0:
+        final_policy_observations = env.extras["final_obs"]["policy"].reshape(env.num_envs, -1)
+        env.amp_observation_buffer[env_ids, 0] = final_policy_observations[env_ids]
+        amp_observations = env.amp_observation_buffer.view(-1, env.amp_observation_size).clone()
+        env.amp_observation_buffer[env_ids] = policy_observations[env_ids].unsqueeze(1)
+    else:
+        amp_observations = env.amp_observation_buffer.view(-1, env.amp_observation_size)
+    env.extras["amp_obs"] = amp_observations
+    return observations, env.reward_buf, terminated, truncated, env.extras
+
+
 class {{ task.classname }}Env(ManagerBasedRLEnv):
     """Manager-based cart-pole environment with the interface required by skrl AMP."""
 
@@ -841,26 +869,6 @@ class {{ task.classname }}Env(ManagerBasedRLEnv):
         self.amp_observation_buffer = torch.zeros(
             (self.num_envs, self.cfg.num_amp_observations, observation_size), device=self.device
         )
-
-    def step(self, action: torch.Tensor):
-        observations, rewards, terminated, truncated, extras = super().step(action)
-        if not self.compute_final_obs:
-            return observations, rewards, terminated, truncated, extras
-
-        for index in reversed(range(self.cfg.num_amp_observations - 1)):
-            self.amp_observation_buffer[:, index + 1] = self.amp_observation_buffer[:, index]
-        policy_observations = observations["policy"].reshape(self.num_envs, -1)
-        self.amp_observation_buffer[:, 0] = policy_observations
-        reset_env_ids = (terminated | truncated).nonzero(as_tuple=False).squeeze(-1)
-        if len(reset_env_ids) > 0:
-            final_policy_observations = extras["final_obs"]["policy"].reshape(self.num_envs, -1)
-            self.amp_observation_buffer[reset_env_ids, 0] = final_policy_observations[reset_env_ids]
-            amp_observations = self.amp_observation_buffer.view(-1, self.amp_observation_size).clone()
-            self.amp_observation_buffer[reset_env_ids] = policy_observations[reset_env_ids].unsqueeze(1)
-        else:
-            amp_observations = self.amp_observation_buffer.view(-1, self.amp_observation_size)
-        extras["amp_obs"] = amp_observations
-        return observations, rewards, terminated, truncated, extras
 
     def collect_reference_motions(self, num_samples: int, current_times: np.ndarray | None = None) -> torch.Tensor:
         # This placeholder should be replaced with reference motions for the specific task.

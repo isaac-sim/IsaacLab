@@ -13,8 +13,36 @@ from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 
 
+def nist_step(env: "NISTEnv", action: torch.Tensor) -> VecEnvStepReturn:
+    """Step of the NIST task, declared as its ``step_fn``.
+
+    Worlds with a nonfinite action, reward, or post-reset observation end their episode and reset again.
+    """
+    invalid_action = ~torch.isfinite(action).all(dim=1)
+    if invalid_action.any():
+        action = action.clone()
+        action[invalid_action] = 0.0
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    env_ids, truncated = env.env_ids_to_reset(truncated)
+    if len(env_ids) > 0:
+        env.reset_envs(env_ids)
+    observations, reward = env.observe(), env.reward_buf
+    invalid = invalid_action | ~torch.isfinite(reward) | env._invalid_observation_rows(observations)
+    if invalid.any():
+        env._recover(observations, invalid)
+        reward[invalid] = 0.0
+        terminated[invalid] = True
+        truncated[invalid] = False
+        env.reset_buf[invalid] = True
+        env.extras.setdefault("log", {})["Info/NonfiniteRecovery"] = invalid.sum().item()
+    return observations, reward, terminated, truncated, env.extras
+
+
 class NISTEnv(ManagerBasedRLEnv):
-    """Reset only worlds whose action, reward, or post-reset observation is nonfinite."""
+    """Reset only worlds whose post-reset observation is nonfinite."""
 
     def _invalid_observation_rows(self, observations: VecEnvObs) -> torch.Tensor:
         invalid = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
@@ -44,22 +72,6 @@ class NISTEnv(ManagerBasedRLEnv):
             if not invalid.any():
                 return
         raise RuntimeError(f"Variant reset still produced nonfinite observations in {invalid.sum().item()} worlds.")
-
-    def step(self, action: torch.Tensor) -> VecEnvStepReturn:
-        invalid_action = ~torch.isfinite(action).all(dim=1)
-        if invalid_action.any():
-            action = action.clone()
-            action[invalid_action] = 0.0
-        observations, reward, terminated, timeouts, extras = super().step(action)
-        invalid = invalid_action | ~torch.isfinite(reward) | self._invalid_observation_rows(observations)
-        if invalid.any():
-            self._recover(observations, invalid)
-            reward[invalid] = 0.0
-            terminated[invalid] = True
-            timeouts[invalid] = False
-            self.reset_buf[invalid] = True
-            extras.setdefault("log", {})["Info/NonfiniteRecovery"] = invalid.sum().item()
-        return observations, reward, terminated, timeouts, extras
 
     def reset(
         self,

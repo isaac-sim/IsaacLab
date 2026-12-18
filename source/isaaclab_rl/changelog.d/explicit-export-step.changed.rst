@@ -1,2 +1,2 @@
 * Configured LEAPP export with an explicit step and empty training terms before environment construction, replacing action-manager wrappers and runtime no-ops while preserving per-substep action updates.
-* Moved terminal-observation requests to environment construction in rollout entry points, using the runner requirement for RSL-RL and enabling capture for TorchRL, SB3, and skrl AMP.
+* Changed rollout entry points to request terminal observations through ``create_isaaclab_env``, using the runner requirement for RSL-RL and enabling capture for TorchRL and skrl AMP. Manager-based tasks get the new :func:`~isaaclab_rl.entrypoints.common.rollout_step` as their ``step_fn`` unless they declare their own step; other tasks set ``compute_final_obs``.

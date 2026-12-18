@@ -228,8 +228,9 @@ observation under each split's ``isaaclab`` section:
      group: metrics
      key: success
 
-The adapter enables ``compute_final_obs`` and reads success from pre-reset
-``info["final_obs"]``; policy observations still belong to the reset episode.
+The adapter declares a step that keeps terminal observations, unless the task
+declares its own, and reads success from pre-reset ``info["final_obs"]``; policy
+observations still belong to the reset episode.
 Both success metrics preserve the first completed episode's result through the
 action chunk. Timeouts alone are not wins; missing terminal data raises an error.
 Capturing terminal observations adds one observation computation on reset steps;

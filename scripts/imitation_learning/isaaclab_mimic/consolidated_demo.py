@@ -75,12 +75,12 @@ import gymnasium as gym
 import numpy as np
 import torch
 
-from isaaclab.envs import step_without_reset
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
     record_post_step,
     record_pre_step,
+    recording_step,
 )
 from isaaclab.utils.datasets import DatasetExportMode, EpisodeRecorder, EpisodeRecorderCfg, HDF5DatasetFileHandler
 
@@ -339,7 +339,7 @@ def main():
 
     # data generator is in charge of resetting the environment
     env_cfg.terminations = None
-    env_cfg.step_fn = step_without_reset
+    env_cfg.step_fn = recording_step
 
     env_cfg.observations.policy.concatenate_terms = False
 

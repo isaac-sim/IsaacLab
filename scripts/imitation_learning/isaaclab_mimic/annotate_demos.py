@@ -62,12 +62,12 @@ from typing import TYPE_CHECKING
 import gymnasium as gym
 import torch
 
-from isaaclab.envs import step_without_reset
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
     record_post_step,
     record_pre_step,
+    recording_step,
 )
 from isaaclab.managers import TerminationTermCfg
 from isaaclab.utils.datasets import EpisodeData, EpisodeRecorder, EpisodeRecorderCfg, HDF5DatasetFileHandler
@@ -149,7 +149,7 @@ def main():
 
         # Disable all termination terms
         env_cfg.terminations = None
-        env_cfg.step_fn = step_without_reset
+        env_cfg.step_fn = recording_step
 
         recorder_cfg = EpisodeRecorderCfg()
         recorder_cfg.dataset_export_dir_path = output_dir

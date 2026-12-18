@@ -105,15 +105,12 @@ class WarpFrontend:
     # ------------------------------------------------------------------
 
     @classmethod
-    def build_env(
-        cls, env_cfg: Any, task_id: str, *, compute_final_obs: bool = False, **construct_kwargs: Any
-    ) -> gym.Env:
+    def build_env(cls, env_cfg: Any, task_id: str, **construct_kwargs: Any) -> gym.Env:
         """Construct the warp env for ``task_id`` from a stable env cfg.
 
         Args:
             env_cfg: Stable env cfg, adapted in place for the Warp runtime.
             task_id: Gym registration id, e.g. ``"Isaac-Cartpole"``.
-            compute_final_obs: Unsupported by the deprecated Warp step; use the torch frontend.
             **construct_kwargs: Forwarded to the env constructor (``render_mode``, …).
 
         Raises:
@@ -127,8 +124,6 @@ class WarpFrontend:
             FutureWarning,
             stacklevel=2,
         )
-        if compute_final_obs:
-            raise FrontendIncompatibleError("Terminal observations require the torch frontend.")
         if cls._detect_workflow(env_cfg) is Workflow.DIRECT:
             return cls._build_direct_env(env_cfg, task_id, **construct_kwargs)
         return cls._build_manager_env(env_cfg, **construct_kwargs)

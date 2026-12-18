@@ -65,6 +65,8 @@ from .config import validate_image_config
 if TYPE_CHECKING:
     import torch
 
+    from isaaclab.envs import ManagerBasedRLEnv, VecEnvStepReturn
+
 logger = logging.getLogger(__name__)
 
 _registered = False
@@ -447,6 +449,22 @@ def _register_isaaclab_envs() -> None:
     logger.debug(f"REGISTER_ISAACLAB_ENVS now contains: {list(REGISTER_ISAACLAB_ENVS.keys())}")
 
 
+def _final_obs_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
+    """Isaac Lab step that keeps the observations of the ended episodes in ``extras["final_obs"]``.
+
+    Configured success observations read their success metric from these terminal observations.
+    """
+    env.extras.pop("final_obs", None)
+    env.extras.pop("images", None)
+    env.step_physics(action)
+    terminated, truncated = env.compute_dones_and_rewards()
+    env_ids, truncated = env.env_ids_to_reset(truncated)
+    if len(env_ids) > 0:
+        env.extras["final_obs"] = env.observation_manager.compute()
+        env.reset_envs(env_ids)
+    return env.observe(), env.reward_buf, terminated, truncated, env.extras
+
+
 def _step_with_terminal_success(env, actions: torch.Tensor, auto_reset: bool) -> tuple:
     """Use RLinf's step, preserving terminal info when explicit success metrics need it."""
     if not env._isaaclab_cfg.get("success_observation"):
@@ -614,12 +632,10 @@ def _create_generic_env_wrapper(task_id: str) -> type:
                     isaaclab.app.launch_simulation(isaac_env_cfg, {"enable_cameras": True, "multi_gpu": False})
                 )
 
-                env = gym.make(
-                    self.isaaclab_env_id,
-                    cfg=isaac_env_cfg,
-                    render_mode="rgb_array",
-                    compute_final_obs=bool(self._isaaclab_cfg.get("success_observation")),
-                ).unwrapped
+                # a task that declares its own step owns its terminal observations
+                if self._isaaclab_cfg.get("success_observation") and isaac_env_cfg.step_fn is None:
+                    isaac_env_cfg.step_fn = _final_obs_step
+                env = gym.make(self.isaaclab_env_id, cfg=isaac_env_cfg, render_mode="rgb_array").unwrapped
 
                 return env, sim_app
 

@@ -35,7 +35,7 @@ reward rows before summation and episode accumulation and does not require a nam
 To zero faulted terminal observations, configure
 :func:`~isaaclab_newton.envs.mdp.zero_final_obs_on_solver_fault` as the first reset event, before any
 reset event rewrites physics state and refreshes the lazy fault query. It clears complete rows,
-including history, in ``extras["final_obs"]`` when ``compute_final_obs`` is enabled. Unflagged rows,
+including history, in ``extras["final_obs"]`` when the step captures terminal observations. Unflagged rows,
 including unrelated nonfinite values, remain unchanged. Normal reset clears the affected histories
 and the environment computes fresh observations from the reset state.
 

@@ -47,12 +47,13 @@ import torch
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
-from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg, step_without_reset
+from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.mdp.recorders import (
     get_episode_metadata,
     record_initial_state,
     record_post_step,
     record_pre_step,
+    recording_step,
 )
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 from isaaclab.managers import CommandTermCfg
@@ -451,7 +452,7 @@ def create_environment_config(
     recorder_cfg.dataset_filename = output_file_name
     recorder_cfg.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
 
-    env_cfg.step_fn = step_without_reset
+    env_cfg.step_fn = recording_step
     return env_cfg, success_term, teleop_cfg, selected_cameras, recorder_cfg
 
 

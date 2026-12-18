@@ -16,39 +16,11 @@ import torch
 
 from ..managers import CommandManager, CurriculumManager, RewardManager, TerminationManager
 from ..utils import index_fill_
-from .common import VecEnvStepReturn
+from .common import VecEnvObs, VecEnvStepReturn
 from .manager_based_env import ManagerBasedEnv
 from .manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
 
 logger = logging.getLogger(__name__)
-
-
-def step_without_reset(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepReturn:
-    """Step that leaves ended episodes unreset, for a recording workflow's :attr:`~ManagerBasedRLEnvCfg.step_fn`.
-
-    The workflow captures and exports each ended episode, then resets it.
-
-    Args:
-        env: Environment being recorded.
-        action: Batched actions with shape (num_envs, action_dim).
-
-    Returns:
-        Observations, rewards, terminated and truncated flags, and extras of the transition.
-    """
-    env.step_physics(action)
-    env.episode_length_buf += 1
-    env.common_step_counter += 1
-    env.reset_buf = env.termination_manager.compute()
-    env.reset_terminated = env.termination_manager.terminated
-    env.reset_time_outs = env.termination_manager.time_outs
-    env.reward_buf = env.reward_manager.compute(dt=env.step_dt)
-    env.command_manager.compute(dt=env.step_dt)
-    if "interval" in env.event_manager.active_terms:
-        env.event_manager.apply(mode="interval", dt=env.step_dt)
-    for recorder in env.video_recorders:
-        recorder.step()
-    env.obs_buf = env.observation_manager.compute(update_history=True)
-    return env.obs_buf, env.reward_buf, env.reset_terminated, env.reset_time_outs, env.extras
 
 
 class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
@@ -92,23 +64,14 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     cfg: ManagerBasedRLEnvCfg
     """Configuration for the environment."""
 
-    def __init__(
-        self,
-        cfg: ManagerBasedRLEnvCfg,
-        render_mode: str | None = None,
-        *,
-        compute_final_obs: bool = False,
-        **kwargs,
-    ):
+    def __init__(self, cfg: ManagerBasedRLEnvCfg, render_mode: str | None = None, **kwargs):
         """Initialize the environment.
 
         Args:
             cfg: The configuration for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-            compute_final_obs: Capture terminal observations before resets for the rollout consumer.
         """
-        self.compute_final_obs = compute_final_obs
         # -- counter for curriculum
         self.common_step_counter = 0
 
@@ -244,44 +207,65 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.extras.pop("final_obs", None)
         self.extras.pop("images", None)
         self.step_physics(action)
-        needs_visualization_step = self.sim.needs_visualization_step
+        terminated, truncated = self.compute_dones_and_rewards()
+        env_ids, truncated = self.env_ids_to_reset(truncated)
+        if len(env_ids) > 0:
+            self.reset_envs(env_ids)
+        return self.observe(), self.reward_buf, terminated, truncated, self.extras
 
+    def compute_dones_and_rewards(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Advance the episode counters, then compute the terminations and rewards of the step.
+
+        Returns:
+            The terminated and the timed-out flags. Shape is (num_envs,).
+        """
         self.episode_length_buf += 1  # step in current episode (per env)
         self.common_step_counter += 1  # total step (common for all envs)
-        # -- check terminations
         self.reset_buf = self.termination_manager.compute()
         self.reset_terminated = self.termination_manager.terminated
         self.reset_time_outs = self.termination_manager.time_outs
         self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
+        return self.reset_terminated, self.reset_time_outs
 
-        # External truncations belong to the transition, not the task outcomes used during reset.
-        truncated = self.reset_time_outs
-        # Resolve automatic and visualizer-requested resets before capturing or changing state.
+    def env_ids_to_reset(self, truncated: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Select the environments whose episodes ended, or every environment when a visualizer requested a reset.
+
+        Args:
+            truncated: The truncated flags of the step. Shape is (num_envs,).
+
+        Returns:
+            The indices of the environments to reset, and the truncated flags, which a requested reset sets for the
+            episodes that had not ended.
+        """
         if self.sim.consume_reset_request():
-            truncated = truncated | ~self.reset_buf
-            reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
-        else:
-            reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
-        if len(reset_env_ids) > 0:
-            if self.compute_final_obs:
-                self.extras["final_obs"] = self.observation_manager.compute()
-            self._reset_idx(reset_env_ids)
-            self.sim.forward()
-            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
+            return torch.arange(self.num_envs, device=self.device, dtype=torch.int32), truncated | ~self.reset_buf
+        return self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int(), truncated
 
+    def reset_envs(self, env_ids: torch.Tensor) -> None:
+        """Reset the environments ``env_ids`` within a step, and re-render the RTX sensors that observe them.
+
+        Args:
+            env_ids: The indices of the environments to reset.
+        """
+        self._reset_idx(env_ids)
+        self.sim.forward()
+        if self.render_enabled and self.sim.needs_visualization_step and self.has_rtx_sensors:
+            for _ in range(self.cfg.num_rerenders_on_reset):
+                self.sim.step_visualization()
+
+    def observe(self) -> VecEnvObs:
+        """Update the commands and interval events, advance the video recorders, and compute the observations.
+
+        Returns:
+            The observations, after the resets of the step.
+        """
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:
             self.event_manager.apply(mode="interval", dt=self.step_dt)
-        # -- advance video recorders (after render and resets, before final obs)
         for recorder in self.video_recorders:
             recorder.step()
-        # -- compute observations
-        # note: done after reset to get the correct observations for reset envs
         self.obs_buf = self.observation_manager.compute(update_history=True)
-
-        return self.obs_buf, self.reward_buf, self.reset_terminated, truncated, self.extras
+        return self.obs_buf
 
     def render(self, recompute: bool = False) -> np.ndarray | None:
         """Run rendering without stepping through the physics.

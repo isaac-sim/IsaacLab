@@ -293,7 +293,7 @@ class TerminationsCfg:
 class DrLegsHoldPoseEnvCfg(ManagerBasedRLEnvCfg):
     """DR Legs hold-pose environment."""
 
-    class_type: type | str = "{DIR}.dr_legs_env:DrLegsRLEnv"
+    step_fn = "{DIR}.dr_legs_env:dr_legs_step"
     scene: HoldPoseSceneCfg = HoldPoseSceneCfg(num_envs=_NUM_ENVS, env_spacing=2.0)
     observations: ObservationsCfg = ObservationsCfg()
     actions: DrLegsActionsCfg = DrLegsActionsCfg()
