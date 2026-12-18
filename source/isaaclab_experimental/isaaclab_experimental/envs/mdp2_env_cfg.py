@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -19,7 +21,6 @@ from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, TaskCfg
-from isaaclab_experimental.mdp2.config import group_terms
 
 
 class Step(enum.Enum):
@@ -105,7 +106,7 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
 
     def play_mode(self) -> None:
         """Adjust the configuration for playing a trained policy, as MDP1 does: at most 50 worlds, and observations
-        without noise. The task becomes its dictionary form. The play scripts call it; tasks may extend it."""
+        without noise. The play scripts call it; tasks may extend it."""
         # A split with a number of worlds per subtask needs all of them.
         if not splits_by_count(self.task):
             self.scene.num_envs = min(self.scene.num_envs, 50)
@@ -118,18 +119,21 @@ def splits_by_count(task: TaskCfg) -> bool:
 
 
 def _without_observation_noise(task: TaskCfg) -> TaskCfg:
-    """Return the dictionary form of a task, see :meth:`TaskCfg.to_task_cfg`, whose observations and those of its
-    subtasks have no noise; the uses it shares with others are not changed."""
+    """Return a copy of a task and its subtasks whose observations have no noise; the uses it shares with others are
+    not changed. Config classes are copied without running their ``__post_init__``, which could set noise again."""
 
-    def strip(task: TaskCfg) -> None:
-        for group in task.observations.values():
-            terms, _ = group_terms(group)
-            for name, use in terms.items():
-                if isinstance(use, Observation):
-                    terms[name] = replace(use, noise=None)
-        for subtask in task.subtasks.values():
-            strip(subtask)
+    def without_noise(value):
+        if isinstance(value, Observation):
+            return replace(value, noise=None)
+        if isinstance(value, dict):
+            return {name: without_noise(item) for name, item in value.items()}
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            value = copy.copy(value)
+            for f in dataclasses.fields(value):
+                setattr(value, f.name, without_noise(getattr(value, f.name)))
+        return value
 
-    task = task.to_task_cfg()
-    strip(task)
+    task = copy.copy(task)
+    task.observations = without_noise(task.observations)
+    task.subtasks = {name: _without_observation_noise(subtask) for name, subtask in task.subtasks.items()}
     return task

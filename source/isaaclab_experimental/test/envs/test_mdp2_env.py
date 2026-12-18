@@ -1087,7 +1087,9 @@ def test_play_mode_removes_observation_noise_and_keeps_each_group():
             self.joint_pos.noise = noise
 
     cfg.task.observations["declared"] = Declared()
+    assert cfg.task.observations["declared"].joint_pos.noise is not None
     cfg.play_mode()
+    assert isinstance(cfg.task.observations["declared"], Declared)
     observations = cfg.task.to_task_cfg().observations
     for group, concatenate in (("policy", True), ("separate", False), ("declared", True)):
         terms, concatenated = group_terms(observations[group])

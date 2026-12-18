@@ -155,7 +155,7 @@ config concatenates its terms. Inherit from ``ObservationGroup`` to also set
 
 Each role can still be a dictionary, and ``subtasks`` stays one. The functions in :mod:`~isaaclab_experimental.mdp2.uses`
 construct ordinary term uses, so explicit bindings, tunables, noise and custom terms work in
-either style. ``compose``, ``play_mode`` and the builder work on the dictionary form, which
+either style. ``compose`` and the builder work on the dictionary form, which
 ``task.to_task_cfg()`` returns: code that reads a task's roles should call it. It shares the
 term objects with the authoring config. Make edits before building the MDP. No config lookup
 runs on a simulation step.
