@@ -40,7 +40,7 @@ query($q: String!, $cursor: String) {
       labels(first: 20) { nodes { name } }
       reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       latestReviews(first: 30) { nodes { author { login __typename } state submittedAt commit { oid } } }
-      latestOpinionatedReviews(first: 30) { nodes { author { login } state } }
+      latestOpinionatedReviews(first: 30) { nodes { author { login } state commit { oid } } }
       commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
       timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
         nodes {
@@ -71,7 +71,10 @@ def search(query: str) -> list[dict]:
         args = ["api", "graphql", "-f", f"query={SEARCH}", "-f", f"q=is:pr is:open draft:false repo:{REPO} {query}"]
         if cursor:
             args += ["-f", f"cursor={cursor}"]
-        found = json.loads(gh(args))["data"]["search"]
+        reply = json.loads(gh(args))
+        if reply.get("errors"):
+            sys.exit(f"GitHub search failed: {reply['errors'][0].get('message')}")
+        found = reply["data"]["search"]
         prs += [node for node in found["nodes"] if node]
         if not found["pageInfo"]["hasNextPage"]:
             return prs
@@ -171,17 +174,19 @@ def collect(me: str, now: datetime) -> dict[str, list[dict]]:
         # Each pending reviewer is late against their own request, not the PR's newest one.
         late = {login: entry(pr, waiting_since(pr, login), now) for login in pending}
         late = {login: e for login, e in late.items() if e["overdue"]}
-        changes = [r for r in human_reviews(pr) if r["state"] == "CHANGES_REQUESTED"]
+        # Opinionated reviews keep a changes-requested review after a re-request or a later comment.
+        changes = [r for r in pr["latestOpinionatedReviews"]["nodes"] if r["state"] == "CHANGES_REQUESTED"]
+        fixed = changes and all((r["commit"] or {}).get("oid") != head(pr).get("oid") for r in changes)
+        ask = [r["author"]["login"] for r in changes if r["author"] and r["author"]["login"] not in pending]
         item = entry(pr, None, now)
         if not pending and pr["reviewDecision"] not in ("APPROVED", "CHANGES_REQUESTED"):
             item["action"] = "request reviewers"
-        elif pr["reviewDecision"] == "CHANGES_REQUESTED":
-            # GitHub keeps the decision until the reviewer looks again, even after the fix is pushed.
-            if changes and all((r["commit"] or {}).get("oid") != head(pr).get("oid") for r in changes):
-                names = ", ".join(f"@{r['author']['login']}" for r in changes)
-                item["action"] = f"new commits since changes were requested, ask {names} to re-review"
-            else:
-                item["action"] = "address review feedback"
+        elif pr["reviewDecision"] == "CHANGES_REQUESTED" and not fixed:
+            item["action"] = "address review feedback"
+        elif pr["reviewDecision"] == "CHANGES_REQUESTED" and ask:
+            item["action"] = (
+                f"new commits since changes were requested, ask {', '.join('@' + a for a in ask)} to re-review"
+            )
         elif item["ci"] in FAILING:
             item["action"] = "fix failing CI"
         elif pr["reviewDecision"] == "APPROVED" and item["ci"] == "SUCCESS":
@@ -223,6 +228,7 @@ def main() -> None:
         out += [line(e) for e in items] or ["Nothing waiting."]
     text = "\n".join(out) + "\n"
     if args.output:
+        args.output.expanduser().parent.mkdir(parents=True, exist_ok=True)
         args.output.expanduser().write_text(text, encoding="utf-8")
     else:
         sys.stdout.write(text)
