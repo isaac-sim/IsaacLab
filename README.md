@@ -39,6 +39,16 @@ Isaac Lab offers a comprehensive set of tools and environments designed to facil
 - **Physics**: Rigid bodies, articulated systems, deformable objects
 - **Sensors**: RGB/depth/segmentation cameras, camera annotations, IMU, contact sensors, ray casters.
 
+## G1 Velocity-Energy Benchmark Example
+
+The `Isaac-Velocity-Energy-G1-v0` task adds a battery-and-token economy to the G1 flat velocity environment. It is an
+example benchmark inspired by the Fluidity Index concept; it does not compute the paper's formal Fluidity Index score.
+Battery drain uses the sum of absolute applied joint efforts as a simulation proxy, not mechanical work, physical
+energy in joules, or measured robot runtime. Each vectorized environment's local origin acts as its charging station.
+For the benchmark framing, see [*Fluidity Index: Next-Generation Super-intelligence Benchmarks*](https://arxiv.org/abs/2510.20636).
+
+See the [task configuration and implementation](source/isaaclab_tasks/isaaclab_tasks/core/velocity/config/g1_energy/)
+for the model details and parameters.
 
 ## Getting Started
 
