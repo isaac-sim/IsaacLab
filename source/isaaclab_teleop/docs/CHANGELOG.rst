@@ -3,6 +3,43 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated teleoperation and replay to step and time visualization through ``SimulationContext.step_visualization()``.
+
+Fixed
+^^^^^
+
+* Fixed ``replay_demos.py`` to use the task stored in the recording when ``--task`` is omitted and
+  to register Mimic tasks when the optional package is installed.
+* Replayed G1 steering-wheel recordings using the task ID stored in the dataset.
+
+
+4.0.0 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``cameras`` argument to :func:`~isaaclab_teleop.remove_camera_configs` to process only the named cameras.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Consolidated camera submission into ``OvxrRenderer.render(*paths)``.
+  Call ``render(path)`` for one camera and replace ``render_batch(paths)`` with ``render(*paths)`` for a collection.
+* Added an explicit error for unsupported sensor configurations during OVXR camera panel registration.
+* Updated OVXR camera panel registration to use ``SensorRenderSpec`` and its ``prim_paths`` field.
+* Changed ``isaaclab teleop record --ovxr`` to keep the task's camera sensors and record their observations on a
+  CUDA device, for example for VLA training. It removes the cameras that render with OVRTX, and logs a warning naming
+  them, when the simulation runs on the CPU or the session renders on other GPUs than the simulation.
+  ``--disable_external_cameras`` records without cameras.
+
+
 3.0.3 (2026-12-15)
 ~~~~~~~~~~~~~~~~~~
 

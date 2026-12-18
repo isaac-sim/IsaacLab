@@ -272,7 +272,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         goal_marker.visualize(ee_target_pose_w[:, 0:3], ee_target_pose_w[:, 3:7])
 
         # perform step
-        sim.step(render=True)
+        sim.step(visualize=True)
         # update robot buffers
         robot.update(sim_dt)
         # update buffers

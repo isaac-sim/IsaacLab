@@ -333,7 +333,7 @@ def _mirror_path(url: str, download_dir: str | None = None) -> str:
 
 
 def unmirror_file_path(path: str) -> str:
-    """Maps a locally cached asset copy back to the URL it was downloaded from.
+    """Maps a local copy of an asset back to its source.
 
     :func:`retrieve_file_path` hands callers a local copy of a remote asset, so a stage built
     from one records a path that only resolves on the machine holding the cache. An export of
@@ -347,10 +347,11 @@ def unmirror_file_path(path: str) -> str:
         path: Local filesystem path, typically an asset path read from a USD layer.
 
     Returns:
-        The URL the copy was cached from, or ``""`` when this process did not cache it.
+        The URL the copy was cached from, or the local layer a temporary copy was rewritten from, or ``""``
+        when this process did not make the copy or kept it in a download directory.
     """
-    source, _ = _ASSET_SOURCES.get(os.path.abspath(path), ("", None))
-    return source if _is_remote_path(source) else ""
+    source, kept_dir = _ASSET_SOURCES.get(os.path.abspath(path), ("", None))
+    return source if _is_remote_path(source) or not kept_dir else ""
 
 
 def _remote_fingerprint(url: str) -> dict | None:

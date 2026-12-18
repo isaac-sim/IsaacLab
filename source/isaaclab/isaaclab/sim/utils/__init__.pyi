@@ -42,6 +42,7 @@ __all__ = [
     "resolve_matching_prims_from_source",
     "find_matching_prim_paths",
     "find_global_fixed_joint_prim",
+    "get_body_colliders",
     "has_deformable_body_api",
     "has_deformable_curve_api",
     "add_labels",
@@ -113,6 +114,7 @@ from .queries import (
     resolve_matching_prims_from_source,
     find_matching_prim_paths,
     find_global_fixed_joint_prim,
+    get_body_colliders,
     has_deformable_body_api,
     has_deformable_curve_api,
 )

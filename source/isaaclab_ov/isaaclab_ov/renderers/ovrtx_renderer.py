@@ -83,7 +83,6 @@ from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_li
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
-    create_camera_transforms_kernel,
     create_lidar_transforms_kernel,
     create_marker_transforms_kernel,
     extract_all_tiles_kernel,
@@ -108,7 +107,14 @@ from isaaclab_ov.stage import (
 )
 
 from ..ovstage_compat import usd_population
-from .ovrtx_compat import requires_ovstage, uses_ovrtx_08, validate_ovrtx_installation, validate_ovrtx_stage_route
+from .ovrtx_compat import (
+    CameraPoseWriter,
+    ovrtx_1_0_renderer_config,
+    requires_ovstage,
+    uses_ovrtx_08,
+    validate_ovrtx_installation,
+    validate_ovrtx_stage_route,
+)
 
 # OVRTX 1.0 drops renderer-owned scene bindings; it renders only from an attached OVStage.
 if TYPE_CHECKING or not requires_ovstage():
@@ -342,21 +348,6 @@ class OVRTXBackend:
         if dependency.exists():
             with contextlib.suppress(OSError):
                 ctypes.CDLL(str(dependency))
-        # Select the simulation's CUDA device for rendering, matching Kit's ``activeCudaGpus`` setting.
-        sim_device = wp.get_device(cfg.device)
-        native_cfg = RendererConfig(
-            active_cuda_gpus=str(sim_device.ordinal) if sim_device.is_cuda else None,
-            log_file_path=cfg.log_file_path,
-            log_level=cfg.log_level,
-            motion_bvh=cfg.motion_bvh,
-            read_gpu_transforms=cfg.read_gpu_transforms,
-            keep_system_alive=True,
-            suppress_deprecation_warnings=True,
-            texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
-            enable_minimal=True,
-            enable_realtimepathtracing=not cfg._minimal_only,
-            enable_pathtracing=not cfg._minimal_only,
-        )
         self.next_camera_id = 0
         if not cfg.use_ovstage:
             # Prepared by clone dispatch, consumed after camera overrides are authored.
@@ -364,21 +355,42 @@ class OVRTXBackend:
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
-        started = _started_native_cfg
-        if started is not None and any(
-            getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
-        ):
-            # OVRTX keeps an earlier engine's modes after it closes. A renderer that omits the modes inherits them,
-            # and destroying it without keep-alive releases them.
-            release_cfg = dataclasses.replace(started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS))
-            Renderer(release_cfg).destroy()
-        # Redirection may initialize the native library and must use the same settings.
-        redirect_shader_cache(native_cfg)
-        if not cfg.log_to_terminal:
-            # OVRTX reads the terminal level once, when the first renderer of the process starts.
-            acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
-        self.renderer = Renderer(native_cfg)
-        _started_native_cfg = native_cfg
+        # Select the simulation's CUDA device for rendering. CPU simulations use OVRTX's default.
+        sim_device = wp.get_device(cfg.device)
+        active_cuda_gpus = str(sim_device.ordinal) if sim_device.is_cuda else None
+        with ovrtx_1_0_renderer_config(cfg, active_cuda_gpus) as native_cfg:
+            uses_combined_config = native_cfg is None
+            if uses_combined_config:
+                native_cfg = RendererConfig(
+                    active_cuda_gpus=active_cuda_gpus,
+                    log_file_path=cfg.log_file_path,
+                    log_level=cfg.log_level,
+                    motion_bvh=cfg.motion_bvh,
+                    read_gpu_transforms=cfg.read_gpu_transforms,
+                    keep_system_alive=True,
+                    suppress_deprecation_warnings=True,
+                    texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
+                    enable_minimal=True,
+                    enable_realtimepathtracing=not cfg._minimal_only,
+                    enable_pathtracing=not cfg._minimal_only,
+                )
+                started = _started_native_cfg
+                if started is not None and any(
+                    getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
+                ):
+                    # A renderer that omits the modes inherits them. Destroying it without keep-alive releases them.
+                    release_cfg = dataclasses.replace(
+                        started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS)
+                    )
+                    Renderer(release_cfg).destroy()
+            # On older wheels the settings extension initializes the native library using this config.
+            redirect_shader_cache(native_cfg)
+            if not cfg.log_to_terminal:
+                # OVRTX reads the terminal level once, when the first renderer of the process starts.
+                acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
+            self.renderer = Renderer(native_cfg)
+            if uses_combined_config:
+                _started_native_cfg = native_cfg
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -705,6 +717,7 @@ class OVRTXRenderer(BaseRenderer):
         self._device = str(self._warp_device)
         self._lidar_render_data: dict[str, OVRTXLidarRenderData] = {}
         self._camera_render_data: dict[str, OVRTXCameraRenderData] = {}
+        self._camera_poses = CameraPoseWriter()
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
         self.marker_groups: Iterable = ()
@@ -1447,25 +1460,7 @@ class OVRTXRenderer(BaseRenderer):
             self._add_render_products(render_data, spec)
             if self.backend.cfg.use_ovstage:
                 render_data.camera_xform_binding = render_data.resources.enter_context(self.scene.query(camera_paths))
-                self.scene.stage.write_attribute(
-                    render_data.camera_xform_binding,
-                    "omni:resetXformStack",
-                    ordinal=self.scene.ordinal,
-                    tensors=np.full(spec.num_instances, True, dtype=np.bool_),
-                    is_array=False,
-                ).wait()
-                if camera_partitions:
-                    self.scene.stage.write_attribute(
-                        render_data.camera_xform_binding,
-                        "omni:scenePartition",
-                        ordinal=self.scene.ordinal,
-                        tensors=np.array(
-                            [self.scene.paths.intern_token(partition).raw_id for partition in camera_partitions],
-                            dtype=np.uint64,
-                        ),
-                        is_array=False,
-                        semantic=ovstage.AttributeSemantic.TOKEN_ID,
-                    ).wait()
+                self._camera_poses.initialize_binding(self.scene, render_data, camera_partitions)
             else:
                 render_data.camera_xform_binding = self.backend.renderer.bind_attribute(
                     prim_paths=camera_paths,
@@ -2150,28 +2145,14 @@ class OVRTXRenderer(BaseRenderer):
     ) -> None:
         """Update camera poses using the camera's reusable conversion buffers."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
-        binding = data.camera_xform_binding
-        if binding is None:
-            return
-        stream = self._warp_device.stream
-        matrices = data.camera_writes.acquire(stream)
-        wp.launch(
-            create_camera_transforms_kernel, len(matrices), [positions, orientations, matrices], device=self._device
+        self._camera_poses.update(
+            data,
+            positions,
+            orientations,
+            scene=self.scene if self.backend.cfg.use_ovstage else None,
+            warp_device=self._warp_device,
+            asynchronous=self.cfg.async_rendering,
         )
-        if self.backend.cfg.use_ovstage:
-            self.scene.stage.write_attribute(
-                binding,
-                "omni:xform",
-                ordinal=self.scene.ordinal,
-                tensors=xform_tensor_from_warp(matrices),
-                is_array=False,
-                semantic=ovstage.AttributeSemantic.MATRIX,
-                cuda_stream=stream.cuda_stream or 1,
-            ).wait()
-        else:
-            operation = data.camera_writes.submit(binding, matrices, stream)
-            if not self.cfg.async_rendering:
-                operation.wait()
 
     def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Publish calibration columns from GPU memory into the renderer-owned scene."""
@@ -2393,7 +2374,7 @@ class OVRTXRenderer(BaseRenderer):
         products = self.backend.render_products.copy()
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_rendering_dt()
+        delta_time = self._sim.get_visualization_dt()
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
@@ -2405,6 +2386,7 @@ class OVRTXRenderer(BaseRenderer):
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
+                self._camera_poses.flush(self.scene)
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
@@ -2457,10 +2439,10 @@ class OVRTXRenderer(BaseRenderer):
         try:
             self.reset(path)
         finally:
-            try:
-                data.cleanup()
-            finally:
-                del self._camera_render_data[path]
+            with contextlib.ExitStack() as resources:
+                resources.callback(self._camera_render_data.pop, path)
+                resources.callback(data.cleanup)
+                self._camera_poses.discard(data)
 
     def _add_render_products(self, render_data: OVRTXCameraRenderData, spec: SensorRenderSpec) -> None:
         """Add the render products of ``render_data`` to the scene, and render them in every later step."""

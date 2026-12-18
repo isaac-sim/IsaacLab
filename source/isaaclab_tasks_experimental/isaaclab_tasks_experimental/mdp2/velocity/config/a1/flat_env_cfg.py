@@ -18,6 +18,7 @@ from ...velocity_env_cfg import (
     FlatVelocityPhysicsCfg,
     FlatVelocitySceneCfg,
     contact_forces,
+    contact_forces_on,
     robot,
 )
 
@@ -54,6 +55,8 @@ class UnitreeA1FlatEnvCfg(FlatVelocityEnvCfg):
         _FLAT_DEFAULTS.sim, physics=FlatVelocityPhysicsCfg(newton_mjwarp=_A1_MJWARP, default=_A1_MJWARP)
     )
     scene: FlatVelocitySceneCfg = replace(
-        _FLAT_DEFAULTS.scene, robot=replace(UNITREE_A1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        _FLAT_DEFAULTS.scene,
+        robot=replace(UNITREE_A1_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
+        contact_forces=contact_forces_on("(trunk|.*_thigh|.*_calf|.*_foot)"),
     )
     task: mdp2.TaskCfg = TASK

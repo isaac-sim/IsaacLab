@@ -207,9 +207,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: evaluated once per step rather than once per physics substep
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
         steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
@@ -218,11 +217,11 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             if not self._physics_handles_actions:
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             self.recorder_manager.record_post_physics_decimation_step()
             # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -250,9 +249,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             self.recorder_manager.record_pre_reset(reset_env_ids)
             self._reset_idx(reset_env_ids)
             self.sim.forward()
-            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
+                    self.sim.step_visualization()
             self.recorder_manager.record_post_reset(reset_env_ids)
 
         self.command_manager.compute(dt=self.step_dt)
@@ -292,7 +291,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # run a rendering step of the simulator
         # if we have rtx sensors, we do not need to render again since step already rendered
         if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings
