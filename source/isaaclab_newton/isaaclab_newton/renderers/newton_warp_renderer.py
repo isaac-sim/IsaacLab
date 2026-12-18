@@ -83,8 +83,8 @@ def _update_transforms(
     output[tid] = wp.transformf(positions[tid], orientations[tid] * wp.quatf(0.5, -0.5, -0.5, 0.5))
 
 
-class RenderData:
-    # Back-compat alias for callers of ``RenderData.OutputNames``.
+class NewtonCameraRenderData:
+    # Back-compat alias for callers of ``NewtonCameraRenderData.OutputNames``.
     OutputNames = RenderBufferKind
 
     # Pixel outputs and their Newton dtypes; Newton writes the camera buffers in place.
@@ -127,7 +127,7 @@ class RenderData:
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
-        self.outputs = RenderData.CameraOutputs()
+        self.outputs = NewtonCameraRenderData.CameraOutputs()
         self._depth_dests: dict[str, wp.array] = {}
         self._seg_dests: dict[str, tuple[wp.array, NewtonSegmentationMapping]] = {}
         self.width = spec.cfg.width
@@ -267,12 +267,12 @@ class RenderData:
 class NewtonWarpRenderer(BaseRenderer):
     """Newton tiled camera renderer, ray traced with Warp or, for :class:`NewtonOptixRendererCfg`, OptiX."""
 
-    RenderData = RenderData
+    RenderData = NewtonCameraRenderData
 
     def __init__(self, cfg: NewtonWarpRendererCfg, *, sim: SimulationContext):
         """Pre-physics initialization."""
         super().__init__(cfg, sim=sim)
-        self._camera_render_data: dict[str, RenderData] = {}
+        self._camera_render_data: dict[str, NewtonCameraRenderData] = {}
         self.newton_sensor: SensorCamera | None = None
         # Shared, scene-static segmentation lookup builder, created lazily in ``create_render_data``.
         self._seg_mapper: NewtonSegmentationMapper | None = None
@@ -366,16 +366,18 @@ class NewtonWarpRenderer(BaseRenderer):
                     self._seg_mapper = NewtonSegmentationMapper(self.backend.model, self._sim.stage, self.cfg, plan)
                 self._seg_mapper.build_mapping(kind, bool(colorize))
 
-        render_data = RenderData(self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg)
-        far_clip = render_data.far_clip if render_data.far_clip is not None else self.cfg.max_distance
-        render_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
+        sensor_data = NewtonCameraRenderData(
+            self.backend.model, spec, seg_mapper=self._seg_mapper, renderer_cfg=self.cfg
+        )
+        far_clip = sensor_data.far_clip if sensor_data.far_clip is not None else self.cfg.max_distance
+        sensor_data.render_config = dataclasses.replace(self.newton_sensor.default_render_config, max_distance=far_clip)
         # Exposure only scales lit colour outputs, so cameras without them don't constrain the shared lights.
         if self._scene_lighting is not None and any(t in spec.cfg.data_types for t in ("rgb", "rgba", "rgb_hdr")):
             # As on OVRTX, the camera prim decides: a sensor sharing a neutral prim renders neutral whatever its mode.
             stage = self._sim.stage
             neutral = all(has_neutral_exposure(stage.GetPrimAtPath(path)) for path in spec.prim_paths)
             self._set_scene_lights(1.0 if neutral else DEFAULT_EXPOSURE)
-        self._camera_render_data[data_path] = render_data
+        self._camera_render_data[data_path] = sensor_data
 
     def _set_scene_lights(self, exposure: float) -> None:
         """Hand Newton the scene lights' USD radiance scaled by the camera exposure, which Newton does not apply.
@@ -402,11 +404,11 @@ class NewtonWarpRenderer(BaseRenderer):
                 enable_shadows=self.cfg.enable_shadows and bool(lighting.shadows.numpy()[0]),
             )
 
-    def set_camera_rays(self, render_data: str, rays: wp.array) -> None:
+    def set_camera_rays(self, sensor_data_path: str, rays: wp.array) -> None:
         """Set the ray field shared by every environment of this capture.
 
         Args:
-            render_data: Capture path passed to :meth:`create_render_data`.
+            sensor_data_path: Capture path passed to :meth:`create_render_data`.
             rays: Warp array of ``wp.vec3f`` on the camera device, shape ``(height, width, 1, 2)``.
                 The last axis holds the origin and unit direction in the OpenGL camera frame
                 (+X right, +Y up, -Z forward).
@@ -414,15 +416,15 @@ class NewtonWarpRenderer(BaseRenderer):
         If the camera has no ray buffer yet, it retains this array until cleanup. Once a buffer
         exists, each call copies into it to preserve the address used by captured renders.
         """
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+        data = get_camera_capture_data(self._camera_render_data, sensor_data_path)
         if data.camera_rays is None:
             data.camera_rays = rays
         else:
             wp.copy(data.camera_rays, rays)
 
-    def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]):
+    def set_outputs(self, sensor_data_path: str, output_data: dict[str, ProxyArray]):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
-        get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
+        get_camera_capture_data(self._camera_render_data, sensor_data_path).set_outputs(output_data)
 
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
@@ -435,18 +437,18 @@ class NewtonWarpRenderer(BaseRenderer):
 
     def update_camera(
         self,
-        render_data: str,
+        sensor_data_path: str,
         positions: ProxyArray,
         orientations: ProxyArray,
         intrinsics: ProxyArray,
     ):
         """Update camera poses and initialize the ray field on first use.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.update_camera`."""
-        get_camera_capture_data(self._camera_render_data, render_data).update(positions, orientations, intrinsics)
+        get_camera_capture_data(self._camera_render_data, sensor_data_path).update(positions, orientations, intrinsics)
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
+    def update_camera_intrinsics(self, sensor_data_path: str, intrinsics: wp.array, parameters: wp.array):
         """Regenerate the shared native ray field in place, preserving captured render pointers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
+        data = get_camera_capture_data(self._camera_render_data, sensor_data_path)
         if data._distortion is not None:
             return  # The camera retains its fixed OpenCV calibration.
         if intrinsics.shape[0] > 1:
@@ -469,11 +471,11 @@ class NewtonWarpRenderer(BaseRenderer):
             device=intrinsics.device,
         )
 
-    def render(self, *render_data: str) -> None:
+    def render(self, *sensor_data_paths: str) -> None:
         """Prepare shared scene state once and render each requested camera into its output buffers."""
-        if not render_data:
+        if not sensor_data_paths:
             return
-        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in render_data]
+        cameras = [get_camera_capture_data(self._camera_render_data, path) for path in sensor_data_paths]
         backend, provider = self.backend, self._scene_data_provider
         poses = SceneDataFormat.Transform()
         if provider.get_transforms(poses, mapping=self._transform_mapping, count=backend.model.body_count):
@@ -501,18 +503,18 @@ class NewtonWarpRenderer(BaseRenderer):
                     data.graph = pointers, graph
                 wp.capture_launch(data.graph[1])
 
-    def _launch_render(self, render_data: RenderData) -> None:
+    def _launch_render(self, sensor_data: NewtonCameraRenderData) -> None:
         """Render one camera and derive its depth aliases, HDR background and segmentation."""
-        outputs = render_data.outputs
-        depth_kinds = render_data._depth_dests.keys()
-        plane_depth = bool(depth_kinds & render_data._PLANE_DEPTH_KINDS)
-        clip_depth = self.cfg.depth_clipping_behavior == "max" and render_data.far_clip is not None
+        outputs = sensor_data.outputs
+        depth_kinds = sensor_data._depth_dests.keys()
+        plane_depth = bool(depth_kinds & sensor_data._PLANE_DEPTH_KINDS)
+        clip_depth = self.cfg.depth_clipping_behavior == "max" and sensor_data.far_clip is not None
         # Without planar depth, clearing ray depth to the far clip replaces the clipping pass.
-        clear_depth = {"clear_depth": render_data.far_clip} if clip_depth and not plane_depth else {}
+        clear_depth = {"clear_depth": sensor_data.far_clip} if clip_depth and not plane_depth else {}
         self.newton_sensor.update(
             self.backend.state_0,
-            render_data.camera_transforms,
-            render_data.camera_rays,
+            sensor_data.camera_transforms,
+            sensor_data.camera_rays,
             color_image=outputs.color_image,
             hdr_color_image=outputs.hdr_color_image,
             albedo_image=outputs.albedo_image,
@@ -520,41 +522,41 @@ class NewtonWarpRenderer(BaseRenderer):
             forward_depth_image=outputs.forward_depth_image,
             normal_image=outputs.normals_image,
             shape_index_image=outputs.shape_index_image,
-            clear_data=SensorCamera.ClearData(clear_color=render_data.clear_color, **clear_depth),
-            render_config=render_data.render_config,
+            clear_data=SensorCamera.ClearData(clear_color=sensor_data.clear_color, **clear_depth),
+            render_config=sensor_data.render_config,
         )
 
-        if outputs.hdr_color_image is not None and render_data._hdr_background_color is not None:
+        if outputs.hdr_color_image is not None and sensor_data._hdr_background_color is not None:
             wp.launch(
                 _fill_hdr_background,
                 outputs.hdr_color_image.shape,
-                [outputs.hdr_color_image, outputs.shape_index_image, render_data._hdr_background_color],
+                [outputs.hdr_color_image, outputs.shape_index_image, sensor_data._hdr_background_color],
                 device=outputs.hdr_color_image.device,
             )
 
         if plane_depth:
-            for name, dest in render_data._depth_dests.items():
-                if name in render_data._PLANE_DEPTH_KINDS and dest.ptr != outputs.forward_depth_image.ptr:
+            for name, dest in sensor_data._depth_dests.items():
+                if name in sensor_data._PLANE_DEPTH_KINDS and dest.ptr != outputs.forward_depth_image.ptr:
                     wp.copy(dest, outputs.forward_depth_image)
             # "max" replaces Newton's zero background depth with the far clip.
             if clip_depth:
-                for dest in render_data._depth_dests.values():
+                for dest in sensor_data._depth_dests.values():
                     replace_background_depth_wp(
-                        dest.reshape((*dest.shape, 1)), render_data.far_clip, device=dest.device
+                        dest.reshape((*dest.shape, 1)), sensor_data.far_clip, device=dest.device
                     )
 
-        for dest, seg_mapping in render_data._seg_dests.values():
+        for dest, seg_mapping in sensor_data._seg_dests.values():
             seg_mapping.convert_shape_index_to_output(outputs.shape_index_image, dest)
 
-    def read_output(self, render_data: str, camera_data: CameraData) -> None:
+    def read_output(self, sensor_data_path: str, camera_data: CameraData) -> None:
         """Publish segmentation metadata; pixel outputs alias the camera buffers bound in :meth:`set_outputs`.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.read_output`."""
-        camera_data.info.update(get_camera_capture_data(self._camera_render_data, render_data).segmentation_info())
+        camera_data.info.update(get_camera_capture_data(self._camera_render_data, sensor_data_path).segmentation_info())
 
-    def cleanup(self, render_data: str) -> None:
+    def cleanup(self, sensor_data_path: str) -> None:
         """Release the camera's buffers and captured query.
         See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.cleanup`."""
-        path = find_camera_capture_path(self._camera_render_data, render_data)
+        path = find_camera_capture_path(self._camera_render_data, sensor_data_path)
         if path is not None:
             self._camera_render_data.pop(path).graph = None
 
