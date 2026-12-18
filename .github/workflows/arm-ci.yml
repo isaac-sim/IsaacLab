@@ -170,10 +170,15 @@ jobs:
         # deps-cache tags accumulate; evict ones older than 14 days each run.
         evict-stale-cache: "true"
 
+    - name: Set up uv for codec inspection
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: false
+
     - name: Inspect all ARM image layers for FFmpeg and libav
       shell: bash
       run: |
-        python3 tools/check_bundled_ffmpeg.py \
+        uv run --no-project --with zstandard==0.25.0 python tools/check_bundled_ffmpeg.py \
           --image "${{ needs.config.outputs.ci_image_tag }}-arm64" \
           --output bundled-ffmpeg-arm64.json
 
@@ -269,10 +274,15 @@ jobs:
         platform: linux/arm64
         evict-stale-cache: "true"
 
+    - name: Set up uv for codec inspection
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: false
+
     - name: Inspect all ARM kit-less image layers for FFmpeg and libav
       shell: bash
       run: |
-        python3 tools/check_bundled_ffmpeg.py \
+        uv run --no-project --with zstandard==0.25.0 python tools/check_bundled_ffmpeg.py \
           --image "${{ needs.config.outputs.ci_image_tag }}-kitless-arm64" \
           --output bundled-ffmpeg-kitless-arm64.json
 

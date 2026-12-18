@@ -17,10 +17,15 @@ inputs:
 runs:
   using: composite
   steps:
+  - name: Set up uv for codec inspection
+    uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+    with:
+      enable-cache: false
+
   - name: Inspect all kit-less image layers for FFmpeg and libav
     shell: bash
     run: |
-      python3 "$GITHUB_WORKSPACE/tools/check_bundled_ffmpeg.py" \
+      uv run --no-project --with zstandard==0.25.0 python "$GITHUB_WORKSPACE/tools/check_bundled_ffmpeg.py" \
         --image "${{ inputs.image-tag }}" \
         --output "$RUNNER_TEMP/bundled-ffmpeg-${{ github.job }}-${{ runner.arch }}.json"
 
