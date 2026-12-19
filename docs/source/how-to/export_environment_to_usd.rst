@@ -73,14 +73,22 @@ Each engine imports the file from its path:
 
          import ovphysx
          import ovstage
+         import ovstage_usd
+         from ovphysx.population import physics_population_descs
          from ovphysx.samples.python_samples.schema_support import physx_schema_paths
 
-         ovstage.population.register_usd_schemas([*map(str, physx_schema_paths()), str(ovphysx.newton_schema_root())])
+         ovstage_usd.register_schemas([*map(str, physx_schema_paths()), str(ovphysx.newton_schema_root())])
          physx = ovphysx.PhysX()
          stage = ovstage.Stage("export")
-         ovstage.population.open_usd(stage, path, ordinal=1, domains=ovstage.PopulationDomain.ALL)
-         stage.advance_write_floor(ordinal=1).wait()
-         physx.wait_task(physx.attach_ovstage(stage, read_ordinal=1))
+         ovstage_usd.population.open_from_file_with_desc(
+             stage,
+             path,
+             ordinal=1,
+             time=ovstage_usd.population.DEFAULT_TIME,
+             descs=physics_population_descs(rendering=True),
+         )
+         stage.advance_write_floor(ordinal=1)
+         physx.attach_ovstage(stage, read_ordinal=1).wait()
 
    .. tab-item:: Newton
 

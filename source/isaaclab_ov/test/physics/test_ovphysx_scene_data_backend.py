@@ -240,7 +240,7 @@ def test_manager_attaches_and_releases_owned_ovstage(manager, monkeypatch, failu
     manager.backend.close()
     assert events == [
         ("stage", "isaaclab.scene"),
-        ("populate", stage, "#usda 1.0", 1, om_mod.ovstage.PopulationDomain.RENDERING, True),
+        ("populate", stage, "#usda 1.0", 1, om_mod.ovstage_usd.population.Domain.RENDERING, True),
         ("seal", 1),
         ("attach", stage, 1),
         ("wait_task", attach_task),
@@ -460,16 +460,14 @@ def test_population_respects_physics_config_and_preserves_clone_data(
         def read(path, attribute):
             with backend.query([path]) as query:
                 with backend.stage.read_attributes(
-                    query, [backend.paths.intern_token(attribute)], ovstage.OrdinalRange.latest(backend.ordinal - 1)
+                    query, [backend.paths.intern_token(attribute)], ovstage.OrdinalRange.snapshot(backend.ordinal - 1)
                 ) as result:
-                    result.wait()
                     group = result.fetch_next()
                     if group is None:
                         return None
-                    with group:
-                        column = group.columns[0]
-                        assert column.tensor_count == 1, (path, attribute)
-                        return np.array(column.array(0)).reshape(-1)
+                    column = group.attributes[0]
+                    assert column.tensor_count == 1, (path, attribute)
+                    return np.array(column.array(0)).reshape(-1)
 
         np.testing.assert_allclose(read("/World/Copy/Other", "omni:xform"), np.eye(4).reshape(-1))
         if not populate_physics:
@@ -513,6 +511,41 @@ def test_population_respects_physics_config_and_preserves_clone_data(
             read("/World/Copy/Joint", "physics:body1"),
             [backend.paths.intern_path("/World/Copy/Other").raw_id],
         )
+
+
+@pytest.mark.parametrize(
+    "populate_physics, defer_render_copies", [(False, False), (True, True)], ids=["rendering", "deferred-physics"]
+)
+def test_population_places_populated_and_copied_environment_roots(
+    populate_physics: bool, defer_render_copies: bool
+) -> None:
+    """Place environment roots from population and from copies, which receive their placement through the clone."""
+    import numpy as np
+    import ovstage
+    from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
+
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Xform.Define(stage, "/World/Prototype")
+    UsdGeom.Cube.Define(stage, "/World/Prototype/Body")
+
+    cfg = OvstageBackendCfg(populate_physics=populate_physics, defer_render_copies=defer_render_copies)
+    with closing(OvstageBackend(cfg)) as backend:
+        backend.clone_copies = [("/World/Prototype", ["/World/Copy"])]
+        backend.clone_env_paths = ["/World/Prototype", "/World/Copy"]
+        backend.clone_positions = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+        backend.populate(stage.ExportToString())
+        backend.complete_render_copies()
+
+        token = backend.paths.intern_token("omni:xform")
+        snapshot = ovstage.OrdinalRange.snapshot(backend.ordinal - 1)
+        for path, position in zip(backend.clone_env_paths, backend.clone_positions, strict=True):
+            placement = np.eye(4)
+            placement[3, :3] = position
+            with backend.query([path]) as query, backend.stage.read_attributes(query, [token], snapshot) as result:
+                (group,) = result
+                np.testing.assert_allclose(np.array(group.attributes[0].array(0)).reshape(-1), placement.reshape(-1))
 
 
 def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):

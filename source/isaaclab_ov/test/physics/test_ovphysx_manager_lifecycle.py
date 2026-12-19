@@ -123,7 +123,7 @@ def test_schema_registration_skips_providers_already_supplied_by_host(
     ]
     monkeypatch.setattr(manager_module, "physx_schema_paths", lambda: schema_paths)
     host_registrations, ovstage_registrations = [], []
-    monkeypatch.setattr(manager_module.ovstage.population, "register_usd_schemas", ovstage_registrations.append)
+    monkeypatch.setattr(manager_module.ovstage_usd, "register_schemas", ovstage_registrations.append)
     monkeypatch.setattr(
         manager_module.importlib.util, "find_spec", lambda name: SimpleNamespace(origin="/schemas/newton/__init__.py")
     )
@@ -139,7 +139,7 @@ def test_schema_registration_skips_providers_already_supplied_by_host(
     manager_module.OvPhysxManager._ensure_physx_schemas_registered()
     manager_module.OvPhysxManager._ensure_physx_schemas_registered()
 
-    assert ovstage_registrations == [[str(path) for path in schema_paths], "/schemas/newton"]
+    assert ovstage_registrations == [[*(str(path) for path in schema_paths), "/schemas/newton"]]
     assert host_registrations == ([expected_paths] if expected_paths else [])
 
 
@@ -270,45 +270,22 @@ def test_stage_reuse_drains_bindings_before_reset(monkeypatch, manager_module, m
     assert manager.backend.stage is (stage if fails else scene.stage)
 
 
-@pytest.mark.parametrize("failure", [None, "query", "write", "update"])
-def test_set_gravity_writes_and_releases_ovstage_control_resources(monkeypatch, manager, failure):
-    """Scene gravity updates must seal their ordinal and release resources on every path."""
+@pytest.mark.parametrize("failure", [None, "write", "update"])
+def test_set_gravity_writes_one_sealed_ovstage_control_update(monkeypatch, manager, failure):
+    """Scene gravity updates write both values at one sealed ordinal and keep the previous gravity on failure."""
     from isaaclab_ov.stage import OvstageBackend
 
     calls = []
     task = object()
 
-    class FakePathDictionary:
-        def create_path_list_from_strings(self, paths):
-            calls.append(("paths", paths))
-            return "physics-scene-paths"
-
-        def destroy_path_list(self, paths):
-            calls.append(("destroy_paths", paths))
-
-    class FakeQuery:
-        def __enter__(self):
-            return "physics-scene-query"
-
-        def __exit__(self, exc_type, exc_value, traceback):
-            calls.append(("release_query", "physics-scene-query"))
-
     class FakeStage:
-        def query_from_path_list(self, paths):
-            calls.append(("query", paths))
-            if failure == "query":
-                raise RuntimeError("query failed")
-            return FakeQuery()
-
-        def write_attribute(self, query, attribute, ordinal, tensors, *, is_array):
-            calls.append(("write", query, attribute, ordinal, tensors.tolist(), is_array))
+        def write_attributes(self, items, *, ordinal):
+            calls.append(("write", [(item.attribute, item.tensors.tolist(), item.targets) for item in items], ordinal))
             if failure == "write":
                 raise RuntimeError("write failed")
-            return SimpleNamespace(wait=lambda: None)
 
         def advance_write_floor(self, *, ordinal):
             calls.append(("seal", ordinal))
-            return SimpleNamespace(wait=lambda: None)
 
     class FakePhysX:
         def update_from_ovstage(self, start_ordinal, end_ordinal):
@@ -323,7 +300,6 @@ def test_set_gravity_writes_and_releases_ovstage_control_resources(monkeypatch, 
 
     scene = OvstageBackend.__new__(OvstageBackend)
     scene.stage = manager.backend.stage = FakeStage()
-    scene.paths = FakePathDictionary()
     scene.ordinal = 2
     manager.backend.scene = scene
     manager.backend.physx = FakePhysX()
@@ -333,39 +309,16 @@ def test_set_gravity_writes_and_releases_ovstage_control_resources(monkeypatch, 
         SimpleNamespace(cfg=SimpleNamespace(physics_prim_path="/World/physicsScene", gravity=(0.0, 0.0, -9.81))),
     )
     monkeypatch.setattr(manager, "_gravity", (0.0, 0.0, -9.81))
-    if failure is None:
+    with pytest.raises(RuntimeError, match=f"{failure} failed") if failure else nullcontext():
         manager.set_gravity((0.0, 0.0, -3.72))
-        expected_calls = [
-            ("paths", ["/World/physicsScene"]),
-            ("query", "physics-scene-paths"),
-            ("write", "physics-scene-query", "physics:gravityDirection", 3, [[0.0, 0.0, -1.0]], False),
-            ("write", "physics-scene-query", "physics:gravityMagnitude", 3, [pytest.approx(3.72)], False),
-            ("seal", 3),
-            ("update", 3, 3),
-            ("wait", task),
-            ("release_query", "physics-scene-query"),
-            ("destroy_paths", "physics-scene-paths"),
-        ]
-    else:
-        with pytest.raises(RuntimeError, match=f"{failure} failed"):
-            manager.set_gravity((0.0, 0.0, -3.72))
-        expected_calls = [("paths", ["/World/physicsScene"]), ("query", "physics-scene-paths")]
-        if failure in ("write", "update"):
-            expected_calls.append(
-                ("write", "physics-scene-query", "physics:gravityDirection", 3, [[0.0, 0.0, -1.0]], False)
-            )
-            if failure == "update":
-                expected_calls.extend(
-                    [
-                        ("write", "physics-scene-query", "physics:gravityMagnitude", 3, [pytest.approx(3.72)], False),
-                        ("seal", 3),
-                        ("update", 3, 3),
-                        ("wait", task),
-                    ]
-                )
-            expected_calls.append(("release_query", "physics-scene-query"))
-        expected_calls.append(("destroy_paths", "physics-scene-paths"))
-    assert calls == [("seal", 2), *expected_calls]
+    writes = [
+        ("physics:gravityDirection", [[0.0, 0.0, -1.0]], ["/World/physicsScene"]),
+        ("physics:gravityMagnitude", [pytest.approx(3.72)], ["/World/physicsScene"]),
+    ]
+    expected_calls = [("seal", 2), ("write", writes, 3)]
+    if failure != "write":
+        expected_calls += [("seal", 3), ("update", 3, 3), ("wait", task)]
+    assert calls == expected_calls
     expected_gravity = (0.0, 0.0, -3.72) if failure is None else (0.0, 0.0, -9.81)
     assert manager.get_gravity() == pytest.approx(expected_gravity)
     assert manager._sim.cfg.gravity == (0.0, 0.0, -9.81)

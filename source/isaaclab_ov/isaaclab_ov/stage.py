@@ -14,6 +14,7 @@ import contextlib
 import logging
 from collections.abc import Iterator, Sequence
 from functools import cache
+from typing import TYPE_CHECKING
 
 import numpy as np
 import ovstage
@@ -25,6 +26,9 @@ from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 from . import ovstage_compat as _ovstage_compat
+
+if TYPE_CHECKING:
+    import ovstage_usd
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +56,6 @@ def populate_stage(stage: ovstage.Stage, usda: str, *, ordinal: int, domains: in
         physics: Whether an OVPhysX consumer also needs physics data.
     """
     if physics:
-        _ovstage_compat.require_legacy_ovstage_for_ovphysx()
         population = _ovstage_compat.usd_population()
         population.open_usd_from_string_with_desc(
             stage,
@@ -293,7 +296,10 @@ class OvstageBackend:
     def commit(self) -> int:
         """Seal pending writes and return their ordinal; all consumers share the next write ordinal."""
         ordinal = self.ordinal
-        self.stage.advance_write_floor(ordinal=ordinal).wait()
+        operation = self.stage.advance_write_floor(ordinal=ordinal)
+        # OVStage 1.0 seals before returning; OVStage 0.4 returns an operation.
+        if operation is not None:
+            operation.wait()
         self.ordinal += 1
         return ordinal
 
@@ -459,7 +465,7 @@ def export_stage_to_string(
 
 
 @cache
-def _physics_population_desc() -> ovstage.population.Desc:
+def _physics_population_desc() -> ovstage_usd.population.Desc:
     from ovphysx.population import physics_population_desc
 
     return physics_population_desc()
@@ -475,6 +481,9 @@ def _apply_ovstage_copies(
     ordinal: int,
 ) -> None:
     """Apply prepared copies and placement after source hierarchy preparation."""
+    if not hasattr(stage, "write_attribute"):
+        _apply_ovstage_1_copies(stage, copies, env_paths, positions, ordinal=ordinal)
+        return
     for source, targets in copies:
         if targets:
             stage.clone(source, targets, ordinal=ordinal)
@@ -494,6 +503,37 @@ def _apply_ovstage_copies(
                 ).wait()
         finally:
             paths.destroy_path_list(path_list)
+
+
+def _apply_ovstage_1_copies(
+    stage: ovstage.Stage,
+    copies: Sequence[tuple[str, Sequence[str]]],
+    env_paths: Sequence[str],
+    positions: np.ndarray | None,
+    *,
+    ordinal: int,
+) -> None:
+    """Apply copies and placement with OVStage 1.0, which writes synchronously to named prims.
+
+    OVStage 1.0 rejects a separate write to a copied prim at its clone ordinal, so copied
+    environment roots receive their placement through the clone.
+    """
+    placements = {}
+    if positions is not None and env_paths:
+        xforms = np.tile(np.eye(4, dtype=np.float64), (len(env_paths), 1, 1))
+        xforms[:, 3, :3] = positions
+        placements = dict(zip(env_paths, xforms, strict=True))
+
+    def place(targets: list[str]) -> ovstage.WriteItem:
+        xforms = np.stack([placements.pop(target) for target in targets])
+        return ovstage.WriteItem("omni:xform", xforms, semantic=ovstage.AttributeSemantic.MATRIX, targets=targets)
+
+    for source, targets in copies:
+        if targets:
+            placed = [target for target in targets if target in placements]
+            stage.clone(source, targets, ordinal=ordinal, overrides=[place(placed)] if placed else None)
+    if placements:
+        stage.write_attributes([place(list(placements))], ordinal=ordinal)
 
 
 def _author_render_settings(stage: Usd.Stage) -> None:
