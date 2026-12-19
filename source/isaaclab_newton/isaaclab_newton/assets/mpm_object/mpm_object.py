@@ -26,7 +26,7 @@ from ..deformable_object.kernels import (
     scatter_particles,
     vec6f,
 )
-from .kernels import scatter_density
+from .kernels import mark_reset_worlds, scatter_density
 from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
@@ -73,11 +73,27 @@ class MPMObject(BaseDeformableObject):
         return self._particles_per_object
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
-        """Reset selected particle instances to their default particle state."""
-        if env_mask is not None:
-            self.write_nodal_state_to_sim_mask(self.data.default_nodal_state_w.warp, env_mask=env_mask)
-        else:
-            self.write_nodal_state_to_sim_index(self.data.default_nodal_state_w.warp, env_ids=env_ids, full_data=True)
+        """Restore the selected particles and mark their worlds as settled for sleeping."""
+        from isaaclab_newton.physics import MPMSolver
+
+        selection = self._resolve_mask(env_mask) if env_mask is not None else self._resolve_env_ids(env_ids)
+        self._write_nodal_state(self.data.default_nodal_state_w.warp, selection, full_data=True)
+
+        backend = self._backend_manager.backend
+        ops = backend.solver_ops
+        if isinstance(ops, MPMSolver) and ops.cfg.sleeping:
+            # The backend's world mask may already contain pending rigid-body writes.
+            if self._sleep_reset_mask is None:
+                self._sleep_reset_mask = wp.empty_like(backend.world_mask)
+            self._sleep_reset_mask.zero_()
+            wp.launch(
+                mark_reset_worlds,
+                dim=selection.shape[0],
+                inputs=[selection, self._particle_offsets, backend.model.particle_world],
+                outputs=[self._sleep_reset_mask],
+                device=self.device,
+            )
+            ops.reset_sleep_timers(self._sleep_reset_mask)
 
     def write_data_to_sim(self):
         """No-op; MPM particle writes are applied immediately by write methods."""
@@ -91,11 +107,7 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        ids = self._resolve_env_ids(env_ids)
-        self._scatter_to_sim(
-            nodal_state, ids, full_data, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
-        )
-        self._invalidate_caches(pos=True, vel=True)
+        self._write_nodal_state(nodal_state, self._resolve_env_ids(env_ids), full_data)
 
     def write_nodal_pos_to_sim_index(
         self,
@@ -130,11 +142,7 @@ class MPMObject(BaseDeformableObject):
         nodal_state: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        mask = self._resolve_mask(env_mask)
-        self._scatter_to_sim(
-            nodal_state, mask, True, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
-        )
-        self._invalidate_caches(pos=True, vel=True)
+        self._write_nodal_state(nodal_state, self._resolve_mask(env_mask), full_data=True)
 
     def write_nodal_pos_to_sim_mask(
         self,
@@ -201,6 +209,14 @@ class MPMObject(BaseDeformableObject):
     write_particle_state_to_sim_mask = write_nodal_state_to_sim_mask
     write_particle_pos_to_sim_mask = write_nodal_pos_to_sim_mask
     write_particle_velocity_to_sim_mask = write_nodal_velocity_to_sim_mask
+
+    def _write_nodal_state(
+        self, data: torch.Tensor | wp.array | ProxyArray, selection: wp.array, full_data: bool
+    ) -> None:
+        self._scatter_to_sim(
+            data, selection, full_data, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
+        )
+        self._invalidate_caches(pos=True, vel=True)
 
     def _scatter_to_sim(self, data, selection, full_data: bool, dtype, kernel, targets, name: str) -> None:
         """Scatter per-environment particle data into the Newton state arrays in ``targets``."""
@@ -278,6 +294,7 @@ class MPMObject(BaseDeformableObject):
         self.update(0.0)
 
     def _create_buffers(self):
+        self._sleep_reset_mask: wp.array | None = None
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self._num_instances,), dtype=wp.bool, device=self.device)
 
