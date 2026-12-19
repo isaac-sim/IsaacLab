@@ -15,7 +15,7 @@ from isaaclab_ov.cloner.replicate import _serialize_stage
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.physics.ovphysx_manager import OvPhysxManager
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics
 
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.cloner import make_clone_plan
@@ -283,6 +283,7 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
     for env_id, variant in enumerate(("cube", "sphere", "target", "target")):
         root = env_template.format(env_id)
         prim = stage.DefinePrim(root + "/Object", "Xform")
+        UsdPhysics.RigidBodyAPI.Apply(prim)
         prim.CreateAttribute("test:variant", Sdf.ValueTypeNames.String).Set(variant)
     stage.DefinePrim("/Shared/Ground", "Xform")
     independent_path = "/Support/Independent" if nested else "/Independent"
@@ -377,6 +378,33 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
             }
         assert stage.GetRootLayer().ExportToString() == before
         assert len(recipes) == 3
+
+
+@pytest.mark.parametrize("full_stage", [False, True])
+def test_native_clone_keeps_render_only_light_in_usd(full_stage):
+    """Copy lights through USD without recreating destinations owned by native physics cloning."""
+    stage = Usd.Stage.CreateInMemory()
+    body = "/World/env_0/Cube"
+    lights = ("/World/env_0/Light", body + "/Light")
+    UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Cube.Define(stage, body).GetPrim())
+    for light in lights:
+        UsdLux.SphereLight.Define(stage, light).CreateIntensityAttr(5000.0)
+    paths = (body, *lights)
+    assets = tuple(AssetBaseCfg(prim_path=path.replace("env_0", "env_[^/]+")) for path in paths)
+    plan = make_clone_plan(assets, ((0, 1, 2),), 2, env_template="/World/env_{}")
+    recipes = [(path, [path, path.replace("env_0", "env_1")], [], [0, 1], 0) for path in paths]
+
+    serialized, native = _serialize_stage(stage, recipes, full_stage=full_stage, plan=plan)
+
+    assert [source for source, *_ in native] == ([] if full_stage else [body])
+    exported = Usd.Stage.CreateInMemory()
+    assert exported.GetRootLayer().ImportFromString(serialized)
+    assert bool(exported.GetPrimAtPath("/World/env_1/Cube")) is full_stage
+    assert UsdLux.SphereLight.Get(exported, body + "/Light").GetIntensityAttr().Get() == 5000.0
+    assert bool(UsdLux.SphereLight.Get(exported, "/World/env_1/Cube/Light")) is full_stage
+    cloned_light = UsdLux.SphereLight.Get(exported, "/World/env_1/Light")
+    assert cloned_light
+    assert cloned_light.GetIntensityAttr().Get() == 5000.0
 
 
 def test_clone_export_rechecks_physics_after_source_edits():
