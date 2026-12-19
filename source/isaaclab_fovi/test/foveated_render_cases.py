@@ -289,7 +289,7 @@ def hybrid_gaze_turns_the_head_onto_the_fixation(backend: tuple):
 
     The policy pans left three full steps, then holds. The retina leads while the head turns; the head then ends on
     the commanded fixation, the retina back on the optical axis, and the camera's world axis turned with the head.
-    A reset brings the joint targets and the gaze back to the rig's default pose.
+    A reset brings the joint targets and the gaze back to the rig's default pose, and a restored head pose holds.
     """
     from isaaclab_fovi.assets import PAN_TILT_CAMERA_OFFSET, PAN_TILT_CFG
     from isaaclab_fovi.mdp import GazeActionCfg, GazeRigCfg, gaze_state
@@ -371,6 +371,18 @@ def hybrid_gaze_turns_the_head_onto_the_fixation(backend: tuple):
         env.step(torch.zeros_like(pan_left))
         targets = rig.data.joint_pos_target.torch[0, joints]
         torch.testing.assert_close(targets, torch.zeros_like(targets), atol=1e-3, rtol=0)
+
+        # reset_to restores the head only after the action reset; the camera looks along the restored mount, and the
+        # head stays there without gaze.
+        state = env.scene.get_state(is_relative=True)
+        state["articulation"]["rig"]["joint_position"][:, joints[0]] = math.radians(35.0)
+        env.reset_to(state, None, is_relative=True)
+        assert pan_deg()[2] == pytest.approx(35.0, abs=0.1)
+        for _ in range(3):
+            env.step(torch.zeros_like(pan_left))
+        head, retina, fixation = pan_deg()
+        assert head == pytest.approx(35.0, abs=0.1)
+        assert fixation == pytest.approx(35.0, abs=0.1)
     finally:
         env.close()
 

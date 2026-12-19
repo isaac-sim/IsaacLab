@@ -400,6 +400,12 @@ class BinocularGazeAction(ActionTerm):
             # Indexing the selected joints copies them, so the targets own their storage.
             self._targets = ProxyArray(wp.from_torch(self.rig.data.default_joint_pos.torch[:, self._joint_ids]))
         self._joints = wp.vec2i(*self._joint_ids)
+        if self._mode_code == HYBRID:
+            # The head keeps turning through each step's physics; each eye holds its line of sight against it until
+            # the next step re-aims the version, where its renderer can.
+            for eye in (left, right):
+                if eye.turns_pose_by_gaze:
+                    eye.hold_gaze()
         self.reset()
 
     @property
@@ -538,8 +544,13 @@ class BinocularGazeAction(ActionTerm):
             )
         launch.set_dim(count)
         launch.launch(warp_stream(self.device))
-        left.set_gaze_angles(left.gaze_angles.torch)
-        right.set_gaze_angles(right.gaze_angles.torch)
+        for eye in (left, right):
+            if eye.holds_gaze:
+                # A reset environment looks along its mount, which reset_to restores only after this, until its next
+                # step; the others keep the line of sight they hold.
+                eye.release_gaze(self._reset_ids.torch[:count] if indexed else None)
+            else:
+                eye.set_gaze_angles(eye.gaze_angles.torch)
 
     def head_and_target(self) -> ProxyArray:
         """The head's measured (tilt, pan) and the (tilt, pan) its joint targets command, in field radii, shape
