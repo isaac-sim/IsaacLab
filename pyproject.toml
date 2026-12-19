@@ -80,6 +80,8 @@ dependencies = [
     # rc2 added ConfigStore replace=True and rc3 the instantiate() security fix; switch to stable 1.4 when released.
     "hydra-core>=1.4.0rc3",
     "h5py>=3.15.0",
+    "pandas",
+    "pydantic>=2,<3",
     "packaging",
     "rich",
     "tqdm>=4.67.1",
