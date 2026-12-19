@@ -216,7 +216,7 @@ runs:
         ARG IMAGE_USER
         USER root
         RUN uv pip install --no-cache --python ${VIRTUAL_ENV}/bin/python \
-              pytest pytest-mock junitparser flaky "coverage>=7.6.1" "pydantic>=2,<3" pandas
+              pytest pytest-mock junitparser flaky "coverage>=7.6.1"
         USER ${IMAGE_USER}
         DOCKERFILE
 
