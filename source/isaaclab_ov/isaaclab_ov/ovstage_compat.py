@@ -49,16 +49,6 @@ def check_wheel_requirements(package: str, dependencies: set[str]) -> None:
             )
 
 
-def require_legacy_ovstage_for_ovphysx() -> None:
-    """Reject the unsupported OVPhysX and OVStage 1.x pairing."""
-    version = installed_version("ovstage")
-    if version is not None and version.major >= 1:
-        raise ValueError(
-            f"OVPhysX is unsupported with ovstage {version}. "
-            "Use Newton with the OV 1.0 wheels, or run OVPhysX in the pinned Isaac Lab environment."
-        )
-
-
 def rendering_domain() -> int:
     """Return the default population domain without importing the split USD wheel."""
     import ovstage
