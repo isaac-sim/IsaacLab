@@ -120,7 +120,7 @@ def _begin_reset(mdp: MDP, call: Call) -> None:
     mask = call.mask.torch
     if mdp.episode_streams:
         arrays = call.state.arrays
-        numbers = arrays["episode_number"].torch, arrays["next_episode_number"].torch
+        numbers = call.state.episode_number.torch, call.state.next_episode_number.torch
         rng.restart(arrays["rng"].torch, arrays["rng_keys"].torch, *numbers, mask)
     rng.advance(call.state.rng.torch, mask)
     call.state.episode_length.torch.masked_fill_(mask, 0)
