@@ -2490,11 +2490,10 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, 
         for frame in range(1, 5):
             sim.simulation_time = frame * 0.02
             positions = torch.tensor([[(frame - 4) * 0.2, 0, 5]], device="cuda:0")
-            renderer.update_camera(
+            renderer.update_sensor_pose(
                 path,
                 ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)),
                 ProxyArray(wp.from_torch(quats, dtype=wp.quatf)),
-                None,
             )
             renderer.render(path)
             renderer.read_output(path, data)
