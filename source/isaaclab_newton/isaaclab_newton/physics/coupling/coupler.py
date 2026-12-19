@@ -223,12 +223,26 @@ def _validate_resolved_entries(
     cfg: CouplerCfg,
     active_proxy_destinations: set[str] | None = None,
 ) -> None:
-    """Reject entries that neither own nor receive model elements."""
+    """Check that every entry owns or receives model elements and supports the coupled world mask."""
     active_proxy_destinations = active_proxy_destinations or set()
     for entry in entries:
         owns_any = any((entry.bodies, entry.particles, entry.joints, entry.shapes))
         if not owns_any and entry.config.name not in active_proxy_destinations:
             raise ValueError(f"CouplerEntryCfg {entry.config.name!r} neither owns nor receives any model elements.")
+
+        # Newton broadcasts every coupled reset to all entries. Only point-based warm starts can be
+        # cleared per world on a shared MPM grid, even when the rheology warm start is disabled.
+        solver = entry.config.solver_cfg
+        if (
+            isinstance(solver, MPMSolverCfg)
+            and model.world_count > 1
+            and not solver.separate_worlds
+            and not (solver.collider_basis.startswith("pic") and solver.strain_basis.startswith("pic"))
+        ):
+            raise ValueError(
+                f"CouplerEntryCfg {entry.config.name!r} cannot reset grid-backed MPM warm starts per world on a"
+                " shared grid. Set separate_worlds=True or use pic bases for both collider_basis and strain_basis."
+            )
 
     if isinstance(cfg, CouplerProxyCfg):
         _validate_no_cross_entry_proxy_joints(model, {entry.config.name: entry for entry in entries})

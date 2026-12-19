@@ -293,17 +293,19 @@ Dense grids and unbounded grids run without capture.
 Resets
 ^^^^^^
 
-With the MPM solver alone, automatic asset resets leave solver history
-untouched, because worlds that share one grid cannot have their history reset
-individually. Under a coupler, automatic resets go through the coupled
-solver's reset, which passes the per-world reset mask to every entry, including
-the MPM entry.
+For independent grids (``separate_worlds=True``), Newton resets solver
+history in the selected worlds after forward kinematics. This gives each
+collider its new pose before the next step. Writing particle state also
+resets strain, stress and plastic deformation in those worlds. Franka Pour
+uses this path when MDP2 commits a reset. A single MPM world resets outside
+CUDA graphs.
 
-MDP2 tasks such as Franka Pour use independent MPM worlds
-(``separate_worlds=True``). After committing the reset state, MDP2 calls
-:func:`~isaaclab_newton.physics.reset_mpm_solver_state` to clear MPM history
-for the resetting worlds. In a coupled run, this also resets the coupled
-solver's history.
+A standalone MPM solver with several worlds on one grid retains their
+history across automatic resets. A coupler passes the reset mask to every
+entry. If a coupled MPM entry stores strain or collider warm starts on the
+grid, use ``separate_worlds=True`` for multi-world runs. Only entries with
+both ``strain_basis`` and ``collider_basis`` set to particle bases such as
+``"pic27"`` can share a grid across worlds in a coupler.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material
 references and adjust stiffness, cohesion, friction, and hardening on a

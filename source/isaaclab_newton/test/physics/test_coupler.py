@@ -40,7 +40,6 @@ from isaaclab_newton.physics.coupling import (
     CouplerSolver,
     coupler,
 )
-from isaaclab_newton.physics.mpm_solver import MPMWorldReset
 from isaaclab_newton.physics.newton_builder import create_builder, register_builder_attributes, usd_schema_resolvers
 from isaaclab_newton.physics.newton_solver import NewtonSolver
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub, solver_driver
@@ -570,38 +569,50 @@ def test_nested_solver_scopes_mujoco_joint_properties(entry_solver_cfg, expected
     assert model.joint_damping.numpy()[-1] == pytest.approx(expected_damping)
 
 
+@pytest.mark.parametrize(("collider", "strain"), [("pic27", "P0"), ("S2", "pic27")])
+def test_coupled_mpm_rejects_grid_warm_starts_on_a_shared_grid(monkeypatch, collider, strain):
+    """Either grid-backed field would make a masked reset fail inside Newton."""
+    cfg = MPMSolverCfg(collider_basis=collider, strain_basis=strain)
+    entry = CouplerEntryCfg(name="sand", solver_cfg=cfg, all_particles=True, in_place=True)
+    monkeypatch.setattr(CouplerSolver, "build_coupled", lambda *args: object())
+    with pytest.raises(ValueError, match="sand.*separate_worlds=True"):
+        CouplerSolver(CouplerProxyCfg(entries=[entry]), _FakeModel(world_count=2), _NG)
+
+
 @pytest.mark.parametrize(
-    ("entry", "world_count", "mask_values", "expected"),
+    ("solver_cfg", "world_count", "mask_values", "expected"),
     [
-        (CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True), 1, [True, False], "all"),
-        (CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True), 1, [False, False], None),
-        (CouplerEntryCfg(name="mpm", solver_cfg=MPMSolverCfg(), in_place=True), 2, [True, False, False], "mask"),
-        (CouplerEntryCfg(name="rigid", solver_cfg=XPBDSolverCfg()), 1, [True, False], "mask"),
+        (MPMSolverCfg(), 1, [True, False], "all"),
+        (MPMSolverCfg(), 1, [False, False], None),
+        (MPMSolverCfg(separate_worlds=True), 2, [True, False, False], "mask"),
+        (MPMSolverCfg(collider_basis="pic27", strain_basis="pic27"), 2, [True, False, False], "mask"),
+        (XPBDSolverCfg(), 1, [True, False], "mask"),
     ],
-    ids=["single_mpm_world", "unselected_mpm_world", "mpm_worlds", "rigid_world"],
+    ids=["single_mpm_world", "unselected_mpm_world", "mpm_worlds", "shared_point_bases", "rigid_world"],
 )
-def test_coupled_reset_follows_forward_kinematics(monkeypatch, entry, world_count, mask_values, expected):
+def test_coupled_reset_follows_forward_kinematics(monkeypatch, solver_cfg, world_count, mask_values, expected):
     """Entries reset after FK, so MPM colliders record their authored poses. A single MPM world resets whole."""
     calls = []
     monkeypatch.setattr(NewtonSolver, "eval_fk", lambda self, state, world_mask, fk_mask: calls.append("fk"))
     mask = wp.array(mask_values, dtype=wp.bool, device="cpu")
     native = SimpleNamespace(
-        model=SimpleNamespace(world_count=world_count, device=wp.get_device("cpu")),
         reset=lambda state, world_mask=None, flags=None: calls.append(("all" if world_mask is None else "mask", flags)),
     )
-    driver = solver_driver(CouplerSolver, CouplerProxyCfg(entries=[entry]), native)
-    driver.world_reset = MPMWorldReset(native, native.model) if driver.has_mpm_entry else None
+    monkeypatch.setattr(CouplerSolver, "build_coupled", lambda *args: native)
+    is_mpm = isinstance(solver_cfg, MPMSolverCfg)
+    entry = CouplerEntryCfg(name="entry", solver_cfg=solver_cfg, all_particles=True, in_place=is_mpm)
+    driver = CouplerSolver(CouplerProxyCfg(entries=[entry]), _FakeModel(world_count=world_count), _NG)
 
     driver.reset(None, mask)
     driver.eval_fk(None, mask, None)
     driver.reset_particle_history(None, mask)
 
     resets = [] if expected is None else [(expected, 0)]
-    if expected is not None and driver.has_mpm_entry:
+    if expected is not None and is_mpm:
         resets.append((expected, StateFlags.PARTICLE))
     assert calls == ["fk", *resets]
     # Resetting a single MPM world synchronizes, so the writes that request it run outside graphs.
-    assert driver.supports_reset_capture() is not (driver.has_mpm_entry and world_count == 1)
+    assert driver.supports_reset_capture() is not (is_mpm and world_count == 1)
 
 
 @pytest.mark.parametrize(

@@ -96,7 +96,11 @@ class MPMSolverCfg(NewtonSolverCfg):
     """
 
     separate_worlds: bool = False
-    """Whether each Newton world uses an independent local MPM grid environment."""
+    """Whether each Newton world uses an independent local MPM grid.
+
+    Enable this for independent resets. Multi-world couplers require it unless both
+    :attr:`strain_basis` and :attr:`collider_basis` use particle bases such as ``"pic27"``.
+    """
 
     transfer_scheme: Literal["apic", "pic"] = "apic"
     """Particle-grid transfer scheme."""
