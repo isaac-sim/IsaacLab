@@ -7,10 +7,33 @@ isaaclab_contrib.sensors
 
   .. autosummary::
 
+    SpatialRTCamera
+    SpatialRTCameraCfg
+    SpatialRTCameraData
     VisuoTactileSensor
     VisuoTactileSensorCfg
     VisuoTactileSensorData
     GelSightRenderCfg
+
+
+SpatialRT Camera
+----------------
+
+.. autoclass:: SpatialRTCamera
+    :members:
+    :inherited-members:
+    :show-inheritance:
+
+.. autoclass:: SpatialRTCameraData
+    :members:
+    :inherited-members:
+    :exclude-members: __init__
+
+.. autoclass:: SpatialRTCameraCfg
+    :members:
+    :inherited-members:
+    :show-inheritance:
+    :exclude-members: __init__, class_type
 
 
 Visuo-Tactile Sensor
