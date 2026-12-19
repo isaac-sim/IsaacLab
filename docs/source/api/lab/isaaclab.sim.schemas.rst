@@ -96,6 +96,17 @@ isaaclab.sim.schemas
     define_deformable_curve_properties
     modify_deformable_body_properties
 
+Native Actuator Translation
+---------------------------
+
+.. autoclass:: ActuatorField
+    :members:
+    :exclude-members: __init__
+
+.. autoclass:: ActuatorLayout
+    :members:
+    :exclude-members: __init__
+
 Schema Fragments
 ----------------
 
