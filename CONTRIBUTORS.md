@@ -222,6 +222,7 @@ Guidelines for modifications:
 * Ryley McCarroll
 * Sahara Yuta
 * saime428
+* Sammy Christen
 * Sanghyun Yun
 * Sergey Grizan
 * Shafeef Omar
