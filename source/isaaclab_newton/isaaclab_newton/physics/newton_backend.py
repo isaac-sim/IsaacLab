@@ -453,6 +453,8 @@ class NewtonBackend:
         self.replays_leave_kinematics_pending = False
         """Whether a graph records state writes but not the :meth:`forward` that applies them, so each replay leaves
         solver reset and FK pending and :meth:`forward` always runs outside capture."""
+        self.replays_leave_particles_pending = False
+        """Whether a graph can replay particle writes without resetting their history."""
         self._captured_writes_unapplied = False
         """Whether the graph being recorded wrote state since it last recorded :meth:`forward`."""
         self.model_changes: set[int] = set()
@@ -676,6 +678,8 @@ class NewtonBackend:
         capturing = bool(self.device.is_capturing)
         if not capturing and self._captured_writes_unapplied:
             self.replays_leave_kinematics_pending = True
+            # Replays set the device mask again without calling invalidate_particle_state on the host.
+            self.replays_leave_particles_pending |= self.particles_authored
             self._captured_writes_unapplied = False
         if not (self.kinematics_dirty or self.replays_leave_kinematics_pending):
             return
@@ -684,7 +688,7 @@ class NewtonBackend:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
         ops.reset(state, self.world_mask)
         ops.eval_fk(state, self.world_mask, self.fk_mask)
-        if self.particles_authored:
+        if self.particles_authored or self.replays_leave_particles_pending:
             ops.reset_particle_history(state, self.particle_world_mask)
             self.particle_world_mask.zero_()
             self.particles_authored = False

@@ -1205,7 +1205,7 @@ def test_forward_resolves_flagged_worlds_once_and_not_while_an_outer_graph_recor
 
 def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplied():
     """A graph that records its writes and then forward applies them itself; one that skips forward does not."""
-    resets = []
+    resets, particle_resets = [], []
 
     class RecordingSolver(NewtonSolver):
         def build(self, model, mode, env_template):
@@ -1217,6 +1217,9 @@ def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplie
         def eval_fk(self, state, worlds, articulations):
             pass
 
+        def reset_particle_history(self, state, world_mask):
+            particle_resets.append(world_mask.numpy().tolist())
+
     manager = NewtonManager(NewtonCfg(solver_cfg=NewtonSolverCfg(class_type=RecordingSolver)))
     manager._device = "cpu"
     manager.backend = backend_stub(
@@ -1225,8 +1228,9 @@ def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplie
         solver=object(),
         solver_ops=RecordingSolver(manager._cfg.solver_cfg, None, wp.DeterministicMode.NOT_GUARANTEED),
         device=wp.get_device("cpu"),
-        model=SimpleNamespace(world_count=1),
-        world_mask=wp.zeros(2, dtype=wp.bool, device="cpu"),
+        model=SimpleNamespace(world_count=2),
+        world_mask=wp.zeros(3, dtype=wp.bool, device="cpu"),
+        particle_world_mask=wp.zeros(3, dtype=wp.bool, device="cpu"),
         fk_mask=wp.zeros(1, dtype=wp.bool, device="cpu"),
         kinematics_dirty=False,
         transforms_may_change_on_graph_replay=False,
@@ -1240,11 +1244,17 @@ def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplie
     manager.forward()
     assert resets == [True]
 
-    with wp.ScopedCapture(device="cpu"):
-        manager.invalidate_body_state()
+    # Replay the same writes with a different mask. Each forward must clear only that replay's history.
+    mask = wp.array([True, False], dtype=wp.bool, device="cpu")
+    with wp.ScopedCapture(device="cpu") as capture:
+        manager.invalidate_particle_state(mask)
+    wp.capture_launch(capture.graph)
     manager.forward()
+    mask.assign([False, True])
+    wp.capture_launch(capture.graph)
     manager.forward()
     assert resets == [True, False, False]
+    assert particle_resets == [[True, False, False], [False, True, False]]
 
 
 @pytest.mark.parametrize("articulation_mask", [None, [False, True]], ids=["all_articulations", "masked"])
