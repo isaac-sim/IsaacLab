@@ -365,9 +365,10 @@ def _reset_state(code: Fusion, op: TermOp, conditions: Sequence[str]) -> None:
         if spec.persistent:
             continue
         key, shape = term_state(op.use, name), spec.shape[1:]
-        values = _array(code, key, wp.array(dtype=wp.float32, ndim=len(spec.shape)))
+        values = _array(code, key, wp.array(dtype=spec.dtype, ndim=len(spec.shape)))
         loops = [f"for i{d} in range({size}):" for d, size in enumerate(shape)]
-        fill = f"{values}[{_index(shape)}] = {code.constant(float, spec.initial)}"
+        initial = code.constant(float if spec.dtype is wp.float32 else spec.dtype, spec.initial)
+        fill = f"{values}[{_index(shape)}] = {initial}"
         code.world(*_under([*conditions, *loops], fill), writes=[key])
 
 
