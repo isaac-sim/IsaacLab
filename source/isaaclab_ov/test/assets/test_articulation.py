@@ -847,7 +847,8 @@ def _author_world_jointed_robots(
     ("root_joint_types", "selected", "unrooted"),
     [
         ({"": UsdPhysics.PrismaticJoint}, None, ()),
-        ({"/arm": UsdPhysics.FixedJoint, "/cart": UsdPhysics.PrismaticJoint}, "/arm/root_joint", ()),
+        # the selected articulation is not the first one with the root schema
+        ({"/cart": UsdPhysics.PrismaticJoint, "/arm": UsdPhysics.FixedJoint}, "/arm/root_joint", ()),
         # a generic root joint without limits has no degrees of freedom
         ({"/arm": UsdPhysics.Joint, "/door": UsdPhysics.RevoluteJoint}, None, ("/door",)),
     ],

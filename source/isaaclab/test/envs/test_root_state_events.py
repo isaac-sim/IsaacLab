@@ -69,7 +69,8 @@ def test_reset_root_state_uniform_uses_call_ranges():
 
 
 def test_push_by_setting_velocity_follows_range_edits():
-    """Ranges are matched to components by name, and in-place range edits still take effect."""
+    """Ranges are matched to components by name, in-place range edits still take effect, and the asset's velocity
+    buffer is left as read."""
     device = "cpu"
     env, asset = _make_env(device)
     env_ids = torch.arange(env.num_envs, device=device)
@@ -83,14 +84,7 @@ def test_push_by_setting_velocity_follows_range_edits():
 
     # a curriculum may edit the range dictionary in place
     velocity_range["x"] = (-2.0, -2.0)
-    push_by_setting_velocity(env, env_ids, velocity_range)
+    # with slice(None) the term reads a view of the asset's buffer, which a backend may never refresh
+    push_by_setting_velocity(env, slice(None), velocity_range)
     torch.testing.assert_close(asset.written["vel"][:, 0], torch.full((env.num_envs,), -2.0, device=device))
-
-
-def test_push_by_setting_velocity_leaves_the_read_velocity():
-    """Pushing every environment writes the new velocity without editing the asset's velocity buffer."""
-    env, asset = _make_env("cpu")
-    push_by_setting_velocity(env, slice(None), {"x": (1.0, 1.0)})
-    assert (asset.written["vel"][:, 0] == 1.0).all()
-    # with slice(None) the term reads a view of this buffer, which a backend may never refresh
     assert (asset.data.root_vel_w.torch == 0.0).all()
