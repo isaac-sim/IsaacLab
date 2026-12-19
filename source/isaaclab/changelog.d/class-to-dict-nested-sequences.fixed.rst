@@ -1,0 +1,1 @@
+* Fixed ``class_to_dict`` silently turning callables inside lists/tuples into ``{}`` or raw class ``__dict__``, dropping ``_type`` on callable instances in sequences, and leaving nested sequences unconverted.
