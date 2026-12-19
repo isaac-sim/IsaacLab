@@ -52,6 +52,17 @@ class TestProxyArrayBasic:
         t2 = ta.torch
         assert t1 is t2
 
+    def test_torch_is_the_wrapped_tensor(self, device):
+        """An array made by wp.from_torch gives back that tensor, so autograd follows writes through either."""
+        from isaaclab.utils.warp.proxy_array import ProxyArray
+
+        source = torch.zeros(4, 3, device=device)
+        assert ProxyArray(wp.from_torch(source)).torch is source
+        values = torch.ones(4, 3, device=device, requires_grad=True)
+        ProxyArray(wp.from_torch(source)).torch.copy_(values * 2.0)
+        source.sum().backward()
+        torch.testing.assert_close(values.grad, torch.full_like(values, 2.0))
+
     def test_torch_shares_memory(self, device):
         """Test that .torch provides a zero-copy view (shares memory with warp)."""
         from isaaclab.utils.warp.proxy_array import ProxyArray

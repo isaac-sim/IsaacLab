@@ -144,8 +144,24 @@ class ProxyArray:
                 stacklevel=2,
             )
         if self._torch_cache is None:
-            self._torch_cache = wp.to_torch(self._warp)
+            self._torch_cache = self._source_tensor()
+            if self._torch_cache is None:
+                self._torch_cache = wp.to_torch(self._warp)
         return self._torch_cache
+
+    def _source_tensor(self) -> torch.Tensor | None:
+        """The tensor that :func:`warp.from_torch` wrapped as this array, if it views the same elements.
+
+        Returning it, rather than a new tensor over the same memory, keeps one tensor per buffer, so that
+        autograd follows the values that Torch code writes to it and reads from it.
+        """
+        source = getattr(self._warp, "_tensor", None)
+        if not isinstance(source, torch.Tensor) or source.data_ptr() != self._warp.ptr:
+            return None
+        view = wp.to_torch(self._warp)
+        if source.shape != view.shape or source.stride() != view.stride() or source.dtype != view.dtype:
+            return None
+        return source
 
     # ------------------------------------------------------------------
     # Convenience properties
