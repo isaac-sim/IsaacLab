@@ -46,7 +46,7 @@ from isaaclab.actuators.newton import read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, SensorBaseCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
@@ -611,6 +611,39 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         for _ in range(3):
             env.step(torch.zeros(NUM_ENVS, 1, device=env.device))
         assert env.num_graphs == 2 and counts[0].item() == 3
+    finally:
+        env.close()
+
+
+def test_physics_samples_preserve_intermediate_states_with_decimation_and_graphs():
+    """Host sensors observe each Newton tick, including after the surrounding MDP work is captured."""
+    samples = []
+
+    def pose_sensor(cfg, sim):
+        def update(dt):
+            tick = sim.get_physics_step_count()
+            if tick:
+                assert not wp.get_device(sim.device).is_capturing
+                samples.append((tick, dt, sim.backend_manager.backend.state_0.body_q.numpy().copy()))
+
+        return SimpleNamespace(cfg=cfg, _requires_host_step=True, update=update, reset=lambda **kwargs: None)
+
+    cfg = cartpole_cfg()
+    cfg.sim.use_newton_actuators = True
+    cfg.scene.robot.actuators["cart"] = IdealPDActuatorCfg(
+        joint_names_expr=["slider_to_cart"], joint_effort_limit=400.0, stiffness=0.0, damping=10.0
+    )
+    cfg.scene.sampler = SensorBaseCfg(class_type=pose_sensor, prim_path="{ENV_REGEX_NS}/Robot")
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        first_tick = env.sim.get_physics_step_count() + 1
+        for _ in range(4):
+            env.step(torch.ones(NUM_ENVS, 1, device=env.device))
+        assert [tick for tick, _, _ in samples] == list(range(first_tick, first_tick + 4 * cfg.decimation))
+        assert all(dt == env.physics_dt for _, dt, _ in samples)
+        assert env.is_captured and env.num_graphs > 0
+        assert all(not np.array_equal(a[2], b[2]) for a, b in zip(samples, samples[1:]))
     finally:
         env.close()
 
