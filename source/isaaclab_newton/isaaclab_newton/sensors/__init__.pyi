@@ -32,8 +32,10 @@ __all__ = [
     "TactileSensorData",
     "TaxelLayout",
     "colorize_deformation_map",
+    "compute_patch_features",
     "load_taxel_layout",
     "make_hydroelastic_pad_hook",
+    "pooled_pad_cell_geometry",
 ]
 
 from .contact_sensor import ContactSensor, ContactSensorData, ContactSensorCfg
@@ -61,6 +63,8 @@ from .tactile_sensor import (
     TactileSensorData,
     TaxelLayout,
     colorize_deformation_map,
+    compute_patch_features,
     load_taxel_layout,
     make_hydroelastic_pad_hook,
+    pooled_pad_cell_geometry,
 )

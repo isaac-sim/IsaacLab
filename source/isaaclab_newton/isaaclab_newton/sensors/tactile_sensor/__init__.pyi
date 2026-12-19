@@ -10,8 +10,10 @@ __all__ = [
     "TactileSensorData",
     "TaxelLayout",
     "colorize_deformation_map",
+    "compute_patch_features",
     "load_taxel_layout",
     "make_hydroelastic_pad_hook",
+    "pooled_pad_cell_geometry",
 ]
 
 from .tactile_sensor import TactileSensor
@@ -21,6 +23,8 @@ from .tactile_utils import (
     HydroelasticPadSpec,
     TaxelLayout,
     colorize_deformation_map,
+    compute_patch_features,
     load_taxel_layout,
     make_hydroelastic_pad_hook,
+    pooled_pad_cell_geometry,
 )

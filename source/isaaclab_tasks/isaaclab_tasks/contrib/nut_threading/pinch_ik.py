@@ -3,80 +3,36 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Startup pinch-on-bolt IK and tactile taxel geometry for Flexiv Rizon 4s + Sharpa Wave."""
+"""Startup nominal pinch-on-bolt IK and batched GPU reset pinch IK for Flexiv Rizon 4s + Sharpa Wave."""
 
 from __future__ import annotations
 
 import functools
 import math
-from pathlib import Path
 
 import newton
-import newton.utils
 import numpy as np
+import torch
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from isaaclab.assets import Articulation
+from isaaclab.utils.math import quat_apply, skew_symmetric_matrix
+
+from isaaclab_assets import load_flexiv_rizon4s_sharpa_wave_assets
+
 from .geometry import MetricThreadSpec
-from .nut_threading_env_cfg import ACTIVE_JOINT_NAMES, CURLED_FINGERS_RAD, MAP_SIZE
-
-ASSET_NAME = "flexiv_rizon4s_sharpa_wave"
-
-# Fingertip pad contact points in each elastomer body frame [m], high on the rounded palmar tip curve.
-FINGERTIP_PAD_CONTACT_POINTS_M: dict[str, tuple[float, float, float]] = {
-    "thumb": (0.0, -0.026522, -0.001031),
-    "index": (0.0, -0.024598, -0.002202),
-}
+from .robot_cfg import ACTIVE_JOINT_NAMES, CURLED_FINGERS_RAD, FINGERTIP_PAD_CONTACT_POINTS_M
 
 _PINCH_THUMB_SEED_RAD: tuple[float, ...] = (0.528, 0.300, 0.161, -0.340, 0.022)
 _PINCH_INDEX_SEED_RAD: tuple[float, ...] = (0.626, -0.340, 0.451, 0.302)
-
-
-@functools.lru_cache(maxsize=1)
-def get_rizon_sharpa_asset_dir() -> Path:
-    """Download (or retrieve from cache) the public Flexiv Rizon 4s + Sharpa Wave Newton asset."""
-    return Path(newton.utils.download_asset(ASSET_NAME))
-
-
-@functools.lru_cache(maxsize=1)
-def _load_taxel_layouts_cached() -> dict[str, np.ndarray]:
-    with np.load(get_rizon_sharpa_asset_dir() / "pads" / "taxel_layouts.npz") as data:
-        layouts = {}
-        for key in data.files:
-            arr = data[key].copy()
-            arr.setflags(write=False)
-            layouts[key] = arr
-        return layouts
-
-
-def load_taxel_layouts() -> dict[str, np.ndarray]:
-    """Return a fresh dict of read-only thumb and index taxel coordinates, normals, and 240x240 masks."""
-    return dict(_load_taxel_layouts_cached())
-
-
-def pooled_pad_cell_geometry(layouts: dict[str, np.ndarray], key: str, pool_size: int) -> tuple[np.ndarray, float]:
-    """Compute pooled cell centres ``(H_out * W_out, 3)`` and nominal cell area [m^2] in the pad frame."""
-    mask = layouts[f"{key}_mask"]
-    grid_pts = np.zeros((MAP_SIZE, MAP_SIZE, 3), dtype=np.float64)
-    grid_pts[mask] = layouts[f"{key}_points"].astype(np.float64)
-
-    out_hw = MAP_SIZE // pool_size
-    blocks_pts = grid_pts.reshape(out_hw, pool_size, out_hw, pool_size, 3)
-    blocks_cnt = mask.reshape(out_hw, pool_size, out_hw, pool_size).sum(axis=(1, 3))
-    cell_centers = np.zeros((out_hw, out_hw, 3), dtype=np.float32)
-    valid = blocks_cnt > 0
-    cell_centers[valid] = (blocks_pts.sum(axis=(1, 3))[valid] / blocks_cnt[valid, None]).astype(np.float32)
-
-    dx = np.linalg.norm(cell_centers[:, 1:] - cell_centers[:, :-1], axis=-1)
-    dy = np.linalg.norm(cell_centers[1:, :] - cell_centers[:-1, :], axis=-1)
-    vdx, vdy = valid[:, 1:] & valid[:, :-1], valid[1:, :] & valid[:-1, :]
-    mean_dx = float(np.median(dx[vdx])) if np.any(vdx) else 3.0e-4
-    mean_dy = float(np.median(dy[vdy])) if np.any(vdy) else 3.0e-4
-    return cell_centers.reshape(-1, 3), mean_dx * mean_dy
+_RESET_FINGERTIP_IK_ITERS: int = 20
+_RESET_FINGERTIP_IK_TOLERANCE_M: float = 0.001
 
 
 @functools.lru_cache(maxsize=16)
 def _solve_pinch_on_bolt_pose_cached(
+    usd_path: str,
     bolt_base_xyz: tuple[float, float, float],
     nut_specs: tuple[MetricThreadSpec, ...],
     pinch_clearance_m: float,
@@ -87,7 +43,7 @@ def _solve_pinch_on_bolt_pose_cached(
     ix_pt = np.array(FINGERTIP_PAD_CONTACT_POINTS_M["index"], dtype=np.float32)
 
     builder = newton.ModelBuilder()
-    builder.add_usd(str(get_rizon_sharpa_asset_dir() / "usd_structured" / "rizon4s_sharpa_wave.usda"), floating=False)
+    builder.add_usd(usd_path, floating=False)
     model = builder.finalize(device="cpu")
     state = model.state()
 
@@ -170,8 +126,55 @@ def solve_pinch_on_bolt_pose(
     pinch_clearance_m: float = 0.0015,
     start_depth_m: float = 0.002,
     bolt_pos_noise_m: float = 0.005,
+    *,
+    usd_path: str | None = None,
 ) -> np.ndarray:
     """Solve a noise-blind flat-palm pinch-on-bolt posture ``q_active_rad`` ``(16,)`` at startup."""
+    resolved_usd = usd_path or str(load_flexiv_rizon4s_sharpa_wave_assets().usd_path)
     return _solve_pinch_on_bolt_pose_cached(
-        bolt_base_xyz, nut_specs, pinch_clearance_m, start_depth_m, bolt_pos_noise_m
+        resolved_usd, bolt_base_xyz, nut_specs, pinch_clearance_m, start_depth_m, bolt_pos_noise_m
     ).copy()
+
+
+def solve_batched_pinch_ik(
+    robot: Articulation,
+    env_ids: torch.Tensor,
+    q: torch.Tensor,
+    targets_w: torch.Tensor,
+    *,
+    pad_body_ids: torch.Tensor,
+    jacobi_body_ids: tuple[int, int],
+    jac_cols: torch.Tensor,
+    active_joint_ids: torch.Tensor,
+    active_lo: torch.Tensor,
+    active_hi: torch.Tensor,
+    pad_offsets: torch.Tensor,
+    ik_eye: torch.Tensor,
+) -> torch.Tensor:
+    """Damped position IK on arm, thumb, and index for both palmar pad contact points."""
+    m = int(env_ids.numel())
+    if m == 0:
+        return q
+    offsets = pad_offsets.unsqueeze(0).expand(m, -1, -1).reshape(m * 2, 3)
+    damping_sq, max_step_m = 0.02**2, 0.025
+    for _ in range(_RESET_FINGERTIP_IK_ITERS):
+        # write_joint_position_to_sim_index invalidates per-env FK; body poses and Jacobians refresh lazily.
+        pos = robot.data.body_pos_w.torch[env_ids][:, pad_body_ids]
+        quat = robot.data.body_quat_w.torch[env_ids][:, pad_body_ids]
+        offset_w = quat_apply(quat.reshape(-1, 4), offsets).view(m, 2, 3)
+        error = targets_w - (pos + offset_w)
+        err_norm = torch.linalg.vector_norm(error, dim=-1)
+        active = (err_norm >= _RESET_FINGERTIP_IK_TOLERANCE_M).unsqueeze(-1)
+        jac = robot.data.body_link_jacobian_w.torch[env_ids]
+        rows = [
+            jac[:, jb][:, :3, jac_cols]
+            - torch.bmm(skew_symmetric_matrix(offset_w[:, k_idx]), jac[:, jb][:, 3:, jac_cols])
+            for k_idx, jb in enumerate(jacobi_body_ids)
+        ]
+        j_lin = torch.cat(rows, dim=1)
+        clamped = error * (max_step_m / err_norm.clamp(min=1.0e-9)).clamp(max=1.0).unsqueeze(-1)
+        err = torch.where(active, clamped, 0.0).reshape(m, 6, 1)
+        dq = (j_lin.mT @ torch.linalg.solve(j_lin @ j_lin.mT + damping_sq * ik_eye, err)).squeeze(-1)
+        q[:, active_joint_ids] = (q[:, active_joint_ids] + dq).clamp(active_lo, active_hi)
+        robot.write_joint_position_to_sim_index(position=q, env_ids=env_ids)
+    return q

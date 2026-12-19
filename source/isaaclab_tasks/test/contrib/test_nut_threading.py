@@ -6,26 +6,28 @@
 """Unit and kit-less environment tests for tactile nut threading."""
 
 import math
+import subprocess
+import sys
 from contextlib import contextmanager
 
 import gymnasium as gym
 import pytest
 import torch
 import warp as wp
+from isaaclab_newton.sensors import compute_patch_features
 from omegaconf import OmegaConf
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.contrib.nut_threading.geometry import (
     DEFAULT_NUT_SIZES,
-    advance_screw_turns,
     build_threaded_bolt_mesh,
     build_threaded_nut_mesh,
     get_metric_spec,
-    nut_engaged_on_bolt,
     validate_nut_sizes,
 )
-from isaaclab_tasks.contrib.nut_threading.nut_threading_env import NutThreadingEnv, compute_patch_features
+from isaaclab_tasks.contrib.nut_threading.nut_threading_env import NutThreadingEnv
 from isaaclab_tasks.contrib.nut_threading.nut_threading_env_cfg import NutThreadingEnvCfg
+from isaaclab_tasks.contrib.nut_threading.thread_state import advance_screw_turns, nut_engaged_on_bolt
 from isaaclab_tasks.utils import resolve_task_config
 from isaaclab_tasks.utils.hydra import collect_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
@@ -85,9 +87,9 @@ def test_nut_threading_registration_and_presets():
     for overrides, exp_tactile, exp_priv, exp_hydro, exp_runner in cases:
         env_cfg, agent_cfg = resolve_task_config(TASK_ID, "rsl_rl_cfg_entry_point", overrides=overrides)
         assert isinstance(env_cfg, NutThreadingEnvCfg)
-        assert env_cfg.enable_tactile_obs is exp_tactile
+        assert env_cfg.tactile.enable is exp_tactile
         assert env_cfg.enable_privileged_policy_obs is exp_priv
-        assert env_cfg.hydroelastic_contact is exp_hydro
+        assert env_cfg.contact.hydroelastic is exp_hydro
         assert type(agent_cfg).__name__ == exp_runner
         assert env_cfg.nut_sizes == DEFAULT_NUT_SIZES
 
@@ -100,6 +102,19 @@ def test_nut_threading_registration_and_presets():
             assert env_cfg.observation_space == env_cfg.obs_stack * (88 + 14) + exp_priv_dim
         else:
             assert env_cfg.state_space == exp_priv_dim
+
+    # Config loading must stay pure-data (no pxr/Kit/scipy imports before simulation launch).
+    probe = (
+        "import sys; "
+        "import isaaclab_tasks; "
+        "from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry; "
+        f"load_cfg_from_registry({TASK_ID!r}, 'env_cfg_entry_point'); "
+        f"load_cfg_from_registry({TASK_ID!r}, 'rsl_rl_cfg_entry_point'); "
+        "bad = [m for m in ('pxr', 'omni', 'carb', 'isaacsim', 'scipy') if m in sys.modules]; "
+        "assert not bad, f'Forbidden modules imported during config load: {bad}'"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 @pytest.mark.parametrize("size_name", DEFAULT_NUT_SIZES)
@@ -118,10 +133,10 @@ def test_screw_turn_kinematics():
         torch.tensor([v])
         for v in (spec.major_diameter_m, spec.pitch_m, spec.bolt_height_m, spec.flange_height_m, spec.nut_height_m)
     )
-    bolt_pos = torch.zeros((1, 1, 3))
+    bolt_pos = torch.zeros((1, 3))
     z_entry = spec.bolt_tip_z_offset_m + 0.5 * spec.nut_height_m
-    nut_pos = torch.tensor([[[0.0, 0.0, z_entry - 0.001]]])
-    ident = torch.tensor([[[0.0, 0.0, 0.0, 1.0]]])
+    nut_pos = torch.tensor([[0.0, 0.0, z_entry - 0.001]])
+    ident = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
 
     engaged, depth, radial = nut_engaged_on_bolt(
         nut_pos, ident, bolt_pos, major, bolt_h, flange_h, nut_h, 0.004, math.radians(28.0)
@@ -130,12 +145,12 @@ def test_screw_turn_kinematics():
     assert pytest.approx(float(depth.item()), abs=1e-6) == 0.001
 
     baseline, turns, turns_best, yaw_turns = (
-        torch.tensor([[-1.0]]),
-        torch.zeros((1, 1)),
-        torch.zeros((1, 1)),
-        torch.zeros((1, 1)),
+        torch.tensor([-1.0]),
+        torch.zeros((1,)),
+        torch.zeros((1,)),
+        torch.zeros((1,)),
     )
-    prev_engaged = torch.zeros((1, 1), dtype=torch.bool)
+    prev_engaged = torch.zeros((1,), dtype=torch.bool)
     baseline, turns, turns_best, gain, prev_q, yaw_turns = advance_screw_turns(
         engaged, prev_engaged, depth, pitch, baseline, turns, turns_best, ident, ident, yaw_turns
     )
@@ -144,8 +159,8 @@ def test_screw_turn_kinematics():
 
     # Spinning while disengaged and re-entering deeper must earn zero tightening credit.
     half_angle = -0.25 * math.pi
-    q_quarter = torch.tensor([[[0.0, 0.0, math.sin(half_angle), math.cos(half_angle)]]])
-    disengaged = torch.zeros((1, 1), dtype=torch.bool)
+    q_quarter = torch.tensor([[0.0, 0.0, math.sin(half_angle), math.cos(half_angle)]])
+    disengaged = torch.zeros((1,), dtype=torch.bool)
     baseline, turns, turns_best, gain, prev_q, yaw_turns = advance_screw_turns(
         disengaged, prev_engaged, depth, pitch, baseline, turns, turns_best, q_quarter, prev_q, yaw_turns
     )
@@ -167,11 +182,11 @@ def test_screw_turn_kinematics():
     assert float(turns.item()) == 0.0 and float(gain.item()) == 0.0
 
     # Continuous engaged 1/4-turn CW (-Z) with 1/4-pitch descent earns 0.25 turns even when
-    # the caller mutates nut_quat_xyzw in place across steps (as NutThreadingEnv._refresh_task_state does).
+    # the caller mutates nut_quat_xyzw in place across steps.
     cur_q = q_quarter.clone()
     assert prev_q.data_ptr() != q_quarter.data_ptr()
     half_angle_2 = -0.5 * math.pi
-    cur_q[0, 0] = torch.tensor([0.0, 0.0, math.sin(half_angle_2), math.cos(half_angle_2)])
+    cur_q[0] = torch.tensor([0.0, 0.0, math.sin(half_angle_2), math.cos(half_angle_2)])
     baseline, turns, turns_best, gain, prev_q, yaw_turns = advance_screw_turns(
         engaged, prev_engaged, depth + 0.5 * spec.pitch_m, pitch, baseline, turns, turns_best, cur_q, prev_q, yaw_turns
     )
@@ -181,7 +196,7 @@ def test_screw_turn_kinematics():
 
     # Mutate cur_q in place again for another 1/4-turn CW (-Z) and 1/4-pitch descent -> +0.25 more turns.
     half_angle_3 = -0.75 * math.pi
-    cur_q[0, 0] = torch.tensor([0.0, 0.0, math.sin(half_angle_3), math.cos(half_angle_3)])
+    cur_q[0] = torch.tensor([0.0, 0.0, math.sin(half_angle_3), math.cos(half_angle_3)])
     baseline, turns, turns_best, gain, prev_q, yaw_turns = advance_screw_turns(
         engaged, prev_engaged, depth + 0.75 * spec.pitch_m, pitch, baseline, turns, turns_best, cur_q, prev_q, yaw_turns
     )
@@ -205,36 +220,42 @@ def test_patch_features_zero_and_contact():
     assert torch.all(feats[1] == 0.0)
 
 
-def test_hydra_omegaconf_serializable():
+def test_hydra_omegaconf_serializable_and_cfg_propagation():
     for overrides in ([], ["presets=no_tactile"], ["presets=privileged"], ["presets=point"]):
         env_cfg, agent_cfg = resolve_task_config(TASK_ID, "rsl_rl_cfg_entry_point", overrides=overrides)
         assert OmegaConf.create(env_cfg.to_dict()) is not None
         assert OmegaConf.create(agent_cfg.to_dict()) is not None
 
-    # Re-running sync_derived_fields must preserve caller overrides on unchanged fastener entries.
+    # Propagate contact.nut_kh overrides to retained fasteners while preserving unrelated per-entry edits.
     cfg = NutThreadingEnvCfg()
     cfg.scene.nut_m8.spawn.mass_props.mass = 0.042
+    cfg.contact.nut_kh = 1.0e7
     cfg.sync_derived_fields()
     assert cfg.scene.nut_m8.spawn.mass_props.mass == pytest.approx(0.042)
+    for attr, entry in cfg.scene.__dict__.items():
+        if attr.startswith(("nut_", "bolt_")):
+            assert entry.spawn.mesh_collision_props.hydroelastic_stiffness == pytest.approx(1.0e7)
 
-    bad = NutThreadingEnvCfg()
-    bad.tactile_encoding = "unknown"
-    with pytest.raises(ValueError, match="tactile_encoding"):
-        bad.sync_derived_fields()
+    # play_mode must evaluate the finished curriculum from the first reset.
+    play_cfg = NutThreadingEnvCfg()
+    play_cfg.play_mode()
+    assert play_cfg.scene.num_envs == 50
+    assert play_cfg.curriculum.tilt_ramp_env_steps == (0.0, 0.0)
+    assert play_cfg.curriculum.non_hex_ramp_env_steps == (0.0, 0.0)
+    assert play_cfg.curriculum.screw_torque_ramp_env_steps == (0.0, 0.0)
+
     for bad_pool in (7, 8, 4.0, True):
         bad = NutThreadingEnvCfg()
-        bad.tactile_pool_size = bad_pool
-        with pytest.raises(ValueError, match="tactile_pool_size"):
+        bad.tactile.pool_size = bad_pool
+        with pytest.raises(ValueError, match="tactile.pool_size"):
             bad.sync_derived_fields()
 
 
 def test_tactile_env_reset_step_and_obs():
-    cfg = _make_cfg(
-        nut_sizes=("M6", "M10W"),
-        reset_tilt_max_deg=0.0,
-        non_hex_ramp_env_steps=(0.0, 1.0),
-        screw_torque_ramp_env_steps=(0.0, 1.0),
-    )
+    cfg = _make_cfg(nut_sizes=("M6", "M10W"))
+    cfg.curriculum.tilt_max_deg = 0.0
+    cfg.curriculum.non_hex_ramp_env_steps = (0.0, 1.0)
+    cfg.curriculum.screw_torque_ramp_env_steps = (0.0, 1.0)
     with _managed_env(cfg) as env:
         # Transient TactileSensorCfgs must be cleaned off cfg.scene after scene creation.
         assert not hasattr(env.cfg.scene, "tactile_thumb") and not hasattr(env.cfg.scene, "tactile_index")
@@ -249,12 +270,12 @@ def test_tactile_env_reset_step_and_obs():
         assert all(torch.isfinite(v).all() for v in obs.values())
 
         # Coarse vision nut position in assembled policy obs (indices 102:105 of latest frame) stays within 10 mm.
-        env_idx = torch.arange(4, device=env.device)
         seen_nut_obs = obs["policy"][:, -136 + 102 : -136 + 105]
-        seen_err = torch.linalg.vector_norm(seen_nut_obs - env.nut_pos[env_idx, env.active_nut_idx], dim=-1)
-        assert float(seen_err.max().item()) <= cfg.coarse_vision_max_error_m + 1.0e-5
+        seen_err = torch.linalg.vector_norm(seen_nut_obs - env.active_nut_pos, dim=-1)
+        assert float(seen_err.max().item()) <= cfg.vision_noise.coarse_max_error_m + 1.0e-5
 
-        # Zero-action hold keeps nuts engaged; after torque ramp, active nuts receive non-zero frictionloss.
+        # Zero-action hold keeps nuts engaged; after torque ramp, active nuts receive non-zero frictionloss
+        # while inactive nut spin DOFs stay zeroed.
         zero_action = torch.zeros((4, env.cfg.action_space), device=env.device)
         for _ in range(5):
             obs, rew, term, trunc, extras = env.step(zero_action)
@@ -268,36 +289,42 @@ def test_tactile_env_reset_step_and_obs():
 
         env.reset()
         env.step(zero_action)
-        assert env._dof_frictionloss is not None
-        assert float(env._dof_frictionloss[:4, env._nut_spin_dofs].max().item()) > 0.001
+        dr = env.randomization
+        assert dr.dof_frictionloss is not None and dr.nut_spin_dofs is not None
+        fl = dr.dof_frictionloss[:4, dr.nut_spin_dofs]
+        assert float(fl.max().item()) > 0.001
+        inactive_mask = torch.arange(env._num_nuts, device=env.device).unsqueeze(0) != env.active_nut_idx.unsqueeze(-1)
+        assert torch.all(fl[inactive_mask] == 0.0)
 
         # Noise-blind reset must leak zero nut size/style info across guaranteed contrasting variants (M6 vs M10W).
         saved_noise = (
-            env.cfg.bolt_pos_noise_m,
-            env.cfg.coarse_vision_bias_m,
-            env.cfg.coarse_vision_max_error_m,
-            env.cfg.reset_bolt_xy_jitter_m,
-            env.cfg.reset_pinch_clearance_range_m,
-            env.cfg.non_hex_fraction,
+            env.cfg.vision_noise.bolt_pos_noise_m,
+            env.cfg.vision_noise.coarse_bias_m,
+            env.cfg.vision_noise.coarse_max_error_m,
+            env.cfg.reset.bolt_xy_jitter_m,
+            env.cfg.reset.pinch_clearance_range_m,
+            env.cfg.curriculum.non_hex_fraction,
         )
-        env.cfg.bolt_pos_noise_m = env.cfg.coarse_vision_bias_m = env.cfg.coarse_vision_max_error_m = 0.0
-        env.cfg.reset_bolt_xy_jitter_m = 0.0
-        env.cfg.reset_pinch_clearance_range_m = (0.0015, 0.0015)
-        env.cfg.non_hex_fraction = 0.0
+        env.cfg.vision_noise.bolt_pos_noise_m = 0.0
+        env.cfg.vision_noise.coarse_bias_m = 0.0
+        env.cfg.vision_noise.coarse_max_error_m = 0.0
+        env.cfg.reset.bolt_xy_jitter_m = 0.0
+        env.cfg.reset.pinch_clearance_range_m = (0.0015, 0.0015)
+        env.cfg.curriculum.non_hex_fraction = 0.0
         env._reset_idx(torch.tensor([0, 1], device=env.device))
-        env.cfg.non_hex_fraction = 1.0
+        env.cfg.curriculum.non_hex_fraction = 1.0
         env._reset_idx(torch.tensor([2, 3], device=env.device))
         assert env.active_nut_idx[:2].tolist() == [0, 0] and env.active_nut_idx[2:].tolist() == [1, 1]
         q_init = env.robot.data.joint_pos.torch.clone()
         q_spread = float((q_init.max(dim=0).values - q_init.min(dim=0).values).max().item())
         assert q_spread < 1.0e-5, f"Blind reset leaked nut size/style info (joint spread={q_spread:.6f})."
         (
-            env.cfg.bolt_pos_noise_m,
-            env.cfg.coarse_vision_bias_m,
-            env.cfg.coarse_vision_max_error_m,
-            env.cfg.reset_bolt_xy_jitter_m,
-            env.cfg.reset_pinch_clearance_range_m,
-            env.cfg.non_hex_fraction,
+            env.cfg.vision_noise.bolt_pos_noise_m,
+            env.cfg.vision_noise.coarse_bias_m,
+            env.cfg.vision_noise.coarse_max_error_m,
+            env.cfg.reset.bolt_xy_jitter_m,
+            env.cfg.reset.pinch_clearance_range_m,
+            env.cfg.curriculum.non_hex_fraction,
         ) = saved_noise
 
         # Flat downward palm facing +X (palm +X -> world -Z, palm +Z -> world +X).
@@ -378,22 +405,25 @@ def test_no_tactile_point_and_privileged_envs():
 def test_direct_dr_and_contact_budgets():
     cfg = _make_cfg()
     with _managed_env(cfg) as env:
-        assert env._num_nuts == len(DEFAULT_NUT_SIZES) and env._direct_geom_friction
+        dr = env.randomization
+        assert env._num_nuts == len(DEFAULT_NUT_SIZES) and dr.direct_geom_friction
         coll_cfg = env.cfg.sim.physics.collision_cfg
         assert coll_cfg.rigid_contact_max is not None and coll_cfg.max_triangle_pairs is not None
 
         obs, _ = env.reset()
         assert obs["critic"].shape == (4, cfg.obs_stack * (96 + len(DEFAULT_NUT_SIZES)))
-        gf, ea = env._mjw_geom_friction, torch.arange(4, device=env.device).unsqueeze(-1)
+        gf, ea = dr.mjw_geom_friction, torch.arange(4, device=env.device).unsqueeze(-1)
+        # Pads and nuts carry mu_grip (keeping condim=6 nut-bolt contact friction >= 0.6 for solver stability);
+        # bolts carry mu_bolt.
         for geoms, target, width in (
-            (env._dr_pad_geoms, env.env_grip_friction, 2),
-            (env._dr_nut_geoms, env.env_grip_friction, env._num_nuts),
-            (env._dr_bolt_geoms, env.env_bolt_friction, env._num_nuts),
+            (dr.pad_geoms, dr.grip_friction, 2),
+            (dr.nut_geoms, dr.grip_friction, env._num_nuts),
+            (dr.bolt_geoms, dr.bolt_friction, env._num_nuts),
         ):
             assert torch.allclose(gf[ea, geoms, 0], target.unsqueeze(-1).expand(-1, width), atol=1e-6)
 
-        pad_set = set(env._dr_pad_shapes.cpu().numpy().ravel().tolist())
-        nut_set = set(env._dr_nut_shapes.cpu().numpy().ravel().tolist())
+        pad_set = set(dr.pad_shapes.cpu().numpy().ravel().tolist())
+        nut_set = set(dr.nut_shapes.cpu().numpy().ravel().tolist())
         env._reset_idx(torch.tensor([0, 2], device=env.device))
         pinch = torch.zeros((4, cfg.action_space), device=env.device)
         pinch[:, _PINCH_JOINTS] = 0.6

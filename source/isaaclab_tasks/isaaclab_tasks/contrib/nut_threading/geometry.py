@@ -3,11 +3,10 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""ISO metric threaded nuts and bolts, procedural watertight mesh builders, and thread kinematics.
+"""ISO metric threaded nuts and bolts and procedural watertight mesh builders.
 
 Provides :data:`METRIC_SPECS` (``M4``-``M16``, plus square ``S`` and wing ``W`` styles), watertight helical-thread
-mesh builders (:func:`build_threaded_nut_mesh`, :func:`build_threaded_bolt_mesh`), and batched PyTorch kinematics
-(:func:`nut_engaged_on_bolt`, :func:`advance_screw_turns`, :func:`grip_tanh_gate`).
+mesh builders (:func:`build_threaded_nut_mesh`, :func:`build_threaded_bolt_mesh`), and :func:`grip_tanh_gate`.
 """
 
 from __future__ import annotations
@@ -15,14 +14,21 @@ from __future__ import annotations
 import dataclasses
 import functools
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
-import trimesh
 
-from isaaclab.utils.math import quat_conjugate, quat_mul
+import isaaclab.sim as sim_utils
+from isaaclab.sim.spawners.meshes.meshes_cfg import MeshCfg
+from isaaclab.utils import configclass
+
+if TYPE_CHECKING:
+    import trimesh
+
+    from pxr import Usd
 
 METRIC_SIZES: tuple[str, ...] = ("M4", "M5", "M6", "M7", "M8", "M9", "M10", "M12", "M14", "M16")
 DEFAULT_NUT_SIZES: tuple[str, ...] = ("M6", "M8", "M10", "M6S", "M8S", "M10S", "M6W", "M8W", "M10W")
@@ -182,6 +188,8 @@ def _quad_strip_faces(ring0: np.ndarray, ring1: np.ndarray, *, flip: bool = Fals
 
 @functools.lru_cache(maxsize=64)
 def _build_threaded_nut_mesh_cached(size_name: str, n_theta: int, n_z: int) -> trimesh.Trimesh:
+    import trimesh
+
     spec = get_metric_spec(size_name)
     multiple = {"hex": 6, "square": 8, "wing": 4}[spec.style]
     if n_theta < 12 or n_theta % multiple != 0:
@@ -234,6 +242,8 @@ def build_threaded_nut_mesh(size_name: str, n_theta: int = 72, n_z: int = 32) ->
 
 @functools.lru_cache(maxsize=64)
 def _build_threaded_bolt_mesh_cached(size_name: str, n_theta: int, n_z_shaft: int | None) -> trimesh.Trimesh:
+    import trimesh
+
     spec = get_metric_spec(size_name)
     if n_z_shaft is None:
         n_z_shaft = max(48, round(3.3 * spec.bolt_height_m / spec.pitch_m))
@@ -277,8 +287,59 @@ def build_threaded_bolt_mesh(size_name: str, n_theta: int = 48, n_z_shaft: int |
     return _build_threaded_bolt_mesh_cached(size_name, n_theta, n_z_shaft).copy()
 
 
+def parked_fastener_pos(slot_idx: int, *, is_nut: bool) -> tuple[float, float, float]:
+    """Off-table parking position in env-local frame for inactive fastener slot ``slot_idx`` [m]."""
+    return (-0.70 - slot_idx * 0.12, -0.60, 0.05 if is_nut else 0.25)
+
+
+def _spawn_threaded_fastener(
+    prim_path: str,
+    cfg: ThreadedFastenerSpawnCfg,
+    translation: tuple[float, float, float] | None = None,
+    orientation: tuple[float, float, float, float] | None = None,
+    **kwargs,
+) -> Usd.Prim:
+    """Spawn a watertight procedural threaded nut or bolt with exact triangle collider via public MeshFileCfg."""
+    mesh = (
+        build_threaded_nut_mesh(cfg.size_name, n_theta=cfg.n_theta, n_z=32 if cfg.n_z is None else cfg.n_z)
+        if cfg.is_nut
+        else build_threaded_bolt_mesh(cfg.size_name, n_theta=cfg.n_theta, n_z_shaft=cfg.n_z)
+    )
+    mesh_collision = (
+        [sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="none"), cfg.mesh_collision_props]
+        if cfg.mesh_collision_props is not None
+        else [sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="none")]
+    )
+    mesh_cfg = sim_utils.MeshFileCfg(
+        mesh=sim_utils.MeshFileCfg.TrimeshObjectCfg(mesh=mesh),
+        visible=cfg.visible,
+        semantic_tags=cfg.semantic_tags,
+        activate_contact_sensors=cfg.activate_contact_sensors,
+        visual_material=cfg.visual_material,
+        visual_material_path=cfg.visual_material_path,
+        rigid_props=cfg.rigid_props,
+        mass_props=cfg.mass_props,
+        collision_props=cfg.collision_props,
+        mesh_collision_props=mesh_collision,
+        physics_material=cfg.physics_material,
+        physics_material_path=cfg.physics_material_path,
+    )
+    return sim_utils.spawn_from_mesh(prim_path, mesh_cfg, translation, orientation, **kwargs)
+
+
+@configclass
+class ThreadedFastenerSpawnCfg(MeshCfg):
+    """Spawner config for a procedural 3D helical-threaded metric nut or upright bolt."""
+
+    func: Callable[..., Usd.Prim] = _spawn_threaded_fastener
+    size_name: str = "M8"
+    is_nut: bool = True
+    n_theta: int = 72
+    n_z: int | None = 32
+
+
 # ---------------------------------------------------------------------------
-# Batched PyTorch kinematics for nut engagement and thread rotation
+# Smooth proximity gate shared across observations and rewards
 # ---------------------------------------------------------------------------
 
 
@@ -289,62 +350,3 @@ def grip_tanh_gate(dist: torch.Tensor, inflection_m: float, sigma_m: float) -> t
     if sigma_m <= 0.0:
         return (dist <= inflection_m).to(dtype=dist.dtype)
     return 0.5 * (1.0 - torch.tanh((dist - inflection_m) / sigma_m))
-
-
-def nut_engaged_on_bolt(
-    nut_pos: torch.Tensor,
-    nut_quat_xyzw: torch.Tensor,
-    bolt_base_pos: torch.Tensor,
-    major_diameter_m: torch.Tensor,
-    bolt_height_m: torch.Tensor,
-    flange_height_m: torch.Tensor,
-    nut_height_m: torch.Tensor,
-    radial_tolerance_m: float,
-    max_tilt_rad: float,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Check whether each nut is coaxially seated on its matching bolt shaft; returns ``(engaged, depth, radial)``."""
-    radial_dist = torch.hypot(nut_pos[..., 0] - bolt_base_pos[..., 0], nut_pos[..., 1] - bolt_base_pos[..., 1])
-    qx, qy = nut_quat_xyzw[..., 0], nut_quat_xyzw[..., 1]
-    level = (1.0 - 2.0 * (qx * qx + qy * qy)).abs().clamp(max=1.0) >= math.cos(max_tilt_rad)
-
-    z_flange_top = bolt_base_pos[..., 2] + flange_height_m.unsqueeze(0)
-    z_entry = z_flange_top + bolt_height_m.unsqueeze(0) + 0.5 * nut_height_m.unsqueeze(0)
-    z_bottom = z_flange_top + 0.5 * nut_height_m.unsqueeze(0)
-    axial_depth = (z_entry - nut_pos[..., 2]).clamp(min=0.0)
-    axial_in_range = (nut_pos[..., 2] <= z_entry + 0.002) & (nut_pos[..., 2] >= z_bottom - 0.002)
-
-    radial_limit = radial_tolerance_m + 0.25 * major_diameter_m.unsqueeze(0)
-    engaged = (radial_dist <= radial_limit) & level & axial_in_range
-    return engaged, axial_depth.clamp(max=bolt_height_m.unsqueeze(0)), radial_dist
-
-
-def advance_screw_turns(
-    engaged: torch.Tensor,
-    prev_engaged: torch.Tensor,
-    axial_depth_m: torch.Tensor,
-    pitch_m: torch.Tensor,
-    depth_baseline_m: torch.Tensor,
-    turns: torch.Tensor,
-    turns_best: torch.Tensor,
-    nut_quat_xyzw: torch.Tensor,
-    prev_nut_quat_xyzw: torch.Tensor,
-    yaw_turns: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Advance tightening turns via ``min(depth_turns, yaw_turns)``, rebasing yaw across disengagement."""
-    first_engage = engaged & (depth_baseline_m < 0.0)
-    depth_baseline_m = torch.where(first_engage, axial_depth_m, depth_baseline_m)
-    continuously_engaged = engaged & prev_engaged & ~first_engage
-
-    dq = quat_mul(nut_quat_xyzw.reshape(-1, 4), quat_conjugate(prev_nut_quat_xyzw.reshape(-1, 4))).view_as(
-        nut_quat_xyzw
-    )
-    dq = torch.where(dq[..., 3:4] < 0.0, -dq, dq)
-    delta_yaw_turns = -2.0 * torch.atan2(dq[..., 2], dq[..., 3]) / (2.0 * math.pi)
-
-    yaw_turns = torch.where(first_engage, torch.zeros_like(yaw_turns), yaw_turns)
-    yaw_turns = torch.where(continuously_engaged, yaw_turns + delta_yaw_turns, yaw_turns)
-
-    depth_turns = (axial_depth_m - depth_baseline_m) / pitch_m.unsqueeze(0)
-    turns = torch.where(engaged, torch.minimum(depth_turns, yaw_turns), turns)
-    turns_gain = (turns - turns_best).clamp(min=0.0)
-    return depth_baseline_m, turns, turns_best + turns_gain, turns_gain, nut_quat_xyzw.clone(), yaw_turns

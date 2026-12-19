@@ -11,9 +11,15 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import newton
 import numpy as np
+import torch
+
+if TYPE_CHECKING:
+    import newton
+
+_PATCH_WEIGHT_FLOOR: float = 1.0e-9
 
 # Inferno-like colormap stops matching Newton's example_sensor_tactile.
 _INFERNO_STOPS = np.array(
@@ -116,6 +122,85 @@ def load_taxel_layout(path: str | Path, *, prefix: str = "finger") -> TaxelLayou
     return TaxelLayout(points=points, normals=normals, mask=mask)
 
 
+def pooled_pad_cell_geometry(layout: TaxelLayout, pool_size: int) -> tuple[np.ndarray, float]:
+    """Compute pooled cell centres ``(H_out * W_out, 3)`` and nominal cell area [m^2] in the pad frame.
+
+    Args:
+        layout: Loaded :class:`TaxelLayout` for one sensing pad.
+        pool_size: Positive integer pooling factor evenly dividing both dimensions of ``layout.grid_shape``.
+
+    Returns:
+        Tuple ``(cell_centers, cell_area_m2)`` where ``cell_centers`` is ``float32`` of shape
+        ``(H_out * W_out, 3)`` [m] and ``cell_area_m2`` is the median pooled cell area [m^2].
+    """
+    h, w = layout.grid_shape
+    if isinstance(pool_size, bool) or not isinstance(pool_size, int) or pool_size <= 0:
+        raise ValueError(f"pool_size must be a positive integer, got {pool_size!r}.")
+    if h % pool_size != 0 or w % pool_size != 0:
+        raise ValueError(f"pool_size={pool_size} must evenly divide grid_shape={(h, w)}.")
+
+    grid_pts = np.zeros((h, w, 3), dtype=np.float64)
+    grid_pts[layout.mask] = layout.points.astype(np.float64)
+    out_h, out_w = h // pool_size, w // pool_size
+    blocks_pts = grid_pts.reshape(out_h, pool_size, out_w, pool_size, 3)
+    blocks_cnt = layout.mask.reshape(out_h, pool_size, out_w, pool_size).sum(axis=(1, 3))
+    cell_centers = np.zeros((out_h, out_w, 3), dtype=np.float32)
+    valid = blocks_cnt > 0
+    cell_centers[valid] = (blocks_pts.sum(axis=(1, 3))[valid] / blocks_cnt[valid, None]).astype(np.float32)
+
+    dx = np.linalg.norm(cell_centers[:, 1:] - cell_centers[:, :-1], axis=-1)
+    dy = np.linalg.norm(cell_centers[1:, :] - cell_centers[:-1, :], axis=-1)
+    vdx, vdy = valid[:, 1:] & valid[:, :-1], valid[1:, :] & valid[:-1, :]
+    mean_dx = float(np.median(dx[vdx])) if np.any(vdx) else 3.0e-4
+    mean_dy = float(np.median(dy[vdy])) if np.any(vdy) else 3.0e-4
+    return cell_centers.reshape(-1, 3), mean_dx * mean_dy
+
+
+def compute_patch_features(
+    levels: torch.Tensor,
+    points_local: torch.Tensor,
+    *,
+    cell_area_m2: float,
+    full_scale_m: float,
+    pad_stiffness_pa_m: float,
+) -> torch.Tensor:
+    """Reduce normalized tactile maps ``(N, H, W)`` with flattened pad-local cell points ``(H*W, 3)`` [m] to ``(N, 7)``.
+
+    Output columns are ``[force_N, cop_xyz_pad_m (3), contact_frac, peak_norm, spread_pad_m]``.
+    """
+    if not (math.isfinite(full_scale_m) and full_scale_m > 0.0):
+        raise ValueError(f"full_scale_m must be finite and positive, got {full_scale_m}.")
+    if not (math.isfinite(cell_area_m2) and cell_area_m2 >= 0.0):
+        raise ValueError(f"cell_area_m2 must be finite and non-negative, got {cell_area_m2}.")
+    if not (math.isfinite(pad_stiffness_pa_m) and pad_stiffness_pa_m >= 0.0):
+        raise ValueError(f"pad_stiffness_pa_m must be finite and non-negative, got {pad_stiffness_pa_m}.")
+    if levels.ndim != 3:
+        raise ValueError(f"Expected levels to have shape (N, H, W), got {tuple(levels.shape)}.")
+    num_cells = int(levels.shape[1] * levels.shape[2])
+    if points_local.ndim != 2 or tuple(points_local.shape) != (num_cells, 3):
+        raise ValueError(
+            f"Expected points_local to have shape ({num_cells}, 3) matching levels {tuple(levels.shape)}, "
+            f"got {tuple(points_local.shape)}."
+        )
+
+    clean_levels = torch.nan_to_num(levels, nan=0.0, posinf=1.0, neginf=0.0).clamp(min=0.0)
+    flat_levels = clean_levels.reshape(clean_levels.shape[0], num_cells)
+    depth = flat_levels * full_scale_m
+    total_depth = depth.sum(dim=-1)
+    force = pad_stiffness_pa_m * total_depth * cell_area_m2
+    fraction = (depth > 0.0).float().mean(dim=-1)
+    peak = flat_levels.amax(dim=-1)
+
+    contact = (total_depth > 0.0).unsqueeze(-1)
+    weight = total_depth.unsqueeze(-1).clamp(min=_PATCH_WEIGHT_FLOOR)
+    cop = torch.where(contact, (depth.unsqueeze(-1) * points_local.unsqueeze(0)).sum(dim=-2) / weight, 0.0)
+    variance = (depth * (points_local.unsqueeze(0) - cop.unsqueeze(-2)).square().sum(dim=-1)).sum(
+        dim=-1, keepdim=True
+    ) / weight
+    spread = torch.where(contact, variance.clamp(min=0.0).sqrt(), 0.0)
+    return torch.cat((force.unsqueeze(-1), cop, fraction.unsqueeze(-1), peak.unsqueeze(-1), spread), dim=-1)
+
+
 @dataclass(frozen=True)
 class HydroelasticPadSpec:
     """Describes one soft fingertip pad to add to a robot body so a :class:`TactileSensor` can read its contacts.
@@ -156,11 +241,20 @@ class HydroelasticPadSpec:
     mu: float = 0.12
     """Coulomb sliding friction coefficient."""
 
+    is_hydroelastic: bool = True
+    """Whether to attach the pad as a hydroelastic collider (set ``False`` for rigid/point-contact ablations)."""
+
     is_visible: bool = False
-    """Whether the attached hydroelastic collision shape is rendered in the viewer."""
+    """Whether the attached collision shape is rendered in the viewer."""
 
     disable_shape_substring: str | None = None
     """Substring of the body's original USD collider label to switch off so it does not collide alongside the pad."""
+
+    solref: tuple[float, float] | None = None
+    """Optional ``mujoco:solref`` 2-tuple authored on the attached pad shape."""
+
+    solref_mode: int | None = None
+    """Optional ``mujoco:solref_mode`` integer authored on the attached pad shape."""
 
     solimp: tuple[float, float, float, float, float] | None = None
     """Optional ``mujoco:geom_solimp`` 5-tuple authored on the attached pad shape."""
@@ -193,6 +287,8 @@ def make_hydroelastic_pad_hook(
     Returns:
         Callback for :func:`~isaaclab_newton.cloner.newton_builder_world_hook`.
     """
+    import newton
+
     loaded: list[tuple[HydroelasticPadSpec, newton.Mesh]] = []
     for spec in pads:
         with np.load(spec.mesh_path) as data:
@@ -211,6 +307,8 @@ def make_hydroelastic_pad_hook(
     ) -> None:
         del world_idx, env_position, env_rotation
         world = builder.current_world
+        solref_attr = builder.custom_attributes.get("mujoco:solref")
+        solref_mode_attr = builder.custom_attributes.get("mujoco:solref_mode")
         solimp_attr = builder.custom_attributes.get("mujoco:geom_solimp")
         priority_attr = builder.custom_attributes.get("mujoco:geom_priority")
 
@@ -236,7 +334,7 @@ def make_hydroelastic_pad_hook(
                 body=body_idx,
                 mesh=mesh,
                 cfg=newton.ModelBuilder.ShapeConfig(
-                    is_hydroelastic=True,
+                    is_hydroelastic=spec.is_hydroelastic,
                     kh=spec.kh,
                     margin=spec.margin,
                     gap=spec.gap,
@@ -246,6 +344,12 @@ def make_hydroelastic_pad_hook(
                 ),
                 label=f"{body_label}/{spec.shape_name}",
             )
+            if spec.solref is not None and solref_attr is not None:
+                solref_attr.values = solref_attr.values or {}
+                solref_attr.values[pad_shape_idx] = solref_attr.dtype(*spec.solref)
+            if spec.solref_mode is not None and solref_mode_attr is not None:
+                solref_mode_attr.values = solref_mode_attr.values or {}
+                solref_mode_attr.values[pad_shape_idx] = int(spec.solref_mode)
             if spec.solimp is not None and solimp_attr is not None:
                 solimp_attr.values = solimp_attr.values or {}
                 solimp_attr.values[pad_shape_idx] = solimp_attr.dtype(*spec.solimp)

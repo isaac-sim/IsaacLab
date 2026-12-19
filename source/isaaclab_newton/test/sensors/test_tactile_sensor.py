@@ -522,3 +522,48 @@ def test_load_taxel_layout(tmp_path):
     np.savez(bad_archive, finger_points=pts[:-1], finger_normals=nrm[:-1], finger_mask=mask)
     with pytest.raises(ValueError, match="True count"):
         load_taxel_layout(bad_archive, prefix="finger")
+
+
+def test_pooled_pad_cell_geometry_and_patch_features():
+    """Verify pooled cell center/area computation and 7-D tactile patch feature reduction."""
+    from isaaclab_newton.sensors import TaxelLayout, compute_patch_features, pooled_pad_cell_geometry
+
+    pts, nrm, mask = _make_pad_taxels(grid_res=4, masked=False)
+    layout = TaxelLayout(points=pts, normals=nrm, mask=mask)
+    centers, area = pooled_pad_cell_geometry(layout, pool_size=2)
+    assert centers.shape == (4, 3) and centers.dtype == np.float32
+    assert area > 0.0
+
+    with pytest.raises(ValueError, match="evenly divide"):
+        pooled_pad_cell_geometry(layout, pool_size=3)
+
+    pts_t = torch.from_numpy(centers)
+    feats_zero = compute_patch_features(
+        torch.zeros((2, 2, 2)), pts_t, cell_area_m2=area, full_scale_m=0.0015, pad_stiffness_pa_m=1.0e8
+    )
+    assert feats_zero.shape == (2, 7) and torch.all(feats_zero == 0.0)
+
+    active = torch.zeros((2, 2, 2))
+    active[0, 0, 0] = 0.5
+    feats = compute_patch_features(active, pts_t, cell_area_m2=area, full_scale_m=0.0015, pad_stiffness_pa_m=1.0e8)
+    assert torch.isfinite(feats).all() and float(feats[0, 0]) > 0.0
+    assert float(feats[0, 4]) == pytest.approx(0.25) and float(feats[0, 5]) == pytest.approx(0.5)
+    assert torch.all(feats[1] == 0.0)
+
+    # Non-finite and negative entries are sanitized without corrupting patch summaries.
+    dirty = torch.tensor([[[float("nan"), -0.5], [0.5, float("-inf")]]])
+    dirty_feats = compute_patch_features(dirty, pts_t, cell_area_m2=area, full_scale_m=0.0015, pad_stiffness_pa_m=1.0e8)
+    assert torch.isfinite(dirty_feats).all()
+    assert float(dirty_feats[0, 4]) == pytest.approx(0.25) and float(dirty_feats[0, 5]) == pytest.approx(0.5)
+
+    for bad_scale in (0.0, -0.001, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="full_scale_m"):
+            compute_patch_features(active, pts_t, cell_area_m2=area, full_scale_m=bad_scale, pad_stiffness_pa_m=1.0e8)
+    with pytest.raises(ValueError, match="cell_area_m2"):
+        compute_patch_features(active, pts_t, cell_area_m2=-1.0, full_scale_m=0.0015, pad_stiffness_pa_m=1.0e8)
+    with pytest.raises(ValueError, match="pad_stiffness_pa_m"):
+        compute_patch_features(active, pts_t, cell_area_m2=area, full_scale_m=0.0015, pad_stiffness_pa_m=-1.0)
+    with pytest.raises(ValueError, match="shape \\(N, H, W\\)"):
+        compute_patch_features(active[0], pts_t, cell_area_m2=area, full_scale_m=0.0015, pad_stiffness_pa_m=1.0e8)
+    with pytest.raises(ValueError, match="points_local"):
+        compute_patch_features(active, pts_t[:-1], cell_area_m2=area, full_scale_m=0.0015, pad_stiffness_pa_m=1.0e8)
