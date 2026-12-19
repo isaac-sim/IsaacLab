@@ -11,7 +11,9 @@ __all__ = [
     "convert_to_torch",
     "index_fill_",
     "CircularBuffer",
+    "CircularBufferWarp",
     "DelayBuffer",
+    "DelayBufferWarp",
     "TimestampedBuffer",
     "to_dict",
     "update_from_dict",
@@ -68,7 +70,7 @@ __all__ = [
 
 from .timer import Timer
 from .array import TensorData, TENSOR_TYPES, TENSOR_TYPE_CONVERSIONS, convert_to_torch, index_fill_
-from .buffers import CircularBuffer, DelayBuffer, TimestampedBuffer
+from .buffers import CircularBuffer, CircularBufferWarp, DelayBuffer, DelayBufferWarp, TimestampedBuffer
 from .dict import (
     to_dict,
     update_from_dict,

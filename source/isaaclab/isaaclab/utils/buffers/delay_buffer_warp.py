@@ -1,0 +1,219 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+from __future__ import annotations
+
+import math
+
+import torch
+import warp as wp
+
+from ..warp.kernels import initialize_rng_state
+from . import kernels
+
+
+class DelayBufferWarp:
+    """Per-batch delay of batched Warp data by up to ``history_length`` samples, as
+    :class:`~isaaclab.utils.buffers.DelayBuffer`.
+
+    Each recording call writes one sample and writes each batch's sample its lag before it into an array the caller
+    owns; until enough samples exist since initialization or reset, the oldest one recorded since is written. Reads
+    stay in order: a lower lag applies at once, while a higher lag rises by at most one per sample and repeats the
+    previous sample meanwhile, so no read is older than the previous one. The
+    storage is a ring of ``history_length + 1`` samples of ``sample_shape`` and ``dtype`` over a write index kept on the
+    device, allocated at construction. Samples are arrays of shape ``(batch_size, *sample_shape)``; a strided input,
+    such as a slice of a wider array, is read through its strides.
+
+    Lags are written into :attr:`time_lags` by the caller, or, with ``hold_prob`` set, drawn by the buffer from
+    ``[min_lag, history_length]``. The buffer draws on the device from one Warp random state per batch, seeded at
+    construction from Torch's global generator.
+
+    Recording, reading and resetting launch Warp kernels and neither allocate nor synchronize with the host, so a caller
+    may capture any of these calls into a CUDA graph, the first one included. A reset selects batches by a boolean
+    mask.
+    """
+
+    def __init__(
+        self,
+        history_length: int,
+        batch_size: int,
+        device: str,
+        sample_shape: tuple[int, ...],
+        dtype: type,
+        *,
+        min_lag: int = 0,
+        hold_prob: float | None = None,
+    ):
+        """Initialize the buffer.
+
+        Args:
+            history_length: The largest lag, in samples. The minimum acceptable value is zero, which stores only the
+                latest sample.
+            batch_size: Number of batches.
+            device: Device of the buffer.
+            sample_shape: Shape of one batch's sample: the input data's shape without its batch dimension, as the
+                producer's output array has it.
+            dtype: Warp type of the samples, for example ``wp.float32``.
+            min_lag: Smallest lag drawn when ``hold_prob`` is set, with ``history_length`` the inclusive largest.
+                Defaults to zero.
+            hold_prob: Probability of keeping a batch's lag on each recorded sample. Defaults to None, which keeps the
+                lags written into :attr:`time_lags`, zero at initialization. Setting a probability draws every lag at
+                initialization and on reset: 1.0 keeps that lag until reset, and 0.0 draws it again on every recorded
+                sample.
+
+        Raises:
+            ValueError: If ``min_lag`` is not an integer in ``[0, history_length]``, or ``hold_prob`` is not in
+                ``[0, 1]``.
+        """
+        self._history_length = max(0, history_length)
+        if type(min_lag) is not int or not 0 <= min_lag <= self._history_length:
+            raise ValueError("min_lag must be an integer in [0, history_length].")
+        if hold_prob is not None and not 0.0 <= hold_prob <= 1.0:
+            raise ValueError("hold_prob must be in [0, 1].")
+        self._min_lag = min_lag
+        self._hold_prob = hold_prob
+        self._batch_size = batch_size
+        self._device = device
+        self._sample_shape = tuple(sample_shape)
+        # (history_length + 1, batch_size, elements per sample)
+        shape = (self._history_length + 1, batch_size, math.prod(self._sample_shape))
+        self._storage = wp.zeros(shape, dtype=dtype, device=device)
+        # slot of the next sample, shared by every batch, and each batch's sample count and lag
+        self._write_index = wp.zeros(1, dtype=wp.int32, device=device)
+        self._num_pushes = wp.zeros(batch_size, dtype=wp.int32, device=device)
+        self._time_lags = wp.zeros(batch_size, dtype=wp.int32, device=device)
+        # the lag of each batch's latest read, which rises toward its lag in order
+        self._read_lags = wp.zeros(batch_size, dtype=wp.int32, device=device)
+        # one random state per batch, built below when the buffer draws the lags
+        self._rng_state: wp.array | None = None
+        if hold_prob is not None:
+            seed = int(torch.randint(0, 2**31 - 1, (1,)).item())
+            self._rng_state = wp.empty(batch_size, dtype=wp.uint32, device=device)
+            wp.launch(initialize_rng_state, dim=batch_size, inputs=[seed], outputs=[self._rng_state], device=device)
+            self.reset()
+
+    """
+    Properties.
+    """
+
+    @property
+    def batch_size(self) -> int:
+        """Number of batches."""
+        return self._batch_size
+
+    @property
+    def device(self) -> str:
+        """Device of the buffer."""
+        return self._device
+
+    @property
+    def history_length(self) -> int:
+        """The largest lag, in samples."""
+        return self._history_length
+
+    @property
+    def num_pushes(self) -> wp.array:
+        """Number of samples recorded since each batch's last reset. Shape is (batch_size,).
+
+        Callers may read this device array; they must not modify it.
+        """
+        return self._num_pushes
+
+    @property
+    def time_lags(self) -> wp.array:
+        """The lag of each batch, in samples. Shape is (batch_size,).
+
+        Reads approach this lag in order, as described in the class documentation. Callers may write lags into this
+        device array in place, keeping every value in ``[0, history_length]``; the buffer does not check them.
+        """
+        return self._time_lags
+
+    """
+    Operations.
+    """
+
+    def reset(self, batch_mask: wp.array | None = None):
+        """Clear the samples of the selected batches.
+
+        Lags drawn by the buffer (``hold_prob`` set) are drawn again for these batches, on the device; lags written
+        into :attr:`time_lags` are kept.
+
+        Args:
+            batch_mask: Boolean mask of the batches to reset, used as given. Shape is (batch_size,). Defaults to None,
+                which resets every batch.
+        """
+        # without a mask, the kernel resets every batch
+        inputs = [batch_mask, self._rng_state, self._min_lag, self._history_length, self._num_pushes, self._time_lags]
+        wp.launch(kernels.reset_delay_mask, dim=self._batch_size, inputs=inputs, device=self._device)
+
+    def compute(self, data: wp.array, out: wp.array, *, update_history: bool = True):
+        """Write the delayed data into ``out``, recording ``data`` as a new sample if ``update_history``.
+
+        Args:
+            data: The input data. Shape is (batch_size, ...), contiguous or strided.
+            out: The delayed data, of the shape and type of ``data``, contiguous. It may be ``data`` when ``data`` is
+                contiguous.
+            update_history: Whether to record the input as a new sample. Defaults to True. If False, write the delayed
+                sample relative to the latest recorded one without modifying the buffer; batches with no recorded
+                sample since initialization or reset get the input instead.
+
+        Raises:
+            ValueError: If the data's shape or type is not ``(batch_size, *sample_shape)`` and ``dtype``, ``out`` has
+                another shape or type than the data, or is not contiguous.
+        """
+        expected = (self._batch_size, *self._sample_shape)
+        if data.shape != expected or data.dtype != self._storage.dtype:
+            raise ValueError(
+                f"Expected data of shape {expected} and type {self._storage.dtype.__name__}, received {data.shape} and"
+                f" {data.dtype.__name__}."
+            )
+        if out.shape != data.shape or out.dtype != data.dtype:
+            raise ValueError(f"Expected an output of shape {data.shape} and type {data.dtype.__name__}.")
+        if not out.is_contiguous:
+            raise ValueError("The output must be contiguous.")
+        if update_history:
+            self._record_sample(data, out)
+        else:
+            self._write_delayed(data, out)
+
+    """
+    Internal helpers.
+    """
+
+    def _record_sample(self, data: wp.array, out: wp.array):
+        """Record ``data`` as a new sample and write the delayed one into ``out``, drawing lags again first when the
+        buffer draws them on every sample."""
+        if self._hold_prob is not None and self._hold_prob < 1.0:
+            lag_inputs = [self._rng_state, self._min_lag, self._history_length, self._hold_prob, self._time_lags]
+            wp.launch(kernels.resample_lags, dim=self._batch_size, inputs=lag_inputs, device=self._device)
+        kernel, inputs = self._delay_inputs(data, out)
+        wp.launch(kernel, dim=inputs[-1].shape, inputs=[*inputs, 1], device=self._device)
+        # counted as far as an int32 holds, as the Torch buffer's num_pushes counts every sample
+        count_inputs = [
+            self._num_pushes,
+            self._write_index,
+            self._history_length + 1,
+            2147483647,
+            self._time_lags,
+            self._read_lags,
+        ]
+        wp.launch(kernels.count_sample, dim=self._batch_size, inputs=count_inputs, device=self._device)
+
+    def _write_delayed(self, data: wp.array, out: wp.array):
+        """Write the delayed sample relative to the latest recorded one into ``out``, without recording."""
+        kernel, inputs = self._delay_inputs(data, out)
+        wp.launch(kernel, dim=inputs[-1].shape, inputs=[*inputs, 0], device=self._device)
+
+    def _delay_inputs(self, data: wp.array, out: wp.array) -> tuple[wp.Kernel, list]:
+        """The kernel that writes the delayed sample and its inputs, launched over ``out`` viewed as (batch, elements):
+        a contiguous input viewed alike, a strided one read through its strides, without copying it first."""
+        flat = (self._batch_size, -1)
+        if out.ndim != 2:
+            out = out.reshape(flat)
+        if not data.is_contiguous:
+            kernel, data = kernels.write_delayed_strided, kernels.padded_view(data)
+        else:
+            kernel, data = kernels.write_delayed, data if data.ndim == 2 else data.reshape(flat)
+        return kernel, [data, self._write_index, self._num_pushes, self._time_lags, self._read_lags, self._storage, out]
