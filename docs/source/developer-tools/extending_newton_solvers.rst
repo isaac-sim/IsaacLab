@@ -122,6 +122,33 @@ before ``finalize()``. The solver is constructed after ``PHYSICS_READY``, so it 
 author while binding.
 
 
+Preparing Contacts Before Capture
+---------------------------------
+
+Before ``build``, the backend copies an explicit ``collision_cfg.rigid_contact_max`` to the model. A solver can use
+that capacity to reserve storage during construction. If the capacity depends on the solver, wait until after
+``build`` to size the contacts. The next step depends on who detects contacts.
+
+* **Backend-owned pipeline.** By default, Newton estimates the capacity if the model has none. Override
+  ``create_collision_pipeline`` to supply a solver-specific capacity so the pipeline sizes its contacts and any
+  matching and sorting buffers together. MJWarp with ``use_mujoco_contacts=False`` takes the larger of the model
+  capacity and ``self.native.get_max_contact_count()``. The backend reuses the pipeline when it needs new contacts.
+* **Internal detection.** Return ``False`` from ``uses_collision_pipeline`` and leave ``collision_cfg`` unset.
+  MJWarp with ``use_mujoco_contacts=True`` uses ``create_contacts`` to allocate output for sensor indexing at
+  MuJoCo's own capacity.
+* **Solver-owned pipeline.** If the native solver already has a collision pipeline, the backend reuses the
+  solver's contacts. Coupled solvers manage their entry-local pipelines and resets.
+
+When contacts exist, the backend calls ``prepare_contacts(contacts, pipeline)``. Bind solver storage here and
+reuse it if the capacity is unchanged. The default hook forwards the contacts to the native solver if it implements
+``prepare_contacts``. Adding a new contact sensor after initialization reuses existing contacts and invalidates
+the backend's captured graphs. Registering the same sensor again returns the existing sensor.
+
+For example, standalone VBD can reserve rigid-contact history at construction when the capacity is known. If
+history is enabled and the capacity is only known later, the first eager step lets VBD allocate the history before
+capture. Run that step before starting an enclosing Warp capture, since VBD cannot grow history during capture.
+
+
 The Step
 --------
 
