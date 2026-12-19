@@ -58,6 +58,7 @@ def manager(monkeypatch):
     sim.close_backend = SimulationContext.close_backend.__get__(sim)
     with monkeypatch.context() as construction:
         construction.setattr(module, "ovphysx", _fake_ovphysx_module(lambda: None))
+        construction.setenv("ISAACLAB_OVPHYSX_EXECUTOR", "builtin")
         backend = sim.get_or_create_backend(cfg)
     manager._sim = sim
     manager.backend = backend
@@ -161,6 +162,7 @@ def test_registry_shares_native_cfg_without_replacing_pxr(monkeypatch, manager_m
         assert sys.modules["pxr.Usd"] is host_usd
 
     monkeypatch.setattr(manager_module, "ovphysx", _fake_ovphysx_module(bootstrap))
+    monkeypatch.setenv("ISAACLAB_OVPHYSX_EXECUTOR", "builtin")
 
     sim = SimpleNamespace(_backend_registry=[])
     sim.get_or_create_backend = SimulationContext.get_or_create_backend.__get__(sim)
@@ -630,6 +632,7 @@ def test_construct_physx_forwards_cooked_collider_cache_dir(monkeypatch, manager
     from isaaclab_ov.physics.ovphysx_manager_cfg import DEFAULT_COOKED_COLLIDER_CACHE_DIR, OvPhysxBackendCfg, OvPhysxCfg
 
     monkeypatch.setattr(manager_module, "ovphysx", _fake_ovphysx_module(lambda: None))
+    monkeypatch.setenv("ISAACLAB_OVPHYSX_EXECUTOR", "builtin")
 
     assert OvPhysxCfg().cooked_collider_cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR
     for cache_dir in (DEFAULT_COOKED_COLLIDER_CACHE_DIR, str(tmp_path / "configured_cache"), None):
@@ -650,10 +653,11 @@ def test_process_cache_is_configured_before_first_physx_instance(monkeypatch, ma
     runtime.get_global_config = settings.get
     runtime.set_global_config = settings.__setitem__
     monkeypatch.setattr(manager_module, "ovphysx", runtime)
+    monkeypatch.setenv("ISAACLAB_OVPHYSX_EXECUTOR", "builtin")
 
     class ScopedConfig:
         def __init__(self, *, carbonite_overrides):
-            assert carbonite_overrides["/physics/physxDispatcher"]
+            assert "/physics/physxDispatcher" not in carbonite_overrides
 
     def create_physx(*, config, active_cuda_gpus):
         assert settings[GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY] == cache_dir
