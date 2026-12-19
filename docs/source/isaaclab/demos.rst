@@ -13,6 +13,12 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
+.. note::
+
+   The bundled Sharpa coffee and RJ45 demos have been removed pending an updated
+   demo repository. To reproduce a bundled run, pin a source checkout to
+   `97c487bfa <https://github.com/isaac-sim/IsaacLab/tree/97c487bfa>`__.
+
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>
@@ -129,18 +135,6 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <img src="../../_static/demos/teapot_fill.jpg" alt="Utah teapot pouring simulated water" loading="lazy">
          <span>Teapot Fill</span>
        </button>
-       <button type="button" class="demo-card" aria-pressed="false"
-               data-demo-name="Rizon–Sharpa Coffee" data-demo-id="rizon-sharpa-coffee"
-               data-demo-physics="newton_coupler" data-demo-fixed-physics="true"
-               data-demo-visualizers="newton,kit"
-               data-demo-visualizers-newton-coupler="newton_rtx,newton,kit"
-               data-demo-extras="ovrtx"
-               data-demo-args="--device cuda:0 --water"
-               data-demo-description="Scoop coffee with scripted IK, dissolve it into water and stir.">
-         <img src="../../_static/environment-previews/rizon_sharpa_coffee.jpg"
-              alt="Rizon and Sharpa hand scooping coffee beside a filled cup" loading="lazy">
-         <span>Rizon–Sharpa Coffee</span>
-       </button>
      </div>
        <aside class="admonition hint demo-command-note" data-demo-note="h1-locomotion" hidden>
          <p class="admonition-title">H1 locomotion</p>
@@ -152,11 +146,6 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <p class="admonition-title">Pick and place</p>
          <p>Pick and place uses Isaac Capture keyboard controls on Linux. Its surface gripper requires Isaac Sim physics.</p>
        </aside>
-     <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
-       <p class="admonition-title">Coffee assets</p>
-       <p>Coffee props and the licensed Rizon/Sharpa robot bundle load from the Isaac Lab asset library.
-         See the demo README for asset-root overrides.</p>
-     </aside>
    </div>
 
 NIST peg insertion in the browser
@@ -286,26 +275,3 @@ Focused examples
       <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
       and `wider-side grasp and pull
       <https://github.com/user-attachments/assets/27ac0365-e862-4d60-bd85-51f585a580d5>`__.
-
-   .. grid-item-card:: Sharpa RJ45
-
-      .. _sharpa-rj45-example:
-
-      .. figure:: ../_static/examples/sharpa_rj45.jpg
-         :width: 100%
-         :alt: A SHARPA hand holding a green RJ45 connector at a GB300 switch port.
-
-         Kit preview with optional GB300 rack visuals.
-
-      A scripted Rizon 4s and SHARPA hand insert, release, regrasp and extract an
-      RJ45 connector in one continuous simulation. The non-RL manager-based
-      example uses native hydroelastic hand contact, a spring clip and a VBD cable.
-
-      .. code-block:: bash
-
-         uv run isaaclab example sharpa-rj45
-
-      The Newton visualizer displays one GB300 rack; ``--viz kit`` and a Newton window that starts in RTX
-      (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
-      Requires the external Rizon/SHARPA robot asset bundle; see the
-      :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.
