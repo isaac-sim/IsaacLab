@@ -28,10 +28,12 @@ Example usage::
 
 import argparse
 import ast
+import contextlib
+import copy
 import enum
 import sys
 import warnings
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
@@ -56,6 +58,37 @@ from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
 _LITERAL_MAP = {"true": True, "false": False, "none": None, "null": None}
+
+
+_cfg_cache: dict[tuple[str, str], object] | None = None
+"""Configs loaded inside :func:`_cache_cfg_loads`, keyed by ``(task_name, entry_point_key)``."""
+
+
+@contextlib.contextmanager
+def _cache_cfg_loads() -> Iterator[None]:
+    """Load each registered config once inside the block and hand out deep copies of it.
+
+    Instantiating a config class deep-copies every nested default, which costs far more than one deep copy of
+    the finished config. Use this when resolving one task many times.
+    """
+    global _cfg_cache
+    previous, _cfg_cache = _cfg_cache, {}
+    try:
+        yield
+    finally:
+        _cfg_cache = previous
+
+
+def _load_cfg(task_name: str, entry_point_key: str):
+    """Load a config with :func:`~isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry`, cached when active."""
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+
+    if _cfg_cache is None:
+        return load_cfg_from_registry(task_name, entry_point_key)
+    key = (task_name, entry_point_key)
+    if key not in _cfg_cache:
+        _cfg_cache[key] = load_cfg_from_registry(task_name, entry_point_key)
+    return copy.deepcopy(_cfg_cache[key])
 
 
 _LEGACY_PRESET_ALIASES = {
@@ -561,10 +594,8 @@ def register_task(
         resolved and ``hydra_args`` contains the remaining non-preset Hydra
         overrides.
     """
-    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
-
-    env_cfg = load_cfg_from_registry(task_name, env_cfg_entry_point)
-    agent_cfg = load_cfg_from_registry(task_name, agent_entry) if agent_entry else None
+    env_cfg = _load_cfg(task_name, env_cfg_entry_point)
+    agent_cfg = _load_cfg(task_name, agent_entry) if agent_entry else None
 
     # CLI preset tokens: ``presets=NAME[,...]`` broadcasts (no typing claim),
     # while ``physics=NAME`` / ``renderer=NAME`` are typed selectors that must
@@ -626,8 +657,8 @@ def register_task(
         # selected name applies only to inactive branches and therefore has no
         # effect in the active-tree walk.
         all_presets = {
-            "env": collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point")),
-            "agent": collect_presets(load_cfg_from_registry(task_name, agent_entry)) if agent_entry else {},
+            "env": collect_presets(_load_cfg(task_name, "env_cfg_entry_point")),
+            "agent": collect_presets(_load_cfg(task_name, agent_entry)) if agent_entry else {},
         }
         available = {
             f"{section}.{path}" if path else section: fields
@@ -903,9 +934,7 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
     the top level of cfg modules. Exceptions from the loader propagate
     verbatim -- they surface as the natural error, not a buried help string.
     """
-    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
-
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    env_cfg = _load_cfg(task_name, "env_cfg_entry_point")
     typed_targets = [t for t in PresetTarget if t.base_classes]
     result: dict[PresetTarget, set[str]] = {target: set() for target in PresetTarget}
     for path_dict in collect_presets(env_cfg).values():
@@ -977,6 +1006,12 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
         first run is the one the task uses when no names are passed, unless that run cannot launch.
         ``None`` if the task's env config cannot be loaded.
     """
+    with _cache_cfg_loads():
+        return _resolve_task_runs(task_name)
+
+
+def _resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str | None]] | None:
+    """Implement :func:`resolve_task_runs` while configs are cached."""
     preset_map = enumerate_task_presets(task_name)
     if preset_map is None:
         return None
