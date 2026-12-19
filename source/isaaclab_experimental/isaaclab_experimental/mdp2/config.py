@@ -413,7 +413,7 @@ def typed_term(*, outputs: tuple[str, ...] = (), **term: Any) -> Callable[[Calla
     """Define a term, from the settings of :class:`~.terms.Term`, that is also the constructor of its uses.
 
     The decorated function only declares the constructor: its parameters, the use it returns, and the docstring of
-    both. Calling the term binds its inputs by the names of its Torch hook's parameters. A parameter that is an
+    both. Calling the term binds its inputs by the names of its Torch hook's parameters. The one parameter that is an
     :class:`Entity` or a :class:`SubsetSelector` selects the elements: ``joint_ids`` and ``body_ids`` get its joints or
     bodies, all of an entity's, and every other input gets the entity's field of that name, or the MDP's field, such as
     ``terminated``. The other parameters set the use, such as ``weight`` or ``noise``, or else the term's params.
@@ -717,6 +717,10 @@ def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
     selection, use, params = None, {}, {}
     for name, value in arguments.items():
         if isinstance(value, Entity | SubsetSelector):
+            if selection is not None:
+                raise TypeError(
+                    f"{term.__name__} selects one entity or subset; bind a term of several entities explicitly."
+                )
             selection = value
         elif name in settings:
             use[name] = value

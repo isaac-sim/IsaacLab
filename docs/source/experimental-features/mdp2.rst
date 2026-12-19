@@ -161,7 +161,8 @@ config concatenates its terms. Inherit from ``ObservationGroup`` to also set
 Each role can still be a dictionary, and ``subtasks`` stays one. A term defined with
 :func:`~isaaclab_experimental.mdp2.typed_term`, such as ``mdp.joint_pos_rel``, is also the typed
 constructor of its uses: ``mdp.joint_pos_rel(robot)`` binds the robot's fields by the names of the
-term's inputs, and ``mdp2.Observation(mdp.joint_pos_rel, inputs=...)`` still binds them explicitly.
+term's inputs, and ``mdp2.Observation(mdp.joint_pos_rel, inputs=...)`` still binds them explicitly,
+as a term that reads several entities needs.
 Both give ordinary term uses, so tunables, noise and custom terms work in either style. For example, set ``env_cfg.task.events.reset_cart_position.params["offset"]`` on
 Cartpole to change the pair of position and velocity ranges. ``compose`` and the builder work
 on the dictionary form, which ``task.to_task_cfg()`` returns: code that reads a task's roles

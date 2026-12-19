@@ -2097,9 +2097,15 @@ def test_typed_terms_bind_as_explicit_uses(use, explicit):
 
 
 def test_typed_terms_reject_wrong_selections_and_arguments():
-    """A typed term rejects a selection of another dimension and an argument it has no use for."""
+    """A typed term rejects a selection of another dimension, a second selection, and an argument it has no use for."""
     with pytest.raises(ValueError, match="expects joints"):
         mdp2.mdp.joint_vel_l1(robot.bodies(".*"))
+
+    @mdp2.typed_term(torch=lambda root_link_pose_w, root_com_vel_w: root_link_pose_w[:, 2] - root_com_vel_w[:, 2])
+    def lift(drone: mdp2.Entity, payload: mdp2.Entity) -> mdp2.Reward: ...
+
+    with pytest.raises(TypeError, match="selects one entity"):
+        lift(mdp2.Entity("drone"), mdp2.Entity("payload"))
     with pytest.raises(TypeError, match="unexpected keyword"):
         mdp2.mdp.joint_vel_l1(robot, noise=mdp2.UniformNoise(-1.0, 1.0))
 

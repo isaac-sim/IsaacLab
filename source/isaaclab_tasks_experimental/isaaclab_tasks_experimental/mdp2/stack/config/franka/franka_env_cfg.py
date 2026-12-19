@@ -405,6 +405,13 @@ GENERATORS = {
 """Generators of the start states of each stage of the stack, from cubes on the table to releasing the third."""
 
 
+def cube_pose(role: str) -> mdp2.Observation:
+    """Observe a cube in the robot frame by its current stacking role."""
+    return mdp2.Observation(
+        stack.cube_pose_b, inputs={"root_link_pose_w": robot.root_link_pose_w, **STACK}, params={"role": ROLES[role]}
+    )
+
+
 @configclass
 class ActionsCfg:
     arm = mdp2.DirectAction(
@@ -441,13 +448,6 @@ class QuantitiesCfg:
         lift.abnormal_robot,
         inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.joint_vel_limits, "joint_ids": arm},
         params={"factor": 2.0},
-    )
-
-
-def cube_pose(role: str) -> mdp2.Observation:
-    """Observe a cube in the robot frame by its current stacking role."""
-    return mdp2.Observation(
-        stack.cube_pose_b, inputs={"root_link_pose_w": robot.root_link_pose_w, **STACK}, params={"role": ROLES[role]}
     )
 
 

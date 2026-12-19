@@ -5,7 +5,7 @@
 
 """Ant and Humanoid locomotion: run toward a target far along the x axis, without falling.
 
-The robots share :data:`LOCOMOTION_TASK`, as the direct Ant and Humanoid environments share their environment class.
+The robots share :class:`LocomotionTaskCfg`, as the direct Ant and Humanoid environments share their environment class.
 """
 
 from isaaclab_experimental import mdp2
@@ -136,6 +136,3 @@ class LocomotionTaskCfg(mdp2.TaskCfg):
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventsCfg = EventsCfg()
-
-
-LOCOMOTION_TASK = LocomotionTaskCfg()
