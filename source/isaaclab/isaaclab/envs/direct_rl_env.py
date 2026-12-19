@@ -24,6 +24,7 @@ from ..managers import EventManager
 from ..sim import SimulationContext
 from ..sim.utils.stage import use_stage
 from ..utils import index_fill_, instantiate, validate
+from ..utils.faults import FaultModel
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
@@ -59,6 +60,9 @@ class DirectRLEnv(gym.Env):
         in a vectorized environment.
 
     """
+
+    observation_fault_model: FaultModel | None = None
+    """Optional policy fault model. Its schedule and active mask are available to evaluators."""
 
     is_vector_env: ClassVar[bool] = True
     """Whether the environment is a vectorized environment."""
@@ -226,6 +230,14 @@ class DirectRLEnv(gym.Env):
             self._observation_noise_model: NoiseModel = instantiate(
                 self.cfg.observation_noise_model, num_envs=self.num_envs, device=self.device
             )
+        if self.cfg.observation_fault_model is not None:
+            self.observation_fault_model = instantiate(
+                self.cfg.observation_fault_model,
+                num_envs=self.num_envs,
+                device=self.device,
+                seed=self.cfg.seed or 0,
+                log_dir=self.cfg.log_dir,
+            )
 
         # perform events at the start of the simulation
         if self.cfg.events:
@@ -311,7 +323,7 @@ class DirectRLEnv(gym.Env):
         This function calls the :meth:`_reset_idx` function to reset all the environments.
         However, certain operations, such as procedural terrain generation, that happened during initialization
         are not repeated.
-        Configured observation noise is applied to the policy observation before returning.
+        Configured noise and faults are applied to the policy observation before returning.
 
         Args:
             seed: The seed to use for randomization. Defaults to None, in which case the seed is not set.
@@ -328,7 +340,9 @@ class DirectRLEnv(gym.Env):
         self.extras.pop("images", None)
         # set the seed
         if seed is not None:
-            self.seed(seed)
+            seed = self.seed(seed)
+            if self.observation_fault_model is not None:
+                self.observation_fault_model.seed(seed)
 
         # reset state of scene
         indices = torch.arange(self.num_envs, dtype=torch.int32, device=self.device)
@@ -419,6 +433,9 @@ class DirectRLEnv(gym.Env):
         # -- update env counters (used for curriculum generation)
         self.episode_length_buf += 1  # step in current episode (per env)
         self.common_step_counter += 1  # total step (common for all envs)
+        # Terminal capture can read the same batch twice. Only control steps advance fault schedules.
+        if self.observation_fault_model is not None:
+            self.observation_fault_model.advance()
 
         self.reset_terminated[:], self.reset_time_outs[:] = self._get_dones()
         self.reset_buf = self.reset_terminated | self.reset_time_outs
@@ -430,7 +447,7 @@ class DirectRLEnv(gym.Env):
             truncated = truncated | ~self.reset_buf
             reset_env_ids = torch.arange(self.num_envs, device=self.device, dtype=torch.int32)
             if self.cfg.compute_final_obs:
-                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations(update_history=False))
             self._reset_idx(reset_env_ids)
         else:
             reset_env_ids = self._reset_envs_from_buffer()
@@ -553,6 +570,7 @@ class DirectRLEnv(gym.Env):
             # gymnasium's wrapper chain.
             if isinstance(getattr(self, "obs_buf", None), dict):
                 self.obs_buf.clear()
+            self.observation_fault_model = None
 
             # flush any buffered video frames
             for recorder in getattr(self, "video_recorders", []):
@@ -661,11 +679,12 @@ class DirectRLEnv(gym.Env):
         reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
             # capture the terminal observation before reset and expose it for Same-Step autoreset.
-            # apply the same observation noise as the returned obs (policy space only) so the
+            # apply the same policy noise and faults as the returned obs so the
             # bootstrapped terminal value matches the distribution the policy is trained on.
             if self.cfg.compute_final_obs:
-                # copy, since resetting may update the task buffers that observations borrow
-                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations())
+                # Read the full batch without freezing continuing rows before interval events.
+                # Copy the result since resets may overwrite borrowed task buffers.
+                self.extras["final_obs"] = tree_map(torch.clone, self._compute_observations(update_history=False))
             self._reset_idx(reset_env_ids)
         return reset_env_ids
 
@@ -687,6 +706,8 @@ class DirectRLEnv(gym.Env):
             self._action_noise_model.reset(env_ids)
         if self.cfg.observation_noise_model:
             self._observation_noise_model.reset(env_ids)
+        if self.observation_fault_model is not None:
+            self.observation_fault_model.reset(env_ids)
 
         index_fill_(self.episode_length_buf, env_ids, 0)
 
@@ -723,11 +744,13 @@ class DirectRLEnv(gym.Env):
         """
         raise NotImplementedError(f"Please implement the '_apply_action' method for {self.__class__.__name__}.")
 
-    def _compute_observations(self) -> VecEnvObs:
-        """Compute observations and apply configured noise to the policy observation."""
+    def _compute_observations(self, *, update_history: bool = True) -> VecEnvObs:
+        """Apply noise, then scheduled faults, to the policy observation only."""
         obs = self._get_observations()
         if self.cfg.observation_noise_model:
             obs["policy"] = self._observation_noise_model(obs["policy"])
+        if self.observation_fault_model is not None:
+            obs["policy"] = self.observation_fault_model(obs["policy"], update_history=update_history)
         return obs
 
     @abstractmethod
