@@ -355,79 +355,50 @@ compare coarser or finer wheel SDF grids.
 5. Performance Metrics
 ----------------------
 
-All numbers below were measured on a single **NVIDIA GeForce RTX 5090 (31.3 GiB)** running the
-default 9-nut ``IsaacContrib-Nut-Threading-Sharpa`` scene (30 Hz RL control / 16 physics substeps
-at 480 Hz, RSL-RL PPO).
+All numbers below were measured on a single **NVIDIA GeForce RTX 5090 (32 GiB; 31.3 GiB usable)**
+running the default 9-nut ``IsaacContrib-Nut-Threading-Sharpa`` scene (30 Hz RL control, 480 Hz
+physics, RSL-RL PPO):
 
-Simulation throughput
-~~~~~~~~~~~~~~~~~~~~~
+* **Modest per-step latency overhead (~1.2x)**: At 1,024 environments, 2-finger hydroelastic
+  contact runs at essentially the same speed as point contact (42.8 ms vs. 45.3 ms per step).
+  Adding tactile observations (240x240px pooled to 60x60px) increases step latency to 53.9 ms
+  (**~1.2x** point contact, adding +9.9 ms for ``TactileSensor`` readout) and full 50M-step PPO
+  training time from 1.0 h to 1.26 h.
+* **The main cost is VRAM, not speed**: Pre-allocated hydroelastic contact buffers add +10.3 GiB
+  at 1,024 environments, raising training VRAM from 5.2 GiB (point contact) to 15.5 GiB (2-finger
+  hydroelastic), and 20.1 GiB with tactile observations and the CNN rollout buffer.
+* **Scaling is VRAM-bound**: Step throughput scales smoothly with parallel environments until
+  hitting GPU memory limits, with hydroelastic VRAM scaling linearly with both environment count
+  and the number of hydroelastic fingers (~5 MiB/env per fingertip). On a 32 GiB GPU, 2-finger
+  hydroelastic scales to **1,536 envs** (30.2k / 22.8k env steps/s without / with tactile; OOM at
+  2,048), whereas enabling all 5 fingers caps scaling at **512 envs** (13.1k env steps/s; OOM at
+  1,024). Smaller GPUs still fit comfortably at lower env counts (5.1 GiB at 256 envs; 10.1 GiB at
+  512 envs).
 
-Hydroelastic contact runs at essentially the same speed as point contact (~25k RL steps/s at 1,024
-environments; 30.2k at 1,536 environments), because hydroelastic contact reduction feeds MJWarp a
-compact set of contacts. Adding a direct 60x60 tactile sensor keeps throughput nearly unchanged
-(23.6k steps/s at 1,024 envs), whereas oversampling at 240x240 and pooling down to 60x60 reduces
-simulation throughput to 20.0k steps/s.
-
-.. figure:: ../../_static/overview/sensors/tactile_bench_throughput.png
+.. figure:: ../../_static/overview/sensors/tactile_bench_scaling.png
    :align: center
-   :figwidth: 92%
-   :alt: Simulation throughput scaling from 64 to 4,096 parallel environments across point contact, 2-finger and 5-finger hydroelastic, and tactile sensor resolutions
+   :figwidth: 100%
+   :alt: Side-by-side step throughput and GPU VRAM scaling from 64 to 4,096 parallel environments on an RTX 5090 across point contact, 2-finger hydroelastic, tactile observations, and 5-finger hydroelastic
 
-   Simulation throughput scales smoothly with environment count; 2-finger hydroelastic physics
-   matches point contact across the entire range that fits in VRAM.
+   Step throughput (left) and GPU VRAM (right) across parallel environments on a single RTX 5090.
+   2-finger hydroelastic physics matches point contact speed across the entire range that fits in
+   VRAM.
 
-GPU memory scaling
-~~~~~~~~~~~~~~~~~~
-
-The main tradeoff of hydroelastic contact is GPU memory rather than speed. VRAM scales linearly
-with both environment count and the number of hydroelastic fingertips (~4.3 MiB/env for point
-contact, ~14.3 MiB/env for 2-finger hydroelastic, and ~28.4 MiB/env for 5-finger hydroelastic). On
-this 9-nut scene, 2-finger hydroelastic scales up to 1,536 environments on a 32 GiB GPU (23.2 GiB
-without tactile; 26.6 GiB with default 240→60 tactile) before hitting memory limits at 2,048
-environments. Default tactile PPO training fits comfortably on smaller GPUs as well: 256
-environments uses 5.1 GiB (~2.7 h on an 8 GiB GPU) and 512 environments uses 10.1 GiB (~1.8 h on a
-12–16 GiB GPU).
-
-.. figure:: ../../_static/overview/sensors/tactile_bench_vram_scaling.png
+.. figure:: ../../_static/overview/sensors/tactile_bench_breakdown.png
    :align: center
-   :figwidth: 92%
-   :alt: Linear GPU VRAM scaling and out-of-memory limits on a 32 GiB RTX 5090 across point contact, 2-finger hydroelastic, tactile sensor resolutions, and 5-finger hydroelastic
+   :figwidth: 100%
+   :alt: Side-by-side breakdown of training GPU VRAM and single environment step latency at 1,024 environments across point contact, 2-finger hydroelastic, and hydroelastic with tactile observations
 
-   GPU memory scales linearly with parallel environments until hitting the 31.3 GiB usable VRAM
-   ceiling (5-finger hydroelastic OOMs at 1,024 envs; 2-finger hydroelastic OOMs at 2,048 envs).
+   Training GPU VRAM (left) and single environment step latency (right) at 1,024 environments.
+   Pre-allocated hydroelastic contact buffers drive the main memory jump (+10.3 GiB), while physics
+   accounts for the majority of per-step latency.
 
-Where GPU memory goes
-~~~~~~~~~~~~~~~~~~~~~
+.. tip::
 
-At 1,024 environments, full default tactile PPO training uses **20.1 GiB** (11.0k training
-steps/s, ~1.26 h for 50M steps, spending 88% of wall-clock time in simulation rollouts and 12% in
-PPO updates). Over half of training VRAM comes from pre-allocated hydroelastic contact buffers
-(+10.3 GiB), while direct 60x60 tactile sensing adds only +0.8 GiB (+2.2 GiB when oversampling at
-240x240) plus +3.2 GiB for the PPO CNN and image rollout buffers.
-
-.. figure:: ../../_static/overview/sensors/tactile_bench_vram_breakdown.png
-   :align: center
-   :figwidth: 92%
-   :alt: Stacked bar breakdown of training GPU VRAM at 1,024 environments comparing point contact, hydroelastic without tactile, direct 60x60 tactile, and 240-to-60 tactile
-
-   Training GPU VRAM breakdown at 1,024 environments: pre-allocated hydroelastic SDF contact
-   buffers account for the main memory jump over point contact (+10.3 GiB).
-
-Where step time goes
-~~~~~~~~~~~~~~~~~~~~
-
-Physics (16 substeps of collision detection and MJWarp solving) accounts for over 85% of a single
-RL step, and 2-finger hydroelastic (42.8 ms) runs slightly faster than point contact (45.3 ms) at
-1,024 environments. Evaluating the tactile sensor once per RL step adds only **+0.8 ms** for a
-direct 60x60 grid, compared to **+9.9 ms** when querying 240x240 taxels and pooling to 60x60.
-
-.. figure:: ../../_static/overview/sensors/tactile_bench_step_time.png
-   :align: center
-   :figwidth: 92%
-   :alt: Stacked bar breakdown of single RL step latency at 1,024 environments across collision detection, MJWarp solver, tactile readout, and environment overhead
-
-   Single RL step latency breakdown at 1,024 environments (16 physics substeps at 480 Hz): physics
-   dominates step time, and direct 60x60 tactile readout adds less than 1 ms.
+   Because hydroelastic tactile RL is primarily **VRAM-bound** on a single GPU, we strongly
+   recommend **multi-GPU training** whenever multiple GPUs are available. Splitting parallel
+   environments across GPUs keeps per-GPU memory well within limits while scaling aggregate
+   throughput roughly linearly—see :ref:`train_multigpu-command` for setup instructions.
 
 Practical ways to keep VRAM and step time low
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -435,10 +406,10 @@ Practical ways to keep VRAM and step time low
 * **Only enable hydroelastic contact on the fingers you need**: Using hydroelastic pads on two
   fingers instead of all five cuts hydroelastic VRAM in half and doubles the maximum environment
   count.
-* **Use a direct 60x60 taxel grid for manipulation RL**: Unless your task needs fine texture
-  detail, ``pool_size=1`` at 60x60 cuts tactile readout latency by ~12x (0.8 ms vs. 9.9 ms) and
-  saves 1.4 GiB at 1,024 envs. Match ``update_period`` to your RL step so the sensor does not run
-  on every physics substep.
+* **Use a direct 60x60 taxel grid for manipulation RL**: Unless your task needs fine sub-millimeter
+  texture detail, querying a 60x60 taxel grid directly (``pool_size=1``) cuts tactile readout
+  latency by ~12x (0.8 ms vs. 9.9 ms) and saves 1.4 GiB at 1,024 envs (+0.8 GiB vs. +2.2 GiB).
+  Match ``update_period`` to your RL step so the sensor does not run on every physics substep.
 * **Trim pre-allocated contact buffers** (``buffer_fraction``): Lowering
   ``HydroelasticSDFCfg.buffer_fraction`` from the default ``1.0`` to ``0.08``–``0.25`` saves
   gigabytes of unused scratch memory in sparse scenes (Newton emits a warning if set too low).
