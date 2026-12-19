@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Physics and solver configurations, and their adapters, that run ``newton-neural`` models on the Newton backend."""
+"""The world-model physics backend, and the solver configurations and adapters that run ``newton-neural`` models on
+the Newton backend."""
 
 from isaaclab.utils.module import lazy_export
 
