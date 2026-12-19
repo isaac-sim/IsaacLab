@@ -983,6 +983,41 @@ def test_recorded_quantities_log_under_distinct_tags():
         builder.finalize(backend="warp")
 
 
+def test_recorded_event_state_requires_per_world_samples():
+    """A shared table is not per-world state even if its size matches the number of worlds."""
+    builder = mdp2.MDPBuilder(PointMassScene(num_worlds=2).schema)
+    term = mdp2.Term(
+        torch=lambda mask: None,
+        state={"table": mdp2.State((2,)), "matrix": mdp2.State(("worlds", 2, 3)), "value": mdp2.State()},
+    )
+    records = {"table": "choices", "matrix": "samples", "typo": "missing", "value": ""}
+    builder.add_event("draw", mdp2.Event(term, record_state=records))
+    builder.add_event("once", mdp2.Event(term, mode=mdp2.EventMode.STARTUP, record_state={"value": "initial"}))
+    with pytest.raises(ValueError) as error:
+        builder.validate()
+    message = str(error.value)
+    assert "recorded state 'table'" in message and "recorded state 'matrix'" in message
+    assert "unknown state 'typo'" in message and "nonempty string" in message
+    assert "only reset events" in message and "persistent=True" in message
+
+
+def test_recorded_event_state_needs_distinct_columns():
+    """Every world must supply each sample, whose name cannot hide another column."""
+    schema = PointMassScene(num_worlds=2).schema
+    builder, first = mdp2.MDPBuilder(schema), mdp2.MDPBuilder(schema)
+    first.add_quantity("goal", mdp2.Quantity(reached, inputs={"joint_pos": robot.joint_pos}, record="Metrics/ok"))
+    for k, column in enumerate(("world", "goal", "sample", "sample")):
+        first.add_event(f"event{k}", mdp2.Event(count_steps, record_state={"steps": column}))
+    builder.replicate(first, 1)
+    builder.replicate(mdp2.MDPBuilder(schema), 1)
+    with pytest.raises(ValueError) as error:
+        builder.validate()
+    message = str(error.value)
+    assert "'world' is reserved" in message and "'goal' is reserved" in message
+    assert "both record state as 'sample'" in message
+    assert "world configs must record the same event state" in message
+
+
 def test_world_configs_report_errors():
     """Replicated builders report extra uses, uncovered worlds, and differing time limits."""
     schema = PointMassScene(num_worlds=4).schema
