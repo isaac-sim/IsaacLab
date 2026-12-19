@@ -8,6 +8,7 @@ from __future__ import annotations
 import gc
 import logging
 import re
+import threading
 import traceback
 import warnings
 from collections.abc import Callable, Iterator, Sequence
@@ -94,12 +95,35 @@ class SimulationContext:
     # SINGLETON PATTERN
 
     _instance: SimulationContext | None = None
+    _local = threading.local()
     _reset_callbacks: ClassVar[dict[str, Callable[[SimulationContext], None]]] = {}
 
     @classmethod
     def instance(cls) -> SimulationContext | None:
-        """Get the singleton instance, or None if not created."""
-        return cls._instance
+        """Return the current simulation, respecting worker isolation."""
+        return getattr(cls._local, "current", cls._instance)
+
+    @classmethod
+    @contextmanager
+    def isolated(cls) -> Iterator[None]:
+        """Keep simulation selection local to a worker building a standalone simulation on its own stage."""
+        if hasattr(cls._local, "current"):
+            raise RuntimeError("Simulation isolation cannot be nested.")
+        previous_stage = getattr(stage_utils._context, "stage", None)
+        cls._local.current = None
+        stage_utils._context.stage = None
+        try:
+            yield
+        finally:
+            stage_utils._context.stage = previous_stage
+            del cls._local.current
+
+    @classmethod
+    def _select(cls, sim: SimulationContext | None) -> None:
+        if hasattr(cls._local, "current"):
+            cls._local.current = sim
+        else:
+            cls._instance = sim
 
     @classmethod
     def add_reset_callback(cls, name: str, fn: Callable[[SimulationContext], None]) -> None:
@@ -155,7 +179,7 @@ class SimulationContext:
             # The current stage (set by create_new_stage, open_stage or test fixtures), unless the current simulation
             # is on it: each simulation has a stage of its own. Stages that other code cached are not taken.
             current = getattr(stage_utils._context, "stage", None)
-            previous = SimulationContext._instance
+            previous = SimulationContext.instance()
             if current is None or (previous is not None and previous.stage == current):
                 current = create_new_stage()
             self.stage = current
@@ -266,8 +290,13 @@ class SimulationContext:
         )
 
         # Publish the context before configured consumers register their clone requirements.
-        type(self)._instance = self
+        self._select(self)
         self._create_visualizers()
+
+    def make_current(self) -> None:
+        """Restore this open simulation and its USD stage as current after building another simulation."""
+        self._select(self)
+        stage_utils._context.stage = self.stage
 
     def _init_usd_physics_scene(self) -> None:
         """Create and configure the USD physics scene."""
@@ -852,16 +881,16 @@ class SimulationContext:
                 return
         raise KeyError(backend)
 
-    def close(self) -> None:
-        """Stop this simulation and clean up its resources; no simulation is current after the current one closes."""
-        _raise_teardown_errors(self._release())
+    def close(self, *, collect: bool = True) -> None:
+        """Release resources. Set collect to False to leave cyclic garbage to Python during a live swap."""
+        _raise_teardown_errors(self._release(), collect=collect)
 
     @classmethod
     def clear_instance(cls) -> None:
         """Close the current simulation, if there is one."""
-        if cls._instance is not None:
+        if (current := cls.instance()) is not None:
             # No reference to the simulation outlives its release, so the collection that follows frees it.
-            _raise_teardown_errors(cls._instance._release())
+            _raise_teardown_errors(current._release())
 
     def _release(self) -> list[Exception]:
         """Release the simulation's resources, leave no simulation current if it was the current one, and return the
@@ -908,8 +937,8 @@ class SimulationContext:
             # Discard cached name-resolution data from destroyed assets.
             run_cleanup(clear_resolve_matching_names_cache)
         finally:
-            if SimulationContext._instance is self:
-                SimulationContext._instance = None
+            if SimulationContext.instance() is self:
+                SimulationContext._select(None)
         return teardown_errors
 
     @classmethod
@@ -919,7 +948,7 @@ class SimulationContext:
         Uses a predicate that preserves /World and PhysicsScene while also
         respecting the default deletability checks (ancestral prims, etc.).
         """
-        if cls._instance is None:
+        if cls.instance() is None:
             return
 
         def _predicate(prim: Usd.Prim) -> bool:
@@ -970,10 +999,11 @@ class SimulationContext:
         self.remove_post_visualization_callback(name)
 
 
-def _raise_teardown_errors(teardown_errors: list[Exception]) -> None:
+def _raise_teardown_errors(teardown_errors: list[Exception], *, collect: bool = True) -> None:
     """Collect garbage once a simulation released its resources, and raise the errors of its teardown."""
     try:
-        gc.collect()
+        if collect:
+            gc.collect()
     except Exception as exc:
         teardown_errors.append(exc)
     logger.info("SimulationContext cleared")
