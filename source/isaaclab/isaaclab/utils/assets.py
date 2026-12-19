@@ -167,7 +167,7 @@ def _ovstorage_stack(url: str) -> ovstorage.LayerBase:
                     (p["cdn_url"] for p in _STORAGE_PROFILES.values() if p.get("endpoint") == parsed.netloc),
                     f"{origin}/",
                 )
-                kind, config = "http", {"prefix": f"{origin}/", "root_url": cdn_url}
+                kind, config = "http", {"prefix": f"{origin}/", "root_url": cdn_url, "redirect_policy": "same_origin"}
             request = ovstorage.ConnectionRequest(kind)
             for key, value in config.items():
                 request.add_config(key, ovstorage.ConfigValue.string(value))
