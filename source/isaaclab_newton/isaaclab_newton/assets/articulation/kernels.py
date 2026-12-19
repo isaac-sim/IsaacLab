@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import Any
 
 import warp as wp
-from newton._src.sim.articulation import eval_joint_motion
 
 from isaaclab.assets.articulation.ordering_kernels import resolve_backend_index
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
@@ -28,37 +27,34 @@ def place_world_joint_anchor(
     root_link_pose_w: wp.array(dtype=wp.transformf),
     articulation_ids: wp.array2d(dtype=wp.int32),
     articulation_start: wp.array(dtype=wp.int32),
-    joint_type: wp.array(dtype=wp.int32),
-    joint_q_start: wp.array(dtype=wp.int32),
-    joint_qd_start: wp.array(dtype=wp.int32),
-    joint_dof_dim: wp.array2d(dtype=wp.int32),
-    joint_q: wp.array(dtype=wp.float32),
-    joint_qd: wp.array(dtype=wp.float32),
-    joint_axis: wp.array(dtype=wp.vec3f),
     joint_X_c: wp.array(dtype=wp.transformf),
     joint_X_p: wp.array(dtype=wp.transformf),
 ):
-    """Move each selected root joint's world anchor so its root link reaches the root link pose."""
+    """Move each selected root joint's world anchor so the base sits at the root pose with the joint at zero."""
     i = wp.tid()
     if env_mask and not env_mask[i]:
         return
     env_id = wp.int32(env_ids[i])
     joint_id = articulation_start[articulation_ids[env_id, 0]]
-    motion, _ = eval_joint_motion(
-        joint_type[joint_id],
-        joint_q_start[joint_id],
-        joint_qd_start[joint_id],
-        joint_dof_dim[joint_id, 0],
-        joint_dof_dim[joint_id, 1],
-        joint_q,
-        joint_qd,
-        joint_axis,
-    )
-    # Newton FK places the root link at joint_X_p * motion * inverse(joint_X_c).
-    joint_X_p[joint_id] = root_link_pose_w[env_id] * joint_X_c[joint_id] * wp.transform_inverse(motion)
+    # Newton FK places the base at joint_X_p * motion(q) * inverse(joint_X_c); the root is that pose at q = 0.
+    joint_X_p[joint_id] = root_link_pose_w[env_id] * joint_X_c[joint_id]
 
 
 place_world_joint_anchor_kernel = IndexKernelDispatcher(place_world_joint_anchor, ("env_ids",)).select
+
+
+@wp.kernel
+def get_root_pose_from_world_joint_anchor(
+    articulation_ids: wp.array2d(dtype=wp.int32),
+    articulation_start: wp.array(dtype=wp.int32),
+    joint_X_p: wp.array(dtype=wp.transformf),
+    joint_X_c: wp.array(dtype=wp.transformf),
+    root_link_pose_w: wp.array(dtype=wp.transformf),
+):
+    """Read each root as the pose of its base with the root joint at zero."""
+    env_id = wp.tid()
+    joint_id = articulation_start[articulation_ids[env_id, 0]]
+    root_link_pose_w[env_id] = joint_X_p[joint_id] * wp.transform_inverse(joint_X_c[joint_id])
 
 
 @wp.func
