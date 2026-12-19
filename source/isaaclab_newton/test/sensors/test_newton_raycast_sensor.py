@@ -28,6 +28,7 @@ import isaaclab.cloner as cloner
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObject, RigidObjectCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+from isaaclab.sensors import SensorBase
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.ray_caster import (
     MultiMeshRayCaster,
@@ -468,3 +469,51 @@ def test_renderer_and_raycast_share_backend_with_independent_query_graphs(sim):
         assert (
             camera._renderer._camera_render_data[camera._render_data].graph is not None
         ) == cfg.camera.renderer_cfg.use_cuda_graph
+
+
+@configclass
+class PairedRaycastSceneCfg(RaycastTestSceneCfg):
+    """A second, slower sensor looking down at the box."""
+
+    slower = NewtonRaycastSensorCfg(
+        prim_path="{ENV_REGEX_NS}/SensorBody",
+        offset=NewtonRaycastSensorCfg.OffsetCfg(pos=(3.0, 0.0, -RAY_OFFSET)),
+        pattern_cfg=GridPatternCfg(resolution=0.2, size=(0.4, 0.4)),
+        ray_alignment="yaw",
+        update_period=0.02,
+        max_distance=100.0,
+    )
+
+
+@pytest.mark.parametrize("sim", [True], indirect=True)
+def test_captured_ray_batch_keeps_independent_update_periods(sim):
+    """A masked reset makes the slower sensor due early in exactly one environment."""
+    scene = InteractiveScene(PairedRaycastSceneCfg(num_envs=2), sim)
+    sim.reset()
+    sim.step()
+    fast, slow = scene["raycast"], scene["slower"]
+    dt = sim.get_physics_dt()
+    SensorBase.update_batch([fast, slow], dt)
+    with wp.ScopedCapture(device=sim.device) as capture:
+        SensorBase.update_batch([fast, slow], dt)
+
+    # Publish the new poses before replaying the sensor graph.
+    box = scene["box"]
+    pose = box.data.root_pose_w.torch.clone()
+    pose[:, 0] -= 3.0
+    box.write_root_pose_to_sim_index(root_pose=pose)
+    scene.write_data_to_sim()
+    sim.step()
+    slow.reset(env_mask=wp.array([True, False], dtype=wp.bool, device=sim.device))
+    wp.capture_launch(capture.graph)
+
+    # The fast sensor sees the box. Only the reset slow sensor sees the ground yet.
+    distances = fast.data.ray_distances.torch
+    box_hits = torch.full_like(distances, RAY_START_HEIGHT - 1.0)
+    ground_hits = torch.full_like(distances, RAY_START_HEIGHT)
+    torch.testing.assert_close(distances, box_hits, atol=1e-3, rtol=0)
+    expected = box_hits.clone()
+    expected[0] = ground_hits[0]
+    torch.testing.assert_close(slow.data.ray_distances.torch, expected, atol=1e-3, rtol=0)
+    wp.capture_launch(capture.graph)
+    torch.testing.assert_close(slow.data.ray_distances.torch, ground_hits, atol=1e-3, rtol=0)
