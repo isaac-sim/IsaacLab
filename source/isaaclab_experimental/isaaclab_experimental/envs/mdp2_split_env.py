@@ -53,6 +53,8 @@ class MDP2SplitEnv:
     """
 
     def __init__(self, cfg: MDP2RLEnvCfg, render_mode: str | None = None, **kwargs: Any) -> None:
+        if cfg.simulator is not None:
+            raise ValueError("MDP2SplitEnv runs rigid-body scenes: it builds a simulation context per group.")
         task, num_envs = cfg.task, cfg.scene.num_envs
         if task.mode is not mdp2.TaskMode.SPLIT:
             raise ValueError("MDP2SplitEnv runs a task that is an mdp2.split: its subtasks are the groups.")

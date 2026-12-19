@@ -25,6 +25,7 @@ from .compiled import MDP, MDPState, Transition
 from .config import FieldSelector, steps, term_state
 from .eager import call_init
 from .plan import Call, TermOp
+from .rng import SCENE_STREAM
 
 
 def startup(mdp: MDP, state: MDPState, commit: Callable[[frozenset[FieldSelector]], None] | None = None) -> None:
@@ -80,15 +81,34 @@ def evaluate(mdp: MDP, state: MDPState, transition: Transition) -> None:
 def reset(
     mdp: MDP, state: MDPState, mask: ProxyArray, commit: Callable[[frozenset[FieldSelector]], None] | None = None
 ) -> None:
-    """Reset the masked worlds: restart timers, run reset events, resample commands, then reset term state.
+    """Reset the masked worlds: restart their random streams and timers, run reset events, resample commands, then
+    reset term state. This is :func:`begin_reset` followed by the rest of the reset.
 
     ``commit`` makes the scene see the scene fields it is given, those that the reset events wrote since the last
     commit. It is called before every event that asks for it, and tasks without such events need none. The caller
     commits :attr:`~.compiled.MDP.final_reset_writes` after the reset.
     """
     call = Call(state, mask=mask, commit=commit)
-    for launch in mdp.launches.reset:
+    for launch in (*mdp.launches.begin_reset, *mdp.launches.reset):
         launch(call)
+
+
+def begin_reset(mdp: MDP, state: MDPState, mask: ProxyArray) -> None:
+    """Run the first part of a reset of the masked worlds: restart (with episode streams) and advance their random
+    streams, and clear their episode lengths and last actions. :func:`scene_keys` then holds the keys of the episodes
+    they start, for the simulation to reset with before the rest of the reset, ``mdp.launches.reset``."""
+    call = Call(state, mask=mask)
+    for launch in mdp.launches.begin_reset:
+        launch(call)
+
+
+def scene_keys(mdp: MDP, state: MDPState) -> ProxyArray:
+    """Return the per-world ``int32`` values of the reserved ``scene`` stream, a view that steps update in place.
+
+    After :func:`begin_reset`, the reset worlds' values seed the simulation's own randomness for their new episodes:
+    they follow the seed, and, with episode streams, the episode numbers, like every other stream.
+    """
+    return ProxyArray(state.rng.warp[mdp.streams.index(SCENE_STREAM)])
 
 
 def observe(mdp: MDP, state: MDPState, observations: dict[str, ProxyArray], mask: ProxyArray) -> None:
