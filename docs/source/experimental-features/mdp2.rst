@@ -586,6 +586,38 @@ An :class:`~isaaclab_experimental.mdp2.ExternalTerm` works in a group as in any 
 runs between its graphs while the others replay theirs. ``verify_capture`` is not supported in an ``MDP2SplitEnv`` yet.
 
 
+Simulator backends
+------------------
+
+An environment runs its task on a :class:`~isaaclab_experimental.envs.SimulatorBackend`: by default the rigid-body
+worlds of ``scene`` in a simulation context built from ``sim``
+(:class:`~isaaclab_experimental.envs.InteractiveSceneBackend`), or, with ``MDP2EnvCfg.simulator``, any batched
+simulation of ``num_envs`` worlds, such as a reduced-order model of a plant, a power grid, or an optical cavity, with
+no simulation context or USD stage. The MDP reads and writes the simulation only through the backend's
+``scene_data``, whose schema names its entities and fields, so the same terms, captures, and training scripts apply:
+
+.. code-block:: python
+
+   from isaaclab_experimental.simulators import AnalyticSimulatorCfg
+
+   cfg = MDP2RLEnvCfg(
+       simulator=AnalyticSimulatorCfg(num_envs=4096, physics_dt=0.01),  # unit point masses
+       decimation=2,
+       task=task,
+   )
+
+A backend steps one control step at a time, resets the masked worlds, records CUDA graphs on its own stream, and
+states in its :class:`~isaaclab_experimental.envs.Capabilities` what a graph may hold of that work: the environment
+runs the rest between the graphs, as it does for OvPhysX. :class:`~isaaclab_experimental.simulators.AnalyticBackend`
+is a reference backend of unit point masses. A simulation that keeps its own state, on any device and in any precision,
+subclasses :class:`~isaaclab_experimental.simulators.BatchedSimulator`: it declares its arrays and steps and resets
+the masked worlds, and the base class gives the MDP ``float32`` views or mirrors of them and seeds the resets with the
+``scene`` stream's keys of the episodes that start. :mod:`~isaaclab_experimental.simulators.conformance` holds the
+checks that a backend should pass, such as that a masked reset restarts only the masked worlds, hidden state included,
+and that captured steps match eager ones. ``MDP2SplitEnv``, video recorders, and logged images need a rigid-body
+scene.
+
+
 Logging
 -------
 
