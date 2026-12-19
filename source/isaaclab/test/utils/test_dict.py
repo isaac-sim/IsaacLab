@@ -258,3 +258,35 @@ def test_slice_conversion_leaves_tuple_subclasses_unchanged():
 
     assert serialized["pair"] is data["pair"]
     assert restored["pair"] is data["pair"]
+
+
+def test_update_class_from_dict_preserves_tensors_and_bytes() -> None:
+    """``update_class_from_dict`` should treat tensors, arrays, and byte sequences as atomic values."""
+    cfg = SimpleNamespace(
+        scalar=torch.tensor(1.0),
+        vec=(0.0, 0.0),
+        arr=np.array(1.5),
+        prev_scalar=torch.tensor(0.0),
+        raw=b"old",
+        raw_from_tuple=(1, 2),
+        buf=bytearray(b"ab"),
+    )
+    dict_utils.update_class_from_dict(
+        cfg,
+        {
+            "scalar": torch.tensor(2.0),
+            "vec": torch.tensor([3.0, 4.0]),
+            "arr": np.array(2.5),
+            "prev_scalar": [1, 2],
+            "raw": b"new",
+            "raw_from_tuple": b"ab",
+            "buf": bytearray(b"cd"),
+        },
+    )
+    assert isinstance(cfg.scalar, torch.Tensor) and cfg.scalar.item() == 2.0
+    assert isinstance(cfg.vec, torch.Tensor) and torch.equal(cfg.vec, torch.tensor([3.0, 4.0]))
+    assert isinstance(cfg.arr, np.ndarray) and float(cfg.arr) == 2.5
+    assert cfg.prev_scalar == [1, 2]
+    assert cfg.raw == b"new"
+    assert cfg.raw_from_tuple == b"ab"
+    assert cfg.buf == bytearray(b"cd")
