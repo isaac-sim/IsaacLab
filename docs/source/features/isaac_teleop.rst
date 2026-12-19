@@ -412,6 +412,76 @@ The workflow is:
 #. Generate more demonstrations and train a policy with :ref:`teleoperation-imitation-learning`.
 
 
+.. _isaac-teleop-mdp2:
+
+Teleoperate an MDP2 Task
+------------------------
+
+A task written with :ref:`MDP2 <mdp2>` takes an operator's input as one more action of its configuration, and needs
+no teleoperation loop. :func:`~isaaclab_teleop.teleop_action` returns that action for an Isaac Capture device: it
+polls the device where each control step starts, until the device gives the step its action, and stands in for the
+policy for the actions of the task that it names, so the task scales, clips and applies the operator's action as it
+does a policy's.
+
+.. code-block:: python
+
+   from isaaclab_experimental import mdp2
+   from isaaclab_teleop import se3_keyboard_teleop_cfg, teleop_action
+
+   actions = {
+       "arm": mdp2.DirectAction(robot.joint_pos_target, subset=arm_joints, offset=robot.default_joint_pos, scale=0.5),
+       "teleop": teleop_action(
+           se3_keyboard_teleop_cfg(gripper_term=False),
+           {"arm": mdp2.actions.arm},
+           inputs={"robot": robot},
+           retarget=to_arm_action,  # (device action, robot) -> the arm action of every world
+       ),
+   }
+
+Any program that steps the task then runs the teleoperation, such as ``isaaclab zero_agent`` or ``isaaclab play``.
+The step waits, without advancing the physics, while the operator has paused or the device has no frame, or, with
+``start_active=False``, until the operator engages. It waits without a limit, and ends the program, with
+:class:`SystemExit`, if the last viewer closes meanwhile. Steps start a control step of time apart, so that the
+operator sees the task at its own speed, and a step that starts late by more than a tenth of one is not caught up
+with; ``real_time=False`` steps as fast as the device gives frames.
+``retarget`` turns the device's action into the task's action space, and may pass a frame over; without it, every
+world gets the device's action as it is.
+
+- **One device for every world.** Every world gets the operator's action, and the device's retargeters start over
+  where the first world starts an episode.
+- **One use.** An action holds one device, so a task uses it once, and an update of the task keeps it as it is.
+- **What the action leaves out.** It does not apply the action conditioner, the action validator or the initial
+  hand-tracking check of the device's configuration, and refuses a configuration that sets one; ``retarget`` is
+  where a task checks and shapes the device's action. It does not drive haptic feedback.
+
+The operator's reset resets every world where the next step starts. For the program that steps the task to see the
+episodes end, and for an episode budget to record them, add :func:`~isaaclab_teleop.requested_reset` to the task's
+terminations: the episodes then end, as time-outs, in the step in which the operator asks. Either way the step of
+the reset runs at once, with the action that the task last got, and the operator, whom the reset pauses, engages
+again to go on. A reset before the operator's first action waits for that action.
+
+.. code-block:: python
+
+   terminations = {**terminations, "operator_reset": requested_reset(actions["teleop"])}
+
+The terminations of the task end an operator's episodes as they end a policy's. A time limit that suits training
+cuts an operator short, so a task for an operator usually drops it:
+
+.. code-block:: python
+
+   terminations = {**terminations, "time_out": None}
+
+``scripts/environments/teleoperation/teleop_franka_reach_mdp2.py`` moves the hand of ``Isaac-Reach-Franka-MDP2`` from
+the keyboard this way:
+
+.. code-block:: bash
+
+   uv run --extra teleop python scripts/environments/teleoperation/teleop_franka_reach_mdp2.py --viz newton
+
+Keyboard, gamepad and SpaceMouse devices are supported. A device that needs an XR presentation, the recording of
+demonstrations, and handing the actions back to the policy within an episode are not supported for MDP2 tasks yet.
+
+
 .. _isaac-teleop-control-states:
 
 Teleop Control States (Start / Stop / Reset)
