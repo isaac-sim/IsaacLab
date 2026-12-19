@@ -211,6 +211,14 @@ ovxr = [
     "isaaclab-dev[ov,teleop] ; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "isaaccapture[ovxr,desktop-mirror] ; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+# DO NOT MERGE. This benchmark-only extra belongs to integration/ovphysx-next.
+# Drop this commit before merging into main or a release branch. Headless
+# replay needs the retargeters without Mimic, the Capture UI or CloudXR.
+teleop-headless = [
+    "isaaclab-teleop",
+    "isaaccapture[retargeters]==1.7.135 ; platform_system == 'Linux'",
+    "dex-retargeting==0.5.0 ; platform_system == 'Linux' and platform_machine == 'x86_64'",
+]
 rlinf = [
     "ray[default]>=2.47.0",
     "virtualenv>=21.17.0",
