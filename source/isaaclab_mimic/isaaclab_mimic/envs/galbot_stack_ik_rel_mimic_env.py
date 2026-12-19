@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
 from collections.abc import Sequence
 
 import torch
@@ -49,10 +51,9 @@ class IKGalbotCubeStackRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
 
     def action_to_target_eef_pose(self, action: torch.Tensor) -> dict[str, torch.Tensor]:
         """Annotate the scaled and clipped command applied by the relative IK action."""
-        arm = self.cfg.actions.arm_action
-        command = action[:, :6] * arm.scale + arm.offset
-        pos = command[:, :3].clamp(*arm.clip["pos_.*"])
-        return super().action_to_target_eef_pose(torch.cat((pos, command[:, 3:], action[:, -1:]), dim=-1))
+        arm = self.action_manager.get_term("arm_action")
+        command = arm.compute_command(action[:, : arm.action_dim])
+        return super().action_to_target_eef_pose(command)
 
     def target_eef_pose_to_action(
         self,

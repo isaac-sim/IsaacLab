@@ -23,13 +23,9 @@ class IKGalbotRightArmSuctionCubeStackRelMimicEnvCfg(IKRelGalbotRightArmSuctionC
         # Allow replaying full Mimic trajectories (source + 4 subtask interpolations can exceed 30 s).
         self.episode_length_s = 40.0
         self.datagen_config.name = "demo_src_stack_isaac_lab_task_D0"
-        self.datagen_config.generation_guarantee = True
         self.datagen_config.generation_keep_failed = True
-        self.datagen_config.generation_num_trials = 10
         self.datagen_config.generation_select_src_per_subtask = True
         self.datagen_config.generation_select_src_per_arm = True
-        self.datagen_config.generation_transform_first_robot_pose = False
-        self.datagen_config.generation_interpolate_from_last_target_pose = True
 
         # Approach each cube from a nearby demonstration and switch frames after lift or release.
         self.subtask_configs["galbot"] = [
