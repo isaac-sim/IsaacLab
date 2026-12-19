@@ -213,6 +213,7 @@ class _LulaRmpFlowSmoothed(_LulaRmpFlow):
                 continue
 
             jerk_reduction_performed = False
+            qdd_eval: np.ndarray | None = None
 
             # reduce speed to the minimum when a big jerk is experienced
             if self.use_big_jerk_speed_scaling:
@@ -240,6 +241,9 @@ class _LulaRmpFlowSmoothed(_LulaRmpFlow):
                 if jerk > self.max_medium_jerk:
                     direction = (qdd_eval - self.qdd) / jerk
                     qdd_eval = self.qdd + self.max_medium_jerk * direction
+
+            if qdd_eval is None:
+                qdd_eval = self._eval_speed_scaled_accel(q, qd)
 
             if jerk_reduction_performed:
                 self.time_at_last_jerk_reduction = now
