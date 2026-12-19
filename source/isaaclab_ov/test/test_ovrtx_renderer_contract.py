@@ -546,7 +546,6 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     from isaaclab.sensors import LidarData
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
     camera = _make_ovrtx_camera_render_data()
     path = "/Render/Camera"
     renderer._camera_render_data[path] = camera
@@ -1067,7 +1066,6 @@ def test_ovrtx_lidar_direct_return_modes(monkeypatch, caplog, return_processing_
     A later product drops the repeated source tile. A failed frame keeps the layout.
     """
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
 
     cfg = _lidar_cfg("/World/Lidar")
     paths = [f"/World/Lidar_{index}" for index in range(8)]
@@ -1108,7 +1106,6 @@ def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
     A failed frame keeps the layout and does not select a smaller split.
     """
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
 
     cfg = _lidar_cfg("/World/Lidar")
 
@@ -1149,7 +1146,6 @@ def test_ovrtx_lidar_waveform_return_mode(monkeypatch, caplog):
 def test_ovrtx_lidar_huge_tile(monkeypatch):
     """A tile larger than the storage buffer leaves no room to reserve the source lidar."""
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
 
     # One environment already exceeds 4 GiB: (2**21 + 1) * 16 * 128 bytes > 4 GiB,
     # so a split cannot reserve the source lidar.
@@ -1178,7 +1174,6 @@ def test_ovrtx_lidar_tile_override(monkeypatch, caplog, value, groups):
     monkeypatch.setenv(_MAX_LIDARS_PER_RENDER_PRODUCT_ENV, value)
 
     renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=False, clone_env_paths=[])
-    renderer._needs_transform_initialization = False
 
     paths = [f"/World/Lidar_{index}" for index in range(8)]
 
@@ -1415,8 +1410,6 @@ def test_ovrtx_render_halves_envs_per_render_product_while_the_first_frame_fails
     renderer, (camera,) = _make_search_cameras(monkeypatch, use_ovstage, 5, [("auto", 64)])
     (path,) = renderer._camera_render_data
     renderer.cfg.async_rendering = asynchronous
-    # The legacy path fails in its first step with zero time. The asynchronous mode fails in the wait for the operation.
-    renderer._needs_transform_initialization = not use_ovstage and not asynchronous
     fail_all = False
     submissions = _install_step(renderer, lambda products: fail_all or len(products) < 3)
 
@@ -1430,8 +1423,7 @@ def test_ovrtx_render_halves_envs_per_render_product_while_the_first_frame_fails
         {"/RenderCamera_1/RenderProduct_0", "/RenderCamera_1/RenderProduct_1"},
         {f"/RenderCamera_2/RenderProduct_{k}" for k in range(3)},
     ]
-    # On the legacy path, the working layout is stepped two times: first with zero time, then for the frame.
-    assert submissions == layouts + ([] if use_ovstage or asynchronous else [layouts[2]])
+    assert submissions == layouts
     assert [product.num_envs for product in camera.products] == [2, 2, 1]
     # The scene references the layer of the last layout at its scope. The layer defines the stepped render products,
     # and they render the RenderVar that the sensor reads its rgb output from.
