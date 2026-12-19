@@ -1203,6 +1203,60 @@ def test_forward_resolves_flagged_worlds_once_and_not_while_an_outer_graph_recor
     assert not world_mask.numpy().any() and not fk_mask.numpy().any()
 
 
+def test_forward_runs_after_replays_only_when_a_graph_leaves_its_writes_unapplied():
+    """A graph that records its writes and then forward applies them itself; one that skips forward does not."""
+    resets, particle_resets = [], []
+
+    class RecordingSolver(NewtonSolver):
+        def build(self, model, mode, env_template):
+            return object()
+
+        def reset(self, state, worlds):
+            resets.append(wp.get_device("cpu").is_capturing)
+
+        def eval_fk(self, state, worlds, articulations):
+            pass
+
+        def reset_particle_history(self, state, world_mask):
+            particle_resets.append(world_mask.numpy().tolist())
+
+    manager = NewtonManager(NewtonCfg(solver_cfg=NewtonSolverCfg(class_type=RecordingSolver)))
+    manager._device = "cpu"
+    manager.backend = backend_stub(
+        cfg=manager._cfg,
+        state_0=object(),
+        solver=object(),
+        solver_ops=RecordingSolver(manager._cfg.solver_cfg, None, wp.DeterministicMode.NOT_GUARANTEED),
+        device=wp.get_device("cpu"),
+        model=SimpleNamespace(world_count=2),
+        world_mask=wp.zeros(3, dtype=wp.bool, device="cpu"),
+        particle_world_mask=wp.zeros(3, dtype=wp.bool, device="cpu"),
+        fk_mask=wp.zeros(1, dtype=wp.bool, device="cpu"),
+        kinematics_dirty=False,
+        transforms_may_change_on_graph_replay=False,
+        model_changes=set(),
+        timestamp=0,
+    )
+
+    with wp.ScopedCapture(device="cpu"):
+        manager.invalidate_body_state()
+        manager.forward()
+    manager.forward()
+    assert resets == [True]
+
+    # Replay the same writes with a different mask. Each forward must clear only that replay's history.
+    mask = wp.array([True, False], dtype=wp.bool, device="cpu")
+    with wp.ScopedCapture(device="cpu") as capture:
+        manager.invalidate_particle_state(mask)
+    wp.capture_launch(capture.graph)
+    manager.forward()
+    mask.assign([False, True])
+    wp.capture_launch(capture.graph)
+    manager.forward()
+    assert resets == [True, False, False]
+    assert particle_resets == [[True, False, False], [False, True, False]]
+
+
 @pytest.mark.parametrize("articulation_mask", [None, [False, True]], ids=["all_articulations", "masked"])
 def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
     """Masks select worlds and view-local articulations; a consumed mask is cleared and a caller mask is kept."""
@@ -1214,6 +1268,8 @@ def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
         ),
         world_mask=wp.zeros(4, dtype=wp.bool, device="cpu"),
         fk_mask=wp.zeros(6, dtype=wp.bool, device="cpu"),
+        particle_world_mask=wp.zeros(4, dtype=wp.bool, device="cpu"),
+        particles_authored=False,
         kinematics_dirty=False,
         transforms_may_change_on_graph_replay=False,
     )
@@ -1238,6 +1294,13 @@ def test_manager_flags_the_masked_worlds_and_articulations(articulation_mask):
     assert manager.backend.world_mask.numpy().tolist() == [False, True, False, False]
     assert body_mask.numpy().tolist() == [False, True, False]
     assert manager.backend.kinematics_dirty
+
+    # Particle writes restart the particle history of their own worlds only.
+    manager.invalidate_particle_state(wp.array([False, False, True], dtype=wp.bool, device="cpu"))
+
+    assert manager.backend.particle_world_mask.numpy().tolist() == [False, False, True, False]
+    assert manager.backend.world_mask.numpy().tolist() == [False, True, False, False]
+    assert manager.backend.particles_authored
 
 
 def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_world():

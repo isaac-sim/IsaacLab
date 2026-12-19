@@ -11,7 +11,10 @@ import pytest
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
+from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import TRAINING_STARTS, fill_bounds
+from newton import ShapeFlags
 
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
@@ -28,6 +31,7 @@ MDP2_TASKS = sorted(
 )
 
 NUM_GRAPHS = {
+    "IsaacContrib-Franka-Pour-MDP2": 1,
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
     "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
@@ -51,7 +55,7 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
     # Exercise every training reset generator with a small sample.
-    for event in env_cfg.task.events.values():
+    for event in env_cfg.task.to_task_cfg().events.values():
         source = event.params.get("source") if event is not None else None
         if isinstance(source, mdp.FromSources):
             event.params["source"] = replace(
@@ -241,3 +245,158 @@ def test_lift_randomizes_materials_and_gravity_on_ovphysx():
         torch.testing.assert_close(gravity, gravity.new_tensor([0.0, 0.0, -4.905]).expand_as(gravity))
     finally:
         env.close()
+
+
+def _pour_starts(per_stage: int) -> mdp.FromSources:
+    """The training starts of Franka Pour with a given number per stage."""
+    return replace(TRAINING_STARTS, sources=[replace(item, num_states=per_stage) for item in TRAINING_STARTS.sources])
+
+
+@pytest.mark.parametrize("level", [0.0, 1.1, float("nan")])
+def test_pour_fill_must_fit_the_source_cup(level):
+    with pytest.raises(ValueError, match="fill_level"):
+        fill_bounds(level)
+
+
+def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
+    """Preserve the grasp, joint preload and curriculum command across a save and task change."""
+    name = "IsaacContrib-Franka-Pour-MDP2"
+    cfg, _ = resolve_task_config(name, None, overrides=[])
+    cfg.scene.num_envs = 2
+    cfg.sim.device = "cuda:0"
+    cfg.task.events.reset.params["source"] = _pour_starts(1)
+    # The initial particle grid must follow the final cup pose, even after a configuration override.
+    cfg.scene.source_cup.init_state.pos = (0.6, 0.0, 0.1)
+    cfg.scene.source_cup.init_state.rot = (0.6, 0.0, 0.0, 0.8)
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        generated = mdp.get_reset_states(u.state)
+        states = generated.states
+        assert generated.size == 8
+        held = states["reset_info"][:, 1].bool()
+        assert held.sum() == generated.size // 2
+        assert (states["source_pose"][~held, 2].abs() < 1e-5).all()
+        assert (states["source_pose"][held, 2] > 0.0).all()
+
+        # Exercise the first masked MPM warm-start reset and the captured training step after generation.
+        obs, _ = env.reset(seed=42)
+        assert (obs["media"][:, 6] == 1.0).all()
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        for _ in range(3):
+            env.step(actions)
+        assert u.is_captured
+
+        path = tmp_path / "starts.pt"
+        generated.save(path)
+        playback, _ = resolve_task_config(name, None, overrides=[])
+        playback.task.events.reset.params["source"] = mdp.FromFile(path)
+        playback.play_mode()
+        u.update_task(playback.task)
+        bank = mdp.get_reset_states(u.state)
+        for key, value in bank.states.items():
+            torch.testing.assert_close(value, states[key], rtol=0, atol=0)
+
+
+def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
+    """Delivery, spill, partial transfer and invalid poses in a single control step."""
+
+    def transfer(env):
+        # Place particles after physics so contact variation cannot move them across a boundary.
+        positions = env.scene["media"].data.particle_pos_w.torch
+        target = env.scene["target_cup"].data.root_link_pose_w.torch[:, :3]
+        positions[:2] = target[:2, None]
+        positions[:2, :, 2] += 0.03
+        # Still over 75% delivered in world one, but 20% spilled on the table.
+        positions[1, : positions.shape[1] // 5] = env.scene.env_origins[1]
+        half = positions.shape[1] // 2
+        positions[2, :half] = target[2]
+        positions[2, :half, 2] += 0.03
+        env.scene["media"].write_particle_pos_to_sim_mask(positions)
+        # A bad source pose must end the episode without leaking NaNs into the learner's final observations.
+        pose = env.scene_data.data("source_cup", "root_link_pose_w").torch
+        pose[3, 0] = float("nan")
+        pose[4, 3] = float("nan")
+
+    name = "IsaacContrib-Franka-Pour-MDP2"
+    cfg, _ = resolve_task_config(name, None, overrides=[])
+    cfg.scene.num_envs = 5
+    cfg.sim.device = "cuda:0"
+    cfg.compute_final_obs = True
+    cfg.task.events.reset.params["source"] = _pour_starts(4)
+    cfg.task.commands.target.params["fraction"] = 0.75
+    cfg.step.insert(cfg.step.index(Step.EVALUATE), Stage(transfer))
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        bank = mdp.get_reset_states(u.state)
+        bank.pin(torch.arange(u.num_envs, device=u.device))
+        obs, _ = env.reset(seed=0)
+        assert (obs["policy"][:, 15] == 0.75).all()
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        obs, rewards, terminated, truncated, extras = env.step(actions)
+        assert terminated.tolist() == [True, True, False, True, True]
+        assert not truncated.any()
+        torch.testing.assert_close(rewards, actions.new_tensor([5.0, -1.0, 0.0, -1.0, -1.0]))
+        assert all(torch.isfinite(value[terminated]).all() for value in extras["final_obs"].values())
+        assert [obs[key].shape[1] for key in ("policy", "media", "privileged")] == [62, 22, 1]
+        # Ended worlds have fresh source fills. The third still holds half a cup in each bowl.
+        torch.testing.assert_close(obs["media"][terminated, 6:9], actions.new_tensor([[1, 0, 0]]).expand(4, -1))
+        torch.testing.assert_close(obs["media"][2, 6:9], actions.new_tensor([0.5, 0.5, 0.0]))
+        assert bank.episode_counts[:5].tolist() == [1, 1, 0, 1, 1]
+        assert bank.success_rate[:2].tolist() == [1.0, 0.0]
+
+
+def test_filled_pour_cups_stay_on_table_without_robot_motion():
+    """Substepped particle feedback must not launch a stationary cup or trigger an automatic reset."""
+    name = "IsaacContrib-Franka-Pour-MDP2"
+    cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
+    # Playback starts with the cup on the table and the gripper clear of it.
+    rows = torch.arange(4)
+    cfg.scene.num_envs = len(rows)
+    cfg.sim.device = "cuda:0"
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        mdp.get_reset_states(u.state).pin(rows)
+        env.reset(seed=0)
+        cup = u.scene["source_cup"]
+        initial = cup.data.root_link_pose_w.torch[:, :3].clone()
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        for _ in range(15):
+            env.step(actions)
+        assert (u.episode_length_buf == 15).all(), "A filled cup ended its episode during half a second at rest."
+        torch.testing.assert_close(cup.data.root_link_pose_w.torch[:, :3], initial, atol=0.005, rtol=0)
+
+
+def test_spilled_pour_particles_land_on_ground_without_escaping_workspace():
+    """A spill beyond the table edge must fall to the floor and stay in the workspace."""
+    name = "IsaacContrib-Franka-Pour-MDP2"
+    cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
+    cfg.sim.device = "cuda:0"
+    cfg.task.terminations.failure = None  # Let the spill settle before an automatic reset.
+    with gym.make(name, cfg=cfg) as env:
+        u = env.unwrapped
+        env.reset(seed=0)
+        model = u.sim.backend_manager.backend.model
+        table_shapes = [index for index, label in enumerate(model.shape_label) if "/Table/" in label]
+        assert table_shapes, "The stationary table must retain its collision geometry."
+        assert (model.shape_body.numpy()[table_shapes] == -1).all()
+        assert (model.shape_flags.numpy()[table_shapes] & ShapeFlags.COLLIDE_SHAPES).any()
+
+        media = u.scene["media"]
+        points = media.data.particle_pos_w.torch.clone()
+        points[..., :2] -= points[..., :2].mean(dim=1, keepdim=True)
+        points[..., 2] -= points[..., 2].amin(dim=1, keepdim=True)
+        points += u.scene.env_origins[:, None] + points.new_tensor((-0.4, 0.6, 0.035))
+        media.write_particle_pos_to_sim_mask(points)
+        media.write_particle_velocity_to_sim_mask(torch.zeros_like(points))
+        actions = torch.zeros(env.action_space.shape, device=u.device)
+        for _ in range(30):
+            obs, rewards, _, _, _ = env.step(actions)
+
+        heights = media.data.particle_pos_w.torch[..., 2] - u.scene.env_origins[:, 2, None]
+        ground_height = cfg.scene.plane.init_state.pos[2]
+        assert torch.all(heights > ground_height - 0.005)
+        assert torch.all(heights < ground_height + 0.05)
+        assert (rewards == -1.0).all()
+        # Only in-bounds particles count as spilled. None should remain airborne.
+        assert (obs["media"][:, 8] == 1.0).all()
+        assert torch.count_nonzero(obs["media"][:, -1]) == 0

@@ -3,8 +3,4 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""MDP terms for the Franka pour task (grasp a dynamic cup of MPM media and pour)."""
-
-from isaaclab.utils.module import lazy_export
-
-lazy_export()
+"""Franka pouring with coupled MPM particles and adaptive resets."""

@@ -70,51 +70,55 @@ default. Pass ``--device cuda:N`` to select a different GPU.
 
          uv run isaaclab demo teapot-fill --fluid_render_mode particles
 
-.. _franka-pour-reset-artifact:
+.. _franka-pour:
 
 Franka Pour
 ^^^^^^^^^^^
 
-The ``IsaacContrib-Franka-Pour`` task restores episodes from a reset artifact
-containing the connected 14-phase reset distribution. The canonical 20,000-row
-artifact downloads from the standard Isaac Lab asset root on first use, so
-training needs no artifact setup:
+In ``IsaacContrib-Franka-Pour-MDP2``, a Franka arm has 12 seconds to pour at least
+70% of the particles into a second cup. MJWarp simulates the arm and cups,
+and the Newton MPM solver advances the particles. Run a short PPO check on
+a CUDA device.
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --num_envs 2048
+   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
+     --num_envs 8 --device cuda:0 --max_iterations 2 physics=newton_mjwarp
 
-The checked-in generator remains the executable reference for reproducing or
-customizing the distribution. It takes about two minutes on an L40S-class GPU
-and writes a local artifact that can be selected explicitly:
+At startup, training generates 2,048 starting states shared across all worlds.
+The first four stages (reach, approach, align and close) start with the source
+cup on the table. The other four (lift, carry, tip and pour) start with the cup
+in the gripper. Each stage contributes 256 starts by default. The task needs
+no reset dataset download.
 
-.. code-block:: bash
+Each reset restores the robot and both cups, then refills the source cup.
+The default fill uses a 5 × 5 × 10 particle lattice on a 15 mm MPM grid.
 
-   uv run python scripts/tools/generate_franka_pour_reset_dataset.py
-   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --num_envs 2048 \
-     env.reset_dataset_path=datasets/franka_pour/reset_dataset.pt
-
-The task validates the payload's stored content digest automatically. Setting
-``ISAACSIM_ASSET_ROOT`` redirects the canonical artifact to a compatible local
-or self-hosted asset tree. Digest pinning remains available for custom
-reproducible experiments.
-
-The source uses a non-colliding analytic fill volume whose height is controlled
-by ``env.source_fill_level`` in ``(0, 1]``. The default ``0.70`` fills roughly
-70% of the cup height; the particle count follows the requested fill level
-while voxel size and particle spacing stay fixed.
-``env.pour_target_frac`` independently controls the fraction of that live
-payload that must reach the receiver.
-
-Play a checkpoint with the canonical task configuration; no external
-callback or particle override is required:
+Playback samples uniformly from 32 reach starts in one world. The robot must
+pick up the cup from the table before pouring.
 
 .. code-block:: bash
 
-   uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --checkpoint /path/to/model.pt --num_envs 1 --visualizer newton
+   uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
+     --checkpoint /path/to/model.pt --device cuda:0 --viz newton
+
+To reuse the same starts across runs, save an MDP2 reset file from the
+repository root, then load it with ``mdp.FromFile`` in place of the generated
+starts.
+
+.. code-block:: bash
+
+   uv run python scripts/tools/generate_reset_states.py --task IsaacContrib-Franka-Pour-MDP2 \
+     --num_envs 128 --out pour.pt physics=newton_mjwarp env.seed=42
+
+.. code-block:: python
+
+   from isaaclab_experimental.mdp2 import mdp
+
+   cfg.task.events.reset.params["source"] = mdp.FromFile("pour.pt")
+
+The file replaces generated starts in both training and playback. Playback
+samples uniformly from the full file, including any starts with a grasp.
 
 
 Coupling with rigid bodies
@@ -238,8 +242,9 @@ source of truth for fields and defaults. The fields group as follows:
      - Background-grid and particle resolution, which set accuracy, active
        cells, and memory use.
    * - Grid storage
-     - ``grid_type``, ``grid_padding``, ``max_active_cell_count``, the
-       ``max_*_node_count`` limits, and ``separate_worlds``
+     - ``grid_type``, ``grid_padding``, ``max_active_cell_count``,
+       ``max_active_cells_per_world``, the ``max_*_node_count`` limits,
+       and ``separate_worlds``
      - Sparse, dense, or fixed grid allocation, reserved capacity, and
        whether each world uses its own local grid.
    * - Rheology solve
@@ -269,12 +274,16 @@ substitute for valid initial states, collision geometry, or a stable timestep.
 CUDA graph capture
 ^^^^^^^^^^^^^^^^^^
 
-CUDA graph capture of the MPM step is available only when the grid has
-capture-stable storage:
+CUDA graph capture of the MPM step requires a positive cell capacity.
+Set either ``max_active_cell_count`` for the entire simulation or
+``max_active_cells_per_world`` for each world. Leave the other field at
+``-1``. The solver multiplies the per-world value by the world count at
+build time to size the shared allocation.
 
-* a ``"fixed"`` grid with a positive ``max_active_cell_count``; or
-* a ``"sparse"`` grid with a positive ``max_active_cell_count``,
-  ``grid_padding=0``, and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
+Capture supports the following grid configurations.
+
+* A ``"fixed"`` grid.
+* A ``"sparse"`` grid with ``grid_padding=0`` and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
   start with ``"pic"`` or be one of ``"P0"``, ``"P1d"``, ``"Q1d"``, or
   ``"Q1"``. The collider basis must start with ``"pic"`` or be one of
   ``"Q1"``, ``"S2"``, or ``"S3"``.
@@ -284,15 +293,19 @@ Dense grids and unbounded grids run without capture.
 Resets
 ^^^^^^
 
-With the MPM solver alone, automatic asset resets leave solver history
-untouched, because worlds that share one grid cannot have their history reset
-individually. Under a coupler, automatic resets go through the coupled
-solver's reset, which passes the per-world reset mask to every entry, including
-the MPM entry. Tasks that need an exact history reset, such as Franka Pour, use
-independent MPM worlds (``separate_worlds=True``) and call
-:func:`~isaaclab_newton.physics.reset_mpm_solver_state` on the physics
-manager's backend after writing their complete state. In a coupled run, this also resets the coupled
-solver's history.
+For independent grids (``separate_worlds=True``), Newton resets solver
+history in the selected worlds after forward kinematics. This gives each
+collider its new pose before the next step. Writing particle state also
+resets strain, stress and plastic deformation in those worlds. Franka Pour
+uses this path when MDP2 commits a reset. A single MPM world resets outside
+CUDA graphs.
+
+A standalone MPM solver with several worlds on one grid retains their
+history across automatic resets. A coupler passes the reset mask to every
+entry. If a coupled MPM entry stores strain or collider warm starts on the
+grid, use ``separate_worlds=True`` for multi-world runs. Only entries with
+both ``strain_basis`` and ``collider_basis`` set to particle bases such as
+``"pic27"`` can share a grid across worlds in a coupler.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material
 references and adjust stiffness, cohesion, friction, and hardening on a

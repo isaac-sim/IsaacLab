@@ -17,6 +17,7 @@ from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
 from isaaclab.sim import SimulationContext
+from isaaclab.utils import replace
 
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_solver import NewtonSolver
@@ -171,6 +172,30 @@ def implicit_mpm_solvers(solver: SolverBase | None) -> tuple[SolverImplicitMPM, 
     )
 
 
+class MPMWorldReset:
+    """Reset a solver holding implicit MPM, alone or as a coupled entry, in the worlds of a ``(world_count + 1,)``
+    mask.
+
+    A one-world grid has no per-world partition for grid-backed warm starts, so selecting its world resets the whole
+    solver. That reset reads the mask and synchronizes, so a graph cannot record it.
+    """
+
+    def __init__(self, solver: SolverBase, model: Model):
+        self.solver = solver
+        self.capturable = model.world_count > 1
+        """Whether a graph can record the reset."""
+
+    def __call__(self, state: State, world_mask: wp.array | None, flags: StateFlags | int) -> None:
+        """Reset the history of ``flags`` in the masked worlds, see :meth:`~newton.solvers.SolverBase.reset`. The
+        initial forward kinematics of a new solver, without a mask, resets nothing."""
+        if world_mask is None:
+            return
+        if self.capturable:
+            self.solver.reset(state, world_mask=world_mask, flags=flags)
+        elif world_mask.numpy()[0]:
+            self.solver.reset(state, world_mask=None, flags=flags)
+
+
 def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
     """Return whether an implicit-MPM solver satisfies Newton's capture contract."""
     if solver.grid_type == "fixed":
@@ -237,7 +262,18 @@ class MPMSolver(NewtonSolver):
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
         """Construct implicit MPM from the configuration authored on the active physics scene."""
-        return self.solver_class(model, mpm_solver_config(self.cfg), temporary_store=TemporaryStore())
+        cfg = self.cfg
+        per_world = cfg.max_active_cells_per_world
+        if isinstance(per_world, bool) or not isinstance(per_world, int) or (per_world != -1 and per_world <= 0):
+            raise ValueError("max_active_cells_per_world must be -1 or a positive integer.")
+        if per_world > 0:
+            if cfg.max_active_cell_count != -1:
+                raise ValueError("Set only one of max_active_cells_per_world and max_active_cell_count.")
+            cfg = replace(cfg, max_active_cell_count=per_world * model.world_count)
+        solver = self.solver_class(model, mpm_solver_config(cfg), temporary_store=TemporaryStore())
+        # A grid shared by several worlds cannot restart a subset of them, so it keeps their history.
+        self.world_reset = MPMWorldReset(solver, model) if cfg.separate_worlds or model.world_count == 1 else None
+        return solver
 
     def applies_body_forces(self) -> bool:
         return False
@@ -268,12 +304,25 @@ class MPMSolver(NewtonSolver):
         if self.cfg.project_outside_colliders:
             self.native.project_outside(state_out, state_out, dt)
 
-    def reset(self, state: State, world_mask: wp.array) -> None:
-        """Keep implicit-MPM history across automatic asset resets.
+    def supports_reset_capture(self) -> bool:
+        return self.world_reset is None or self.world_reset.capturable
 
-        Shared-grid MPM cannot reset history for a subset of worlds. Tasks with independent MPM worlds that need an
-        exact history reset call :func:`reset_mpm_solver_state` after authoring their state.
+    def reset(self, state: State, world_mask: wp.array) -> None:
+        """Defer the reset to :meth:`eval_fk`, after which the colliders hold their authored poses."""
+
+    def eval_fk(self, state: State, world_mask: wp.array | None, fk_mask: wp.array | None) -> None:
+        """Update body poses, then restart the warm starts and collider history of the masked worlds.
+
+        A grid that :attr:`~MPMSolverCfg.separate_worlds` does not split keeps the history of several worlds.
         """
+        super().eval_fk(state, world_mask, fk_mask)
+        if self.world_reset is not None:
+            self.world_reset(state, world_mask, 0)
+
+    def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
+        """Restart the strain, stress and plastic history of the particles of the masked worlds."""
+        if self.world_reset is not None:
+            self.world_reset(state, world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
         """Raise sparse-grid rebuild failures, which an eager rebuild records without raising, after every step."""
