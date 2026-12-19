@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal
 
@@ -354,6 +355,58 @@ class randomize_visual_shape(ManagerTermBase):
         if self._writer.model is not model:
             self._writer.rebind(model)
         self._writer(self._sample((len(selected), self._writer.body_count)), selected)
+
+
+class randomize_mpm_material(ManagerTermBase):
+    """Sample each MPM material field once per selected environment and broadcast it to its particles.
+
+    Use separate terms for fields that need different distributions. Density changes particle masses
+    at fixed radius and leaves kinematic particles unchanged.
+    """
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
+        """Resolve the asset and prepare the configured bounds on its device."""
+        super().__init__(cfg, env)
+        self.asset = env.scene[cfg.params["asset_cfg"].name]
+        if not isinstance(self.asset, assets.MPMObject):
+            raise TypeError(f"Expected an MPMObject, got {type(self.asset).__name__}.")
+        distribution = cfg.params["distribution"]
+        if distribution not in ("uniform", "log_uniform"):
+            raise ValueError(f"Unknown MPM material distribution {distribution!r}.")
+        self.sample = math_utils.sample_uniform if distribution == "uniform" else math_utils.sample_log_uniform
+        ranges = cfg.params["parameter_ranges"]
+        bounds = torch.tensor(list(ranges.values()), dtype=torch.float32, device="cpu")
+        for name, (low, high) in zip(ranges, bounds.tolist(), strict=True):
+            positive = distribution == "log_uniform" or name in ("density", "young_modulus")
+            if not (-math.inf < low <= high < math.inf) or (positive and low <= 0):
+                raise ValueError(f"Invalid {distribution} range for MPM material parameter {name!r}: {(low, high)}.")
+        self.names = tuple(ranges)
+        # Field-major draws give each setter a contiguous (count, 1) view.
+        self.lower, self.upper = bounds.to(env.device).reshape(-1, 2, 1, 1).unbind(1)
+
+    def __call__(
+        self,
+        env: ManagerBasedEnv,
+        env_ids: torch.Tensor | slice | None,
+        asset_cfg: SceneEntityCfg,
+        parameter_ranges: dict[str, tuple[float, float]],
+        distribution: Literal["uniform", "log_uniform"] = "uniform",
+    ) -> None:
+        """Draw one row per field and write the selected environments in index order.
+
+        Args:
+            env: The environment.
+            env_ids: Environments to randomize. None selects all environments.
+            asset_cfg: The MPM object.
+            parameter_ranges: Bounds for fields of :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg`.
+                Density and Young's modulus require positive bounds.
+            distribution: Log-uniform sampling requires positive bounds for every field.
+        """
+        if env_ids is None:
+            env_ids = slice(None)
+        count = len(range(env.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
+        values = self.sample(self.lower, self.upper, (len(self.names), count, 1), device=env.device)
+        self.asset.set_material_index(material=dict(zip(self.names, values.unbind(), strict=True)), env_ids=env_ids)
 
 
 def zero_final_obs_on_solver_fault(env: ManagerBasedRLEnv, env_ids: torch.Tensor | slice) -> None:
