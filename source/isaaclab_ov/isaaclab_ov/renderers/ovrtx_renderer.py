@@ -83,7 +83,6 @@ from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_li
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
-    create_lidar_transforms_kernel,
     create_marker_transforms_kernel,
     extract_all_tiles_kernel,
     generate_random_colors_from_ids_kernel,
@@ -108,7 +107,7 @@ from isaaclab_ov.stage import (
 
 from ..ovstage_compat import usd_population
 from .ovrtx_compat import (
-    CameraPoseWriter,
+    SensorPoseWriter,
     ovrtx_1_0_renderer_config,
     requires_ovstage,
     uses_ovrtx_08,
@@ -476,6 +475,9 @@ class OVRTXRenderProduct:
 class OVRTXCameraRenderData:
     """Owns one camera sensor's native resources and borrowed output buffers."""
 
+    uses_camera_axes = True
+    """Convert the camera's local axes from Isaac Lab (+X forward, +Z up) to OpenGL (-Z forward, +Y up)."""
+
     def __init__(
         self,
         spec: SensorRenderSpec,
@@ -493,8 +495,8 @@ class OVRTXCameraRenderData:
                 :func:`_parse_max_envs_per_render_product`.
         """
         self.spec = spec
-        self.camera_paths = camera_paths
-        self.camera_xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
+        self.prim_paths = camera_paths
+        self.xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
         self.resources = contextlib.ExitStack()
         self.width = spec.cfg.width
         self.height = spec.cfg.height
@@ -519,7 +521,7 @@ class OVRTXCameraRenderData:
         self._set_layout(render_scope_name, max_envs if isinstance(max_envs, int) else self.num_envs)
         self.warp_buffers: dict[str, wp.array] = {}
         self.intrinsic_bindings: list[AttributeBinding] = []
-        self.camera_writes = _AsyncWriteBuffers[wp.array]()
+        self.pose_writes = _AsyncWriteBuffers[wp.array]()
         self.pending: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.ready: tuple[Operation[PendingFetch[RenderProductSetOutputs]], dict | None] | None = None
         self.capture: dict[str, ProxyArray] = {}
@@ -547,11 +549,11 @@ class OVRTXCameraRenderData:
         """
         try:
             with self.resources:
-                self.camera_writes.close()
+                self.pose_writes.close()
         finally:
             self.pending = self.ready = None
             self.capture = {}
-            self.camera_xform_binding = None
+            self.xform_binding = None
             self.intrinsic_bindings.clear()
             self.warp_buffers.clear()
             self.renderer_info.clear()
@@ -562,10 +564,10 @@ class OVRTXCameraRenderData:
         self.render_var_keys = render_var_prim_paths_by_source(render_scope_name)
         envs_per_product = min(max_envs, self.num_envs)
         count = math.ceil(self.num_envs / envs_per_product)
-        if count > 1 and len(self.camera_paths) != self.num_envs:
+        if count > 1 and len(self.prim_paths) != self.num_envs:
             raise ValueError(
                 f"ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT={max_envs} needs a camera prim in each environment,"
-                f" but camera {self.spec.cfg.prim_path} has {len(self.camera_paths)} camera prim(s)"
+                f" but camera {self.spec.cfg.prim_path} has {len(self.prim_paths)} camera prim(s)"
                 f" for {self.num_envs} environments."
                 " Set ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT=all."
             )
@@ -579,7 +581,7 @@ class OVRTXCameraRenderData:
             self.products.append(
                 OVRTXRenderProduct(
                     path=f"/{render_scope_name}/{name}",
-                    camera_paths=self.camera_paths[start:end],
+                    camera_paths=self.prim_paths[start:end],
                     env_offset=start,
                     num_envs=envs,
                     num_cols=cols,
@@ -590,6 +592,9 @@ class OVRTXCameraRenderData:
 
 class OVRTXLidarRenderData:
     """Native resources and capture interval for one tiled lidar."""
+
+    uses_camera_axes = False
+    """Use the lidar's mount orientation directly so its scan rays follow the authored lidar axes."""
 
     def __init__(
         self,
@@ -606,7 +611,8 @@ class OVRTXLidarRenderData:
             lidar_paths: Lidar prim paths in environment order, one per environment.
             max_tiles_per_rp: Maximum lidar tiles in one render product.
         """
-        self.lidar_paths = lidar_paths
+        self.num_envs = len(lidar_paths)
+        self.prim_paths = lidar_paths
         self.xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
         self.resources = contextlib.ExitStack()
         self.pose_writes = _AsyncWriteBuffers[wp.array]()
@@ -636,7 +642,7 @@ class OVRTXLidarRenderData:
         """
         if product.env_offset == 0:
             return list(product.camera_paths)
-        return [self.lidar_paths[0], *product.camera_paths]
+        return [self.prim_paths[0], *product.camera_paths]
 
     def cleanup(self) -> None:
         """Release the pose writes before releasing the binding."""
@@ -659,12 +665,12 @@ class OVRTXLidarRenderData:
         self.render_scope_name = render_scope_name
         self.point_cloud_path = f"/{render_scope_name}/Vars/PointCloud"
 
-        num_lidars = len(self.lidar_paths)
+        num_lidars = self.num_envs
 
         # A later product needs one environment after the source lidar, so a budget below 2 cannot split.
         if max_tiles_per_rp < num_lidars and max_tiles_per_rp < 2:
             raise RuntimeError(
-                f"OVRTX lidar '{self.lidar_paths[0]}' must split {num_lidars} environments, but each render"
+                f"OVRTX lidar '{self.prim_paths[0]}' must split {num_lidars} environments, but each render"
                 f" product has only {max_tiles_per_rp} lidar tiles. A group below 2 cannot reserve the source lidar"
                 " and still hold another cloned lidar."
             )
@@ -684,7 +690,7 @@ class OVRTXLidarRenderData:
             self.products.append(
                 OVRTXRenderProduct(
                     path=f"/{render_scope_name}/{name}",
-                    camera_paths=self.lidar_paths[start:end],
+                    camera_paths=self.prim_paths[start:end],
                     env_offset=start,
                     num_envs=end - start,
                 )
@@ -719,7 +725,7 @@ class OVRTXRenderer(BaseRenderer):
         self._device = str(self._warp_device)
         self._lidar_render_data: dict[str, OVRTXLidarRenderData] = {}
         self._camera_render_data: dict[str, OVRTXCameraRenderData] = {}
-        self._camera_poses = CameraPoseWriter()
+        self._sensor_poses = SensorPoseWriter()
         self.meshes: dict[str, OVRTXMesh] = {}
         self.markers: dict[Any, OVRTXMarkers] = {}
         self.marker_groups: Iterable = ()
@@ -1084,28 +1090,6 @@ class OVRTXRenderer(BaseRenderer):
                             semantic=ovstage.AttributeSemantic.RELATIONSHIP_PATH_ID,
                         ).wait()
 
-                render_data.xform_binding = render_data.resources.enter_context(self.scene.query(lidar_paths))
-
-                self.scene.stage.write_attribute(
-                    render_data.xform_binding,
-                    "omni:resetXformStack",
-                    ordinal=self.scene.ordinal,
-                    tensors=np.full(num_envs, True, dtype=np.bool_),
-                    is_array=False,
-                ).wait()
-
-                if lidar_partitions:
-                    self.scene.stage.write_attribute(
-                        render_data.xform_binding,
-                        "omni:scenePartition",
-                        ordinal=self.scene.ordinal,
-                        tensors=np.array(
-                            [self.scene.paths.intern_token(partition).raw_id for partition in lidar_partitions],
-                            dtype=np.uint64,
-                        ),
-                        is_array=False,
-                        semantic=ovstage.AttributeSemantic.TOKEN_ID,
-                    ).wait()
             else:
                 reference = self.backend.renderer.add_usd_reference_from_string(usd, f"/{scope}")
                 render_data.resources.callback(self.backend.renderer.remove_usd, reference)
@@ -1118,31 +1102,7 @@ class OVRTXRenderer(BaseRenderer):
                         tensors=[render_data.camera_targets(product)],
                     )
 
-                render_data.xform_binding = self.backend.renderer.bind_attribute(
-                    prim_paths=lidar_paths,
-                    attribute_name="omni:xform",
-                    semantic=Semantic.XFORM_MAT4x4,
-                    prim_mode=PrimMode.EXISTING_ONLY,
-                )
-                render_data.resources.callback(render_data.xform_binding.unbind)
-
-                self.backend.renderer.write_attribute(
-                    prim_paths=lidar_paths,
-                    attribute_name="omni:resetXformStack",
-                    tensor=np.full(num_envs, True, dtype=np.bool_),
-                )
-
-                if lidar_partitions:
-                    self.backend.renderer.write_attribute(
-                        lidar_paths,
-                        "omni:scenePartition",
-                        lidar_partitions,
-                        semantic=Semantic.TOKEN_STRING,
-                    )
-
-            render_data.pose_writes = _AsyncWriteBuffers(
-                wp.empty(num_envs, wp.mat44d, device=self._device) for _ in range(1)
-            )
+            self._bind_sensor_pose(render_data, lidar_partitions)
         except Exception:
             render_data.cleanup()
             raise
@@ -1211,6 +1171,7 @@ class OVRTXRenderer(BaseRenderer):
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
+                self._sensor_poses.flush(self.scene)
                 ordinal = self.scene.commit()
             else:
                 result = self.backend.renderer.step(render_products=requested, delta_time=delta_time)
@@ -1389,37 +1350,6 @@ class OVRTXRenderer(BaseRenderer):
             if producer.cuda_stream is not None and int(producer.cuda_stream) != int(caller.cuda_stream):
                 caller.wait_stream(wp.stream_to_torch(producer))
 
-    def update_lidar(
-        self,
-        data_path: str,
-        positions: ProxyArray,
-        orientations: ProxyArray,
-    ) -> None:
-        """Update lidar poses using the lidar's reusable conversion buffers."""
-        render_data = self._lidar_render_data[data_path]
-        binding = render_data.xform_binding
-        if binding is None:
-            return
-        stream = self._warp_device.stream
-        matrices = render_data.pose_writes.acquire(stream)
-        wp.launch(
-            create_lidar_transforms_kernel, len(matrices), [positions, orientations, matrices], device=self._device
-        )
-        if self.backend.cfg.use_ovstage:
-            self.scene.stage.write_attribute(
-                binding,
-                "omni:xform",
-                ordinal=self.scene.ordinal,
-                tensors=xform_tensor_from_warp(matrices),
-                is_array=False,
-                semantic=ovstage.AttributeSemantic.MATRIX,
-                cuda_stream=stream.cuda_stream or 1,
-            ).wait()
-        else:
-            operation = render_data.pose_writes.submit(binding, matrices, stream)
-            if not self.cfg.async_rendering:
-                operation.wait()
-
     def create_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Register camera or lidar resources under a unique capture path."""
         if data_path in self._camera_render_data or data_path in self._lidar_render_data:
@@ -1435,7 +1365,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def get_lidar_prim_paths(self, data_path: str) -> tuple[str, ...]:
         """Return the resolved lidar prim paths in render tile order."""
-        return tuple(self._lidar_render_data[data_path].lidar_paths)
+        return tuple(self._lidar_render_data[data_path].prim_paths)
 
     def _create_camera_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings for a tiled camera."""
@@ -1464,33 +1394,7 @@ class OVRTXRenderer(BaseRenderer):
         )
         try:
             self._add_render_products(render_data, spec)
-            if self.backend.cfg.use_ovstage:
-                render_data.camera_xform_binding = render_data.resources.enter_context(self.scene.query(camera_paths))
-                self._camera_poses.initialize_binding(self.scene, render_data, camera_partitions)
-            else:
-                render_data.camera_xform_binding = self.backend.renderer.bind_attribute(
-                    prim_paths=camera_paths,
-                    attribute_name="omni:xform",
-                    semantic=Semantic.XFORM_MAT4x4,
-                    prim_mode=PrimMode.EXISTING_ONLY,
-                )
-                render_data.resources.callback(render_data.camera_xform_binding.unbind)
-                self.backend.renderer.write_attribute(
-                    prim_paths=camera_paths,
-                    attribute_name="omni:resetXformStack",
-                    tensor=np.full(spec.num_instances, True, dtype=np.bool_),
-                )
-                if camera_partitions:
-                    self.backend.renderer.write_attribute(
-                        camera_paths,
-                        "omni:scenePartition",
-                        camera_partitions,
-                        semantic=Semantic.TOKEN_STRING,
-                    )
-            render_data.camera_writes = _AsyncWriteBuffers(
-                wp.empty(spec.num_instances, wp.mat44d, device=self._device)
-                for _ in range(2 if self.cfg.async_rendering and not self.backend.cfg.use_ovstage else 1)
-            )
+            self._bind_sensor_pose(render_data, camera_partitions)
             if not self.backend.cfg.use_ovstage:
                 for name in _CAMERA_INTRINSIC_ATTRIBUTES:
                     binding = self.backend.renderer.bind_attribute(
@@ -2143,15 +2047,53 @@ class OVRTXRenderer(BaseRenderer):
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
 
+    def _bind_sensor_pose(
+        self, render_data: OVRTXCameraRenderData | OVRTXLidarRenderData, partitions: Sequence[str]
+    ) -> None:
+        """Bind pose writes to the resolved prims in sensor row order."""
+        if self.backend.cfg.use_ovstage:
+            render_data.xform_binding = render_data.resources.enter_context(self.scene.query(render_data.prim_paths))
+            self._sensor_poses.initialize_binding(self.scene, render_data, partitions)
+        else:
+            render_data.xform_binding = self.backend.renderer.bind_attribute(
+                prim_paths=render_data.prim_paths,
+                attribute_name="omni:xform",
+                semantic=Semantic.XFORM_MAT4x4,
+                prim_mode=PrimMode.EXISTING_ONLY,
+            )
+            render_data.resources.callback(render_data.xform_binding.unbind)
+            self.backend.renderer.write_attribute(
+                prim_paths=render_data.prim_paths,
+                attribute_name="omni:resetXformStack",
+                tensor=np.full(render_data.num_envs, True, dtype=np.bool_),
+            )
+            if partitions:
+                self.backend.renderer.write_attribute(
+                    render_data.prim_paths,
+                    "omni:scenePartition",
+                    partitions,
+                    semantic=Semantic.TOKEN_STRING,
+                )
+        pipeline = (
+            isinstance(render_data, OVRTXCameraRenderData)
+            and self.cfg.async_rendering
+            and not self.backend.cfg.use_ovstage
+        )
+        render_data.pose_writes = _AsyncWriteBuffers(
+            wp.empty(render_data.num_envs, wp.mat44d, device=self._device) for _ in range(2 if pipeline else 1)
+        )
+
     def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
     ) -> None:
-        """Update camera poses using the camera's reusable conversion buffers."""
-        data = get_camera_capture_data(self._camera_render_data, render_data)
-        self._camera_poses.update(
+        """Publish world poses to a registered camera or lidar using its native frame convention."""
+        data = self._lidar_render_data.get(render_data) if isinstance(render_data, str) else None
+        if data is None:
+            data = get_camera_capture_data(self._camera_render_data, render_data)
+        self._sensor_poses.update(
             data,
             positions,
             orientations,
@@ -2175,7 +2117,7 @@ class OVRTXRenderer(BaseRenderer):
         stream = wp.get_stream(parameters_wp.device).cuda_stream or 1
         if self.backend.cfg.use_ovstage:
             self.scene.stage.write_attributes(
-                data.camera_xform_binding,
+                data.xform_binding,
                 [
                     ovstage.WriteDesc(attribute=name, tensors=parameters_wp[row], is_array=False, cuda_stream=stream)
                     for row, name in enumerate(_CAMERA_INTRINSIC_ATTRIBUTES)
@@ -2392,7 +2334,7 @@ class OVRTXRenderer(BaseRenderer):
                 self.backend.renderer.step(render_products=products, delta_time=0.0)
                 self._needs_transform_initialization = False
             if self.backend.cfg.use_ovstage:
-                self._camera_poses.flush(self.scene)
+                self._sensor_poses.flush(self.scene)
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
@@ -2439,7 +2381,11 @@ class OVRTXRenderer(BaseRenderer):
         until :meth:`close`, so other sensors can continue rendering.
         """
         if isinstance(render_data, str) and render_data in self._lidar_render_data:
-            self._lidar_render_data.pop(render_data).cleanup()
+            data = self._lidar_render_data.pop(render_data)
+            try:
+                self._sensor_poses.discard(data)
+            finally:
+                data.cleanup()
             return
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is None:
@@ -2451,7 +2397,7 @@ class OVRTXRenderer(BaseRenderer):
             with contextlib.ExitStack() as resources:
                 resources.callback(self._camera_render_data.pop, path)
                 resources.callback(data.cleanup)
-                self._camera_poses.discard(data)
+                self._sensor_poses.discard(data)
 
     def _add_render_products(self, render_data: OVRTXCameraRenderData, spec: SensorRenderSpec) -> None:
         """Add the render products of ``render_data`` to the scene, and render them in every later step."""
