@@ -204,7 +204,31 @@ class ContainerInterface:
             print(f"[INFO] Finished building the docker image for the profile '{self.profile}'.\n")
 
     def start(self):
-        """Build and start the Docker container using the Docker compose command."""
+        """Build and start the Docker container using the Docker compose command.
+
+        Raises:
+            RuntimeError: If another container of the same profile is running. Every suffix of a profile shares
+                one Compose project and service, so starting would replace that container.
+        """
+        result = subprocess.run(
+            ["docker", "compose"]
+            + self.add_yamls
+            + self.add_profiles
+            + self.add_env_files
+            + ["ps", "--format", "{{.Name}}", self.service_name],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=self.context_dir,
+            env=self.environ,
+        )
+        others = set(result.stdout.splitlines()) - {self.container_name}
+        if others:
+            raise RuntimeError(
+                f"Cannot start '{self.container_name}' while '{', '.join(sorted(others))}' of the profile"
+                f" '{self.profile}' is running: only one container per profile runs at a time, so starting would"
+                " replace it. Use its --suffix to enter it, or stop it first."
+            )
         print(
             f"[INFO] Building the docker image and starting the container '{self.container_name}' in the"
             " background...\n"

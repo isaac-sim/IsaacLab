@@ -85,32 +85,29 @@ def test_build_uses_profile_dependency_chain(
         assert interface.dot_vars["DOCKER_USER_HOME"] == "/home/isaaclab"
 
 
-def test_kitless_start_does_not_build_base(
-    make_interface: Callable[[str], ContainerInterface], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("running", [[], ["isaac-lab-kitless"], ["isaac-lab-kitless-custom"]])
+def test_kitless_start_does_not_build_base_or_replace_another_suffix(
+    make_interface: Callable[[str], ContainerInterface], monkeypatch: pytest.MonkeyPatch, running: list[str]
 ):
-    """Starting kit-less invokes only its standalone Compose profile."""
-    run = MagicMock()
-    run.return_value.returncode = 0
+    """Starting kit-less invokes only its standalone Compose profile, and refuses while a container of the
+    profile with another suffix runs, which Compose would otherwise replace."""
+    run = MagicMock(return_value=Namespace(returncode=0, stdout="\n".join(running)))
     monkeypatch.setattr("docker.utils.container_interface.subprocess.run", run)
+    interface = make_interface("kitless")
+    compose = ["docker", "compose", "--file", "docker-compose.yaml", "--profile", "kitless"]
+    compose += ["--env-file", ".env.kitless"]
+    check = compose + ["ps", "--format", "{{.Name}}", "isaac-lab-kitless"]
+    up = compose + ["up", "--detach", "--build", "--remove-orphans"]
 
-    make_interface("kitless").start()
+    if running == ["isaac-lab-kitless-custom"]:
+        with pytest.raises(RuntimeError, match="while 'isaac-lab-kitless-custom' of the profile 'kitless' is running"):
+            interface.start()
+        expected = [check]
+    else:
+        interface.start()
+        expected = [check, up]
 
-    assert [call.args[0] for call in run.call_args_list] == [
-        [
-            "docker",
-            "compose",
-            "--file",
-            "docker-compose.yaml",
-            "--profile",
-            "kitless",
-            "--env-file",
-            ".env.kitless",
-            "up",
-            "--detach",
-            "--build",
-            "--remove-orphans",
-        ]
-    ]
+    assert [call.args[0] for call in run.call_args_list] == expected
 
 
 def test_kitless_enter_and_stop_target_profile_container(
