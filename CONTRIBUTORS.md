@@ -97,6 +97,7 @@ Guidelines for modifications:
 * Dhananjay Shendre
 * Dhyan Thakkar
 * Diego Ferigo
+* Dmitry Maslennikov
 * Donguk Kim
 * Dongxuan Fan
 * Dorsa Rohani
