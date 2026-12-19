@@ -11,6 +11,7 @@ expected configurations. No GPU required.
 
 import sys
 from types import SimpleNamespace
+from unittest import mock
 
 import gymnasium as gym
 import pytest
@@ -139,7 +140,10 @@ def test_registered_manager_based_configs_name_their_env_class():
 
 def test_resolve_task_runs_lists_each_launchable_combination_once():
     """Each launchable combination is listed once, env-config checks apply, and a selector folds into its target."""
-    runs = resolve_task_runs(_CAMERA_PRESETS_TASK)
+    with mock.patch("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", wraps=load_cfg_from_registry) as load_cfg:
+        runs = resolve_task_runs(_CAMERA_PRESETS_TASK)
+    # Every combination copies one loaded config instead of instantiating the config class again.
+    assert load_cfg.call_count == 1
 
     pairs = {(physics, renderer) for physics, renderer, _ in runs}
     assert ("ovphysx", "ovrtx") in pairs
