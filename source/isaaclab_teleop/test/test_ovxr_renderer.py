@@ -126,7 +126,9 @@ def leased_renderer(monkeypatch):
     monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", lambda _name: contextlib.nullcontext(stage))
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
-    monkeypatch.setattr(usd_population(), "open_usd_from_string", lambda *args, **kwargs: None)
+    # Scene population reads exported USD from a binary file; text population remains for deprecated callers.
+    for name in ("open_usd", "open_usd_from_string"):
+        monkeypatch.setattr(usd_population(), name, lambda *args, **kwargs: None)
     renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg())
     assert renderer.backend is renderer.scene is None
     return renderer
@@ -1119,7 +1121,15 @@ def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(lease
     renderer = leased_renderer
     population = usd_population()
     calls = []
-    monkeypatch.setattr(population, "open_usd_from_string", lambda _stage, usd, **kw: calls.append(("plain", usd, kw)))
+
+    def open_file(_stage, path, **kw):
+        # Population without rate limits exports a binary file; read it back to check the scene content.
+        from pxr import Sdf
+
+        assert Path(path).read_bytes()[:8] == b"PXR-USDC"
+        calls.append(("plain", Sdf.Layer.FindOrOpen(path), kw))
+
+    monkeypatch.setattr(population, "open_usd", open_file)
     monkeypatch.setattr(
         population, "open_usd_from_string_with_desc", lambda _stage, usd, **kw: calls.append(("desc", usd, kw))
     )
@@ -1142,7 +1152,8 @@ def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(lease
         domains = scene.cfg.population_domains
         kind, populated, kwargs = calls[0]
         if max_fps is None:
-            assert (kind, populated, kwargs) == ("plain", usd, {"ordinal": 1, "domains": domains})
+            assert (kind, kwargs) == ("plain", {"ordinal": 1, "domains": domains})
+            assert populated.GetPrimAtPath("/World/Camera")
         else:
             assert kind == "desc" and "omni:sensor:frameRate" in populated
             assert kwargs["ordinal"] == 1 and kwargs["time"] is population.DEFAULT_TIME

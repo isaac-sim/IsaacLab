@@ -432,7 +432,7 @@ def _serialize_stage(
     physics_scene_path: str | None = None,
     collision_filter: CollisionFilter | None = None,
     compile_collision_filter: bool = False,
-) -> tuple[str, list[CloneRecipe]]:
+) -> tuple[Sdf.Layer, list[CloneRecipe]]:
     """Export complete original worlds once and compile copies from those originals.
 
     Parsed bodies have native environment ID zero. An original-bearing world must therefore
@@ -579,4 +579,4 @@ def _serialize_stage(
             usd_collision_filter.author_environment_isolation(
                 exported, physics_scene_path, plan, PHYSX_INVERT_COLLISION_GROUPS, None if full_stage else originals
             )
-    return layer.ExportToString(), list(native.values())
+    return layer, list(native.values())
