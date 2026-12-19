@@ -306,13 +306,7 @@ class ContactSensor(BaseContactSensor):
         self._generate_force_matrix = bool(self.cfg.filter_prim_paths_expr or self.cfg.filter_shape_prim_expr)
 
         try:
-            self._contact_view = self._backend_manager.add_contact_sensor(
-                body_names_expr=self.cfg.prim_path if not self.cfg.sensor_shape_prim_expr else None,
-                shape_names_expr=self.cfg.sensor_shape_prim_expr or None,
-                contact_partners_body_expr=self.cfg.filter_prim_paths_expr or None,
-                contact_partners_shape_expr=self.cfg.filter_shape_prim_expr or None,
-            )
-
+            self._contact_view = self._create_contact_view()
             self._create_buffers()
             self._init_error = None
         except Exception as err:
@@ -321,6 +315,15 @@ class ContactSensor(BaseContactSensor):
                 f" with sensor shape expr '{self.cfg.sensor_shape_prim_expr}': {err}"
             )
             raise RuntimeError(self._init_error) from err
+
+    def _create_contact_view(self) -> NewtonContactSensor:
+        """Create the Newton sensor that measures the forces."""
+        return self._backend_manager.add_contact_sensor(
+            body_names_expr=self.cfg.prim_path if not self.cfg.sensor_shape_prim_expr else None,
+            shape_names_expr=self.cfg.sensor_shape_prim_expr or None,
+            contact_partners_body_expr=self.cfg.filter_prim_paths_expr or None,
+            contact_partners_shape_expr=self.cfg.filter_shape_prim_expr or None,
+        )
 
     def _create_buffers(self):
         # Get Newton sensor count from total force: (n_sensors * n_envs)

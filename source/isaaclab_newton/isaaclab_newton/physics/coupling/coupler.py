@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 import warp as wp
-from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State
+from newton import CollisionPipeline, Contacts, Control, Model, ModelBuilder, ShapeFlags, State
 from newton.solvers import SolverBase
 from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledADMM, SolverCoupledProxy
 
@@ -251,6 +251,36 @@ def _validate_no_cross_entry_proxy_joints(model: Model, entries: dict[str, _Reso
 # ----- Solver ----------------------------------------------------------------------------
 
 
+def coupling_body_wrenches(solver: SolverCoupled) -> list[wp.array]:
+    """Return the wrenches that the coupling put on the model's bodies in the last step.
+
+    This is the wrench a body received from the entries that do not own it: proxy feedback for a proxy
+    coupler, and the contacts between entries for an ADMM coupler. Contacts that an entry resolves among
+    its own bodies and shapes are not part of it.
+
+    Args:
+        solver: Newton's coupled solver.
+
+    Returns:
+        Arrays of world-frame wrenches [N, N·m], each of shape ``(body_count,)`` and indexed by the model's
+        body index; the wrench on a body is their sum.
+
+    Raises:
+        RuntimeError: If the installed Newton cannot report the wrenches of this coupler.
+    """
+    if hasattr(solver, "get_coupling_body_wrenches"):
+        return [solver.get_coupling_body_wrenches()]
+    if hasattr(solver, "_proxy_mappings"):
+        # Newton before newton-physics/newton#6121 keeps the proxy feedback in a private field only. Isaac
+        # Lab's proxy bodies are the source bodies themselves, so the field is indexed by the model's body
+        # index.
+        return [mapping.coupling_forces for mapping in solver._proxy_mappings]
+    raise RuntimeError(
+        f"The installed Newton does not report coupling wrenches for {type(solver).__name__};"
+        " it needs 'SolverCoupled.get_coupling_body_wrenches'."
+    )
+
+
 class CouplerSolver(NewtonSolver):
     """Couple named entries, each built from its own solver configuration on its model view."""
 
@@ -288,6 +318,11 @@ class CouplerSolver(NewtonSolver):
             proxies = [_resolve_proxy(model, proxy, template) for proxy in cfg.proxies]
             active_proxy_destinations = {proxy.destination for proxy in proxies if proxy.bodies or proxy.particles}
         _validate_resolved_entries(model, resolved_entries, cfg, active_proxy_destinations)
+        self.entry_bodies: dict[str, list[int]] = {entry.config.name: entry.bodies for entry in resolved_entries}
+        """Model indices of the bodies that each entry owns, by entry name."""
+        self._entry_contact_observables: dict[str, SolverBase.Observables] = {}
+        self._contact_observables: SolverBase.Observables | None = None
+        self._contacts: Contacts | None = None
         self.entries: dict[str, NewtonSolver] = {}
         """Driver of each entry's solver, by entry name; filled while Newton builds the entries."""
         entries = [_coupled_entry(entry, mode, env_template, self.entries) for entry in resolved_entries]
@@ -311,6 +346,71 @@ class CouplerSolver(NewtonSolver):
         if not proxies:
             return SolverCoupled(model=model, entries=entries)
         return _build_proxy_coupled_solver(model, entries, proxies, cfg, mode)
+
+    def request_entry_contact_forces(self, name: str, contacts: Contacts | None) -> SolverBase.Observables | None:
+        """Make an entry report the forces of the contacts it resolves among its own bodies and shapes.
+
+        Newton's coupled solvers pass only body observables on to their entries, so the request is added to the
+        entry's observables on every step.
+
+        Args:
+            name: Name of the entry.
+            contacts: The contacts of the step. None if the entries detect their own contacts; the coupler then
+                allocates the storage that they report them into.
+
+        Returns:
+            The observables whose ``contact_f`` the entry fills on every step, or None if the entry's solver does
+            not report contact forces.
+        """
+        solver = self.native.solver(name)
+        if SolverBase.ObservableKind.CONTACT_F not in solver.supported_observables:
+            return None
+        if contacts is None:
+            if self._contacts is None:
+                # one storage that fits the contacts of every entry
+                entry_contacts = [entry.create_contacts() for entry in self.entries.values()]
+                capacity = max((c.rigid_contact_max for c in entry_contacts if c is not None), default=0)
+                self._contacts = Contacts(capacity, 0, device=self.native.model.device)
+            contacts = self._contacts
+        observables = solver.observables(
+            {SolverBase.ObservableKind.CONTACT_F}, contacts=self.native.entry_contacts(name, contacts)
+        )
+        self._entry_contact_observables[name] = observables
+        if self._contact_observables is None:
+            self._contact_observables = self.native.observables(())
+        return observables
+
+    def step(
+        self,
+        state_in: State,
+        state_out: State,
+        control: Control,
+        contacts: Contacts | None,
+        dt: float,
+        *,
+        observables: SolverBase.Observables | None = None,
+    ) -> None:
+        if self._entry_contact_observables:
+            if contacts is None:
+                contacts = self._contacts
+            if observables is None:
+                observables = self._contact_observables
+            for name, contact_observables in self._entry_contact_observables.items():
+                entry_observables = observables.entry_observables[name]
+                if entry_observables.is_requested(SolverBase.ObservableKind.CONTACT_F):
+                    continue
+                if entry_observables.kinds:
+                    # keep the arrays that the step's consumers read and add the contact forces to them
+                    merged = self.native.solver(name).observables(
+                        entry_observables.kinds | contact_observables.kinds, contacts=contact_observables.contacts
+                    )
+                    for field, value in vars(entry_observables).items():
+                        if isinstance(value, wp.array):
+                            setattr(merged, field, value)
+                    merged.contact_f = contact_observables.contact_f
+                    contact_observables = merged
+                observables.entry_observables[name] = contact_observables
+        super().step(state_in, state_out, control, contacts, dt, observables=observables)
 
     def mark_non_finite_worlds(self, state: State, faults: wp.array) -> None:
         """Include each coupled entry's state and private solver buffers."""
