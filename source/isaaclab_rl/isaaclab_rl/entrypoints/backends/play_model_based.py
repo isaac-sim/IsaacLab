@@ -166,6 +166,12 @@ def _restore_environment(cfg, saved: dict) -> None:
     cfg.actions.joint_pos.scale = original_action_scale
     if saved.get("recorders", {}).get("transition", False) is None:
         saved["recorders"].pop("transition")
+    # Settings the current cfg no longer has: MuJoCo Warp syncs every solver step and ignored ls_parallel,
+    # and the Kit GUI window class went with the Kit GUI.
+    saved.pop("ui_window_class_type", None)
+    solver = saved["sim"]["physics"].get("solver_cfg") or {}
+    for key in ("update_data_interval", "ls_parallel"):
+        solver.pop(key, None)
     spawn = saved["scene"]["robot"]["spawn"]
     if "/PretrainedCheckpoints/model_based/assets/g1_29dof.usdc" in spawn["usd_path"]:
         spawn["usd_path"] = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd"
