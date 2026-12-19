@@ -26,7 +26,8 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp.warp_math import replace_background_depth_wp
 
-from ..physics import NewtonBackendCfg, newton_backend
+from ..physics import NewtonBackendCfg, NewtonBuilderCfg, newton_backend
+from ..physics.newton_builder import add_prim_path_shape_group, unmatched_prim_paths
 from .newton_warp_renderer_cfg import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 from .segmentation import _NEWTON_NO_HIT_SHAPE_ID, NewtonSegmentationMapper, NewtonSegmentationMapping
 
@@ -294,6 +295,12 @@ class NewtonWarpRenderer(BaseRenderer):
         self._seg_mapper: NewtonSegmentationMapper | None = None
 
         self.newton_cfg = NewtonBackendCfg(physics_cfg=sim.cfg.physics, device=sim.device)
+        self._shape_group = None
+        if cfg.visible_prim_paths:
+            if isinstance(cfg, NewtonOptixRendererCfg):
+                raise ValueError("NewtonOptixRendererCfg does not support visible_prim_paths.")
+            builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=sim.cfg.physics))
+            self._shape_group = add_prim_path_shape_group(builder, cfg.visible_prim_paths, newton.ShapeFlags.VISIBLE)
         requires_stage, requires_model = REQUIRES_STAGE_AND_MODEL[cfg.renderer_type]
         sim.requires_usd_stage |= requires_stage
         sim.requires_newton_model |= requires_model
@@ -308,6 +315,12 @@ class NewtonWarpRenderer(BaseRenderer):
     def initialize(self) -> None:
         """Acquire the clone-built native resource and bind its SDP layout."""
         self.backend = self._sim.get_or_create_backend(self.newton_cfg)
+        if self._shape_group is not None and (
+            unmatched := unmatched_prim_paths(
+                self.backend.model, self.cfg.visible_prim_paths, newton.ShapeFlags.VISIBLE
+            )
+        ):
+            raise RuntimeError(f"No visible shapes found at visible_prim_paths {unmatched}.")
         self._scene_data_provider = self._sim.get_scene_data_provider()
         self._transform_mapping = self._scene_data_provider.create_mapping(list(self.backend.model.body_label))
 
@@ -325,6 +338,7 @@ class NewtonWarpRenderer(BaseRenderer):
                 tile_height=self.cfg.tile_rendering_height,
                 block_dim=self.cfg.kernel_block_dim,
             ),
+            shape_group=self._shape_group,
         )
         lighting = getattr(self.backend.model, "isaaclab_lighting", None)
         self._scene_lighting = lighting if lighting is not None and lighting.authored.numpy()[0] else None

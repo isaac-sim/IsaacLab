@@ -43,8 +43,8 @@ class RayCasterCfg(SensorBaseCfg):
     """The list of mesh primitive paths to ray cast against.
 
     .. note::
-        Currently, only a single static mesh is supported. We are working on supporting multiple
-        static meshes and dynamic meshes.
+        The PhysX and OvPhysX backends support a single static mesh. The Newton backend hits the
+        collision shapes at or below every matching prim, static or dynamic.
     """
 
     offset: OffsetCfg = OffsetCfg()
@@ -72,11 +72,11 @@ class RayCasterCfg(SensorBaseCfg):
     global_world_only: bool = False
     """Cast rays against the global world only. Defaults to False.
 
-    **Newton backend only** (ignored by the PhysX and OvPhysX backends, which ray cast against the
-    meshes in :attr:`mesh_prim_paths`). The global world holds shapes shared by all environments
-    (e.g. terrain). When False, rays additionally hit the shapes of the sensor's own environment —
-    including the sensor's carrier body when it lies in the ray path; use :attr:`offset` to start the
-    rays outside the carrier's geometry in that case.
+    **Newton backend only** (ignored by the PhysX and OvPhysX backends). The global world holds
+    shapes shared by all environments (e.g. terrain). When False, rays additionally hit the shapes
+    of the sensor's own environment that :attr:`mesh_prim_paths` selects — including the sensor's
+    carrier body when it lies in the ray path; use :attr:`offset` to start the rays outside the
+    carrier's geometry in that case.
     """
 
     use_cuda_graph: bool = True

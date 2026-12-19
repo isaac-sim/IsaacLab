@@ -142,7 +142,8 @@ def test_rays_hit_ground_plane(sim, generic_cfg):
     scene_cfg = GenericRaycastTestSceneCfg(num_envs=2) if generic_cfg else RaycastTestSceneCfg(num_envs=2)
     scene_cfg.raycast.use_cuda_graph = sim.cfg.physics.use_cuda_graph
     scene = InteractiveScene(scene_cfg, sim)
-    expected_bvh_flags = ShapeFlags.VISIBLE | ShapeFlags.COLLIDE_SHAPES
+    # A sensor limited to mesh_prim_paths adds its shape group to the BVH instead of every collider.
+    expected_bvh_flags = ShapeFlags.VISIBLE if generic_cfg else ShapeFlags.VISIBLE | ShapeFlags.COLLIDE_SHAPES
     assert builder.default_bvh_cfg.shape_flags == expected_bvh_flags
     sim.reset()
     sensor = _step_and_read(sim, scene)
@@ -397,6 +398,73 @@ def test_bvh_refit_tracks_moving_geometry(sim):
     expected_positions[:, 0] += 1.0
     expected_positions[:, 2] += 1.0
     torch.testing.assert_close(positions, expected_positions, atol=1e-3, rtol=0)
+
+
+@configclass
+class PrimPathFilterSceneCfg(RaycastTestSceneCfg):
+    """Box under the sensor, seen by ray casters and cameras limited to the box or to the ground."""
+
+    def __post_init__(self):
+        self.box.init_state.pos = (0.0, 0.0, 0.5)
+        ground, box = ["/World/ground"], ["{ENV_REGEX_NS}/Box"]
+        self.ground_raycast = replace(self.raycast, mesh_prim_paths=ground)
+        self.box_raycast = replace(self.raycast, mesh_prim_paths=box)
+        camera = CameraCfg(
+            prim_path="{ENV_REGEX_NS}/SensorBody/cam",
+            width=8,
+            height=8,
+            data_types=["distance_to_image_plane"],
+            renderer_cfg=NewtonWarpRendererCfg(),
+            offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, -RAY_OFFSET), rot=(1.0, 0.0, 0.0, 0.0), convention="ros"),
+            spawn=sim_utils.PinholeCameraCfg(clipping_range=(0.1, 2.0)),
+        )
+        self.camera = camera
+        self.ground_camera = replace(
+            camera,
+            prim_path="{ENV_REGEX_NS}/SensorBody/ground_cam",
+            renderer_cfg=NewtonWarpRendererCfg(visible_prim_paths=ground),
+        )
+
+
+@pytest.mark.parametrize("sim", [pytest.param(True, id="cuda_graph")], indirect=True)
+def test_prim_paths_select_hit_geometry(sim):
+    """mesh_prim_paths and visible_prim_paths limit ray casts and cameras to their geometry in every world.
+
+    A hard reset keeps the selections, which are registered once when the sensors are constructed.
+    """
+    scene = InteractiveScene(PrimPathFilterSceneCfg(num_envs=2), sim)
+    for _ in range(2):
+        sim.reset()
+        sim.step()
+        scene.update(sim.get_physics_dt())
+
+        for name, height in (("raycast", 1.0), ("ground_raycast", 0.0), ("box_raycast", 1.0)):
+            distances = scene[name].data.ray_distances.torch
+            expected = torch.full_like(distances, RAY_START_HEIGHT - height)
+            torch.testing.assert_close(distances, expected, atol=1e-3, rtol=0)
+        for name, height in (("camera", 1.0), ("ground_camera", 0.0)):
+            # Corner rays of the ground camera reach past the far clip.
+            depth = scene[name].data.output["distance_to_image_plane"].torch[:, 2:6, 2:6]
+            torch.testing.assert_close(depth, torch.full_like(depth, RAY_START_HEIGHT - height), atol=1e-4, rtol=0)
+
+        # Moving the box away leaves the box-only sensor without hits.
+        box = scene["box"]
+        pose = box.data.root_pose_w.torch.clone()
+        pose[:, 0] += 3.0
+        box.write_root_pose_to_sim_index(root_pose=pose)
+        sim.step()
+        scene.update(sim.get_physics_dt())
+        assert torch.isinf(scene["box_raycast"].data.ray_distances.torch).all()
+
+
+@pytest.mark.parametrize("sim", [pytest.param(False, id="eager")], indirect=True)
+def test_prim_paths_without_shapes_raise(sim):
+    """A ray caster fails at initialization when one of its mesh_prim_paths matches no collision shape."""
+    scene_cfg = RaycastTestSceneCfg(num_envs=1)
+    scene_cfg.raycast.mesh_prim_paths = ["/World/ground", "/World/missing"]
+    scene = InteractiveScene(scene_cfg, sim)  # noqa: F841 (the scene owns the sensor)
+    with pytest.raises(RuntimeError, match=r"No collision shapes found .* \['/World/missing'\]"):
+        sim.reset()
 
 
 @configclass
