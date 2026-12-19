@@ -4016,6 +4016,7 @@ class Articulation(BaseArticulation):
 
         # construct the data container; counts come from the view's bindings
         self._data = ArticulationData(self._root_view, self._device, backend_manager=self._backend_manager)
+        self._check_unique_body_names()
         self._resolve_and_install_ordering_maps()
         self._data.fixed_tendon_names = self._fixed_tendon_names
         self._data.spatial_tendon_names = self._spatial_tendon_names
