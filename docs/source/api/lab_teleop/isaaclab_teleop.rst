@@ -11,6 +11,7 @@ isaaclab_teleop
 
     IsaacTeleopCfg
     IsaacTeleopDevice
+    MDP2XrEnv
     XrCameraFeedCfg
     XrCameraFeedLayoutCfg
     HapticFeedbackCfg
@@ -33,12 +34,14 @@ isaaclab_teleop
     create_isaac_teleop_device
     create_haptic_feedback_driver
     remove_camera_configs
+    requested_reset
     se2_gamepad_teleop_cfg
     se2_keyboard_teleop_cfg
     se2_spacemouse_teleop_cfg
     se3_gamepad_teleop_cfg
     se3_keyboard_teleop_cfg
     se3_spacemouse_teleop_cfg
+    teleop_action
 
 Configuration
 -------------
@@ -112,6 +115,17 @@ SpaceMouse
 .. autofunction:: se2_spacemouse_teleop_cfg
 
 .. autofunction:: se3_spacemouse_teleop_cfg
+
+MDP2 Tasks
+----------
+
+See :ref:`isaac-teleop-mdp2` for the workflow.
+
+.. autofunction:: teleop_action
+
+.. autofunction:: requested_reset
+
+.. autoclass:: MDP2XrEnv
 
 Haptic Feedback
 ---------------

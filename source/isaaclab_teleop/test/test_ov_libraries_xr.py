@@ -1158,8 +1158,9 @@ def test_caller_renderer_settings_follow_successful_preparation(xr_module, monke
 
     monkeypatch.setattr(xr_module, "OvxrSessionBootstrap", create_bootstrap)
     monkeypatch.setattr(bootstrap, "create_native_pair", lambda: events.append("native-pair"))
-    xr_module.OvLibrariesXrSession.prepare(object(), xr_module.OvLibrariesXrCfg(renderer_settings=settings))
+    session = xr_module.OvLibrariesXrSession.prepare(object(), xr_module.OvLibrariesXrCfg(renderer_settings=settings))
     assert events == ["bootstrap", ("settings", settings.strip()), "native-pair"]
+    assert session.simulation_context is bootstrap.simulation_context  # The one that the environment has to reuse
     # The session retires before every Isaac Lab STOP listener of the prepared simulation.
     [(event, options)] = bootstrap.stop_listeners
     assert event is xr_module.PhysicsEvent.STOP
