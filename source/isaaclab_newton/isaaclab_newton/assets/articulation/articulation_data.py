@@ -1586,6 +1586,7 @@ class ArticulationData(BaseArticulationData):
             self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
             self._sim_bind_root_com_vel_w = self._root_view.get_root_velocities(state)[:, 0]
             self._root_com_vel_w_read = self._sim_bind_root_com_vel_w
+            base_pose_w = self._sim_bind_root_link_pose_w
         else:
             self._sim_bind_root_link_pose_w = wp.empty(self._num_instances, dtype=wp.transformf, device=self.device)
             wp.launch(
@@ -1597,12 +1598,8 @@ class ArticulationData(BaseArticulationData):
             )
             self._sim_bind_root_com_vel_w = wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
             self._root_com_vel_w_read = wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
-        # Gravity and heading read the base, which a root joint with degrees of freedom moves away from the root.
-        base_pose_w = (
-            self._sim_bind_root_link_pose_w
-            if self._root_view.is_floating_base
-            else self._sim_bind_body_link_pose_w[:, 0]
-        )
+            # Gravity and heading read the base, which a root joint with degrees of freedom moves away from the root.
+            base_pose_w = self._sim_bind_body_link_pose_w[:, 0]
         self._base_link_quat_w = self._get_quat_from_transform(base_pose_w)
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
