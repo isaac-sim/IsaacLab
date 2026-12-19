@@ -18,6 +18,7 @@ import warp as wp
 
 from isaaclab.benchmark.stepping import RENDER_PROFILE_SCOPE, profile_renderers
 from isaaclab.cloner import ReplicateContext
+from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg, SceneEntityCfg
 from isaaclab.renderers.base_renderer import BaseRenderer
 from isaaclab.renderers.render_context import RenderContext
 from isaaclab.renderers.renderer_cfg import RendererCfg
@@ -445,6 +446,34 @@ def test_camera_lazy_reads_leave_peer_cameras_outdated(camera_batch_context, mon
         np.testing.assert_array_equal(camera.frame.warp.numpy(), [1, 1])
         np.testing.assert_allclose(camera._timestamp_last_update.numpy(), [0.01, 0.01])
     assert batches == [[("wide", 1.0)], [("tele", 2.0)]]
+
+
+def test_full_observation_batches_only_referenced_cameras(camera_batch_context):
+    _, renderer, batches = camera_batch_context
+    cameras = {name: _CpuCamera(renderer, name) for name in ("wide", "tele", "unused")}
+    env = SimpleNamespace(scene=cameras, sim=SimpleNamespace(is_playing=lambda: True), num_envs=2, device="cpu")
+
+    def camera_position(env, sensor_cfg):
+        return env.scene[sensor_cfg.name].data.pos_w.torch
+
+    policy = ObservationGroupCfg()
+    policy.wide = ObservationTermCfg(func=camera_position, params={"sensor_cfg": SceneEntityCfg("wide")})
+    critic = ObservationGroupCfg()
+    critic.tele = ObservationTermCfg(func=camera_position, params={"sensor_cfg": SceneEntityCfg("tele")})
+    critic.wide = policy.wide
+    manager = ObservationManager({"policy": policy, "critic": critic}, env)
+    batches.clear()  # Manager construction probes term dimensions.
+
+    scene = _camera_scene(cameras.values(), lazy=True)
+    InteractiveScene.update(scene, 0.01)
+    manager.compute(update_history=True)
+    manager.compute()
+    assert batches == [[("wide", 0.0), ("tele", 0.0)]]
+
+    InteractiveScene.update(scene, 0.01)
+    manager.compute_group("policy")
+    assert batches[-1] == [("wide", 0.0)]
+    np.testing.assert_array_equal(cameras["unused"].frame.warp.numpy(), [0, 0])
 
 
 def test_eager_scene_batches_multiple_sensor_families(camera_batch_context):
