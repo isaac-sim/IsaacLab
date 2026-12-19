@@ -23,13 +23,10 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from ..ovstage_compat import require_legacy_ovstage_for_ovphysx
-
-require_legacy_ovstage_for_ovphysx()
-
 import numpy as np
 import ovphysx
 import ovstage
+import ovstage_usd
 import warp as wp
 from ovphysx.types import CompiledStageCacheMode, GlobalConfigKey
 
@@ -538,9 +535,9 @@ class OvPhysxManager(PhysicsManager):
         if cls._physx_schemas_registered:
             return
         schema_paths = physx_schema_paths()
-        ovstage.population.register_usd_schemas([str(path) for path in schema_paths])
         # Locate the required schema package without importing it into the host USD registry.
-        ovstage.population.register_usd_schemas(os.path.dirname(importlib.util.find_spec("newton_usd_schemas").origin))
+        newton_schemas = os.path.dirname(importlib.util.find_spec("newton_usd_schemas").origin)
+        ovstage_usd.register_schemas([*(str(path) for path in schema_paths), newton_schemas])
         registry = Plug.Registry()
         registered_names = {plugin.name.casefold() for plugin in registry.GetAllPlugins()}
         # The wheel documents ``<module>/resources`` as its stable layout and its
@@ -785,14 +782,17 @@ class OvPhysxManager(PhysicsManager):
         # Physics must consume only this control edit, not pending rendering/output writes.
         scene.commit()
         ordinal = scene.ordinal
-        with scene.query([self._sim.cfg.physics_prim_path]) as query:
-            scene.stage.write_attribute(query, "physics:gravityDirection", ordinal, direction, is_array=False).wait()
-            scene.stage.write_attribute(
-                query, "physics:gravityMagnitude", ordinal, np.array([magnitude], dtype=np.float32), is_array=False
-            ).wait()
-            scene.commit()
-            operation = self.backend.physx.update_from_ovstage(ordinal, ordinal)
-            _wait_for_completion(self.backend.physx, operation)
+        targets = [self._sim.cfg.physics_prim_path]
+        scene.stage.write_attributes(
+            [
+                ovstage.WriteItem("physics:gravityDirection", direction, targets=targets),
+                ovstage.WriteItem("physics:gravityMagnitude", np.array([magnitude], dtype=np.float32), targets=targets),
+            ],
+            ordinal=ordinal,
+        )
+        scene.commit()
+        operation = self.backend.physx.update_from_ovstage(ordinal, ordinal)
+        _wait_for_completion(self.backend.physx, operation)
 
         # Publish only after successful completion; a failed native update need not be atomic.
         self._gravity = gravity_value
