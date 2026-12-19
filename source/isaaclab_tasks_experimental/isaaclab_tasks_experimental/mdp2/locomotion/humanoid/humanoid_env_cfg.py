@@ -22,8 +22,9 @@ from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_assets.robots.humanoid import HUMANOID_CFG
 
+from .. import locomotion_env_cfg as shared
 from .. import mdp as locomotion
-from ..locomotion_env_cfg import LOCOMOTION_TASK, joint_wrench, joints, robot
+from ..locomotion_env_cfg import joint_wrench, joints, robot
 
 JOINT_GEARS = {
     ".*_waist.*": 67.5,
@@ -64,79 +65,86 @@ class HumanoidPhysicsCfg(PresetCfg):
     default: NewtonCfg = newton_mjwarp
 
 
-TASK = replace(
-    LOCOMOTION_TASK,
-    actions={
-        "joint_effort": mdp2.DirectAction(
-            target=robot.joint_effort_target,
-            scale=JOINT_GEARS,
-            clip=JOINT_EFFORT_LIMITS,
-        ),
-    },
-    observations={
-        "policy": {
-            **LOCOMOTION_TASK.observations["policy"],
-            "base_ang_vel": mdp2.Observation(
-                mdp.base_ang_vel,
-                inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-                scale=0.25,
-            ),
-            "joint_vel_rel": mdp2.Observation(
-                mdp.joint_vel_rel,
-                inputs={
-                    "joint_vel": robot.joint_vel,
-                    "default_joint_vel": robot.default_joint_vel,
-                    "joint_ids": joints,
-                },
-                scale=0.1,
-            ),
-            "feet_body_forces": mdp2.Observation(
-                mdp.body_incoming_wrench,
-                inputs={
-                    "force": joint_wrench.force,
-                    "torque": joint_wrench.torque,
-                    "body_ids": joint_wrench.bodies(*FEET_BODY_NAMES),
-                },
-                scale=0.01,
-            ),
+@configclass
+class ActionsCfg:
+    joint_effort = mdp2.DirectAction(
+        target=robot.joint_effort_target,
+        scale=JOINT_GEARS,
+        clip=JOINT_EFFORT_LIMITS,
+    )
+
+
+@configclass
+class PolicyCfg(shared.PolicyCfg):
+    base_ang_vel = mdp2.Observation(
+        mdp.base_ang_vel,
+        inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+        scale=0.25,
+    )
+    joint_vel_rel = mdp.joint_vel_rel(joints, scale=0.1)
+    feet_body_forces = mdp2.Observation(
+        mdp.body_incoming_wrench,
+        inputs={
+            "force": joint_wrench.force,
+            "torque": joint_wrench.torque,
+            "body_ids": joint_wrench.bodies(*FEET_BODY_NAMES),
         },
-    },
-    rewards={
-        **LOCOMOTION_TASK.rewards,
-        "alive": mdp2.Reward(mdp.is_alive, inputs={"terminated": mdp2.terminated}, weight=2.0),
-        "action_l2": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.01),
-        "energy": mdp2.Reward(
-            locomotion.power_consumption,
-            inputs={"actions": mdp2.last_action, "joint_vel": robot.joint_vel, "joint_ids": joints},
-            params={"gear_ratio": JOINT_GEARS},
-            weight=-0.005,
-        ),
-        "joint_pos_limits": mdp2.Reward(
-            locomotion.joint_pos_limits_penalty_ratio,
-            inputs={
-                "joint_pos": robot.joint_pos,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "joint_ids": joints,
-            },
-            params={"threshold": 0.98, "gear_ratio": JOINT_GEARS},
-            weight=-0.25,
-        ),
-        "terminating": mdp2.Reward(
-            locomotion.terminated_penalty,
-            inputs={"terminated": mdp2.terminated},
-            params={"step_dt": mdp2.step_dt},
-            weight=-1.0,
-        ),
-    },
-    terminations={
-        "time_out": mdp2.TimeLimit(16.0),
-        "torso_height": mdp2.Termination(
-            mdp.root_height_below_minimum,
-            inputs={"root_link_pose_w": robot.root_link_pose_w},
-            params={"minimum_height": 0.8},
-        ),
-    },
-)
+        scale=0.01,
+    )
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RewardsCfg(shared.RewardsCfg):
+    alive = mdp.is_alive(weight=2.0)
+    action_l2 = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-0.01)
+    energy = mdp2.Reward(
+        locomotion.power_consumption,
+        inputs={"actions": mdp2.last_action, "joint_vel": robot.joint_vel, "joint_ids": joints},
+        params={"gear_ratio": JOINT_GEARS},
+        weight=-0.005,
+    )
+    joint_pos_limits = mdp2.Reward(
+        locomotion.joint_pos_limits_penalty_ratio,
+        inputs={
+            "joint_pos": robot.joint_pos,
+            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+            "joint_ids": joints,
+        },
+        params={"threshold": 0.98, "gear_ratio": JOINT_GEARS},
+        weight=-0.25,
+    )
+    terminating = mdp2.Reward(
+        locomotion.terminated_penalty,
+        inputs={"terminated": mdp2.terminated},
+        params={"step_dt": mdp2.step_dt},
+        weight=-1.0,
+    )
+
+
+@configclass
+class TerminationsCfg:
+    time_out = mdp2.TimeLimit(16.0)
+    torso_height = mdp2.Termination(
+        mdp.root_height_below_minimum,
+        inputs={"root_link_pose_w": robot.root_link_pose_w},
+        params={"minimum_height": 0.8},
+    )
+
+
+@configclass
+class HumanoidTaskCfg(shared.LocomotionTaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+
+
+TASK = HumanoidTaskCfg()
 
 
 @configclass
@@ -149,7 +157,7 @@ class HumanoidEnvCfg(MDP2RLEnvCfg):
     )
     scene: HumanoidSceneCfg = HumanoidSceneCfg(num_envs=4096, env_spacing=5.0)
     decimation: int = 2
-    task: mdp2.TaskCfg = TASK
+    task: HumanoidTaskCfg = TASK
 
     def play_mode(self) -> None:
         super().play_mode()

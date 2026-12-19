@@ -9,11 +9,16 @@ from __future__ import annotations
 
 import dataclasses
 import enum
-from collections.abc import Mapping
+import inspect
+import typing
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Generic, ParamSpec, TypeVar
 
 from .terms import Term
+
+P = ParamSpec("P")
+U = TypeVar("U", bound="TermCfg")
 
 MISSING: Any = dataclasses.MISSING
 """Leaves a use or a config field for the tasks built on a task to set: :data:`dataclasses.MISSING`, typed so that type
@@ -388,6 +393,56 @@ class Action(TermCfg):
     rate: ActionRate = ActionRate.PHYSICS
 
 
+@dataclass(frozen=True)
+class TypedTerm(Term, Generic[P, U]):
+    """A term that is also the typed constructor of its uses, see :func:`typed_term`."""
+
+    signature: Callable[P, U] = field(kw_only=True)  # The constructor's parameters and the type of use it returns
+    outputs: tuple[str, ...] = field(default=(), kw_only=True)  # Arguments of the Torch hook that an event writes
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.torch is None:
+            raise ValueError("A typed term needs a Torch hook: its parameters name the term's inputs.")
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> U:
+        return _bind(self, inspect.signature(self.signature).bind(*args, **kwargs).arguments)
+
+
+def typed_term(*, outputs: tuple[str, ...] = (), **term: Any) -> Callable[[Callable[P, U]], TypedTerm[P, U]]:
+    """Define a term, from the settings of :class:`~.terms.Term`, that is also the constructor of its uses.
+
+    The decorated function only declares the constructor: its parameters, the use it returns, and the docstring of
+    both. Calling the term binds its inputs by the names of its Torch hook's parameters. The one parameter that is an
+    :class:`Entity` or a :class:`SubsetSelector` selects the elements: ``joint_ids`` and ``body_ids`` get its joints or
+    bodies, all of an entity's, and every other input gets the entity's field of that name, or the MDP's field, such as
+    ``terminated``. The other parameters set the use, such as ``weight`` or ``noise``, or else the term's params.
+    Arguments left out keep the defaults of the use and of :attr:`~.terms.Term.params`.
+
+    .. code-block:: python
+
+        @typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].abs().sum(-1), warp=_joint_vel_l1)
+        def joint_vel_l1(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward: ...
+
+
+        mdp.joint_vel_l1(robot.joints("slider_to_cart"), weight=-0.01)  # A Reward
+        mdp2.Reward(mdp.joint_vel_l1, inputs={...})  # The term, bound explicitly
+
+    Args:
+        outputs: The arguments of the Torch hook that an event writes, rather than reads.
+        term: The settings of the term, such as ``torch``, ``warp`` and ``shape``.
+    """
+
+    def decorate(signature: Callable[P, U]) -> TypedTerm[P, U]:
+        typed = TypedTerm(signature=signature, outputs=outputs, **term)
+        for name in ("__module__", "__name__", "__qualname__", "__doc__"):
+            object.__setattr__(typed, name, getattr(signature, name))
+        object.__setattr__(typed, "__wrapped__", signature)
+        return typed
+
+    return decorate
+
+
 class TaskMode(enum.Enum):
     """How the subtasks of a task run, see :func:`compose`, :func:`sequence`, and :func:`split`."""
 
@@ -651,3 +706,43 @@ def _fields(group: Any) -> dict[str, Any]:
         raise TypeError(f"Expected a dictionary or config instance, got {group!r}.")
     # configclass deep-copies defaults, including dataclasses.MISSING. Composition checks identity.
     return {name: MISSING if type(value) is type(MISSING) else value for name, value in items}
+
+
+def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
+    """Return the use of a typed term that its constructor's arguments describe, see :func:`typed_term`."""
+    use_type = typing.get_type_hints(term.signature)["return"]
+    settings = {f.name for f in dataclasses.fields(use_type)} - {"term", "inputs", "params", "outputs"}
+    reserved = {"mask", "out", "cache", "rng", *term.state}
+    hook = [name for name in inspect.signature(term.torch.compute).parameters if name not in reserved]
+    selection, use, params = None, {}, {}
+    for name, value in arguments.items():
+        if isinstance(value, Entity | SubsetSelector):
+            if selection is not None:
+                raise TypeError(
+                    f"{term.__name__} selects one entity or subset; bind a term of several entities explicitly."
+                )
+            selection = value
+        elif name in settings:
+            use[name] = value
+        elif name in hook:
+            params[name] = value
+        else:
+            raise TypeError(f"'{name}' of {term.__name__} is neither a {use_type.__name__} setting nor a term param.")
+    mdp_fields = {f.field: f for f in (last_action, episode_length, steps, terminated, time_out)}
+    inputs, outputs = {}, {}
+    for name in (name for name in hook if name not in params and name not in term.params):
+        if name in mdp_fields:
+            inputs[name] = mdp_fields[name]
+            continue
+        if selection is None:
+            raise TypeError(f"{term.__name__} reads '{name}' of an entity, but no entity or subset was given.")
+        entity = selection if isinstance(selection, Entity) else Entity(selection.entity)
+        if name in ("joint_ids", "body_ids"):
+            dim = "joints" if name == "joint_ids" else "bodies"
+            subset = getattr(selection, dim)(".*") if isinstance(selection, Entity) else selection
+            if subset.dim != dim:
+                raise ValueError(f"{term.__name__} expects {dim}, got {subset}.")
+            inputs[name] = subset
+        else:
+            (outputs if name in term.outputs else inputs)[name] = getattr(entity, name)
+    return use_type(term, inputs=inputs, params=params, **use, **({"outputs": outputs} if outputs else {}))
