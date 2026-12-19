@@ -248,12 +248,44 @@ def test_explicit_collision_capacity_reaches_the_solver_before_construction():
         backend.init_solver()
 
 
-def test_kamino_rejects_conflicting_contact_capacities():
-    cfg = KaminoPADMMSolverCfg(max_contacts_per_world=32, use_fk_solver=False)
-    model = SimpleNamespace(rigid_contact_max=128, world_count=2)
+@pytest.mark.parametrize("capacity", [32, np.int64(32)])
+def test_kamino_rejects_a_pipeline_smaller_than_its_contact_capacity(capacity: int) -> None:
+    cfg = KaminoPADMMSolverCfg(max_contacts_per_world=capacity, use_fk_solver=False)
+    model = SimpleNamespace(rigid_contact_max=4, world_count=2)
 
-    with pytest.raises(ValueError, match="one consistent contact capacity"):
+    with pytest.raises(ValueError, match="requests 64 contacts, but the collision pipeline only holds 4"):
         instantiate(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize("integrator", ["euler", "moreau"])
+@pytest.mark.parametrize(
+    ("capacity", "pipeline_capacity", "expected"), [(4, None, 8), (np.int64(4), None, 8), (4, 32, 32)]
+)
+def test_kamino_sizes_the_pipeline_and_each_world(
+    device: str, integrator: str, capacity: int, pipeline_capacity: int | None, expected: int
+) -> None:
+    """An explicit capacity sizes the collision pipeline, or fits in a larger one, and reaches each Kamino world."""
+    cfg = NewtonCfg(
+        solver_cfg=KaminoPADMMSolverCfg(integrator=integrator, max_contacts_per_world=capacity, use_fk_solver=False),
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=pipeline_capacity),
+        use_cuda_graph=False,
+    )
+    builder = create_builder(cfg)
+    builder.add_ground_plane()
+    for _ in range(2):
+        builder.begin_world()
+        body = builder.add_body(xform=wp.transform(wp.vec3(0.0, 0.0, 0.1), wp.quat_identity()), mass=1.0)
+        builder.add_shape_box(body=body, hx=0.1, hy=0.1, hz=0.1)
+        builder.end_world()
+
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    backend.init_solver()
+
+    # Moreau's pipeline is owned by Kamino instead of the backend.
+    pipeline = backend.solver.collision_pipeline if integrator == "moreau" else backend.collision_pipeline
+    assert pipeline.rigid_contact_max == expected
+    assert backend.solver.world_contact_capacity == [4, 4]
 
 
 def test_all_shapes_sdf_config_validates_after_update():
