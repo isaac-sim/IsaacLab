@@ -15,7 +15,7 @@ import numpy as np
 from isaaclab_ov import tensor_types as TT
 from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView
 
-from pxr import Usd, UsdPhysics
+from pxr import Sdf, Usd, UsdPhysics
 
 from isaaclab.test.utils.usd_export import articulation_scope
 
@@ -30,7 +30,9 @@ def _import(source: str, device: str):
     OvPhysxManager._ensure_physx_schemas_registered()
     backend = OvPhysxBackend(OvPhysxBackendCfg(device=device))
     try:
-        backend.load(source)
+        layer = Sdf.Layer.CreateAnonymous("import.usda")
+        assert layer.ImportFromString(source)
+        backend.load(Usd.Stage.Open(layer))
         yield backend.physx
     finally:
         backend.close()
