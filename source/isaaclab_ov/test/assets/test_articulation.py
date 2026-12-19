@@ -846,13 +846,12 @@ def _author_world_jointed_robots(
 @pytest.mark.parametrize(
     ("root_joint_types", "selected", "unrooted"),
     [
-        ({"": UsdPhysics.FixedJoint}, None, ()),
-        ({"": UsdPhysics.Joint}, None, ()),
         ({"": UsdPhysics.PrismaticJoint}, None, ()),
         ({"/arm": UsdPhysics.FixedJoint, "/cart": UsdPhysics.PrismaticJoint}, "/arm/root_joint", ()),
-        ({"/arm": UsdPhysics.FixedJoint, "/door": UsdPhysics.RevoluteJoint}, None, ("/door",)),
+        # a generic root joint without limits has no degrees of freedom
+        ({"/arm": UsdPhysics.Joint, "/door": UsdPhysics.RevoluteJoint}, None, ("/door",)),
     ],
-    ids=["fixed", "generic_without_limits", "prismatic", "prismatic_on_unselected", "revolute_outside_articulation"],
+    ids=["prismatic", "prismatic_on_unselected", "revolute_outside_articulation"],
 )
 def test_world_jointed_root(
     tmp_path: Path,

@@ -767,9 +767,10 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("axis", "gravity", "heading"), [("X", (0.0, -math.sin(1.0), -math.cos(1.0)), 0.0), ("Z", (0.0, 0.0, -1.0), 1.0)]
+    ("axis", "getter", "expected"),
+    [("X", "projected_gravity_b", (0.0, -math.sin(1.0), -math.cos(1.0))), ("Z", "heading_w", 1.0)],
 )
-def test_world_jointed_base_frame(tmp_path, axis: str, gravity: tuple[float, float, float], heading: float) -> None:
+def test_world_jointed_base_frame(tmp_path, axis: str, getter: str, expected: float | tuple[float, ...]) -> None:
     """Gravity and heading follow the base that a revolute root joint turns, not the root."""
     usd_path = str(tmp_path / "world_jointed.usda")
     _author_world_jointed_robot(usd_path, UsdPhysics.RevoluteJoint, axis)
@@ -784,9 +785,10 @@ def test_world_jointed_base_frame(tmp_path, axis: str, gravity: tuple[float, flo
         n = robot.num_instances
         hinge = robot.joint_names.index("root_joint")
         robot.write_joint_position_to_sim_index(position=torch.ones((n, 1)), joint_ids=[hinge])
-        # read right after the write: the hinge turned the base 1 rad, the root stays where it was
-        torch.testing.assert_close(robot.data.projected_gravity_b.torch, torch.tensor(gravity).expand(n, 3))
-        torch.testing.assert_close(robot.data.heading_w.torch, torch.full((n,), heading))
+        # The hinge turned the base 1 rad and left the root. Read only this getter: any earlier read would refresh the
+        # kinematics for it.
+        actual = getattr(robot.data, getter).torch
+        torch.testing.assert_close(actual, torch.tensor(expected).expand_as(actual))
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
