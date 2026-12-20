@@ -116,7 +116,7 @@ for other cloud providers.
 
    .. code-block:: bash
 
-      ./deploy-aws --isaaclab v3.0.0 --isaacsim main
+      ./deploy-aws --isaaclab v3.1.0 --isaacsim main
 
 On the first run (or when credentials expire), you will be prompted to enter
 your cloud credentials. Credentials are stored in ``state/`` and persist
