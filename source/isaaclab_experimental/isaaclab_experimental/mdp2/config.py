@@ -404,9 +404,15 @@ class TypedTerm(Term, Generic[P, U]):
         super().__post_init__()
         if self.torch is None:
             raise ValueError("A typed term needs a Torch hook: its parameters name the term's inputs.")
+        hook = inspect.signature(self.torch.compute).parameters
+        constructor = inspect.signature(self.signature).parameters.items()
+        defaults = {name: p.default for name, p in constructor if name in hook and p.default is not p.empty}
+        object.__setattr__(self, "params", {**self.params, **defaults})
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> U:
-        return _bind(self, inspect.signature(self.signature).bind(*args, **kwargs).arguments)
+        arguments = inspect.signature(self.signature).bind(*args, **kwargs)
+        arguments.apply_defaults()
+        return _bind(self, arguments.arguments)
 
 
 def typed_term(*, outputs: tuple[str, ...] = (), **term: Any) -> Callable[[Callable[P, U]], TypedTerm[P, U]]:
@@ -417,7 +423,7 @@ def typed_term(*, outputs: tuple[str, ...] = (), **term: Any) -> Callable[[Calla
     :class:`Entity` or a :class:`SubsetSelector` selects the elements: ``joint_ids`` and ``body_ids`` get its joints or
     bodies, all of an entity's, and every other input gets the entity's field of that name, or the MDP's field, such as
     ``terminated``. The other parameters set the use, such as ``weight`` or ``noise``, or else the term's params.
-    Arguments left out keep the defaults of the use and of :attr:`~.terms.Term.params`.
+    The signature's defaults are the defaults of both, and of :attr:`~.terms.Term.params` for explicit uses.
 
     .. code-block:: python
 
@@ -728,6 +734,8 @@ def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
             params[name] = value
         else:
             raise TypeError(f"'{name}' of {term.__name__} is neither a {use_type.__name__} setting nor a term param.")
+    if isinstance(selection, SubsetSelector) and not {"joint_ids", "body_ids"} & set(hook):
+        raise TypeError(f"{term.__name__} reads every element of its entity; pass the entity, not {selection}.")
     mdp_fields = {f.field: f for f in (last_action, episode_length, steps, terminated, time_out)}
     inputs, outputs = {}, {}
     for name in (name for name in hook if name not in params and name not in term.params):

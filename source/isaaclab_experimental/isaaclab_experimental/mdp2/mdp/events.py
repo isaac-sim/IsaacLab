@@ -92,7 +92,6 @@ def _reset_joints_torch(
 @typed_term(
     torch=_reset_joints_torch,
     warp=_reset_joints,
-    params={"offset": ((0.0, 0.0), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
     random=True,
     outputs=("joint_pos", "joint_vel"),
 )

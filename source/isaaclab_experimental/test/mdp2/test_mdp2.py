@@ -2085,7 +2085,7 @@ def test_declarative_task_observation_layout():
                     "joint_ids": robot.joints("a"),
                 },
                 outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-                params={"offset": ((0.1, 0.1), (0.0, 0.0))},
+                params={"offset": ((0.1, 0.1), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
             ),
         ),
     ],
@@ -2108,6 +2108,29 @@ def test_typed_terms_reject_wrong_selections_and_arguments():
         lift(mdp2.Entity("drone"), mdp2.Entity("payload"))
     with pytest.raises(TypeError, match="unexpected keyword"):
         mdp2.mdp.joint_vel_l1(robot, noise=mdp2.UniformNoise(-1.0, 1.0))
+
+
+def test_typed_term_signature_holds_the_defaults():
+    """The defaults of a typed term's signature apply when its arguments are left out, and to explicit uses."""
+
+    @mdp2.typed_term(torch=lambda joint_vel, threshold: (joint_vel.abs() > threshold).float().sum(-1))
+    def fast(entity: mdp2.Entity, threshold: float = 1.0, *, weight: float = 2.0) -> mdp2.Reward: ...
+
+    assert fast(robot) == mdp2.Reward(
+        fast, inputs={"joint_vel": robot.joint_vel}, params={"threshold": 1.0}, weight=2.0
+    )
+    assert fast.params == {"threshold": 1.0}
+
+
+def test_typed_term_rejects_a_subset_its_hook_ignores():
+    """A subset needs a hook that takes the indices of its elements; otherwise the term reads every element."""
+
+    @mdp2.typed_term(torch=lambda joint_vel: joint_vel.abs().sum(-1))
+    def speed(joints: mdp2.Entity | mdp2.SubsetSelector) -> mdp2.Reward: ...
+
+    assert speed(robot).inputs == {"joint_vel": robot.joint_vel}
+    with pytest.raises(TypeError, match="reads every element"):
+        speed(robot.joints("left"))
 
 
 def test_compose_merges_tasks_in_order():
