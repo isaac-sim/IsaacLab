@@ -262,7 +262,7 @@ class Scanner:
                 return
             try:
                 if header.startswith(b"PK"):
-                    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as spool:
+                    with tempfile.TemporaryFile() as spool:
                         spool.write(header)
                         while chunk := stream.read(_CHUNK):
                             spool.write(chunk)
@@ -312,7 +312,7 @@ class Scanner:
         # Some old Substance archives are valid 7z 0.3 but not readable by libarchive.
         # Accept only independently unpacked, reviewed content hashes recorded above.
         digest = hashlib.sha256()
-        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as spool:
+        with tempfile.TemporaryFile() as spool:
             while chunk := stream.read(_CHUNK):
                 digest.update(chunk)
                 spool.write(chunk)
