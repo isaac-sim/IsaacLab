@@ -26,6 +26,8 @@ finally:
     for _name in _KIT_STUBS:
         del sys.modules[_name]
 
+pytestmark = pytest.mark.unit
+
 PRESS, RELEASE = "KEY_PRESS", "KEY_RELEASE"
 STEP = 0.05
 HELD_KEYS = ["W", "A", "Q", "E", "Z", "X"]
