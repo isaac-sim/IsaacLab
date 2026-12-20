@@ -59,7 +59,10 @@ def test_manager_forced_rewarm_invalidates_bindings_before_loading(manager, monk
     from isaaclab.physics import PhysicsEvent
 
     calls = []
-    monkeypatch.setattr(manager, "_warmup_done", False)
+    manager._warmup_done = True
+    manager._cfg.reload_stage_on_reset = True
+    manager._last_reset_step = 0
+    manager._sim = SimpleNamespace(get_physics_step_count=lambda: 4)
     manager.backend.stage = object()
     monkeypatch.setattr(manager, "_warmup_and_load", lambda: calls.append("warmup"))
     monkeypatch.setattr(manager, "dispatch_event", lambda event, payload=None: calls.append(event))
@@ -354,6 +357,7 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     """Import physics only when requested, retaining resolved values and clone data with either copy timing."""
     import numpy as np
     import ovstage
+    from isaaclab_ov.ovstage_compat import installed_version
     from isaaclab_ov.physics import OvPhysxManager
     from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
@@ -387,7 +391,8 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     joint = UsdPhysics.RevoluteJoint.Define(stage, "/World/Prototype/Joint")
     joint.CreateBody0Rel().SetTargets(["/World/Prototype/Body"])
     joint.CreateBody1Rel().SetTargets(["/World/Prototype/Other"])
-    UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "angular").CreateStiffnessAttr(42.0)
+    stiffness_per_degree = 42.0
+    UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "angular").CreateStiffnessAttr(stiffness_per_degree)
     joint.GetPrim().AddAppliedSchema("PhysxJointAxisAPI:angular")
     joint.GetPrim().AddAppliedSchema("PhysxDrivePerformanceEnvelopeAPI:angular")
     UsdPhysics.CollisionAPI.Apply(UsdGeom.Plane.Define(stage, "/World/Plane").GetPrim())
@@ -431,7 +436,12 @@ def test_population_respects_physics_config_and_preserves_clone_data(
         np.testing.assert_allclose(read("/World/Override", "physics:gravityDirection"), [1.0, 0.0, 0.0])
         np.testing.assert_allclose(read("/World/Copy/Body", "physxRigidBody:sleepThreshold"), [50.0])
         np.testing.assert_allclose(read("/World/Copy/Other", "physxRigidBody:sleepThreshold"), [0.123])
-        np.testing.assert_allclose(read("/World/Copy/Joint", "drive:angular:physics:stiffness"), [42.0])
+        # OvPhysX 1.0 converts angular gains to per-radian units during population, before cloning.
+        version = installed_version("ovphysx")
+        stiffness = (
+            np.rad2deg(stiffness_per_degree) if version is not None and version.major >= 1 else stiffness_per_degree
+        )
+        np.testing.assert_allclose(read("/World/Copy/Joint", "drive:angular:physics:stiffness"), [stiffness])
         np.testing.assert_allclose(
             read("/World/Copy/Joint", "physxJointAxis:angular:maxJointVelocity"), [np.finfo(np.float32).max]
         )

@@ -347,7 +347,7 @@ This recording demonstrates rendering appearance, not a different
 constitutive model.
 
 The teapot demo configures ``newton.geometry.ParticleSurface`` after
-``sim.reset()`` and updates the mesh before ``sim.render()``. Its renderer
+``sim.reset()`` and updates the mesh before ``sim.step_visualization()``. Its renderer
 captures extraction on CUDA when enabled and stages the dynamic mesh inside
 the viewer's frame lifecycle.
 
@@ -364,7 +364,7 @@ Tune reconstruction independently from the simulation:
 
 To render a surface in your own scene, pass the configured
 ``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` after
-``sim.reset()``. Call ``update()`` before ``sim.render()`` to extract and stage
+``sim.reset()``. Call ``update()`` before ``sim.step_visualization()`` to extract and stage
 the current mesh. The renderer handles CUDA graph capture, empty surfaces,
 inactive particles, and dynamic topology:
 

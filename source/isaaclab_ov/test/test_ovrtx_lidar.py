@@ -98,7 +98,7 @@ def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLi
     """Build a lidar without spawning a prim or renderer."""
     lidar = OVRTXLidar.__new__(OVRTXLidar)
     lidar._renderer = None
-    lidar._render_data = None
+    lidar._data_path = None
     lidar._parent_view = None
     lidar._is_global = is_global
     lidar._num_envs = num_envs
@@ -304,7 +304,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim.get_physics_dt())
         lidar = scene["lidar"]
         data = lidar.data
@@ -342,7 +342,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         pose = target.data.root_link_pose_w.torch.clone()
         pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
         target.write_root_pose_to_sim_index(root_pose=pose)
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim.get_physics_dt())
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()

@@ -327,7 +327,7 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
 
     With headless video recording (offscreen render enabled) but no continuous-rendering
     consumer (GUI, RTX sensors, visualizers, XR), the per-step decimation loop must NOT call
-    :meth:`~isaaclab.sim.SimulationContext.render` (which pumps Kit's ``app.update()``). Frames
+    :meth:`~isaaclab.sim.SimulationContext.step_visualization` (which pumps Kit's ``app.update()``). Frames
     are produced on demand only when :meth:`render` is explicitly called (e.g. by the
     ``RecordVideo`` wrapper). Before the fix, ``is_rendering`` reported offscreen rendering as
     continuous rendering, so Kit was pumped on every environment step.
@@ -346,18 +346,18 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
         # offscreen render is enabled ...
         assert env.sim.has_offscreen_render, "expected offscreen render to be enabled for this test"
         # ... but it must NOT count as continuous rendering (this is the regression).
-        assert not env.sim.is_rendering, "offscreen-only rendering must not report is_rendering=True (issue #6316)"
+        assert not env.sim.needs_visualization_step, "offscreen-only capture must stay on demand (issue #6316)"
         assert not env.sim.visualizers, "expected no visualizers for the offscreen-only case"
 
-        # Count calls into sim.render().
+        # Count calls into sim.step_visualization().
         render_calls = {"n": 0}
-        original_render = env.sim.render
+        original_render = env.sim.step_visualization
 
         def counting_render(*args, **kwargs):
             render_calls["n"] += 1
             return original_render(*args, **kwargs)
 
-        env.sim.render = counting_render  # type: ignore[method-assign]
+        env.sim.step_visualization = counting_render  # type: ignore[method-assign]
 
         actions = torch.zeros((env.num_envs, 0), device=env.device)
         for _ in range(10):
@@ -365,16 +365,16 @@ def test_headless_offscreen_render_does_not_pump_kit_every_step():
 
         # No per-step rendering while no frame is requested.
         assert render_calls["n"] == 0, (
-            f"offscreen-only stepping must not call sim.render() (issue #6316), got {render_calls['n']} calls"
+            f"offscreen-only stepping called step_visualization() {render_calls['n']} times (issue #6316)"
         )
 
         # On demand (what RecordVideo does to grab a frame) rendering still works.
-        env.sim.render()
-        assert render_calls["n"] == 1, "explicit on-demand render() must still run"
+        env.sim.step_visualization()
+        assert render_calls["n"] == 1, "explicit visualization step must still run"
 
     finally:
         if env is not None and original_render is not None:
-            env.sim.render = original_render  # type: ignore[method-assign]
+            env.sim.step_visualization = original_render  # type: ignore[method-assign]
         if env is not None:
             env.close()
         else:

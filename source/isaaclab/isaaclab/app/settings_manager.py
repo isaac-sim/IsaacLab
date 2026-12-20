@@ -5,9 +5,8 @@
 
 """Settings manager for Isaac Lab that works with or without Omniverse carb.settings.
 
-This module provides a unified settings interface that can work in two modes:
-1. Backed mode: Delegates to a ``carb.settings``-compatible backend set by the Kit launcher
-2. Standalone mode: Uses pure Python dictionary when running without Omniverse
+By default, the manager stores settings in a Python dictionary. Calling
+``set_backend()`` delegates subsequent operations to a ``carb.settings``-compatible backend.
 
 This allows Isaac Lab to run visualizers like Rerun and Newton without requiring
 the full Omniverse/SimulationApp stack.
@@ -61,8 +60,8 @@ class SettingsManager:
     def set_backend(self, backend: Any) -> None:
         """Delegate all settings to *backend* from now on.
 
-        The Kit launcher calls this with ``carb.settings.get_settings()`` once Kit has started.
-        Until then, the manager operates in standalone mode.
+        ``PhysxManager.initialize()`` supplies ``carb.settings.get_settings()`` for Isaac Sim.
+        The manager uses its standalone settings until a backend is supplied.
 
         Args:
             backend: A ``carb.settings``-compatible settings interface.

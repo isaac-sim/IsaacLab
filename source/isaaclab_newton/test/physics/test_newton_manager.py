@@ -24,6 +24,7 @@ import warp as wp
 from isaaclab_newton.envs.mdp import solver_fault
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
+    HydroelasticSDFCfg,
     KaminoPADMMSolverCfg,
     MJWarpOverflowMonitorCfg,
     MJWarpSolver,
@@ -49,6 +50,7 @@ from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 from newton import ModelFlags
 from newton.actuators import ActuatorControlPID
+from newton.geometry import HydroelasticSDF
 from newton.sensors import SensorContact
 from newton.solvers import SolverBase, SolverImplicitMPM, SolverKamino, SolverMuJoCo, SolverVBD
 
@@ -152,6 +154,27 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     args = NewtonCollisionPipelineCfg().to_pipeline_args()
     assert args["max_triangle_pairs"] is None
     assert args["include_static_kinematic_pairs"] is True
+
+
+def test_hydroelastic_sdf_cfg_matches_newton_config():
+    """HydroelasticSDFCfg must match Newton's HydroelasticSDF.Config fields and defaults."""
+    assert vars(HydroelasticSDFCfg()) == vars(HydroelasticSDF.Config())
+
+    # Original positional order must remain backward-compatible.
+    pos_cfg = HydroelasticSDFCfg(False, 0.5, False, True, True)
+    assert pos_cfg.reduce_contacts is False
+    assert pos_cfg.buffer_fraction == 0.5
+    assert pos_cfg.normal_matching is False
+    assert pos_cfg.anchor_contact is True
+    assert pos_cfg.output_contact_surface is True
+
+    args = NewtonCollisionPipelineCfg(
+        sdf_hydroelastic_config=HydroelasticSDFCfg(output_contact_surface=True, mc_edge_clamp_min=0.0)
+    ).to_pipeline_args()
+    hydro_cfg = args["sdf_hydroelastic_config"]
+    assert isinstance(hydro_cfg, HydroelasticSDF.Config)
+    assert hydro_cfg.output_contact_surface is True
+    assert hydro_cfg.mc_edge_clamp_min == 0.0
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -416,7 +439,7 @@ def test_reset_builds_the_configured_solver_and_steps(solver_cfg_factory, solver
             builder.add_articulation([joint])
 
         sim.reset()
-        sim.step(render=False)
+        sim.step(visualize=False)
 
         backend = sim.backend_manager.backend
         assert isinstance(sim.backend_manager, NewtonManager)
@@ -445,7 +468,7 @@ def test_step_after_a_hard_reset_never_reads_the_old_model():
         sim.reset()
         old_backend = sim.backend_manager.backend
         old_model = old_backend.collision_pipeline.model
-        sim.step(render=False)
+        sim.step(visualize=False)
 
         sim.reset()
         assert sim.backend_manager.backend is not old_backend
@@ -459,8 +482,8 @@ def test_step_after_a_hard_reset_never_reads_the_old_model():
         wp.synchronize_device("cuda:0")
         _churn = [wp.zeros(1 << 16, dtype=wp.float32, device="cuda:0") for _ in range(128)]  # noqa: F841
 
-        sim.step(render=False)
-        sim.step(render=False)
+        sim.step(visualize=False)
+        sim.step(visualize=False)
         wp.synchronize_device("cuda:0")
 
 
@@ -848,13 +871,13 @@ def test_mjwarp_overflow_monitor_reports_nconmax(device: str, replay: bool, capl
 
         with caplog.at_level(logging.WARNING, logger="isaaclab_newton.physics.monitors"):
             if replay:
-                graph = manager.capture(lambda: sim.step(render=False))
+                graph = manager.capture(lambda: sim.step(visualize=False))
                 assert sim.get_physics_step_count() == 0  # Recording does not advance time or inspect device data.
                 assert not any("nconmax" in record.getMessage() for record in caplog.records)
                 wp.capture_launch(graph)
                 sim.after_replay(1)
             else:
-                sim.step(render=False)
+                sim.step(visualize=False)
             assert any("nconmax" in record.getMessage() for record in caplog.records)
 
         # Newton correctly publishes the final native substep; Isaac Lab must retain the earlier failure.
@@ -1387,15 +1410,21 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
     refit = backend.model.bvh_refit_shapes
     monkeypatch.setattr(backend.model, "bvh_refit_shapes", lambda state: (refits.append(state), refit(state)))
 
-    def read(_data):
+    rendered_cameras = []
+
+    def read(data):
+        rendered_cameras.append(data)
         assert backend.state_0.body_q is transforms.transforms
         np.testing.assert_array_equal(backend.state_0.particle_q.numpy(), points.points.numpy())
         observed.append(backend.state_0.body_q.numpy().copy())
 
     monkeypatch.setattr(renderer, "_launch_render", read)
     render_data = SimpleNamespace(graph=None)
-    renderer._camera_render_data = {"/Render/Camera": render_data}
-    renderer.render("/Render/Camera")
+    other_camera = SimpleNamespace(graph=None)
+    renderer._camera_render_data = {"/Render/Camera": render_data, "/Render/Other": other_camera}
+    renderer.render("/Render/Camera", "/Render/Other")
+    assert len(rendered_cameras) == 2
+    assert rendered_cameras[0] is render_data and rendered_cameras[1] is other_camera
     renderer.render("/Render/Camera")
     assert render_data.graph is None
     assert len(refits) == 1
@@ -1469,7 +1498,7 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
             if step != 1:
                 manager.set_decimation(decimation)
             manager.backend.state_0.body_f.assign(wrench)
-            sim.step(render=False)
+            sim.step(visualize=False)
             assert manager.backend.graphs
             np.testing.assert_allclose(manager.backend.state_0.joint_qd.numpy(), 0.0, atol=1e-6)
             assert counter.numpy()[0] == step + 1
@@ -1478,9 +1507,9 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         manager.register_post_solver_substep_callback(
             lambda contacts, observables, state, dt: wp.launch(_count_steps, 1, inputs=[substeps])
         )
-        sim.step(render=False)
+        sim.step(visualize=False)
         assert substeps.numpy()[0] == num_substeps * decimation
-        sim.step(render=False)
+        sim.step(visualize=False)
         assert substeps.numpy()[0] == 2 * num_substeps * decimation
 
 
@@ -1512,7 +1541,7 @@ def test_stateful_actuators_replay_like_eager_steps_across_decimation_changes(mo
                 manager.set_decimation(decimation)
                 for target in (1.0, -2.0, 3.0):
                     manager.backend.control.joint_target_q.fill_(target)
-                    sim.step(render=False)
+                    sim.step(visualize=False)
                     state, control = manager.backend.state_0, manager.backend.control
                     samples.append(
                         np.concatenate((state.joint_q.numpy(), state.joint_qd.numpy(), control.joint_f.numpy()))
@@ -1564,7 +1593,7 @@ def test_handled_actions_run_before_every_physics_step_like_the_environment_loop
                     for _ in range(1 if handled else decimation):
                         if not handled:
                             actions.apply_action()
-                        sim.step(render=False)
+                        sim.step(visualize=False)
                 # steps that handle actions record the actions once per physics step and then replay them
                 if handled:
                     assert applied == (["action"] * decimation + ["publish"]) * 2

@@ -78,7 +78,7 @@
             {"function": "SimulationContext.get_or_create_backend", "color": "0xFFE082"},
             {"function": "SimulationContext.reset", "color": "0x66BB6A"},
             {"function": "SimulationContext.step", "color": "0x81C784"},
-            {"function": "SimulationContext.render", "color": "0xA5D6A7"},
+            {"function": "SimulationContext.step_visualization", "color": "0xA5D6A7"},
             {"function": "SimulationContext.update_visualizers", "color": "0xC8E6C9"},
             {"function": "SimulationContext.forward", "color": "0xC8E6C9"}
         ]
@@ -260,9 +260,8 @@
             "OVRTXRenderer._setup_geometry_bindings",
             "OVRTXRenderer.update_transforms",
             "OVRTXRenderer.update_geometries",
-            "OVRTXRenderer.update_camera",
+            "OVRTXRenderer.update_sensor_pose",
             "OVRTXRenderer.render",
-            "OVRTXRenderer.render_batch",
             "OVRTXRenderer.read_output",
             {"module": "isaaclab_ov.cloner.replicate", "function": "ovrtx_replicate"},
             {"module": "isaaclab_ov.stage", "function": "ovstage_replicate"},

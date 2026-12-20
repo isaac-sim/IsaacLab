@@ -128,16 +128,6 @@ for more examples.
       The SO-101 tutorial trains a state teacher and distills it into a wrist-camera policy for
       vial placement. See the :doc:`SO-101 tutorial </source/isaaclab/tutorial>`.
 
-   .. grid-item-card:: Robot cable manipulation
-
-      .. raw:: html
-
-         <video autoplay loop muted playsinline preload="metadata" aria-label="A Rizon robot uses a Sharpa hand to manipulate an RJ45 cable" style="width:100%;">
-           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/demos/rizon_sharpa_rj45_gb300.mp4" type="video/mp4">
-         </video>
-
-      A Rizon robot and Sharpa hand demonstrate contact-rich manipulation of an RJ45 cable.
-
    .. grid-item-card:: Robot teapot manipulation
 
       .. raw:: html

@@ -95,11 +95,13 @@ class OvPhysxManager(PhysicsManager):
         """Native resource borrowed from the context registry after warmup."""
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
+        self._last_reset_step: int | None = None
         self._requires_full_stage: bool = False
         self._collision_filter = None
         # Whether the exported full stage still needs the collision policy compiled into it.
         self._compiles_collision_filter = False
         self._clone_recipes: list[CloneRecipe] = []
+        self._clone_sources: dict[str, str] = {}
         self._atexit_registered: bool = False
         self._scene_data_backend: OvPhysxSceneDataBackend | None = None
 
@@ -198,9 +200,29 @@ class OvPhysxManager(PhysicsManager):
         self._requires_full_stage = False
         self._stage_usda = None
         self._clone_recipes = []
+        self._clone_sources.clear()
         # SimulationContext retains this backend; native bindings remain deferred until the first SDP read.
         self._scene_data_backend = OvPhysxSceneDataBackend()
         self.kinematics_dirty = False
+
+    def _dynamic_body_flags(self, paths: list[str]) -> np.ndarray:
+        """Read rigid body flags in binding order, once per authored source."""
+        stage = self._sim.stage
+        flags = {}
+        dynamic = np.empty(len(paths), dtype=bool)
+        for i, path in enumerate(paths):
+            # Prefer the closest clone root, even if a broader ancestor was registered later.
+            root = path
+            while root and root not in self._clone_sources:
+                root = root.rpartition("/")[0]
+            source = self._clone_sources[root] + path[len(root) :] if root else path
+            if source not in flags:
+                prim = stage.GetPrimAtPath(source)
+                if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                    raise RuntimeError(f"Could not resolve the USD source of OVPhysX rigid body {path!r}.")
+                flags[source] = not UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Get()
+            dynamic[i] = flags[source]
+        return dynamic
 
     def _register_physics_consumer(self, consumer: Any) -> None:
         """Track native consumers without retaining their lifetime."""
@@ -218,6 +240,13 @@ class OvPhysxManager(PhysicsManager):
             if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
                 callback({})
 
+    def _request_stage_reload(self) -> None:
+        """Reload the stage on the next non-soft reset, discarding the solver's contact history.
+
+        Retain the existing scene data provider so renderers receive the new physics bindings.
+        """
+        self._warmup_done = False
+
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
 
@@ -232,6 +261,13 @@ class OvPhysxManager(PhysicsManager):
         before replacing the attached stage so listeners discard stale bindings.
         """
         if not soft:
+            # Ordinary resets must preserve live contacts and camera leases. Replay
+            # restores poses and velocities but needs fresh solver contacts.
+            if self._cfg.reload_stage_on_reset and self._sim is not None:
+                step = self._sim.get_physics_step_count()
+                if self._last_reset_step is not None and self._last_reset_step != step:
+                    self._request_stage_reload()
+                self._last_reset_step = step
             if not self._warmup_done:
                 if self.backend is not None and self.backend.stage is not None:
                     self.dispatch_event(PhysicsEvent.STOP, payload={})
@@ -290,6 +326,7 @@ class OvPhysxManager(PhysicsManager):
                 self._warmup_done = False
                 self._requires_full_stage = False
                 self._clone_recipes = []
+                self._clone_sources.clear()
                 # Drop the SceneDataBackend: its cached bindings and buffers
                 # belong to the runtime instance just released. The next
                 # SimulationContext re-creates it in initialize().
@@ -380,6 +417,8 @@ class OvPhysxManager(PhysicsManager):
 
         self._configure_physics_scenes(sim.stage, sim.cfg.physics_prim_path, self._cfg, ovphysx_device)
 
+        # Both scene plans and direct replication register the actual native destinations here.
+        self._clone_sources = {target: source for source, targets, *_ in self._clone_recipes for target in targets}
         stage_usda, native_clones = _serialize_stage(
             sim.stage,
             self._clone_recipes,
@@ -416,7 +455,8 @@ class OvPhysxManager(PhysicsManager):
         logger.info("OvPhysxManager: attached OVStage to ovphysx (device=%s)", ovphysx_device)
 
         for source, targets, transforms, env_ids, _ in native_clones:
-            self.backend.physx.wait_task(self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids))
+            operation = self.backend.physx.clone(source, targets, transforms or None, env_ids=env_ids)
+            ovphysx_backend.wait_for_completion(self.backend.physx, operation)
 
         # Native metadata and bindings must see the newly attached bodies, including on CPU.
         self.backend.warmup()

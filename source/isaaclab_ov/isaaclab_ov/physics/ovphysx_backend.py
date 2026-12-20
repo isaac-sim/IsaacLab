@@ -44,6 +44,14 @@ __all__ = ["OvPhysxBackend"]
 _physx_schemas_registered = False
 
 
+def wait_for_completion(physx: ovphysx.PhysX, receipt: Any) -> None:
+    """Wait for an OvPhysX 1.0 operation or a task from an earlier runtime."""
+    if hasattr(physx, "wait_op"):
+        physx.wait_op(receipt)
+    else:
+        physx.wait_task(receipt)
+
+
 @contextmanager
 def _compiled_stage_cache_for_attach(disable: bool) -> Iterator[None]:
     """Scope the runtime's process-wide cache mode to attach submission."""
@@ -80,12 +88,20 @@ class OvPhysxBackend:
         if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
             ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
+        # Earlier runtimes expose the cache directory on PhysXConfig; OvPhysX 1.0 fixes it at first startup.
+        fixes_cache_at_startup = not hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir")
+        cache_key = ovphysx.GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
         cache_dir = cfg.cooked_collider_cache_dir
+        # An existing process cache takes precedence. Do not prepare a directory the runtime will ignore.
+        if fixes_cache_at_startup and cache_dir is not None and ovphysx.get_global_config(cache_key) is not None:
+            cache_dir = None
         if cache_dir == DEFAULT_COOKED_COLLIDER_CACHE_DIR:
             cache_dir = _prepare_default_cache_dir(cache_dir)
         # Startup settings cannot go through PhysXConfig: reapplying them fails while any
         # stage is attached, even when their values have not changed.
-        _apply_startup_config("NUM_THREADS", 8)
+        if not fixes_cache_at_startup:
+            # OvPhysX 1.0 defaults to eight solver threads.
+            _apply_startup_config("NUM_THREADS", 8)
         if cache_dir is not None:
             _apply_startup_config("COOKED_COLLIDER_CACHE_DIRECTORY", cache_dir)
         # These Carbonite settings are process-wide, so CPU and CUDA backends share them;
@@ -149,7 +165,7 @@ class OvPhysxBackend:
                 self.rigid_body_view.destroy()
                 self.rigid_body_view = None
             OvPhysxView._close_all_for(self.physx)
-            self.physx.wait_task(self.physx.detach_ovstage())
+            wait_for_completion(self.physx, self.physx.detach_ovstage())
             self.scene.reset()
             self.stage = None
         if self.scene is None:
@@ -161,7 +177,7 @@ class OvPhysxBackend:
                 operation = self.physx.attach_ovstage(self.scene.stage, read_ordinal=self.scene.ordinal - 1)
                 # Accepted attach failures can retain native ownership. Keep the stage for cleanup.
                 self.stage = self.scene.stage
-            self.physx.wait_task(operation)
+            wait_for_completion(self.physx, operation)
         except Exception:
             if self.owns_scene and self.stage is None:
                 self.scene.close()
@@ -248,7 +264,7 @@ class OvPhysxBackend:
                 query, "physics:gravityMagnitude", ordinal, np.array([magnitude], dtype=np.float32), is_array=False
             ).wait()
             scene.commit()
-            self.physx.wait_task(self.physx.update_from_ovstage(ordinal, ordinal))
+            wait_for_completion(self.physx, self.physx.update_from_ovstage(ordinal, ordinal))
         # Publish only successful completion.
         self.gravity[physics_prim_path] = gravity_value
         self._gravity_retry.discard(physics_prim_path)
@@ -276,7 +292,7 @@ class OvPhysxBackend:
                 OvPhysxView._close_all_for(physx)
             finally:
                 try:
-                    physx.wait_task(physx.detach_ovstage())
+                    wait_for_completion(physx, physx.detach_ovstage())
                 finally:
                     try:
                         physx.destroy()

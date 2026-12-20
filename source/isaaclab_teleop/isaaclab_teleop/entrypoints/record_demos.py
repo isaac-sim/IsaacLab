@@ -68,7 +68,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
-from ._instruction_display import InstructionDisplay, show_subtask_instructions
+from ._instruction_display import InstructionDisplay, log_teleop_controls, show_subtask_instructions
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -179,9 +179,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help=(
-            "Disable external camera rendering. External cameras render by default for teleoperation;"
-            " pass this flag to strip camera sensors from the environment (e.g. to reduce GPU contention"
-            " and improve XR performance)."
+            "Disable external camera rendering. External cameras render by default for teleoperation and"
+            " are recorded with the demonstrations, including under --ovxr on a CUDA device; pass this flag to"
+            " strip camera sensors from the environment (e.g. to reduce GPU contention and improve XR"
+            " performance)."
         ),
     )
     parser.add_argument(
@@ -291,7 +292,7 @@ class RateLimiter:
         next_wakeup_time = self.last_time + self.sleep_duration
         while time.time() < next_wakeup_time:
             time.sleep(self.render_period)
-            env.sim.render()
+            env.sim.step_visualization()
 
         self.last_time = self.last_time + self.sleep_duration
 
@@ -355,6 +356,9 @@ def create_environment_config(
         logger.error(f"Failed to parse environment configuration: {e}")
         exit(1)
 
+    if getattr(env_cfg, "recording_task", None):
+        raise ValueError(f"{args_cli.task} is for generation only. Record and annotate on {env_cfg.recording_task}.")
+
     teleop_cfg = select_teleop_cfg(
         env_cfg,
         args_cli.teleop_device,
@@ -383,7 +387,14 @@ def create_environment_config(
             selected_cameras = resolve_ovxr_camera_feeds(
                 env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
             )
-        env_cfg = prepare_ovxr_launch(env_cfg, env_cfg.scene.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
+        # The launch applies --device to the simulation config later, so pass the requested device here.
+        env_cfg = prepare_ovxr_launch(
+            env_cfg,
+            env_cfg.scene.num_envs,
+            keep=tuple(args_cli.ovxr_camera_feed or ()),
+            recording_device=None if args_cli.disable_external_cameras else args_cli.device or env_cfg.sim.device,
+            active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus,
+        )
 
     if isinstance(teleop_cfg, IsaacTeleopCfg):
         if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
@@ -657,7 +668,7 @@ def run_simulation_loop(  # noqa: C901
 
     if use_isaac_teleop and not args_cli.using_ovxr:
         # the device reads these from the focused visualizer window, which OVXR does not open
-        print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+        log_teleop_controls(teleop_cfg)
 
     label_text = f"Recorded {current_recorded_demo_count} successful demonstrations."
     instruction_display = InstructionDisplay()

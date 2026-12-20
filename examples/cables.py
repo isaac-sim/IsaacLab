@@ -118,10 +118,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, max
             reset_cables(scene.cable_objects)
             print("[INFO]: Resetting cable state...")
 
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 

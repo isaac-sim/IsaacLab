@@ -12,6 +12,7 @@ import io
 import logging
 import math
 import os
+import socket
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import newton
 import numpy as np
 from isaaclab_newton.physics import NewtonBackendCfg
+from newton._src.viewer.utils import to_numpy
 from newton.viewer import ViewerViser
 
 from isaaclab.scene_data import SceneDataFormat
@@ -81,7 +83,7 @@ class NewtonViewerViser(ViewerViser):
     def __init__(
         self,
         port: int = 8080,
-        bind_address: str = "0.0.0.0",
+        bind_address: str = "127.0.0.1",
         label: str | None = None,
         verbose: bool = True,
         share: bool = False,
@@ -107,20 +109,18 @@ class NewtonViewerViser(ViewerViser):
         # Use the bundled frontend without rebuilding it at viewer startup.
         if (Path(viser.__file__).resolve().parent / "client" / "build" / "index.html").exists():
             client_autobuild.ensure_client_is_built = lambda: None
-        original_viser_server = viser.ViserServer
-
-        def _viser_server_with_bind_address(*args, **kwargs):
-            kwargs["host"] = bind_address
-            kwargs["verbose"] = verbose
-            return original_viser_server(*args, **kwargs)
+        # Viser reports the requested port even when the OS assigns one for port zero.
+        if port == 0:
+            with socket.socket() as sock:
+                sock.bind((bind_address, 0))
+                port = sock.getsockname()[1]
 
         with contextlib.ExitStack() as stack:
-            viser.ViserServer = _viser_server_with_bind_address
-            stack.callback(setattr, viser, "ViserServer", original_viser_server)
             if not verbose:
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             super().__init__(
+                host=bind_address,
                 port=port,
                 label=label,
                 verbose=verbose,
@@ -158,12 +158,12 @@ class NewtonViewerViser(ViewerViser):
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        xforms_np = self._to_numpy(xforms)
+        xforms_np = to_numpy(xforms)
         if xforms_np is None or len(xforms_np) == 0:
             self._isaaclab_plane_grid_cache.pop(name, None)
             return super()._log_plane_instances(name, plane_info, xforms, scales, hidden=hidden)
 
-        scales_np = self._to_numpy(scales) if scales is not None else None
+        scales_np = to_numpy(scales) if scales is not None else None
         signature = (
             float(plane_info["width"]),
             float(plane_info["length"]),
@@ -304,6 +304,11 @@ class ViserVisualizer(BaseVisualizer):
             logger.debug("[ViserVisualizer] initialize() called while already initialized.")
             return
 
+        if self.cfg.backend.bind_address not in ("localhost", "127.0.0.1") or self.cfg.backend.display_address not in (
+            "localhost",
+            "127.0.0.1",
+        ):
+            raise ValueError("Viser requires loopback. Forward the viewer port for remote access.")
         super().initialize(sim, cameras=cameras)
         scene_data_provider = self._sim.get_scene_data_provider()
         num_envs = scene_data_provider.num_envs
@@ -320,7 +325,14 @@ class ViserVisualizer(BaseVisualizer):
             record_to_viser=self.cfg.backend.record_to_viser,
         )
         self._viewer._server.gui.add_markdown(f"Physics: {_BACKEND_DISPLAY_NAMES[self.physics_backend]}")
-        viewer_url = self._viewer._share_url or f"http://{self.cfg.backend.display_address}:{self.cfg.backend.port}"
+        viewer_url = self._viewer._share_url
+        if not viewer_url:
+            port = self.cfg.backend.port or self._viewer._server.get_port()
+            viewer_url = (
+                f"http://localhost:{port}"
+                if self.cfg.backend.display_address == "localhost"
+                else f"http://127.0.0.1:{port}"
+            )
         if self.cfg.backend.verbose:
             print()
             self._log_viewer_url("ViserVisualizer", viewer_url)
