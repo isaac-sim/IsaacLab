@@ -225,22 +225,22 @@ jobs:
         "${trivy_dir}/trivy" --version
         echo "$trivy_dir" >> "$GITHUB_PATH"
 
-    # The Isaac Sim base scan needs only the base image, so it runs while the much larger Isaac Lab
-    # image downloads. Both scans share one Trivy cache, which is keyed by layer, so the Isaac Lab
-    # scan analyzes only the layers the base image does not already provide.
+    # The two scans are independent, so they run concurrently, and the base scan also overlaps the
+    # Isaac Lab image download. Trivy's filesystem cache takes an exclusive lock, so each scan gets
+    # its own cache directory.
     - name: Pull images and scan dependency licenses
       shell: bash
       env:
         TRIVY_PKG_TYPES: os,library
         TRIVY_SKIP_VERSION_CHECK: true
-        TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
       run: |
         set -euo pipefail
         image_tag="${{ steps.config.outputs.image_tag }}"
         base_image="${{ steps.config.outputs.base_image }}"
 
         scan() {
-          trivy image --scanners license --format json --output "$2" \
+          trivy image --cache-dir "${RUNNER_TEMP}/trivy-cache-$2" \
+            --scanners license --format json --output "$2" \
             --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 0 \
             --timeout 30m --no-progress "$1"
         }
