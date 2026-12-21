@@ -66,11 +66,12 @@ the measurement. Reading ``data`` captures the scan when it is due.
    valid = data.valid.torch          # (num_envs, num_slots)
 
    # Select hits from environment zero, keeping points and intensities aligned.
-   xyz = points[0, valid[0]]
+   point = points[0, valid[0]]
    signal = intensity[0, valid[0]]
 
-Points are Cartesian XYZ coordinates in meters, including when OvRTX supplies spherical
-returns (``elements_coords_type="SPHERICAL"``). The default frame is the sensor frame. Set
+Points follow ``data.info["coordsType"]``. ``0`` is Cartesian XYZ in meters. ``1`` is spherical:
+azimuth in degrees, elevation in degrees, and range in meters. The example above uses the default
+Cartesian encoding. The default frame is the sensor frame. Set
 ``output_frame_of_reference="WORLD"`` for world coordinates. Tiled capture requires
 ``include_invalid_points=True`` (the default). A missed return keeps its slot,
 has non-finite coordinates and zero intensity, and has ``valid=False``. The buffers live on
@@ -95,8 +96,8 @@ Product-wide values are repeated for the environments in that render product. Fo
 ``coordsType`` has shape ``(num_envs,)`` and ``modelToAppTransform`` has shape ``(num_envs, 4, 4)``.
 Each ``tileFrame*`` row contains only that environment's tile. For example, ``tileFrameStartPosM``
 holds world positions in meters and ``tileFrameStartOrientation`` holds XYZW quaternions.
-``coordsType`` describes the original coordinates even when Isaac Lab converts spherical returns
-to Cartesian points.
+``coordsType`` is the encoding of the points in the same rows: ``0`` for Cartesian and ``1`` for
+spherical.
 
 Tell whether a scan is new
 --------------------------

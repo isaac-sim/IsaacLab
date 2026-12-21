@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import warp as wp
 
 from isaaclab.utils.warp import ProxyArray
@@ -29,16 +31,14 @@ class LidarData:
         self._points = ProxyArray(wp.full((num_envs, num_rays), wp.vec3f(wp.inf), dtype=wp.vec3f, device=device))
         self._intensity = ProxyArray(wp.zeros((num_envs, num_rays), dtype=wp.float32, device=device))
         self._valid = ProxyArray(wp.zeros((num_envs, num_rays), dtype=wp.bool, device=device))
-        self.info: dict[str, ProxyArray] = {}
-        """Scan metadata keyed by the renderer's parameter names.
-
-        Empty before the first complete scan. Each CPU buffer has one row per environment,
-        updated in place with the corresponding returns.
-        """
+        self._info: dict[str, Any] = {}
 
     @property
     def points(self) -> ProxyArray:
-        """Cartesian XYZ positions in meters in the configured output frame.
+        """Return coordinates in the configured output frame.
+
+        The components follow ``info["coordsType"]`` for that environment. ``0`` is Cartesian XYZ in
+        meters. ``1`` is azimuth in degrees, elevation in degrees, and range in meters.
 
         The Warp array has shape ``(num_envs, num_rays)`` and dtype ``vec3f``. The Torch view has shape
         ``(num_envs, num_rays, 3)``. Misses are non-finite when invalid points are kept.
@@ -54,3 +54,12 @@ class LidarData:
     def valid(self) -> ProxyArray:
         """Whether each ray hit something, shape ``(num_envs, num_rays)``."""
         return self._valid
+
+    @property
+    def info(self) -> dict[str, Any]:
+        """Scan metadata keyed by the renderer's parameter names.
+
+        Empty before the first complete scan. Each CPU buffer has one row per environment,
+        updated in place with the corresponding returns.
+        """
+        return self._info

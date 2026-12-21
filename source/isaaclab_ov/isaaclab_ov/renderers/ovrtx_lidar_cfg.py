@@ -107,7 +107,7 @@ class OVRTXLidarCfg(LidarCfg):
     """Maximum return distance, in meters. Defaults to 200."""
 
     elements_coords_type: Literal["CARTESIAN", "SPHERICAL"] = "CARTESIAN"
-    """Native coordinate encoding. Both modes publish Cartesian XYZ positions in meters. Defaults to ``CARTESIAN``."""
+    """Sets the desired coordinate system for the output elements. Defaults to ``CARTESIAN``."""
 
     instant_lidar: bool = False
     """Whether one render step publishes a complete scan. Defaults to False.

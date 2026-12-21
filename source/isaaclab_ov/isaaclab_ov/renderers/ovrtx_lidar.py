@@ -304,7 +304,7 @@ def copy_tiled_point_cloud(
     skip_leading_tile = bool(rows.start)
     expected_tiles = num_envs + int(skip_leading_tile)
     params = mapped.params
-    tile_count = _scalar(params["tileCount"]) if "tileCount" in params else expected_tiles
+    tile_count = _scalar(params["tileCount"])
     if tile_count != expected_tiles:
         expected = f"{num_envs} environments"
         if skip_leading_tile:
@@ -353,7 +353,7 @@ def copy_tiled_point_cloud(
         device = points.device
         stride = _scalar(params["tileStridePoints"])
 
-        if "compactionType" in params and _scalar(params["compactionType"]) == _COMPACTED:
+        if _scalar(params["compactionType"]) == _COMPACTED:
             raise RuntimeError(
                 "OVRTX returned a compacted lidar cloud. Missed rays must keep their authored slots"
                 " until each return can be placed by ray id."
@@ -381,20 +381,12 @@ def copy_tiled_point_cloud(
             signal = signal[stride:]
             tile_count -= 1
 
-        spherical = coords_type == _SPHERICAL
         if on_device:
             _copy_dense_on_device(
-                coordinates, signal, flags, points, intensity, valid, tile_count, stride, spherical, env_mask=env_mask
+                coordinates, signal, flags, points, intensity, valid, tile_count, stride, env_mask=env_mask
             )
         else:
             coordinates = coordinates.to(device=device, dtype=points.dtype)
-            if spherical:
-                azimuth, elevation = torch.deg2rad(coordinates[:, :2]).unbind(dim=1)
-                distance = coordinates[:, 2]
-                horizontal = distance * elevation.cos()
-                coordinates = torch.stack(
-                    (horizontal * azimuth.cos(), horizontal * azimuth.sin(), distance * elevation.sin()), dim=1
-                )
             signal = signal.to(device=device, dtype=intensity.dtype)
             hit_source = (flags.to(device=device, dtype=torch.int64) & _VALID_FLAG) != 0
 
@@ -435,7 +427,6 @@ def _copy_dense_on_device(
     valid,
     tile_count: int,
     stride: int,
-    spherical: bool,
     *,
     env_mask: wp.array,
 ) -> None:
@@ -461,7 +452,6 @@ def _copy_dense_on_device(
                 wp.from_torch(points.reshape(count, 3), dtype=wp.vec3f),
                 wp.from_torch(intensity.reshape(count), dtype=wp.float32),
                 wp.from_torch(valid.reshape(count), dtype=wp.bool),
-                spherical,
                 env_mask,
                 stride,
             ],

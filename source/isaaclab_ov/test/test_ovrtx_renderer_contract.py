@@ -893,6 +893,7 @@ def _mapped_cartesian_lidar_cloud(tile_markers: list[float], num_rays: int, *, e
                 "coordsType": np.array([0], dtype=np.int32),
                 "tileStridePoints": np.array([num_rays], dtype=np.int32),
                 "tileCount": np.array([num_tiles], dtype=np.int32),
+                "compactionType": np.array([1], dtype=np.int32),
                 "timestampNs": np.array([end_ns - 100_000_000], dtype=np.uint64),
                 "frameStartTimeStampNs": np.array([end_ns - 100_000_000], dtype=np.uint64),
                 "frameEndTimeStampNs": np.array([end_ns], dtype=np.uint64),

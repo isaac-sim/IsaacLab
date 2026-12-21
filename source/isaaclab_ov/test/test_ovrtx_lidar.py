@@ -246,7 +246,9 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
     class MappedCloud(dict):
         params = {
             "coordsType": np.array([1]),
+            "tileCount": np.array([2]),
             "tileStridePoints": np.array([3]),
+            "compactionType": np.array([1]),
             "timestampNs": np.array([0], dtype=np.uint64),
             "frameStartTimeStampNs": np.array([0], dtype=np.uint64),
             "frameEndTimeStampNs": np.array([0], dtype=np.uint64),
@@ -257,8 +259,6 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
             "tileFrameStartOrientation": np.tile(np.array([0, 0, 0, 1], dtype=np.float32), (2, 1)),
             "tileFrameEndOrientation": np.tile(np.array([0, 0, 0, 1], dtype=np.float32), (2, 1)),
         }
-        if layout != "interleaved_2d":
-            params["tileCount"] = np.array([2])
 
     interleaved = np.array([[90.0, -30.0, 2.0], [10.0, 20.0, 3.0], [0.0, 0.0, 4.0]], dtype=np.float32)
     if layout == "planar_3d":
@@ -279,9 +279,9 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
     env_mask = wp.array([True, False], dtype=wp.bool, device="cpu")
     with _mock_ovrtx_version(monkeypatch, raw_version):
         copy_tiled_point_cloud(cloud, data, env_mask=env_mask, env_mask_cpu=env_mask.numpy(), rows=slice(0, 2))
-    torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([0.0, math.sqrt(3.0), -1.0]))
+    torch.testing.assert_close(data.points.torch[0, 0], torch.tensor([90.0, -30.0, 2.0]))
     assert torch.isinf(data.points.torch[0, 1]).all()
-    torch.testing.assert_close(data.points.torch[0, 2], torch.tensor([4.0, 0.0, 0.0]))
+    torch.testing.assert_close(data.points.torch[0, 2], torch.tensor([0.0, 0.0, 4.0]))
     torch.testing.assert_close(data.valid.torch, torch.tensor([[True, False, True], [False, False, False]]))
     torch.testing.assert_close(data.intensity.torch, torch.tensor([[0.75, 0.0, 0.5], [0.0, 0.0, 0.0]]))
 
@@ -368,12 +368,24 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         # Hits are sensor-local. The tiles are 8 m apart, so a world-frame leak would separate the rows.
         torch.testing.assert_close(points[0], points[1], atol=1e-3, rtol=0.0)
 
-        # Spherical samples convert to the same Cartesian points. This does not compare sensor and world frames.
-        for native, converted in ((lidar, scene["spherical"]), (scene["world"], scene["world_spherical"])):
-            expected, actual = native.data, converted.data
+        def spherical_to_cartesian(spherical_points: torch.Tensor) -> torch.Tensor:
+            azimuth, elevation, distance = spherical_points.unbind(dim=-1)
+            azimuth, elevation = torch.deg2rad(azimuth), torch.deg2rad(elevation)
+            horizontal = distance * elevation.cos()
+            return torch.stack(
+                (horizontal * azimuth.cos(), horizontal * azimuth.sin(), distance * elevation.sin()), dim=-1
+            )
+
+        # Spherical returns keep azimuth, elevation, and range. Interpreting them matches the Cartesian sensor.
+        for native, spherical_sensor in ((lidar, scene["spherical"]), (scene["world"], scene["world_spherical"])):
+            expected, actual = native.data, spherical_sensor.data
+            assert expected.info["coordsType"].torch.tolist() == [0, 0]
+            assert actual.info["coordsType"].torch.tolist() == [1, 1]
             assert expected.valid.torch.all()
             torch.testing.assert_close(actual.valid.torch, expected.valid.torch)
-            torch.testing.assert_close(actual.points.torch, expected.points.torch, atol=1e-4, rtol=1e-5)
+            torch.testing.assert_close(
+                spherical_to_cartesian(actual.points.torch), expected.points.torch, atol=1e-4, rtol=1e-5
+            )
 
         # Reset is per environment. Clearing tile 0 leaves the captured returns of tile 1 in place.
         kept = points[1].clone()

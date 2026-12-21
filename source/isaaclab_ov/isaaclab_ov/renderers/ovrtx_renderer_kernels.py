@@ -208,7 +208,6 @@ def copy_dense_lidar_points_kernel(
     points: wp.array(dtype=wp.vec3f),
     intensity_out: wp.array(dtype=wp.float32),
     valid: wp.array(dtype=wp.bool),
-    spherical: bool,
     env_mask: wp.array(dtype=wp.bool),
     stride: int,
 ):
@@ -221,13 +220,7 @@ def copy_dense_lidar_points_kernel(
         return
     hit = (flags[i] & wp.int32(0x40)) != wp.int32(0)
     if hit:
-        point = wp.vec3f(coordinates[i, 0], coordinates[i, 1], coordinates[i, 2])
-        if spherical:
-            azimuth = wp.radians(point[0])
-            elevation = wp.radians(point[1])
-            horizontal = point[2] * wp.cos(elevation)
-            point = wp.vec3f(horizontal * wp.cos(azimuth), horizontal * wp.sin(azimuth), point[2] * wp.sin(elevation))
-        points[i] = point
+        points[i] = wp.vec3f(coordinates[i, 0], coordinates[i, 1], coordinates[i, 2])
         intensity_out[i] = intensity[i]
     else:
         points[i] = wp.vec3f(wp.inf, wp.inf, wp.inf)
