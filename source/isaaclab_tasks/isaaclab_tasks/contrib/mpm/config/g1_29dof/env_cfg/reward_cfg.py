@@ -5,6 +5,8 @@
 
 import math
 
+from isaaclab_newton.envs import mdp as newton_mdp
+
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
@@ -192,3 +194,6 @@ class RewardsCfg:
             "particle_depth": PARTICLE_DEPTH,
         },
     )
+
+    # -- must stay the last term: sets the reward of an environment whose simulation has diverged to zero
+    solver_diverged = RewTerm(func=newton_mdp.zero_reward_on_solver_fault, weight=1.0)

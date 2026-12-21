@@ -5,6 +5,8 @@
 
 import math
 
+from isaaclab_newton.envs import mdp as newton_mdp
+
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils import configclass
@@ -36,7 +38,7 @@ class TerminationsCfg:
         func=g1_mdp.extreme_joint_position_action,
         params={"action_name": "joint_pos", "torque_fraction": 5.0, "asset_cfg": SceneEntityCfg("robot")},
     )
-    solver_diverged = DoneTerm(func=g1_mdp.root_state_not_finite)
+    solver_diverged = DoneTerm(func=newton_mdp.solver_fault)
     terrain_out_of_bounds = DoneTerm(
         func=mdp.terrain_out_of_bounds, params={"asset_cfg": SceneEntityCfg("robot"), "distance_buffer": 1.0}
     )

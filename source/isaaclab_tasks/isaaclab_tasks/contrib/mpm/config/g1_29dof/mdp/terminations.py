@@ -26,14 +26,6 @@ def root_height_above_feet_below_minimum(
     return asset.data.root_pos_w.torch[:, 2] - lowest_foot < minimum_height
 
 
-def root_state_not_finite(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
-    """Terminate when the root state holds a value that is not finite.
-
-    Other terminations compare against a limit, which is false for NaN, so they do not end such an episode.
-    """
-    return ~torch.isfinite(env.scene[asset_cfg.name].data.root_state_w.torch).all(dim=-1)
-
-
 def root_outside_box(
     env: ManagerBasedRLEnv, half_extent: tuple[float, float], asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
 ) -> torch.Tensor:
