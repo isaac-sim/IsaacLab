@@ -93,7 +93,14 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
         entropy_coeff=cfg.entropy_coef,
         critic_coeff=cfg.value_loss_coef,
         clip_value=cfg.use_clipped_value_loss,
+        functional=False,
+        log_explained_variance=False,
     )
+    compile_loss = cfg.compile_loss and env.device.type == "cuda"
+    preserve_rng = compile_loss and cfg.entropy_coef > 0 and isinstance(env.action_spec, Unbounded)
+    if compile_loss:
+        # Keep the optimizer and adaptive learning rate outside the replayed loss.
+        loss_module = torch.compile(loss_module, backend="cudagraphs")
     optimizer = torch.optim.Adam(loss_module.parameters(), lr=cfg.learning_rate)
     scheduler = KLAdaptiveLR(optimizer, target_kl=cfg.desired_kl) if cfg.desired_kl is not None else None
     frames_per_batch = env.batch_size[0] * cfg.num_steps_per_env
@@ -104,9 +111,11 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
         total_frames=frames_per_batch * cfg.max_iterations,
         device=cfg.device,
         split_trajs=False,
+        track_traj_ids=False,
         auto_register_policy_transforms=True,
         no_cuda_sync=env.device.type == "cuda",
     )
+    log_prob_key = actor.log_prob_keys[0]
     writer = SummaryWriter(log_dir)
 
     try:
@@ -119,10 +128,15 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
             for _ in range(cfg.num_learning_epochs):
                 with torch.no_grad():
                     advantage(batch)
-                samples = batch.reshape(-1)
+                # GAE needs the full rollout, but minibatches only need the loss inputs.
+                samples = batch.select(
+                    *actor.in_keys, *critic.in_keys, "action", log_prob_key, "state_value", "advantage", "value_target"
+                ).reshape(-1)
                 for indices in torch.randperm(samples.shape[0], device=samples.device).chunk(cfg.num_mini_batches):
                     optimizer.zero_grad(set_to_none=True)
-                    terms = loss_module(samples[indices])
+                    # Compiled analytic entropy also samples a fallback. Keep it out of the rollout RNG stream.
+                    with torch.random.fork_rng(devices=[env.device], enabled=preserve_rng):
+                        terms = loss_module(samples[indices])
                     sum(value for key, value in terms.items() if key.startswith("loss_")).backward()
                     nn.utils.clip_grad_norm_(loss_module.parameters(), cfg.max_grad_norm)
                     optimizer.step()
@@ -141,11 +155,15 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
                     num_updates += 1
                 if scheduler is not None:
                     with torch.no_grad():
-                        scheduler.step(loss_module(samples)["kl_approx"])
+                        # Evaluate the updated policy against the rollout actions once per epoch.
+                        dist = actor.get_dist(samples.select(*actor.in_keys))
+                        scheduler.step((samples[log_prob_key] - dist.log_prob(samples["action"])).mean())
             collector.update_policy_weights_()
             learning_time = time.perf_counter() - learning_start
 
-            mean_terms = {key: (value / num_updates).item() for key, value in term_sums.items()}
+            # Transfer all minibatch averages to the host together.
+            means = torch.stack(list(term_sums.values())) / num_updates
+            mean_terms = dict(zip(term_sums, means.tolist(), strict=True))
             stats = {f"Loss/{key}": value for key, value in mean_terms.items() if key.startswith("loss_")}
             term_tags = {
                 "ESS": "Policy/ESS",

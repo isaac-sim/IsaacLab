@@ -52,3 +52,8 @@ class TorchRlPpoCfg:
     entropy_coef: float = 0.0
     value_loss_coef: float = 1.0
     max_grad_norm: float = 1.0
+    compile_loss: bool = False
+    """Compile the PPO minibatch loss with CUDA graphs on CUDA devices.
+
+    This trades initial compilation time for faster repeated updates. CPU training stays eager.
+    """
