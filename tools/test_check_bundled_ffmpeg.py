@@ -56,6 +56,19 @@ def test_embedded_codec_in_renamed_native_module_is_rejected(tmp_path, native_pa
     assert any(item.get("implementation_markers") for item in report["findings"])
 
 
+@pytest.mark.parametrize("offset", [10 * 1024 * 1024, 4 * 1024 * 1024 - 5])
+def test_marker_after_clean_prefix_or_across_chunk_boundary_is_found(tmp_path, offset):
+    """Large native files are searched chunk by chunk; a clean prefix or a chunk seam must not hide libav."""
+    root = tmp_path / "artifact"
+    root.mkdir()
+    # Starts with an ELF magic so the file is inspected as native code; no FFmpeg text before the marker.
+    (root / "big.so").write_bytes(b"\x7fELF" + b"\0" * (offset - 4) + b"\0avcodec_send_packet\0" + b"\0" * 1024)
+    status, report = inspect(root, tmp_path / "report.json")
+    assert status == 1
+    assert not report["errors"]
+    assert any("avcodec_send_packet" in item.get("implementation_markers", []) for item in report["findings"])
+
+
 def test_payload_inside_nested_compressed_archive_is_rejected(tmp_path, native_payload):
     root = tmp_path / "artifact"
     root.mkdir()

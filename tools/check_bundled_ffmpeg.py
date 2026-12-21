@@ -93,6 +93,24 @@ _IMPLEMENTATION = (
     b"libpostproc.so.",
 )
 _REFERENCES = (b"ffmpeg", b"FFmpeg", b"FFMPEG", b"libavcodec", b"libavformat", b"libavutil")
+# Lowercase substrings, at least one of which occurs in every marker above (and in "ffmpeg version").
+# Checking these first keeps the scan of multi-GB native libraries cheap; the assertion keeps them in sync.
+_ANCHORS = (
+    b"avcodec",
+    b"avformat",
+    b"avutil",
+    b"avfilter",
+    b"avdevice",
+    b"avresample",
+    b"swscale",
+    b"swresample",
+    b"postproc",
+    b"sws_getcontext",
+    b"ffmpeg",
+    b"libav",
+    b"libsw",
+)
+assert all(any(a in m.lower() for a in _ANCHORS) for m in _IMPLEMENTATION + _REFERENCES)
 _PAYLOAD_NAME = re.compile(
     r"(^|[/:!])((ffmpeg|ffprobe|ffplay|ffserver|avconv|avprobe|avplay|avserver)([-./]|$)|"
     r"lib(avcodec|avformat|avutil|avfilter|avdevice|avresample|swscale|swresample|postproc)([-./]|$))",
@@ -231,17 +249,20 @@ class Scanner:
                 digest.update(chunk)
                 self.report["native_bytes"] += len(chunk)
                 data = previous + chunk
-                version |= _VERSION.search(data) is not None
-                for marker in _IMPLEMENTATION + _REFERENCES:
-                    if marker in found:
-                        continue
-                    offset = data.find(marker)
-                    if offset >= 0:
-                        found.add(marker)
-                        left = max(data.rfind(b"\0", 0, offset), offset - 100) + 1
-                        right = data.find(b"\0", offset)
-                        right = min(right if right >= 0 else len(data), offset + 200)
-                        excerpts.append(data[left:right].decode(errors="replace"))
+                # Most chunks contain no FFmpeg text at all; skip the full marker search for them.
+                lowered = data.lower()
+                if any(anchor in lowered for anchor in _ANCHORS):
+                    version |= _VERSION.search(data) is not None
+                    for marker in _IMPLEMENTATION + _REFERENCES:
+                        if marker in found:
+                            continue
+                        offset = data.find(marker)
+                        if offset >= 0:
+                            found.add(marker)
+                            left = max(data.rfind(b"\0", 0, offset), offset - 100) + 1
+                            right = data.find(b"\0", offset)
+                            right = min(right if right >= 0 else len(data), offset + 200)
+                            excerpts.append(data[left:right].decode(errors="replace"))
                 previous = data[-512:]
                 chunk = stream.read(_CHUNK)
             if found or version:
