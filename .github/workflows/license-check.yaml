@@ -210,32 +210,6 @@ jobs:
       with:
         base-image-ref: ${{ steps.config.outputs.base_image }}
 
-    - name: Ensure Isaac Lab image is available locally
-      shell: bash
-      run: |
-        set -euo pipefail
-        image_tag="${{ steps.config.outputs.image_tag }}"
-        if docker image inspect "$image_tag" >/dev/null 2>&1; then
-          exit 0
-        fi
-
-        if [[ -z "${ECR_IMAGE:-}" ]]; then
-          echo "::error::Isaac Lab image is neither local nor available from ECR"
-          exit 1
-        fi
-
-        registry="${ECR_IMAGE%%/*}"
-        region="${registry#*.dkr.ecr.}"
-        region="${region%.amazonaws.com}"
-        aws ecr get-login-password --region "$region" \
-          | docker login --username AWS --password-stdin "$registry"
-        docker pull "$ECR_IMAGE"
-        docker tag "$ECR_IMAGE" "$image_tag"
-
-    - name: Pull Isaac Sim base image
-      shell: bash
-      run: docker pull "${{ steps.config.outputs.base_image }}"
-
     # setup-trivy downloads through get.trivy.dev, which these runners cannot resolve.
     - name: Install Trivy from GitHub release
       shell: bash
@@ -251,37 +225,64 @@ jobs:
         "${trivy_dir}/trivy" --version
         echo "$trivy_dir" >> "$GITHUB_PATH"
 
-    - name: Scan Isaac Sim base dependency licenses
-      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+    # The Isaac Sim base scan needs only the base image, so it runs while the much larger Isaac Lab
+    # image downloads. Both scans share one Trivy cache, which is keyed by layer, so the Isaac Lab
+    # scan analyzes only the layers the base image does not already provide.
+    - name: Pull images and scan dependency licenses
+      shell: bash
       env:
         TRIVY_PKG_TYPES: os,library
         TRIVY_SKIP_VERSION_CHECK: true
-      with:
-        skip-setup-trivy: true
-        scan-type: image
-        image-ref: ${{ steps.config.outputs.base_image }}
-        scanners: license
-        format: json
-        output: trivy-isaacsim-licenses.json
-        exit-code: '0'
-        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-        timeout: 30m
+        TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+      run: |
+        set -euo pipefail
+        image_tag="${{ steps.config.outputs.image_tag }}"
+        base_image="${{ steps.config.outputs.base_image }}"
 
-    - name: Scan Isaac Lab dependency licenses
-      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-      env:
-        TRIVY_PKG_TYPES: os,library
-        TRIVY_SKIP_VERSION_CHECK: true
-      with:
-        skip-setup-trivy: true
-        scan-type: image
-        image-ref: ${{ steps.config.outputs.image_tag }}
-        scanners: license
-        format: json
-        output: trivy-isaaclab-licenses.json
-        exit-code: '0'
-        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-        timeout: 30m
+        scan() {
+          trivy image --scanners license --format json --output "$2" \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 0 \
+            --timeout 30m --no-progress "$1"
+        }
+
+        pull_lab_image() {
+          if docker image inspect "$image_tag" >/dev/null 2>&1; then
+            return 0
+          fi
+          if [[ -z "${ECR_IMAGE:-}" ]]; then
+            echo "::error::Isaac Lab image is neither local nor available from ECR"
+            return 1
+          fi
+          registry="${ECR_IMAGE%%/*}"
+          region="${registry#*.dkr.ecr.}"
+          region="${region%.amazonaws.com}"
+          aws ecr get-login-password --region "$region" \
+            | docker login --username AWS --password-stdin "$registry"
+          docker pull "$ECR_IMAGE"
+          docker tag "$ECR_IMAGE" "$image_tag"
+        }
+
+        docker pull "$base_image"
+
+        start=$SECONDS
+        scan "$base_image" trivy-isaacsim-licenses.json \
+          > trivy-isaacsim.log 2>&1 &
+        base_scan_pid=$!
+        pull_lab_image > pull-isaaclab.log 2>&1 &
+        pull_pid=$!
+
+        status=0
+        wait "$pull_pid" || status=1
+        echo "Isaac Lab image pull finished after $((SECONDS - start))s"
+        cat pull-isaaclab.log
+
+        scan "$image_tag" trivy-isaaclab-licenses.json || status=1
+        echo "Isaac Lab scan finished after $((SECONDS - start))s"
+
+        wait "$base_scan_pid" || status=1
+        echo "Isaac Sim base scan finished by $((SECONDS - start))s"
+        cat trivy-isaacsim.log
+        exit "$status"
 
     - name: Verify standalone FFmpeg is not distributed
       shell: bash
