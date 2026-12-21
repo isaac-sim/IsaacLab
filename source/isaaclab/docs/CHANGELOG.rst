@@ -3,6 +3,83 @@ Changelog
 
 .. towncrier release notes start
 
+59.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a warning when a contact sensor senses rigid bodies without an enabled collider. These bodies can never report a
+  contact, yet the sensor updates their buffers each time it updates.
+* Added :func:`~isaaclab.sim.utils.get_body_colliders` to get the colliders a rigid body owns.
+* Add ``BaseDeformableObjectData.get_root_pos_vel_w()`` to read world-frame mean position and velocity together.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+  Custom :class:`~isaaclab.renderers.BaseRenderer` subclasses must implement ``update_sensor_pose``
+  before they can be instantiated. Subclasses that support runtime calibration should access
+  each calibration array through its ``.warp`` or ``.torch`` view in ``update_sensor_intrinsics``.
+* **Breaking:** Renamed the time step hook on ``SimulationContext`` and ``BaseVisualizer`` to
+  ``get_visualization_dt()``. Rename any ``get_rendering_dt()`` overrides and corresponding
+  ``super()`` calls so visualization steps use the custom time step.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the bundled ``rizon-sharpa-coffee`` demo, the ``sharpa-rj45`` and
+  ``rizon-sharpa-teapot`` examples, and the ``rizon_sharpa`` robot variant of
+  ``teapot-fill``. Pin Isaac Lab to a revision that still includes these demos
+  to reproduce a bundled run. Continue to use ``isaaclab demo teapot-fill``
+  for the kinematic MPM example.
+* Deprecated ``get_rendering_dt()`` on ``SimulationContext`` and ``BaseVisualizer``. Existing
+  calls forward to ``get_visualization_dt()``.
+
+Removed
+^^^^^^^
+
+* Removed the bundled Sharpa RJ45 and Rizon–Sharpa coffee demos pending an updated demo repository.
+  Pin a source checkout to a revision that includes them to reproduce earlier runs.
+
+
+58.2.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``SimulationContext.step_visualization()`` to advance visualizers and invoke post-visualization callbacks.
+* Added ``SimulationContext.needs_visualization_step`` to indicate when visualization should advance periodically.
+* Added ``add_post_visualization_callback()`` and ``remove_post_visualization_callback()`` to ``SimulationContext``.
+* Added the keyword-only ``visualize`` argument to ``SimulationContext.step()`` to control visualization after physics.
+
+Changed
+^^^^^^^
+
+* Changed ``isaaclab microbenchmark`` to reject ``physics=physx`` for sensors before launching a child process.
+  Use ``physics=ovphysx``, ``physics=newton_mjwarp`` or ``physics=newton_kamino`` for sensors.
+  The ``physics=physx`` selector still works for asset benchmarks.
+* **Breaking:** Removed the unused ``add_device`` and ``env_spacing`` benchmark helper arguments.
+  Omit both arguments. Sensor benchmarks always accept ``--device`` and contact scenes use 2 m spacing.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``SimulationContext.render()`` in favor of ``SimulationContext.step_visualization()``.
+* Deprecated ``SimulationContext.is_rendering`` in favor of the ``SimulationContext.needs_visualization_step`` property.
+* Deprecated ``add_render_callback()`` and ``remove_render_callback()`` in favor of
+  ``add_post_visualization_callback()`` and ``remove_post_visualization_callback()``, respectively.
+* Deprecated the positional and keyword ``render`` argument to ``SimulationContext.step()``. Use ``visualize=`` instead.
+
+Fixed
+^^^^^
+
+* Fixed task discovery in the bundled wheel so replay can load Mimic and steering-wheel recordings.
+
+
 58.1.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 

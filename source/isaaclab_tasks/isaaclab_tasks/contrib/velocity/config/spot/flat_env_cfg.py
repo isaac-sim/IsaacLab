@@ -386,6 +386,8 @@ class SpotFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         # switch robot to Spot-d
         self.scene.robot = replace(SPOT_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(body|.*_uleg|.*_lleg|.*_foot)"
 
         # terrain
         self.scene.terrain = TerrainImporterCfg(

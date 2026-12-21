@@ -163,7 +163,7 @@ def replay_episodes_loop(  # noqa: C901
     current_episode_indices: list[int | None] = [None] * num_envs
     failed_demo_ids: list[int] = []
 
-    with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
+    with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while env.sim.is_running():
             env_episode_data_map = {index: EpisodeData() for index in range(num_envs)}
             first_loop = True
