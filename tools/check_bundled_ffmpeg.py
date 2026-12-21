@@ -17,6 +17,10 @@ signature-based artifact check, not proof against deliberately concealed or unre
 venv in the image, a network-disabled helper reads the immutable layer store through a read-only
 mount. Other image stores use Docker's portable image archive (which can require substantial
 additional temporary disk space). ``--root`` inspects an already extracted artifact tree.
+
+CI runs ``--image`` against the kit-less image in ``.github/workflows/kitless-docker.yml`` and fails the job on any
+finding or unreadable archive. The kit-less image builds on plain ubuntu:24.04, so every layer belongs to this
+repository and no baseline is needed. Kit-based images are not scanned.
 """
 
 from __future__ import annotations
