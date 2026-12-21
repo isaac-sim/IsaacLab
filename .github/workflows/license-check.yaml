@@ -155,3 +155,83 @@ jobs:
         else
           echo "All packages were checked."
         fi
+
+  # Dockerfile.base (the Isaac Sim based image) is still published from release branches, but PR CI builds only the
+  # kit-less image. This keeps the one x86 build of Dockerfile.base and its image invariants, and only when the
+  # image or its inputs change. The license and FFmpeg scans of the kit-less image live in kitless-docker.yml.
+  changes-base-image:
+    name: Detect Isaac Sim base image changes
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.detect.outputs.should_run }}
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - id: detect
+      uses: ./.github/actions/detect-changes
+      with:
+        triggered-jobs-push: Isaac Sim base image build and invariants
+        triggered-jobs-pr: Isaac Sim base image build and invariants
+        patterns: |
+          ^docker/Dockerfile\.base$ :: Isaac Sim based image definition
+          ^docker/test/test_image_invariants\.py$ :: Base image invariants
+          ^\.dockerignore$ :: Docker build context definition
+          ^\.github/workflows/config\.yaml$ :: Isaac Sim image pin
+          ^pyproject\.toml$ :: Root dependency manifest
+          ^uv\.lock$ :: Locked dependency graph
+          ^source/[^/]+/pyproject\.toml$ :: Package manifests
+          ^\.github/workflows/license-check\.yaml$ :: This workflow file
+          ^\.github/actions/(detect-changes|docker-build|ecr-build-push-pull|_lib/compute-deps-hash)/ :: Build actions
+
+  docker-base-image-invariants:
+    name: Isaac Sim Base Image Invariants
+    needs: [changes-base-image]
+    if: needs.changes-base-image.outputs.should_run == 'true'
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 45
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        lfs: true
+
+    - name: Load image configuration
+      id: config
+      shell: bash
+      run: |
+        set -euo pipefail
+        config=.github/workflows/config.yaml
+        # The tag may carry a digest, so strip the key rather than splitting on every colon.
+        base_image="$(awk '$1 == "isaacsim_image_name:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
+        base_tag="$(awk '$1 == "isaacsim_image_tag:" { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$config")"
+        if [[ -z "$base_image" || -z "$base_tag" ]]; then
+          echo "::error::Missing Isaac Sim image configuration in $config"
+          exit 1
+        fi
+        # build.yaml pushes its CI image under the unsuffixed tag in the same ECR repository.
+        image_tag="isaac-lab-ci:pr-${{ github.event.pull_request.number }}-${{ github.sha }}-base"
+        echo "base_image=${base_image}:${base_tag}" >> "$GITHUB_OUTPUT"
+        echo "base_image_name=${base_image}" >> "$GITHUB_OUTPUT"
+        echo "base_image_tag=${base_tag}" >> "$GITHUB_OUTPUT"
+        echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        # A pull request's uv cache cannot serve any other pull request.
+        enable-cache: false
+
+    # The only x86 build of the base image, so it checks for bundled files that break Isaac Sim
+    # imports (nvbugs 6343978).
+    - name: Build or fetch Isaac Lab image
+      uses: ./.github/actions/ecr-build-push-pull
+      with:
+        image-tag: ${{ steps.config.outputs.image_tag }}
+        isaacsim-base-image: ${{ steps.config.outputs.base_image_name }}
+        isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
+        dockerfile-path: docker/Dockerfile.base
+        cache-tag: cache-base
+        verify-test-path: docker/test/test_image_invariants.py
