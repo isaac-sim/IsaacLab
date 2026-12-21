@@ -3,6 +3,23 @@ Changelog
 
 .. towncrier release notes start
 
+5.10.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_task`, which names the task whose
+  published checkpoints a task plays.
+
+Changed
+^^^^^^^
+
+* Changed ``--checkpoint pretrained`` to play an MDP2 task, ``<task>-MDP2``, with the published checkpoint of
+  ``<task>``, the task it migrates, as no checkpoint is published under MDP2 task names. A registration's
+  ``pretrained_checkpoint_task`` keyword names another task.
+
+
 5.9.0 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~
 
