@@ -95,9 +95,6 @@ _SPLIT_CAMERA_POSITIONS = (
 # Tolerances (atol, rtol) of the color means. HDR color scales with the camera exposure, so its tolerance is relative.
 _SPLIT_COLOR_MEAN_TOLERANCES = {"rgb": (8.0, 0.0), "rgba": (8.0, 0.0), "rgb_hdr": (0.0, 0.05)}
 
-_RENDERING_DT = 0.025
-"""Simulated time between rendered frames reported by the fake simulation context [s]."""
-
 
 def _make_camera_cfg(data_types: list[str]) -> CameraCfg:
     return CameraCfg(
@@ -139,6 +136,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     renderer.scene.clone_env_paths = ["/World/envs/env_0", "/World/envs/env_1"]
     renderer.backend.attached = False
     renderer.backend.render_products = set()
+    renderer.backend.last_camera_render_time = 0.0
     renderer.backend.unrendered = {}
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
@@ -207,9 +205,11 @@ def _simulation_registry(monkeypatch):
         clone_contexts={},
         stage=Usd.Stage.CreateInMemory(),
         plan=None,
+        simulation_time=0.0,
     )
     sim.render_context = sim._render_context
-    sim.get_rendering_dt = lambda: _RENDERING_DT
+    sim.get_visualization_dt = lambda: 0.025
+    sim.backend_manager.get_simulation_time = lambda: sim.simulation_time
     sim.get_clone_plan = lambda: sim.plan
     sim.get_scene_data_provider = lambda: types.SimpleNamespace(
         backend=types.SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {}
@@ -524,8 +524,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         assert not processed
 
     assert len(submissions) == 1
-    # Temporal effects advance by the simulated rendering interval, not a fixed frame rate.
-    assert submissions[0]["delta_time"] == _RENDERING_DT
+    assert submissions[0]["delta_time"] == 0.0
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
@@ -1799,6 +1798,73 @@ def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererC
     return other
 
 
+@pytest.mark.parametrize(
+    ("use_ovstage", "asynchronous"), [(False, False), (True, False), (False, True)], ids=["legacy", "ovstage", "async"]
+)
+def test_ovrtx_camera_clock_follows_physics_across_shared_renderers(monkeypatch, use_ovstage, asynchronous):
+    """Only elapsed physics time advances a shared engine, including retries and delayed submissions."""
+    renderer, _ = _make_search_cameras(monkeypatch, use_ovstage, 4, [("auto", 32)])
+    renderer.cfg.async_rendering = asynchronous
+    renderer._needs_transform_initialization = not use_ovstage
+    other = _add_renderer_on_shared_engine(renderer, OVRTXRendererCfg(async_rendering=asynchronous))
+    monkeypatch.setattr(other, "_process_render_frame", MagicMock())
+    _add_search_camera(other, "other", 4, "auto", 16)
+    sim = SimulationContext.instance()
+    sim.get_visualization_dt = MagicMock(side_effect=AssertionError("visualization clock read"))
+    deltas = []
+    fail_next = False
+
+    def step(*, render_products, delta_time, **kwargs):
+        nonlocal fail_next
+        deltas.append(delta_time)
+        if fail_next:
+            fail_next = False
+            raise RuntimeError(_FAILED_FRAME)
+        return {path: types.SimpleNamespace(frames=[object()]) for path in render_products}
+
+    def step_async(**kwargs):
+        operation = MagicMock()
+        try:
+            operation.wait.return_value.fetch.return_value = step(**kwargs)
+        except RuntimeError as error:
+            operation.wait.side_effect = error
+        return operation
+
+    renderer.backend.renderer.step = step
+    renderer.backend.renderer.step_async = step_async
+
+    # Transform initialization must leave the full elapsed interval for the first capture.
+    sim.simulation_time = 0.02
+    renderer.render(*renderer._camera_render_data)
+    assert deltas == ([0.02] if use_ovstage else [0.0, 0.02])
+    deltas.clear()
+    for time, owner in ((0.02, other), (0.04, renderer), (0.045, other), (0.045, renderer)):
+        sim.simulation_time = time
+        owner.render(*owner._camera_render_data)
+    assert deltas == pytest.approx([0.0, 0.02, 0.005, 0.0])
+
+    # A failed native submission consumed this interval; its smaller-layout retry must use zero.
+    _add_search_camera(renderer, "late", 4, "auto", 64)
+    sim.simulation_time = 0.06
+    fail_next = True
+    deltas.clear()
+    renderer.render(*renderer._camera_render_data)
+    assert deltas == pytest.approx([0.015, 0.0])
+
+    # Resetting a camera does not reset the clock of other cameras on the same engine.
+    sim.simulation_time = 0.065
+    other.reset(next(iter(other._camera_render_data)))
+    sim.simulation_time = 0.07
+    other.render(*other._camera_render_data)
+    assert deltas[-1] == pytest.approx(0.01)
+    # A clock rewind starts a new baseline instead of submitting a negative native time step.
+    deltas.clear()
+    for time in (0.0, 0.01):
+        sim.simulation_time = time
+        renderer.render(*renderer._camera_render_data)
+    assert deltas == pytest.approx([0.0, 0.01])
+
+
 def test_ovrtx_split_search_covers_every_renderer_of_a_shared_engine(monkeypatch):
     """One step renders the products of every renderer on the engine, so the search can halve another one's sensor."""
     renderer, (small,) = _make_search_cameras(monkeypatch, True, 16, [("auto", 32)])
@@ -2269,10 +2335,10 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             # Two pose updates before one render must publish the latest pose, even across streams.
             earlier_positions = ProxyArray(wp.array([[2.0, 0, 6]] * 2, dtype=wp.vec3f, device="cuda:0"))
             with wp.ScopedStream(wp.Stream("cuda:0")):
-                renderer.update_camera(cameras[1][0], earlier_positions, orientations, cameras[1][1].intrinsic_matrices)
+                renderer.update_sensor_pose(cameras[1][0], earlier_positions, orientations)
         with monkeypatch.context() as patches:
             patches.setattr(wp, "empty", MagicMock(side_effect=AssertionError("Camera updates must reuse GPU buffers")))
-            renderer.update_camera(cameras[1][0], positions, orientations, cameras[1][1].intrinsic_matrices)
+            renderer.update_sensor_pose(cameras[1][0], positions, orientations)
         renderer.render(*(path for path, _ in cameras))
         for path, data in cameras:
             renderer.read_output(path, data)
@@ -2288,7 +2354,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             for height in (6.0, 8.0, 9.0):
                 with wp.ScopedStream(wp.Stream("cuda:0")):
                     positions = ProxyArray(wp.array([[0.0, 0, height]] * 2, dtype=wp.vec3f, device="cuda:0"))
-                    renderer.update_camera(cameras[0][0], positions, orientations, cameras[0][1].intrinsic_matrices)
+                    renderer.update_sensor_pose(cameras[0][0], positions, orientations)
                     renderer.render(cameras[0][0])
                     renderer.read_output(cameras[0][0], cameras[0][1])
                     wp.synchronize_stream()
@@ -2335,6 +2401,132 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     # The default log level keeps native cloning quiet; lower levels print a warning per attribute of every cloned
     # environment, over a million lines at 8192 environments.
     assert "has no valid data" not in capfd.readouterr().out
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.parametrize("visualization_dt", [0.005, 0.025])
+def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, tmp_path):
+    """Rolling-shutter captures of a moving camera keep their physics cadence at different viewer rates."""
+    import json
+    import os
+    from pathlib import Path
+
+    import ovrtx
+    from PIL import Image
+
+    from pxr import Gf, Sdf, UsdGeom
+
+    from isaaclab.utils.math import convert_camera_frame_orientation_convention
+
+    if not torch.cuda.is_available():
+        pytest.skip("OVRTX rendering requires CUDA")
+    sim = SimulationContext.instance()
+    sim.device = "cuda:0"
+    sim.get_visualization_dt = lambda: visualization_dt
+    stage, renderer = _make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg(motion_bvh="enable"))
+    camera_path = "/World/envs/env_0/Camera"
+    camera = UsdGeom.Camera.Define(stage, camera_path)
+    camera.CreateProjectionAttr("orthographic")
+    camera.CreateHorizontalApertureAttr(60.0)
+    camera.CreateVerticalApertureAttr(60.0)
+    camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
+    prim = camera.GetPrim()
+    prim.AddAppliedSchema("OmniRtxRollingShutterAPI")
+    prim.CreateAttribute("omni:rtx:rollingShutter:scanOrder", Sdf.ValueTypeNames.Token).Set("topToBottom")
+    prim.CreateAttribute("omni:rtx:rollingShutter:lineOffset", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(1, 25600))
+    prim.CreateAttribute("omni:rtx:rollingShutter:lineExposure", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(1, 1000))
+
+    def box(name, position, size, color):
+        cube = UsdGeom.Cube.Define(stage, f"/World/envs/env_0/{name}")
+        cube.CreateSizeAttr(1.0)
+        cube.CreateDisplayColorAttr([color])
+        cube.AddTranslateOp().Set(Gf.Vec3d(*position))
+        cube.AddScaleOp().Set(Gf.Vec3f(*size))
+
+    # An overhead view of a toy robot on a calibration board makes the skew visible in context.
+    for row in range(12):
+        for column in range(12):
+            value = 0.25 if (row + column) % 2 else 0.65
+            box(
+                f"Tile{row}_{column}",
+                ((column - 5.5) * 0.5, (row - 5.5) * 0.5, -0.1),
+                (0.5, 0.5, 0.1),
+                (value, value, value),
+            )
+    orange, blue, dark = (1.0, 0.15, 0.02), (0.02, 0.25, 0.85), (0.015, 0.02, 0.035)
+    box("Torso", (0, -0.05, 0.3), (1.25, 1.45, 0.5), orange)
+    box("Head", (0, 1.2, 0.4), (1.5, 0.9, 0.65), blue)
+    box("Face", (0, 1.2, 0.76), (1.2, 0.64, 0.1), (0.8, 0.9, 0.95))
+    for side in (-1, 1):
+        name = "Left" if side < 0 else "Right"
+        box(f"{name}Eye", (side * 0.3, 1.28, 0.84), (0.18, 0.2, 0.08), dark)
+        box(f"{name}Arm", (side * 1.0, -0.05, 0.3), (0.4, 1.3, 0.4), blue)
+        box(f"{name}Hand", (side * 1.0, -0.85, 0.3), (0.5, 0.35, 0.4), dark)
+        box(f"{name}Leg", (side * 0.4, -1.25, 0.25), (0.4, 0.7, 0.4), blue)
+        box(f"{name}Foot", (side * 0.4, -1.75, 0.3), (0.65, 0.35, 0.5), dark)
+    box("Mouth", (0, 1.03, 0.84), (0.55, 0.06, 0.08), dark)
+    box("Antenna", (0, 1.85, 0.4), (0.08, 0.4, 0.08), dark)
+    box("AntennaTip", (0, 2.1, 0.4), (0.22, 0.16, 0.16), orange)
+    end_times = []
+    native_step = ovrtx.Renderer.step
+
+    def record_step(native, *args, **kwargs):
+        result = native_step(native, *args, **kwargs)
+        end_times.append(result.simulation_end_time)
+        return result
+
+    monkeypatch.setattr(ovrtx.Renderer, "step", record_step)
+    artifact_dir = Path(os.environ.get("ISAACLAB_ROLLING_SHUTTER_ARTIFACTS", tmp_path))
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        renderer.prepare_stage(stage, 1)
+        cfg = _make_camera_cfg(["rgb", "motion_vectors", "distance_to_image_plane"])
+        cfg.height = cfg.width = 512
+        path, data = _add_live_camera(renderer, cfg, (camera_path,), torch.tensor([[0.0, 0, 5]], device="cuda:0"))
+        quats = convert_camera_frame_orientation_convention(
+            torch.tensor([[0.0, 0, 0, 1.0]], device="cuda:0"), origin="opengl", target="world"
+        )
+        for frame in range(1, 5):
+            sim.simulation_time = frame * 0.02
+            positions = torch.tensor([[(frame - 4) * 0.2, 0, 5]], device="cuda:0")
+            renderer.update_sensor_pose(
+                path,
+                ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)),
+                ProxyArray(wp.from_torch(quats, dtype=wp.quatf)),
+            )
+            renderer.render(path)
+            renderer.read_output(path, data)
+        stem = f"rolling-shutter-viewer-{visualization_dt:g}"
+        rgb = data.output["rgb"].torch[0].cpu().numpy()
+        Image.fromarray(rgb).save(artifact_dir / f"{stem}.png")
+        vectors = data.output["motion_vectors"].torch[0].cpu().numpy()
+        np.save(artifact_dir / f"{stem}-motion.npy", vectors)
+        (artifact_dir / f"{stem}.json").write_text(
+            json.dumps(
+                {
+                    "visualization_dt": visualization_dt,
+                    "physics_capture_dt": 0.02,
+                    "native_end_times": end_times,
+                    "motion_max": float(np.abs(vectors).max()),
+                },
+                indent=2,
+            )
+        )
+        # The orange torso must remain visible before comparing its skew and the reference grid to the golden.
+        orange = (rgb[:, :, 0].astype(float) > 1.5 * rgb[:, :, 1]) & (rgb[:, :, 0] > 100)
+        torso_rows = np.arange(225, 287)
+        assert orange[torso_rows].any(axis=1).all(), "The center scan lines must see the torso"
+        golden_path = Path(__file__).parent / "golden_images/rolling_shutter/physics_20ms.png"
+        with Image.open(golden_path) as golden:
+            difference = rgb.astype(float) - np.asarray(golden).astype(float)
+        changed_fraction = np.mean(np.linalg.norm(difference, axis=2) > 10.0)
+        assert changed_fraction <= 0.02, f"{changed_fraction:.2%} of pixels differ from the physics-time golden"
+        assert end_times[-1] == pytest.approx(0.08)
+        assert np.isfinite(vectors).all()
+    finally:
+        renderer.close()
+        sim.close_backend(renderer.backend)
 
 
 def _assert_split_outputs_match(
@@ -2425,11 +2617,10 @@ def _add_live_camera(
     quats = convert_camera_frame_orientation_convention(
         torch.tensor([[0.0, 0, 0, 1.0]] * num_envs, device="cuda:0"), origin="opengl", target="world"
     )
-    renderer.update_camera(
+    renderer.update_sensor_pose(
         path,
         ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)),
         ProxyArray(wp.from_torch(quats, dtype=wp.quatf)),
-        None,
     )
     return path, data
 
@@ -2459,7 +2650,9 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
     num_envs = len(_SPLIT_CAMERA_POSITIONS)
-    SimulationContext.instance().device = "cuda:0"
+    sim = SimulationContext.instance()
+    sim.device = "cuda:0"
+    sim.simulation_time = 8.0
     monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
     env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
     cfg = OVRTXRendererCfg(
@@ -2499,6 +2692,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         add_labels(cube.GetPrim(), [label])
 
     submissions = []
+    end_times = []
     failing = set()
 
     def record_products(native_step):
@@ -2506,7 +2700,9 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
             submissions.append(set(render_products))
             if failing & submissions[-1]:
                 raise RuntimeError(_FAILED_FRAME)
-            return native_step(renderer, render_products, *args, **kwargs)
+            result = native_step(renderer, render_products, *args, **kwargs)
+            end_times.append(result.simulation_end_time)
+            return result
 
         return step
 
@@ -2615,7 +2811,10 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
             product for path, _ in cameras for product in renderer._camera_render_data[path].render_product_paths
         }
 
+        # All products share the time elapsed since this engine was created mid-simulation.
+        sim.simulation_time = 8.02
         render(cameras)
+        assert end_times[-1] == pytest.approx(0.02)
         assert submissions and all(submitted == renderer.backend.render_products for submitted in submissions)
         check_outputs(pairs)
 
@@ -2748,7 +2947,6 @@ def test_async_cameras_publish_independently_with_capture_metadata_and_reset(mon
     ordinal = 0
 
     def submit(render_products, delta_time):
-        assert delta_time == _RENDERING_DT
         operation = MagicMock()
         frames = [types.SimpleNamespace(end_time=float(ordinal), value=ordinal)]
         if batch:
@@ -3419,7 +3617,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     second_path = tuple(renderer._camera_render_data)[1]
     if ovstage_1_0:
         renderer.scene.stage.write_attribute.reset_mock()
-    renderer.update_camera(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"), None)
+    renderer.update_sensor_pose(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"))
     if ovstage_1_0:
         renderer.scene.stage.write_attribute.assert_not_called()
         renderer._camera_poses.flush(renderer.scene)
@@ -3439,7 +3637,9 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     np.testing.assert_allclose(matrices.numpy(), expected, atol=1e-6, rtol=0)
     if not ovstage_1_0:
         parameters = wp.zeros((5, 2), dtype=wp.float32, device="cpu")
-        renderer.update_camera_intrinsics(second_path, wp.zeros(2, dtype=wp.mat33f, device="cpu"), parameters)
+        renderer.update_sensor_intrinsics(
+            second_path, ProxyArray(wp.zeros(2, dtype=wp.mat33f, device="cpu")), ProxyArray(parameters)
+        )
     if use_ovstage:
         if not ovstage_1_0:
             assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding

@@ -334,13 +334,15 @@ def _resolve_env_light_partitions(
 class OVRTXBackend:
     """Own one native renderer, independently of its camera products and optional OVStage."""
 
-    def __init__(self, cfg: OVRTXBackendCfg):
+    def __init__(self, cfg: OVRTXBackendCfg, *, initial_simulation_time: float = 0.0):
         global _started_native_cfg
         validate_ovrtx_stage_route(use_ovstage=cfg.use_ovstage)
         validate_ovrtx_installation()
         self.cfg = cfg
         self.attached = False
         self.render_products: set[str] = set()
+        # Every camera submission steps all products on this engine, including other renderer configurations.
+        self.last_camera_render_time = initial_simulation_time
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
         # Resolve the wheel's native dependency here, including callers without a viewer.
@@ -797,7 +799,11 @@ class OVRTXRenderer(BaseRenderer):
                     defer_render_copies=share_ovstage,
                 )
             )
-        self.backend = self._sim.get_or_create_backend(backend_cfg)
+        # OVRTXBackend has no simulation context, so the renderer supplies the initial physics time.
+        # The registry passes it only at engine creation, preserving the clock when another renderer joins.
+        self.backend = self._sim.get_or_create_backend(
+            backend_cfg, initial_simulation_time=self._sim.backend_manager.get_simulation_time()
+        )
         self.scene = scene if use_ovstage else self.backend
         if self.cfg.async_rendering and use_ovstage:
             logger.warning("Asynchronous OVRTX rendering is unsupported with ovstage; rendering synchronously.")
@@ -2137,12 +2143,11 @@ class OVRTXRenderer(BaseRenderer):
             binding.write(points, data_access=DataAccess.ASYNC, cuda_stream=stream.cuda_stream or 1)
         self._geometry_timestamp = timestamp
 
-    def update_camera(
+    def update_sensor_pose(
         self,
         render_data: str,
         positions: ProxyArray,
         orientations: ProxyArray,
-        intrinsics: ProxyArray,
     ) -> None:
         """Update camera poses using the camera's reusable conversion buffers."""
         data = get_camera_capture_data(self._camera_render_data, render_data)
@@ -2155,7 +2160,7 @@ class OVRTXRenderer(BaseRenderer):
             asynchronous=self.cfg.async_rendering,
         )
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array):
+    def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         """Publish calibration columns from GPU memory into the renderer-owned scene."""
         path = find_camera_capture_path(self._camera_render_data, render_data)
         if path is None:
@@ -2166,12 +2171,13 @@ class OVRTXRenderer(BaseRenderer):
         errors = self.drain_pending_renders((path,))
         if errors:
             raise ExceptionGroup("OVRTX renders failed before calibration update", errors)
-        stream = wp.get_stream(parameters.device).cuda_stream or 1
+        parameters_wp = parameters.warp
+        stream = wp.get_stream(parameters_wp.device).cuda_stream or 1
         if self.backend.cfg.use_ovstage:
             self.scene.stage.write_attributes(
                 data.camera_xform_binding,
                 [
-                    ovstage.WriteDesc(attribute=name, tensors=parameters[row], is_array=False, cuda_stream=stream)
+                    ovstage.WriteDesc(attribute=name, tensors=parameters_wp[row], is_array=False, cuda_stream=stream)
                     for row, name in enumerate(_CAMERA_INTRINSIC_ATTRIBUTES)
                 ],
                 ordinal=self.scene.ordinal,
@@ -2181,7 +2187,7 @@ class OVRTXRenderer(BaseRenderer):
             try:
                 for row, binding in enumerate(data.intrinsic_bindings):
                     operations.append(
-                        binding.write_async(parameters[row], data_access=DataAccess.ASYNC, cuda_stream=stream)
+                        binding.write_async(parameters_wp[row], data_access=DataAccess.ASYNC, cuda_stream=stream)
                     )
             finally:
                 for operation in operations:
@@ -2372,9 +2378,9 @@ class OVRTXRenderer(BaseRenderer):
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
         products = self.backend.render_products.copy()
-        # OVRTX uses the step delta only for temporal effects such as motion blur and motion
-        # vectors, so it must match the simulated time between rendered frames.
-        delta_time = self._sim.get_rendering_dt()
+        simulation_time = self._sim.backend_manager.get_simulation_time()
+        # The first capture includes physics time since engine creation. Retries at the same time advance by zero.
+        delta_time = max(0.0, simulation_time - self.backend.last_camera_render_time)
         material_writer = self._visual_material_writer_ref() if self._visual_material_writer_ref is not None else None
         try:
             if material_writer is not None:
@@ -2390,6 +2396,7 @@ class OVRTXRenderer(BaseRenderer):
                 ordinal = self.scene.commit()
             elif self.cfg.async_rendering:
                 unread = {data.ready[0] for data in render_data if data.ready is not None}
+                self.backend.last_camera_render_time = simulation_time
                 operation = self.backend.renderer.step_async(render_products=products, delta_time=delta_time)
                 if self.backend.unrendered:
                     # While a sensor has no rendered frame, the step waits for its frame, so a failed frame raises
@@ -2403,6 +2410,7 @@ class OVRTXRenderer(BaseRenderer):
                 for previous in unread:
                     previous.wait().fetch()
             else:
+                self.backend.last_camera_render_time = simulation_time
                 result = self.backend.renderer.step(render_products=products, delta_time=delta_time)
                 self._process_render_products(render_data, result)
         finally:
@@ -2420,6 +2428,7 @@ class OVRTXRenderer(BaseRenderer):
         if self.backend.cfg.use_ovstage:
             # Stage writes and material reads finish before rendering. Consume only after advancing
             # the ordinal so a failed readback cannot leave later writes at the sealed floor.
+            self.backend.last_camera_render_time = simulation_time
             result = self.backend.renderer.step(render_products=products, delta_time=delta_time, ordinal=ordinal)
             self._process_render_products(render_data, result)
 

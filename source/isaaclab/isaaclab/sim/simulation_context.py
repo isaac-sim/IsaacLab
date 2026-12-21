@@ -488,10 +488,17 @@ class SimulationContext:
         """Returns the list of active visualizers."""
         return self._visualizers
 
-    def get_rendering_dt(self) -> float:
-        """Return rendering dt, allowing visualizer-specific override."""
+    def get_visualization_dt(self) -> float:
+        """Return the time step passed to visualizers by :meth:`step_visualization`, in seconds.
+
+        Active visualizers are checked in registration order. The first positive value from
+        :meth:`~isaaclab.visualizers.BaseVisualizer.get_visualization_dt` applies to all visualizers.
+        The default is ``cfg.dt * cfg.render_interval``.
+
+        This value does not set individual camera sensors' capture rates.
+        """
         for viz in self._visualizers:
-            viz_dt = viz.get_rendering_dt()
+            viz_dt = viz.get_visualization_dt()
             if viz_dt is not None and viz_dt > 0:
                 return float(viz_dt)
         return self._viz_dt
@@ -652,7 +659,7 @@ class SimulationContext:
                 and post-visualization callbacks still run.
         """
         self.backend_manager.pre_render()
-        self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
+        self.update_visualizers(self.get_visualization_dt(), skip_app_pumping=skip_app_pumping)
         self.backend_manager.after_visualizers_render()
         for _, callback in sorted(self._post_visualization_callbacks.values(), key=lambda x: x[0]):
             callback(None)
@@ -921,6 +928,13 @@ class SimulationContext:
         sim_utils.clear_stage(predicate=_predicate)
 
     # Deprecated APIs
+
+    @deprecated(
+        "SimulationContext.get_rendering_dt() is deprecated. Use SimulationContext.get_visualization_dt() instead."
+    )
+    def get_rendering_dt(self) -> float:
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        return self.get_visualization_dt()
 
     @property
     def physics_manager(self) -> PhysicsManager:
