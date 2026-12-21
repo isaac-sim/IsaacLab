@@ -1248,3 +1248,14 @@ def test_sac_configuration_tracks_native_constructor() -> None:
                 else parameter.default
             )
             assert getattr(cfg, name) == expected, name
+
+
+@pytest.mark.parametrize(("algorithm", "copies"), [("PPO", False), ("Distillation", False), ("SAC", True)])
+def test_rsl_rl_takes_mdp2_observation_buffers_only_for_algorithms_that_copy_them(algorithm: str, copies: bool) -> None:
+    """PPO and distillation copy the observations they keep, so the MDP2 environment returns its own buffers to them."""
+    from isaaclab_rl.entrypoints.backends.runner_rsl_rl import configure_rsl_rl_env_cfg
+
+    env_cfg = SimpleNamespace(copy_observations=True, compute_final_obs=False)
+    agent_cfg = SimpleNamespace(compute_final_obs=False, algorithm=SimpleNamespace(class_name=algorithm))
+    configure_rsl_rl_env_cfg(env_cfg, agent_cfg)
+    assert env_cfg.copy_observations is copies

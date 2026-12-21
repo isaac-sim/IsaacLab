@@ -1637,7 +1637,7 @@ dependencies = [
     { name = "requests" },
     { name = "resolve-robotics-uri-py" },
     { name = "rich" },
-    { name = "rsl-rl-lib-extras" },
+    { name = "rsl-rl-lib" },
     { name = "scipy" },
     { name = "starlette" },
     { name = "tensorboard" },
@@ -1667,7 +1667,7 @@ all = [
     { name = "rerun-sdk" },
     { name = "rich" },
     { name = "rl-games" },
-    { name = "rsl-rl-lib-extras" },
+    { name = "rsl-rl-lib" },
     { name = "skrl", extra = ["torch", "warp"] },
     { name = "stable-baselines3" },
     { name = "standard-distutils" },
@@ -1771,7 +1771,7 @@ rlinf = [
     { name = "virtualenv" },
 ]
 rsl-rl = [
-    { name = "rsl-rl-lib-extras" },
+    { name = "rsl-rl-lib" },
 ]
 sb3 = [
     { name = "rich" },
@@ -1925,8 +1925,8 @@ requires-dist = [
     { name = "rich", marker = "extra == 'sb3'" },
     { name = "rl-games", marker = "extra == 'rl-games'", git = "https://github.com/isaac-sim/rl_games.git?rev=optional-ray" },
     { name = "robomimic", marker = "sys_platform == 'linux' and extra == 'mimic'", git = "https://github.com/ARISE-Initiative/robomimic.git?rev=v0.4.0" },
-    { name = "rsl-rl-lib-extras", specifier = "==6.1.0.0" },
-    { name = "rsl-rl-lib-extras", marker = "extra == 'rsl-rl'", specifier = "==6.1.0.0" },
+    { name = "rsl-rl-lib", git = "https://github.com/StafaH/rsl_rl.git?rev=c2192e2daa5d5e0ca7dfe67e2ffb0a1179696153" },
+    { name = "rsl-rl-lib", marker = "extra == 'rsl-rl'", git = "https://github.com/StafaH/rsl_rl.git?rev=c2192e2daa5d5e0ca7dfe67e2ffb0a1179696153" },
     { name = "scipy", specifier = ">=1.18.0" },
     { name = "skrl", extras = ["jax"], marker = "extra == 'skrl-jax'", specifier = ">=2.1.1" },
     { name = "skrl", extras = ["torch", "warp"], marker = "extra == 'skrl'", specifier = ">=2.1.1" },
@@ -4236,9 +4236,9 @@ wheels = [
 ]
 
 [[package]]
-name = "rsl-rl-lib-extras"
-version = "6.1.0.0"
-source = { registry = "https://pypi.org/simple" }
+name = "rsl-rl-lib"
+version = "6.1.0"
+source = { git = "https://github.com/StafaH/rsl_rl.git?rev=c2192e2daa5d5e0ca7dfe67e2ffb0a1179696153#c2192e2daa5d5e0ca7dfe67e2ffb0a1179696153" }
 dependencies = [
     { name = "gitpython" },
     { name = "numpy" },
@@ -4247,10 +4247,6 @@ dependencies = [
     { name = "tensorboard" },
     { name = "tensordict" },
     { name = "torch" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/c4/bdcab62cf6520a9d266ce06195da6db5b43407094e456fbf081a5557bbf3/rsl_rl_lib_extras-6.1.0.0.tar.gz", hash = "sha256:c891bc80b2a2060e8986600184315067f91ba1484849fdfa03db0674b87dcf04", size = 116888, upload-time = "2026-12-07T18:43:29.065Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/18/f03ba3dd3c1c4763ce17200711b0a29de5c403fa6372a963c90cec1392b9/rsl_rl_lib_extras-6.1.0.0-py3-none-any.whl", hash = "sha256:cf66cb4dd5bfcde8257098c32545e77de17c264a5f33457f7b49ca643ffe4625", size = 159314, upload-time = "2026-12-07T18:43:27.755Z" },
 ]
 
 [[package]]

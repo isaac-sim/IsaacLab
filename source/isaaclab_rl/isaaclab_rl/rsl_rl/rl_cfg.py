@@ -245,6 +245,12 @@ class RslRlPpoAlgorithmCfg:
     use_mixed_precision: bool = False
     """Whether to run the policy update in bfloat16 autocast. Defaults to False."""
 
+    use_cuda_graph: bool = False
+    """Whether to capture all learning epochs of an update in one CUDA graph. Defaults to False.
+
+    RSL-RL does not yet capture recurrent models or RND. Multi-GPU training runs the update eagerly.
+    """
+
     rnd_cfg: RslRlRndCfg | None = None
     """The RND configuration. Defaults to None, in which case RND is not used."""
 

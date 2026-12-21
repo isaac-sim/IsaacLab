@@ -90,6 +90,9 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     """Configuration for :class:`~isaaclab_experimental.envs.MDP2RLEnv`."""
 
     is_finite_horizon: bool = False  # Whether time-outs are terminal states rather than truncations
+    # Whether reset and step return copies of the observations. A learner that copies what it keeps before the next
+    # step, such as RSL-RL's PPO, can take the env's buffers, which the next step overwrites.
+    copy_observations: bool = True
     # Whether step returns, in extras["final_obs"], the observations of the worlds that ended before their reset;
     # with cameras, they render a second time per step, before the resets
     compute_final_obs: bool = False

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import torch
@@ -73,6 +74,9 @@ def configure_rsl_rl_env_cfg(env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg, *, inf
     """
     if agent_cfg.compute_final_obs:
         env_cfg.compute_final_obs = True
+    # PPO and distillation copy the observations they keep before the next step overwrites the env's buffers.
+    if agent_cfg.algorithm.class_name in ("PPO", "Distillation") and hasattr(env_cfg, "copy_observations"):
+        env_cfg.copy_observations = False
 
     if isinstance(agent_cfg, RslRlSuperMimicRunnerCfg):
         agent_cfg.algorithm.task_cfg.configure_env(env_cfg, agent_cfg, inference=inference)
@@ -133,6 +137,9 @@ def create_rsl_rl_runner(
                 or compile_symmetry(symmetry, env, agent_cfg.device),
             }
     if inference and "use_cuda_graph" in alg_cfg:
+        alg_cfg["use_cuda_graph"] = False
+    # RSL-RL captures the PPO update only on a single GPU.
+    if alg_cfg.get("class_name") == "PPO" and int(os.getenv("WORLD_SIZE", "1")) > 1:
         alg_cfg["use_cuda_graph"] = False
     if alg_cfg.get("learning_rate_schedule") == "cosine" and alg_cfg.get("num_schedule_updates") is None:
         alg_cfg["num_schedule_updates"] = cfg["max_iterations"] * alg_cfg["num_updates"]

@@ -36,6 +36,7 @@ class CartpolePPORunnerCfg(RslRlOnPolicyRunnerCfg):
         lam=0.95,
         desired_kl=0.01,
         max_grad_norm=1.0,
+        use_cuda_graph=True,
     )
 
 
@@ -76,4 +77,5 @@ class CartpoleCameraPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.008,
         max_grad_norm=1.0,
         share_cnn_encoders=False,
+        use_cuda_graph=True,
     )

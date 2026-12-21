@@ -754,14 +754,14 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         return configure_seed(seed)
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[VecEnvObs, dict]:
-        """Reset every world and return copies of their observations."""
+        """Reset every world and return their observations, copied unless the config turns that off."""
         super().reset(seed, options)
         self._episode_rewards.zero_()
         if self.cfg.episode_budget is not None:
             self._restart_episode_budget()
 
-        # Learners keep the observations across the next step, which overwrites the buffers.
-        self.obs_buf = _clone(self.observations)
+        # Most learners keep the observations across the next step, which overwrites the buffers.
+        self.obs_buf = _clone(self.observations) if self.cfg.copy_observations else self.observations
         return self.obs_buf, self.extras
 
     def step(self, action: torch.Tensor) -> VecEnvStepReturn:
@@ -770,7 +770,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         # Copies, as learners may keep the logs of each step, and the next step overwrites the values.
         values = self._log_values.clone()
         self.extras["log"] = {name: values[k] for name, k in self._logged.items()}
-        self.obs_buf = _clone(self.observations)
+        self.obs_buf = _clone(self.observations) if self.cfg.copy_observations else self.observations
 
         transition = self.transition
         return (
