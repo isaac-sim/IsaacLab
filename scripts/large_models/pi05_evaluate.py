@@ -176,11 +176,17 @@ def pack_array(value):
 
 def unpack_array(value: dict):
     """Decode NumPy arrays/scalars from openpi's MessagePack wire format."""
+    if b"__ndarray__" not in value and b"__npgeneric__" not in value:
+        return value
+
+    dtype = np.dtype(value[b"dtype"])
+    # Object arrays would interpret bytes from the policy server as Python object pointers.
+    if dtype.hasobject:
+        raise ValueError("OpenPI policy messages cannot contain object dtypes.")
+
     if b"__ndarray__" in value:
-        return np.ndarray(buffer=value[b"data"], dtype=np.dtype(value[b"dtype"]), shape=value[b"shape"])
-    if b"__npgeneric__" in value:
-        return np.dtype(value[b"dtype"]).type(value[b"data"])
-    return value
+        return np.ndarray(buffer=value[b"data"], dtype=dtype, shape=value[b"shape"])
+    return dtype.type(value[b"data"])
 
 
 def query_policy(socket, observation: dict, trials: dict[int, dict], device: str) -> torch.Tensor:
