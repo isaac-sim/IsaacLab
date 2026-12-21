@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import omni.physics.tensors as physx
 
     from isaaclab.assets.rigid_object.rigid_object_cfg import RigidObjectCfg
+    from isaaclab.sim import SimulationContext
 
 
 class RigidObject(BaseRigidObject):
@@ -60,13 +61,14 @@ class RigidObject(BaseRigidObject):
     __backend_name__: str = "physx"
     """The name of the backend for the rigid object."""
 
-    def __init__(self, cfg: RigidObjectCfg):
+    def __init__(self, cfg: RigidObjectCfg, sim: SimulationContext):
         """Initialize the rigid object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
     """
     Properties
@@ -696,6 +698,16 @@ class RigidObject(BaseRigidObject):
         self.write_root_link_velocity_to_sim_index(
             root_velocity=root_velocity, env_ids=env_ids, full_data=True, skip_forward=skip_forward
         )
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate the cached data derived from the root state. The caches hold every instance, so the mask
+        does not narrow it.
+
+        Args:
+            env_mask: Environment mask. Shape is (num_instances,).
+        """
+        self.data._reset_pose()
+        self.data._reset_velocity()
 
     """
     Operations - Setters.

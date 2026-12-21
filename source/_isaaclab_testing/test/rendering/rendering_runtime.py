@@ -41,7 +41,7 @@ class RenderingScene:
     def step(self, *, render: bool = True) -> None:
         """Advance physics exactly once and update the scene buffers."""
         self.scene.write_data_to_sim()
-        self.sim.step(render=render)
+        self.sim.step(visualize=render)
         self.scene.update(self.sim.get_physics_dt())
 
     def camera_outputs(self) -> tuple[dict[str, torch.Tensor], dict[str, Any] | None]:
@@ -52,8 +52,8 @@ class RenderingScene:
 
     def render_camera(self) -> None:
         """Render and refresh the camera without advancing physics."""
-        self.sim.render()
-        self.camera.update(self.sim.get_rendering_dt(), force_recompute=True)
+        self.sim.step_visualization()
+        self.camera.update(self.sim.get_visualization_dt(), force_recompute=True)
 
     def stabilize_camera(self, render_updates: int = 5) -> None:
         """Prime renderer history without advancing physics."""
@@ -100,7 +100,7 @@ def build_rendering_scene(
         launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg)),
         build_simulation_context(sim_cfg=sim_cfg) as sim,
     ):
-        runtime = RenderingScene(sim, instantiate(scene_cfg))
+        runtime = RenderingScene(sim, instantiate(scene_cfg, sim))
         if on_scene_created is not None:
             on_scene_created(runtime.scene)
         sim.reset()

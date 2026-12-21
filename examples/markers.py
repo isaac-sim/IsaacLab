@@ -132,14 +132,14 @@ def main():
         marker_locations = torch.stack([x_grid, y_grid, z_grid], dim=1)
         marker_indices = torch.arange(my_visualizer.num_prototypes).repeat(num_markers_per_type)
 
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
 
         # Yaw angle
         yaw = torch.zeros_like(marker_locations[:, 0])
         step_count = 0
-        # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+        # Step while a visualizer window is still open (or none exist, e.g. headless).
         while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
             # rotate the markers around the z-axis for visualization
             marker_orientations = quat_from_angle_axis(yaw, torch.tensor([0.0, 0.0, 1.0]))

@@ -19,7 +19,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.renderers import BaseRenderer
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
-from isaaclab.sensors.camera import CameraCfg, CameraISPMode, TiledCameraCfg
+from isaaclab.sensors.camera import CameraCfg, CameraISPMode, ExposureCfg, TiledCameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
 from isaaclab.sim import PinholeCameraCfg
 from isaaclab.test.utils import DeviceScope, test_devices
@@ -59,7 +59,7 @@ class _ScaleProcessor(TensorProcessor):
         _ScaleProcessor.events.append(("close", self._cfg.outputs[0]))
 
 
-def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
+def test_camera_isp_is_resolved_during_construction(caplog):
     """Authored, explicit, and deprecated ISP configurations are ready before physics or renderer initialization."""
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
@@ -69,7 +69,6 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
 
     from pxr import Sdf, UsdGeom
 
-    from isaaclab.renderers import RendererCfg
     from isaaclab.sensors.camera.camera_exposure import has_neutral_exposure
 
     sim_cfg = sim_utils.SimulationCfg(device="cpu", physics=NewtonCfg())
@@ -82,34 +81,25 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
             renderer_cfg=NewtonWarpRendererCfg(),
             tensor_processors=[PpispProcessorCfg(isp_cfg=CameraISPMode.AUTO_CAMERA)],
         )  # fmt: skip
-        authored = instantiate(cfg)
+        # PPISP applies its own exposure, so it requires neutral camera exposure.
+        authored = instantiate(replace(cfg, exposure=ExposureCfg(mode="neutral")), sim)
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
             spawned = instantiate(replace(
                 cfg, prim_path="/World/SpawnedCamera", spawn=_SPAWN, tensor_processors=[],
                 isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}),
-            ))  # fmt: skip
-        without_isp = instantiate(replace(cfg, prim_path="/World/PlainCamera", spawn=_SPAWN))
+            ), sim)  # fmt: skip
+        without_isp = instantiate(replace(cfg, prim_path="/World/PlainCamera", spawn=_SPAWN), sim)
         # Deprecated discovery that finds no PPISP attributes leaves the camera's exposure unchanged.
         plain = UsdGeom.Camera.Define(sim.stage, "/World/DiscoveredPlainCamera").GetPrim()
         plain.CreateAttribute("exposure", Sdf.ValueTypeNames.Float).Set(2.0)
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
             discovered_plain = instantiate(replace(
                 cfg, prim_path="/World/DiscoveredPlainCamera", tensor_processors=[], isp_cfg=CameraISPMode.AUTO_CAMERA,
-            ))  # fmt: skip
-        rebuilt = instantiate(spawned.cfg)
-        # OVRTX applies the camera's exposure, so there the deprecated path neutralizes it. The renderer
-        # itself is not needed to author the camera.
-        with monkeypatch.context() as patched, pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
-            patched.setattr(
-                type(sim), "get_or_create_backend", lambda self, cfg: SimpleNamespace(cleanup=lambda render_data: None)
-            )
-            rtx = instantiate(replace(
-                cfg, prim_path="/World/RtxCamera", spawn=_SPAWN, tensor_processors=[],
-                isp_cfg=PpispCfg(inputs={"exposureOffset": 2.0}), renderer_cfg=RendererCfg(renderer_type="ovrtx"),
-            ))  # fmt: skip
+            ), sim)  # fmt: skip
+        rebuilt = instantiate(spawned.cfg, sim)
         # isp_cfg next to a PpispProcessorCfg would run PPISP twice, so camera construction rejects it.
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"), pytest.raises(ValueError, match="twice"):
-            instantiate(replace(cfg, isp_cfg=PpispCfg()))
+            instantiate(replace(cfg, isp_cfg=PpispCfg()), sim)
 
         assert authored.cfg.tensor_processors[0].isp_cfg.inputs["responsivity"] == 3.0
         assert spawned.cfg.tensor_processors[0].isp_cfg.inputs["exposureOffset"] == 2.0
@@ -120,12 +110,9 @@ def test_camera_isp_is_resolved_during_construction(caplog, monkeypatch):
         removed = [record.getMessage() for record in caplog.records if "runs without PPISP" in record.getMessage()]
         assert len(removed) == 1 and "/World/PlainCamera" in removed[0]
         assert cfg.tensor_processors[0].isp_cfg is CameraISPMode.AUTO_CAMERA
-        assert prim.GetAttribute("exposure").Get() == 2.0  # The default exposure keeps the authored value.
-        # Newton applies no camera exposure, so the deprecated path leaves it alone, as it did before.
-        assert spawned.cfg.exposure.mode == "default"
-        assert not has_neutral_exposure(sim.stage.GetPrimAtPath("/World/SpawnedCamera"))
-        assert rtx.cfg.exposure.mode == "neutral"
-        assert has_neutral_exposure(sim.stage.GetPrimAtPath("/World/RtxCamera"))
+        # Every renderer applies the camera's exposure, so the deprecated path neutralizes it.
+        assert spawned.cfg.exposure.mode == "neutral"
+        assert has_neutral_exposure(sim.stage.GetPrimAtPath("/World/SpawnedCamera"))
         assert discovered_plain.cfg.exposure.mode == "default" and discovered_plain.cfg.tensor_processors == []
         assert plain.GetAttribute("exposure").Get() == 2.0
         assert all(not camera.is_initialized for camera in (authored, spawned, without_isp))
@@ -143,8 +130,6 @@ def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
     from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
     from isaaclab_ppisp import PpispCfg, PpispProcessorCfg
 
-    from isaaclab.sensors.camera import ExposureCfg
-
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(device="cpu", physics=NewtonCfg())) as sim:
         # Construction authors USD and validates configs; this test does not render.
         monkeypatch.setattr(
@@ -155,10 +140,10 @@ def test_camera_async_ppisp_supports_explicit_and_legacy_configs(monkeypatch):
             renderer_cfg=OVRTXRendererCfg(async_rendering=True), exposure=ExposureCfg(mode="neutral"),
             tensor_processors=[PpispProcessorCfg(isp_cfg=PpispCfg())],
         )  # fmt: skip
-        explicit = instantiate(cfg)
+        explicit = instantiate(cfg, sim)
         legacy_cfg = replace(cfg, prim_path="/World/LegacyCamera", tensor_processors=[], isp_cfg=PpispCfg())
         with pytest.warns(FutureWarning, match="isp_cfg is deprecated"):
-            legacy = instantiate(legacy_cfg)
+            legacy = instantiate(legacy_cfg, sim)
         assert len(explicit.cfg.tensor_processors) == len(legacy.cfg.tensor_processors) == 1
         assert explicit.cfg.renderer_cfg.async_rendering and legacy.cfg.renderer_cfg.async_rendering
 
@@ -194,12 +179,12 @@ def _newton_cube_scene(device: str, num_envs: int, **camera_kwargs):
             renderer_cfg=NewtonWarpRendererCfg(enable_ambient_lighting=False, create_default_light=False),
             **camera_kwargs,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         camera = scene["camera"]
         sim.reset()
 
         def capture() -> np.ndarray:
-            sim.step(render=False)
+            sim.step(visualize=False)
             scene.update(sim.get_physics_dt())
             camera.update(sim.get_physics_dt(), force_recompute=True)
             return camera.data.output["rgb_hdr"].warp.numpy()

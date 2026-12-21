@@ -329,10 +329,10 @@ def run_simulator(sim, scene) -> None:
     sim_dt = sim.get_physics_dt()
     count = 0
     while keep_running(sim, count):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 
@@ -344,7 +344,7 @@ def main() -> None:
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg())
+        scene = InteractiveScene(create_scene_cfg(), sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
 

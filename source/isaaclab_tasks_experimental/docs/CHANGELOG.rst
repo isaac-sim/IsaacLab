@@ -3,6 +3,98 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the contact sensors of the MDP2 velocity tasks (ANYmal-B/C/D, A1, Cassie, G1 and H1) to sense
+  only the robot bodies with colliders, through the new ``contact_forces_on`` helper. The other bodies never reported a
+  contact. Code that indexes these sensors' buffers by position must look the bodies up by name.
+* **Breaking:** Removed ANYmal-D's ``undesired_contacts`` reward, and with it its log entry: its minimal colliders leave
+  the thighs without colliders, so the reward was always zero.
+* Changed the ``newton_kamino`` presets of ``Isaac-Cartpole-MDP2`` and ``Isaac-Cartpole-Camera-MDP2`` from LLTB to
+  LLTBRCM, the new Kamino SCC default.
+* Changed ``Isaac-Velocity-Flat-MicroDuck-MDP2`` to use the shared MDP2 root velocity, gravity, yaw tracking,
+  joint limit and orientation terms instead of local copies.
+* Changed the ``Isaac-Lift-Franka-MDP2``, ``Isaac-Lift-KukaAllegro-MDP2``, ``Isaac-Reach-Franka-MDP2`` and
+  ``Isaac-Reach-UR10-MDP2`` registrations to name themselves in ``pretrained_checkpoint_task``, so they keep their own
+  published checkpoints: those of the tasks they migrate do not fit their observations or robot settings.
+
+
+1.5.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``Isaac-Velocity-Flat-MicroDuck-MDP2`` task and RSL-RL preset to MDP2 with Newton MJWarp and OVPhysX.
+
+
+1.4.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed ``Isaac-Cartpole-Camera-MDP2`` to render the scene's distant light at the camera's default exposure, now
+  that Newton cameras apply it, instead of a dimmed light with neutral exposure.
+
+
+1.4.0 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``Isaac-Stack-Cube-Franka-MDP2``, the Franka stacking three cubes, trained with PPO from a sparse reward and
+  start states that the task's own generators sample for each stage of the stack, drawn by their recent success.
+* Added ``Isaac-Stack-Cube-Franka-Camera-MDP2``, the Franka stack with a CNN policy on fixed and wrist RGB images and a
+  critic on the full state, and an RSL-RL distillation agent that learns from a trained state policy.
+
+
+1.3.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``IsaacContrib-Velocity-Trail-AnymalD-MDP2``, velocity tracking with ANYmal D along the trail terrains of
+  :mod:`isaaclab_contrib.terrains`.
+* Added ``ovphysx`` physics presets to the MDP2 Lift and velocity tasks, with the values of their core counterparts.
+* Added MDP1's logs to the MDP2 tasks: ``Metrics/success_rate`` for each task, the velocity errors of the velocity
+  tasks, the pose errors of the Reach and Lift tasks, and the curricula of Reach and Lift under ``Curriculum/``.
+* Added camera images to ``Isaac-Cartpole-Camera-MDP2``, which the RSL-RL runner logs.
+* Added ``Isaac-Lift-SO101-MDP2``, the SO-101 arm lifting a 3 cm cube, with Newton MJWarp and OvPhysX presets.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Replaced the Lift task's ``adr_progress`` quantity with ``adr_fraction``, logged as ``Curriculum/adr``.
+* **Breaking:** Moved ``survival`` from the locomotion tasks' ``mdp`` to :data:`isaaclab_experimental.mdp2.mdp.survival`.
+* **Breaking:** Replaced the Reach task's ``action_rate_scale`` and ``joint_vel_scale`` quantities with
+  ``action_rate_weight`` and ``joint_vel_weight``, the weights of their penalties, logged as MDP1's
+  ``Curriculum/action_rate`` and ``Curriculum/joint_vel``. The penalties have a weight of 1.0 and these as scales.
+* **Breaking:** Changed ``Isaac-Lift-Franka-MDP2`` to lift one cube, observed through its pose, from a reset bank
+  without clearance checks, and to train for 2000 iterations. The heterogeneous objects, their point clouds and the
+  clearance checks of the reset bank are now ``Isaac-Lift-KukaAllegro-MDP2``'s own.
+* **Breaking:** Moved the lift tasks' start-state terms and clearance criteria to their ``reset`` module, and the point
+  cloud sampling to their ``mdp`` module. ``object_quat_b`` is now ``object_pose_b``, the object's position and
+  orientation, and ``object_ee_distance`` takes an ``offset`` in the bodies' frames and a ``no_contact_scale``.
+
+
+1.2.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Switched the MDP2 Cartpole and Cartpole Camera ``newton_kamino`` presets to split constraint coupling (SCC).
+  Revalidate policies trained with P-ADMM; use the original Isaac Lab and Newton revisions for exact reproduction.
+* Removed the ignored ``collision_group`` settings from task scenes.
+
+
 1.2.0 (2026-12-09)
 ~~~~~~~~~~~~~~~~~~
 

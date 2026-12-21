@@ -24,7 +24,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument("--sensor", choices=("imu", "pva"), required=True, help="Sensor update path to benchmark.")
 args_cli = parser.parse_args()
@@ -80,20 +79,20 @@ def main() -> None:
         else:
             scene_cfg.pva = PvaCfg(prim_path="{ENV_REGEX_NS}/Body")
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
         sensor = scene[args_cli.sensor]
 
         for _ in range(args_cli.warmup_steps):
-            sim.step(render=False)
+            sim.step(visualize=False)
             sensor.update(sim_dt, force_recompute=True)
         wp.synchronize_device(sim.device)
 
         synchronize_device = partial(wp.synchronize_device, sim.device)
         samples = collect_sensor_latency_samples(
             num_steps=args_cli.num_steps,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt, force_recompute=True),
             synchronize=synchronize_device,
         )

@@ -688,7 +688,8 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
-        is_rendering=True,
+        needs_visualization_step=True,
+        render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
     from isaaclab.visualizers import ImageView, ImageViewCfg
@@ -812,16 +813,9 @@ def test_newton_visualizer_logs_native_contacts_when_available(monkeypatch):
 
 
 def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
-    from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeGLVisualizer
-
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
-    visualizer = _make_newton_visualizer(
-        viewer,
-        state=state,
-        cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg(class_type=CoffeeGLVisualizer)),
-    )
-    visualizer.rendering = SimpleNamespace(draw=lambda viewer: viewer.events.append("coffee"))
+    visualizer = _make_newton_visualizer(viewer, state=state)
     points = wp.zeros(3, dtype=wp.vec3)
     indices = wp.zeros(3, dtype=wp.int32)
 
@@ -842,7 +836,7 @@ def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
     assert viewer.events == []
     visualizer.step(0.1)
 
-    assert viewer.events == ["begin_frame", "coffee", "log_state", "log_mesh", "end_frame"]
+    assert viewer.events == ["begin_frame", "log_state", "log_mesh", "end_frame"]
     assert viewer.logged_mesh == (
         "/surface",
         points,
@@ -890,6 +884,52 @@ def test_newton_gl_visualizer_logs_staged_mesh_while_paused(monkeypatch):
 
     assert viewer.events == ["begin_frame", "log_mesh", "end_frame"]
     assert viewer.logged_state is None
+
+
+def test_newton_scene_camera_view_refreshes_when_rendering_without_physics_step():
+    """A render-only loop, which never advances the physics step, still shows the scene camera's new pixels."""
+    viewer = _Viewer()
+    cameras = [SceneCameraCfg(prim_path="/Camera"), PerspectiveCameraCfg()]
+    visualizer = _make_newton_visualizer(
+        viewer, cfg=VisualizerCfg(cameras=cameras, enable_markers=False, backend=NewtonGLBackendCfg())
+    )
+    pixels = wp.zeros((1, 4, 6, 3), dtype=wp.uint8, device="cpu")
+    view = visualizer.current_image_view
+    view.cfg.source = "/Camera"
+    view.camera = Mock(
+        cfg=SimpleNamespace(height=4, data_types=["rgb"]),
+        _data=SimpleNamespace(intrinsic_matrices=SimpleNamespace(torch=torch.eye(3)[None])),
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    visualizer._select_camera(0)
+
+    visualizer._render_frame()
+    pixels.fill_(200)  # the camera rendered again; the physics step count did not move
+    visualizer._sim.render_generation += 1
+    visualizer._render_frame()
+    assert viewer.logged_image[1].numpy()[0, 0, 0] == 200
+
+
+def test_newton_rtx_viewer_camera_renders_unless_the_scene_captured_it(monkeypatch):
+    """The window renders its own viewer camera each frame, except after a scene capture or while paused."""
+    visualizer = _make_newton_visualizer(_Viewer())
+    monkeypatch.setattr(type(visualizer), "rtx_rendering", property(lambda self: True))
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: False)
+    camera = visualizer.current_image_view.camera = Mock(_capture_count=3)
+    visualizer._presented_capture_count = 3
+
+    visualizer._refresh_live_rtx_view()  # nothing captured it since the last presented frame
+    camera._invalidate_buffers.assert_called_once()
+
+    camera._invalidate_buffers.reset_mock()
+    camera._capture_count = 4  # an eager scene update already rendered it
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
+
+    monkeypatch.setattr(visualizer, "is_training_paused", lambda: True)
+    visualizer._presented_capture_count = 4
+    visualizer._refresh_live_rtx_view()
+    camera._invalidate_buffers.assert_not_called()
 
 
 def test_newton_scene_camera_replaces_perspective_rendering(monkeypatch):
@@ -1018,7 +1058,7 @@ def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypat
             joint_positions[:, robot.find_joints("slider_to_cart")[0]] += 1.0
             robot.write_joint_state_to_sim_index(position=joint_positions, velocity=torch.zeros_like(joint_positions))
             env.unwrapped.sim.forward()
-            env.unwrapped.sim.step(render=False)
+            env.unwrapped.sim.step(visualize=False)
             live = color._view.get_world_poses()[0].torch.clone()
             assert torch.all(torch.linalg.vector_norm(live - cached, dim=-1) > 0.5)
             torch.testing.assert_close(color.data.pos_w.torch, cached)
@@ -1075,7 +1115,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.get_physics_step_count = lambda: 0
     provider = visualizer._sim.get_scene_data_provider()
     fresh_poses = wp.full(1, wp.transform((1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0)), device="cpu")
-    visualizer._sim.is_rendering = False
+    visualizer._sim.needs_visualization_step = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
     provider.get_transforms = Mock(wraps=provider.get_transforms)
@@ -1168,10 +1208,10 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
         SimpleNamespace(sim=sim),
     )
 
-    assert not sim.is_rendering
+    assert not sim.needs_visualization_step
     for value in (10, 20, 30):
         pixels.fill_(value)
-        sim.step(render=False)
+        sim.step(visualize=False)
         frame = recorder._capture()
         recorder.step()
         assert recorder._capture() is frame
@@ -1340,7 +1380,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
         },
     )
     marker = newton_markers.NewtonVisualizationMarkers(cfg)
-    viewer = SimpleNamespace(device=device, world_offsets=None, log_mesh=Mock(), log_instances=Mock())
+    viewer = SimpleNamespace(device=device, model=Mock(), world_offsets=None, log_mesh=Mock(), log_instances=Mock())
     stream = torch.cuda.Stream(device=device) if torch.device(device).type == "cuda" else None
     with torch.cuda.stream(stream) if stream is not None else nullcontext():
         positions = torch.tensor([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], dtype=torch.float32, device=device)
@@ -1359,7 +1399,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
         )
     assert viewer.log_mesh.call_count == 2
     assert all(call.kwargs["normals"] is None and call.kwargs["uvs"] is None for call in viewer.log_mesh.call_args_list)
-    viewer = SimpleNamespace(device=device, world_offsets=None, log_mesh=Mock(), log_instances=Mock())
+    viewer = SimpleNamespace(device=device, model=Mock(), world_offsets=None, log_mesh=Mock(), log_instances=Mock())
     marker.render(viewer, None, 2)
     assert viewer.log_mesh.call_count == 2
     marker.set_visibility(False)
@@ -1374,7 +1414,7 @@ def test_marker_batches_preserve_selected_instances(device, marker_registry, mon
 
     # Exercise Rerun's batch-wide appearance contract with shared geometry and an inactive first slot.
     rerun = Mock(spec=newton_markers.ViewerRerun)
-    rerun.device, rerun.world_offsets = device, None
+    rerun.device, rerun.model, rerun.world_offsets = device, Mock(), None
     marker.visualize(positions, None, None, torch.tensor([1, 0, 3, 0], device=device))
     marker.render(rerun, None, 2)
     assert rerun.log_mesh.call_count == 2

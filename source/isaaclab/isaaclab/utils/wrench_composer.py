@@ -58,7 +58,8 @@ class WrenchComposer:
         - ``out_torque_b``: Composed torque [N·m] in body frame.
 
         Args:
-            asset: Asset to use.
+            asset: Asset whose counts, device and body poses the composer uses. The composer keeps only the
+                asset's data, so an asset that owns its composers is freed with its last reference.
             supports_world_at_com: Whether the consumer can apply a world-frame wrench at the body's
                 center of mass. When False, :meth:`get_forces_and_torques` always returns a body-frame
                 wrench. Defaults to False.
@@ -68,7 +69,7 @@ class WrenchComposer:
         self.num_envs = asset.num_instances
         self.num_bodies = asset.num_bodies
         self.device = asset.device
-        self._asset = asset
+        self._data = asset.data
         self._active = False
         self._dirty = False
         self._used = False
@@ -525,8 +526,8 @@ class WrenchComposer:
                 self._global_force_at_com_w,
                 self._local_force_b,
                 self._local_torque_b,
-                self._asset.data.body_com_pos_w,
-                self._asset.data.body_link_quat_w,
+                self._data.body_com_pos_w,
+                self._data.body_link_quat_w,
                 self._out_force_b,
                 self._out_torque_b,
             ],

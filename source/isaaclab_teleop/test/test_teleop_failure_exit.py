@@ -33,7 +33,6 @@ def entry_namespace(monkeypatch, runtime_namespace):
         "args_cli",
         "gym",
         "_resolve_cloudxr_env",
-        "has_kit",
         "create_teleop_device",
         "torch",
     ):
@@ -71,6 +70,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
             "args_cli": SimpleNamespace(
                 task="test-task",
                 device="cpu",
+                teleop_device="keyboard",
                 xr=False,
                 using_ovxr=False,
                 disable_external_cameras=True,
@@ -84,13 +84,12 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
                 )
             ),
             "_resolve_cloudxr_env": lambda *_args: None,
-            "has_kit": lambda: False,
             "create_teleop_device": Mock(side_effect=failure if stage == "device" else None, return_value=interface),
             "torch": SimpleNamespace(inference_mode=contextlib.nullcontext),
         }
     )
     cfg = SimpleNamespace(
-        isaac_teleop=SimpleNamespace(
+        isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(
             teleoperation_active_default=False,
             require_initial_bimanual_hand_tracking=False,
             action_conditioner=None,

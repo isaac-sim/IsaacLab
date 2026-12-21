@@ -4,7 +4,7 @@
 
 # Isaac Lab 3.1.0
 
-[![IsaacSim](https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg)](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)
+[![IsaacSim](https://img.shields.io/badge/IsaacSim-6.3.0-silver.svg)](https://docs.isaacsim.omniverse.nvidia.com/latest/index.html)
 [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](https://docs.python.org/3/whatsnew/3.12.html)
 [![Linux platform](https://img.shields.io/badge/platform-linux--64-orange.svg)](https://releases.ubuntu.com/22.04/)
 [![Windows platform](https://img.shields.io/badge/platform-windows--64-orange.svg)](https://www.microsoft.com/en-us/)
@@ -14,7 +14,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-yellow.svg)](https://opensource.org/license/apache-2-0)
 
 
-For workflows that use Isaac Sim, this branch targets Isaac Sim 6.2. For installation instructions, see the
+For workflows that use Isaac Sim, this branch targets Isaac Sim 6.3. For installation instructions, see the
 [Isaac Lab documentation](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html).
 
 **Isaac Lab** is a GPU-accelerated, open-source framework designed to unify and simplify robotics research workflows,
@@ -69,8 +69,9 @@ Isaac Sim versions.
 
 | Isaac Lab Version             | Isaac Sim Version         |
 | ----------------------------- | ------------------------- |
+| `release/3.1.0` branch        | Isaac Sim 6.3             |
 | `release/3.0.0` branch        | Isaac Sim 6.2             |
-| `main` branch                 | Isaac Sim 6.2             |
+| `main` branch                 | Isaac Sim 6.3             |
 | `v3.0.0-EA` tag               | Isaac Sim 6.1             |
 | `v3.0.0-beta2` tag            | Isaac Sim 6.0             |
 | `v2.3.X`                      | Isaac Sim 4.5 / 5.0 / 5.1 |

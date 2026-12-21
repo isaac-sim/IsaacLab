@@ -25,7 +25,6 @@ from collections.abc import Callable
 
 import gymnasium as gym
 import torch
-from isaaclab_isaacsim.renderers import IsaacRtxRendererGlobalSettingsCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.cli import load_external_tasks
@@ -33,7 +32,6 @@ from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.string import string_to_callable
-from isaaclab.utils.version import has_kit
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.core.lift import mdp
@@ -51,6 +49,7 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
+from ._instruction_display import log_teleop_controls
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
@@ -173,7 +172,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
     # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher; this selects a camera-rendering experience that provides RTX/DLSS support.
+    # the launcher.
     # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
     args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:
@@ -330,13 +329,6 @@ def run_teleoperation(  # noqa: C901
     presentation = None
     shutdown_signals = OvxrShutdownSignals()
     try:
-        # Apply the RTX/DLSS global settings when Kit runs an RTX render pipeline (Kit visualizer
-        # or external cameras).
-        if has_kit() and (not args_cli.disable_external_cameras or args_cli.kit_visualizer):
-            from isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils import apply_isaac_rtx_global_settings
-
-            apply_isaac_rtx_global_settings(IsaacRtxRendererGlobalSettingsCfg(antialiasing_mode="DLSS"))
-
         if args_cli.using_ovxr:
             presentation = OvxrPresentation.prepare(
                 env_cfg,
@@ -461,9 +453,9 @@ def run_teleoperation(  # noqa: C901
         action_validator = env_cfg.isaac_teleop.action_validator if use_isaac_teleop else None
         action_state: dict = {}
 
-        if use_isaac_teleop:
+        if use_isaac_teleop and not args_cli.using_ovxr:
             # the device reads these from the focused visualizer window
-            print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+            log_teleop_controls(teleop_cfg)
 
         def run_loop():
             """Inner function to run the teleop loop with access to nonlocal variables."""

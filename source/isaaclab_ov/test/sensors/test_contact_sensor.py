@@ -342,7 +342,7 @@ def test_first_transition_with_aged_clock(device):
             track_friction_forces=False,
             filter_prim_paths_expr=[],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
 
         sensor: ContactSensor = scene["contact_sensor"]
@@ -450,7 +450,7 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
             update_period=0.0,
             filter_prim_paths_expr=["{ENV_REGEX_NS}/Cube_.*", "{ENV_REGEX_NS}/Cube_1"],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         # Play the simulation
         if missing_filter:
@@ -489,13 +489,10 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-@pytest.mark.parametrize("filter_collisions", [False, True])
-def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
+def test_heterogeneous_clone_contact_report_order(device):
     """Shared GPU and owned CPU reporters retain numeric environment order and variant forces."""
     with _ovphysx_sim_context(device=device, dt=0.01) as sim:
-        cfg = ContactSensorSceneCfg(
-            num_envs=12, env_spacing=2.0, lazy_sensor_update=False, filter_collisions=filter_collisions
-        )
+        cfg = ContactSensorSceneCfg(num_envs=12, env_spacing=2.0, lazy_sensor_update=False)
         cfg.terrain = FLAT_TERRAIN_CFG.replace(prim_path="/World/ground")
         cfg.shape = CUBE_CFG.replace(prim_path="{ENV_REGEX_NS}/Object")
         cfg.shape.spawn = sim_utils.MultiAssetSpawnerCfg(
@@ -522,7 +519,7 @@ def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
             track_pose=True,
             filter_prim_paths_expr=["{ENV_REGEX_NS}/Support", "/World/ground/.*", "/World/envs/env_0/Object"],
         )
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         if device.startswith("cuda"):
             from isaaclab_ov.stage import OvstageBackendCfg
 
@@ -594,7 +591,7 @@ def test_multi_body_per_sensor_indexing(device, detail_mode):
             if detail_mode
             else [],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         contact_sensor: ContactSensor = scene["contact_sensor"]
 
@@ -717,7 +714,7 @@ def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names,
         _author_nested_chain("/World/envs/env_0/Robot")
 
         OvPhysxReplicateContext(sim).replicate(plan, (0,))
-        contact_sensor = ContactSensor(contact_sensor_cfg)
+        contact_sensor = ContactSensor(contact_sensor_cfg, sim)
         if filter_expr == "Robot":
             with pytest.raises(ValueError, match="matches no rigid bodies or static colliders"):
                 sim.reset()
@@ -743,6 +740,33 @@ def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names,
         assert net_forces.shape == (num_envs, len(body_names), 3)
 
 
+# The check reads only USD, so one device covers it.
+@pytest.mark.parametrize("device", ["cpu"])
+def test_warns_on_bodies_without_colliders(device):
+    """Warn about the bound bodies without an enabled collider, nested ones included, and only about those."""
+    with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=False) as sim:
+        stage = get_current_stage()
+        contact_sensor_cfg = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/[^/]*", update_period=0.0)
+        asset_cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot")
+        plan = cloner.clone_plan_from_env_0(cloner.CloneCfg(), (asset_cfg, contact_sensor_cfg), 2, 3.0)
+        UsdGeom.Xform.Define(stage, "/World/envs/env_0")
+        _author_nested_chain("/World/envs/env_0/Robot")
+        hip_geom = stage.GetPrimAtPath("/World/envs/env_0/Robot/pelvis/left_hip/geom")
+        UsdPhysics.CollisionAPI(hip_geom).CreateCollisionEnabledAttr(False)
+        # a body without contact reporting is not bound, so it is not named either
+        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/envs/env_0/Robot/marker").GetPrim())
+
+        OvPhysxReplicateContext(sim).replicate(plan, (0,))
+        contact_sensor = ContactSensor(contact_sensor_cfg, sim)
+        with pytest.warns(UserWarning, match="enabled collider") as record:
+            sim.reset()
+        messages = [str(w.message) for w in record if "enabled collider" in str(w.message)]
+        assert len(messages) == 1
+        assert "1 of 3 bodies" in messages[0]
+        assert "['/World/envs/env_0/Robot/pelvis/left_hip']" in messages[0]
+        assert contact_sensor.num_sensors == 3
+
+
 # Only USD authoring and the device-independent __str__ are checked, so one device covers them.
 @pytest.mark.parametrize("device", ["cpu"])
 def test_contact_sensor_threshold(device):
@@ -762,7 +786,7 @@ def test_contact_sensor_threshold(device):
             track_air_time=True,
             history_length=3,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         # Play the simulator
         sim.reset()
 
@@ -802,7 +826,7 @@ def test_lazy_sensor_reports_contact_loss(device):
             track_air_time=True,
             history_length=0,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
 
         sensor: ContactSensor = scene["contact_sensor"]
@@ -876,7 +900,7 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
             max_contact_data_count_per_prim=0,
             filter_prim_paths_expr=[scene_cfg.shape.prim_path],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
         sensor: ContactSensor = scene["contact_sensor"]
@@ -1002,8 +1026,8 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
 def test_invalid_contact_config(device, option, value):
     """Reject invalid detail options at construction, without spawning or starting physics."""
     options = {"filter_prim_paths_expr": ["/World/ground"], "track_contact_points": True, option: value}
-    with _ovphysx_sim_context(device=device), pytest.raises(ValueError, match=option):
-        ContactSensor(ContactSensorCfg(prim_path="/World/Cube", **options))
+    with _ovphysx_sim_context(device=device) as sim, pytest.raises(ValueError, match=option):
+        ContactSensor(ContactSensorCfg(prim_path="/World/Cube", **options), sim)
 
 
 ##
@@ -1049,7 +1073,7 @@ def _run_contact_sensor_test(
                 track_friction_forces=False,
                 filter_prim_paths_expr=[],
             )
-            scene = InteractiveScene(scene_cfg)
+            scene = InteractiveScene(scene_cfg, sim)
 
             # Play the simulation
             sim.reset()
@@ -1221,6 +1245,6 @@ def _perform_sim_step(sim: SimulationContext, scene: InteractiveScene, sim_dt: f
     # write data to simulation
     scene.write_data_to_sim()
     # simulate
-    sim.step(render=False)
+    sim.step(visualize=False)
     # update buffers at sim dt
     scene.update(dt=sim_dt)

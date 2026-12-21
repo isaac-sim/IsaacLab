@@ -61,8 +61,6 @@ add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
-# Camera sensors require the rendering extensions in headless and viewport-free launches.
-args_cli.enable_cameras = True
 
 """Rest everything follows."""
 
@@ -86,7 +84,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.camera import Camera
 
 
-def define_sensor() -> "Camera":
+def define_sensor(sim: sim_utils.SimulationContext) -> "Camera":
     """Defines the camera sensor to add to the scene."""
     # Setup camera sensor
     # In contrast to the ray-cast camera, we spawn the prim at these locations.
@@ -114,12 +112,12 @@ def define_sensor() -> "Camera":
         ),
     )
     # Create camera
-    camera = instantiate(camera_cfg)
+    camera = instantiate(camera_cfg, sim)
 
     return camera
 
 
-def design_scene() -> dict:
+def design_scene(sim: sim_utils.SimulationContext) -> dict:
     """Design the scene."""
     # Populate scene
     # -- Ground-plane
@@ -162,10 +160,10 @@ def design_scene() -> dict:
             spawn=shape_cfg,
             init_state=RigidObjectCfg.InitialStateCfg(pos=position),
         )
-        scene_entities[f"rigid_object{i}"] = RigidObject(cfg=obj_cfg)
+        scene_entities[f"rigid_object{i}"] = RigidObject(cfg=obj_cfg, sim=sim)
 
     # Sensors
-    camera = define_sensor()
+    camera = define_sensor(sim)
 
     # return the scene information
     scene_entities["camera"] = camera
@@ -272,9 +270,9 @@ def main():
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
         # Design scene
-        scene_entities = design_scene()
+        scene_entities = design_scene(sim)
         # Declare the standalone world so scene-data consumers can discover its geometry.
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play simulator
         sim.reset()
         # Now we are ready!

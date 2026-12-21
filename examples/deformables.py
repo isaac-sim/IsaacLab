@@ -134,8 +134,6 @@ OBJECT_CFGS = {
 class DeformablesSceneCfg(InteractiveSceneCfg):
     """Randomized deformable objects with ground and lighting."""
 
-    filter_collisions = False
-
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
     light = AssetBaseCfg(
         prim_path="/World/light", spawn=sim_utils.DomeLightCfg(intensity=3000.0, color=(0.75, 0.75, 0.75))
@@ -205,7 +203,7 @@ def run_simulator(sim: "sim_utils.SimulationContext", entities: dict[str, "Defor
     count = 0
 
     step_count = 0
-    # Step while a visualizer window is still open (or none exist, e.g. headless); works for kit and newton.
+    # Step while a visualizer window is still open (or none exist, e.g. headless).
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
         # reset
         if count % int(3.0 / sim_dt) == 0:
@@ -252,7 +250,7 @@ def main():
         sim.set_camera_view([4.0, 4.0, 3.0], [0.5, 0.5, 0.0])
 
         scene_cfg = DeformablesSceneCfg(num_envs=1, env_spacing=0.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         print("[INFO]: Setup complete...")
         run_simulator(sim, scene.deformable_objects)

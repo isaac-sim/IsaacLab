@@ -21,12 +21,10 @@ from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, reso
 
 from .deformable_object_data import DeformableObjectData
 from .kernels import (
-    compute_nodal_state_w,
     enforce_kinematic_targets,
-    gather_particles,
-    scatter_particles_state_vec6f_mask,
-    scatter_particles_vec3f_index,
-    scatter_particles_vec3f_mask,
+    gather_deformable_defaults,
+    scatter_particle_state,
+    scatter_particles,
     vec6f,
     write_nodal_kinematic_target_index,
     write_nodal_kinematic_target_mask,
@@ -34,6 +32,7 @@ from .kernels import (
 
 if TYPE_CHECKING:
     from isaaclab.assets.deformable_object.deformable_object_cfg import DeformableObjectCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -56,13 +55,14 @@ class DeformableObject(BaseDeformableObject):
     __backend_name__: str = "newton"
     """The name of the backend for the deformable object."""
 
-    def __init__(self, cfg: DeformableObjectCfg):
+    def __init__(self, cfg: DeformableObjectCfg, sim: SimulationContext):
         """Initialize the deformable object.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Register custom vec6f type for nodal state validation.
         self._DTYPE_TO_TORCH_TRAILING_DIMS = {**self._DTYPE_TO_TORCH_TRAILING_DIMS, vec6f: (6,)}
@@ -150,6 +150,34 @@ class DeformableObject(BaseDeformableObject):
     Operations - Write to simulation.
     """
 
+    def write_nodal_state_to_sim_index(
+        self,
+        nodal_state: torch.Tensor | wp.array | ProxyArray,
+        env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
+        full_data: bool = False,
+    ) -> None:
+        """Write positions and velocities together without splitting the state into Torch tensors."""
+        env_ids = self._resolve_env_ids(env_ids)
+        rows = self.num_instances if full_data else env_ids.shape[0]
+        if isinstance(nodal_state, ProxyArray):
+            nodal_state = nodal_state.warp
+        self.assert_shape_and_dtype(nodal_state, (rows, self._particles_per_body), vec6f, "nodal_state")
+        if isinstance(nodal_state, torch.Tensor):
+            nodal_state = wp.from_torch(nodal_state.contiguous(), dtype=vec6f)
+
+        for state in self._iter_particle_states():
+            wp.launch(
+                scatter_particle_state,
+                dim=(env_ids.shape[0], self._particles_per_body),
+                inputs=[nodal_state, env_ids, self._particle_offsets, full_data],
+                outputs=[state.particle_q, state.particle_qd],
+                device=self.device,
+            )
+
+        self._backend_manager._mark_particles_dirty()
+        self._invalidate_nodal_pos_cache()
+        self._invalidate_nodal_vel_cache()
+
     def write_nodal_pos_to_sim_index(
         self,
         nodal_pos: torch.Tensor | wp.array | ProxyArray,
@@ -179,7 +207,7 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_index,
+                scatter_particles,
                 dim=(env_ids.shape[0], self._particles_per_body),
                 inputs=[nodal_pos, env_ids, self._particle_offsets, full_data],
                 outputs=[state.particle_q],
@@ -218,7 +246,7 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_index,
+                scatter_particles,
                 dim=(env_ids.shape[0], self._particles_per_body),
                 inputs=[nodal_vel, env_ids, self._particle_offsets, full_data],
                 outputs=[state.particle_qd],
@@ -294,9 +322,9 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_state_vec6f_mask,
+                scatter_particle_state,
                 dim=(env_mask.shape[0], self._particles_per_body),
-                inputs=[nodal_state, env_mask, self._particle_offsets],
+                inputs=[nodal_state, env_mask, self._particle_offsets, True],
                 outputs=[state.particle_q, state.particle_qd],
                 device=self.device,
             )
@@ -327,9 +355,9 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_mask,
+                scatter_particles,
                 dim=(env_mask.shape[0], self._particles_per_body),
-                inputs=[nodal_pos, env_mask, self._particle_offsets],
+                inputs=[nodal_pos, env_mask, self._particle_offsets, True],
                 outputs=[state.particle_q],
                 device=self.device,
             )
@@ -359,9 +387,9 @@ class DeformableObject(BaseDeformableObject):
 
         for state in self._iter_particle_states():
             wp.launch(
-                scatter_particles_vec3f_mask,
+                scatter_particles,
                 dim=(env_mask.shape[0], self._particles_per_body),
-                inputs=[nodal_vel, env_mask, self._particle_offsets],
+                inputs=[nodal_vel, env_mask, self._particle_offsets, True],
                 outputs=[state.particle_qd],
                 device=self.device,
             )
@@ -474,28 +502,22 @@ class DeformableObject(BaseDeformableObject):
         # Defaults use the same asset-local selection as data reads, not the whole model.
         shape = (self._num_instances, self._particles_per_body)
         default_nodal_state_w = wp.empty(shape, dtype=vec6f, device=self.device)
-        wp.launch(
-            compute_nodal_state_w,
-            dim=shape,
-            inputs=[self._data.nodal_pos_w.warp, wp.zeros(shape, dtype=wp.vec3f, device=self.device)],
-            outputs=[default_nodal_state_w],
-            device=self.device,
-        )
         self._data.default_nodal_state_w = ProxyArray(default_nodal_state_w)
-        model = self._backend_manager.backend.model
+        backend = self._backend_manager.backend
         self._default_particle_inv_mass = wp.empty(shape, dtype=wp.float32, device=self.device)
         self._default_particle_flags = wp.empty(shape, dtype=wp.int32, device=self.device)
-        for source, default in (
-            (model.particle_inv_mass, self._default_particle_inv_mass),
-            (model.particle_flags, self._default_particle_flags),
-        ):
-            wp.launch(
-                gather_particles,
-                dim=shape,
-                inputs=[source, self._particle_offsets],
-                outputs=[default],
-                device=self.device,
-            )
+        wp.launch(
+            gather_deformable_defaults,
+            dim=shape,
+            inputs=[
+                self._particle_offsets,
+                backend.state_0.particle_q,
+                backend.model.particle_inv_mass,
+                backend.model.particle_flags,
+            ],
+            outputs=[default_nodal_state_w, self._default_particle_inv_mass, self._default_particle_flags],
+            device=self.device,
+        )
 
         self._data.nodal_kinematic_target = ProxyArray(
             wp.full(shape, value=wp.vec4f(0.0, 0.0, 0.0, 1.0), device=self.device)

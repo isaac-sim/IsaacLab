@@ -180,7 +180,7 @@ class LeappDeploymentEnv:
             torch.cuda.set_device(self.sim.device)
 
         with use_stage(self.sim.stage):
-            self.scene = InteractiveScene(cfg.scene)
+            self.scene = InteractiveScene(cfg.scene, self.sim)
         with use_stage(self.sim.stage):
             self.sim.reset()
         self.scene.update(dt=self.physics_dt)
@@ -211,11 +211,6 @@ class LeappDeploymentEnv:
             len(self._input_mapping),
             len(self._output_mapping),
         )
-
-        if self.sim.has_gui and getattr(self.cfg, "ui_window_class_type", None) is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
 
     # ── Properties ────────────────────────────────────────────────
 
@@ -372,13 +367,13 @@ class LeappDeploymentEnv:
         # If RTX sensors are present, rerender after reset to refresh their outputs.
         if self.has_rtx_sensors and getattr(self.cfg, "num_rerenders_on_reset", 0) > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         if getattr(self.cfg, "wait_for_textures", False) and self.has_rtx_sensors:
             assets_loading = getattr(self.sim.backend_manager, "assets_loading", None)
             if callable(assets_loading):
                 while assets_loading():
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         self.inference.reset()
 
@@ -415,13 +410,13 @@ class LeappDeploymentEnv:
         self._write_outputs(outputs)
 
         # 6. Decimation loop
-        is_rendering = self.sim.is_rendering
+        needs_visualization_step = self.sim.needs_visualization_step
         for _ in range(self.cfg.decimation):
             self._sim_step_counter += 1
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
+            self.sim.step(visualize=False)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt)
 
         return outputs
@@ -436,6 +431,4 @@ class LeappDeploymentEnv:
                 del self.event_manager
             del self.scene
             self.sim.clear_instance()
-            if self._window is not None:
-                self._window = None
             self._is_closed = True

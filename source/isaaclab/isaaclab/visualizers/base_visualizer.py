@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 import warp as wp
+from typing_extensions import deprecated
 
 from ..utils import validate
 from ..utils.backend_utils import FactoryBase
@@ -143,7 +144,7 @@ class BaseVisualizer(ABC):
                     depth_range=(self.cfg.streaming_depth_min, self.cfg.streaming_depth_max),
                 )  # fmt: skip
                 view = sim.get_or_create_backend(view_cfg, camera=camera)
-            if self.cfg.backend.visualizer_type in ("newton", "kit"):
+            if self.cfg.backend.visualizer_type == "newton":
                 view.aspect = self.cfg.window.size[0] / self.cfg.window.size[1]
             self._image_views.append(view)
         self.current_image_view = next((view for view in self._image_views if view.camera is not None), None)
@@ -333,7 +334,7 @@ class BaseVisualizer(ABC):
         self._live_plot_sources = [DirectScalarLivePlots(name, group) for name, group in (scalars or {}).items()]
         for name, mgr in managers.items():
             # Skip managers that have no active terms — they contribute nothing to plots
-            # and would create empty panels in Rerun, Viser, and the Kit live-plot window.
+            # and would create empty panels in Newton, Rerun, and Viser.
             active = mgr.active_terms
             if not (any(active.values()) if isinstance(active, dict) else active):
                 continue
@@ -361,9 +362,8 @@ class BaseVisualizer(ABC):
     def pumps_app_update(self) -> bool:
         """Whether this visualizer calls omni.kit.app.get_app().update() in step().
 
-        Returns True for visualizers (e.g. KitVisualizer) that already pump the Kit
-        app loop, so SimulationContext.render() can skip its own app.update() call
-        and avoid double-rendering.
+        :meth:`~isaaclab.sim.SimulationContext.step_visualization` uses this flag to skip
+        these visualizers when app pumping is disabled.
         """
         return False
 
@@ -375,13 +375,14 @@ class BaseVisualizer(ABC):
         """
         return self._env_ids
 
-    def get_rendering_dt(self) -> float | None:
-        """Get rendering time step.
-
-        Returns:
-            Rendering time step override, or ``None`` to use interface default.
-        """
+    def get_visualization_dt(self) -> float | None:
+        """Get visualizer time step."""
         return None
+
+    @deprecated("BaseVisualizer.get_rendering_dt() is deprecated. Use BaseVisualizer.get_visualization_dt() instead.")
+    def get_rendering_dt(self) -> float | None:
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        return self.get_visualization_dt()
 
     def set_camera_view(self, eye: tuple, target: tuple) -> None:
         """Set camera view position.
@@ -439,7 +440,7 @@ class BaseVisualizer(ABC):
         """
         parsed_url = urlparse(viewer_url)
         visualizer_label = visualizer_name.removesuffix("Visualizer").lower()
-        title = f" {visualizer_label} (listening *:{parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
+        title = f" {visualizer_label} (port {parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
         label = "URL"
         label_width = len(label)
         value_width = max(len(viewer_url), len(title) + 2, 21)

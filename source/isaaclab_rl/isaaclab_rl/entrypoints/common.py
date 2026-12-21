@@ -37,6 +37,7 @@ from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.images import make_camera_output_grid, normalize_camera_output_for_display
 from isaaclab.utils.io import dump_yaml
+from isaaclab.utils.module import preserve_attribute
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,6 @@ RUN_MANIFEST_FILENAME = "run.json"
 RUN_MANIFEST_VERSION = 1
 CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
-_MISSING = object()
 _PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
 _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
@@ -52,27 +52,6 @@ _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 """
 Scoped global state.
 """
-
-
-@contextmanager
-def preserve_attribute(target: object, name: str) -> Iterator[None]:
-    """Restore an attribute after a scoped operation.
-
-    The attribute is deleted on exit when it did not exist before entering the context.
-
-    Args:
-        target: Object containing the attribute.
-        name: Name of the attribute to restore.
-    """
-    previous = getattr(target, name, _MISSING)
-    try:
-        yield
-    finally:
-        if previous is _MISSING:
-            if hasattr(target, name):
-                delattr(target, name)
-        else:
-            setattr(target, name, previous)
 
 
 @contextmanager
@@ -174,7 +153,7 @@ def add_video_args(parser: argparse.ArgumentParser, *, action: str) -> None:
         metavar="SOURCE",
         help=(
             f"Record videos during {action}. SOURCE defaults to 'viz': the first capture-capable visualizer --viz"
-            " selects, else a headless newton. 'viz:<type>' (kit, newton) records from that"
+            " selects, else a headless newton. 'viz:<type>' (newton) records from that"
             " visualizer (a bare type is shorthand for 'viz:<type>'), added headless when --viz does not select it;"
             " 'sensor:<name>[:<channel>]' records from a scene camera. Recorders declared in the environment config"
             " take precedence."
@@ -526,8 +505,7 @@ def _renderer_name(env_cfg: Any) -> str | None:
 
     Only configs whose class declares ``renderer_cfg`` are read. Probing every attribute with
     :func:`getattr` instead would resolve lazily evaluated config values, notably the
-    ``ResolvableString`` class handles, which imports Kit modules before
-    :class:`~isaaclab_isaacsim.app.KitLauncher` starts and breaks the Isaac Sim runtime.
+    ``ResolvableString`` class handles, and trigger optional backend imports.
     """
     for container in (env_cfg, getattr(env_cfg, "scene", None)):
         for value in vars(container).values() if container is not None else ():
@@ -608,7 +586,7 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
 
     Args:
         library: RL library name.
-        task: Gym task id; namespaces are ignored.
+        task: Gym task id; namespaces are ignored. An MDP2 task plays the checkpoint of the task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint.
@@ -620,13 +598,14 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
         get_published_pretrained_checkpoint,
     )
 
     backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
     return get_published_pretrained_checkpoint(
         library,
-        normalize_task_name(task),
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
         *backend_names,
         agent_variant=get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
     )
@@ -644,7 +623,8 @@ def resolve_play_checkpoint(
     Args:
         checkpoint: Local or Nucleus checkpoint path.
         framework: RL library name.
-        task: Gym task id; namespaces are ignored for published lookups.
+        task: Gym task id; namespaces are ignored for published lookups. An MDP2 task plays the checkpoint of the
+            task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint. Requires :paramref:`env_cfg`.
@@ -661,6 +641,7 @@ def resolve_play_checkpoint(
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
         get_published_pretrained_checkpoint,
     )
 
@@ -672,7 +653,10 @@ def resolve_play_checkpoint(
         if agent is not None:
             agent_variant = get_pretrained_checkpoint_agent_variant(framework, agent, env_cfg)
     path = get_published_pretrained_checkpoint(
-        framework, normalize_task_name(task), *backend_names, agent_variant=agent_variant
+        framework,
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
+        *backend_names,
+        agent_variant=agent_variant,
     )
     if path is None:
         raise FileNotFoundError(

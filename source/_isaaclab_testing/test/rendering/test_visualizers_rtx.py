@@ -95,7 +95,7 @@ def test_newton_rtx_mpm_points_follow_world_state():
     scene_cfg = ParticleSceneCfg(num_envs=1, env_spacing=0.0)
     with launch_simulation(SimpleNamespace(sim=cfg, scene=scene_cfg), {"visualizer": ["newton"]}):
         sim = SimulationContext(cfg)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         fluid, visualizer = scene["fluid"], sim.visualizers[0]
         for _ in range(3):
@@ -108,7 +108,7 @@ def test_newton_rtx_mpm_points_follow_world_state():
             fluid.write_particle_state_to_sim_index(state)
             # Allow Newton's in-flight perspective frame to complete at each held pose.
             for _ in range(3):
-                sim.step(render=False)
+                sim.step(visualize=False)
                 scene.update(sim.get_physics_dt())
                 pixels = visualizer.render_rgb_array()
             color = pixels.astype(np.int16)
@@ -146,9 +146,9 @@ def test_directly_spawned_camera_drives_rtx_window():
     with launch_simulation(sim_cfg, {"visualizer": ["newton"], "device": "cuda:0"}):
         sim = sim_utils.SimulationContext(sim_cfg)
         with ReplicateSession((target_cfg, light_cfg, camera_cfg), num_clones=3, env_spacing=0.0):
-            instantiate(target_cfg)
-            instantiate(light_cfg)
-            camera = instantiate(camera_cfg)
+            instantiate(target_cfg, sim)
+            instantiate(light_cfg, sim)
+            camera = instantiate(camera_cfg, sim)
         sim.reset()
         visualizer = sim.visualizers[0]
         assert visualizer.current_image_view.camera is camera
@@ -357,7 +357,7 @@ def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lig
     ]
     with launch_simulation(cfg, {"visualizer": ["newton"], "device": "cuda:0"}):
         sim = SimulationContext(cfg.sim)
-        scene = instantiate(cfg.scene)
+        scene = instantiate(cfg.scene, sim)
         sim.reset()
         visualizer = sim.visualizers[0]
         camera = scene["camera"]
@@ -372,7 +372,7 @@ def test_newton_rtx_scene_sky_and_background_override(tmp_path, monkeypatch, lig
         origin = scene.env_origins[0].cpu().numpy()
         visualizer.set_camera_view(origin + (0.0, -6.0, 2.0), origin + (0.0, -2.0, 2.0))
         for _ in range(40):
-            sim.step(render=False)
+            sim.step(visualize=False)
             pixels = visualizer.render_rgb_array()
         background = pixels[8:24, 8:24].mean(axis=(0, 1))
         color = pixels[56:72, 56:72].mean(axis=(0, 1))

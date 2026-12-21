@@ -13,6 +13,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import MISSING, mdp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -39,6 +40,16 @@ feet = contact_forces.bodies(".*_foot")
 base_contact = contact_forces.bodies("base")
 
 
+def contact_forces_on(bodies: str) -> ContactSensorCfg:
+    """The velocity tasks' contact sensor on the robot bodies whose names match ``bodies``.
+
+    Pass a pattern that matches only the bodies with colliders: the others never report a contact.
+    """
+    return ContactSensorCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/Robot/{bodies}", history_length=3, track_air_time=True, update_period=SIM_DT
+    )
+
+
 @configclass
 class FlatVelocitySceneCfg(InteractiveSceneCfg):
     terrain = TerrainImporterCfg(
@@ -47,14 +58,14 @@ class FlatVelocitySceneCfg(InteractiveSceneCfg):
         physics_material=GROUND_MATERIAL,
     )
     robot: ArticulationCfg = MISSING
-    contact_forces = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/[^/]*", history_length=3, track_air_time=True, update_period=SIM_DT
-    )
+    contact_forces = contact_forces_on("[^/]*")
     sky_light = AssetBaseCfg(prim_path="/World/skyLight", spawn=sim_utils.DomeLightCfg(intensity=750.0))
 
 
 @configclass
 class FlatVelocityPhysicsCfg(PresetCfg):
+    ovphysx: OvPhysxCfg = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
+
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=65,
@@ -74,6 +85,12 @@ def _without_pushes(task: mdp2.TaskCfg) -> mdp2.TaskCfg:
     return replace(task, events={**task.events, "push_robot": None}, subtasks=subtasks)
 
 
+VELOCITY_ERROR_INPUTS = {
+    "command": mdp2.commands.base_velocity,
+    "root_link_pose_w": robot.root_link_pose_w,
+    "root_com_vel_w": robot.root_com_vel_w,
+}
+
 VELOCITY_TASK = mdp2.TaskCfg(
     actions={
         "joint_pos": mdp2.DirectAction(robot.joint_pos_target, scale=0.25, offset=robot.default_joint_pos),
@@ -92,6 +109,26 @@ VELOCITY_TASK = mdp2.TaskCfg(
                 "rel_heading_envs": 1.0,
                 "heading_control_stiffness": 0.5,
             },
+        ),
+    },
+    quantities={
+        "lin_vel_xy_error": mdp2.Quantity(mdp.lin_vel_xy_command_error, inputs=VELOCITY_ERROR_INPUTS),
+        "ang_vel_z_error": mdp2.Quantity(mdp.ang_vel_z_command_error, inputs=VELOCITY_ERROR_INPUTS),
+        "error_vel_xy": mdp2.Quantity(
+            mdp.episode_mean,
+            inputs={"value": mdp2.quantities.lin_vel_xy_error},
+            record="Metrics/base_velocity/error_vel_xy",
+        ),
+        "error_vel_yaw": mdp2.Quantity(
+            mdp.episode_mean,
+            inputs={"value": mdp2.quantities.ang_vel_z_error},
+            record="Metrics/base_velocity/error_vel_yaw",
+        ),
+        "success_rate": mdp2.Quantity(
+            mdp.below,
+            inputs={"first": mdp2.quantities.error_vel_xy, "second": mdp2.quantities.error_vel_yaw},
+            params={"first_max": 0.5, "second_max": 0.4},
+            record=True,
         ),
     },
     observations={
@@ -206,7 +243,7 @@ VELOCITY_TASK = mdp2.TaskCfg(
             mdp.randomize_rigid_body_material,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": robot, "body_ids": bodies},
-            params={"friction_range": (0.8, 0.8), "restitution_range": (0.0, 0.0)},
+            params={"friction_range": (0.8, 0.8), "restitution_range": (0.0, 0.0), "num_buckets": 64},
         ),
         "add_base_mass": mdp2.Event(
             mdp.randomize_rigid_body_mass,

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Global Kit RTX settings for Kit viewports, recording, livestreaming, and XR."""
+"""Global Kit RTX settings for Kit rendering and recording."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ class IsaacRtxRendererGlobalSettingsCfg:
     """Global Kit RTX settings.
 
     These settings are applied to Kit/RTX carb settings. They affect the process-global RTX renderer
-    used by Kit viewports, recording, livestreaming, and XR.
+    used by Kit rendering and recording.
     """
 
     enable_translucency: bool | None = None
@@ -89,10 +89,7 @@ class IsaacRtxRendererGlobalSettingsCfg:
     show_all_partitions_by_default: bool | None = None
     """Optionally show partitioned content in cameras without a partition token.
 
-    ``None`` preserves the launch-time setting. :class:`~isaaclab_isaacsim.app.KitLauncher`
-    enables the all-environment spectator view before RTX startup when the Kit
-    viewport is enabled or Kit visualization, recording, livestreaming, or XR is
-    requested. Environments must be spatially separated when this setting is enabled.
+    ``None`` preserves the launch-time setting. Environments must be spatially separated when this setting is enabled.
     """
 
     carb_settings: dict[str, Any] | None = None

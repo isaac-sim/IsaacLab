@@ -271,6 +271,8 @@ configuration. If none is available, the command exits with a message. Train the
 task locally and use ``latest`` or an explicit checkpoint path instead.
 Checkpoints are published for each library's default agent configuration. Multi-agent
 tasks publish SKRL MAPPO policies instead, so play them with ``--agent skrl_mappo_cfg_entry_point``.
+An MDP2 task, ``<task>-MDP2``, plays the checkpoint published for ``<task>``, the task it migrates,
+unless its observations or physics differ from that task's; :ref:`mdp2` lists those tasks.
 
 Maintainers can generate the preferred core-task checkpoint matrix with
 ``scripts/tools/train_and_publish_checkpoints.py``. Use ``--list --all --core``
@@ -433,10 +435,22 @@ The task and distillation configuration determine which observations are
 available to the teacher and student. Make sure the checkpoint was produced by
 a compatible teacher configuration.
 
-Tasks whose default agent is already a distillation runner, such as
-``Isaac-Velocity-Rough-G1-Depth-Student``, need only ``--checkpoint``; the
-:doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
-names its teacher task.
+``Isaac-Velocity-Rough-G1-Depth-Student`` uses a distillation runner by
+default, so it needs only ``--checkpoint``. Its teacher task is
+``Isaac-Velocity-Rough-G1-29DoF``, which saves checkpoints under
+``logs/rsl_rl/g1_rough_teacher/<run>/``:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl \
+       --task Isaac-Velocity-Rough-G1-29DoF
+
+   uv run isaaclab train --rl_library rsl_rl \
+       --task Isaac-Velocity-Rough-G1-Depth-Student \
+       --checkpoint logs/rsl_rl/g1_rough_teacher/<run>/model_<iteration>.pt
+
+The :doc:`G1 visual locomotion guide </source/policy_deployment/07_g1_sim2real/training_and_deploying_a_g1_visual_locomotion_policy>`
+continues this pipeline through export and deployment.
 
 skrl multi-agent training
 ~~~~~~~~~~~~~~~~~~~~~~~~~

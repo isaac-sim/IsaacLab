@@ -551,10 +551,10 @@ def run_simulator(sim, scene) -> None:
     count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or count < args_cli.max_steps):
         update_press(scene, count * sim_dt)
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         count += 1
 
 
@@ -567,7 +567,7 @@ def main() -> None:
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
         particle_count = sum(scene[name].particles_per_object for name in SPECIMEN_NAMES)

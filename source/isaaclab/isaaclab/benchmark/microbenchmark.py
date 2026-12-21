@@ -40,21 +40,23 @@ class _PhysicsDescriptor:
 
     package: str
     variant: str
+    components: frozenset[str]
 
 
 class MicrobenchmarkFactory:
     """Resolve exact physics variants and components to benchmark entrypoints."""
 
-    _PHYSICS = MappingProxyType(
-        {
-            "physx": _PhysicsDescriptor("isaaclab_isaacsim", "physx"),
-            "ovphysx": _PhysicsDescriptor("isaaclab_ov", "ovphysx"),
-            "newton_mjwarp": _PhysicsDescriptor("isaaclab_newton", "newton_mjwarp"),
-            "newton_kamino": _PhysicsDescriptor("isaaclab_newton", "newton_kamino"),
-        }
-    )
     _ASSET_COMPONENTS = frozenset({"articulation", "rigid_object", "rigid_object_collection"})
     _SENSOR_COMPONENTS = frozenset({"contact_sensor", "frame_transformer", "imu", "pva", "joint_wrench", "ray_caster"})
+    _ALL_COMPONENTS = _ASSET_COMPONENTS | _SENSOR_COMPONENTS
+    _PHYSICS = MappingProxyType(
+        {
+            "physx": _PhysicsDescriptor("isaaclab_isaacsim", "physx", _ASSET_COMPONENTS),
+            "ovphysx": _PhysicsDescriptor("isaaclab_ov", "ovphysx", _ALL_COMPONENTS),
+            "newton_mjwarp": _PhysicsDescriptor("isaaclab_newton", "newton_mjwarp", _ALL_COMPONENTS),
+            "newton_kamino": _PhysicsDescriptor("isaaclab_newton", "newton_kamino", _ALL_COMPONENTS),
+        }
+    )
 
     @classmethod
     def repository_root(cls) -> Path:
@@ -81,7 +83,7 @@ class MicrobenchmarkFactory:
         Returns:
             Sorted component names accepted by :meth:`build_command`.
         """
-        return tuple(sorted(cls._ASSET_COMPONENTS | cls._SENSOR_COMPONENTS))
+        return tuple(sorted(cls._ALL_COMPONENTS))
 
     def build_command(self, physics: str, component: str, passthrough_args: list[str]) -> MicrobenchmarkCommand:
         """Resolve one exact physics/component selection.
@@ -95,7 +97,7 @@ class MicrobenchmarkFactory:
             Child command for the selected workload.
 
         Raises:
-            ValueError: If the physics variant or component is unknown, or if
+            ValueError: If the physics variant or component is unknown, the pair is unsupported, or
                 :paramref:`passthrough_args` overrides the selected variant.
         """
         if any(arg == "--physics_variant" or arg.startswith("--physics_variant=") for arg in passthrough_args):
@@ -107,9 +109,15 @@ class MicrobenchmarkFactory:
             available = ", ".join(self.physics_variants())
             raise ValueError(f"Unknown physics variant '{physics}'. Available variants: {available}.") from exc
 
-        if component not in self._ASSET_COMPONENTS | self._SENSOR_COMPONENTS:
+        if component not in self._ALL_COMPONENTS:
             available = ", ".join(self.components())
             raise ValueError(f"Unknown component '{component}'. Available components: {available}.")
+
+        if component not in descriptor.components:
+            alternatives = " or ".join(
+                f"physics={name}" for name, desc in self._PHYSICS.items() if component in desc.components
+            )
+            raise ValueError(f"physics={physics} does not support {component}. Use {alternatives}.")
 
         group = "assets" if component in self._ASSET_COMPONENTS else "sensors"
         script_component = "imu_pva" if component in {"imu", "pva"} else component
@@ -131,11 +139,16 @@ class MicrobenchmarkFactory:
 def _create_parser(factory: MicrobenchmarkFactory, *, add_help: bool = True) -> argparse.ArgumentParser:
     """Create the top-level micro-benchmark parser."""
     variants = ", ".join(factory.physics_variants())
+    restrictions = "\n".join(
+        f"physics={name} supports only {', '.join(sorted(desc.components))}."
+        for name, desc in factory._PHYSICS.items()
+        if desc.components != factory._ALL_COMPONENTS
+    )
     components = ", ".join(factory.components())
     return argparse.ArgumentParser(
         prog="isaaclab microbenchmark",
         description="Run one component micro-benchmark with an exact physics variant.",
-        epilog=f"physics variants: {variants}\ncomponents: {components}",
+        epilog=(f"physics variants: {variants}\ncomponents: {components}\n{restrictions}"),
         formatter_class=argparse.RawTextHelpFormatter,
         add_help=add_help,
     )

@@ -40,7 +40,6 @@ class PhysicsCfg(PresetCfg):
         friction_offset_threshold=0.04,
         gpu_max_rigid_patch_count=10 * 2**15,
     )
-    physx = ovphysx
     default = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
@@ -233,8 +232,7 @@ class SpotPhysxEventCfg(SpotNewtonEventCfg, SpotStartupEventCfg):
 
 @configclass
 class SpotEventCfg(PresetCfg):
-    physx = SpotPhysxEventCfg()
-    ovphysx = physx
+    ovphysx = SpotPhysxEventCfg()
     default = ovphysx
     newton_mjwarp = SpotNewtonEventCfg()
 
@@ -388,6 +386,8 @@ class SpotFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         # switch robot to Spot-d
         self.scene.robot = replace(SPOT_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(body|.*_uleg|.*_lleg|.*_foot)"
 
         # terrain
         self.scene.terrain = TerrainImporterCfg(
@@ -395,7 +395,6 @@ class SpotFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
             terrain_type="generator",
             terrain_generator=COBBLESTONE_ROAD_CFG,
             max_init_terrain_level=COBBLESTONE_ROAD_CFG.num_rows - 1,
-            collision_group=-1,
             physics_material=PhysxRigidBodyMaterialCfg(
                 friction_combine_mode="multiply",
                 restitution_combine_mode="multiply",

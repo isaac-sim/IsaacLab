@@ -198,16 +198,14 @@ motion. Individual ``--surface_*`` options override the selected preset.
 
 The tutorial constructs ``newton.geometry.ParticleSurface`` after
 ``sim.reset()`` and passes it to ``ParticleSurfaceRenderer``. The simulation
-loop calls the renderer's ``update()`` before ``sim.render()`` so the viewers
+loop calls the renderer's ``update()`` before ``sim.step_visualization()`` so the viewers
 receive the mesh for the current particle state. See
 :ref:`newton-using-mpm` for this integration pattern.
 
 .. note::
 
    This tutorial selects Newton, with OpenGL or RTX rendering, for surface reconstruction.
-   Select ``--fluid_render_mode particles`` for Kit, Viser, or Rerun.
-   The shared ``ParticleSurfaceRenderer`` also supports Kit; see the teapot
-   example in :ref:`newton-using-mpm`.
+   Select ``--fluid_render_mode particles`` for Viser or Rerun.
 
 
 Comparing one-way and two-way coupling
@@ -222,8 +220,8 @@ Run the two-way comparison from a source checkout:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim --extra rsl-rl isaaclab example mpm-g1-coupling \
-     --coupling two_way --viz kit
+   uv run --extra rsl-rl isaaclab example mpm-g1-coupling \
+     --coupling two_way --viz newton
 
 Then repeat it with ``--coupling one_way``. Both modes let the robot displace
 particles. Two-way coupling returns particle reaction forces to the robot;
@@ -244,5 +242,5 @@ available in the installed package:
 
 .. code-block:: bash
 
-   uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling \
-     --coupling two_way --viz kit
+   uvx --torch-backend cu130 --from 'isaaclab[rsl-rl]' isaaclab example mpm-g1-coupling \
+     --coupling two_way --viz newton

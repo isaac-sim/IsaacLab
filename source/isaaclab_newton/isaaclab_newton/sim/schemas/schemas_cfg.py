@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import ClassVar, Literal
 
@@ -176,6 +177,35 @@ class MujocoJointCfg(JointDriveFragment):
     """
 
 
+@configclass
+class NewtonJointCfg(JointDriveFragment):
+    """``newton:*`` joint attributes for Newton from ``NewtonJointAPI``.
+
+    A single-namespace fragment (see :class:`~isaaclab.sim.schemas.SchemaFragment`) carrying the
+    joint-limit spring. Applied alongside :class:`~isaaclab.sim.schemas.UsdPhysicsDriveCfg` via
+    :func:`~isaaclab.sim.schemas.apply_joint_drive_properties`. A limit without these attributes uses
+    Newton's default spring.
+
+    .. note::
+        If the values are None, they are not modified.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton"
+    _usd_applied_schema: ClassVar[str | None] = "NewtonJointAPI"
+
+    limit_stiffness: float | None = None
+    """Stiffness of the joint-limit spring [N/m or N·m/deg].
+
+    ``inf`` requests a hard limit where the solver supports one. Written to ``newton:limitStiffness``.
+    """
+
+    limit_damping: float | None = None
+    """Damping of the joint-limit spring [N·s/m or N·m·s/deg].
+
+    Written to ``newton:limitDamping``.
+    """
+
+
 @deprecated_schema_cfg("[UsdPhysicsDriveCfg(...), PhysxJointCfg(...)] (and set ensure_drives_exist on the spawner cfg)")
 @configclass
 class NewtonJointDrivePropertiesCfg(JointDriveBaseCfg):
@@ -338,6 +368,52 @@ class NewtonCollisionCfg(CollisionFragment):
     ``newton:contactGap`` via ``NewtonCollisionAPI``. Set to ``-inf`` to use Newton's builder
     default. Range: [0, inf).
     """
+
+
+@configclass
+class MPMCollisionCfg(CollisionFragment):
+    """Per-shape MPM collider properties, authored before Newton imports and replicates the colliders.
+
+    Newton reads these attributes when it builds the model; values authored afterwards are ignored by the running
+    solver.
+
+    Each field is written to ``newton:mpm:collider_<field>`` and only affects MPM particles; rigid-body contacts
+    are unchanged. Every value must be finite and non-negative.
+
+    ``None`` writes nothing, like every other schema fragment, so an asset's authored value or Newton's own default
+    applies; each field documents that default. Newton marks "inherit" with a negative sentinel, which is not a
+    meaningful value to author, and zero is an explicit value, so ``None`` is the only default that changes nothing.
+
+    Compose with :class:`NewtonCollisionCfg` in a spawner's ``collision_props`` slot, or target existing
+    colliders with :func:`~isaaclab.sim.schemas.apply_collision_properties`. The builder carries these
+    attributes through cloning and finalization; solvers only consume them.
+    """
+
+    _usd_namespace: ClassVar[str | None] = "newton:mpm"
+    _usd_attribute_format: ClassVar[str | None] = "collider_{}"
+
+    margin: float | None = None
+    """Outward collision margin [m]. Unset, Newton uses the shape's rigid contact margin."""
+
+    friction: float | None = None
+    """Coulomb friction coefficient. Unset, Newton uses the shape's friction and friction mode."""
+
+    adhesion: float | None = None
+    """Adhesion [Pa]. Unset, Newton uses no adhesion."""
+
+    projection_threshold: float | None = None
+    """Penetration [m] allowed before particles are projected out. Unset, Newton scales it with the voxel size."""
+
+    def validate_config(self) -> None:
+        values = {
+            "margin": self.margin,
+            "friction": self.friction,
+            "adhesion": self.adhesion,
+            "projection_threshold": self.projection_threshold,
+        }
+        for name, value in values.items():
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise ValueError(f"MPMCollisionCfg.{name} must be finite and non-negative.")
 
 
 @deprecated_schema_cfg(
@@ -556,20 +632,10 @@ class NewtonSDFCollisionCfg(MeshCollisionFragment):
     generation from ``NewtonSDFCollisionAPI`` itself and ignores the token on such a collider.
 
     .. note::
-        These ``newton:sdf*`` / ``newton:hydroelastic*`` attributes are read by Newton's USD
-        importer starting in Newton 1.3.0 (which also detects the unregistered
-        ``NewtonSDFCollisionAPI`` token via the raw ``apiSchemas`` list-op). On older Newton builds
-        they are authored but inert.
-
-    .. note::
         If the values are None, they are not modified.
     """
 
     _usd_namespace: ClassVar[str | None] = "newton"
-    # ``NewtonSDFCollisionAPI`` is authored into the prim's ``apiSchemas`` listOp (matching the
-    # legacy ``NewtonSDFCollisionPropertiesCfg``). It is not a *registered* applied API schema in
-    # the current Newton build, so it does not appear in the composed ``GetAppliedSchemas()`` until
-    # the schema ships -- but it is authored, and Newton's importer reads the ``newton:*`` attrs.
     _usd_applied_schema: ClassVar[str | None] = "NewtonSDFCollisionAPI"
 
     sdf_max_resolution: int | None = None

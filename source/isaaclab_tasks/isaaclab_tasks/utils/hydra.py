@@ -194,13 +194,15 @@ class PresetCfg(_Resolved):
             default = rgb
     """
 
-    _aliases: ClassVar[dict[str, str]] = {}
+    _aliases: ClassVar[dict[str, str]] = {"physx": "ovphysx"}
+    """Names that select another field when the preset does not declare them. Subclasses extend this mapping."""
 
-    _quiet_aliases: ClassVar[frozenset[str]] = frozenset()
+    _quiet_aliases: ClassVar[frozenset[str]] = frozenset({"physx"})
+    """Names in :attr:`_aliases` that are alternative spellings, so selecting them does not warn."""
+
     _explicit_aliases: ClassVar[dict[str, str]] = {}
     """Names that select a field only when chosen explicitly, e.g. ``visualizer=NAME``, never by a global preset such
     as ``physics=NAME`` or ``presets=NAME``."""
-    """Names in :attr:`_aliases` that are alternative spellings, so selecting them does not warn."""
 
     _alias_messages: ClassVar[dict[str, str]] = {}
     """Warning texts that replace the default one for deprecated names in :attr:`_aliases`."""
@@ -648,7 +650,10 @@ def register_task(
             for path, fields in presets.items()
         }
         known_names = {name for fields in available.values() for name in fields}
-        normalized_names = {name: _normalize_preset_name(name, known_names) for name in unknown_presets}
+        normalized_names = {
+            name: _normalize_preset_name(name, known_names, PresetCfg._aliases, PresetCfg._quiet_aliases)
+            for name in unknown_presets
+        }
         unknown = set(normalized_names.values()) - known_names
         unavailable_typed_names = {
             normalized_names[name]
@@ -678,7 +683,7 @@ def register_task(
         f"{target.value}={name}"
         for target, names in requested_targets.items()
         for name in sorted(names)
-        if target not in typed_hits.get(_LEGACY_PRESET_ALIASES.get(name, name), ())
+        if target not in typed_hits.get(name, ())
     ]
     if missing:
         raise ValueError(
@@ -889,9 +894,6 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
     using the same logic that the CLI help-text renderer uses, so the returned
     view matches what ``--task=<name> --help`` shows at the command line.
 
-    This function is safe to call after :class:`~isaaclab_isaacsim.app.KitLauncher` has
-    booted (i.e. inside a running Isaac Sim session).
-
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).
 
@@ -956,7 +958,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
             warnings.filterwarnings("ignore", message="Selecting '.*' runs on Isaac Sim")
             env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg, {"livestream": 0})
+        validate_launch(env_cfg)
     except ValueError:
         return None
     return env_cfg
@@ -977,7 +979,7 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
 
     Each physics and renderer preset, or leaving that axis to the config, is crossed with each domain
     preset in turn. Every combination is resolved, validated with the env config's own checks, and
-    checked with :func:`~isaaclab.app.validate_launch` for a headless launch without livestreaming. Combinations
+    checked with :func:`~isaaclab.app.validate_launch` for a headless launch. Combinations
     that resolve to the same config, such as ``physics=physx`` and the backend it selects, are
     reported once, by their most explicit spelling.
 

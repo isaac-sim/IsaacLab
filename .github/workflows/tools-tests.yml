@@ -13,6 +13,7 @@ on:
       - "conftest.py"
       - "tools/*.py"
       - "tools/performance_regression/**"
+      - "docker/test/requirements.txt"
       - "tools/performance_regression_thresholds.json"
       # Shared CI action helpers and their co-located tests.
       - ".github/actions/_lib/**"
@@ -60,10 +61,17 @@ jobs:
           .github/actions/_lib/test_performance_workflow.py
           .github/actions/upload-omni-github-test-results/test_junit_to_omni_github_results.py -v --noconftest
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: false
 
       - name: Test performance comparisons
-        run: uv run --no-project --with-requirements tools/performance_regression/requirements.txt --with pytest
-          python -m pytest tools/performance_regression/test_compare.py tools/performance_regression/test_source_revision.py tools/performance_regression/pr_comparison.py -v --noconftest
+        run: |
+          venv="$(mktemp -d "${RUNNER_TEMP}/perf-tests.XXXXXX")"
+          uv venv --python 3.12 "$venv"
+          uv pip sync --require-hashes --only-binary :all: --python "$venv/bin/python" \
+            tools/performance_regression/requirements-ci.txt docker/test/requirements.txt
+          uv pip check --python "$venv/bin/python"
+          "$venv/bin/python" -m pytest -v --noconftest \
+            tools/performance_regression/test_compare.py tools/performance_regression/test_source_revision.py \
+            tools/performance_regression/pr_comparison.py

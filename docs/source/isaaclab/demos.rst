@@ -13,6 +13,14 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
+.. note::
+
+   The bundled Sharpa coffee and RJ45 demos have been removed. The robot
+   water-pouring demos remain deprecated. To reproduce a bundled run,
+   pin a source checkout to a revision that includes the demos, such as
+   `5c40dd797 <https://github.com/isaac-sim/IsaacLab/tree/5c40dd797baac01eb0dd3d0022eea6873db852d3>`__.
+   The regular kinematic ``teapot-fill`` demo remains supported.
+
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>
@@ -50,7 +58,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
                data-demo-physics="newton_mjwarp"
                data-demo-visualizers="newton,rerun,viser"
                data-demo-visualizers-newton-mjwarp="newton,rerun,viser"
-               data-demo-description="Animate an arm, biped, quadruped, dexterous hand, quadcopter, and rigid props in one deterministic scene.">
+               data-demo-description="Animate an arm, biped, quadruped, and dexterous hand alongside rigid props in one deterministic scene.">
          <img src="../../_static/demos/zoo.jpg" alt="Robots in the Isaac Lab Zoo demo" loading="lazy">
          <span>Zoo</span>
        </button>
@@ -85,7 +93,7 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="NIST" data-demo-id="nist"
-               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true"
+               data-demo-physics="newton_mjwarp,newton_steel"
                data-demo-visualizers="newton"
                data-demo-extras="ovrtx"
                data-demo-description="Assemble ten randomized NIST parts using an automatically downloaded TorchScript policy.">
@@ -94,8 +102,8 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </button>
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="Pick and Place" data-demo-id="pick-and-place"
-               data-demo-physics="" data-demo-fixed-physics="true" data-demo-visualizers="newton"
-               data-demo-extras="isaacsim,teleop"
+               data-demo-physics="newton_mjwarp" data-demo-fixed-physics="true" data-demo-visualizers="newton"
+               data-demo-extras="teleop"
                data-demo-description="Interactively pick up a cube with a parallel robot and place it on a target.">
          <img src="../../_static/demos/pick_and_place.jpg" alt="Interactive pick and place demo" loading="lazy">
          <span>Pick and Place</span>
@@ -126,18 +134,6 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <img src="../../_static/demos/teapot_fill.jpg" alt="Utah teapot pouring simulated water" loading="lazy">
          <span>Teapot Fill</span>
        </button>
-       <button type="button" class="demo-card" aria-pressed="false"
-               data-demo-name="Rizon–Sharpa Coffee" data-demo-id="rizon-sharpa-coffee"
-               data-demo-physics="newton_coupler" data-demo-fixed-physics="true"
-               data-demo-visualizers="newton"
-               data-demo-visualizers-newton-coupler="newton_rtx,newton"
-               data-demo-extras="ovrtx"
-               data-demo-args="--device cuda:0 --water"
-               data-demo-description="Scoop coffee with scripted IK, dissolve it into water and stir.">
-         <img src="../../_static/environment-previews/rizon_sharpa_coffee.jpg"
-              alt="Rizon and Sharpa hand scooping coffee beside a filled cup" loading="lazy">
-         <span>Rizon–Sharpa Coffee</span>
-       </button>
      </div>
        <aside class="admonition hint demo-command-note" data-demo-note="h1-locomotion" hidden>
          <p class="admonition-title">H1 locomotion</p>
@@ -147,13 +143,8 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        </aside>
        <aside class="admonition hint demo-command-note" data-demo-note="pick-and-place" hidden>
          <p class="admonition-title">Pick and place</p>
-         <p>Pick and place uses Isaac Capture keyboard controls on Linux. Its surface gripper requires Isaac Sim physics.</p>
+         <p>Pick and place uses Isaac Capture keyboard controls on Linux. Press N to center each head over its cube before lowering with E.</p>
        </aside>
-     <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
-       <p class="admonition-title">Coffee assets</p>
-       <p>Coffee props and the licensed Rizon/Sharpa robot bundle load from the Isaac Lab asset library.
-         See the demo README for asset-root overrides.</p>
-     </aside>
    </div>
 
 NIST peg insertion in the browser
@@ -252,7 +243,7 @@ Focused examples
          :width: 100%
          :alt: Three H2 Plus robots comparing cloth pulls in the Cloth Pull Challenge cantina.
 
-         Native Kit viewport with the three pull stations aligned and interior lighting enabled.
+         The three pull stations aligned, with interior lighting enabled.
 
       Three H2 Plus robots with SHARPA hands pull tablecloths at different speeds
       in the Cloth Pull Challenge cantina. Newton VBD simulates the cloth,
@@ -262,38 +253,3 @@ Focused examples
       .. code-block:: bash
 
          uv run isaaclab example tablecloth --device cuda:0
-
-      Newton is the default visualizer. For the Isaac Sim RTX viewport,
-      install the ``isaacsim`` extra and select ``--visualizer kit``.
-
-      .. code-block:: bash
-
-         uv run --extra isaacsim isaaclab example tablecloth --device cuda:0 --visualizer kit
-
-      Kit videos: `five-speed overview
-      <https://github.com/user-attachments/assets/6a22e791-ed3c-4488-9853-6e8afdbcbcc2>`__
-      and `wider-side grasp and pull
-      <https://github.com/user-attachments/assets/27ac0365-e862-4d60-bd85-51f585a580d5>`__.
-
-   .. grid-item-card:: Sharpa RJ45
-
-      .. _sharpa-rj45-example:
-
-      .. figure:: ../_static/examples/sharpa_rj45.jpg
-         :width: 100%
-         :alt: A SHARPA hand holding a green RJ45 connector at a GB300 switch port.
-
-         Kit preview with optional GB300 rack visuals.
-
-      A scripted Rizon 4s and SHARPA hand insert, release, regrasp and extract an
-      RJ45 connector in one continuous simulation. The non-RL manager-based
-      example uses native hydroelastic hand contact, a spring clip and a VBD cable.
-
-      .. code-block:: bash
-
-         uv run isaaclab example sharpa-rj45
-
-      The Newton visualizer displays one GB300 rack; ``--viz kit`` and a Newton window that starts in RTX
-      (``initial_renderer="rtx"``) load the full render-only data center without adding physics geometry.
-      Requires the external Rizon/SHARPA robot asset bundle; see the
-      :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.

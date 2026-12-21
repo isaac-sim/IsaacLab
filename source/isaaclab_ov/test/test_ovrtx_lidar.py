@@ -97,12 +97,8 @@ def test_lidar_scan_slot_count(overrides, expected):
 def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLidar:
     """Build a lidar without spawning a prim or renderer."""
     lidar = OVRTXLidar.__new__(OVRTXLidar)
-    lidar._initialize_handle = None
-    lidar._invalidate_initialize_handle = None
-    lidar._prim_deletion_handle = None
-    lidar._debug_vis_handle = None
     lidar._renderer = None
-    lidar._render_data = None
+    lidar._data_path = None
     lidar._parent_view = None
     lidar._is_global = is_global
     lidar._num_envs = num_envs
@@ -177,6 +173,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
                 elements_coords_type="SPHERICAL",
                 output_frame_of_reference="WORLD",
                 tiled_subsampling=0,
+                return_processing_mode="directDetector",
             ),
         )
 
@@ -190,6 +187,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRateHz").Get()) == (25.0, 2.0)
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:elementsCoordsType").Get() == "spherical"
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:outputFrameOfReference").Get() == "world"
+        assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:returnProcessingMode").Get() == "directDetector"
         assert prim.GetAttribute("omni:sensor:lidar:generic:wpm:tiledSubsampling").Get() == 1
     else:
         assert prim.GetTypeName() == "OmniLidar"
@@ -198,6 +196,7 @@ def test_spawn_lidar_authors_runtime_schema(monkeypatch, raw_version, harmonized
         assert tuple(prim.GetAttribute("omni:sensor:frameRate").Get()) == (25.0, 2.0)
         assert prim.GetAttribute("omni:sensor:LidarWpm:elementsCoordsType").Get() == "SPHERICAL"
         assert prim.GetAttribute("omni:sensor:LidarWpm:outputFrameOfReference").Get() == "WORLD"
+        assert prim.GetAttribute("omni:sensor:LidarWpm:returnProcessingMode").Get() == "directDetector"
         assert prim.GetAttribute("omni:sensor:LidarWpm:tiledSubSampling").Get() == 0
 
 
@@ -302,10 +301,10 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
     sim_cfg = sim_utils.SimulationCfg(physics=physics)
     sim_cfg.visualizer_cfgs = VisualizerCfg(headless=True)
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim.get_physics_dt())
         lidar = scene["lidar"]
         data = lidar.data
@@ -343,7 +342,7 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         pose = target.data.root_link_pose_w.torch.clone()
         pose[1, :3] += pose.new_tensor([0.3, 0.3, -0.3])
         target.write_root_pose_to_sim_index(root_pose=pose)
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim.get_physics_dt())
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()
@@ -397,7 +396,7 @@ def test_referenced_lidar_follows_authored_mount():
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         platform = scene["platform"]
@@ -472,7 +471,7 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
         )
 
     with sim_utils.build_simulation_context(sim_cfg=sim_utils.SimulationCfg(physics=OvPhysxCfg())) as sim:
-        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0))
+        scene = instantiate(SceneCfg(num_envs=2, env_spacing=8.0), sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         dt = sim.get_physics_dt()

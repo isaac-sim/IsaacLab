@@ -5,9 +5,7 @@
 
 """Benchmark the OVPhysX contact sensor update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_contact_sensor.py`` but
-runs kitless against the OVPhysX backend. Also times the blocking native
-normal and friction force reads in isolation.
+The native read timing covers the blocking reads of both normal and friction forces.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_contact_sensor.py --num_envs 4096
@@ -25,7 +23,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("ovphysx",),
     default_physics_variant="ovphysx",
-    add_device=True,
 )
 args_cli = parser.parse_args()
 
@@ -78,7 +75,7 @@ def main() -> None:
         scene_cfg = ContactSensorBenchmarkSceneCfg(
             num_envs=args_cli.num_envs, env_spacing=2.0, lazy_sensor_update=False
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

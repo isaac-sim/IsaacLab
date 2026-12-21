@@ -77,7 +77,7 @@ present in the scene, the rigid object prims are spawned at the locations ``/Wor
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
    :language: python
    :start-at: # Create separate groups called "Origin1", "Origin2", "Origin3"
-   :end-at: cone_object = RigidObject(cfg=cone_cfg)
+   :end-at: cone_object = RigidObject(cfg=cone_cfg, sim=sim)
 
 Since we want to interact with the rigid object, we pass this entity back to the main function. This entity
 is then used to interact with the rigid object in the simulation loop. In later tutorials, we will see a more
@@ -106,8 +106,8 @@ is defined in the **simulation world frame**, and not of their parent Xform prim
 engine only understands the world frame and not the parent Xform prim's frame. Thus, we need to transform
 desired state of the rigid object prim into the world frame before setting it.
 
-We use the :attr:`~isaaclab_isaacsim.assets.RigidObjectData.default_root_pose` and
-:attr:`~isaaclab_isaacsim.assets.RigidObjectData.default_root_vel` attributes of the rigid object's data
+We use the :attr:`~isaaclab.assets.BaseRigidObjectData.default_root_pose` and
+:attr:`~isaaclab.assets.BaseRigidObjectData.default_root_vel` attributes of the rigid object's data
 (``RigidObject.data``) to get the default root state of the spawned rigid object prims. This default state
 can be configured from the :attr:`assets.RigidObjectCfg.init_state` attribute, which we left as identity in this
 tutorial. We then randomize the translation of the root state and

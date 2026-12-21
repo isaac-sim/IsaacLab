@@ -22,9 +22,16 @@ on:
       - 'release/**'
   workflow_dispatch:
   workflow_call:
+    secrets:
+      NGC_API_KEY:
+        required: false
+      ISAACLAB_BLOB_READ_URL:
+        required: false
+      ISAACLAB_BLOB_URL:
+        required: false
     inputs:
       config_ref:
-        description: 'Git ref whose .github/workflows/config.yaml supplies the CI image pins'
+        description: 'Git ref whose .github/workflows/config.yaml supplies the CI configuration'
         required: false
         type: string
         default: ''
@@ -40,12 +47,7 @@ concurrency:
   # preserves the post-merge runs that ``github.event_name == 'pull_request'`` used to protect.
   cancel-in-progress: ${{ github.event.action == 'synchronize' || github.event.label.name == 'ci:run-docker' || github.event.label.name == 'ci:run-ovstage' }}
 
-permissions:
-  contents: read
-  actions: read
-  pull-requests: write
-  checks: write
-  issues: read
+permissions: {}
 
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
@@ -96,7 +98,6 @@ jobs:
       with:
         triggered-jobs-push: "Docker base + cuRobo build jobs + rendering-correctness-kitless + warp-cache-warm + ovrtx-cache-warm"
         triggered-jobs-pr: "Docker build jobs + all test-* matrix jobs"
-        # config.yaml changes can change the Docker base image.
         patterns: |
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
@@ -113,11 +114,11 @@ jobs:
           ^\.github/test-subsets/ :: CI test subset config
 
   config:
+    permissions:
+      contents: read
     name: Load Config
     runs-on: ubuntu-latest
     outputs:
-      isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
-      isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
       isaaclab_image_name: ${{ steps.load.outputs.isaaclab_image_name }}
       ovphysx_wheelhouse_image: ${{ steps.load.outputs.ovphysx_wheelhouse_image }}
       ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
@@ -136,15 +137,11 @@ jobs:
       run: |
         set -euo pipefail
         f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
         echo "isaaclab_image_name=$(yq -r .isaaclab_image_name "$f")" >> "$GITHUB_OUTPUT"
         echo "ovphysx_wheelhouse_image=$(yq -r '.ovphysx_wheelhouse_image // ""' "$f")" >> "$GITHUB_OUTPUT"
         echo "config_hash=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-    # NOTE: the default ci_image_tag formula is intentionally duplicated in
-    # arm-ci.yml's config job. Reusable x86 runs can select another repository
-    # and append a referenced-config identity; the independent ARM image cannot.
-    # Keep the shared ref/SHA portion in sync if either formula changes.
+    # Keep the ref/SHA portion in sync with arm-ci.yml. Reusable x86 runs can
+    # also select another repository and append a referenced-config identity.
     - id: image_tag
       shell: bash
       env:
@@ -218,6 +215,8 @@ jobs:
           return true;
 
   test-dockerfile-contract:
+    permissions:
+      contents: read
     name: dockerfile-contract
     runs-on: ubuntu-latest
     steps:
@@ -242,6 +241,8 @@ jobs:
 
   # Builds the kit-less CI image; repository ruleset 16056339 still requires this check name.
   build:
+    permissions:
+      contents: read
     name: Build Base Docker Image
     # Skipping every required check would let an untested PR merge.
     runs-on: ${{ fromJSON(needs.changes.outputs.activated == 'true' && '["self-hosted", "gpu"]' || '["ubuntu-latest"]') }}
@@ -265,6 +266,8 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
 
   build-curobo:
+    permissions:
+      contents: read
     name: Build cuRobo Docker Image
     runs-on: [self-hosted, gpu]
     needs: [changes, config]
@@ -283,12 +286,12 @@ jobs:
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
 
   test-isaaclab-tasks:
+    permissions:
+      contents: read
     name: isaaclab_tasks [1/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -315,6 +318,8 @@ jobs:
         container-name: isaac-lab-tasks-1-test
 
   test-isaaclab-tasks-2:
+    permissions:
+      contents: read
     name: isaaclab_tasks [2/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -341,6 +346,8 @@ jobs:
         container-name: isaac-lab-tasks-2-test
 
   test-isaaclab-tasks-3:
+    permissions:
+      contents: read
     name: isaaclab_tasks [3/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -367,6 +374,8 @@ jobs:
         container-name: isaac-lab-tasks-3-test
 
   test-isaaclab-core:
+    permissions:
+      contents: read
     name: isaaclab (core) [1/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -392,6 +401,8 @@ jobs:
         container-name: isaac-lab-core-1-test
 
   test-isaaclab-core-2:
+    permissions:
+      contents: read
     name: isaaclab (core) [2/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -417,6 +428,8 @@ jobs:
         container-name: isaac-lab-core-2-test
 
   test-isaaclab-core-3:
+    permissions:
+      contents: read
     name: isaaclab (core) [3/3]
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -443,6 +456,8 @@ jobs:
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-standalone-demos-kit:
+    permissions:
+      contents: read
     name: standalone demos (headless, Kit)
     runs-on: ubuntu-latest
     if: false
@@ -450,6 +465,8 @@ jobs:
     - run: "true"
 
   test-standalone-demos-non-kit:
+    permissions:
+      contents: read
     name: standalone demos (headless, non-Kit)
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -472,7 +489,9 @@ jobs:
         include-files: "test_standalone_scripts.py"
         standalone-script-scope: "demos"
         standalone-script-visualizer: "default"
-        test-k-expr: "test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor)"
+        test-k-expr: >-
+          (test_standalone_script_runs_cleanly and not (multi_mesh_raycaster or newton_raycast or raycaster_sensor))
+          or test_ppisp_camera_saves_processed_images or multi_mesh_raycaster_camera
         warp-cache: restore
         ovrtx-shader-cache: restore
         test-jobs: "4"
@@ -484,6 +503,8 @@ jobs:
   # process isolation and the same four-slot budget within each combined job.
   # RL stays separate because it installs extra dependencies the other suites do not need.
   test-isaaclab-rl:
+    permissions:
+      contents: read
     name: isaaclab_rl
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -500,12 +521,14 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_rl"
-        extra-pip-packages: "git+https://github.com/nvidia-isaac/leapp.git@e43b3645edf66f34217ecafd26a11e56f7ac7870 torchrl>=0.13"
+        extra-pip-packages: "leapp==0.9.0 torchrl>=0.13"
         warp-cache: restore
         test-jobs: "4"
         container-name: isaac-lab-rl-test
 
   test-isaaclab-visualizers:
+    permissions:
+      contents: read
     name: isaaclab_visualizers
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -528,6 +551,8 @@ jobs:
         container-name: isaac-lab-visualizers-test
 
   test-isaaclab-assets:
+    permissions:
+      contents: read
     name: isaaclab_assets
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -596,6 +621,8 @@ jobs:
       run: test "$RESULT" = success
 
   test-isaaclab-newton:
+    permissions:
+      contents: read
     name: isaaclab_newton
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -626,6 +653,8 @@ jobs:
     - run: "true"
 
   test-isaaclab-ov:
+    permissions:
+      contents: read
     name: isaaclab_ov
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -670,6 +699,8 @@ jobs:
         fi
 
   test-curobo:
+    permissions:
+      contents: read
     name: test-curobo
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -686,8 +717,6 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         dockerfile-path: docker/Dockerfile.curobo
         cache-tag: cache-curobo
         include-files: "test_curobo_planner_franka.py"
@@ -711,6 +740,8 @@ jobs:
   # No contributed environment needs cuRobo, so this job uses the base image and
   # does not wait for the cuRobo image build.
   test-contrib-environments:
+    permissions:
+      contents: read
     name: test-contrib-environments
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -729,8 +760,9 @@ jobs:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         include-files: >-
           test_contrib_environments_kitless.py,
-          test_video_recording.py
-        extra-uv-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5"
+          test_video_recording.py,
+          test_convert_dataset.py
+        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0 pyarrow"
         warp-cache: restore
         ovrtx-shader-cache: restore
         # Keep the shared GPU to one two-worker test file at a time.
@@ -739,6 +771,8 @@ jobs:
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-rendering-correctness:
+    permissions:
+      contents: read
     name: "rendering-correctness"
     runs-on: ubuntu-latest
     if: false
@@ -747,6 +781,8 @@ jobs:
 
   # Separate jobs preserve the required legacy check name when skipped and let ovstage use its own trigger.
   test-rendering-correctness-kitless-legacy:
+    permissions:
+      contents: read
     name: "rendering-correctness-kitless (legacy)"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -788,6 +824,8 @@ jobs:
 
   # Post-merge by default; pull requests opt in per run with ``run-ci ovstage``.
   test-rendering-correctness-kitless-ovstage:
+    permissions:
+      contents: read
     name: "rendering-correctness-kitless (ovstage)"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
@@ -826,6 +864,9 @@ jobs:
         omni-github-test-type: "rendering-correctness-kitless-ovstage"
 
   performance-regression:
+    permissions:
+      contents: read
+      actions: read
     name: ${{ matrix.role == 'baseline' && 'performance-regression-baseline' || 'performance-regression-benchmarks' }}
     strategy:
       fail-fast: false
@@ -941,9 +982,10 @@ jobs:
       if: steps.base_checkout.outcome == 'success' && steps.pr_baseline.outputs.reused != 'true'
       uses: ./.github/actions/ecr-build-push-pull
       # The base checkout runs its own copy of the action, which may predate its kit-less defaults.
+      # Include the NGC base identity so an exact-tag hit cannot reuse a Docker Hub baseline.
       with:
-        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
-        isaacsim-base-image: ubuntu
+        image-tag: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}-ngc-ubuntu24.04
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: '24.04'
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless
@@ -954,7 +996,7 @@ jobs:
       if: steps.base_dependencies.outcome == 'success'
       continue-on-error: true
       env:
-        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}
+        CI_IMAGE_TAG: isaac-lab-perf-base:${{ needs.config.outputs.paired_base_commit }}-ngc-ubuntu24.04
       run: |
         set -euo pipefail
         cd "$PERF_CONTROLLER"
@@ -1074,8 +1116,9 @@ jobs:
         set -euo pipefail
         venv="${RUNNER_TEMP}/performance-regression-venv"
         uv venv --python 3.12 "$venv"
-        uv pip install --python "$venv/bin/python" \
-          -r tools/performance_regression/requirements.txt
+        uv pip sync --require-hashes --only-binary :all: \
+          --python "$venv/bin/python" tools/performance_regression/requirements-ci.txt
+        uv pip check --python "$venv/bin/python"
         echo "python=$venv/bin/python" >> "$GITHUB_OUTPUT"
 
     # This step runs PR code, so it receives only read access to stored baselines.
@@ -1274,6 +1317,8 @@ jobs:
           core.info(`PR comparison check: ${check.html_url}`);
 
   warm-warp-cache:
+    permissions:
+      contents: read
     name: "warp-cache-warm"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180
@@ -1323,6 +1368,8 @@ jobs:
 
   # Publish outside PR runs so base-branch jobs do not inherit caches written by PR code.
   warm-ovrtx-cache:
+    permissions:
+      contents: read
     name: "ovrtx-cache-warm"
     runs-on: [self-hosted, gpu]
     timeout-minutes: 180

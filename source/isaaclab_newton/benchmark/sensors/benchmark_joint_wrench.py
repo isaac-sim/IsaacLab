@@ -25,7 +25,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 args_cli = parser.parse_args()
 
@@ -61,21 +60,21 @@ def main() -> None:
             env_spacing=4.0,
             lazy_sensor_update=True,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
         sensor = scene["joint_wrench"]
 
         for _ in range(args_cli.warmup_steps):
-            sim.step(render=False)
+            sim.step(visualize=False)
             sensor.update(sim_dt, force_recompute=True)
         wp.synchronize_device(sim.device)
 
         synchronize_device = partial(wp.synchronize_device, sim.device)
         samples = collect_sensor_latency_samples(
             num_steps=args_cli.num_steps,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt, force_recompute=True),
             synchronize=synchronize_device,
         )

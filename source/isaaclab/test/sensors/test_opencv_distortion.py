@@ -192,14 +192,12 @@ def _camera_for_prims(prims, width=640, height=480, device="cpu"):
     fake._ALL_INDICES = wp.array(np.arange(len(prims)), dtype=wp.int32, device=device)
     fake._ALL_ENV_MASK = wp.ones(len(prims), dtype=wp.bool, device=device)
     fake._is_outdated = wp.zeros(len(prims), dtype=wp.bool, device=device)
-    # attributes touched by ``__del__``/``_clear_callbacks`` when the fake object is garbage collected
-    fake._initialize_handle = None
-    fake._invalidate_initialize_handle = None
-    fake._prim_deletion_handle = None
-    fake._debug_vis_handle = None
+    # attributes read by ``Camera.__del__`` when the fake object is garbage collected
     fake._render_data = SimpleNamespace(parameters=None)
     fake._renderer = SimpleNamespace(
-        update_camera_intrinsics=lambda data, _matrices, parameters: setattr(data, "parameters", wp.clone(parameters)),
+        update_sensor_intrinsics=lambda data, _matrices, parameters: setattr(
+            data, "parameters", wp.clone(parameters.warp)
+        ),
         cleanup=lambda _data: None,
     )
     with (
@@ -362,7 +360,7 @@ def test_intrinsic_batch_rejection_is_atomic(intrinsic_camera, env_ids, batch_de
     data_before = camera._data.intrinsic_matrices.warp.numpy().copy()
     parameters_before = camera._intrinsic_parameters.numpy().copy()
     if batch_delta == 0:
-        camera._renderer.update_camera_intrinsics = Mock(side_effect=ValueError("Backend calibration constraint"))
+        camera._renderer.update_sensor_intrinsics = Mock(side_effect=ValueError("Backend calibration constraint"))
 
     with pytest.raises(ValueError, match="Backend calibration constraint|number of intrinsic matrices"):
         camera.set_intrinsic_matrices(matrices, env_ids=env_ids)

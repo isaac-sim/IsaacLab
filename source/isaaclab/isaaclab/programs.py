@@ -68,7 +68,7 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"extras": ("isaacsim",), "required_modules": ("isaacsim",)}
+_ISAACSIM = {"required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -88,7 +88,6 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
-        extras=("isaacsim",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -102,8 +101,7 @@ DEMOS = (
         "pick-and-place",
         "examples/demos/pick_and_place.py",
         "Interactively pick and place a cube.",
-        extras=("isaacsim", "teleop"),
-        required_modules=_ISAACSIM["required_modules"],
+        **_TELEOP,
         newton_gl_args=None,
     ),
     ProgramSpec(
@@ -117,11 +115,6 @@ DEMOS = (
         "Smash rigid crates with MPM snowballs.",
     ),
     ProgramSpec("teapot-fill", "examples/demos/teapot_fill.py", "Fill and pour a teapot with MPM fluid."),
-    ProgramSpec(
-        "rizon-sharpa-coffee",
-        "examples/demos/rizon_sharpa_coffee.py",
-        "Scoop, dissolve and stir coffee using IK (external Rizon/Sharpa robot assets required).",
-    ),
 )
 
 
@@ -133,11 +126,6 @@ EXAMPLES = (
         **_OV,
     ),
     ProgramSpec("cables", "examples/cables.py", "Simulate colliding cables with Newton VBD."),
-    ProgramSpec(
-        "sharpa-rj45",
-        "examples/sharpa_rj45.py",
-        "Insert and extract an RJ45 connector with a SHARPA hand and hydroelastic contact.",
-    ),
     ProgramSpec(
         "deformables",
         "examples/deformables.py",
@@ -196,7 +184,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("isaacsim", "rsl-rl"),
+        extras=("rsl-rl",),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(
@@ -231,7 +219,7 @@ EXAMPLES = (
         "multi-mesh-ray-caster-camera",
         "examples/sensors/multi_mesh_raycaster_camera.py",
         "Render depth and normals with a multi-mesh ray caster.",
-        **_ISAACSIM,
+        **_OV,
     ),
     ProgramSpec(
         "newton-raycast",
@@ -251,12 +239,6 @@ EXAMPLES = (
         **_OV,
     ),
     ProgramSpec(
-        "arl-robot-1",
-        "examples/arl_robot_1.py",
-        "Fly ARL Robot 1 with its position controller.",
-        **_ISAACSIM,
-    ),
-    ProgramSpec(
         "haply-teleoperation",
         "examples/haply_teleoperation.py",
         "Teleoperate a Franka with Haply hardware.",
@@ -267,14 +249,14 @@ EXAMPLES = (
         "ppisp-camera",
         "examples/sensors/ppisp_camera.py",
         "Compare PPISP camera renderers.",
-        **_ISAACSIM,
         newton_gl_args=None,
     ),
     ProgramSpec(
         "tactile-sensor",
         "examples/sensors/tacsl_sensor.py",
         "Inspect camera and force-field tactile data.",
-        **_ISAACSIM,
+        required_modules=("isaaclab_contrib",),
+        **_OV,
     ),
     ProgramSpec(
         "foveated-camera",

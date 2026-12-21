@@ -19,6 +19,7 @@ from ...velocity_env_cfg import (
     FlatVelocityPhysicsCfg,
     FlatVelocitySceneCfg,
     contact_forces,
+    contact_forces_on,
     joints,
     robot,
     scene,
@@ -83,15 +84,7 @@ TASK = replace(
             params={"threshold": 0.5, "step_dt": mdp2.step_dt},
             weight=0.5,
         ),
-        "undesired_contacts": mdp2.Reward(
-            mdp.undesired_contacts,
-            inputs={
-                "net_normal_forces_w_history": contact_forces.net_normal_forces_w_history,
-                "body_ids": contact_forces.bodies(".*THIGH"),
-            },
-            params={"threshold": 1.0},
-            weight=-1.0,
-        ),
+        # (no undesired thigh contacts: the minimal colliders leave the thighs without colliders)
         "flat_orientation_l2": mdp2.Reward(
             mdp.flat_orientation_l2,
             inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
@@ -115,5 +108,6 @@ class AnymalDFlatEnvCfg(FlatVelocityEnvCfg):
             spawn=replace(ANYMAL_D_CFG.spawn, variants={"Colliders": "minimal"}),
             init_state=replace(ANYMAL_D_CFG.init_state, pos=(0.0, 0.0, 0.65)),
         ),
+        contact_forces=contact_forces_on("(base|.*_FOOT)"),
     )
     task: mdp2.TaskCfg = TASK

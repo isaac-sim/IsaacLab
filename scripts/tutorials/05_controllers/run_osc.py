@@ -272,7 +272,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         goal_marker.visualize(ee_target_pose_w[:, 0:3], ee_target_pose_w[:, 3:7])
 
         # perform step
-        sim.step(render=True)
+        sim.step(visualize=True)
         # update robot buffers
         robot.update(sim_dt)
         # update buffers
@@ -479,7 +479,7 @@ def main():
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
         # Design scene
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

@@ -42,7 +42,7 @@ from ovrtx import Renderer, RendererConfig, TextureStreamingMode
 from pxr import Sdf, Usd, UsdGeom, UsdLux
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.sim import BackendCfg, use_stage
+from isaaclab.sim import BackendCfg, create_new_stage, use_stage
 from isaaclab.utils import configclass
 
 from .ovxr_gpu_publication import parse_active_cuda_gpus
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from isaaclab_ov.stage import OvstageBackend
 
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+    from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 
     from .ovxr_renderer import OvxrRenderer, OvxrRendererCfg
 
@@ -253,7 +253,7 @@ class _OvxrPanelRenderData:
     the OVRTX renderer's camera render data; a panel is one camera view.
     """
 
-    def __init__(self, spec: CameraRenderSpec, render_scope_name: str, device: str):
+    def __init__(self, spec: SensorRenderSpec, render_scope_name: str, device: str):
         """Create render data for a panel camera in its assigned render scope.
 
         Args:
@@ -263,7 +263,7 @@ class _OvxrPanelRenderData:
         """
         self.render_scope_name = render_scope_name
         self.render_product_path = f"/{render_scope_name}/RenderProduct"
-        self.camera_paths = list(spec.camera_prim_paths)
+        self.camera_paths = list(spec.prim_paths)
         self.width = spec.cfg.width
         self.height = spec.cfg.height
         # The panel's one render product, with an atlas of one tile.
@@ -301,7 +301,7 @@ class _OvxrMarkers:
         self._source_count = -1
         self._layout = None
         self._transforms = self._selection = None
-        self._stage = Usd.Stage.CreateInMemory()
+        self._stage = create_new_stage(set_current=False)
         root = UsdGeom.Xform.Define(self._stage, "/Markers")
         UsdGeom.PrimvarsAPI(root).CreatePrimvar("omni:scenePartition", Sdf.ValueTypeNames.Token).Set("viewer")
         root.GetVisibilityAttr().Set("inherited")

@@ -11,7 +11,6 @@ from typing import Dict, Literal, TypeVar  # noqa: UP035
 
 import gymnasium as gym
 import torch
-from isaaclab_visualizers.kit import KitBackendCfg
 
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
@@ -97,14 +96,6 @@ def _apply_deprecated_viewer_cfg(env_cfg: object) -> None:
             continue
         cfg.eye, cfg.lookat = tuple(viewer.eye), tuple(viewer.lookat)
         cfg.window.size = tuple(viewer.resolution)
-        if isinstance(cfg.backend, KitBackendCfg):
-            cfg.backend.origin_env_index = viewer.env_index
-            cfg.backend.origin_type = viewer.origin_type
-            if viewer.origin_type in ("asset_root", "asset_body"):
-                cfg.backend.origin_type = "asset"
-                cfg.backend.origin_track_path = viewer.asset_name
-                if viewer.origin_type == "asset_body" and viewer.body_name is not None:
-                    cfg.backend.origin_track_path = f"{viewer.asset_name}/{viewer.body_name}"
 
 
 ##

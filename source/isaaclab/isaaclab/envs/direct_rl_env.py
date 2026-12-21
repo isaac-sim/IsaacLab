@@ -149,7 +149,7 @@ class DirectRLEnv(gym.Env):
         with Timer("[INFO]: Time taken for scene creation", "scene_creation", activity="Creating scene"):
             # set the stage context for scene creation steps which use the stage
             with use_stage(self.sim.stage):
-                self.scene = instantiate(self.cfg.scene)
+                self.scene = instantiate(self.cfg.scene, self.sim)
                 self._setup_scene()
             self.sim.register_interactive_scene(self.scene)
         logger.info(f"Scene manager: {self.scene}")
@@ -191,19 +191,9 @@ class DirectRLEnv(gym.Env):
         # check if debug visualization is has been implemented by the environment
         source_code = inspect.getsource(self._set_debug_vis_impl)
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
-        self._debug_vis_handle = None
 
-        # wire episode metrics into live plots and populate manager_visualizers for Kit
-        # before the window is created so the UI can query manager_visualizers on init.
+        # wire episode metrics into live plots
         self.setup_direct_visualizers()
-
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            self._window = None
 
         # allocate dictionary to store metrics
         self.extras = {}
@@ -350,13 +340,13 @@ class DirectRLEnv(gym.Env):
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         if self.cfg.wait_for_textures and self.has_rtx_sensors:
             # Wait for assets to finish loading (PhysX-specific)
             if hasattr(self.sim.backend_manager, "assets_loading"):
                 while self.sim.backend_manager.assets_loading():
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         # return observations
         # store the buffer like step() does, so consumers can read the latest observations
@@ -410,9 +400,8 @@ class DirectRLEnv(gym.Env):
         # process actions
         self._pre_physics_step(action)
 
-        # check if we need to do rendering within the physics loop
-        # note: uses cached property to avoid settings lookup every step
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # physics-owned decimation covers all substeps in one call
         steps_per_call = self.cfg.decimation if self._physics_handles_decimation else 1
@@ -420,10 +409,10 @@ class DirectRLEnv(gym.Env):
             self._sim_step_counter += steps_per_call
             self._apply_action()
             self.scene.write_data_to_sim()
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render(skip_app_pumping=not self.render_enabled)
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -450,15 +439,20 @@ class DirectRLEnv(gym.Env):
                 raise RuntimeError(
                     "Mask-native reset overrides must return reset indices when compute_final_obs is enabled."
                 )
-            if self.render_enabled and is_rendering and self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
+            if (
+                self.render_enabled
+                and needs_visualization_step
+                and self.has_rtx_sensors
+                and self.cfg.num_rerenders_on_reset > 0
+            ):
                 raise RuntimeError(
                     "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
                 )
         elif len(reset_env_ids) > 0:
             self.sim.forward()
-            if self.render_enabled and is_rendering and self.has_rtx_sensors:
+            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
                 for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
+                    self.sim.step_visualization()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -510,7 +504,7 @@ class DirectRLEnv(gym.Env):
         # run a rendering step of the simulator
         # if we have rtx sensors, we do not need to render again since step already rendered
         if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings
@@ -547,10 +541,6 @@ class DirectRLEnv(gym.Env):
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots({}, scalars=scalars)
-        # Populate manager_visualizers for the Kit window (mirrors ManagerBasedRLEnv).
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     def close(self):
         """Cleanup for the environment."""
@@ -584,10 +574,6 @@ class DirectRLEnv(gym.Env):
             self.observation_space = None
             self.action_space = None
             self.state_space = None
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 
@@ -610,13 +596,10 @@ class DirectRLEnv(gym.Env):
             return False
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            # create a subscriber for the post update event if it doesn't exist
-            if self._debug_vis_handle is None:
-                self._debug_vis_handle = self.sim.vis_marker_registry.add_debug_vis_callback(self)
+            self.sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            # remove the subscriber if it exists
             self.sim.vis_marker_registry.clear_debug_vis_callback(self)
         # return success
         return True

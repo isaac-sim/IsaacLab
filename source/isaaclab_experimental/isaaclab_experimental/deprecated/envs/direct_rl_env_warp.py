@@ -161,7 +161,7 @@ class DirectRLEnvWarp(DirectRLEnv):
         with Timer("[INFO]: Time taken for scene creation", "scene_creation"):
             # set the stage context for scene creation steps which use the stage
             with use_stage(self.sim.stage):
-                self.scene = instantiate(self.cfg.scene)
+                self.scene = instantiate(self.cfg.scene, self.sim)
                 self._setup_scene()
                 # attach_stage_to_usd_context()
         logger.info(f"Scene manager: {self.scene}")
@@ -195,16 +195,6 @@ class DirectRLEnvWarp(DirectRLEnv):
         # check if debug visualization is has been implemented by the environment
         source_code = inspect.getsource(self._set_debug_vis_impl)
         self.has_debug_vis_implementation = "NotImplementedError" not in source_code
-        self._debug_vis_handle = None
-
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            # if no window, then we don't need to store the window
-            self._window = None
 
         # allocate dictionary to store metrics
         self.extras = {}
@@ -355,11 +345,11 @@ class DirectRLEnvWarp(DirectRLEnv):
 
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
-            self.sim.render()
+            self.sim.step_visualization()
 
         # if self.cfg.wait_for_textures and self.sim.has_rtx_sensors():
         #     while SimulationManager.assets_loading():
-        #         self.sim.render()
+        #         self.sim.step_visualization()
 
         # return observations
         self._get_observations()
@@ -403,9 +393,8 @@ class DirectRLEnvWarp(DirectRLEnv):
                 wp.from_torch(action)
             )  # Creates a tensor and discards it. Not graphable unless training loop reuses the same pointer.
 
-        # check if we need to do rendering within the physics loop
-        # note: hoisted out of the decimation loop; is_rendering does live settings lookups
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping
         with Timer(name="physics_loop", msg="Physics loop took:", enable=DEBUG_TIMERS):
@@ -422,12 +411,12 @@ class DirectRLEnvWarp(DirectRLEnv):
                     self.scene.write_data_to_sim()
 
                 with Timer(name="simulate", msg="Newton simulation step took:", enable=DEBUG_TIMERS):
-                    self.sim.step(render=False)
+                    self.sim.step(visualize=False)
                 # render between steps only if the GUI or an RTX sensor needs it
                 # note: we assume the render interval to be the shortest accepted rendering interval.
                 #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-                if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                    self.sim.render()
+                if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                    self.sim.step_visualization()
                 # update buffers at sim dt
                 with Timer(name="scene_update", msg="Scene update took:", enable=DEBUG_TIMERS):
                     self.scene.update(dt=self.physics_dt)
@@ -493,7 +482,7 @@ class DirectRLEnvWarp(DirectRLEnv):
         """Capturable portion after write_data_to_sim (pure warp kernels)."""
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         # if self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
-        #    self.sim.render()
+        #    self.sim.step_visualization()
 
         # TODO We could split it out.
         # post-step: step interval event
@@ -546,7 +535,7 @@ class DirectRLEnvWarp(DirectRLEnv):
         # run a rendering step of the simulator
         # if we have rtx sensors, we do not need to render again sim
         if not (hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors()) and not recompute:
-            self.sim.render()
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings
@@ -584,10 +573,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 
@@ -610,13 +595,10 @@ class DirectRLEnvWarp(DirectRLEnv):
             return False
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            # create a subscriber for the post update event if it doesn't exist
-            if self._debug_vis_handle is None:
-                self._debug_vis_handle = self.sim.vis_marker_registry.add_debug_vis_callback(self)
+            self.sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            # remove the subscriber if it exists
             self.sim.vis_marker_registry.clear_debug_vis_callback(self)
         # return success
         return True

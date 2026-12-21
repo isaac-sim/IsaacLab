@@ -20,7 +20,7 @@ env_creation:
   - "physics.mjwarp_solver:build"
   - "cloner.*:replicate"
   - "cloner.*:usd_replicate"
-  - "cloner.*:filter_collisions"
+  - "physics.*collision_filter:*"
   - "cloner.*:attach_end_fn"
   - "utils.string:string_to_callable"
   - "warp.*:kernel"

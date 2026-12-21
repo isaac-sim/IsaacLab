@@ -31,7 +31,11 @@ Select ``newton_steel`` under ``physics=`` for tasks that offer the Steel solver
          </label>
          <label class="environment-inline-field environment-task-field">
            <span>--task</span>
-           <select data-environment-field="task" aria-label="Task"></select>
+           <select data-select-picker data-environment-field="task" aria-label="Task"></select>
+         </label>
+         <label class="environment-inline-field">
+           <span>--viz</span>
+           <select data-environment-field="visualizer" aria-label="Visualizer"></select>
          </label>
        </div>
        <div class="environment-command-row environment-command-row-options">
@@ -128,8 +132,8 @@ Benchmarks
 .. raw:: html
 
    <div class="environment-browser" data-environment-benchmarks
-        data-benchmark-release-dates="2026-09-09:EA 3.0,2026-10-12:GA 3.0"
-        data-benchmark-develop-dates="2026-08-23,2026-08-30,2026-09-06,2026-09-13,2026-09-20,2026-09-27,2026-10-04,2026-10-11">
+        data-benchmark-release-dates="2026-09-09:EA 3.0,2026-10-12:GA 3.0,2026-11-26:GA 3.1"
+        data-benchmark-develop-dates="2026-08-23,2026-08-30,2026-09-06,2026-09-13,2026-09-20,2026-09-27,2026-10-04,2026-10-11,2026-10-18,2026-10-25,2026-11-01,2026-11-08,2026-11-15,2026-11-22,2026-11-29,2026-12-06,2026-12-13">
      <section class="environment-benchmark-panel">
        <div class="environment-benchmark-toolbar">
          <div class="environment-benchmark-switch" role="group" aria-label="Benchmark channel">
@@ -180,7 +184,7 @@ Available Tasks
        <div class="environment-scope-switch" role="group" aria-label="Task collection">
          <button type="button" class="is-active" data-task-scope="core" aria-pressed="true">Core</button>
          <button type="button" data-task-scope="contrib" aria-pressed="false">Contrib</button>
-         <button type="button" data-task-scope="warp" aria-pressed="false">Warp</button>
+         <button type="button" data-task-scope="mdp2" aria-pressed="false">MDP2</button>
        </div>
        <span class="environment-task-count" data-task-count></span>
      </div>

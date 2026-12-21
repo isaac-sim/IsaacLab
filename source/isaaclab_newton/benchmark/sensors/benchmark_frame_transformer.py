@@ -26,7 +26,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument(
     "--num_target_frames", type=parse_positive_int, default=4, help="Number of target frames per environment."
@@ -99,21 +98,21 @@ def main() -> None:
                 for index in range(args_cli.num_target_frames)
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
         sensor = scene["frame_transformer"]
 
         for _ in range(args_cli.warmup_steps):
-            sim.step(render=False)
+            sim.step(visualize=False)
             sensor.update(sim_dt, force_recompute=True)
         wp.synchronize_device(sim.device)
 
         synchronize_device = partial(wp.synchronize_device, sim.device)
         samples = collect_sensor_latency_samples(
             num_steps=args_cli.num_steps,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt, force_recompute=True),
             synchronize=synchronize_device,
         )

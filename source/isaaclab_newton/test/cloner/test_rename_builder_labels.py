@@ -105,7 +105,9 @@ class TestVisualizationClonePlan(unittest.TestCase):
     def setUp(self):
         self.sim = object.__new__(SimulationContext)
         self.sim.cfg = SimpleNamespace(physics=object(), device="cpu")
-        self.sim.backend_manager = SimpleNamespace(get_device=lambda: "cpu")
+        self.sim.backend_manager = SimpleNamespace(
+            get_device=lambda: "cpu", collision_filter=None, import_exclusions=lambda stage: []
+        )
         self.sim.stage, self.sim._backend_registry = None, []
         patch = mock.patch.object(SimulationContext, "instance", return_value=self.sim)
         patch.start()

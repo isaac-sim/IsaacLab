@@ -145,7 +145,7 @@ class ManagerBasedEnvWarp:
         with Timer("[INFO]: Time taken for scene creation", "scene_creation"):
             # set the stage context for scene creation steps which use the stage
             with use_stage(self.sim.stage):
-                self.scene = InteractiveScene(self.cfg.scene)
+                self.scene = InteractiveScene(self.cfg.scene, self.sim)
                 # attach_stage_to_usd_context()
         logger.info(f"Scene manager: {self.scene}")
 
@@ -202,17 +202,8 @@ class ManagerBasedEnvWarp:
         # add timeline event to load managers
         self.load_managers()
 
-        # Wire live plots into all active visualizers and build Kit omni.ui panels when present.
+        # Wire live plots into all active visualizers.
         self.setup_manager_visualizers()
-
-        # extend UI elements
-        # we need to do this here after all the managers are initialized
-        # this is because they dictate the sensors and commands right now
-        if self.sim.has_gui and self.cfg.ui_window_class_type is not None:
-            self._window = self.cfg.ui_window_class_type(self, window_name="IsaacLab")
-        else:
-            # if no window, then we don't need to store the window
-            self._window = None
 
         # initialize observation buffers
         self.obs_buf = {}
@@ -405,9 +396,6 @@ class ManagerBasedEnvWarp:
         }
         for viz in self.sim.visualizers:
             viz.add_live_plots(managers)
-        self.manager_visualizers = {
-            name: mlv for v in self.sim.visualizers for name, mlv in getattr(v, "kit_manager_visualizers", {}).items()
-        }
 
     """
     Operations - MDP.
@@ -461,7 +449,7 @@ class ManagerBasedEnvWarp:
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.sim.settings.get("/isaaclab/render/rtx_sensors") and self.cfg.num_rerenders_on_reset > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -518,7 +506,7 @@ class ManagerBasedEnvWarp:
         # if sensors are added to the scene, make sure we render to reflect changes in reset
         if self.sim.settings.get("/isaaclab/render/rtx_sensors") and self.cfg.num_rerenders_on_reset > 0:
             for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
+                self.sim.step_visualization()
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -555,9 +543,8 @@ class ManagerBasedEnvWarp:
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: hoisted out of the decimation loop; is_rendering does live settings lookups
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping
         for _ in range(self.cfg.decimation):
@@ -567,12 +554,12 @@ class ManagerBasedEnvWarp:
             # set actions into simulator
             self.scene.write_data_to_sim()
             # simulate
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # render between steps only if the GUI or an RTX sensor needs it
             # note: we assume the render interval to be the shortest accepted rendering interval.
             #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             # update buffers at sim dt
             self.scene.update(dt=self.physics_dt)
 
@@ -611,10 +598,6 @@ class ManagerBasedEnvWarp:
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()
-
-            # destroy the window
-            if self._window is not None:
-                self._window = None
             # update closing status
             self._is_closed = True
 

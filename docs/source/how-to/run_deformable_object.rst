@@ -19,12 +19,12 @@ collision mesh details, see the `PhysX documentation`_.
 
 .. note::
 
-   This tutorial automatically tetrahedralizes volume deformables, and its default
-   visualizer is Kit. Run it with the ``isaacsim`` and ``tetrahedralization`` extras:
+   This tutorial automatically tetrahedralizes volume deformables. Run it with the
+   ``tetrahedralization`` extra:
 
    .. code-block:: bash
 
-      uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer kit
+      uv run --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton
 
    To install the optional dependencies explicitly:
 
@@ -43,7 +43,7 @@ The tutorial corresponds to the ``run_deformable_object.py`` script in the ``scr
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_deformable_object.py
       :language: python
-      :emphasize-lines: 85-109, 132-148, 153-161, 170-175, 189
+      :emphasize-lines: 85-109, 132-148, 153-161, 170-176, 190
       :linenos:
 
 
@@ -158,14 +158,14 @@ Updating the state
 After stepping the simulation, we update the internal buffers of the deformable object prims to reflect their new state
 inside the :class:`assets.DeformableObject.data` attribute. This is done using the :meth:`assets.DeformableObject.update` method.
 
-At a fixed interval, we print the root position of the deformable object to the terminal. As mentioned
-earlier, there is no concept of a root state for deformable objects. However, we compute the root position as
-the average position of all the nodes in the mesh.
+Once per simulated second, we call ``cube_object.data.get_root_pos_vel_w()`` and print each cube's root position
+and velocity in the world frame. These values are the averages of the positions and velocities of all nodes
+in the cube's simulation mesh.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_deformable_object.py
    :language: python
    :start-at: # update buffers
-   :end-at: cube_object.data.root_pos_w
+   :end-at: print(f"Time {sim_time:.2f}s, world position
 
 
 The Code Execution
@@ -179,7 +179,7 @@ Now that we have gone through the code, let's run the script and see the result:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer kit
+         uv run --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --visualizer newton
 
 To run the same tutorial with the experimental Newton deformable backend:
 
@@ -189,7 +189,7 @@ To run the same tutorial with the experimental Newton deformable backend:
 
       .. code-block:: bash
 
-         uv run --extra isaacsim --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --backend newton_vbd --visualizer kit
+         uv run --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py --backend newton_vbd --visualizer newton
 
 
 This should open a stage with a ground plane, lights, and several cubes. Two of the four cubes must be dropping

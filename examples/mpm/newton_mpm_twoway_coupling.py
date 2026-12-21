@@ -297,10 +297,10 @@ def run_simulator(sim, scene) -> None:
     sim_dt = sim.get_physics_dt()
     step_count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         step_count += 1
 
 
@@ -312,7 +312,7 @@ def main() -> None:
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
-        scene = InteractiveScene(create_scene_cfg())
+        scene = InteractiveScene(create_scene_cfg(), sim)
         sim.reset()
         sand = scene["sand"]
         particle_count = sand.num_instances * sand.particles_per_object

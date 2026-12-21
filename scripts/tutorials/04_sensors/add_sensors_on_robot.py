@@ -38,8 +38,6 @@ add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
-# The scene has a camera sensor, which requires the rendering extensions in headless launches.
-args_cli.enable_cameras = True
 
 """Rest everything follows."""
 
@@ -182,7 +180,7 @@ def main():
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
         # Design scene
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

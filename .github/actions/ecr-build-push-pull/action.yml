@@ -15,12 +15,13 @@ inputs:
     required: true
   isaacsim-base-image:
     description: >
-      Base image (passed as ISAACSIM_BASE_IMAGE_ARG build-arg). Dockerfile.kitless declares its
-      own, so the default only keys its deps cache.
-    default: 'ubuntu'
+      Base image repository. Dockerfile.kitless and Dockerfile.curobo use the repository
+      and tag together as BASE_IMAGE_ARG. Dockerfile.base uses ISAACSIM_BASE_IMAGE_ARG
+      and ISAACSIM_VERSION_ARG separately.
+    default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:
-    description: 'Base image tag (passed as ISAACSIM_VERSION_ARG build-arg).'
+    description: 'Base image tag, optionally pinned by digest'
     default: '24.04'
     required: false
   dockerfile-path:

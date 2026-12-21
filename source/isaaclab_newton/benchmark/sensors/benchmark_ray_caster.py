@@ -25,7 +25,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument("--grid_size", type=float, default=1.0, help="Width and length [m] of each ray grid.")
 parser.add_argument("--grid_resolution", type=float, default=0.25, help="Ray-grid resolution [m].")
@@ -148,7 +147,7 @@ def main() -> None:
                 ),
             )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -162,14 +161,14 @@ def main() -> None:
         validation_by_workload = {}
         for workload, sensor in sensors.items():
             for _ in range(args_cli.warmup_steps):
-                sim.step(render=False)
+                sim.step(visualize=False)
                 sensor.update(sim_dt, force_recompute=True)
             # Intentionally drain warm-up work before any timed boundary.
             wp.synchronize_device(sim.device)
 
             samples_by_workload[workload] = collect_sensor_latency_samples(
                 num_steps=args_cli.num_steps,
-                step=lambda: sim.step(render=False),
+                step=lambda: sim.step(visualize=False),
                 update=lambda sensor=sensor: sensor.update(sim_dt, force_recompute=True),
                 synchronize=synchronize_device,
             )

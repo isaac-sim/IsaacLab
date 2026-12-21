@@ -108,13 +108,13 @@ while voxel size and particle spacing stay fixed.
 ``env.pour_target_frac`` independently controls the fraction of that live
 payload that must reach the receiver.
 
-Play a checkpoint in Kit with the canonical task configuration; no external
+Play a checkpoint with the canonical task configuration; no external
 callback or particle override is required:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
-     --checkpoint /path/to/model.pt --num_envs 1 --visualizer kit
+   uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour \
+     --checkpoint /path/to/model.pt --num_envs 1 --visualizer newton
 
 
 Coupling with rigid bodies
@@ -326,7 +326,7 @@ For a path-traced surface, use the surface-reconstruction tutorial, which starts
    uv run --extra ovrtx python scripts/tutorials/08_mpm/surface_reconstruction.py \
      --visualizer newton --initial_renderer rtx --fluid_render_mode surface
 
-Surface rendering is available in the Kit and Newton visualizers, with OpenGL or RTX rendering in the latter.
+Surface rendering is available in the Newton visualizer, with OpenGL or RTX rendering.
 
 .. raw:: html
 
@@ -338,7 +338,7 @@ This recording demonstrates rendering appearance, not a different
 constitutive model.
 
 The teapot demo configures ``newton.geometry.ParticleSurface`` after
-``sim.reset()`` and updates the mesh before ``sim.render()``. Its renderer
+``sim.reset()`` and updates the mesh before ``sim.step_visualization()``. Its renderer
 captures extraction on CUDA when enabled and stages the dynamic mesh inside
 the viewer's frame lifecycle.
 
@@ -355,7 +355,7 @@ Tune reconstruction independently from the simulation:
 
 To render a surface in your own scene, pass the configured
 ``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` after
-``sim.reset()``. Call ``update()`` before ``sim.render()`` to extract and stage
+``sim.reset()``. Call ``update()`` before ``sim.step_visualization()`` to extract and stage
 the current mesh. The renderer handles CUDA graph capture, empty surfaces,
 inactive particles, and dynamic topology:
 

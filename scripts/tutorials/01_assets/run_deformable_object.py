@@ -85,7 +85,6 @@ else:
 class DeformableSceneCfg(InteractiveSceneCfg):
     """Soft cubes on a shared ground plane."""
 
-    filter_collisions = False
     clone_cfg = CloneCfg(clone_template="/World/env_{}")
 
     ground = AssetBaseCfg(prim_path="/World/defaultGroundPlane", spawn=sim_utils.GroundPlaneCfg())
@@ -171,9 +170,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         # update buffers
         cube_object.update(sim_dt)
 
-        # print the root positions every second
+        # Read both means together once per simulated second.
         if count % int(1.0 / sim_dt) == 0:
-            print(f"Time {sim_time:.2f}s: \tRoot position (in world): {cube_object.data.root_pos_w.torch[:, :3]}")
+            position, velocity = cube_object.data.get_root_pos_vel_w()
+            print(f"Time {sim_time:.2f}s, world position [m] {position.torch}, world velocity [m/s] {velocity.torch}")
 
 
 def main():
@@ -187,7 +187,7 @@ def main():
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[2.0, 2.0, 2.0], target=[0.0, 0.0, 0.75])
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!
