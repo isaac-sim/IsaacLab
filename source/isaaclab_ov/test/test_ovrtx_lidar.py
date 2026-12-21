@@ -111,30 +111,31 @@ def _lidar_without_runtime(*, num_envs: int, is_global: bool = False) -> OVRTXLi
 
 
 def test_lidar_reset_clears_only_selected_scan_info():
-    """A reset invalidates every timestamp and pose in the cleared rows, including for a global lidar."""
+    """Reset only selected metadata rows, including the sole row of a global lidar."""
     from isaaclab.sensors import LidarData
 
     lidar = _lidar_without_runtime(num_envs=2)
     lidar._data = LidarData(2, 1, "cpu")
+    lidar.reset()
     info = lidar.data.info
-    timestamps = (info.timestamp_ns, info.frame_start_timestamp_ns, info.frame_end_timestamp_ns)
-    for stamp, value in zip(timestamps, (10, 9, 20), strict=True):
-        assert stamp.torch.tolist() == [-1, -1]
-        stamp.torch.fill_(value)
-    info.frame_start_pos_w.torch.fill_(3)
-    info.frame_end_quat_w.torch[:, 3] = 1
-    info.frame_of_reference.torch.fill_(2)
+    assert info == {}
+    timestamps = ("timestampNs", "frameStartTimeStampNs", "frameEndTimeStampNs")
+    for key, value in zip(timestamps, (10, 9, 20), strict=True):
+        info[key] = ProxyArray(wp.full(2, value, dtype=wp.int64, device="cpu"))
+    info["tileFrameStartPosM"] = ProxyArray(wp.full((2, 3), 3.0, device="cpu"))
+    info["tileFrameEndOrientation"] = ProxyArray(wp.ones((2, 4), device="cpu"))
+    info["frameOfReference"] = ProxyArray(wp.full(2, 2, dtype=wp.uint16, device="cpu"))
     lidar.reset(env_mask=wp.array([False, True], dtype=wp.bool, device="cpu"))
-    assert [stamp.torch.tolist() for stamp in timestamps] == [[10, -1], [9, -1], [20, -1]]
-    assert info.frame_start_pos_w.torch.tolist() == [[3, 3, 3], [0, 0, 0]]
-    assert info.frame_end_quat_w.torch[:, 3].tolist() == [1, 0]
-    assert info.frame_of_reference.torch.tolist() == [2, 0]
+    assert [info[key].torch.tolist() for key in timestamps] == [[10, -1], [9, -1], [20, -1]]
+    assert info["tileFrameStartPosM"].torch.tolist() == [[3, 3, 3], [0, 0, 0]]
+    assert info["tileFrameEndOrientation"].torch[:, 3].tolist() == [1, 0]
+    assert info["frameOfReference"].torch.tolist() == [2, 0]
 
     world = _lidar_without_runtime(num_envs=1, is_global=True)
     world._data = LidarData(1, 1, "cpu")
-    world.data.info.frame_end_timestamp_ns.torch.fill_(20)
+    world.data.info["frameEndTimeStampNs"] = ProxyArray(wp.full(1, 20, dtype=wp.int64, device="cpu"))
     world.reset(env_ids=[1])
-    assert world.data.info.frame_end_timestamp_ns.torch.item() == -1
+    assert world.data.info["frameEndTimeStampNs"].torch.item() == -1
 
 
 def test_lidar_world_pose_composes_a_rotated_parent():
@@ -286,10 +287,11 @@ def test_cpu_mapped_spherical_cloud_preserves_returns(monkeypatch, raw_version, 
 
     assert torch.isinf(data.points.torch[1]).all()
     # Instantaneous scan at time zero, in a native CUSTOM frame. Only the first row was due.
-    assert data.info.frame_end_timestamp_ns.torch.tolist() == [0, -1]
-    assert data.info.coords_type.torch[0] == 1
-    assert data.info.frame_of_reference.torch[0] == 2
-    assert data.info.motion_compensation_state.torch[0] == 1
+    assert data.info.keys() == cloud.params.keys()
+    assert data.info["frameEndTimeStampNs"].torch.tolist() == [0, -1]
+    assert data.info["coordsType"].torch[0] == 1
+    assert data.info["frameOfReference"].torch[0] == 2
+    assert data.info["motionCompensationState"].torch[0] == 1
 
 
 @pytest.mark.integration
@@ -358,10 +360,10 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert points.shape == (2, 2, 3)
         assert valid.all()
         assert torch.isfinite(points).all()
-        assert data.info.frame_end_timestamp_ns.torch.device.type == "cpu"
-        assert data.info.frame_start_pos_w.torch.device.type == "cpu"
-        assert data.info.frame_of_reference.torch.tolist() == [0, 0]
-        assert scene["world"].data.info.frame_of_reference.torch.tolist() == [1, 1]
+        assert data.info["frameEndTimeStampNs"].torch.device.type == "cpu"
+        assert data.info["tileFrameStartPosM"].torch.device.type == "cpu"
+        assert data.info["frameOfReference"].torch.tolist() == [0, 0]
+        assert scene["world"].data.info["frameOfReference"].torch.tolist() == [1, 1]
 
         # Hits are sensor-local. The tiles are 8 m apart, so a world-frame leak would separate the rows.
         torch.testing.assert_close(points[0], points[1], atol=1e-3, rtol=0.0)
@@ -375,19 +377,19 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
 
         # Reset is per environment. Clearing tile 0 leaves the captured returns of tile 1 in place.
         kept = points[1].clone()
-        kept_end = data.info.frame_end_timestamp_ns.torch[1].item()
+        kept_end = data.info["frameEndTimeStampNs"].torch[1].item()
         lidar.reset(env_ids=[0])
         assert not lidar.data.valid.torch[0].any()
         assert not torch.isfinite(lidar.data.points.torch[0]).any()
         assert lidar.data.valid.torch[1].all()
         torch.testing.assert_close(lidar.data.points.torch[1], kept)
-        assert lidar.data.info.frame_end_timestamp_ns.torch.tolist() == [-1, kept_end]
+        assert lidar.data.info["frameEndTimeStampNs"].torch.tolist() == [-1, kept_end]
 
         # After a reset of environment 0, the periodic lidar captures again but writes only that
         # environment. Environment 1 is not due and keeps its scan although its target moved.
         periodic = scene["periodic"]
         periodic_kept = periodic.data.points.torch[1].clone()
-        periodic_ends = periodic.data.info.frame_end_timestamp_ns.torch.clone()
+        periodic_ends = periodic.data.info["frameEndTimeStampNs"].torch.clone()
         periodic.reset(env_ids=[0])
         target = scene["target"]
         pose = target.data.root_link_pose_w.torch.clone()
@@ -398,8 +400,8 @@ def test_tiled_lidar_returns_are_local_to_each_environment():
         assert not torch.allclose(lidar.data.points.torch[1], kept, atol=1e-3)
         assert periodic.data.valid.torch[0].all()
         torch.testing.assert_close(periodic.data.points.torch[1], periodic_kept)
-        assert periodic.data.info.frame_end_timestamp_ns.torch[0] > periodic_ends[0]
-        assert periodic.data.info.frame_end_timestamp_ns.torch[1] == periodic_ends[1]
+        assert periodic.data.info["frameEndTimeStampNs"].torch[0] > periodic_ends[0]
+        assert periodic.data.info["frameEndTimeStampNs"].torch[1] == periodic_ends[1]
 
 
 @pytest.mark.integration
@@ -554,8 +556,8 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
 
             data = lidar.data
             detail = f"instant={instant_lidar} update_period={update_period} step={step} lidar_time={lidar_time}"
-            end_ns = data.info.frame_end_timestamp_ns.torch[0].item()
             if closed_scan:
+                end_ns = data.info["frameEndTimeStampNs"].torch[0].item()
                 assert end_ns > last_end, f"{detail} did not advance the complete scan timestamp"
                 last_end = end_ns
                 assert data.valid.torch.all(), f"{detail} returned an incomplete scan"
@@ -566,11 +568,11 @@ def test_lidar_capture(update_period, instant_lidar, frame_rate):
                     data.valid.torch.clone(),
                 )
             elif held_scan is not None:
-                assert end_ns == last_end, f"{detail} changed the timestamp without a new scan"
+                assert data.info["frameEndTimeStampNs"].torch[0] == last_end, f"{detail} changed the held timestamp"
                 points, intensity, valid = held_scan
                 torch.testing.assert_close(data.points.torch, points, msg=f"{detail} changed a held scan")
                 torch.testing.assert_close(data.intensity.torch, intensity, msg=f"{detail} changed a held scan")
                 torch.testing.assert_close(data.valid.torch, valid, msg=f"{detail} changed a held scan")
             else:
-                assert end_ns == -1, f"{detail} dated an incomplete scan"
+                assert not data.info, f"{detail} published metadata before the first complete scan"
                 assert not data.valid.torch.any(), f"{detail} published a finished scan early"

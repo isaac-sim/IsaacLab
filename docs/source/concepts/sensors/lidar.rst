@@ -83,42 +83,51 @@ front and rear sensors on one robot, declare two fields with distinct prim paths
 Calling ``scene["front_lidar"].reset(env_ids=[0])`` clears that sensor's returns and scan
 metadata for environment zero and preserves the other environments' observations.
 
+Read scan metadata
+------------------
+
+``data.info`` is empty until the first complete scan. It then holds every PointCloud parameter
+under its native OvRTX name. Each value is a CPU :class:`~isaaclab.utils.warp.ProxyArray` with
+one row per environment, even when the points are on the GPU. See the `OvRTX output parameters`_
+for the keys, units and coordinate conventions.
+
+Product-wide values are repeated for the environments in that render product. For example,
+``coordsType`` has shape ``(num_envs,)`` and ``modelToAppTransform`` has shape ``(num_envs, 4, 4)``.
+Each ``tileFrame*`` row contains only that environment's tile. For example, ``tileFrameStartPosM``
+holds world positions in meters and ``tileFrameStartOrientation`` holds XYZW quaternions.
+``coordsType`` describes the original coordinates even when Isaac Lab converts spherical returns
+to Cartesian points.
+
 Tell whether a scan is new
 --------------------------
 
-Read ``data.info.frame_end_timestamp_ns`` to identify the last complete scan copied into
-each row. Two consecutive scans can have identical points. Conversely, a read that is not due
-or a step that produces no complete scan leaves both the points and their timestamps unchanged.
-On OvRTX 0.7, when the newest frame is incomplete, the timestamp comes from the older complete
-frame that supplied the points.
+Compare ``frameEndTimeStampNs`` across reads. Two consecutive scans can have identical points.
+If an environment is not due or no complete scan is available, both the returns and the metadata
+for that row stay unchanged. A complete scan with no hits still has a valid timestamp.
 
 .. code-block:: python
 
-   # Save a copy: the sensor updates the same buffers in place.
-   previous_end_ns = data.info.frame_end_timestamp_ns.torch.clone()
-   sim.step()
-   scene.update(sim.get_physics_dt())
-   data = scene["lidar"].data
-   end_ns = data.info.frame_end_timestamp_ns.torch
-   available = end_ns >= 0
-   new_scan = available & (end_ns != previous_end_ns)
+   previous_end_ns = None
+   for _ in range(100):
+       sim.step()
+       scene.update(sim.get_physics_dt())
+       data = scene["lidar"].data
+       if not data.info:
+           continue  # No complete scan yet.
 
-The :class:`~isaaclab.sensors.LidarScanInfo` arrays live on the CPU, even when the returns
-are on the GPU. Each environment has its own row because a partial update can leave another
-environment's previous scan in place. Before the first scan and after reset, all three timestamps
-are ``-1``. Zero is a valid time. A complete scan with no hits still has an end time even though
-every entry in ``data.valid`` is false for that row.
+       end_ns = data.info["frameEndTimeStampNs"].torch
+       new_scan = end_ns >= 0
+       if previous_end_ns is not None:
+           new_scan &= end_ns != previous_end_ns
+       # The sensor updates the same buffers in place.
+       previous_end_ns = end_ns.clone()
 
 OvRTX reports integer **nanoseconds on its simulation clock**, not wall time, episode time,
-or the time of the read. ``timestamp_ns`` is the scan start and the origin of the native
-``TimeOffsetNs`` channel. ``frame_start_timestamp_ns`` and ``frame_end_timestamp_ns`` bound
-the contributing frame window. For an instantaneous scan all three times are equal. To measure
-age, subtract the end timestamp from a current time on the same clock.
-
-The start and end poses describe the sensor in the world frame (meters and XYZW quaternions).
-``frame_of_reference``, ``coords_type`` and ``motion_compensation_state`` describe the native
-`OvRTX output parameters`_. For example, ``coords_type`` reports spherical encoding even
-though ``points`` contains the converted Cartesian coordinates.
+or the time of the read. ``timestampNs`` is the scan start and the origin of the native
+``TimeOffsetNs`` channel. ``frameStartTimeStampNs`` and ``frameEndTimeStampNs`` bound
+the contributing frame window. For an instantaneous scan all three times are equal.
+Timestamps use signed 64-bit integers so that ``-1`` can mark an unsampled or reset row.
+Zero is a valid time. Other parameters are zero for those rows.
 
 .. _lidar-sampling:
 

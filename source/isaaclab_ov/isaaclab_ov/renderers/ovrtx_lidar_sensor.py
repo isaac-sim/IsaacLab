@@ -33,6 +33,7 @@ from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
 from .ovrtx_compat import uses_ovrtx_08
+from .ovrtx_lidar import is_lidar_timestamp
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
@@ -260,7 +261,10 @@ class OVRTXLidar(SensorBase):
         if self._data is None:
             return
 
-        self._data.info.reset(None if reset_mask is self._ALL_ENV_MASK else reset_mask.numpy())
+        if self._data.info:
+            rows = slice(None) if reset_mask is self._ALL_ENV_MASK else reset_mask.numpy()
+            for key, buffer in self._data.info.items():
+                buffer.warp.numpy()[rows] = -1 if is_lidar_timestamp(key) else 0
         wp.launch(
             _clear_lidar_returns_kernel,
             dim=(self._num_envs, self._data.points.warp.shape[1]),

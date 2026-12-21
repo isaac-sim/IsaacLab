@@ -31,7 +31,6 @@ __all__ = [
     "FrameTransformerData",
     "LidarCfg",
     "LidarData",
-    "LidarScanInfo",
     "BaseImu",
     "BaseImuData",
     "Imu",
@@ -61,7 +60,7 @@ __all__ = [
     "patterns",
 ]
 
-from .lidar import LidarCfg, LidarData, LidarScanInfo
+from .lidar import LidarCfg, LidarData
 from .sensor_base import SensorBase
 from .sensor_base_cfg import SensorBaseCfg
 from .camera import (

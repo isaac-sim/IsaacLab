@@ -584,15 +584,16 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     capture(other_path, other_data, 300_000_000)
     native.step.return_value = camera_outputs
     renderer.render(path)
-    assert data.info.frame_end_timestamp_ns.torch.item() == 100_000_000
-    assert other_data.info.frame_end_timestamp_ns.torch.item() == 300_000_000
+    end_ns = data.info["frameEndTimeStampNs"].torch
+    assert end_ns.item() == 100_000_000
+    assert other_data.info["frameEndTimeStampNs"].torch.item() == 300_000_000
 
     # Identical returns still belong to a new scan. The other lidar keeps its own timestamp.
     previous = data.points.torch.clone()
     capture(lidar_path, data, 400_000_000)
     torch.testing.assert_close(data.points.torch, previous)
-    assert data.info.frame_end_timestamp_ns.torch.item() == 400_000_000
-    assert other_data.info.frame_end_timestamp_ns.torch.item() == 300_000_000
+    assert end_ns.item() == 400_000_000
+    assert other_data.info["frameEndTimeStampNs"].torch.item() == 300_000_000
 
 
 @contextlib.contextmanager
@@ -631,15 +632,17 @@ def test_lidar_output_readback(monkeypatch):
         "Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'"
     )
     monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.7.0.1794596436"))
+    publish(frame(0.3, incomplete))
+    assert data.info == {}
     publish(newest, middle, oldest)
     assert data.points.torch[0, 0, 0] == 3
-    assert data.info.frame_end_timestamp_ns.torch.item() == 300_000_009
+    assert data.info["frameEndTimeStampNs"].torch.item() == 300_000_009
 
     publish(frame(0.3, incomplete), oldest, middle)
     assert data.points.torch[0, 0, 0] == 2
-    assert data.info.timestamp_ns.torch.item() == 100_000_007
-    assert data.info.frame_start_timestamp_ns.torch.item() == 100_000_000
-    assert data.info.frame_end_timestamp_ns.torch.item() == 200_000_007
+    assert data.info["timestampNs"].torch.item() == 100_000_007
+    assert data.info["frameStartTimeStampNs"].torch.item() == 100_000_000
+    assert data.info["frameEndTimeStampNs"].torch.item() == 200_000_007
 
     # No output, an incomplete-only step, or a failed map must preserve the previous observation.
     publish()
@@ -653,7 +656,7 @@ def test_lidar_output_readback(monkeypatch):
     assert data.points.torch[0, 0, 0] == 2
     assert data.intensity.torch.item() == 2
     assert data.valid.torch.all()
-    assert data.info.frame_end_timestamp_ns.torch.item() == 200_000_007
+    assert data.info["frameEndTimeStampNs"].torch.item() == 200_000_007
 
     # A malformed pose must fail before replacing the previous cloud or its timestamp.
     malformed = _mapped_cartesian_lidar_cloud([7.0], 1)
@@ -661,18 +664,18 @@ def test_lidar_output_readback(monkeypatch):
     with pytest.raises(RuntimeError, match="tileFrameEndOrientation"):
         publish(frame(0.3, malformed))
     assert data.points.torch[0, 0, 0] == 2
-    assert data.info.frame_end_timestamp_ns.torch.item() == 200_000_007
+    assert data.info["frameEndTimeStampNs"].torch.item() == 200_000_007
 
     # OVRTX 0.8+ does not return incomplete scans: it selects the newest frame directly and raises any map failure.
     monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("0.8.0.dev1796300399+main.a8c1467e"))
     publish(middle, newest, oldest)
     assert data.points.torch[0, 0, 0] == 3
-    assert data.info.frame_end_timestamp_ns.torch.item() == 300_000_009
+    assert data.info["frameEndTimeStampNs"].torch.item() == 300_000_009
     with pytest.raises(RuntimeError, match="Failed to get render data for AOV"):
         publish(middle, frame(0.3, incomplete), oldest)
     publish()
     assert data.points.torch[0, 0, 0] == 3
-    assert data.info.frame_end_timestamp_ns.torch.item() == 300_000_009
+    assert data.info["frameEndTimeStampNs"].torch.item() == 300_000_009
 
     # A dense scan with no hits is complete. Keep exact integer nanoseconds beyond float64 precision.
     misses = _mapped_cartesian_lidar_cloud([4.0], 1, end_ns=2**53 + 1)
@@ -680,7 +683,7 @@ def test_lidar_output_readback(monkeypatch):
     publish(frame(0.4, misses))
     assert not data.valid.torch.any()
     assert torch.isinf(data.points.torch).all()
-    assert data.info.frame_end_timestamp_ns.torch.item() == 2**53 + 1
+    assert data.info["frameEndTimeStampNs"].torch.item() == 2**53 + 1
 
 
 def test_lidar_split_publication_keeps_masked_rows_and_skips_source_pose(monkeypatch):
@@ -699,20 +702,31 @@ def test_lidar_split_publication_keeps_masked_rows_and_skips_source_pose(monkeyp
 
     a = _mapped_cartesian_lidar_cloud([1.0, 2.0, 3.0], 1, end_ns=200_000_000)
     b = _mapped_cartesian_lidar_cloud([-1.0, 4.0], 1, end_ns=250_000_000)
+    # Three matrix rows and three tiles: this unknown parameter still belongs to the whole product.
+    a.params["calibrationMatrix"] = np.eye(3, dtype=np.float64)
+    b.params["frameEndPosM"] = np.array([2, 4, 6], dtype=np.float32)
+    b.params["tileFrameTimeStampNs"] = np.array([10, 2**53 + 1], dtype=np.uint64)
     b.params["tileFrameStartOrientation"][1] = [1, 0, 0, 0]
     b.params["tileFrameEndOrientation"][1] = [0, 1, 0, 0]
+    b.params["tileFrameEndOrientation"] = b.params["tileFrameEndOrientation"].reshape(-1)
     b.params["frameOfReference"][0] = 1
     products = {first: frame(a), second: frame(b)}
     split_mask = wp.ones(4, dtype=wp.bool, device="cpu")
     renderer._publish_lidar_output(split, products, data, env_mask=split_mask)
     assert data.points.torch[:, 0, 0].tolist() == [1, 2, 3, 4]
-    assert data.info.frame_of_reference.torch.tolist() == [0, 0, 0, 1]
-    assert data.info.frame_start_pos_w.torch[:, 0].tolist() == [1, 2, 3, 4]
-    assert data.info.frame_end_pos_w.torch[:, 0].tolist() == [11, 12, 13, 14]
-    assert data.info.frame_start_quat_w.torch[3].tolist() == [1, 0, 0, 0]
-    assert data.info.frame_end_quat_w.torch[3].tolist() == [0, 1, 0, 0]
+    assert data.info["frameOfReference"].torch.tolist() == [0, 0, 0, 1]
+    assert data.info["tileFrameStartPosM"].torch[:, 0].tolist() == [1, 2, 3, 4]
+    assert data.info["tileFrameEndPosM"].torch[:, 0].tolist() == [11, 12, 13, 14]
+    assert data.info["tileFrameStartOrientation"].torch[3].tolist() == [1, 0, 0, 0]
+    assert data.info["tileFrameEndOrientation"].torch[3].tolist() == [0, 1, 0, 0]
+    assert data.info["frameEndPosM"].torch[3].tolist() == [2, 4, 6]
+    assert data.info["tileFrameTimeStampNs"].torch.tolist() == [-1, -1, -1, 2**53 + 1]
 
-    # Mutating the mapped source after release must not change the saved pose.
+    # Mutating the mapped source after release must not change the saved metadata.
+    a.params["calibrationMatrix"].fill(0)
+    matrix = data.info["calibrationMatrix"].torch
+    torch.testing.assert_close(matrix[:3], torch.eye(3, dtype=torch.float64).expand(3, -1, -1))
+    assert not matrix[3].any()
     b.params["tileFrameEndPosM"].fill(0)
     b.params["frameOfReference"][0] = 0
     a = _mapped_cartesian_lidar_cloud([5.0, 6.0, 7.0], 1, end_ns=300_000_000)
@@ -722,9 +736,11 @@ def test_lidar_split_publication_keeps_masked_rows_and_skips_source_pose(monkeyp
     assert data.points.torch[:, 0, 0].tolist() == [5, 2, 7, 4]
     assert data.intensity.torch[:, 0].tolist() == [5, 2, 7, 4]
     assert data.valid.torch.all()
-    assert data.info.frame_end_timestamp_ns.torch.tolist() == [300_000_000, 200_000_000, 300_000_000, 250_000_000]
-    assert data.info.frame_end_pos_w.torch[:, 0].tolist() == [15, 12, 17, 14]
-    assert data.info.frame_of_reference.torch.tolist() == [0, 0, 0, 1]
+    assert data.info["frameEndTimeStampNs"].torch.tolist() == [300_000_000, 200_000_000, 300_000_000, 250_000_000]
+    assert data.info["tileFrameEndPosM"].torch[:, 0].tolist() == [15, 12, 17, 14]
+    assert data.info["frameOfReference"].torch.tolist() == [0, 0, 0, 1]
+    # The new scan omitted the matrix. Only the environment still holding the old scan retains it.
+    assert matrix[:, 0, 0].tolist() == [0, 1, 0, 0]
 
     # A product with no frame, or a map error on a later product, leaves every previous return in place.
     products[second] = types.SimpleNamespace(frames=[])
@@ -735,7 +751,7 @@ def test_lidar_split_publication_keeps_masked_rows_and_skips_source_pose(monkeyp
     assert data.points.torch[:, 0, 0].tolist() == [5, 2, 7, 4]
     assert data.intensity.torch[:, 0].tolist() == [5, 2, 7, 4]
     assert data.valid.torch.all()
-    assert data.info.frame_end_timestamp_ns.torch[1] == 200_000_000
+    assert data.info["frameEndTimeStampNs"].torch[1] == 200_000_000
 
 
 @pytest.mark.parametrize(
