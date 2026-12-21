@@ -30,7 +30,7 @@ from isaaclab_experimental.envs import (
     Step,
     mdp2_env,
 )
-from isaaclab_experimental.mdp2 import mdp, rng
+from isaaclab_experimental.mdp2 import mdp, rng, uses
 from isaaclab_experimental.mdp2.config import group_terms
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
@@ -48,6 +48,7 @@ from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
@@ -58,22 +59,6 @@ NUM_ENVS = 16
 
 robot = mdp2.Entity("robot")
 cart, pole, joints = robot.joints("slider_to_cart"), robot.joints("cart_to_pole"), robot.joints(".*")
-
-
-def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_range: tuple) -> mdp2.Event:
-    """Return an event that offsets the subset's joint state from its default by uniform samples."""
-    return mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": subset,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": (position_range, velocity_range)},
-    )
 
 
 def host_joint_vel_l1(joint_vel, joint_ids):
@@ -103,58 +88,28 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
         },
     )
 
-    terminated = {"terminated": mdp2.terminated}
+    cart_vel = uses.joint_vel_l1(cart, weight=-0.01)
+    if host:
+        cart_vel = replace(cart_vel, term=mdp2.Term(torch=host_joint_vel_l1, capturable=False))
     task = mdp2.TaskCfg(
         actions={"joint_effort": mdp2.DirectAction(robot.joint_effort_target, subset=cart, scale=100.0)},
         observations={
-            "policy": {
-                "joint_pos_rel": mdp2.Observation(
-                    mdp.joint_pos_rel,
-                    inputs={
-                        "joint_pos": robot.joint_pos,
-                        "default_joint_pos": robot.default_joint_pos,
-                        "joint_ids": joints,
-                    },
-                ),
-                "joint_vel_rel": mdp2.Observation(
-                    mdp.joint_vel_rel,
-                    inputs={
-                        "joint_vel": robot.joint_vel,
-                        "default_joint_vel": robot.default_joint_vel,
-                        "joint_ids": joints,
-                    },
-                ),
-            }
+            "policy": {"joint_pos_rel": uses.joint_pos_rel(robot), "joint_vel_rel": uses.joint_vel_rel(robot)}
         },
         rewards={
-            "alive": mdp2.Reward(mdp.is_alive, inputs=terminated),
-            "terminating": mdp2.Reward(mdp.is_terminated, inputs=terminated, weight=-2.0),
-            "pole_pos": mdp2.Reward(
-                mdp.joint_pos_target_l2,
-                inputs={"joint_pos": robot.joint_pos, "joint_ids": pole},
-                params={"target": 0.0},
-                weight=-1.0,
-            ),
-            "cart_vel": mdp2.Reward(
-                mdp2.Term(torch=host_joint_vel_l1, capturable=False) if host else mdp.joint_vel_l1,
-                inputs={"joint_vel": robot.joint_vel, "joint_ids": cart},
-                weight=-0.01,
-            ),
-            "pole_vel": mdp2.Reward(
-                mdp.joint_vel_l1, inputs={"joint_vel": robot.joint_vel, "joint_ids": pole}, weight=-0.005
-            ),
+            "alive": uses.is_alive(),
+            "terminating": uses.is_terminated(weight=-2.0),
+            "pole_pos": uses.joint_pos_target_l2(pole, 0.0, weight=-1.0),
+            "cart_vel": cart_vel,
+            "pole_vel": uses.joint_vel_l1(pole, weight=-0.005),
         },
         terminations={
             "time_out": mdp2.TimeLimit(episode_length_s=1.0),
-            "cart_out_of_bounds": mdp2.Termination(
-                mdp.joint_pos_out_of_bounds,
-                inputs={"joint_pos": robot.joint_pos, "joint_ids": cart},
-                params={"bounds": (-1.5, 1.5)},
-            ),
+            "cart_out_of_bounds": uses.joint_pos_out_of_bounds(cart, (-1.5, 1.5)),
         },
         events={
-            "reset_cart_position": reset_joints(cart, (-1.0, 1.0), (-0.5, 0.5)),
-            "reset_pole_position": reset_joints(
+            "reset_cart_position": uses.reset_joints(cart, (-1.0, 1.0), (-0.5, 0.5)),
+            "reset_pole_position": uses.reset_joints(
                 pole, (-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)
             ),
         },
@@ -244,8 +199,8 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
             env.step(torch.ones(1, 1, device=env.device))
 
         renders = []
-        monkeypatch.setattr(SimulationContext, "is_rendering", property(lambda sim: True))
-        monkeypatch.setattr(env.sim, "render", lambda: renders.append(env.common_step_counter))
+        monkeypatch.setattr(SimulationContext, "needs_visualization_step", property(lambda sim: True))
+        monkeypatch.setattr(env.sim, "step_visualization", lambda: renders.append(env.common_step_counter))
         ended = torch.zeros(NUM_ENVS, dtype=torch.bool, device=env.device)
         for _ in range(env.max_episode_length):
             observations, rewards, terminated, truncated, extras = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
@@ -350,7 +305,7 @@ def test_reset_writes_reach_the_solver_of_ball_joint_articulations(tmp_path):
     written ones on through the asset, so the solver starts the episode where the reset event put the cart."""
     cfg = cartpole_cfg()
     ball_joint_tip(cfg, tmp_path)
-    cfg.task.events["reset_cart_position"] = reset_joints(cart, (0.7, 0.7), (0.0, 0.0))
+    cfg.task.events["reset_cart_position"] = uses.reset_joints(cart, (0.7, 0.7), (0.0, 0.0))
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
@@ -545,7 +500,7 @@ def test_startup_and_interval_events_reach_the_solver():
         outputs={"gravity_w": mdp2.Entity("scene").gravity_w},
         mode=mdp2.EventMode.STARTUP,
     )
-    hold = reset_joints(joints, (0.1, 0.1), (0.0, 0.0))
+    hold = uses.reset_joints(joints, (0.1, 0.1), (0.0, 0.0))
     cfg.task.events["hold"] = replace(hold, mode=mdp2.EventMode.INTERVAL, interval_range_s=(0.01, 0.01))
     # The joint speed after the physics of a step, before the interval event.
     cfg.task.quantities["speed"] = mdp2.Quantity(
@@ -1209,15 +1164,29 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
 
 
 def test_play_mode_removes_observation_noise_and_keeps_each_group():
-    """Play mode drops observation noise, in concatenated groups and in groups of a tensor per term alike."""
+    """Play mode drops observation noise, in concatenated groups and in groups of a tensor per term alike, including
+    noise that a config class group sets after initialization."""
     cfg = cartpole_cfg()
-    noisy = mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos}, noise=mdp2.UniformNoise(-0.1, 0.1))
+    noise = mdp2.UniformNoise(-0.1, 0.1)
+    noisy = mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos}, noise=noise)
     cfg.task.observations["separate"] = mdp2.ObservationGroup(terms={"joint_pos": noisy}, concatenate=False)
+
+    @configclass
+    class Declared(mdp2.ObservationGroup):
+        joint_pos = uses.joint_pos_rel(robot)
+
+        def __post_init__(self):
+            self.joint_pos.noise = noise
+
+    cfg.task.observations["declared"] = Declared()
+    assert cfg.task.observations["declared"].joint_pos.noise is not None
     cfg.play_mode()
-    for group, concatenate in (("policy", True), ("separate", False)):
-        terms, concatenated = group_terms(cfg.task.observations[group])
+    assert isinstance(cfg.task.observations["declared"], Declared)
+    observations = cfg.task.to_task_cfg().observations
+    for group, concatenate in (("policy", True), ("separate", False), ("declared", True)):
+        terms, concatenated = group_terms(observations[group])
         assert concatenated is concatenate
-        assert all(use.noise is None for use in terms.values() if use is not None)
+        assert terms and all(use.noise is None for use in terms.values() if use is not None)
 
 
 def _select_second_variant(mask, mesh_variant_ids):

@@ -688,7 +688,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
-        is_rendering=True,
+        needs_visualization_step=True,
         render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
@@ -813,16 +813,9 @@ def test_newton_visualizer_logs_native_contacts_when_available(monkeypatch):
 
 
 def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
-    from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeGLVisualizer
-
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
-    visualizer = _make_newton_visualizer(
-        viewer,
-        state=state,
-        cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg(class_type=CoffeeGLVisualizer)),
-    )
-    visualizer.rendering = SimpleNamespace(draw=lambda viewer: viewer.events.append("coffee"))
+    visualizer = _make_newton_visualizer(viewer, state=state)
     points = wp.zeros(3, dtype=wp.vec3)
     indices = wp.zeros(3, dtype=wp.int32)
 
@@ -843,7 +836,7 @@ def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
     assert viewer.events == []
     visualizer.step(0.1)
 
-    assert viewer.events == ["begin_frame", "coffee", "log_state", "log_mesh", "end_frame"]
+    assert viewer.events == ["begin_frame", "log_state", "log_mesh", "end_frame"]
     assert viewer.logged_mesh == (
         "/surface",
         points,
@@ -1065,7 +1058,7 @@ def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypat
             joint_positions[:, robot.find_joints("slider_to_cart")[0]] += 1.0
             robot.write_joint_state_to_sim_index(position=joint_positions, velocity=torch.zeros_like(joint_positions))
             env.unwrapped.sim.forward()
-            env.unwrapped.sim.step(render=False)
+            env.unwrapped.sim.step(visualize=False)
             live = color._view.get_world_poses()[0].torch.clone()
             assert torch.all(torch.linalg.vector_norm(live - cached, dim=-1) > 0.5)
             torch.testing.assert_close(color.data.pos_w.torch, cached)
@@ -1122,7 +1115,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.get_physics_step_count = lambda: 0
     provider = visualizer._sim.get_scene_data_provider()
     fresh_poses = wp.full(1, wp.transform((1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0)), device="cpu")
-    visualizer._sim.is_rendering = False
+    visualizer._sim.needs_visualization_step = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
     provider.get_transforms = Mock(wraps=provider.get_transforms)
@@ -1215,10 +1208,10 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
         SimpleNamespace(sim=sim),
     )
 
-    assert not sim.is_rendering
+    assert not sim.needs_visualization_step
     for value in (10, 20, 30):
         pixels.fill_(value)
-        sim.step(render=False)
+        sim.step(visualize=False)
         frame = recorder._capture()
         recorder.step()
         assert recorder._capture() is frame

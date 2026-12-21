@@ -605,6 +605,6 @@ def _run_ik_controller(
         robot.set_joint_position_target(joint_pos_des, arm_joint_ids)
         robot.write_data_to_sim()
         # perform step
-        sim.step(render=False)
+        sim.step(visualize=False)
         # update buffers
         robot.update(sim_dt)

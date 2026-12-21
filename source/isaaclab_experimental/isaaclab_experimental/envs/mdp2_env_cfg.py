@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -18,8 +20,7 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
-from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, ObservationGroup, TaskCfg
-from isaaclab_experimental.mdp2.config import group_terms
+from isaaclab_experimental.mdp2 import MISSING, Backend, Observation, TaskCfg
 
 
 class Step(enum.Enum):
@@ -122,11 +123,20 @@ def splits_by_count(task: TaskCfg) -> bool:
 
 def _without_observation_noise(task: TaskCfg) -> TaskCfg:
     """Return a copy of a task and its subtasks whose observations have no noise; the uses it shares with others are
-    not changed."""
-    observations = {}
-    for group, uses in task.observations.items():
-        terms, _ = group_terms(uses)
-        terms = {name: replace(use, noise=None) if isinstance(use, Observation) else use for name, use in terms.items()}
-        observations[group] = replace(uses, terms=terms) if isinstance(uses, ObservationGroup) else terms
-    subtasks = {name: _without_observation_noise(subtask) for name, subtask in task.subtasks.items()}
-    return replace(task, observations=observations, subtasks=subtasks)
+    not changed. Config classes are copied without running their ``__post_init__``, which could set noise again."""
+
+    def without_noise(value):
+        if isinstance(value, Observation):
+            return replace(value, noise=None)
+        if isinstance(value, dict):
+            return {name: without_noise(item) for name, item in value.items()}
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            value = copy.copy(value)
+            for f in dataclasses.fields(value):
+                setattr(value, f.name, without_noise(getattr(value, f.name)))
+        return value
+
+    task = copy.copy(task)
+    task.observations = without_noise(task.observations)
+    task.subtasks = {name: _without_observation_noise(subtask) for name, subtask in task.subtasks.items()}
+    return task

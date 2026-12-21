@@ -130,7 +130,7 @@ def test_env_reset_clears_selected_mjwarp_solver_internals(device):
         backend = sim.backend_manager.backend
         backend.invalidate_graph()
         with patch.object(NewtonBackend, "_simulate", lambda self, steps: None):
-            sim.step(render=False)
+            sim.step(visualize=False)
         backend.invalidate_graph()
         wp.synchronize_device(device)
 
