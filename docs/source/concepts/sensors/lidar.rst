@@ -112,6 +112,45 @@ place. A step that spans more than one scan publishes the newest complete scan.
 With ``instant_lidar=True``, one sensor step emits the whole pattern at the step timestamp and
 publishes a complete scan.
 
+Navigate a warehouse with lidar
+-------------------------------
+
+In ``IsaacContrib-Navigation-Lidar``, a mobile base steers around six staggered obstacles
+between storage racks. Its only policy observation is the latest horizontal scan. No trained
+policy, map, or waypoints are needed. Run this example from the repository root on a CUDA
+device with OvPhysX and OvRTX.
+
+To watch the robot, open the Newton OpenGL viewer and select **Camera Source → Tracking Camera**.
+The overview shows the layout. The tracking view follows the robot, and red dots mark actual
+lidar hits. The robot starts a new pass when it reaches the loading bay.
+
+.. code-block:: bash
+
+   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1 --num_steps 1200 --viz newton --real-time
+
+.. image:: /source/_static/environment-previews/warehouse_lidar.jpg
+   :alt: A mobile base passing a pallet with lidar hits on the warehouse racks and barriers.
+   :width: 100%
+
+The roof-mounted lidar fires 360 rays at 1° intervals, starting straight ahead. Each control
+step produces one scan per environment. The ``policy`` tensor has shape ``(num_envs, 360)``
+and holds distances in meters. A miss stays invalid in the point cloud but gives the controller
+8 m of free space, the sensor's maximum range. The controller compares paths wide enough for
+the base, favors forward travel, and slows down as clearance decreases.
+
+Run a short headless check with two robots. The script reports the front, left, and right
+ranges and the resulting speed and turn commands for robot zero:
+
+.. code-block:: bash
+
+   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 2 --num_steps 64
+
+Run the same course with 1,024 robots in parallel (the default batch size):
+
+.. code-block:: bash
+
+   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1024 --num_steps 64
+
 Run the Cartpole lidar example
 ------------------------------
 
