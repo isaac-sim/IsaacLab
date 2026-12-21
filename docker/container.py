@@ -138,6 +138,23 @@ def parse_cli_args() -> argparse.Namespace:
     return args
 
 
+def start_container(ci: ContainerInterface):
+    """Start the container, adding the X11 forwarding overlay when X11 forwarding is enabled.
+
+    Args:
+        ci: The container interface to start.
+    """
+    # check if x11 forwarding is enabled
+    x11_outputs = x11_utils.x11_check(ci.statefile)
+    # if x11 forwarding is enabled, add the x11 yaml and environment variables
+    if x11_outputs is not None:
+        (x11_yaml, x11_envar) = x11_outputs
+        ci.add_yamls += x11_yaml
+        ci.environ.update(x11_envar)
+    # start the container
+    ci.start()
+
+
 def main(args: argparse.Namespace):
     """Main function for the Docker utility."""
     # check if docker is installed
@@ -172,27 +189,17 @@ def main(args: argparse.Namespace):
         # build the image
         ci.build(pull=args.pull)
     elif args.command == "start":
-        # check if x11 forwarding is enabled
-        x11_outputs = x11_utils.x11_check(ci.statefile)
-        # if x11 forwarding is enabled, add the x11 yaml and environment variables
-        if x11_outputs is not None:
-            (x11_yaml, x11_envar) = x11_outputs
-            ci.add_yamls += x11_yaml
-            ci.environ.update(x11_envar)
-        # start the container
-        ci.start()
+        start_container(ci)
     elif args.command == "enter":
         # Entering a container that is not up used to be an error telling the user to run
         # 'start' themselves. Do it for them: 'stop' also deletes the .xauth file, so the
         # refresh below would fail on its own anyway.
         if not ci.is_container_running():
-            print(f"[INFO] Container '{ci.container_name}' is not running. Starting it first...\n")
-            x11_outputs = x11_utils.x11_check(ci.statefile)
-            if x11_outputs is not None:
-                (x11_yaml, x11_envar) = x11_outputs
-                ci.add_yamls += x11_yaml
-                ci.environ.update(x11_envar)
-            ci.start()
+            print(
+                f"[INFO] Container '{ci.container_name}' is not running. Starting it first"
+                " (this builds the image if it does not exist yet)...\n"
+            )
+            start_container(ci)
         # refresh the x11 forwarding
         x11_utils.x11_refresh(ci.statefile)
         # enter the container

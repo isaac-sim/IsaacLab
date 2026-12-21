@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import subprocess
 from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
@@ -108,6 +109,20 @@ def test_kitless_start_does_not_build_base_or_replace_another_suffix(
         expected = [check, up]
 
     assert [call.args[0] for call in run.call_args_list] == expected
+
+
+def test_start_reports_a_failed_running_container_check(
+    make_interface: Callable[[str], ContainerInterface], monkeypatch: pytest.MonkeyPatch
+):
+    """A failing ``compose ps`` surfaces as a readable error, and nothing is built or started."""
+    error = subprocess.CalledProcessError(1, "docker", stderr="Cannot connect to the Docker daemon")
+    run = MagicMock(side_effect=error)
+    monkeypatch.setattr("docker.utils.container_interface.subprocess.run", run)
+
+    with pytest.raises(RuntimeError, match="(?s)Failed to list the running containers.*Cannot connect to the Docker"):
+        make_interface("kitless").start()
+
+    assert run.call_count == 1
 
 
 def test_kitless_enter_and_stop_target_profile_container(

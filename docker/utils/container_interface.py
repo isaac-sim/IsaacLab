@@ -207,21 +207,26 @@ class ContainerInterface:
         """Build and start the Docker container using the Docker compose command.
 
         Raises:
-            RuntimeError: If another container of the same profile is running. Every suffix of a profile shares
-                one Compose project and service, so starting would replace that container.
+            RuntimeError: If the running containers of the profile cannot be listed, or if another container of the
+                same profile is running. Every suffix of a profile shares one Compose project and service, so
+                starting would replace that container.
         """
-        result = subprocess.run(
+        ps_cmd = (
             ["docker", "compose"]
             + self.add_yamls
             + self.add_profiles
             + self.add_env_files
-            + ["ps", "--format", "{{.Name}}", self.service_name],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=self.context_dir,
-            env=self.environ,
+            + ["ps", "--format", "{{.Name}}", self.service_name]
         )
+        try:
+            result = subprocess.run(
+                ps_cmd, capture_output=True, text=True, check=True, cwd=self.context_dir, env=self.environ
+            )
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(
+                f"Failed to list the running containers of the profile '{self.profile}' (exit code {e.returncode})."
+                f" Command: {' '.join(ps_cmd)}\n{(e.stderr or '').strip()}"
+            ) from e
         others = set(result.stdout.splitlines()) - {self.container_name}
         if others:
             raise RuntimeError(
