@@ -789,6 +789,7 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         assert records["progress/late"].item() == -1 and records["progress/score"].item() == 1.0
         assert records["episode_number"].item() == first + records["world"].item()
         assert "progress/steps/score" not in records
+        assert "progress/steps.hold/active" not in records
         with pytest.raises(RuntimeError, match="record_step_results"):
             env.step_events()
         with pytest.raises(RuntimeError, match="record_episode_events"):
@@ -872,6 +873,7 @@ def test_step_results_survive_auto_reset_without_an_episode_budget():
     cfg.task = mdp2.compose(
         cfg.task,
         goal=goal,
+        sequence=replace(mdp2.sequence(start=stage(1), middle=stage(4), end=stage(5)), tracked=True),
         tick=replace(stage(3), tracked=True, repeat=True),
     )
     env = MDP2RLEnv(cfg)
@@ -891,6 +893,10 @@ def test_step_results_survive_auto_reset_without_an_episode_budget():
         assert rows["termination/goal.limit"].item() == rows["truncated"].item() == 1
         assert rows["length"].item() == 3 and rows["progress/goal/score"].item() == 0.5
         assert rows["progress/goal.second/streak"].item() == 2
+        # The reset has already activated the first stage again in the live world.
+        assert not rows["progress/sequence.start/active"].item()
+        assert rows["progress/sequence.middle/active"].item()
+        assert not rows["progress/sequence.end/active"].item()
         assert env.step_events()["tick"].tolist() == [3] + [0] * (NUM_ENVS - 1)
         assert env.episode_reset_mask.tolist() == [True] + [False] * (NUM_ENVS - 1)
         assert env.step_episode_index[0] == 0 and env.episode_index[0] == 1

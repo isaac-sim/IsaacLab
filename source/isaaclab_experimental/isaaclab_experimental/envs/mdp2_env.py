@@ -895,7 +895,8 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         episodes that ended in the same step are ordered by world. Waits for the device.
 
         With ``record_step_results``, the columns also include the time limit as ``termination/<name>``,
-        subtask scores as ``progress/<path>/score`` and consecutive steps toward multi-step holds as
+        subtask scores as ``progress/<path>/score``, whether each subtask was active on the final step as
+        ``progress/<path>/active``, and consecutive steps toward multi-step holds as
         ``progress/<path>/streak``. Each column has shape ``(episodes_completed,)``. Except for the computed
         time limit, columns are views into the history. Clone them before writing or keeping them across resets.
         """
@@ -991,6 +992,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
             for path in completes:
                 if path:
                     columns[f"progress/{path}/score"] = self.state.arrays[mdp2.progress_field(path, "score")].torch
+                    columns[f"progress/{path}/active"] = self.state.arrays[mdp2.progress_field(path, "active")].torch
             holds = dict.fromkeys(
                 node.path for tree in self.mdp.tasks for node in tree.nodes if node.done is not None and node.hold > 1
             )

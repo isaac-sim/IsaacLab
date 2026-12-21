@@ -99,7 +99,7 @@ class MDP2RLEnvCfg(MDP2EnvCfg):
     # time limit; holds budget * time-limit steps * 12 bytes per repeating task.
     record_episode_events: bool = False
     # Keep the latest step's completed episodes and repeating events, even without an episode budget.
-    # Include time limits, subtask scores and hold streaks in the episode records.
+    # Include time limits, subtask scores, activation and hold streaks in the episode records.
     record_step_results: bool = False
     log_dir: str | None = None  # Set by the training scripts
     # Images of scene cameras that loggers read, by tag, see MDP2RLEnv.read_images
