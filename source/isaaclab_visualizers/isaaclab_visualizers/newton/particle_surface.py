@@ -91,9 +91,10 @@ class ParticleSurfaceRenderer:
         self._color = color
         self._opacity = opacity
         self._roughness = roughness
-        self._empty_points = wp.empty(0, dtype=wp.vec3, device=self._model.device)
-        self._empty_indices = wp.empty(0, dtype=wp.int32, device=self._model.device)
-        self._empty_normals = wp.empty(0, dtype=wp.vec3, device=self._model.device)
+        # A hidden triangle stands in for an empty surface: the viewer cannot upload a mesh without points.
+        self._empty_points = wp.zeros(3, dtype=wp.vec3, device=self._model.device)
+        self._empty_indices = wp.array([0, 1, 2], dtype=wp.int32, device=self._model.device)
+        self._empty_normals = wp.zeros(3, dtype=wp.vec3, device=self._model.device)
         self._surface_mesh = None
         self._surface_graph = None
         self._static_surface = static_surface
@@ -179,7 +180,7 @@ class ParticleSurfaceRenderer:
                 vertices,
                 indices,
                 normals=normals,
-                hidden=vertices.shape[0] == 0,
+                hidden=vertices is self._empty_points,
                 backface_culling=False,
                 color=self._color,
                 roughness=self._roughness,
