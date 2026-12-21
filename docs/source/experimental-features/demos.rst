@@ -7,6 +7,9 @@ The `Isaac Lab demos repository <https://github.com/isaac-sim/isaaclab_demos>`_ 
 Lab, outside its core packages. Each demo pins the Isaac Lab commit it was tested with, and the repository's launcher
 installs that commit the first time the demo runs.
 
+Browse the `demo gallery <https://isaac-sim.github.io/isaaclab_demos/>`_ to see the demos and copy their launch
+commands without installing Isaac Lab.
+
 .. attention::
 
    These demos are experimental, live outside Isaac Lab, and are Linux only. They need an NVIDIA GPU with a CUDA
@@ -24,8 +27,10 @@ its demos:
    cd isaaclab_demos
    uv run --locked isaaclab-demos list
 
-Run a demo by its ID, for example ``uv run --locked isaaclab-demos run coffee``. Its first run downloads and installs
-the Isaac Lab commit it pins, which takes a few minutes. Arguments after the ID go to the demo; ``--help`` lists them.
+Run a demo by its ID, for example ``uv run --locked isaaclab-demos run coffee --water``. Its first run downloads and
+installs the Isaac Lab commit it pins, which takes a few minutes. Arguments after the ID go to the demo; ``--help``
+lists them.
+The launcher uses Isaac Sim 6.3 assets by default, independently of the pinned code revision.
 
 Demos
 -----
@@ -47,6 +52,11 @@ Demos
    * - ``water-pouring``
      - A Sharpa hand grasps a teapot by its handle, lifts it and tips simulated water into a bowl.
      - `Water pouring <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/water_pouring/README.md>`_
+   * - ``raspberry-picking``
+     - Teleoperates a Franka to pick soft raspberries rendered as 3D Gaussian splats, comparing MPM bruising and
+       tearing with elastic VBD tissue. It needs an RTX GPU and the pinned integration revision described in its
+       guide, which explains how to seed the launcher cache if needed.
+     - `Raspberry picking <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/raspberry_picking/README.md>`_
    * - ``conveyor-racetrack``
      - A Franka transfers four cubes between counter-rotating conveyor belts.
      - `Racetrack and warehouse
@@ -67,14 +77,20 @@ Demos
        Cosmos3-Nano-Sim-Transfer generates from depth. It needs a GR00T policy server and the Cosmos server.
      - `G1 apple pick-and-place
        <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/apple_pick_place/README.md>`_
-   * - ``medical-pad``
-     - Both Sharpa hands of an H2 robot learn to unfold a medical nursing pad with PPO, in the Cosmos3 world model
-       instead of a physics engine. It needs the world-model server.
-     - `Medical-pad unfolding <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/medical_pad/README.md>`_
    * - ``microduck``
      - Trains a MicroDuck biped to walk, recover from falls, kick a ball and skate on rollers, with Newton MJWarp.
+       Loading its optional CC BY-NC-SA 4.0 geometry requires explicit acknowledgement as described in the guide.
      - `MicroDuck tasks <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/microduck/README.md>`_
 
 Each guide explains how to install and run its demo, including what else it needs to download, such as a policy or the
 Cosmos server. The repository's `README <https://github.com/isaac-sim/isaaclab_demos#install-and-run-a-demo>`_ has
 every demo's run command.
+
+The gallery commands for cube reorientation and apple pick-and-place use ``--cosmos`` to pass Cosmos-generated
+images to the policy. The demo command installs the simulator-side integration; follow the guides to install and
+start the Cosmos server and download its model separately. Apple pick-and-place also needs its GR00T policy server.
+
+Newton GL is the default visualizer. Optional dependencies are selected with ``--extra`` before the demo ID; for
+example, ``--extra ovrtx`` enables the RTX renderer and ``--extra rsl-rl`` enables conveyor training and playback.
+See the guides for supported visualizers and checkpoint commands. External assets retain their own terms, linked
+from the repository's `USD asset notices <https://github.com/isaac-sim/isaaclab_demos/blob/main/ASSET_NOTICES.md>`_.
