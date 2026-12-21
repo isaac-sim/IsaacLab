@@ -3261,21 +3261,24 @@ def test_variations_draw_record_and_replay_values():
 
 
 class ContactScene:
-    """A scene with an ``object`` whose contact sensor is filtered by a destination: its normal forces, and its root
-    velocity."""
+    """An object with normal and total contact forces filtered by destination, and a root velocity."""
 
     def __init__(self, num_worlds: int):
         fields = {
             "normal_force_matrix_w": mdp2.FieldSchema(("bodies", "filters"), wp.vec3f),
+            "force_matrix_w": mdp2.FieldSchema(("bodies", "filters"), wp.vec3f),
             "root_com_vel_w": mdp2.FieldSchema((), wp.spatial_vectorf),
         }
         names = {"bodies": ("cube",), "filters": ("0",)}
         entities = {"object": mdp2.EntitySchema(names=names, fields=fields)}
         self.schema = mdp2.SceneSchema(num_worlds=num_worlds, step_dt=0.02, entities=entities)
         self.forces = ProxyArray(wp.zeros((num_worlds, 1, 1), dtype=wp.vec3f, device=DEVICE))
+        self.total_forces = ProxyArray(wp.zeros((num_worlds, 1, 1), dtype=wp.vec3f, device=DEVICE))
         self.velocity = ProxyArray(wp.zeros(num_worlds, dtype=wp.spatial_vectorf, device=DEVICE))
 
     def data(self, entity: str, field: str) -> ProxyArray:
+        if field == "force_matrix_w":
+            return self.total_forces
         return self.forces if field == "normal_force_matrix_w" else self.velocity
 
     def entity(self, name: str) -> "ContactScene":
@@ -3298,19 +3301,28 @@ def test_resting_on_needs_an_upward_contact_force_and_a_still_object():
         },
         params={"filter_index": 0, "min_force": 0.1, "min_cos": math.cos(math.pi / 4), "max_speed": 0.003},
     )
-    # Resting; too light; pushed sideways; moving.
-    forces = [[0.0, 0.0, 1.0], [0.0, 0.0, 0.05], [1.0, 0.0, 0.5], [0.0, 0.0, 1.0]]
-    speeds = [0.0, 0.0, 0.0, 0.01]
+    total = mdp2.Quantity(
+        mdp2.mdp.resting_on,
+        inputs={**rest.inputs, "normal_force_matrix_w": obj.force_matrix_w},
+        params={**rest.params, "min_force": 0.0},
+    )
+    # Resting, too light, on a slope, moving, no contact.
+    forces = [[0.0, 0.0, 1.0], [0.0, 0.0, 0.05], [1.0, 0.0, 0.5], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]]
+    speeds = [0.0, 0.0, 0.0, 0.01, 0.0]
     for backend in ("torch", "warp"):
-        scene = ContactScene(num_worlds=4)
+        scene = ContactScene(num_worlds=len(forces))
         builder = mdp2.MDPBuilder(scene.schema)
-        builder.add_task(mdp2.TaskCfg(quantities={"rest": rest}))
+        builder.add_task(mdp2.TaskCfg(quantities={"rest": rest, "total": total}))
         mdp_ = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp_.state(scene), mdp_.transition()
-        scene.forces.torch.copy_(torch.tensor(forces, device=DEVICE).view(4, 1, 1, 3))
+        scene.forces.torch[:, 0, 0] = torch.tensor(forces, device=DEVICE)
+        scene.total_forces.torch.copy_(scene.forces.torch)
+        # Friction cancels the lateral component on the slope.
+        scene.total_forces.torch[2, 0, 0, 0] = 0.0
         scene.velocity.torch[:, 0] = torch.tensor(speeds, device=DEVICE)
         mdp2.evaluate(mdp_, state, transition)
-        assert state.arrays[mdp2.quantities.rest].torch.tolist() == [1.0, 0.0, 0.0, 0.0], backend
+        assert state.arrays[mdp2.quantities.rest].torch.tolist() == [1.0, 0.0, 0.0, 0.0, 0.0], backend
+        assert state.arrays[mdp2.quantities.total].torch.tolist() == [1.0, 1.0, 1.0, 0.0, 0.0], backend
 
 
 def test_uses_that_tasks_of_a_sequence_define_alike_run_as_one():
