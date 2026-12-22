@@ -666,6 +666,31 @@ def test_process_cache_is_configured_before_first_physx_instance(monkeypatch, ma
     assert not unused_default.exists()
 
 
+def test_direct_gpu_configuration_failure_releases_instance(monkeypatch, manager_module):
+    """A rejected DirectGPU request must not leak the newly created instance."""
+    from isaaclab_ov.physics import OvPhysxBackendCfg
+
+    runtime = _fake_ovphysx_module(lambda: None)
+    runtime.ConfigKey = SimpleNamespace(DIRECT_GPU=object())
+    destroyed = []
+
+    class RejectDirectGPU(_FakePhysX):
+        def set_config(self, key, value):
+            assert key is runtime.ConfigKey.DIRECT_GPU and value is True
+            assert "/physics/suppressReadback" not in self.config.carbonite_overrides
+            assert self.config.carbonite_overrides["/physics/suppressFabricUpdate"] is True
+            raise RuntimeError("DirectGPU rejected")
+
+        def destroy(self):
+            destroyed.append(self)
+
+    runtime.PhysX = RejectDirectGPU
+    monkeypatch.setattr(manager_module, "ovphysx", runtime)
+    with pytest.raises(RuntimeError, match="DirectGPU rejected"):
+        manager_module.OvPhysxBackend(OvPhysxBackendCfg(device="cuda:0", cooked_collider_cache_dir=None))
+    assert len(destroyed) == 1
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and mode semantics")
 def test_default_cache_dir_is_created_owner_only(manager_module, tmp_path, monkeypatch):
     """The default directory is created ``0o700`` so another user cannot pre-own or read it."""

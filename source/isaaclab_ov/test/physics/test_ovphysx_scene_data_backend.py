@@ -121,7 +121,9 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
         cooked_collider_cache_dir: str | None = None
         carbonite_overrides: dict[str, bool] | None = None
 
-    runtime = SimpleNamespace(PhysX=PinnedPhysX, PhysXConfig=PinnedConfig, bootstrap=lambda: None)
+    runtime = SimpleNamespace(
+        PhysX=PinnedPhysX, PhysXConfig=PinnedConfig, ConfigKey=SimpleNamespace(), bootstrap=lambda: None
+    )
     monkeypatch.setattr(module, "ovphysx", runtime)
 
     backend = module.OvPhysxBackend(OvPhysxBackendCfg(device=device, cooked_collider_cache_dir=cache_dir))
@@ -135,7 +137,9 @@ def test_manager_supports_pinned_runtime_api(manager, monkeypatch, tmp_path, dev
     assert physx.constructor["active_cuda_gpus"] == expected_active_cuda_gpus
     assert physx.constructor["config"].num_threads == 8
     assert physx.constructor["config"].cooked_collider_cache_dir == cache_dir
-    assert physx.constructor["config"].carbonite_overrides["/ovphysx/clone/useEnvIds"] is device.startswith("cuda")
+    overrides = physx.constructor["config"].carbonite_overrides
+    assert overrides["/ovphysx/clone/useEnvIds"] is device.startswith("cuda")
+    assert overrides.get("/physics/suppressReadback") is (True if expected_active_cuda_gpus else None)
     assert physx.calls == [("step_sync", 0.02), ("update_articulations_kinematic",)]
     assert manager._scene_data_backend.transforms_timestamp > version
     assert not manager.kinematics_dirty
