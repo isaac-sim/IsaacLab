@@ -37,6 +37,7 @@ from isaaclab.benchmark import (
 from isaaclab.benchmark.cli import parse_positive_int
 from isaaclab.benchmark.recorders import VersionInfoRecorder
 from isaaclab.utils.timer import Timer
+from isaaclab.utils.warp import ProxyArray
 
 # Use the same tasks and physics configuration as the training benchmark.
 TASKS = {
@@ -89,6 +90,50 @@ def _reset_ms(reset: Callable, count: int, device: str) -> float:
     return statistics.median(samples)
 
 
+def _mdp2_mpm_partial_reset(task, count: int, profile: bool) -> dict:
+    """Replay the environment's masked reset stages separately from physics and observation."""
+    mask = ProxyArray(wp.zeros(task.num_envs, dtype=wp.bool, device=task.device))
+    # Use exactly the scene reset, task events and commits scheduled by Step.RESET.
+    work = task._reset_work(mask)
+    capture = task.sim.backend_manager.supports_step_capture() and all(capturable for capturable, _ in work)
+    if capture:
+        # Keep the Torch pool alive for the entire lifetime of the graph.
+        pool = torch.cuda.MemPool()
+        (reset,) = task.scene_data.capture(work, pool)
+    else:
+
+        def reset():
+            for _, stage in work:
+                stage()
+
+    # Change the mask after recording. Every selected episode must restart on replay.
+    mask.torch[1::2] = True
+    task.episode_length_buf.fill_(1)
+    expected = (~mask.torch).to(task.episode_length_buf.dtype)
+    # Read Newton's live particles directly. Replaying the graph bypasses host asset-cache invalidation.
+    backend = task.sim.backend_manager.backend
+    keep = backend.model.particle_world.numpy() % 2 == 0
+    before = backend.state_0.particle_q.numpy()[keep]
+    metrics = {"partial_reset_ms": _reset_ms(reset, count, task.device), "partial_reset_captured": capture}
+    if not torch.equal(task.episode_length_buf, expected):
+        raise RuntimeError("Partial reset did not restart exactly the selected episodes.")
+    if capture:
+        stream = wp.get_stream(task.device)
+        start = stream.record_event(wp.Event(device=task.device, enable_timing=True))
+        for _ in range(count):
+            reset()
+        stop = stream.record_event(wp.Event(device=task.device, enable_timing=True))
+        metrics["partial_reset_gpu_ms"] = wp.get_event_elapsed_time(start, stop) / count
+        if profile:
+            from deformable_cuda import count_graph_nodes
+
+            # InteractiveSceneData.capture binds the graph as the first argument to wp.capture_launch.
+            metrics["partial_reset_graph_nodes"] = count_graph_nodes([reset.args[0]])
+    after = backend.state_0.particle_q.numpy()[keep]
+    metrics["unselected_world_max_drift_m"] = position_error(before, after)["max_error_m"]
+    return metrics
+
+
 def _measure(env, args: argparse.Namespace, asset: str) -> dict:
     """Measure simulation and reset separately from capture, profiling and reference readbacks."""
     from isaaclab.envs import ManagerBasedEnv
@@ -135,12 +180,14 @@ def _measure(env, args: argparse.Namespace, asset: str) -> dict:
                 raise ValueError("Reference workload or initial positions differ. Compare identical seeded runs.")
             metrics.update(position_error(ref["final"], end))
 
-    if isinstance(task, ManagerBasedEnv) and task.num_envs > 1:
-        # Include asset writes, solver reset and observation refresh, checking non-selected worlds separately.
-        selection = torch.arange(1, task.num_envs, 2, device=task.device)
-        metrics["partial_reset_ms"] = _reset_ms(lambda: task.reset(env_ids=selection), args.resets, task.device)
-        remaining = _positions(task, asset)[::2]
-        metrics["unselected_world_max_drift_m"] = position_error(final[::2], remaining)["max_error_m"]
+    if task.num_envs > 1:
+        if isinstance(task, ManagerBasedEnv):
+            selection = torch.arange(1, task.num_envs, 2, device=task.device)
+            metrics["partial_reset_ms"] = _reset_ms(lambda: task.reset(env_ids=selection), args.resets, task.device)
+            remaining = _positions(task, asset)[::2]
+            metrics["unselected_world_max_drift_m"] = position_error(final[::2], remaining)["max_error_m"]
+        elif asset == "media":
+            metrics.update(_mdp2_mpm_partial_reset(task, args.resets, bool(args.profile_cuda)))
     metrics["full_reset_ms"] = _reset_ms(env.reset, args.resets, task.device)
     metrics["torch_peak_allocated_bytes"] = torch.cuda.max_memory_allocated(task.device)
     metrics["warp_pool_high_bytes"] = wp.get_mempool_used_mem_high(task.device)
@@ -178,7 +225,14 @@ def main() -> None:
     training = modes.add_parser("training", help="Benchmark RSL-RL learning with normal capture settings.")
     training.add_argument("--max_iterations", type=parse_positive_int, default=20)
     args = parser.parse_args()
+    import isaaclab_tasks_experimental  # noqa: F401
+    from isaaclab_experimental.envs.mdp2_env_cfg import MDP2EnvCfg
+
+    from isaaclab_tasks.utils import parse_env_cfg
+
     default_task, asset = TASKS[args.case]
+    if args.case == "pour" and "IsaacContrib-Franka-Pour-MDP2" in gym.registry:
+        default_task = "IsaacContrib-Franka-Pour-MDP2"
     args.task = args.task or default_task
     args.output_path /= args.case
     args.output_path.mkdir(parents=True, exist_ok=True)
@@ -202,11 +256,6 @@ def main() -> None:
         parser.error("Use at least two warmup steps for kernel compilation and graph capture.")
     if args.reference and args.reference.resolve() == (args.output_path / "positions.npz").resolve():
         parser.error("Use a separate --output_path to preserve the reference run.")
-    import isaaclab_tasks_experimental  # noqa: F401
-    from isaaclab_experimental.envs.mdp2_env_cfg import MDP2EnvCfg
-
-    from isaaclab_tasks.utils import parse_env_cfg
-
     cfg = parse_env_cfg(args.task, device=args.device, num_envs=args.num_envs)
     cfg.seed = args.seed
     if args.eager:

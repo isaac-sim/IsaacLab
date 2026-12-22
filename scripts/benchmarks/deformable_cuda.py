@@ -12,7 +12,7 @@ import warp as wp
 from torch import profiler
 
 
-def _count_nodes(graphs: Iterable[wp.Graph]) -> int:
+def count_graph_nodes(graphs: Iterable[wp.Graph]) -> int:
     """Count the top-level nodes of each retained Warp graph once, independent of replay frequency."""
     try:
         from cuda.bindings import driver
@@ -78,7 +78,7 @@ def profile_cuda(step: Callable[[], object], steps: int, graphs: Iterable[wp.Gra
     ]
     # Queued readbacks can finish after the CPU range ends, before the final synchronization.
     return {
-        "graph_nodes": _count_nodes(graphs),
+        "graph_nodes": count_graph_nodes(graphs),
         "graph_launches_per_step": sum(event.name in {"cudaGraphLaunch", "cuGraphLaunch"} for event in events) / steps,
         "host_syncs_per_step": len(waits) / steps,
         "host_sync_ms_per_step": sum(event.time_range.elapsed_us() for event in waits) / (steps * 1000),

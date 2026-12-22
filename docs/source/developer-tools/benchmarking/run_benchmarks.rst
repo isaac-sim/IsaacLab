@@ -559,7 +559,7 @@ changes on registered tasks. Each invocation runs one workload in a fresh proces
      - Registered task
      - Points compared
    * - ``pour``
-     - ``IsaacContrib-Franka-Pour``
+     - ``IsaacContrib-Franka-Pour-MDP2`` when registered, otherwise ``IsaacContrib-Franka-Pour``
      - MPM particles in the pouring task
    * - ``push``
      - ``IsaacContrib-UR10-Particle-Push``
@@ -575,8 +575,9 @@ changes on registered tasks. Each invocation runs one workload in a fresh proces
      - Cable segment origins coupled to the arm through MJWarp and VBD
 
 From a source checkout, collect an eager reference and compare the default solver capture
-settings. The soft beam needs the ``tetrahedralization`` extra. Pour uses the task's published
-reset data. Keep the seed, world count, timestep, warmup and measured step counts fixed.
+settings. The soft beam needs the ``tetrahedralization`` extra. MDP2 Pour generates its starts at
+startup. Manager-based Pour uses the task's published reset data. Keep the seed, world count,
+timestep, warmup and measured step counts fixed.
 
 .. code-block:: bash
 
@@ -591,20 +592,26 @@ reset data. Keep the seed, world count, timestep, warmup and measured step count
 The physics run applies zero actions and writes ``physics.json`` and ``positions.npz`` under
 ``<output_path>/<case>/``. Synchronized simulation time is reported per control step and per
 ``SimulationContext.step()`` call. One call can include multiple physics steps. For MDP2 tasks
-selected with ``--task``, the diagnostic disables outer capture so the simulation calls remain
-visible. The override must preserve the case's scene asset name and type.
+the diagnostic disables outer capture so the simulation calls remain visible. A ``--task``
+override must preserve the case's scene asset name and type.
 
 * Compare ``rms_error_m`` and ``max_error_m`` against the reference to check numerical agreement.
   These are endpoint distances between corresponding points after warmup and measurement.
-  They measure divergence over the rollout, including automatic episode resets. A reference
-  simulation alone cannot establish experimental accuracy. Mismatched workloads and initial
-  positions are rejected. Soft beam tetrahedralization can change the interior nodes across
+  They include automatic episode resets. Repeat the same configuration to estimate run-to-run
+  variation before attributing differences to a solver change. A reference simulation alone
+  cannot establish experimental accuracy. Mismatched workloads and initial positions are
+  rejected. Soft beam tetrahedralization can change the interior nodes across
   runs. The script follows the eight initial corners through deformation. Check
   ``points_per_env`` before comparing timings between meshes.
-* Reset medians include the observations returned by reset. For manager-based tasks with at
-  least two worlds, the script also resets only odd-numbered worlds and reports the maximum
-  position drift in the other worlds. The Torch and Warp memory peaks cover process startup
-  through reset. Read them separately because the allocators may share memory.
+* With at least two worlds, the script also resets odd-numbered worlds and reports the maximum
+  position drift in the others. Full resets and manager-based partial resets include observations.
+  For MDP2 Pour the partial reset runs just the scene reset, task events and commits. It checks
+  which episodes restarted and reads the untouched particles directly from Newton. When all
+  reset stages support capture, ``partial_reset_ms`` measures median synchronized wall time and
+  ``partial_reset_gpu_ms`` measures average CUDA event time per replay. Add ``--profile-cuda`` to
+  count nodes in this reset graph separately. Use ``--eager`` to run the same stages without capture.
+* The Torch and Warp memory peaks cover process startup through reset. Read them separately
+  because the allocators may share memory.
 * ``--profile-cuda`` runs extra simulation calls outside the timing loop using PyTorch's CUDA
   profiler and the CUDA Python bindings. Run without another profiler attached. The report
   counts retained top-level Newton graph nodes once. It averages launches, explicit host
