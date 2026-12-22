@@ -21,12 +21,6 @@ from .stack_visuomotor_env_cfg import (
 
 def configure_relative_teleop(cfg: GalbotLeftArmCubeStackEnvCfg) -> None:
     """Sample Galbot teleoperation commands at 20 Hz."""
-    cfg.sim.dt = 1 / 60
-    cfg.sim.render_interval = 6
-    cfg.decimation = 3
-    cfg.episode_length_s = 30.0
-    # Relative commands come from the keyboard or SpaceMouse instead of the XR pipeline.
-    cfg.isaac_teleop = None
     cfg.teleop_devices = DevicesCfg(
         devices={
             "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05, sim_device=cfg.sim.device),

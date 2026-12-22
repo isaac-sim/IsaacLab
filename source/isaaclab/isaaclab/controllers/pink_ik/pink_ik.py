@@ -84,18 +84,13 @@ class PinkIKController:
         # Validate consistency between controlled_joint_indices and configuration
         self._validate_consistency(cfg, controlled_joint_indices)
 
-        urdf_path = retrieve_file_path(cfg.urdf_path) if cfg.urdf_path else cfg.urdf_path
         # retrieve_file_path raises FileNotFoundError for a local directory, so pass that to Pinocchio as is.
         mesh_path = (
             retrieve_file_path(cfg.mesh_path) if cfg.mesh_path and not os.path.isdir(cfg.mesh_path) else cfg.mesh_path
         )
 
-        if urdf_path is None:
-            raise ValueError("urdf_path must be provided in the controller configuration")
-
-        # Initialize the Kinematics model used by pink IK to control robot
         self.pink_configuration = PinkKinematicsConfiguration(
-            urdf_path=urdf_path,
+            urdf_path=retrieve_file_path(cfg.urdf_path),
             mesh_path=mesh_path,
             controlled_joint_names=cfg.joint_names,
         )

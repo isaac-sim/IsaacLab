@@ -49,26 +49,14 @@ class IKGalbotCubeStackRelMimicEnv(FrankaCubeStackIKRelMimicEnv):
 
         return object_pose_matrix
 
-    def action_to_target_eef_pose(self, action: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Annotate the scaled and clipped command applied by the relative IK action."""
-        arm = self.action_manager.get_term("arm_action")
-        command = arm.compute_command(action[:, : arm.action_dim])
-        return super().action_to_target_eef_pose(command)
-
-    def target_eef_pose_to_action(
-        self,
-        target_eef_pose_dict: dict[str, torch.Tensor],
-        gripper_action_dict: dict[str, torch.Tensor],
-        action_noise_dict: dict[str, float | torch.Tensor] | None = None,
-        env_id: int = 0,
+    def _pose_command(
+        self, current: torch.Tensor, target: torch.Tensor, noise: float | torch.Tensor | None, env_id: int
     ) -> torch.Tensor:
-        """Limit the translation [m] and rotation [rad] per step without changing their directions."""
-        action = super().target_eef_pose_to_action(
-            target_eef_pose_dict, gripper_action_dict, action_noise_dict=action_noise_dict, env_id=env_id
-        )
-        pos, rot, grip = action.split((3, 3, 1), dim=-1)
-        # Bound retargeted turns to two 0.05 rad keyboard increments per step.
-        rotation_limit = 0.1
-        pos = pos * (self.cfg.translation_limit / pos.norm().clamp_min(self.cfg.translation_limit))
-        rot = rot * (rotation_limit / rot.norm().clamp_min(rotation_limit))
-        return torch.cat((pos, rot, grip), dim=-1)
+        """Bound retargeted motion without changing the translation or rotation axis."""
+        delta = super()._pose_command(current, target, noise, env_id)
+        pos, rot = delta.split(3)
+        limit = self.cfg.translation_limit
+        pos = pos * (limit / pos.norm().clamp_min(limit))
+        # Two keyboard rotation increments per step.
+        rot = rot * (0.1 / rot.norm().clamp_min(0.1))
+        return torch.cat((pos, rot))

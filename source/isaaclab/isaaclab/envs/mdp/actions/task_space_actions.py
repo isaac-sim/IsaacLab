@@ -224,6 +224,11 @@ class DifferentialInverseKinematicsAction(ActionTerm):
             command = torch.clamp(command, min=self._clip[:, :, 0], max=self._clip[:, :, 1])
         return command
 
+    def action_from_command(self, command: torch.Tensor, env_id: int) -> torch.Tensor:
+        """Undo the IK action transform for one target. Clipping still applies at execution."""
+        scale = self._scale[env_id]
+        return torch.where(scale != 0, (command - self._offset[env_id]) / scale, 0.0)
+
     def process_actions(self, actions: torch.Tensor):
         self._raw_actions[:] = actions
         command = self.compute_command(self.raw_actions)

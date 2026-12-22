@@ -17,3 +17,4 @@ def test_joint_policy_migration(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.warns(FutureWarning, match="joint positions"):
         cfg = legacy()
     assert cfg.isaac_teleop is None
+    assert not cfg.teleop_devices.devices

@@ -74,9 +74,8 @@ import torch
 
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 
+from isaaclab_tasks.contrib.stack.mdp.stack_events import LIGHTING_SETTINGS
 from isaaclab_tasks.utils import parse_env_cfg
-
-EVALUATION_SETTINGS = ("vanilla", "light_intensity", "light_color", "light_texture", "all")
 
 
 def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.device) -> tuple[bool, dict]:
@@ -254,9 +253,6 @@ def evaluate_models(env_cfg, success_term) -> None:
     # Set up seeds
     seeds = random.sample(range(0, 10000), args_cli.num_seeds) if args_cli.seeds is None else args_cli.seeds
 
-    # Define evaluation settings
-    settings = list(EVALUATION_SETTINGS)
-
     # Create log directory if it doesn't exist
     os.makedirs(args_cli.log_dir, exist_ok=True)
 
@@ -269,12 +265,12 @@ def evaluate_models(env_cfg, success_term) -> None:
         # Initialize results summary
         results_summary = dict()
         results_summary["overall"] = {}
-        for setting in settings:
+        for setting in LIGHTING_SETTINGS:
             results_summary[setting] = {}
 
         with open(output_path, "w") as file:
             # Evaluate each setting
-            for setting in settings:
+            for setting in LIGHTING_SETTINGS:
                 env.cfg.eval_type = setting
 
                 file.write(f"Evaluation setting: {setting}\n")
@@ -315,7 +311,7 @@ def evaluate_models(env_cfg, success_term) -> None:
 
             # Calculate overall success rates
             for model in results_summary["overall"].keys():
-                results_summary["overall"][model] /= len(settings)
+                results_summary["overall"][model] /= len(LIGHTING_SETTINGS)
 
             # Write final summary
             file.write("\nResults Summary (success rate):\n")

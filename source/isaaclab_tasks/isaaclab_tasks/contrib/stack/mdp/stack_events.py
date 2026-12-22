@@ -95,6 +95,9 @@ def randomize_joint_by_gaussian_offset(
     asset.write_joint_velocity_to_sim_index(velocity=joint_vel, env_ids=env_ids)
 
 
+LIGHTING_SETTINGS = ("vanilla", "light_intensity", "light_color", "light_texture", "all")
+
+
 def sample_random_color(base=(0.75, 0.75, 0.75), variation=0.1):
     """
     Generates a randomized color that stays close to the base color while preserving overall brightness.

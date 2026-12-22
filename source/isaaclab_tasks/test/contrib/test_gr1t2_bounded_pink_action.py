@@ -17,7 +17,6 @@ from isaaclab_ov.physics import OvPhysxCfg
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
-from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 from isaaclab.envs.mdp.actions.pink_task_space_actions import PinkInverseKinematicsAction
 
 from isaaclab_tasks.contrib.pick_place import pickplace_gr1t2_env_cfg as gr1t2_env_cfg
@@ -78,6 +77,8 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
         else "IsaacContrib-PickPlace-GR1T2-Abs"
     )
     newton_cfg = parse_env_cfg(task, device="cpu", num_envs=1, overrides=["physics=newton_mjwarp"])
+    action = newton_cfg.actions.upper_body_ik
+    action.max_ik_joint_delta_rad = 0.17
     prepare_gr1t2_for_newton_mjwarp(newton_cfg)
 
     expected = {
@@ -107,8 +108,9 @@ def test_newton_contract_is_backend_scoped_and_complete(config_type):
     assert isinstance(physics.default_shape_cfg, NewtonShapeCfg)
     assert (newton_cfg.scene.robot.joint_ordering, newton_cfg.scene.robot.body_ordering) == ("physx", "physx")
     assert newton_cfg.isaac_teleop.require_initial_bimanual_hand_tracking is True
-    assert isinstance(newton_cfg.actions.upper_body_ik, GR1T2BoundedPinkIKActionCfg)
-    assert type(default_cfg.actions.upper_body_ik) is PinkInverseKinematicsActionCfg
+    assert isinstance(default_cfg.actions.upper_body_ik, GR1T2BoundedPinkIKActionCfg)
+    assert newton_cfg.actions.upper_body_ik is action
+    assert action.max_ik_joint_delta_rad == 0.17
     assert isinstance(newton_cfg.scene.robot.spawn, gr1t2_env_cfg.GR1T2ConditionedUsdFileCfg)
     assert not isinstance(default_cfg.scene.robot.spawn, gr1t2_env_cfg.GR1T2ConditionedUsdFileCfg)
     assert default_cfg.isaac_teleop.require_initial_bimanual_hand_tracking is False

@@ -481,9 +481,6 @@ class LocomanipulationG1EnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = 2
         self.num_rerenders_on_reset = 3
 
-        # Set the URDF path for the IK controller. Path resolution (Nucleus → local) happens at runtime.
-        self.actions.upper_body_ik.controller.urdf_path = f"{ISAACLAB_NUCLEUS_DIR}/Controllers/LocomanipulationAssets/unitree_g1_kinematics_asset/g1_29dof_with_hand_only_kinematics.urdf"  # noqa: E501
-
         # The scene always contains hand contact sensors, so their target bodies must have the
         # contact reporter API even when the optional teleop package is unavailable.
         self.scene.robot.spawn.activate_contact_sensors = True
