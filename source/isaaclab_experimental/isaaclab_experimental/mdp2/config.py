@@ -225,8 +225,6 @@ class Quantity(TermCfg):
     # last finished episodes, under ``Metrics/<name>`` for True or under the given tag, such as
     # ``"Curriculum/adr"``, and records it in the episode records of an episode budget
     record: bool | str = False
-    # Measure from episode start, even while the subtask is inactive. This does not advance its progress.
-    episode_wide: bool = False
 
 
 @dataclass
@@ -309,8 +307,6 @@ class Termination(TermCfg):
     phase: ClassVar[Phase] = Phase.TERMINATIONS
 
     time_out: bool = False  # Whether a true output is a time-out (truncation) rather than a termination
-    # Check on every step, even outside the subtask. Mark any quantities it reads as episode-wide too.
-    episode_wide: bool = False
 
 
 @dataclass
@@ -374,9 +370,8 @@ class DirectAction:
 
     target: FieldSelector
     scale: float | dict[str, float] = 1.0
-    offset: float | dict[str, float] | FieldSelector = (
-        0.0  # A field gives an offset per element, like robot.default_joint_pos
-    )
+    # A field supplies one offset per element, such as robot.default_joint_pos.
+    offset: float | dict[str, float] | FieldSelector = 0.0
     subset: SubsetSelector | None = None  # Elements of the target to write, like robot.joints("slider_to_cart")
     clip: tuple[float, float] | dict[str, tuple[float, float]] | None = None
     rate: ActionRate = ActionRate.PHYSICS

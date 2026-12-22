@@ -1105,9 +1105,8 @@ def test_world_configs_with_fewer_actions_read_their_own_actions():
         assert mdp.action_mask(state).tolist() == [[True, True]] * 2 + [[True, False]] * 2
 
 
-def test_direct_actions_scale_and_clip_by_element_name():
-    """Named scales and clip ranges apply to the selected elements that they match, the others keep a unit scale and
-    no bounds; a uniform clip bounds the value after the offset; and world configs keep their own named scales."""
+def test_direct_actions_scale_offset_and_clip_by_element_name():
+    """Each world config scales and offsets matching joints before clipping. Unmatched joints keep the defaults."""
     actions = torch.tensor([[3.0, -3.0, 0.4], [-0.2, 0.7, -5.0], [0.3, 4.0, 1.0], [-2.0, 0.1, 0.2]], device=DEVICE)
     offset = torch.tensor([0.1, -0.2, 0.3], device=DEVICE)
     expected = torch.empty(4, 3, device=DEVICE)
@@ -2318,24 +2317,6 @@ def test_together_requires_some_subtasks_and_scores_the_best():
     assert history[0]["red.score"].item() == 0.25 and history[0]["score"].item() == 0.125
     assert history[1]["red.done"].item() and not history[1]["done"].item()
     assert history[2]["score"].item() == 0.625 and not history[2]["done"].item()
-
-
-@pytest.mark.parametrize("episode_wide", [False, True])
-def test_subtask_failure_can_end_the_episode_before_its_stage(episode_wide):
-    """A dropped object can end the episode during reach, but early lift never completes the lift stage."""
-    lift = mdp2.TaskCfg(quantities=above("lift", "drop"), done=mdp2.quantities.lift)
-    lift.quantities["drop"].episode_wide = episode_wide
-    lift.terminations["dropped"] = mdp2.Termination(
-        mdp2.mdp.is_positive, inputs={"value": mdp2.quantities.drop}, episode_wide=episode_wide
-    )
-    reach = mdp2.TaskCfg(quantities=above("reach"), done=mdp2.quantities.reach)
-    history = check_progress(
-        mdp2.sequence(reach=reach, lift=lift),
-        [[0, 1, 1], [1, 1, 0], [1, 0, 0], [1, 1, 1]],
-        joints=("reach", "lift", "drop"),
-    )
-    assert [step["terminated"].item() for step in history] == [episode_wide, False, False, True]
-    assert [step["done"].item() for step in history] == [False, False, False, True]
 
 
 def test_tasks_of_a_sequence_run_their_uses_in_turn():

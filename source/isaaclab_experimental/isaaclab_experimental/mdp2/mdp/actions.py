@@ -46,6 +46,17 @@ def _binary_joint_position_torch(
     mask: torch.Tensor | None,
 ) -> None:
     close = (action[:, :1] > threshold) == close_above
+    _write_binary_targets(close, joint_pos_target, joint_ids, open_position, close_position, mask)
+
+
+def _write_binary_targets(
+    close: torch.Tensor,
+    joint_pos_target: torch.Tensor,
+    joint_ids: torch.Tensor,
+    open_position: float,
+    close_position: float,
+    mask: torch.Tensor | None,
+) -> None:
     target = torch.where(close, close_position, open_position).expand(-1, len(joint_ids))
     if mask is not None:
         target = torch.where(mask[:, None], target, joint_pos_target[:, joint_ids])
@@ -84,7 +95,7 @@ def _signed_binary_joint_position_torch(
     close_position: float,
     mask: torch.Tensor | None,
 ) -> None:
-    _binary_joint_position_torch(-action, joint_pos_target, joint_ids, open_position, close_position, 0.0, True, mask)
+    _write_binary_targets(action[:, :1] < 0, joint_pos_target, joint_ids, open_position, close_position, mask)
 
 
 signed_binary_joint_position = Term(

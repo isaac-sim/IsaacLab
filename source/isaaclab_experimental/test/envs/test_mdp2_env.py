@@ -125,29 +125,39 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
 
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])
-def test_differential_ik_holds_a_relative_cart_target(backend):
-    """Sliding the cart in X has a unit Jacobian. Repeated physics steps must not accumulate the delta."""
+@pytest.mark.parametrize("rate", [mdp2.ActionRate.CONTROL, mdp2.ActionRate.PHYSICS])
+def test_differential_ik_holds_a_relative_cart_target(backend, rate):
+    """Two subtasks move their own carts in opposite directions, once per command even with decimation."""
     from isaaclab.controllers import DifferentialIKControllerCfg
     from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
 
     cfg = cartpole_cfg(backend)
     cfg.scene.robot.actuators["cart"].stiffness = 100.0
     cfg.task.events.clear()
-    command = DifferentialInverseKinematicsActionCfg(
-        asset_name="robot",
-        joint_names=["slider_to_cart"],
-        body_name="cart",
-        controller=DifferentialIKControllerCfg(command_type="position", use_relative_mode=True, ik_method="pinv"),
-    )
-    cfg.task.actions = {"cart": mdp.differential_ik(command)}
+
+    def drive(scale):
+        command = DifferentialInverseKinematicsActionCfg(
+            asset_name="arm",
+            joint_names=["slider_to_cart"],
+            body_name="cart",
+            scale=scale,
+            controller=DifferentialIKControllerCfg(command_type="position", use_relative_mode=True, ik_method="pinv"),
+        )
+        task = replace(cfg.task, actions={"cart": replace(mdp.differential_ik(command), rate=rate)})
+        return mdp2.rename(task, arm="robot")
+
+    cfg.task = mdp2.split(forward=drive(1.0), reverse=drive(-1.0))
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
         actions = torch.zeros(env.num_envs, 3, device=env.device)
-        actions[::2, 0] = 0.1
         data = env.scene["robot"].data
-        for _ in range(3):
-            expected = data.joint_pos.torch[:, 0] + actions[:, 0]
+        direction = torch.ones(env.num_envs, device=env.device)
+        direction[env.num_envs // 2 :] = -1
+        for delta in (0.1, -0.1):
+            # The cart's X Jacobian is one, so the desired joint position is known exactly.
+            actions[:, 0] = delta
+            expected = data.joint_pos.torch[:, 0] + direction * delta
             env.step(actions)
             torch.testing.assert_close(
                 env.scene["robot"].actuators.target_command.position.torch[:, 0], expected, atol=1e-5, rtol=1e-5
@@ -645,7 +655,8 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         env.close()
 
 
-def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
+@pytest.mark.parametrize("newton_actuators", [False, True], ids=["isaaclab", "newton"])
+def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs(newton_actuators):
     """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
     graphs, so that it runs every time rather than only at capture."""
     calls = []
@@ -654,6 +665,10 @@ def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
         calls.append(1)
 
     cfg = cartpole_cfg()
+    cfg.sim.use_newton_actuators = newton_actuators
+    cfg.scene.robot.actuators["cart"] = IdealPDActuatorCfg(
+        joint_names_expr=["slider_to_cart"], joint_effort_limit=400.0, stiffness=0.0, damping=10.0
+    )
     action = mdp2.Action(mdp2.Term(torch=count, shape=("worlds", 0), capturable=False))
     cfg.task = replace(cfg.task, actions={**cfg.task.actions, "count": action})
     env = MDP2RLEnv(cfg)

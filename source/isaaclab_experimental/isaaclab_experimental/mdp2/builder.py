@@ -284,8 +284,6 @@ class MDPBuilder:
                 raise ValueError(f"Task '{task_path}': the tasks of a sequence cannot have a time limit.")
             # Reset and startup events set up whole episodes, so they run in every world of their task.
             setup = isinstance(cfg, Event) and cfg.mode in (EventMode.STARTUP, EventMode.RESET)
-            # Keep the subtask's namespace but run episode-wide measurements and failures outside its stage.
-            episode_wide = isinstance(cfg, (Quantity, Termination)) and cfg.episode_wide
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
@@ -298,9 +296,7 @@ class MDPBuilder:
                     for arg, selector in cfg.outputs.items()
                 }
                 cfg = replace(cfg, outputs=outputs)
-            entry = ScheduleEntry(
-                entry_path, _scoped(cfg, scope), slot, None if setup or episode_wide else stage, settings
-            )
+            entry = ScheduleEntry(entry_path, _scoped(cfg, scope), slot, None if setup else stage, settings)
             self._add(_checked_observation(entry) if group is not None else entry)
 
         for kind in ("actions", "commands", "quantities"):

@@ -550,7 +550,7 @@ class MDP:
         return MDPState(arrays=arrays, arguments=arguments, scene_data=scene_data, caches=caches)
 
     def _direct_action_arrays(self) -> dict[Hashable, ProxyArray]:
-        """Allocate the per-element scales and clip ranges of the direct actions that have them."""
+        """Allocate the per-element scales, offsets and clip ranges of the direct actions that have them."""
         arrays = {}
         for op in self.ops[Phase.ACTIONS]:
             if not isinstance(op, ActionOp):
