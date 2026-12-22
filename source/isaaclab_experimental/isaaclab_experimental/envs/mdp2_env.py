@@ -176,6 +176,11 @@ class MDP2Env:
         self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
         self._runs: list[Callable[[], None]] | None = None  # The captured step: graph replays and the work between them
         self._step_graph: wp.Graph | None = None  # The captured step, where it is one graph
+        # Graphs advance and reset particles without updating the Python timestamps.
+        # Invalidate lazy reads before the next host stage or caller sees them.
+        self._invalidate_deformables = tuple(
+            asset.data.invalidate_cached_state for asset in self.scene.deformable_objects.values()
+        )
         self.num_graphs = 0  # CUDA graphs that one captured step replays
         self._stepped = False
 
@@ -291,6 +296,7 @@ class MDP2Env:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
             self._runs = self._step_graph = None
+            self._invalidate_deformables = ()
             for worker in self._external:
                 worker.shutdown()
             for recorder in self.video_recorders:
@@ -330,6 +336,8 @@ class MDP2Env:
                 work()
         elif self._step_graph is not None:
             wp.capture_launch(self._step_graph, stream=stream)
+            for invalidate in self._invalidate_deformables:
+                invalidate()
         else:
             for run in self._runs:
                 run()
@@ -420,6 +428,14 @@ class MDP2Env:
         self.num_graphs += len(graphs)
         if len(runs) == len(graphs) == 1:
             self._step_graph = graphs[0]
+        elif self._invalidate_deformables:
+            # Split steps may read particle data on the host between two graphs.
+            ordered = []
+            for run in runs:
+                ordered.append(run)
+                if isinstance(run, functools.partial) and run.func is wp.capture_launch:
+                    ordered.extend(self._invalidate_deformables)
+            return ordered
         return runs
 
     def _transition(self, mdp: mdp2.MDP) -> mdp2.Transition:

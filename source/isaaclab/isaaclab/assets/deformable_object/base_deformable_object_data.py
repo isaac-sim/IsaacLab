@@ -40,6 +40,9 @@ class BaseDeformableObjectData(ABC):
         # Set initial time stamp
         self._sim_timestamp = 0.0
 
+    def invalidate_cached_state(self) -> None:
+        """Discard lazy reads after graph replay. Backends without cached data need no action."""
+
     def update(self, dt: float):
         """Update the data for the deformable object.
 
