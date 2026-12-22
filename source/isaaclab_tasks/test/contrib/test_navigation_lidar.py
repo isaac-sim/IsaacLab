@@ -15,8 +15,8 @@ from isaaclab.app import launch_simulation
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import to_dict, validate
 
-from isaaclab_tasks.contrib.navigation.config.primitive_base.policy import GapFollower
-from isaaclab_tasks.contrib.navigation.config.primitive_base.warehouse import EXIT_X
+from isaaclab_tasks.contrib.lidar_navigation.policy import GapFollower
+from isaaclab_tasks.contrib.lidar_navigation.warehouse import EXIT_X
 from isaaclab_tasks.utils import parse_env_cfg, resolve_task_config
 
 
