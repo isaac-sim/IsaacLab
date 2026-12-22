@@ -116,7 +116,11 @@ class FrankaPourEnv(MDP2RLEnv):
             hy=y,
             hz=z,
             cfg=ModelBuilder.ShapeConfig(
-                margin=self.cfg.collider_margin, has_particle_collision=False, is_visible=False
+                # The contact box must not add inertia to the kinematic receiver.
+                density=0.0,
+                margin=self.cfg.collider_margin,
+                has_particle_collision=False,
+                is_visible=False,
             ),
             label=f"{root}/TargetCup/geometry/rigid_box",
         )
