@@ -15,7 +15,7 @@ from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
-from isaaclab_tasks.contrib.navigation.config.primitive_base.policy import GapFollower
+from isaaclab_tasks.contrib.lidar_navigation.policy import GapFollower
 from isaaclab_tasks.utils import parse_env_cfg, setup_preset_cli
 
 
