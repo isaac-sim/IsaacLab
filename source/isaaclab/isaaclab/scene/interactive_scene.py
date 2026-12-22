@@ -626,7 +626,7 @@ class InteractiveScene:
             root_velocity = asset_state["root_velocity"].clone().to(self.device)
             rigid_object.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
             rigid_object.write_root_velocity_to_sim_index(root_velocity=root_velocity, env_ids=env_ids)
-        # rigid object collections, which older recorded states do not contain
+        # rigid object collections
         collection_states = state.get("rigid_object_collection", {})
         for asset_name, rigid_object_collection in self._rigid_object_collections.items():
             if asset_name not in collection_states:
@@ -656,7 +656,11 @@ class InteractiveScene:
         * For a cable object, the state comprises of the segment pose and velocity.
         * For a deformable object, the state comprises of the nodal position and velocity.
         * For a rigid object, the state comprises of the root pose and root velocity.
-        * For a rigid object collection, the state comprises of the pose and velocity of each body.
+        * For a rigid object collection, the state comprises of the pose and velocity of each body. The pose has
+          shape (num_envs, num_bodies, 7) and contains the position [m] and the orientation as a quaternion
+          (x, y, z, w) of the body's link frame. The velocity has shape (num_envs, num_bodies, 6) and contains the
+          linear [m/s] and angular [rad/s] velocity of the body's center of mass. Both are in the simulation world
+          frame. If :attr:`is_relative` is True, the positions are relative to the environment origins instead.
 
         The returned state is a dictionary with the following format:
 
