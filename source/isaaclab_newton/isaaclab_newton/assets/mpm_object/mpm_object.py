@@ -246,7 +246,8 @@ class MPMObject(BaseDeformableObject):
             data = data.warp
         self.assert_shape_and_dtype(data, shape, dtype, name)
         if isinstance(data, torch.Tensor):
-            data = wp.from_torch(data.contiguous(), dtype=dtype)
+            # Scalar material columns may be strided. Only vector components need adjacent storage.
+            data = wp.from_torch(data if dtype == wp.float32 else data.contiguous(), dtype=dtype)
         return data
 
     def _initialize_impl(self):
