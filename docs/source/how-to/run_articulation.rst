@@ -108,9 +108,7 @@ Updating the state
 
 Every articulation class contains a :class:`assets.ArticulationData` object. This stores the state of the
 articulation. To update the state inside the buffer, we call the :meth:`assets.Articulation.update` method.
-We also call :meth:`scene.InteractiveScene.update`, which updates the scene's sensors. These include the RTX
-camera that the ``newton_rtx`` viewer displays, so without this call the viewer image only refreshes when the
-view moves.
+We also call :meth:`scene.InteractiveScene.update`, which updates the assets and sensors held by the scene.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_articulation.py
    :language: python
