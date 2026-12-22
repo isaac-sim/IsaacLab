@@ -32,6 +32,8 @@ from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     MPMSolver,
     MPMSolverCfg,
+    NewtonBackend,
+    NewtonBackendCfg,
     NewtonCfg,
     NewtonManager,
     SteelSolverCfg,
@@ -502,19 +504,61 @@ def test_mpm_cfg_translates_deprecated_collider_velocity_modes(mode, expected, d
     assert any(f"use {expected!r}" in message for message in deprecations) is deprecated
 
 
-def test_mpm_prepare_builder_makes_kinematic_bodies_massless():
-    """Kinematic bodies become massless so MPM treats them as kinematic colliders; dynamic bodies keep their mass."""
+def test_mpm_preserves_kinematic_collider_inertia_across_worlds():
+    """A massive global collider can serve independent grids without changing the shared model."""
+    cfg = MPMSolverCfg(grid_type="dense", grid_padding=1, separate_worlds=True, solver="jacobi")
     builder = ModelBuilder()
-    kinematic = builder.add_body(mass=0.35, inertia=wp.mat33(1.0), is_kinematic=True)
-    dynamic = builder.add_body(mass=1.2, inertia=wp.mat33(2.0))
+    register_builder_attributes(builder, cfg)
+    body = builder.add_body(mass=0.35, inertia=wp.mat33(np.eye(3)), lock_inertia=True, is_kinematic=True)
+    builder.add_shape_box(body, cfg=ModelBuilder.ShapeConfig(density=0.0))
+    world = ModelBuilder()
+    register_builder_attributes(world, cfg)
+    world.add_particle(pos=(0.0, 0.0, 1.0), vel=(0.0, 0.0, 0.0), mass=0.01, radius=0.02)
+    builder.add_world(world)
+    builder.add_world(world)
 
-    MPMSolver.prepare_builder(MPMSolverCfg(), builder)
+    MPMSolver.prepare_builder(cfg, builder)
+    model = builder.finalize(device="cpu")
+    solver = MPMSolver(cfg, model, wp.DeterministicMode.NOT_GUARANTEED).native
 
-    assert builder.body_mass[kinematic] == builder.body_inv_mass[kinematic] == 0.0
-    assert np.allclose(np.array(builder.body_inertia[kinematic]), 0.0)
-    assert np.allclose(np.array(builder.body_inv_inertia[kinematic]), 0.0)
-    assert builder.body_mass[dynamic] == pytest.approx(1.2)
-    assert np.allclose(np.array(builder.body_inertia[dynamic]), 2.0)
+    np.testing.assert_array_equal(solver.collider_body_index.numpy(), [body])
+    assert model.body_mass.numpy()[body] == pytest.approx(0.35)
+    np.testing.assert_allclose(model.body_inertia.numpy()[body], np.eye(3))
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+@pytest.mark.parametrize(
+    ("grid", "velocity", "strain", "collider", "capture"),
+    [("sparse", "B3", "P0", "pic8", True), ("fixed", "Q1", "pic", "Q1", False), ("sparse", "Q1", "P0", "pic", False)],
+)
+def test_mpm_steps_with_capturable_or_uncapped_particle_bases(device, grid, velocity, strain, collider, capture):
+    """Bounded B3 can replay, while uncapped particle bases must run eagerly for the host cell count."""
+    cfg = MPMSolverCfg(
+        grid_type=grid,
+        velocity_basis=velocity,
+        strain_basis=strain,
+        collider_basis=collider,
+        max_active_cell_count=16,
+        max_iterations=2,
+        solver="jacobi",
+        warmstart_mode="none",
+    )
+    builder = ModelBuilder(gravity=(0.0, 0.0, 0.0))
+    register_builder_attributes(builder, cfg)
+    builder.add_particle(pos=(0.01, 0.01, 0.01), vel=(0.1, 0.0, 0.0), mass=0.01, radius=0.02)
+    physics = NewtonCfg(solver_cfg=cfg, use_cuda_graph=True)
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=physics, device=device), builder, dt=0.001)
+    try:
+        backend.init_solver()
+        backend.step()
+        first = backend.state_0.particle_q.numpy()[0, 0]
+        backend.step()
+        backend.solver_ops.check_step()
+        assert first > 0.01
+        assert backend.state_0.particle_q.numpy()[0, 0] > first
+        assert bool(backend.graphs) is capture
+    finally:
+        backend.close()
 
 
 @pytest.mark.skipif(not wp.get_cuda_device_count(), reason="CUDA is unavailable")

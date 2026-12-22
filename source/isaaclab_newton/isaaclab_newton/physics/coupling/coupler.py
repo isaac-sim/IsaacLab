@@ -145,12 +145,13 @@ def _resolve_entry(model: Model, entry_cfg: CouplerEntryCfg, env_template: str) 
         ]
 
     shapes: list[int] = []
-    if entry_cfg.include_body_shapes or entry_cfg.include_static_shapes:
-        body_set = set(bodies)
-        for shape, body_raw in enumerate(model.shape_body.numpy()):
-            body = int(body_raw)
-            if (entry_cfg.include_body_shapes and body in body_set) or (entry_cfg.include_static_shapes and body < 0):
-                shapes.append(shape)
+    if entry_cfg.include_body_shapes:
+        for body in bodies:
+            shapes.extend(model.body_shapes[body])
+    if entry_cfg.include_static_shapes:
+        shapes.extend(model.body_shapes[-1])
+    # Preserve parent-model shape order independently of the order of body selectors.
+    shapes.sort()
     if entry_cfg.shape_label_patterns:
         labeled_shapes = [(index, label) for index, label in enumerate(model.shape_label) if label is not None]
         try:
@@ -176,13 +177,13 @@ def _resolve_proxy(model: Model, proxy_cfg: CouplerProxyMappingCfg, env_template
     selected = _resolve_entities_to_body_ids(
         model, proxy_cfg.bodies, f"proxy {proxy_cfg.source!r}->{proxy_cfg.destination!r}", env_template
     )
-    collide_flag = int(ShapeFlags.COLLIDE_SHAPES)
-    collide_bodies = {
-        int(body)
-        for body, flags in zip(model.shape_body.numpy(), model.shape_flags.numpy())
-        if int(body) >= 0 and int(flags) & collide_flag
-    }
-    bodies = [body for body in selected if body in collide_bodies]
+    bodies = []
+    if selected:
+        collide_flag = int(ShapeFlags.COLLIDE_SHAPES)
+        flags = model.shape_flags.numpy()
+        bodies = [
+            body for body in selected if any(int(flags[shape]) & collide_flag for shape in model.body_shapes[body])
+        ]
     if proxy_cfg.bodies and not bodies:
         raise ValueError(
             f"CouplerProxyMappingCfg {proxy_cfg.source!r}->{proxy_cfg.destination!r} selected no bodies "

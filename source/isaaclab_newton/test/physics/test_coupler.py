@@ -82,7 +82,7 @@ class _FakeModel:
     joint_child: _FakeArray = field(default_factory=lambda: _FakeArray(np.asarray([1, 2], dtype=np.int32)))
     joint_parent: _FakeArray = field(default_factory=lambda: _FakeArray(np.asarray([0, -1], dtype=np.int32)))
     shape_count: int = 4
-    shape_body: _FakeArray = field(default_factory=lambda: _FakeArray(np.asarray([0, 1, 2, -1], dtype=np.int32)))
+    body_shapes: dict[int, list[int]] = field(default_factory=lambda: {0: [0], 1: [1], 2: [2], -1: [3]})
     shape_flags: _FakeArray = field(
         default_factory=lambda: _FakeArray(np.full(4, int(ShapeFlags.COLLIDE_SHAPES), dtype=np.int32))
     )
@@ -243,6 +243,7 @@ def test_proxy_resolution_preserves_config():
 def test_three_named_entries_partition_bodies_joints_shapes_and_particles():
     """Derived joint/shape ownership follows each entry's selected bodies."""
     model = _FakeModel()
+    model.body_shapes = {0: [1], 1: [0], 2: [2], -1: [3]}
     entries = [
         CouplerEntryCfg(
             name="rigid",
