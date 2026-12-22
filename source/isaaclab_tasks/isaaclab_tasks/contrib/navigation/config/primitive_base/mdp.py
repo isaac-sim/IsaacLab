@@ -24,6 +24,14 @@ def progress(env: ManagerBasedRLEnv) -> torch.Tensor:
     return env.action_manager.get_term("drive").velocity_x
 
 
+def arrival_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return clean arrivals as an event rate [1/s] so the reward weight is paid once per success."""
+    endings = env.termination_manager
+    failed = endings.get_term("collision") | endings.get_term("left_aisle")
+    clean_arrival = endings.get_term("reached_bay") & ~failed & ~endings.time_outs
+    return clean_arrival.float() / env.step_dt
+
+
 def reached_bay(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Finish when the base crosses the loading-bay line."""
     return env.scene["robot"].data.root_link_pos_w.torch[:, 0] - env.scene.env_origins[:, 0] >= EXIT_X

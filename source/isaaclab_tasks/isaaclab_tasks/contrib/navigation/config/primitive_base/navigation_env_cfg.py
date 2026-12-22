@@ -16,7 +16,7 @@ from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from .mdp import FootprintOverlap, PlanarDrive, ScanRanges, left_aisle, progress, reached_bay
+from .mdp import FootprintOverlap, PlanarDrive, ScanRanges, arrival_bonus, left_aisle, progress, reached_bay
 from .warehouse import spawn_base, spawn_warehouse
 
 
@@ -76,12 +76,13 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
-    """Reward forward progress and penalize leaving the course or hitting an obstacle."""
+    """Reward forward progress and clean arrivals, and penalize leaving the aisle or hitting an obstacle."""
 
     progress = RewardTermCfg(func=progress, weight=1.0)
     failure = RewardTermCfg(
         func=mdp.is_terminated_term, params={"term_keys": ["collision", "left_aisle"]}, weight=-300.0
     )
+    arrival = RewardTermCfg(func=arrival_bonus, weight=10.0)
 
 
 @configclass

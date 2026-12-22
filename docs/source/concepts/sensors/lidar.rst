@@ -159,8 +159,13 @@ Train and evaluate a neural policy
 
 The task's default agent uses RSL-RL PPO. The actor and critic each normalize the same 360 ranges
 and process them with two 128-unit hidden layers. The actor commands forward speed and yaw rate.
-PPO learns from forward progress and penalties for collisions and leaving the aisle, without
-demonstrations from ``GapFollower``.
+PPO learns without demonstrations from ``GapFollower``. The task rewards forward progress and
+penalizes collisions and leaving the aisle. Reaching the 22 m bay earns a one-time **+10** bonus
+unless the robot also collides, leaves the aisle, or times out on that step.
+
+Append ``env.rewards.arrival.weight=0.0`` to a training or evaluation command to disable the
+bonus. When comparing returns from policies trained with and without the bonus, use the same
+reward setting for both evaluations.
 
 Train headlessly with 32 control steps per environment per update. Checkpoints and TensorBoard
 logs go under ``logs/rsl_rl/warehouse_lidar/``.
