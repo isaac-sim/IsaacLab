@@ -3,6 +3,22 @@ Changelog
 
 .. towncrier release notes start
 
+5.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``OvxrRenderer.update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+
+Fixed
+^^^^^
+
+* Fixed Ctrl+C skipping the replay summary and environment cleanup in ``replay_demos``.
+
+
 4.0.1 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~
 

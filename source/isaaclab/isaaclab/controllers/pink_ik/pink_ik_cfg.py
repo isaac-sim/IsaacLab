@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from dataclasses import field
+from dataclasses import MISSING, field
 from typing import TYPE_CHECKING
 
 from ...utils import configclass
@@ -24,7 +24,7 @@ class PinkIKControllerCfg:
     The Pink IK controller can be found at: https://github.com/stephane-caron/pink
     """
 
-    urdf_path: str | None = None
+    urdf_path: str = MISSING
     """Path to the robot's URDF file. This file is used by Pinocchio's ``robot_wrapper.BuildFromURDF``
     to load the robot model.
     """

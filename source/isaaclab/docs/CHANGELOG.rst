@@ -3,6 +3,75 @@ Changelog
 
 .. towncrier release notes start
 
+59.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a ``-p``/``--profile`` option to ``./docker/container.py``, accepted before or after the
+  command, so stepping a container through ``build``, ``start``, ``enter``, and ``stop`` only changes
+  the last argument (``./docker/container.py -p kitless start``). The positional
+  ``<command> <profile>`` form is unchanged.
+
+Changed
+^^^^^^^
+
+* Changed ``./docker/container.py enter`` to start the container when it is not already running,
+  instead of failing with ``The container '<name>' is not running.``. This also resolves the
+  ``X11 forwarding is enabled but the temporary .xauth file does not exist`` error that followed a
+  ``stop``, since the file is recreated as part of starting.
+
+Fixed
+^^^^^
+
+* Fixed ``./docker/container.py start`` (and ``enter``, which starts a stopped container) replacing a
+  running container of the same profile started with another ``--suffix``. It now stops with an error
+  naming that container; stop it before starting the profile under a new suffix.
+
+
+59.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a warning when a contact sensor senses rigid bodies without an enabled collider. These bodies can never report a
+  contact, yet the sensor updates their buffers each time it updates.
+* Added :func:`~isaaclab.sim.utils.get_body_colliders` to get the colliders a rigid body owns.
+* Add ``BaseDeformableObjectData.get_root_pos_vel_w()`` to read world-frame mean position and velocity together.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+  Custom :class:`~isaaclab.renderers.BaseRenderer` subclasses must implement ``update_sensor_pose``
+  before they can be instantiated. Subclasses that support runtime calibration should access
+  each calibration array through its ``.warp`` or ``.torch`` view in ``update_sensor_intrinsics``.
+* **Breaking:** Renamed the time step hook on ``SimulationContext`` and ``BaseVisualizer`` to
+  ``get_visualization_dt()``. Rename any ``get_rendering_dt()`` overrides and corresponding
+  ``super()`` calls so visualization steps use the custom time step.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the bundled ``rizon-sharpa-coffee`` demo, the ``sharpa-rj45`` and
+  ``rizon-sharpa-teapot`` examples, and the ``rizon_sharpa`` robot variant of
+  ``teapot-fill``. Pin Isaac Lab to a revision that still includes these demos
+  to reproduce a bundled run. Continue to use ``isaaclab demo teapot-fill``
+  for the kinematic MPM example.
+* Deprecated ``get_rendering_dt()`` on ``SimulationContext`` and ``BaseVisualizer``. Existing
+  calls forward to ``get_visualization_dt()``.
+
+Removed
+^^^^^^^
+
+* Removed the bundled Sharpa RJ45 and Rizon–Sharpa coffee demos pending an updated demo repository.
+  Pin a source checkout to a revision that includes them to reproduce earlier runs.
+
+
 58.2.0 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~~
 

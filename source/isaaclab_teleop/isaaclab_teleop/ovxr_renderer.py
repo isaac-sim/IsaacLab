@@ -905,11 +905,11 @@ class _OvxrPanelCameras:
         if self.cameras:
             self._renderer.scene.commit()
 
-    def queue_update(self, render_data, positions, orientations, intrinsics) -> bool:
+    def queue_update(self, render_data, positions, orientations) -> bool:
         """Retain the latest pose sample of a selected camera until publication."""
         for camera in self.cameras:
             if camera.render_data is render_data:
-                camera.state = (render_data, positions, orientations, intrinsics)
+                camera.state = (render_data, positions, orientations)
                 return True
         return False
 
@@ -1191,21 +1191,17 @@ class OvxrRenderer(BaseRenderer):
     def reset(self, render_data: str, env_ids: Sequence[int] | None = None) -> None:
         """Do nothing: this renderer keeps no per-camera image state."""
 
-    def update_camera(
-        self, render_data: str, positions: ProxyArray, orientations: ProxyArray, intrinsics: ProxyArray
-    ) -> None:
+    def update_sensor_pose(self, render_data: str, positions: ProxyArray, orientations: ProxyArray) -> None:
         """Keep a camera panel's latest pose sample; the next scene publication writes it.
 
         Raises:
             RuntimeError: If ``render_data`` is not a selected camera panel's.
         """
         path = find_camera_capture_path(self._camera_render_data, render_data)
-        if path is None or not self._panels.queue_update(
-            self._camera_render_data[path], positions, orientations, intrinsics
-        ):
+        if path is None or not self._panels.queue_update(self._camera_render_data[path], positions, orientations):
             raise RuntimeError("OvxrRenderer has no such camera panel to update")
 
-    def update_camera_intrinsics(self, render_data: str, intrinsics: wp.array, parameters: wp.array) -> None:
+    def update_sensor_intrinsics(self, render_data: str, intrinsics: ProxyArray, parameters: ProxyArray) -> None:
         raise RuntimeError("OvxrRenderer produces no camera images; the OVXR session renders its Stage")
 
     def render(self, *render_data: str) -> None:
@@ -1514,7 +1510,7 @@ class OvxrRenderer(BaseRenderer):
         self._geometry_timestamp = timestamp
 
     def _publish_camera_pose(
-        self, render_data: _OvxrPanelRenderData, positions: ProxyArray, orientations: ProxyArray, intrinsics: Any
+        self, render_data: _OvxrPanelRenderData, positions: ProxyArray, orientations: ProxyArray
     ) -> None:
         """Write a camera panel's world pose; panels keep their authored intrinsics."""
         binding = render_data.camera_xform_binding

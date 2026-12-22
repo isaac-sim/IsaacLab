@@ -25,7 +25,6 @@ from isaaclab_assets.robots.cartpole import CARTPOLE_CFG
 robot = mdp2.Entity("robot")
 cart = robot.joints("slider_to_cart")
 pole = robot.joints("cart_to_pole")
-joints = robot.joints(".*")
 
 
 @configclass
@@ -53,80 +52,64 @@ class CartpolePhysicsCfg(PresetCfg):
     default: NewtonCfg = newton_mjwarp
 
 
-def reset_joints(subset: mdp2.SubsetSelector, position_range: tuple, velocity_range: tuple) -> mdp2.Event:
-    return mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": subset,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": (position_range, velocity_range)},
+@configclass
+class ActionsCfg:
+    joint_effort = mdp2.DirectAction(robot.joint_effort_target, subset=cart, scale=100.0)
+
+
+@configclass
+class ObservationsCfg:
+    @configclass
+    class PolicyCfg:
+        joint_pos_rel = mdp.joint_pos_rel(robot)
+        joint_vel_rel = mdp.joint_vel_rel(robot)
+
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RewardsCfg:
+    alive = mdp.is_alive()
+    terminating = mdp.is_terminated(weight=-2.0)
+    pole_pos = mdp.joint_pos_target_l2(pole, target=0.0, weight=-1.0)
+    cart_vel = mdp.joint_vel_l1(cart, weight=-0.01)
+    pole_vel = mdp.joint_vel_l1(pole, weight=-0.005)
+
+
+@configclass
+class TerminationsCfg:
+    time_out = mdp2.TimeLimit(episode_length_s=5.0)
+    cart_out_of_bounds = mdp.joint_pos_out_of_bounds(cart, bounds=(-3.0, 3.0))
+
+
+@configclass
+class EventsCfg:
+    reset_cart_position = mdp.reset_joints(cart, offset=((-1.0, 1.0), (-0.5, 0.5)))
+    reset_pole_position = mdp.reset_joints(
+        pole, offset=((-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
     )
 
 
-TASK = mdp2.TaskCfg(
-    actions={"joint_effort": mdp2.DirectAction(robot.joint_effort_target, subset=cart, scale=100.0)},
-    quantities={"success_rate": mdp2.Quantity(mdp.survival, inputs={"time_out": mdp2.time_out}, record=True)},
-    observations={
-        "policy": {
-            "joint_pos_rel": mdp2.Observation(
-                mdp.joint_pos_rel,
-                inputs={
-                    "joint_pos": robot.joint_pos,
-                    "default_joint_pos": robot.default_joint_pos,
-                    "joint_ids": joints,
-                },
-            ),
-            "joint_vel_rel": mdp2.Observation(
-                mdp.joint_vel_rel,
-                inputs={
-                    "joint_vel": robot.joint_vel,
-                    "default_joint_vel": robot.default_joint_vel,
-                    "joint_ids": joints,
-                },
-            ),
-        }
-    },
-    rewards={
-        "alive": mdp2.Reward(mdp.is_alive, inputs={"terminated": mdp2.terminated}),
-        "terminating": mdp2.Reward(mdp.is_terminated, inputs={"terminated": mdp2.terminated}, weight=-2.0),
-        "pole_pos": mdp2.Reward(
-            mdp.joint_pos_target_l2,
-            inputs={"joint_pos": robot.joint_pos, "joint_ids": pole},
-            params={"target": 0.0},
-            weight=-1.0,
-        ),
-        "cart_vel": mdp2.Reward(
-            mdp.joint_vel_l1, inputs={"joint_vel": robot.joint_vel, "joint_ids": cart}, weight=-0.01
-        ),
-        "pole_vel": mdp2.Reward(
-            mdp.joint_vel_l1, inputs={"joint_vel": robot.joint_vel, "joint_ids": pole}, weight=-0.005
-        ),
-    },
-    terminations={
-        "time_out": mdp2.TimeLimit(episode_length_s=5.0),
-        "cart_out_of_bounds": mdp2.Termination(
-            mdp.joint_pos_out_of_bounds,
-            inputs={"joint_pos": robot.joint_pos, "joint_ids": cart},
-            params={"bounds": (-3.0, 3.0)},
-        ),
-    },
-    events={
-        "reset_cart_position": reset_joints(cart, (-1.0, 1.0), (-0.5, 0.5)),
-        "reset_pole_position": reset_joints(pole, (-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)),
-    },
-)
+@configclass
+class QuantitiesCfg:
+    success_rate = mdp2.Quantity(mdp.survival, inputs={"time_out": mdp2.time_out}, record=True)
+
+
+@configclass
+class CartpoleTaskCfg(mdp2.TaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
 
 
 @configclass
 class CartpoleEnvCfg(MDP2RLEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=1 / 120, render_interval=2, physics=CartpolePhysicsCfg())
     scene: CartpoleSceneCfg = CartpoleSceneCfg(num_envs=4096, env_spacing=4.0)
-    task: mdp2.TaskCfg = TASK
+    task: CartpoleTaskCfg = CartpoleTaskCfg()
     decimation: int = 2
 
     def play_mode(self) -> None:

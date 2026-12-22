@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.1 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed first-subtask start randomization ignoring the configured upper offset bound.
+* Fixed Ctrl+C skipping cleanup in Mimic data generation, ``annotate_demos.py`` and ``consolidated_demo.py``.
+
+
 3.0.0 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~
 

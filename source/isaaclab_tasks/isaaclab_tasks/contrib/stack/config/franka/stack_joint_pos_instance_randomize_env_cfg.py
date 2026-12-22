@@ -16,7 +16,7 @@ from isaaclab.utils import clone, configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 from isaaclab_tasks.contrib.stack.stack_instance_randomize_env_cfg import (
     StackInstanceRandomizeEnvCfg,
 )
@@ -34,7 +34,7 @@ class EventCfg:
 
     # FIXME: Let's not do that and initialize the arm pose correctly in the environment constructor instead.
     init_franka_arm_pose = EventTerm(
-        func=franka_stack_events.set_default_joint_pose,
+        func=stack_events.set_default_joint_pose,
         mode="startup",
         params={
             "default_pose": [0.0444, -0.1894, -0.1107, -2.5148, 0.0044, 2.3775, 0.6952, 0.0400, 0.0400],
@@ -42,7 +42,7 @@ class EventCfg:
     )
 
     randomize_franka_joint_state = EventTerm(
-        func=franka_stack_events.randomize_joint_by_gaussian_offset,
+        func=stack_events.randomize_joint_by_gaussian_offset,
         mode="reset",
         params={
             "mean": 0.0,
@@ -52,7 +52,7 @@ class EventCfg:
     )
 
     randomize_cubes_in_focus = EventTerm(
-        func=franka_stack_events.randomize_rigid_objects_in_focus,
+        func=stack_events.randomize_rigid_objects_in_focus,
         mode="reset",
         params={
             "asset_cfgs": [SceneEntityCfg("cube_1"), SceneEntityCfg("cube_2"), SceneEntityCfg("cube_3")],

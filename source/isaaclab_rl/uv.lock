@@ -4,12 +4,12 @@ requires-python = ">=3.12"
 
 [[package]]
 name = "isaaclab"
-version = "58.1.0"
+version = "59.0.1"
 source = { editable = "../isaaclab" }
 
 [[package]]
 name = "isaaclab-assets"
-version = "4.0.3"
+version = "4.0.4"
 source = { editable = "../isaaclab_assets" }
 dependencies = [
     { name = "isaaclab" },
@@ -39,7 +39,7 @@ requires-dist = [{ name = "isaaclab", editable = "../isaaclab" }]
 
 [[package]]
 name = "isaaclab-experimental"
-version = "5.1.2"
+version = "5.2.1"
 source = { editable = "../isaaclab_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -54,7 +54,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "25.1.0"
+version = "27.0.1"
 source = { editable = "../isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -65,7 +65,7 @@ requires-dist = [{ name = "isaaclab", editable = "../isaaclab" }]
 
 [[package]]
 name = "isaaclab-ov"
-version = "14.0.1"
+version = "15.0.1"
 source = { editable = "../isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
@@ -80,7 +80,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-rl"
-version = "5.8.2"
+version = "5.10.0"
 source = { editable = "." }
 dependencies = [
     { name = "isaaclab" },
@@ -97,7 +97,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks"
-version = "37.1.2"
+version = "39.0.0"
 source = { editable = "../isaaclab_tasks" }
 dependencies = [
     { name = "isaaclab" },

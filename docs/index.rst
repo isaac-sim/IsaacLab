@@ -182,7 +182,6 @@ Table of Contents
    source/refs/contributing
    source/refs/troubleshooting
    source/refs/issues
-   source/refs/release_notes
    source/refs/changelog
    source/refs/license
    source/refs/bibliography

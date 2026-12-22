@@ -8,9 +8,6 @@ import os
 import warnings
 
 import isaaclab.sim as sim_utils
-from isaaclab.devices.device_base import DevicesCfg
-from isaaclab.devices.keyboard import Se3KeyboardCfg
-from isaaclab.devices.spacemouse import Se3SpaceMouseCfg
 from isaaclab.sensors import CameraCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.utils import clone, configclass
@@ -63,22 +60,6 @@ class GalbotLeftArmCubeStackVisuomotorEnvCfg(stack_joint_pos_env_cfg.GalbotLeftA
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-
-        # Use keyboard and spacemouse teleop instead of the inherited XR pipeline.
-        self.isaac_teleop = None
-        self.teleop_devices = DevicesCfg(
-            devices={
-                "keyboard": Se3KeyboardCfg(pos_sensitivity=0.05, rot_sensitivity=0.05),
-                "spacemouse": Se3SpaceMouseCfg(pos_sensitivity=0.05, rot_sensitivity=0.05),
-            }
-        )
-
-        # Set the simulation parameters
-        self.sim.dt = 1 / 60
-        self.sim.render_interval = 6
-
-        self.decimation = 3
-        self.episode_length_s = 30.0
 
         # Set left and right wrist cameras for VLA policy training
         self.scene.right_wrist_cam = CameraCfg(

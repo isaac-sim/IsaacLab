@@ -79,6 +79,8 @@ dependencies = [
     # rc2 added ConfigStore replace=True and rc3 the instantiate() security fix; switch to stable 1.4 when released.
     "hydra-core>=1.4.0rc3",
     "h5py>=3.15.0",
+    "pandas",
+    "pydantic>=2,<3",
     "packaging",
     "rich",
     "tqdm>=4.67.1",
@@ -99,7 +101,6 @@ dependencies = [
     "meshio>=5.3.5",
     "pycollada>=0.9",
     "resolve-robotics-uri-py>=0.4.0",
-    "open3d>=0.19.0 ; python_version < '3.13' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
     "newton-usd-schemas>=0.9.0",
     "PyOpenGL-accelerate>=3.1.0",
     # ----- newton interactive viewer GUI (in base, no extra required) -----

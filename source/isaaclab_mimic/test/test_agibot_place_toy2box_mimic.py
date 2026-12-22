@@ -16,6 +16,15 @@ from isaaclab_mimic.envs.agibot_place_toy2box_ik_rel_mimic_env import IKAgibotPl
 from isaaclab_mimic.envs.agibot_place_toy2box_ik_rel_mimic_env_cfg import IKAgibotPlaceToy2BoxMimicEnvCfg
 
 
+def _action_manager(cfg, num_envs):
+    robot = Mock(num_joints=7, is_fixed_base=True, num_base_dofs=0)
+    robot.find_joints.return_value = (list(range(7)), cfg.actions.arm_action.joint_names)
+    robot.find_bodies.return_value = ([1], [cfg.actions.arm_action.body_name])
+    scene = SimpleNamespace(num_envs=num_envs, device="cpu", scene={"robot": robot}, sim=Mock())
+    arm = DifferentialInverseKinematicsAction(cfg.actions.arm_action, scene)
+    return Mock(get_term=Mock(return_value=arm))
+
+
 @pytest.mark.parametrize(
     ("target_z", "gripper", "expected_z"),
     [
@@ -29,7 +38,8 @@ from isaaclab_mimic.envs.agibot_place_toy2box_ik_rel_mimic_env_cfg import IKAgib
 def test_truck_clearance(target_z: float, gripper: float, expected_z: float) -> None:
     """Raise the wrist near the selected box rim while preserving the grasp and release targets."""
     env = object.__new__(IKAgibotPlaceToy2BoxMimicEnv)
-    env.cfg = SimpleNamespace(subtask_configs={"agibot": []})
+    env.cfg = IKAgibotPlaceToy2BoxMimicEnvCfg()
+    env.action_manager = _action_manager(env.cfg, 2)
     env.obs_buf = {
         "policy": {
             "eef_pos": torch.zeros(2, 3),
@@ -50,13 +60,7 @@ def test_annotation_uses_bounded_wrist_command() -> None:
     env.cfg = IKAgibotPlaceToy2BoxMimicEnvCfg()
     env.cfg.actions.arm_action.scale = 0.5
     env.cfg.actions.arm_action.offset = (0.0, -0.005, 0.0, 0.0, 0.0, 0.0)
-    robot = Mock(num_joints=7, is_fixed_base=True, num_base_dofs=0)
-    robot.find_joints.return_value = (list(range(7)), env.cfg.actions.arm_action.joint_names)
-    robot.find_bodies.return_value = ([1], [env.cfg.actions.arm_action.body_name])
-    scene = SimpleNamespace(num_envs=1, device="cpu", scene={"robot": robot}, sim=Mock())
-    arm = DifferentialInverseKinematicsAction(env.cfg.actions.arm_action, scene)
-    env.action_manager = Mock()
-    env.action_manager.get_term.return_value = arm
+    env.action_manager = _action_manager(env.cfg, 1)
     env.obs_buf = {
         "policy": {"eef_pos": torch.tensor([[0.4, 0.0, 0.2]]), "eef_quat": torch.tensor([[0.0, 0.0, 0.0, 1.0]])}
     }

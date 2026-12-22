@@ -3,6 +3,37 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Converted MDP2 environments to named task config groups. Use attribute access such as
+  ``cfg.task.rewards.alive`` or call ``cfg.task.to_task_cfg()`` for the dictionary representation.
+* Simplified MDP2 joint resets with ``mdp.reset_joints`` and defined single-use task defaults directly on environments.
+
+
+2.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the contact sensors of the MDP2 velocity tasks (ANYmal-B/C/D, A1, Cassie, G1 and H1) to sense
+  only the robot bodies with colliders, through the new ``contact_forces_on`` helper. The other bodies never reported a
+  contact. Code that indexes these sensors' buffers by position must look the bodies up by name.
+* **Breaking:** Removed ANYmal-D's ``undesired_contacts`` reward, and with it its log entry: its minimal colliders leave
+  the thighs without colliders, so the reward was always zero.
+* Changed the ``newton_kamino`` presets of ``Isaac-Cartpole-MDP2`` and ``Isaac-Cartpole-Camera-MDP2`` from LLTB to
+  LLTBRCM, the new Kamino SCC default.
+* Changed ``Isaac-Velocity-Flat-MicroDuck-MDP2`` to use the shared MDP2 root velocity, gravity, yaw tracking,
+  joint limit and orientation terms instead of local copies.
+* Changed the ``Isaac-Lift-Franka-MDP2``, ``Isaac-Lift-KukaAllegro-MDP2``, ``Isaac-Reach-Franka-MDP2`` and
+  ``Isaac-Reach-UR10-MDP2`` registrations to name themselves in ``pretrained_checkpoint_task``, so they keep their own
+  published checkpoints: those of the tasks they migrate do not fit their observations or robot settings.
+
+
 1.5.0 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~
 
