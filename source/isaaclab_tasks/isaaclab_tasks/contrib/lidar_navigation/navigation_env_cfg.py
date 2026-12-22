@@ -10,13 +10,14 @@ from isaaclab_ov.renderers import OVRTXLidarCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
-from isaaclab.envs import ManagerBasedRLEnvCfg, mdp
+from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.envs import mdp as base_mdp
 from isaaclab.managers import ActionTermCfg, ObservationGroupCfg, ObservationTermCfg, RewardTermCfg, TerminationTermCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
-from .mdp import FootprintOverlap, PlanarDrive, ScanRanges, arrival_bonus, left_aisle, progress, reached_bay, stall
+from . import mdp
 from .warehouse import spawn_base, spawn_warehouse
 
 
@@ -60,7 +61,7 @@ class WarehouseSceneCfg(InteractiveSceneCfg):
 class ActionsCfg:
     """Commands for the mobile base."""
 
-    drive = ActionTermCfg(class_type=PlanarDrive, asset_name="robot")
+    drive = ActionTermCfg(class_type=mdp.PlanarDrive, asset_name="robot")
 
 
 @configclass
@@ -69,7 +70,7 @@ class ObservationsCfg:
 
     @configclass
     class PolicyCfg(ObservationGroupCfg):
-        ranges = ObservationTermCfg(func=ScanRanges)
+        ranges = ObservationTermCfg(func=mdp.ScanRanges)
 
     policy: PolicyCfg = PolicyCfg()
 
@@ -78,22 +79,20 @@ class ObservationsCfg:
 class RewardsCfg:
     """Reward progress and clean arrivals, and penalize stalling, leaving the aisle or hitting an obstacle."""
 
-    progress = RewardTermCfg(func=progress, weight=1.0)
-    stall = RewardTermCfg(func=stall, weight=-0.2)
-    failure = RewardTermCfg(
-        func=mdp.is_terminated_term, params={"term_keys": ["collision", "left_aisle"]}, weight=-300.0
-    )
-    arrival = RewardTermCfg(func=arrival_bonus, weight=10.0)
+    progress = RewardTermCfg(func=mdp.progress, weight=1.0)
+    stall = RewardTermCfg(func=mdp.stall, weight=-0.2)
+    failure = RewardTermCfg(func=mdp.failure_count, weight=-300.0)
+    arrival = RewardTermCfg(func=mdp.arrival_bonus, weight=10.0)
 
 
 @configclass
 class TerminationsCfg:
     """End at an obstacle or the loading bay, with a separate time limit."""
 
-    collision = TerminationTermCfg(func=FootprintOverlap)
-    left_aisle = TerminationTermCfg(func=left_aisle)
-    reached_bay = TerminationTermCfg(func=reached_bay)
-    time_out = TerminationTermCfg(func=mdp.time_out, time_out=True)
+    collision = TerminationTermCfg(func=mdp.FootprintOverlap)
+    left_aisle = TerminationTermCfg(func=mdp.left_aisle)
+    reached_bay = TerminationTermCfg(func=mdp.reached_bay)
+    time_out = TerminationTermCfg(func=base_mdp.time_out, time_out=True)
 
 
 @configclass
@@ -127,3 +126,27 @@ class NavigationLidarEnvCfg(ManagerBasedRLEnvCfg):
     observations: ObservationsCfg = ObservationsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
+
+    def validate_config(self) -> None:
+        """Require the sensor-frame scan consumed by both the controller and PPO checkpoints."""
+        lidar = self.scene.lidar
+        if lidar.output_frame_of_reference != "SENSOR":
+            raise ValueError("Warehouse navigation requires lidar.output_frame_of_reference='SENSOR'.")
+        if (
+            lidar.scan_type != "solidState"
+            or lidar.max_returns != 1
+            or lidar.tiled_subsampling not in (0, 1)
+            or lidar.azimuth_deg != list(range(360))
+            or lidar.elevation_deg != [0.0] * 360
+            or len(lidar.fire_time_ns) != 360
+            or len(lidar.channel_id) != 360
+        ):
+            raise ValueError(
+                "Warehouse navigation requires 360 horizontal solid-state rays in azimuth order (0° to 359°),"
+                " with one return per ray and no subsampling."
+            )
+        if not lidar.instant_lidar:
+            raise ValueError("Warehouse navigation requires instant_lidar=True for complete scans at each step.")
+        step_dt = self.sim.dt * self.decimation
+        if not 0.0 <= lidar.update_period <= step_dt:
+            raise ValueError(f"Warehouse lidar update_period must be between 0 and one control step ({step_dt:g} s).")

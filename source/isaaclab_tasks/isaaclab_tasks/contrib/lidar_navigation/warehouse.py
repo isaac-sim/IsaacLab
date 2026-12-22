@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 # Environment-local footprints [m]: center x, center y, length, width. The aisle runs along +X.
 RACKS = ((10.0, -2.6, 22.0, 1.0), (10.0, 2.6, 22.0, 1.0))
+AISLE_START_X = min(x - length / 2 for x, _, length, _ in RACKS)
+AISLE_HALF_WIDTH = min(abs(y) - width / 2 for _, y, _, width in RACKS)
 BLOCKERS = (
     (3.0, -1.0, 0.8, 2.2),
     (6.4, 1.0, 0.6, 2.2),
@@ -69,20 +71,27 @@ def spawn_warehouse(
         box(_BLUE, (x, y, 0.31), (length, width, 0.62))
         for level in (0.62, 1.27):
             box(_ORANGE, (x, y, level), (length, width, 0.08))
-        for bay in range(12):
-            post = x - length / 2 + 2 * bay
-            for side in (-1, 1):
-                box(_BLUE, (post, y + side * 0.46, 1.0), (0.08, 0.08, 2.0))
-                if bay < 11:
-                    box(_ORANGE, (post + 1, y + side * 0.46, 1.92), (1.92, 0.08, 0.08))
-            if bay < 11:
-                for slot in range(3):
-                    center = post + 0.4 + slot * 0.6
-                    box(_KRAFT, (center, y, 0.92), (0.56, 0.85, 0.52))
-                    if (bay + slot) % 3:
-                        color = _WOOD if slot == 1 else _KRAFT
-                        box(color, (center, y, 1.53), (0.56, 0.8, 0.44))
-                        box(_WHITE, (center, y, 1.752), (0.07, 0.8, 0.006))
+        # Keep the outer faces of the end posts inside the collision footprint.
+        post_size = 0.08
+        num_bays = 11
+        pitch = (length - post_size) / num_bays
+        first_post = x - (length - post_size) / 2
+        edges = (y - (width - post_size) / 2, y + (width - post_size) / 2)
+        for edge in edges:
+            for index in range(num_bays + 1):
+                post = first_post + pitch * index
+                box(_BLUE, (post, edge, 1.0), (post_size, post_size, 2.0))
+        for bay in range(num_bays):
+            bay_center = first_post + (bay + 0.5) * pitch
+            for edge in edges:
+                box(_ORANGE, (bay_center, edge, 1.92), (pitch - post_size, post_size, post_size))
+            for slot in range(3):
+                center = bay_center + (slot - 1) * 0.6
+                box(_KRAFT, (center, y, 0.92), (0.56, 0.85, 0.52))
+                if (bay + slot) % 3:
+                    color = _WOOD if slot == 1 else _KRAFT
+                    box(color, (center, y, 1.53), (0.56, 0.8, 0.44))
+                    box(_WHITE, (center, y, 1.752), (0.07, 0.8, 0.006))
 
     for index, (x, y, length, width) in enumerate(BLOCKERS):
         if index in (1, 4):
