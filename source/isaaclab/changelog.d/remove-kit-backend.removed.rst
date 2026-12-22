@@ -1,4 +1,5 @@
-* **Breaking:** Removed the ``isaaclab_isaacsim`` package and the remaining Kit experience. Use ``isaaclab_ov`` for OVPhysX.
+* **Breaking:** Removed the Kit backend and the remaining Kit experience. The ``isaaclab_isaacsim`` package
+  remains an empty stub. Use ``isaaclab_ov`` for OVPhysX.
   Asset downloads use the US endpoint by default. Set ``ISAACSIM_ASSET_ROOT`` to use a local mirror.
 * **Breaking:** Removed :class:`~isaaclab.app.AppLauncher`, :func:`~isaaclab.app.sim_launcher.fuse_kit_args` and the Kit launcher
   arguments ``--experience``, ``--kit_args`` and ``--enable_cameras``. ``require_kit`` is no longer accepted by

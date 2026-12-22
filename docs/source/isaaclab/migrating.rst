@@ -3587,7 +3587,10 @@ The Kit visualizer and the Kit GUI have been removed:
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments
 
-The following Isaac Sim and Kit interfaces were removed along with the ``isaaclab_isaacsim`` package.
+The ``isaaclab_isaacsim`` package remains an empty stub reserved for future integration.
+A successful import no longer indicates that the Kit backend is available.
+
+The following Isaac Sim and Kit interfaces were removed.
 
 * The ``isaacsim`` extra; install ``--extra ovphysx`` for OVPhysX and ``--extra ovrtx`` for RTX rendering
 * ``isaaclab_isaacsim.physics.PhysxCfg`` and the ``physx`` backend of the asset, sensor and frame-view
