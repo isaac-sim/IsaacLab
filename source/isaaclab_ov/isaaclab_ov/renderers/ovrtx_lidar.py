@@ -198,14 +198,13 @@ def _as_torch(value, *, clone: bool = True) -> torch.Tensor:
 
 
 def _scalar(param: RenderVarParam) -> int:
-    """Read an integer parameter without converting nanoseconds through floating point."""
+    """Read one integer parameter."""
     values = np.from_dlpack(param)
-    if values.size != 1:
-        raise RuntimeError(f"OVRTX lidar {param.name} has shape {values.shape}, expected one value.")
-    value = int(values.item())
-    if not 0 <= value <= 2**63 - 1:
-        raise RuntimeError(f"OVRTX lidar {param.name} is outside the nonnegative int64 range: {value}.")
-    return value
+    if values.dtype.kind not in "iu" or values.size != 1:
+        raise RuntimeError(
+            f"OVRTX lidar {param.name} has dtype {values.dtype} and shape {values.shape}, expected one integer."
+        )
+    return int(values.item())
 
 
 def is_lidar_timestamp(key: str) -> bool:
@@ -370,9 +369,6 @@ def copy_tiled_point_cloud(
                 f"OVRTX lidar returned {coordinates.shape[0]} points for {tile_count} tiles of {stride} rays."
             )
 
-        coords_type = _scalar(params["coordsType"])
-        if coords_type not in (0, _SPHERICAL):
-            raise RuntimeError(f"Unsupported OvRTX lidar coordsType: {coords_type!r}.")
         prepared = _prepare_scan_info(params, lidar_data, tile_count, skip_leading_tile)
 
         if skip_leading_tile:
