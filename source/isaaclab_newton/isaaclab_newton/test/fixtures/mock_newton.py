@@ -96,6 +96,10 @@ def backend_stub(**fields):
     backend.contact_observables = None
     backend.solver_observables = None
     backend.step_observables = None
+    backend.particles_dirty = False
+    backend._recording_graph = False
+    backend._replay_kinematics = False
+    backend._replay_particles = False
     backend.__dict__.update(fields)
     return backend
 

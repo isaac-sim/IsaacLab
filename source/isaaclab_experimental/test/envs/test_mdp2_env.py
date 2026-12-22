@@ -32,7 +32,7 @@ from isaaclab_experimental.envs import (
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonManager
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
@@ -42,7 +42,7 @@ from isaaclab.actuators import (
     ImplicitActuatorCfg,
     RemotizedPDActuatorCfg,
 )
-from isaaclab.actuators.newton import read_group_parameter
+from isaaclab.actuators.newton import NewtonActuatorAdapter, read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -488,6 +488,30 @@ def test_env_splits_the_worlds_between_tasks_and_logs_terms_where_they_run(task_
 @wp.func
 def zero_gravity_warp(world: int, gravity_w: wp.array(dtype=wp.vec3f)):
     gravity_w[world] = wp.vec3f(0.0, 0.0, 0.0)
+
+
+def test_eager_newton_writes_preserve_gravity_and_actuator_execution(monkeypatch):
+    """An eager reset still writes Newton gravity and runs host-only actuators between graphs."""
+    # Exercise the capabilities of single-world MPM and a noncapturable actuator on a small Newton scene.
+    monkeypatch.setattr(NewtonManager, "supports_write_capture", lambda self: False)
+    monkeypatch.setattr(NewtonActuatorAdapter, "is_all_graphable", property(lambda self: False))
+    cfg = cartpole_cfg()
+    cfg.scene.num_envs = 1
+    delayed_cart(cfg)
+    cfg.task.events["zero_gravity"] = mdp2.Event(
+        mdp2.Term(warp=zero_gravity_warp), outputs={"gravity_w": mdp2.Entity("scene").gravity_w}
+    )
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        actions = torch.ones(1, 1, device=env.device)
+        for _ in range(3):
+            env.step(actions)
+        assert env.is_captured
+        assert env.scene["robot"].data.joint_vel.torch[0, 0] > 0
+        np.testing.assert_array_equal(env.sim.backend_manager.backend.model.gravity.numpy()[0], [0.0, 0.0, 0.0])
+    finally:
+        env.close()
 
 
 def test_startup_and_interval_events_reach_the_solver():

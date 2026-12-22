@@ -37,6 +37,7 @@ from isaaclab_newton.renderers.visual_material import (
     VisualShapeColorWriter,
 )
 
+from .mpm_solver import implicit_mpm_solvers
 from .newton_backend import NewtonBackend, NewtonCloneRecord, SiteEntry
 from .newton_builder import create_builder
 from .newton_scene_data import NewtonSceneDataBackend
@@ -186,9 +187,18 @@ class NewtonManager(PhysicsManager):
         the solver supports capture."""
         return self.backend is not None and self.backend.capture is not None
 
+    def requires_check_before_reset(self) -> bool:
+        """Older Newton sparse grids clear unchecked failures on any selected world reset."""
+        return any(
+            solver.grid_type == "sparse" and not getattr(solver, "preserve_sparse_status_on_reset", False)
+            for solver in implicit_mpm_solvers(self.backend.solver)
+        )
+
     def supports_write_capture(self) -> bool:
-        """Whether a CUDA graph can record the assets' masked state writes: they launch kernels on Newton's state."""
-        return True
+        """Whether a graph can record masked asset writes including the following solver reset."""
+        return (
+            self.backend is None or self.backend.solver_ops is None or self.backend.solver_ops.supports_reset_capture()
+        )
 
     def capture(self, fn: Callable[[], None]) -> Any:
         """Record ``fn`` with the same capture settings as the physics step."""

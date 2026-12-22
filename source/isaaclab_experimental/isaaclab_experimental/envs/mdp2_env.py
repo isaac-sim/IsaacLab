@@ -173,6 +173,7 @@ class MDP2Env:
 
         # The physics steps in the graphs where the backend captures its step and every actuator it runs.
         self._physics_capturable = self.scene_data.physics_capturable
+        self._check_before_reset = self._simulate_capturable and self.sim.backend_manager.requires_check_before_reset()
         self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
         self._runs: list[Callable[[], None]] | None = None  # The captured step: graph replays and the work between them
         self._step_graph: wp.Graph | None = None  # The captured step, where it is one graph
@@ -334,11 +335,15 @@ class MDP2Env:
             for run in self._runs:
                 run()
 
-    def _end_step(self) -> None:
-        """Count a control step, and render after it if rendering is on."""
-        # The graphs replayed the physics steps, but not their host work, such as counting them.
+    def _publish_physics(self) -> None:
+        """Count and check replayed physics once. Eager simulation already publishes its steps."""
         if self._runs is not None and self._simulate_capturable:
             self.sim.after_replay(self.cfg.decimation // self._substeps)
+
+    def _end_step(self) -> None:
+        """Count a control step, and render after it if rendering is on."""
+        if not self._check_before_reset:
+            self._publish_physics()
         self._stepped = True
         self.common_step_counter += 1
 
@@ -368,6 +373,8 @@ class MDP2Env:
         for item in self.cfg.step:
             if item is Step.PHYSICS:
                 work.append((self._simulate_capturable, self._simulate))
+                if self._check_before_reset:
+                    work.append((False, self._publish_physics))
             elif item is Step.EVALUATE:
                 # The final observations see the cameras before the resets, which costs a second render.
                 work += rendering if self.final_observations else []

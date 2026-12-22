@@ -21,7 +21,6 @@ from isaaclab_newton.controllers.ik import (
     NewtonIKSolver,
     NewtonIKSolverCfg,
 )
-from isaaclab_newton.physics import reset_mpm_solver_state
 
 from pxr import UsdGeom
 
@@ -793,16 +792,6 @@ class UR10ParticlePushEnv(ManagerBasedRLEnv):
         particle_state[..., :3] = particle_position_e + self.scene.env_origins[env_ids, None, :]
         particle_state[..., 3:] = 0.0
         self._media.write_particle_state_to_sim_index(particle_state, env_ids=env_ids)
-
-        # Clear constitutive/contact/collider history for exactly the reset worlds.
-        # Newton reset masks include one trailing slot for global (world -1) entities.
-        world_mask = torch.zeros(self.num_envs + 1, dtype=torch.bool, device=self.device)
-        index_fill_(world_mask[: self.num_envs], env_ids, True)
-        reset_mpm_solver_state(
-            self.sim.backend_manager.backend,
-            world_mask=wp.from_torch(world_mask, dtype=wp.bool),
-            flags=newton.StateFlags.BODY | newton.StateFlags.PARTICLE,
-        )
 
         bin_fraction, spill_fraction = mdp.compute_particle_metrics(particle_position_e, self.cfg)
         start_centroid_x = particle_position_e[..., 0].mean(dim=1)
