@@ -90,7 +90,7 @@ def _reset_ms(reset: Callable, count: int, device: str) -> float:
     return statistics.median(samples)
 
 
-def _mdp2_mpm_partial_reset(task, count: int, profile: bool) -> dict:
+def _mdp2_mpm_partial_reset(task, count: int, profile: int | None) -> dict:
     """Replay the environment's masked reset stages separately from physics and observation."""
     mask = ProxyArray(wp.zeros(task.num_envs, dtype=wp.bool, device=task.device))
     # Use exactly the scene reset, task events and commits scheduled by Step.RESET.
@@ -124,13 +124,17 @@ def _mdp2_mpm_partial_reset(task, count: int, profile: bool) -> dict:
             reset()
         stop = stream.record_event(wp.Event(device=task.device, enable_timing=True))
         metrics["partial_reset_gpu_ms"] = wp.get_event_elapsed_time(start, stop) / count
-        if profile:
-            from deformable_cuda import count_graph_nodes
-
-            # InteractiveSceneData.capture binds the graph as the first argument to wp.capture_launch.
-            metrics["partial_reset_graph_nodes"] = count_graph_nodes([reset.args[0]])
     after = backend.state_0.particle_q.numpy()[keep]
     metrics["unselected_world_max_drift_m"] = position_error(before, after)["max_error_m"]
+    if capture and profile:
+        from deformable_cuda import profile_cuda
+
+        # Capture binds the graph to wp.capture_launch. Reuse it for all three masks.
+        graphs = [reset.args[0]]
+        metrics["reset_cuda"] = {"partial": profile_cuda(reset, profile, graphs)}
+        for name, selected in (("empty", False), ("full", True)):
+            mask.torch.fill_(selected)
+            metrics["reset_cuda"][name] = profile_cuda(reset, profile, graphs)
     return metrics
 
 
@@ -187,7 +191,7 @@ def _measure(env, args: argparse.Namespace, asset: str) -> dict:
             remaining = _positions(task, asset)[::2]
             metrics["unselected_world_max_drift_m"] = position_error(final[::2], remaining)["max_error_m"]
         elif asset == "media":
-            metrics.update(_mdp2_mpm_partial_reset(task, args.resets, bool(args.profile_cuda)))
+            metrics.update(_mdp2_mpm_partial_reset(task, args.resets, args.profile_cuda))
     metrics["full_reset_ms"] = _reset_ms(env.reset, args.resets, task.device)
     metrics["torch_peak_allocated_bytes"] = torch.cuda.max_memory_allocated(task.device)
     metrics["warp_pool_high_bytes"] = wp.get_mempool_used_mem_high(task.device)

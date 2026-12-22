@@ -609,12 +609,13 @@ override must preserve the case's scene asset name and type.
   which episodes restarted and reads the untouched particles directly from Newton. When all
   reset stages support capture, ``partial_reset_ms`` measures median synchronized wall time and
   ``partial_reset_gpu_ms`` measures average CUDA event time per replay. Add ``--profile-cuda`` to
-  count nodes in this reset graph separately. Use ``--eager`` to run the same stages without capture.
+  collect ``reset_cuda`` for partial, empty and full masks on the same captured graph.
+  Use ``--eager`` to run the same stages without capture.
 * The Torch and Warp memory peaks cover process startup through reset. Read them separately
   because the allocators may share memory.
 * ``--profile-cuda`` runs extra simulation calls outside the timing loop using PyTorch's CUDA
   profiler and the CUDA Python bindings. Run without another profiler attached. The report
-  counts retained top-level Newton graph nodes once. It averages launches, explicit host
+  counts retained top-level graph nodes once. It averages executed kernels, graph launches, explicit host
   waits and device-to-host copies per call. Copies can block without a separate CUPTI
   synchronization record. Stream waits between GPU operations do not count as host waits.
 
