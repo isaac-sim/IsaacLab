@@ -38,9 +38,34 @@ def _iso8855_to_prim(points: torch.Tensor) -> torch.Tensor:
     return torch.stack((-left, up, -forward), dim=-1)
 
 
+def _cartesian_returns(points: torch.Tensor, coords_type: torch.Tensor) -> torch.Tensor:
+    """Return Cartesian positions in the same frame as ``points``.
+
+    ``coords_type`` is ``1`` when a return stores azimuth in degrees, elevation in degrees, and
+    range in meters. ``0`` means the points are already Cartesian. Misses stay non-finite.
+    """
+    spherical = coords_type.detach().reshape(-1).cpu() == 1
+    if not bool(spherical.any()):
+        return points
+    azimuth, elevation, distance = points.unbind(dim=-1)
+    azimuth = torch.deg2rad(azimuth)
+    elevation = torch.deg2rad(elevation)
+    horizontal = distance * elevation.cos()
+    cartesian = torch.stack(
+        (horizontal * azimuth.cos(), horizontal * azimuth.sin(), distance * elevation.sin()),
+        dim=-1,
+    )
+    finite = torch.isfinite(points).all(dim=-1, keepdim=True)
+    cartesian = torch.where(finite, cartesian, points)
+    if bool(spherical.all()):
+        return cartesian
+    return torch.where(spherical.to(device=points.device).view(-1, 1, 1), cartesian, points)
+
+
 def lidar_world_points(sensor: OVRTXLidar, env_ids: list[int] | None) -> np.ndarray:
     """Return finite lidar hits in world coordinates.
 
+    Spherical returns (``coordsType`` 1) are converted to Cartesian positions first.
     ``WORLD`` returns are already in world coordinates. ``SENSOR`` returns are in the
     ISO 8855 sensor frame. They are rewritten onto the prim's camera axes, then
     rotated and translated by the pose the sensor writes to the renderer. Misses are
@@ -79,6 +104,7 @@ def lidar_env_hits(sensor: OVRTXLidar, env_ids: list[int] | None) -> list[tuple[
     """
     points = sensor.data.points.torch
     valid = sensor.data.valid.torch
+    coords_type = sensor.data.info["coordsType"].torch
 
     # A global lidar has one buffer row. Scene environment IDs therefore do not index that row.
     is_global = getattr(sensor, "_is_global", False)
@@ -91,6 +117,9 @@ def lidar_env_hits(sensor: OVRTXLidar, env_ids: list[int] | None) -> list[tuple[
         index = torch.as_tensor(ids, device=points.device, dtype=torch.long)
         points = points.index_select(0, index)
         valid = valid.index_select(0, index)
+        coords_type = coords_type.index_select(0, index.to(device=coords_type.device))
+
+    points = _cartesian_returns(points, coords_type)
 
     if sensor.cfg.output_frame_of_reference == "SENSOR":
         position = sensor._pos_w

@@ -19,6 +19,7 @@ import sys
 import uuid
 from typing import TYPE_CHECKING
 
+import numpy as np
 import torch
 import warp as wp
 
@@ -32,6 +33,7 @@ from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
 from .ovrtx_compat import uses_ovrtx_08
+from .ovrtx_lidar import is_lidar_timestamp
 
 if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
@@ -244,7 +246,7 @@ class OVRTXLidar(SensorBase):
             self._force_capture = False
 
     def reset(self, env_ids=None, env_mask=None) -> None:
-        """Clear returns for the reset environments.
+        """Clear returns and scan metadata for the reset environments.
 
         A global lidar has one buffer row. Scene environment IDs and masks therefore
         clear the whole scan instead of indexing that row as if it were a replicated tile.
@@ -259,6 +261,10 @@ class OVRTXLidar(SensorBase):
         if self._data is None:
             return
 
+        if self._data.info:
+            rows = slice(None) if reset_mask is self._ALL_ENV_MASK else reset_mask.numpy()
+            for key, buffer in self._data.info.items():
+                buffer.warp.numpy()[rows] = -1 if is_lidar_timestamp(key) else 0
         wp.launch(
             _clear_lidar_returns_kernel,
             dim=(self._num_envs, self._data.points.warp.shape[1]),
@@ -274,6 +280,7 @@ class OVRTXLidar(SensorBase):
 
         num_rays = self.cfg.num_rays()
         self._data = LidarData(self._num_envs, num_rays, self._device)
+        self._all_env_mask_cpu = np.ones(self._num_envs, dtype=bool)
         self._pos_w = ProxyArray(wp.zeros(self._num_envs, dtype=wp.vec3f, device=self._device))
         self._quat_w = ProxyArray(wp.zeros(self._num_envs, dtype=wp.quatf, device=self._device))
         self._bind_parent_pose()
@@ -323,15 +330,17 @@ class OVRTXLidar(SensorBase):
         period has not expired. ``update`` marks the buffers dirty without filling ``_is_outdated``,
         so a forced capture, like ``update_period == 0``, writes every environment.
         """
-        due_envs_only = self.cfg.update_period > 0.0 and not self._force_capture
-        if due_envs_only and not bool(env_mask.numpy().any()):
-            return
+        if self.cfg.update_period > 0.0 and not self._force_capture:
+            env_mask_cpu = env_mask.numpy()
+            if not env_mask_cpu.any():
+                return
+        else:
+            env_mask = self._ALL_ENV_MASK
+            env_mask_cpu = self._all_env_mask_cpu
 
         self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(
-            self._data_path, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
-        )
+        self._renderer.render_lidar(self._data_path, self._data, env_mask=env_mask, env_mask_cpu=env_mask_cpu)
 
     def _push_renderer_pose(self) -> None:
         """Write the current world pose of every tile. Safe to call more than once per step."""

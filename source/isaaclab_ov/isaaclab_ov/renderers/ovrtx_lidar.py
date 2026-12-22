@@ -16,11 +16,17 @@ import numpy as np
 import torch
 import warp as wp
 
+from isaaclab.utils.warp import ProxyArray
+
 from isaaclab_ov.renderers.ovrtx_compat import uses_ovrtx_08
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import copy_dense_lidar_points_kernel
 
 if TYPE_CHECKING:
+    from ovrtx import RenderVarParam
+
     from pxr import Usd
+
+    from isaaclab.sensors import LidarData
 
 logger = logging.getLogger(__name__)
 
@@ -191,15 +197,56 @@ def _as_torch(value, *, clone: bool = True) -> torch.Tensor:
     return tensor
 
 
-def _scalar(mapped, name: str) -> int | None:
-    """Read one integer point-cloud parameter. Parameters are always on the CPU."""
-    params = mapped.params
-    if name not in params:
-        return None
-    values = np.from_dlpack(params[name]).reshape(-1)
-    if values.size == 0:
-        return None
-    return int(values[0])
+def _scalar(param: RenderVarParam) -> int:
+    """Read an integer parameter without converting nanoseconds through floating point."""
+    values = np.from_dlpack(param)
+    if values.size != 1:
+        raise RuntimeError(f"OVRTX lidar {param.name} has shape {values.shape}, expected one value.")
+    value = int(values.item())
+    if not 0 <= value <= 2**63 - 1:
+        raise RuntimeError(f"OVRTX lidar {param.name} is outside the nonnegative int64 range: {value}.")
+    return value
+
+
+def is_lidar_timestamp(key: str) -> bool:
+    """Recognize both ``timestampNs`` and the ``TimeStampNs`` suffix used by OvRTX."""
+    return key.lower().endswith("timestampns")
+
+
+def _prepare_scan_info(
+    params: dict[str, RenderVarParam], lidar_data: LidarData, tile_count: int, skip_leading_tile: bool
+) -> dict[str, tuple[ProxyArray, np.ndarray]]:
+    """Validate borrowed parameter views before publishing any part of this product's scan."""
+    prepared = {}
+    for key, param in params.items():
+        values = np.from_dlpack(param)
+        # A product-wide vector or matrix can have as many rows as there are tiles.
+        if key.startswith("tileFrame"):
+            if values.ndim == 1 and values.size > tile_count and values.size % tile_count == 0:
+                values = values.reshape(tile_count, -1)
+            if values.shape[:1] != (tile_count,):
+                raise RuntimeError(f"OVRTX lidar {key} has shape {values.shape}, expected {tile_count} tiles.")
+            shape = values.shape[1:]
+            if (key.endswith("PosM") and shape != (3,)) or (key.endswith("Orientation") and shape != (4,)):
+                raise RuntimeError(f"OVRTX lidar {key} has invalid pose shape {values.shape}.")
+            values = values[int(skip_leading_tile) :]
+        else:
+            shape = () if values.shape == (1,) else values.shape
+
+        # Reserve -1 for missing scans without rounding native uint64 nanoseconds through float.
+        timestamp = is_lidar_timestamp(key)
+        if timestamp and (values.dtype.kind not in "iu" or values.min() < 0 or values.max() > 2**63 - 1):
+            raise RuntimeError(f"OVRTX lidar {key} must contain nonnegative int64 timestamps.")
+        dtype = wp.int64 if timestamp else wp.dtype_from_numpy(values.dtype)
+
+        buffer = lidar_data.info.get(key)
+        if buffer is None:
+            default = -1 if timestamp else 0
+            buffer = ProxyArray(wp.full((lidar_data.points.shape[0], *shape), default, dtype=dtype, device="cpu"))
+        elif buffer.dtype != dtype or buffer.shape[1:] != shape:
+            raise RuntimeError(f"OVRTX lidar {key} changed dtype or shape between scans.")
+        prepared[key] = (buffer, values)
+    return prepared
 
 
 def _consuming_torch_stream(device: str):
@@ -223,37 +270,41 @@ def _channel(mapped, name: str, *, clone: bool = True) -> torch.Tensor | None:
 
 def copy_tiled_point_cloud(
     mapped,
-    points: torch.Tensor,
-    intensity: torch.Tensor,
-    valid: torch.Tensor,
+    lidar_data: LidarData,
     *,
     env_mask: wp.array,
-    skip_leading_tile: bool = False,
+    env_mask_cpu: np.ndarray,
+    rows: slice,
 ) -> None:
-    """Copy one mapped point cloud into per-environment buffers.
+    """Copy one mapped point cloud and its metadata into the same environment rows.
 
-    ``points`` has shape ``(num_envs, num_rays, 3)``. When ``skip_leading_tile`` is set, the first tile is the
-    prepended source lidar and is dropped. Tile ``i`` after that is environment ``i``, which is the
+    On later products the first tile is the prepended source lidar and is dropped.
+    Tile ``i`` after that is environment ``i`` within the slice, which is the
     render-product relationship order. Misses stay non-finite. A dense cloud must contain one slot per
     authored ray. A compacted cloud is rejected because it does not identify the authored ray.
 
     Args:
         mapped: Mapped PointCloud render variable. CUDA clouds must stay mapped until the
             consuming stream completes.
-        points: Destination positions.
-        intensity: Destination intensity, shape ``(num_envs, num_rays)``.
-        valid: Destination hit mask, shape ``(num_envs, num_rays)``.
-        env_mask: Environments to write, shape ``(num_envs,)``. Other environments keep their returns.
-        skip_leading_tile: Drop the source lidar prepended at the start of a later render product.
+        lidar_data: Destination returns and scan metadata for the sensor.
+        env_mask: Sensor-wide mask of environments to write on the simulation device.
+        env_mask_cpu: The same mask on the CPU for the mapped parameters.
+        rows: Contiguous range of sensor rows belonging to this product.
 
     Raises:
-        RuntimeError: If the tile count, layout, or ray count does not match the destination.
+        KeyError: If a required point-cloud parameter is missing.
+        RuntimeError: If the parameters or point layout do not match the destination.
     """
+    points = lidar_data.points.torch[rows]
+    intensity = lidar_data.intensity.torch[rows]
+    valid = lidar_data.valid.torch[rows]
+    env_mask = env_mask[rows]
+    due = env_mask_cpu[rows]
     num_envs, num_rays, _ = points.shape
-    tile_count = _scalar(mapped, "tileCount")
+    skip_leading_tile = bool(rows.start)
     expected_tiles = num_envs + int(skip_leading_tile)
-    if tile_count is None:
-        tile_count = expected_tiles
+    params = mapped.params
+    tile_count = _scalar(params["tileCount"])
     if tile_count != expected_tiles:
         expected = f"{num_envs} environments"
         if skip_leading_tile:
@@ -300,9 +351,9 @@ def copy_tiled_point_cloud(
             )
 
         device = points.device
-        stride = _scalar(mapped, "tileStridePoints") or 0
+        stride = _scalar(params["tileStridePoints"])
 
-        if _scalar(mapped, "compactionType") == _COMPACTED:
+        if _scalar(params["compactionType"]) == _COMPACTED:
             raise RuntimeError(
                 "OVRTX returned a compacted lidar cloud. Missed rays must keep their authored slots"
                 " until each return can be placed by ray id."
@@ -319,35 +370,37 @@ def copy_tiled_point_cloud(
                 f"OVRTX lidar returned {coordinates.shape[0]} points for {tile_count} tiles of {stride} rays."
             )
 
+        coords_type = _scalar(params["coordsType"])
+        if coords_type not in (0, _SPHERICAL):
+            raise RuntimeError(f"Unsupported OvRTX lidar coordsType: {coords_type!r}.")
+        prepared = _prepare_scan_info(params, lidar_data, tile_count, skip_leading_tile)
+
         if skip_leading_tile:
             coordinates = coordinates[stride:]
             flags = flags[stride:]
             signal = signal[stride:]
             tile_count -= 1
 
-        coords_type = _scalar(mapped, "coordsType")
-        if coords_type not in (0, _SPHERICAL):
-            raise RuntimeError(f"Unsupported OvRTX lidar coordsType: {coords_type!r}.")
-        spherical = coords_type == _SPHERICAL
         if on_device:
             _copy_dense_on_device(
-                coordinates, signal, flags, points, intensity, valid, tile_count, stride, spherical, env_mask=env_mask
+                coordinates, signal, flags, points, intensity, valid, tile_count, stride, env_mask=env_mask
             )
         else:
             coordinates = coordinates.to(device=device, dtype=points.dtype)
-            if spherical:
-                azimuth, elevation = torch.deg2rad(coordinates[:, :2]).unbind(dim=1)
-                distance = coordinates[:, 2]
-                horizontal = distance * elevation.cos()
-                coordinates = torch.stack(
-                    (horizontal * azimuth.cos(), horizontal * azimuth.sin(), distance * elevation.sin()), dim=1
-                )
             signal = signal.to(device=device, dtype=intensity.dtype)
             hit_source = (flags.to(device=device, dtype=torch.int64) & _VALID_FLAG) != 0
 
             _copy_dense(
                 coordinates, signal, hit_source, points, intensity, valid, tile_count, stride, env_mask=env_mask
             )
+
+    # Copy before unmapping. A parameter omitted from this scan must not retain an older scan's value.
+    for key in lidar_data.info.keys() - params.keys():
+        lidar_data.info[key].warp.numpy()[rows][due] = -1 if is_lidar_timestamp(key) else 0
+    for key, (buffer, values) in prepared.items():
+        target = buffer.warp.numpy()[rows]
+        np.copyto(target, values, where=due.reshape((-1,) + (1,) * (target.ndim - 1)))
+        lidar_data.info[key] = buffer
 
 
 def _copy_dense(
@@ -374,7 +427,6 @@ def _copy_dense_on_device(
     valid,
     tile_count: int,
     stride: int,
-    spherical: bool,
     *,
     env_mask: wp.array,
 ) -> None:
@@ -400,7 +452,6 @@ def _copy_dense_on_device(
                 wp.from_torch(points.reshape(count, 3), dtype=wp.vec3f),
                 wp.from_torch(intensity.reshape(count), dtype=wp.float32),
                 wp.from_torch(valid.reshape(count), dtype=wp.bool),
-                spherical,
                 env_mask,
                 stride,
             ],

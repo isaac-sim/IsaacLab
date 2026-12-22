@@ -66,11 +66,12 @@ the measurement. Reading ``data`` captures the scan when it is due.
    valid = data.valid.torch          # (num_envs, num_slots)
 
    # Select hits from environment zero, keeping points and intensities aligned.
-   xyz = points[0, valid[0]]
+   point = points[0, valid[0]]
    signal = intensity[0, valid[0]]
 
-Points are Cartesian XYZ coordinates in meters, including when OvRTX supplies spherical
-returns (``elements_coords_type="SPHERICAL"``). The default frame is the sensor frame. Set
+Points follow ``data.info["coordsType"]``. ``0`` is Cartesian XYZ in meters. ``1`` is spherical:
+azimuth in degrees, elevation in degrees, and range in meters. The example above uses the default
+Cartesian encoding. The default frame is the sensor frame. Set
 ``output_frame_of_reference="WORLD"`` for world coordinates. Tiled capture requires
 ``include_invalid_points=True`` (the default). A missed return keeps its slot,
 has non-finite coordinates and zero intensity, and has ``valid=False``. The buffers live on
@@ -80,8 +81,54 @@ across subsequent updates.
 The scene key selects the sensor and the first tensor index selects the environment. To use
 front and rear sensors on one robot, declare two fields with distinct prim paths and read
 ``scene["front_lidar"].data`` and ``scene["rear_lidar"].data`` independently.
-Calling ``scene["front_lidar"].reset(env_ids=[0])`` clears that sensor's returns for
-environment zero and preserves the other environments' returns.
+Calling ``scene["front_lidar"].reset(env_ids=[0])`` clears that sensor's returns and scan
+metadata for environment zero and preserves the other environments' observations.
+
+Read scan metadata
+------------------
+
+``data.info`` is empty until the first complete scan. It then holds every PointCloud parameter
+under its native OvRTX name. Each value is a CPU :class:`~isaaclab.utils.warp.ProxyArray` with
+one row per environment, even when the points are on the GPU. See the `OvRTX output parameters`_
+for the keys, units and coordinate conventions.
+
+Product-wide values are repeated for the environments in that render product. For example,
+``coordsType`` has shape ``(num_envs,)`` and ``modelToAppTransform`` has shape ``(num_envs, 4, 4)``.
+Each ``tileFrame*`` row contains only that environment's tile. For example, ``tileFrameStartPosM``
+holds world positions in meters and ``tileFrameStartOrientation`` holds XYZW quaternions.
+``coordsType`` is the encoding of the points in the same rows: ``0`` for Cartesian and ``1`` for
+spherical.
+
+Tell whether a scan is new
+--------------------------
+
+Compare ``frameEndTimeStampNs`` across reads. Two consecutive scans can have identical points.
+If an environment is not due or no complete scan is available, both the returns and the metadata
+for that row stay unchanged. A complete scan with no hits still has a valid timestamp.
+
+.. code-block:: python
+
+   previous_end_ns = None
+   for _ in range(100):
+       sim.step()
+       scene.update(sim.get_physics_dt())
+       data = scene["lidar"].data
+       if not data.info:
+           continue  # No complete scan yet.
+
+       end_ns = data.info["frameEndTimeStampNs"].torch
+       new_scan = end_ns >= 0
+       if previous_end_ns is not None:
+           new_scan &= end_ns != previous_end_ns
+       # The sensor updates the same buffers in place.
+       previous_end_ns = end_ns.clone()
+
+OvRTX reports integer **nanoseconds on its simulation clock**, not wall time, episode time,
+or the time of the read. ``timestampNs`` is the scan start and the origin of the native
+``TimeOffsetNs`` channel. ``frameStartTimeStampNs`` and ``frameEndTimeStampNs`` bound
+the contributing frame window. For an instantaneous scan all three times are equal.
+Timestamps use signed 64-bit integers so that ``-1`` can mark an unsampled or reset row.
+Zero is a valid time. Other parameters are zero for those rows.
 
 .. _lidar-sampling:
 
@@ -132,3 +179,4 @@ References
 * `Lidar generic WPM model`_
 
 .. _Lidar generic WPM model: https://nvidia-omniverse.github.io/ovrtx/0.7.0/sensors/nonvisual/lidar_wpm/index.html
+.. _OvRTX output parameters: https://nvidia-omniverse.github.io/ovrtx/0.7.0/sensors/nonvisual/lidar_wpm/outputs.html#params

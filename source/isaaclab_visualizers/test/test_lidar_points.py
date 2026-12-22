@@ -26,10 +26,24 @@ from isaaclab.test.utils import DeviceScope, test_devices
 pytestmark = pytest.mark.ov
 
 
-def _sensor(points: torch.Tensor, valid: torch.Tensor, frame: str, position=None, rotation=None, *, is_global=False):
+def _sensor(
+    points: torch.Tensor,
+    valid: torch.Tensor,
+    frame: str,
+    position=None,
+    rotation=None,
+    *,
+    is_global=False,
+    coords_type: torch.Tensor | None = None,
+):
     """Build the lidar attributes ``lidar_world_points`` reads."""
+    if coords_type is None:
+        coords_type = torch.zeros(points.shape[0], dtype=torch.int32)
+    info = {"coordsType": SimpleNamespace(torch=coords_type)}
     return SimpleNamespace(
-        data=SimpleNamespace(points=SimpleNamespace(torch=points), valid=SimpleNamespace(torch=valid)),
+        data=SimpleNamespace(
+            points=SimpleNamespace(torch=points), valid=SimpleNamespace(torch=valid), info=info
+        ),
         cfg=SimpleNamespace(output_frame_of_reference=frame),
         _pos_w=None if position is None else SimpleNamespace(torch=position),
         _quat_w=None if rotation is None else SimpleNamespace(torch=rotation),
@@ -63,13 +77,31 @@ def test_lidar_world_points_keeps_finite_hits_for_the_requested_envs():
     np.testing.assert_allclose(transformed, [[2.0, 3.0, 3.0], [2.0, 2.0, 4.0], [1.0, 3.0, 4.0]], atol=1e-6)
 
 
+def test_lidar_world_points_converts_spherical_hits_and_leaves_cartesian_points():
+    """Spherical returns become positions. A Cartesian cloud with the same numbers stays unchanged."""
+    spherical = torch.tensor([[[0.0, 0.0, 2.0], [90.0, 0.0, 2.0], [float("inf"), 0.0, 1.0]]])
+    valid = torch.tensor([[True, True, False]])
+    converted = lidar_world_points(_sensor(spherical, valid, "WORLD", coords_type=torch.tensor([1])), None)
+    np.testing.assert_allclose(converted, [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], atol=1e-6)
+
+    cartesian = lidar_world_points(
+        _sensor(spherical[:1, :1], valid[:1, :1], "WORLD", coords_type=torch.tensor([0])),
+        None,
+    )
+    np.testing.assert_allclose(cartesian, [[0.0, 0.0, 2.0]])
+
+
 def _world_lidar(points: torch.Tensor, valid: torch.Tensor):
     """Lidar stand-in whose ``data`` buffers are already in the world frame."""
     from isaaclab_ov.renderers.ovrtx_lidar_sensor import OVRTXLidar
 
     class _Lidar(OVRTXLidar):
         def __init__(self):
-            self._data = SimpleNamespace(points=SimpleNamespace(torch=points), valid=SimpleNamespace(torch=valid))
+            self._data = SimpleNamespace(
+                points=SimpleNamespace(torch=points),
+                valid=SimpleNamespace(torch=valid),
+                info={"coordsType": SimpleNamespace(torch=torch.zeros(points.shape[0], dtype=torch.int32))},
+            )
             self.cfg = SimpleNamespace(output_frame_of_reference="WORLD")
             self._pos_w = None
             self._quat_w = None

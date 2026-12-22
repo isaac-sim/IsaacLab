@@ -274,7 +274,7 @@ def test_copy_dense_lidar_points_kernel_keeps_hits_and_clears_misses():
     wp.launch(
         copy_dense_lidar_points_kernel,
         dim=4,
-        inputs=[coordinates, intensity, flags, points, out_intensity, valid, False, env_mask, 2],
+        inputs=[coordinates, intensity, flags, points, out_intensity, valid, env_mask, 2],
         device=DEVICE,
     )
     wp.synchronize()
@@ -310,12 +310,11 @@ def test_copy_dense_on_device_returns_without_waiting_for_the_device(monkeypatch
         valid,
         1,
         2,
-        spherical=True,
         env_mask=wp.ones(1, dtype=wp.bool, device=DEVICE),
     )
     wp.synchronize()
 
-    np.testing.assert_allclose(points[0, 0].cpu().numpy(), [0.0, np.sqrt(3.0), -1.0], atol=1e-6)
+    np.testing.assert_allclose(points[0, 0].cpu().numpy(), [90.0, -30.0, 2.0], atol=1e-6)
     assert not np.isfinite(points[0, 1].cpu().numpy()).any()
     np.testing.assert_allclose(intensity[0].cpu().numpy(), [0.5, 0.0])
     np.testing.assert_array_equal(valid[0].cpu().numpy(), [True, False])
