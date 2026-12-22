@@ -85,6 +85,7 @@ Guidelines for modifications:
 * Cheng-Rong Lai
 * Chenyu Cao
 * Chenyu Yang
+* Christian Schumacher
 * Connor Smith
 * CY (Chien-Ying) Chen
 * cyanseek
