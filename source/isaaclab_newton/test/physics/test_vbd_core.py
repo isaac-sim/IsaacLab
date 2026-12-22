@@ -51,7 +51,6 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
         soft_contact_mu = 9.0
         device = "cpu"
         world_count = 0
-        particle_count = 0
         articulation_count = 0
 
         def state(self):

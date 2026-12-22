@@ -195,23 +195,21 @@ class StateGenerator:
 
     def roll(self) -> torch.Tensor:
         """Propose a state in every world and return which ones no termination rejects, ``(num_worlds,)``."""
-        captured = False
         if self._runs is None and self._capture and self._rolled:
-            # The first roll loaded every kernel module, so the capture records launches only. Capturing did the host
-            # work of the physics steps of one control step.
+            # Capture records launches only. Every replay must publish the steps it integrates.
             capture = functools.partial(self._scene_data.capture, pool=self._pool)
-            self._runs, captured = (capture(self._proposal), capture(self._settle_step) if self._steps else []), True
+            self._runs = capture(self._proposal), capture(self._settle_step) if self._steps else []
         proposal, settle_step = self._runs or ([work for _, work in self._proposal], None)
         for run in proposal:
             run()
-        for step in range(self._steps):
+        for _ in range(self._steps):
             if settle_step is None:
                 for _, work in self._settle_step:
                     work()
                 continue
             for run in settle_step:
                 run()
-            if self._physics_capturable and not (captured and step == 0):
+            if self._physics_capturable:
                 # The graph replayed the physics steps, but not their host work, such as counting them.
                 self._scene_data.sim.after_replay(self._scene_data.physics_steps)
         self._rolled = True

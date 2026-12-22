@@ -1276,40 +1276,54 @@ def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_
 # ----- Independent backends ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("separate_forward", [False, True], ids=["publish_in_graph", "separate_forward"])
-def test_graph_writes_survive_separate_forward_capture_and_refresh_faults(separate_forward):
-    """An independent capture cannot consume pending joint writes or leave a cached fault scan stale."""
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+def test_graph_writes_survive_separate_forward_capture(device):
+    """An independent capture cannot consume a write-only graph's pending joint writes."""
     cfg = NewtonCfg(solver_cfg=XPBDSolverCfg())
-    backend = _pendulums(cfg, 1, "cpu", captured=True)
     manager = NewtonManager(cfg)
-    manager.backend = backend
-    state = backend.state_0
-    source = wp.clone(state.joint_q)
+    manager.backend = _pendulums(cfg, 1, device, captured=True)
+    state = manager.backend.state_0
+    angles = wp.clone(state.joint_q)
 
     def write():
-        wp.copy(state.joint_q, source)
+        wp.copy(state.joint_q, angles)
         manager.invalidate_fk()
 
-    def publish():
-        write()
-        if not separate_forward:
-            manager.forward()
-
-    graph = manager.capture(publish)
-    if separate_forward:
-        manager.capture(manager.forward)
-    before = state.body_q.numpy().copy()
-    source.fill_(1.0)
-    wp.capture_launch(graph)
-    manager.forward()
-    assert not np.array_equal(state.body_q.numpy(), before)
-    assert not manager.get_non_finite_worlds().numpy().any()
-
-    for angle, faulted in ((float("nan"), True), (0.25, False)):
-        source.fill_(angle)
+    graph = manager.capture(write)
+    manager.capture(manager.forward)
+    # The 0.5 m links hang beneath their 2 m pivots at zero and point horizontally at pi/2.
+    for angle, height in ((0.0, 1.5), (np.pi / 2, 2.0)):
+        angles.fill_(angle)
         wp.capture_launch(graph)
         manager.forward()
-        assert manager.get_non_finite_worlds().numpy().tolist() == [faulted] * 4
+        np.testing.assert_allclose(state.body_q.numpy()[:, 2], height)
+        assert not manager.backend.world_mask.numpy().any() and not manager.backend.fk_mask.numpy().any()
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+def test_solver_fault_tracks_joint_and_body_writes_on_replay(device):
+    """Graphs that publish their own state must expose a fault and its recovery without an eager forward."""
+    cfg = NewtonCfg(solver_cfg=XPBDSolverCfg())
+    manager = NewtonManager(cfg)
+    manager.backend = _pendulums(cfg, 1, device, captured=True)
+    state = manager.backend.state_0
+
+    def publish():
+        wp.copy(target, source)
+        invalidate()
+        manager.forward()
+
+    for target, invalidate in ((state.joint_q, manager.invalidate_fk), (state.body_q, manager.invalidate_body_state)):
+        source = wp.clone(target)
+        initial = source.numpy().copy()
+        graph = manager.capture(publish)
+        for fault in (False, True, False):
+            values = initial.copy()
+            if fault:
+                values[0] = float("nan")
+            source.assign(values)
+            wp.capture_launch(graph)
+            assert manager.get_non_finite_worlds().numpy().tolist() == [fault, False, False, False]
 
 
 def _pendulums(physics_cfg: NewtonCfg, decimation: int, device: str, *, captured=False) -> NewtonBackend:

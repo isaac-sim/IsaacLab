@@ -304,7 +304,13 @@ Franka Pour and UR10 Particle Push use these asset writes. If a task writes
 Newton state arrays directly, or needs to restart particle history after
 writing only rigid state, call :func:`~isaaclab_newton.physics.reset_mpm_solver_state`
 after applying forward kinematics. Check for sparse-grid overflow before
-resetting because a valid reset clears Newton's accumulated error status.
+resetting on Newton versions where a reset clears accumulated error status.
+
+With sparse grids on those versions, MDP2 checks physics between the physics
+and reset graphs. The check runs once per control step. When Newton retains
+failures across resets, MDP2 can capture the whole step and check after replay.
+On CUDA replay, overlapping rigid and particle resets visit each selected
+world once per commit. An empty mask skips both solver resets.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material
 references and adjust stiffness, cohesion, friction, and hardening on a
