@@ -7,6 +7,7 @@
 
 import argparse
 import time
+from collections.abc import Mapping
 
 import gymnasium as gym
 import torch
@@ -18,13 +19,28 @@ from isaaclab_tasks.contrib.navigation.config.primitive_base.policy import GapFo
 from isaaclab_tasks.utils import parse_env_cfg, setup_preset_cli
 
 
+class _GapFollowerPolicy:
+    """Adapt the stateless controller to the same first-episode evaluator as PPO."""
+
+    def __init__(self, controller: GapFollower):
+        self.controller = controller
+
+    def __call__(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        return self.controller(obs["policy"])
+
+    def reset(self, dones: torch.Tensor) -> None:
+        """The controller has no state to clear between episodes."""
+
+
 def main() -> None:
     """Run a bounded navigation demo, headless unless a viewer is requested."""
     parser = argparse.ArgumentParser(description=__doc__)
     task_id = "IsaacContrib-Navigation-Lidar"
     parser.add_argument("--task", default=task_id, choices=[task_id])
     parser.add_argument("--num_envs", type=int, default=None, help="Number of parallel robots (default: 1024).")
-    parser.add_argument("--num_steps", type=int, default=64, help="Number of control steps.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--num_steps", type=int, default=64, help="Number of control steps.")
+    mode.add_argument("--evaluate", action="store_true", help="Score each robot's first episode and exit.")
     parser.add_argument("--real-time", action="store_true", help="Pace the rollout at simulation speed if possible.")
     add_launcher_args(parser)
     args, overrides = setup_preset_cli(parser)
@@ -32,6 +48,10 @@ def main() -> None:
         parser.error("--num_steps and --num_envs must be positive")
 
     cfg = parse_env_cfg(args.task, num_envs=args.num_envs, device=args.device, overrides=overrides)
+    if args.evaluate:
+        from isaaclab_rl.entrypoints.common import request_determinism
+
+        request_determinism(args, cfg)
     if cfg.scene.num_envs == 1:
         # Upload the scan for the showcase only. The batch demo keeps the cloud on the GPU.
         viewers = cfg.sim.visualizer_cfgs
@@ -41,6 +61,15 @@ def main() -> None:
     with launch_simulation(cfg, args), gym.make(args.task, cfg=cfg) as env, torch.inference_mode():
         task = env.unwrapped
         controller = GapFollower(task.device)
+        if args.evaluate:
+            from isaaclab_rl.entrypoints.backends.play_rsl_rl import score_policy
+            from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+
+            episodes, reward, seconds, endings = score_policy(RslRlVecEnvWrapper(env), _GapFollowerPolicy(controller))
+            print(f"{episodes} episodes, mean reward {reward:.3f}, mean duration {seconds:.3f} s")
+            for name, fraction in endings.items():
+                print(f"  {name}: {fraction:.2%}")
+            return
         obs, _ = env.reset()
         successes = torch.zeros((), dtype=torch.int32, device=task.device)
         collisions = torch.zeros_like(successes)

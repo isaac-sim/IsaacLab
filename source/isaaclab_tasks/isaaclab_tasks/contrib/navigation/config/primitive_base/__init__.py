@@ -7,9 +7,15 @@
 
 import gymnasium as gym
 
+from . import agents
+
 gym.register(
     id="IsaacContrib-Navigation-Lidar",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
-    kwargs={"env_cfg_entry_point": f"{__name__}.navigation_env_cfg:NavigationLidarEnvCfg"},
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.navigation_env_cfg:NavigationLidarEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:NavigationLidarPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
 )
