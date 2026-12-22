@@ -158,24 +158,33 @@ Train and evaluate a neural policy
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The task's default agent uses RSL-RL PPO. The actor and critic each normalize the same 360 ranges
-and process them with two 128-unit hidden layers. The actor commands forward speed and yaw rate.
-PPO learns without demonstrations from ``GapFollower``. The task rewards forward progress and
-penalizes collisions and leaving the aisle. Reaching the 22 m bay earns a one-time **+10** bonus
-unless the robot also collides, leaves the aisle, or times out on that step.
+and process them with two 128-unit hidden layers. The actor maps its first output to a mean speed
+of ``1.6 * sigmoid(z)`` m/s. A zero output therefore commands 0.8 m/s during playback rather
+than a stop. The second output is the mean yaw rate in rad/s. During training, PPO samples
+around these means and the drive enforces the physical limits. The scripted controller still
+sends speed and yaw rate directly.
 
-Append ``env.rewards.arrival.weight=0.0`` to a training or evaluation command to disable the
-bonus. When comparing returns from policies trained with and without the bonus, use the same
-reward setting for both evaluations.
+PPO learns without demonstrations. The task rewards progress along the aisle and penalizes
+collisions and aisle departures. Stopping or spinning in place costs 0.2 reward per second.
+This cost decreases linearly to zero at 0.2 m/s of progress and does not apply on a termination.
+Reaching the 22 m bay earns a one-time **+10** bonus unless the robot also collides, leaves
+the aisle, or times out on that step.
 
-Train headlessly with 32 control steps per environment per update. Checkpoints and TensorBoard
-logs go under ``logs/rsl_rl/warehouse_lidar/``.
+The default command trains headlessly with 1,024 environments, 32 control steps per rollout
+and 400 PPO updates. Omitting ``--seed`` uses the agent's default seed (42).
+The second example uses 512 environments and opens the Newton viewer.
 
 .. code-block:: bash
 
-   uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar --num_envs 512 --max_iterations 400 --seed 42
+   uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar
+   uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar --num_envs 512 --max_iterations 400 --viz newton
 
-Compare the learned policy with the scripted controller from the same starting pose. Replace
-``latest`` with a checkpoint path to select a specific run.
+Checkpoints and TensorBoard logs go under ``logs/rsl_rl/warehouse_lidar_bounded/``.
+Replace ``latest`` with the path to a run's ``model_399.pt`` to evaluate its final policy.
+For older checkpoints with an unbounded speed mean, supply ``--agent legacy`` and an explicit
+checkpoint path under ``logs/rsl_rl/warehouse_lidar/``.
+
+Compare the learned and scripted controllers from the same starting pose:
 
 .. code-block:: bash
 
@@ -183,9 +192,11 @@ Compare the learned policy with the scripted controller from the same starting p
    uv run --extra ov python scripts/environments/lidar_navigation.py --num_envs 32 --evaluate --deterministic env.seed=42
 
 Both commands score only the first episode of each robot, up to 900 steps (30 seconds).
-Compare ``reached_bay`` as well as ``collision``, ``left_aisle`` and ``time_out``:
-a robot can avoid collisions by stopping short of the 22 m finish. The environments repeat
-the same warehouse layout, so this comparison does not test generalization to new courses.
+Count ``reached_bay`` as a clean finish only without ``collision``, ``left_aisle`` or ``time_out``.
+To compare returns with the original progress and failure rewards, append
+``env.rewards.stall.weight=0.0 env.rewards.arrival.weight=0.0`` to both commands.
+The environments repeat the same warehouse layout, so this comparison does not test
+generalization to new courses.
 
 To watch the learned policy, replace ``--evaluate`` in the ``play`` command with
 ``--viz newton --real-time`` and set ``--num_envs 1``.

@@ -18,10 +18,19 @@ from .warehouse import BLOCKERS, EXIT_X, RACKS
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
+MAX_SPEED = 1.6
+"""Maximum forward speed of the mobile base [m/s]."""
+
 
 def progress(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Forward progress along the warehouse aisle [m/s]."""
     return env.action_manager.get_term("drive").velocity_x
+
+
+def stall(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Fraction of the stall cost, tapering from one at rest to zero at 0.2 m/s along the aisle."""
+    cost = (1.0 - progress(env) / 0.2).clamp_(0.0, 1.0)
+    return cost.masked_fill_(env.termination_manager.terminated, 0.0)
 
 
 def arrival_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
@@ -71,7 +80,7 @@ class PlanarDrive(ActionTerm):
 
     def process_actions(self, actions: torch.Tensor) -> None:
         self._raw.copy_(actions)
-        self._commands[:, 0] = actions[:, 0].clamp(0.0, 1.6)
+        self._commands[:, 0] = actions[:, 0].clamp(0.0, MAX_SPEED)
         self._commands[:, 1] = actions[:, 1].clamp(-2.4, 2.4)
 
     def apply_actions(self) -> None:

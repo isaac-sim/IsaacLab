@@ -15,7 +15,8 @@ gym.register(
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.navigation_env_cfg:NavigationLidarEnvCfg",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:NavigationLidarPPORunnerCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:BoundedSpeedPPORunnerCfg",
+        "rsl_rl_legacy_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:NavigationLidarPPORunnerCfg",
         "default_agent": "rsl_rl",
     },
 )
