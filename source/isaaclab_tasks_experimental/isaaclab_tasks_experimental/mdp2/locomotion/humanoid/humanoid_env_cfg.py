@@ -144,9 +144,6 @@ class HumanoidTaskCfg(shared.LocomotionTaskCfg):
     terminations: TerminationsCfg = TerminationsCfg()
 
 
-TASK = HumanoidTaskCfg()
-
-
 @configclass
 class HumanoidEnvCfg(MDP2RLEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
@@ -157,7 +154,7 @@ class HumanoidEnvCfg(MDP2RLEnvCfg):
     )
     scene: HumanoidSceneCfg = HumanoidSceneCfg(num_envs=4096, env_spacing=5.0)
     decimation: int = 2
-    task: HumanoidTaskCfg = TASK
+    task: HumanoidTaskCfg = HumanoidTaskCfg()
 
     def play_mode(self) -> None:
         super().play_mode()

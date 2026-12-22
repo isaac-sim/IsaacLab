@@ -114,18 +114,7 @@ class EventsCfg:
         outputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
         params={"pose_range": ((0.0, 0.0),) * 6, "velocity_range": ((0.0, 0.0),) * 6},
     )
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": joints,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.2, 0.2), (-0.1, 0.1))},
-    )
+    reset_robot_joints = mdp.reset_joints(joints, offset=((-0.2, 0.2), (-0.1, 0.1)))
 
 
 @configclass

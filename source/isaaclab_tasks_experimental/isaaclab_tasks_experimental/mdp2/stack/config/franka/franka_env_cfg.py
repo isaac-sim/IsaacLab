@@ -239,18 +239,7 @@ def reset_bank(generators: dict[str, mdp2.TaskCfg], *, num_states: int = STATES_
     )
 
 
-ARM_RESET = mdp2.Event(
-    mdp.reset_joints,
-    inputs={
-        "default_joint_pos": robot.default_joint_pos,
-        "default_joint_vel": robot.default_joint_vel,
-        "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-        "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-        "joint_ids": arm,
-    },
-    outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-    params={"offset": ((-0.4, 0.4), (0.0, 0.0))},
-)
+ARM_RESET = mdp.reset_joints(arm, offset=((-0.4, 0.4), (0.0, 0.0)))
 
 
 def open_fingers(opening: tuple[float, float] = (GRIPPER_OPEN, GRIPPER_OPEN)) -> mdp2.Event:

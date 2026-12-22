@@ -133,9 +133,6 @@ class AntTaskCfg(shared.LocomotionTaskCfg):
     terminations: TerminationsCfg = TerminationsCfg()
 
 
-TASK = AntTaskCfg()
-
-
 @configclass
 class AntEnvCfg(MDP2RLEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
@@ -146,7 +143,7 @@ class AntEnvCfg(MDP2RLEnvCfg):
     )
     scene: AntSceneCfg = AntSceneCfg(num_envs=4096, env_spacing=5.0)
     decimation: int = 2
-    task: AntTaskCfg = TASK
+    task: AntTaskCfg = AntTaskCfg()
 
     def play_mode(self) -> None:
         super().play_mode()

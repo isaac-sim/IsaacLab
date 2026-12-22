@@ -163,9 +163,6 @@ class CassieFlatTaskCfg(shared.VelocityTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = CassieFlatTaskCfg()
-
-
 @configclass
 class CassieFlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
@@ -177,4 +174,4 @@ class CassieFlatEnvCfg(FlatVelocityEnvCfg):
         robot=replace(CASSIE_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
         contact_forces=contact_forces_on("(pelvis|.*_toe)"),
     )
-    task: CassieFlatTaskCfg = TASK
+    task: CassieFlatTaskCfg = CassieFlatTaskCfg()

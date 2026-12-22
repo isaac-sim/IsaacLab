@@ -104,29 +104,8 @@ class RewardsCfg(shared.RewardsCfg):
 
 @configclass
 class EventsCfg(shared.EventsCfg):
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": franka_arm,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.1, 0.1), (0.0, 0.0))},
-    )
-    reset_robot_fingers = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": robot.joints("panda_finger_joint.*"),
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-    )
+    reset_robot_joints = mdp.reset_joints(franka_arm, offset=((-0.1, 0.1), (0.0, 0.0)))
+    reset_robot_fingers = mdp.reset_joints(robot.joints("panda_finger_joint.*"))
 
 
 @configclass
@@ -138,10 +117,7 @@ class FrankaReachTaskCfg(shared.ReachTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = FrankaReachTaskCfg()
-
-
 @configclass
 class FrankaReachEnvCfg(ReachEnvCfg):
     scene: ReachSceneCfg = ReachSceneCfg(num_envs=4096, env_spacing=2.5, robot=FRANKA_ROBOT_CFG)
-    task: FrankaReachTaskCfg = TASK
+    task: FrankaReachTaskCfg = FrankaReachTaskCfg()

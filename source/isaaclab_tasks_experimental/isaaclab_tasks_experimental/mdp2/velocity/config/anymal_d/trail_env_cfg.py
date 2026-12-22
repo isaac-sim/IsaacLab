@@ -137,16 +137,14 @@ class EventsCfg:
 
 @configclass
 class AnymalDTrailTaskCfg(anymal_d.AnymalDFlatTaskCfg):
+    """The flat task with rough-terrain reward weights, commanded along +x towards the goal platform."""
+
     commands: CommandsCfg = CommandsCfg()
     quantities: QuantitiesCfg = QuantitiesCfg()
     observations: ObservationsCfg = ObservationsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventsCfg = EventsCfg()
-
-
-TASK = AnymalDTrailTaskCfg()
-"""The flat task with rough-terrain reward weights, commanded along +x towards the goal platform."""
 
 
 @configclass
@@ -208,4 +206,4 @@ class AnymalDTrailEnvCfg(AnymalDFlatEnvCfg):
         ),
         contact_forces=contact_forces_on("(base|.*_FOOT)"),
     )
-    task: AnymalDTrailTaskCfg = TASK
+    task: AnymalDTrailTaskCfg = AnymalDTrailTaskCfg()

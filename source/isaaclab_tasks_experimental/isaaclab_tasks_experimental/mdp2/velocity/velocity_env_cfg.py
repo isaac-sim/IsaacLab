@@ -277,18 +277,7 @@ class EventsCfg:
             "velocity_range": ((-0.5, 0.5),) * 6,
         },
     )
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": joints,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"scale": ((0.5, 1.5), (0.0, 0.0))},
-    )
+    reset_robot_joints = mdp.reset_joints(joints, scale=((0.5, 1.5), (0.0, 0.0)))
     push_robot = mdp2.Event(
         mdp.push_by_setting_velocity,
         outputs={"root_com_vel_w": robot.root_com_vel_w},

@@ -25,9 +25,6 @@ _ANYMAL_C_MJWARP = replace(
 )
 
 
-TASK = AnymalFlatTaskCfg()
-
-
 @configclass
 class AnymalCFlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
@@ -39,4 +36,4 @@ class AnymalCFlatEnvCfg(FlatVelocityEnvCfg):
         robot=replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
         contact_forces=contact_forces_on("(base|.*_THIGH|.*_SHANK|.*_FOOT)"),
     )
-    task: AnymalFlatTaskCfg = TASK
+    task: AnymalFlatTaskCfg = AnymalFlatTaskCfg()

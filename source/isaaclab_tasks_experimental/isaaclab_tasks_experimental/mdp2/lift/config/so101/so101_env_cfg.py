@@ -111,30 +111,10 @@ class GeneratorEventsCfg:
             "pose_range": ((-0.025, 0.025), (-0.025, 0.025), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.785, 0.785)),
         },
     )
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": robot.joints("shoulder_.*", "elbow_flex", "wrist_flex", "gripper"),
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.2, 0.2), (0.0, 0.0))},
+    reset_robot_joints = mdp.reset_joints(
+        robot.joints("shoulder_.*", "elbow_flex", "wrist_flex", "gripper"), offset=((-0.2, 0.2), (0.0, 0.0))
     )
-    reset_robot_wrist_joint = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": robot.joints("wrist_roll"),
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.5, 0.5), (0.0, 0.0))},
-    )
+    reset_robot_wrist_joint = mdp.reset_joints(robot.joints("wrist_roll"), offset=((-0.5, 0.5), (0.0, 0.0)))
     # Most episodes start with the cube between the open jaws: random actions rarely close the small jaw on it.
     reset_object_to_grasp = mdp2.Event(
         reset.reset_to_grasp,
@@ -260,11 +240,8 @@ class SO101LiftTaskCfg(shared.LiftTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = SO101LiftTaskCfg()
-
-
 @configclass
 class SO101LiftEnvCfg(LiftEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=SIM_DT, render_interval=DECIMATION, physics=PHYSICS)
     scene: SO101LiftSceneCfg = SO101LiftSceneCfg(num_envs=4096, env_spacing=2.0)
-    task: SO101LiftTaskCfg = TASK
+    task: SO101LiftTaskCfg = SO101LiftTaskCfg()

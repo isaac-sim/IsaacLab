@@ -97,18 +97,7 @@ class TerminationsCfg(shared.TerminationsCfg):
 
 @configclass
 class EventsCfg(shared.EventsCfg):
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": so101_arm,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.1, 0.1), (0.0, 0.0))},
-    )
+    reset_robot_joints = mdp.reset_joints(so101_arm, offset=((-0.1, 0.1), (0.0, 0.0)))
 
 
 @configclass
@@ -121,10 +110,7 @@ class SO101ReachTaskCfg(shared.ReachTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = SO101ReachTaskCfg()
-
-
 @configclass
 class SO101ReachEnvCfg(ReachEnvCfg):
     scene: ReachSceneCfg = ReachSceneCfg(num_envs=4096, env_spacing=1.5, robot=SO101_ROBOT_CFG)
-    task: SO101ReachTaskCfg = TASK
+    task: SO101ReachTaskCfg = SO101ReachTaskCfg()

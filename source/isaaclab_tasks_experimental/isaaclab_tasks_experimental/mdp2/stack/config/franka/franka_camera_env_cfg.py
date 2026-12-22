@@ -130,15 +130,12 @@ class FrankaStackCameraTaskCfg(shared.FrankaStackTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = FrankaStackCameraTaskCfg()
-
-
 @configclass
 class FrankaStackCameraEnvCfg(FrankaStackEnvCfg):
     """Stack from RGB and proprioception with a privileged state critic."""
 
     scene: FrankaStackCameraSceneCfg = FrankaStackCameraSceneCfg(num_envs=1024, env_spacing=2.5)
-    task: FrankaStackCameraTaskCfg = TASK
+    task: FrankaStackCameraTaskCfg = FrankaStackCameraTaskCfg()
     images: dict[str, ImageViewCfg] = {
         "camera/rgb": ImageViewCfg(source="camera"),
         "wrist_camera/rgb": ImageViewCfg(source="wrist_camera"),

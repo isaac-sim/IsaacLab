@@ -139,30 +139,8 @@ class GeneratorTerminationsCfg:
 
 @configclass
 class GeneratorEventsCfg:
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": joints,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.5, 0.5), (0.0, 0.0))},
-    )
-    reset_robot_wrist_joint = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": robot.joints("iiwa7_joint_7"),
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-3.0, 3.0), (0.0, 0.0))},
-    )
+    reset_robot_joints = mdp.reset_joints(joints, offset=((-0.5, 0.5), (0.0, 0.0)))
+    reset_robot_wrist_joint = mdp.reset_joints(robot.joints("iiwa7_joint_7"), offset=((-3.0, 3.0), (0.0, 0.0)))
     reset_object = replace(
         RESET_OBJECT,
         params={
@@ -305,13 +283,10 @@ class KukaAllegroLiftTaskCfg(shared.LiftTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = KukaAllegroLiftTaskCfg()
-
-
 @configclass
 class KukaAllegroLiftEnvCfg(LiftEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=SIM_DT, render_interval=DECIMATION, physics=LiftPhysicsCfg()
     )
     scene: KukaAllegroLiftSceneCfg = KukaAllegroLiftSceneCfg(num_envs=4096, env_spacing=3)
-    task: KukaAllegroLiftTaskCfg = TASK
+    task: KukaAllegroLiftTaskCfg = KukaAllegroLiftTaskCfg()

@@ -63,9 +63,6 @@ class UnitreeGo1FlatTaskCfg(shared.VelocityTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = UnitreeGo1FlatTaskCfg()
-
-
 @configclass
 class UnitreeGo1FlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
@@ -74,4 +71,4 @@ class UnitreeGo1FlatEnvCfg(FlatVelocityEnvCfg):
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
         num_envs=4096, env_spacing=2.5, robot=replace(UNITREE_GO1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     )
-    task: UnitreeGo1FlatTaskCfg = TASK
+    task: UnitreeGo1FlatTaskCfg = UnitreeGo1FlatTaskCfg()

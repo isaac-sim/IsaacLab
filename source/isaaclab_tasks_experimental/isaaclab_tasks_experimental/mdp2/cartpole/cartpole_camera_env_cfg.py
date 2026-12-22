@@ -77,11 +77,8 @@ class CartpoleCameraTaskCfg(shared.CartpoleTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = CartpoleCameraTaskCfg()
-
-
 @configclass
 class CartpoleCameraEnvCfg(CartpoleEnvCfg):
     scene: CartpoleCameraSceneCfg = CartpoleCameraSceneCfg(num_envs=512, env_spacing=20.0)
-    task: CartpoleCameraTaskCfg = TASK
+    task: CartpoleCameraTaskCfg = CartpoleCameraTaskCfg()
     images: dict[str, ImageViewCfg] = {"camera/rgb": ImageViewCfg(source="camera", envs=tuple(range(16)))}

@@ -94,30 +94,8 @@ class FrankaLiftSceneCfg(LiftSceneCfg):
 
 @configclass
 class GeneratorEventsCfg:
-    reset_robot_joints = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": arm,
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-0.2, 0.2), (0.0, 0.0))},
-    )
-    reset_robot_wrist_joint = mdp2.Event(
-        mdp.reset_joints,
-        inputs={
-            "default_joint_pos": robot.default_joint_pos,
-            "default_joint_vel": robot.default_joint_vel,
-            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-            "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-            "joint_ids": robot.joints("panda_joint7"),
-        },
-        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-        params={"offset": ((-3.0, 3.0), (0.0, 0.0))},
-    )
+    reset_robot_joints = mdp.reset_joints(arm, offset=((-0.2, 0.2), (0.0, 0.0)))
+    reset_robot_wrist_joint = mdp.reset_joints(robot.joints("panda_joint7"), offset=((-3.0, 3.0), (0.0, 0.0)))
     reset_gripper_width = mdp2.Event(
         reset.reset_joints_shared_offset,
         inputs={
@@ -264,13 +242,10 @@ class FrankaLiftTaskCfg(shared.LiftTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = FrankaLiftTaskCfg()
-
-
 @configclass
 class FrankaLiftEnvCfg(LiftEnvCfg):
     scene: FrankaLiftSceneCfg = FrankaLiftSceneCfg(num_envs=4096, env_spacing=3)
-    task: FrankaLiftTaskCfg = TASK
+    task: FrankaLiftTaskCfg = FrankaLiftTaskCfg()
 
     def play_mode(self) -> None:
         super().play_mode()

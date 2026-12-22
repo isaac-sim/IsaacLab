@@ -105,14 +105,11 @@ class CartpoleTaskCfg(mdp2.TaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = CartpoleTaskCfg()
-
-
 @configclass
 class CartpoleEnvCfg(MDP2RLEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=1 / 120, render_interval=2, physics=CartpolePhysicsCfg())
     scene: CartpoleSceneCfg = CartpoleSceneCfg(num_envs=4096, env_spacing=4.0)
-    task: CartpoleTaskCfg = TASK
+    task: CartpoleTaskCfg = CartpoleTaskCfg()
     decimation: int = 2
 
     def play_mode(self) -> None:

@@ -195,9 +195,6 @@ class G1FlatTaskCfg(shared.VelocityTaskCfg):
     events: EventsCfg = EventsCfg()
 
 
-TASK = G1FlatTaskCfg()
-
-
 @configclass
 class G1FlatEnvCfg(FlatVelocityEnvCfg):
     sim: SimulationCfg = replace(
@@ -209,4 +206,4 @@ class G1FlatEnvCfg(FlatVelocityEnvCfg):
         robot=replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
         contact_forces=contact_forces_on("(torso_link|.*_ankle_roll_link)"),
     )
-    task: G1FlatTaskCfg = TASK
+    task: G1FlatTaskCfg = G1FlatTaskCfg()
