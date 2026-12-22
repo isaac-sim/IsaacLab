@@ -1277,7 +1277,10 @@ def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_
 @pytest.mark.parametrize("use_cuda_graph", [True, False], ids=["captured", "eager"])
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_kamino_fk_reset_poses_only_flagged_worlds_on_every_forward(device, use_cuda_graph):
-    """Each forward poses the flagged worlds from their joint coordinates, captured only when the config allows it."""
+    """Each forward poses the flagged world from its joint coordinates and leaves the other world's pose alone.
+
+    The reset is captured only when the config allows it.
+    """
     cfg = NewtonCfg(solver_cfg=KaminoSCCSolverCfg(use_fk_solver=True), use_cuda_graph=use_cuda_graph)
     builder = create_builder(cfg)
     for _ in range(2):
@@ -1295,15 +1298,18 @@ def test_kamino_fk_reset_poses_only_flagged_worlds_on_every_forward(device, use_
     backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
     backend.init_solver()
     articulation_ids = wp.array([[0], [1]], dtype=wp.int32, device=device)
-    angles = np.zeros(2, dtype=np.float32)
+    posed = np.zeros(2, dtype=np.float32)
     for call, angle in enumerate((0.3, 0.6, 0.9, 1.2)):
-        world = call % 2
-        angles[world] = angle
-        backend.state_0.joint_q.assign(angles)
+        world, other = call % 2, 1 - call % 2
+        posed[world] = angle
+        # The other world's joint coordinate moves too, but it is not flagged, so its pose must not follow.
+        authored = posed.copy()
+        authored[other] = -angle
+        backend.state_0.joint_q.assign(authored)
         backend.invalidate_fk(wp.array([world == 0, world == 1], dtype=wp.bool, device=device), articulation_ids)
         backend.forward()
         # The joint sits one unit along the link's x axis, so the link origin trails the joint's rotation.
-        expected = np.stack([-np.cos(angles), -np.sin(angles)], axis=1)
+        expected = np.stack([-np.cos(posed), -np.sin(posed)], axis=1)
         np.testing.assert_allclose(backend.state_0.body_q.numpy()[:, :2], expected, atol=1e-4)
     assert ("forward" in backend.graphs) is use_cuda_graph
 
