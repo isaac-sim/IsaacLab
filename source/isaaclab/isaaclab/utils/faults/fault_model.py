@@ -45,6 +45,7 @@ class FaultModel:
         validate(cfg)
         self._faults = clone(cfg).faults
         self._seed = seed
+        self._restart = 0
         self._ids = torch.arange(num_envs, dtype=torch.int32, device=device)
         # Resolve the device before stream_from_torch, even when no simulator has initialized Warp.
         self._wp_device = wp.get_device(str(self._ids.device)) if self._faults else None
@@ -156,8 +157,13 @@ class FaultModel:
         return active
 
     def seed(self, seed: int) -> None:
-        """Restart the episode sequence before a full environment reset."""
+        """Restart the episode sequence before a full environment reset.
+
+        Each call increments the log's restart number, even when the seed stays the same.
+        The restart number does not affect schedule draws.
+        """
         self._seed = seed
+        self._restart += 1
         self._episode_count.fill_(-1)
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | None = None) -> None:
@@ -185,6 +191,7 @@ class FaultModel:
             self._record(
                 {
                     "seed": self._seed,
+                    "restart": self._restart,
                     "env_ids": rows[:, 0].tolist(),
                     "episode": rows[:, 1].tolist(),
                     "onset": rows[:, 2:split].tolist(),

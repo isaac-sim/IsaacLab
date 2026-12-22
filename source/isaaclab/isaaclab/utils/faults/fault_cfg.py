@@ -22,10 +22,15 @@ class FaultSpecCfg:
     """One fault window per episode. Times count control steps from the reset observation (step zero)."""
 
     kind: Literal["dropout", "freeze", "bias_drift"] = MISSING
-    """Replace the reading, hold its value at onset, or add an accumulating bias."""
+    """Replace the reading, hold its value at onset, or add a deterministic linear bias."""
 
     magnitude: float = 0.0
-    """Dropout replacement value or signed bias increment per step, including onset. Unused for freeze."""
+    """Dropout replacement value or signed bias increment per control step. Unused for freeze.
+
+    For ``bias_drift``, the offset at step ``t`` is ``(t - onset + 1) * magnitude`` during the
+    fault window. Recovery fades the final offset linearly to zero. Without a duration, the
+    offset grows until reset. There is no stochastic drift term.
+    """
 
     index_range: tuple[int, int] | None = None
     """Half-open component range on the last axis. Defaults to the whole observation."""

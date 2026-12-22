@@ -47,11 +47,23 @@ def test_dropout_window_and_recovery() -> None:
         model.advance()
 
 
+def test_linear_drift_and_recovery() -> None:
+    """Signed drift starts at one increment, then recovers from the final accumulated bias."""
+    cfg = FaultModelCfg(faults=[FaultSpecCfg(kind="bias_drift", magnitude=-0.5, onset=1, duration=3, recovery=2)])
+    model = FaultModel(cfg, num_envs=1, device="cpu")
+    model.reset()
+    for step, bias in enumerate((0.0, -0.5, -1.0, -1.5, -1.0, -0.5, 0.0)):
+        reading = torch.tensor([float(step)])
+        torch.testing.assert_close(model(reading), reading + bias)
+        model.advance()
+
+
 @pytest.mark.parametrize("device", test_devices())
 def test_schedule_replay_after_asynchronous_resets(device: str, tmp_path: Path) -> None:
-    """Changing the reset order must preserve per-episode draws and their recorded values."""
+    """Reset order preserves draws. Explicit reseeds distinguish replays in the log."""
     cfg = FaultModelCfg(faults=[FaultSpecCfg(kind="dropout", onset=(1, 100), duration=(2, 101))])
     model = FaultModel(cfg, num_envs=3, device=device, seed=13, log_dir=str(tmp_path))
+    model.seed(13)
     model.reset()
     first = model.onset
     model.reset(torch.tensor([2, 0], device=device))
@@ -64,16 +76,6 @@ def test_schedule_replay_after_asynchronous_resets(device: str, tmp_path: Path) 
         torch.testing.assert_close(actual[[0, 2]], expected[[0, 2]])
     assert model.episode_count.tolist() == [1, 0, 1]
     torch.testing.assert_close(model.onset[1], first[1])
-    header, initial, reset = [json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()]
-    assert header["model"]["faults"][0]["onset"] == [1, 100]
-    assert initial["episode"] == [0, 0, 0]
-    assert reset == {
-        "seed": 13,
-        "env_ids": [2, 0],
-        "episode": [1, 1],
-        "onset": model.onset[[2, 0]].tolist(),
-        "duration": model.duration[[2, 0]].tolist(),
-    }
     model.seed(13)
     model.reset()
     torch.testing.assert_close(model.onset, first)
@@ -83,6 +85,24 @@ def test_schedule_replay_after_asynchronous_resets(device: str, tmp_path: Path) 
     fresh.reset()
     torch.testing.assert_close(model.onset, fresh.onset)
     torch.testing.assert_close(model.duration, fresh.duration)
+
+    header, initial, reset, repeated, reseeded = [
+        json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()
+    ]
+    assert header["model"]["faults"][0]["onset"] == [1, 100]
+    assert initial["episode"] == [0, 0, 0]
+    assert initial["restart"] == 1
+    assert reset == {
+        "seed": 13,
+        "restart": 1,
+        "env_ids": [2, 0],
+        "episode": [1, 1],
+        "onset": replay.onset[[2, 0]].tolist(),
+        "duration": replay.duration[[2, 0]].tolist(),
+    }
+    assert repeated == {**initial, "restart": 2}
+    assert reseeded["seed"] == 14
+    assert reseeded["restart"] == 3
 
 
 def test_schedule_inspection_cannot_change_faults_or_episode_numbers() -> None:
@@ -112,7 +132,7 @@ def test_nominal_control(tmp_path: Path) -> None:
     header, initial, reset = [json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()]
     assert header["model"]["faults"] == []
     assert initial["episode"] == [0, 0]
-    assert reset == {"seed": 0, "env_ids": [1], "episode": [1], "onset": [[]], "duration": [[]]}
+    assert reset == {"seed": 0, "restart": 0, "env_ids": [1], "episode": [1], "onset": [[]], "duration": [[]]}
 
 
 def test_invalid_schedule_and_components() -> None:
