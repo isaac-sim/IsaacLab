@@ -1451,9 +1451,15 @@ class OVRTXRenderer(BaseRenderer):
                 next(env_partitions[root] for root in Sdf.Path(path).GetPrefixes() if root in env_partitions)
                 for path in camera_paths
             ]
-        render_data = OVRTXCameraRenderData(
-            spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_cameras_per_render_product
-        )
+        max_envs = spec.cfg.max_envs_per_render_product
+        if max_envs is None:
+            max_envs = self._max_cameras_per_render_product
+        elif max_envs not in ("auto", "all") and (type(max_envs) is not int or max_envs < 1):
+            raise ValueError(
+                f"Camera {spec.cfg.prim_path!r}: max_envs_per_render_product must be 'auto', 'all',"
+                f" or a positive integer, got {max_envs!r}."
+            )
+        render_data = OVRTXCameraRenderData(spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, max_envs)
         try:
             self._add_render_products(render_data, spec)
             if self.backend.cfg.use_ovstage:

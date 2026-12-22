@@ -229,6 +229,14 @@ class CameraCfg(SensorBaseCfg):
     renderer_cfg: RendererCfg = field(default_factory=RendererCfg)
     """Renderer configuration for camera sensor."""
 
+    max_envs_per_render_product: int | Literal["auto", "all"] | None = None
+    """Maximum environments tiled into one render product for this camera (OVRTX only).
+
+    Use 1 for independent per-environment intrinsics, or a larger positive integer to group environments.
+    With ``"all"`` all environments share a product. With ``"auto"`` OVRTX can split a product after a
+    failed first frame. ``None`` inherits the renderer's ``ISAAC_LAB_OVRTX_MAX_ENVS_PER_RENDER_PRODUCT`` setting.
+    """
+
     isp_cfg: Any | CameraISPMode | None = None
     """PPISP coefficients or discovery mode. Defaults to None (no PPISP).
 

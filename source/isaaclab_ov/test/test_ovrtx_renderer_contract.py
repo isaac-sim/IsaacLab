@@ -1314,12 +1314,9 @@ _FAILED_FRAME = (
 def _add_search_camera(
     renderer: OVRTXRenderer, name: str, num_envs: int, max_envs: int | Literal["auto", "all"], width: int
 ):
-    """Register one square ``rgb`` sensor of ``num_envs`` environments with ``renderer``.
-
-    The renderer reads the variable once, so the test gives each sensor its own value of ``max_envs``.
-    """
-    renderer._max_cameras_per_render_product = max_envs
+    """Register a square RGB camera with its own render-product limit."""
     cfg = _make_camera_cfg(["rgb"])
+    cfg.max_envs_per_render_product = max_envs
     cfg.prim_path = f"/World/envs/env_.*/{name}"
     cfg.width = cfg.height = width
     paths = tuple(f"/World/envs/env_{i}/{name}" for i in range(num_envs))
