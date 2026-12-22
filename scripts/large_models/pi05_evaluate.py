@@ -50,6 +50,11 @@ from pathlib import Path
 
 import warp as wp
 
+if __package__:
+    from .pi05_codec import pack_array, unpack_array
+else:
+    from pi05_codec import pack_array, unpack_array
+
 wp.config.enable_backward = False
 
 from isaaclab.app import add_launcher_args, launch_simulation  # noqa: E402
@@ -163,24 +168,6 @@ def resize_with_pad(image: np.ndarray) -> np.ndarray:
     square = Image.new(picture.mode, (POLICY_IMAGE_SIZE, POLICY_IMAGE_SIZE))
     square.paste(resized, ((POLICY_IMAGE_SIZE - resized.width) // 2, (POLICY_IMAGE_SIZE - resized.height) // 2))
     return np.asarray(square)
-
-
-def pack_array(value):
-    """Encode NumPy arrays/scalars in openpi's MessagePack wire format."""
-    if isinstance(value, np.ndarray):
-        return {b"__ndarray__": True, b"data": value.tobytes(), b"dtype": value.dtype.str, b"shape": value.shape}
-    if isinstance(value, np.generic):
-        return {b"__npgeneric__": True, b"data": value.item(), b"dtype": value.dtype.str}
-    raise TypeError(f"Cannot encode {type(value).__name__} in the policy request.")
-
-
-def unpack_array(value: dict):
-    """Decode NumPy arrays/scalars from openpi's MessagePack wire format."""
-    if b"__ndarray__" in value:
-        return np.ndarray(buffer=value[b"data"], dtype=np.dtype(value[b"dtype"]), shape=value[b"shape"])
-    if b"__npgeneric__" in value:
-        return np.dtype(value[b"dtype"]).type(value[b"data"])
-    return value
 
 
 def query_policy(socket, observation: dict, trials: dict[int, dict], device: str) -> torch.Tensor:
