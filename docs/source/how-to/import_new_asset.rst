@@ -14,12 +14,6 @@ The available importers cover:
 Use the standalone URDF and MJCF importers for the command-line workflows below. Conversion
 and previews in the Newton or Viser visualizer do not require Isaac Sim.
 
-.. deprecated:: 3.1
-
-   Isaac Lab's Kit-backed import and GUI paths will be removed in 3.2. Legacy GUI references are
-   retained below for existing projects. Use the standalone commands for new URDF and MJCF conversions.
-
-
 For repeated assets, use `instanceable`_ USD files so instances can share geometry
 in memory. See the Isaac Sim `documentation`_ for how to prepare them.
 
@@ -86,7 +80,6 @@ Using URDF Importer
 
 Use ``convert_urdf.py`` to convert a URDF from the command line. It creates a
 :class:`~sim.converters.UrdfConverterCfg` and passes it to :class:`~sim.converters.UrdfConverter`.
-The `URDF importer`_ GUI instructions describe the deprecated Kit workflow.
 
 .. note::
    The URDF importer was upgraded to version 3.0 in Isaac Sim 6, replacing the previous C++
@@ -277,7 +270,7 @@ Using MJCF Importer
 -------------------
 
 Use the standalone MJCF importer through the command-line utility below.
-The `MJCF importer`_ GUI instructions describe the deprecated Kit workflow. We include a utility tool
+We include a utility tool
 called ``convert_mjcf.py``. This script creates an instance of :class:`~sim.converters.MjcfConverterCfg`
 which is then passed to the :class:`~sim.converters.MjcfConverter` class.
 
