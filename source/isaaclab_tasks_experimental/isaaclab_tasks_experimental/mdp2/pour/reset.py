@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import newton
 import torch
 import warp as wp
 from isaaclab_experimental.mdp2 import Term, TermContext
@@ -58,6 +59,7 @@ def _arm(
 
 
 arm = Term(warp=_arm, random=True)
+"""Sample arm joint angles [rad] and finger openings [m], zero velocities and set grasp preload."""
 
 
 @wp.func
@@ -104,6 +106,60 @@ def _cups(
 
 
 cups = Term(warp=_cups, random=True)
+"""Place the source and receiver in world coordinates from the sampled hand pose, at rest."""
+
+
+def _contact_buffers(ctx: TermContext) -> None:
+    backend = ctx.scene_data.sim.backend_manager.backend
+    ctx.cache["backend"] = backend
+    ctx.cache["distance"] = wp.empty(backend.contacts.rigid_contact_max, dtype=float, device=backend.device)
+    ctx.cache["robot"] = wp.array(
+        ["/Robot/" in label for label in backend.model.shape_label], dtype=wp.bool, device=backend.device
+    )
+
+
+@wp.kernel
+def _penetration(
+    count: wp.array(dtype=int),
+    shape0: wp.array(dtype=int),
+    shape1: wp.array(dtype=int),
+    worlds: wp.array(dtype=int),
+    robot: wp.array(dtype=wp.bool),
+    distance: wp.array(dtype=float),
+    out: wp.array(dtype=float),
+):
+    i = wp.tid()
+    if i < count[0] and distance[i] < 0.0:
+        a, b = shape0[i], shape1[i]
+        if robot[a] or robot[b]:
+            wp.atomic_max(out, worlds[wp.where(robot[a], a, b)], -distance[i])
+
+
+def _robot_penetration(cache, out):
+    # Query the proposed poses without advancing physics or disturbing the finger preload.
+    backend = cache["backend"]
+    model, state, contacts = backend.model, backend.state_0, backend.contacts
+    backend.collision_pipeline.collide(state, contacts)
+    newton.eval_rigid_contact_kinematics(model, state, contacts, out_distance=cache["distance"])
+    out.zero_()
+    wp.launch(
+        _penetration,
+        contacts.rigid_contact_max,
+        inputs=[
+            contacts.rigid_contact_count,
+            contacts.rigid_contact_shape0,
+            contacts.rigid_contact_shape1,
+            model.shape_world,
+            cache["robot"],
+            cache["distance"],
+        ],
+        outputs=[out],
+        device=out.device,
+    )
+
+
+robot_penetration = Term(warp=_robot_penetration, init=_contact_buffers)
+"""Deepest robot contact [m] with itself, the table or either cup in a proposed start."""
 
 
 @wp.func
@@ -115,7 +171,11 @@ def _invalid(
     body_ids: wp.array(dtype=int),
     env_origins: wp.array(dtype=wp.vec3f),
     held: bool,
+    penetration: wp.array(dtype=float),
 ) -> bool:
+    # Allow sub-millimeter contact at the fixed base and the fingers of a held start.
+    if penetration[world] > 0.00025:
+        return True
     origin = env_origins[world]
     base = wp.transform_get_translation(source[world]) - origin
     receiver = wp.transform_get_translation(target[world]) - origin
@@ -142,6 +202,7 @@ def _invalid(
 
 
 invalid = Term(warp=_invalid)
+"""Reject overlapping cups, out-of-bounds placements and insufficient table or wrist clearance."""
 
 
 @wp.func
@@ -151,6 +212,7 @@ def _reset_info(world: int, command: wp.array2d(dtype=float), goal: float, held:
 
 
 reset_info = Term(warp=_reset_info, shape=("worlds", 2), params={"goal": 1.0, "held": False})
+"""Store the next progress goal and whether the start already has a grasp, in that order."""
 
 
 def _layout(ctx: TermContext) -> None:
@@ -203,3 +265,4 @@ def _refill(mask, source_pose, positions, velocities, cache):
 
 
 refill = Term(warp=_refill, init=_layout)
+"""Transform the cup-local particle lattice and velocities into the restored source pose in world space."""

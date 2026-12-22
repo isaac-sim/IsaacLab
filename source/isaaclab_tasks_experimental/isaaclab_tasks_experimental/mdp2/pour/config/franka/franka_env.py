@@ -44,16 +44,30 @@ def _make_kinematic(builder: ModelBuilder, body: int) -> None:
     builder.body_inv_inertia[body] = wp.mat33()
 
 
-class PourWorldBuilder:
-    """Configure Newton collision geometry for each newly imported pouring world."""
+class FrankaPourEnv(MDP2RLEnv):
+    """Franka pouring with proxy-coupled cups and granular media."""
 
-    def __init__(self, cfg: FrankaPourEnvCfg):
-        self.cfg = cfg
-        self._grasp_friction = float(cfg.scene.source_cup.spawn.physics_material.static_friction)
-        self._target_friction = float(cfg.scene.target_cup.spawn.physics_material.static_friction)
+    cfg: FrankaPourEnvCfg
 
-    def __call__(self, builder: ModelBuilder, env_id: int, position, quaternion) -> None:
+    def _after_evaluate(self) -> None:
+        """Keep failed episodes finite for the learner after evaluating the original state."""
+        super()._after_evaluate()
+        if self.final_observations:
+            for buffer in self.transition.final_observations.values():
+                buffer.torch.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
+
+    def _init_sim(self) -> None:
+        # The particle lattice is cup-local. Apply pose overrides before Newton spawns it.
+        cup = self.cfg.scene.source_cup.init_state
+        media = self.cfg.scene.media.init_state
+        media.pos, media.rot = cup.pos, cup.rot
+        with newton_builder_world_hook(self._configure_world):
+            super()._init_sim()
+
+    def _configure_world(self, builder: ModelBuilder, env_id: int, position, quaternion) -> None:
         """Assign contact roles to imported shapes and add Newton-only proxies."""
+        grasp_friction = self.cfg.scene.source_cup.spawn.physics_material.static_friction
+        target_friction = self.cfg.scene.target_cup.spawn.physics_material.static_friction
         builder.particle_max_velocity = self.cfg.particle_max_velocity
         root = self.cfg.scene.clone_cfg.clone_template.format(env_id)
         bodies = _world_range(builder.body_world, env_id)
@@ -77,7 +91,7 @@ class PourWorldBuilder:
             if "/Robot/" in label or label.endswith("/Robot"):
                 builder.shape_flags[index] &= ~ShapeFlags.COLLIDE_PARTICLES
             if label.endswith(("/panda_leftfinger", "/panda_rightfinger")):
-                self._contact(builder, index, self._grasp_friction)
+                self._contact(builder, index, grasp_friction)
 
         # Both hollow bowls interact with particles. Only their rigid proxies interact with the robot.
         source = shape("SourceCup/geometry/bowl", ShapeFlags.VISIBLE | ShapeFlags.COLLIDE_PARTICLES)
@@ -90,7 +104,7 @@ class PourWorldBuilder:
                 raise RuntimeError(f"Expected the bowl and rigid proxy on {root}/{name}.")
             builder.shape_margin[bowl] = MPM_COLLIDER_MARGIN
         builder.shape_material_mu[source] = 0.9
-        builder.shape_material_mu[target] = self._target_friction
+        builder.shape_material_mu[target] = target_friction
 
         target_body = builder.shape_body[target]
         _make_kinematic(builder, target_body)
@@ -106,7 +120,8 @@ class PourWorldBuilder:
             ),
             label=f"{root}/TargetCup/geometry/rigid_box",
         )
-        self._contact(builder, box, self._target_friction)
+        self._contact(builder, box, target_friction)
+        self._contact(builder, grasp, grasp_friction)
         self._support(builder, shape("Table/Collisions/Cube"), grasp)
         self._spill_floor(builder, root, position)
 
@@ -128,7 +143,6 @@ class PourWorldBuilder:
             wp.vec3(position[0], position[1], position[2] + 0.003), wp.transform_get_rotation(pose)
         )
         self._contact(builder, table)
-        self._contact(builder, grasp, self._grasp_friction)
         mode = builder.custom_attributes.get("mujoco:solref_mode")
         if mode is None or (mode.values is not None and not isinstance(mode.values, dict)):
             raise RuntimeError("Expected MJWarp to register a sparse per-shape mujoco:solref_mode attribute.")
@@ -159,27 +173,3 @@ class PourWorldBuilder:
             color=(0.3, 0.3, 0.3),
             label=f"{root}/SpillFloor/Collision",
         )
-
-
-class FrankaPourEnv(MDP2RLEnv):
-    """Franka pouring with proxy-coupled cups and granular media."""
-
-    cfg: FrankaPourEnvCfg
-
-    def _after_evaluate(self) -> None:
-        """Keep failed episodes finite for the learner after evaluating the original state."""
-        super()._after_evaluate()
-        if self.final_observations:
-            for buffer in self.transition.final_observations.values():
-                buffer.torch.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
-
-    def _init_sim(self) -> None:
-        fraction = self.cfg.task.commands.target.params["fraction"]
-        if not 0.0 < fraction <= 1.0:
-            raise ValueError("The target delivery fraction must be in (0, 1].")
-        # The particle lattice is cup-local. Apply pose overrides before Newton spawns it.
-        cup = self.cfg.scene.source_cup.init_state
-        media = self.cfg.scene.media.init_state
-        media.pos, media.rot = cup.pos, cup.rot
-        with newton_builder_world_hook(PourWorldBuilder(self.cfg)):
-            super()._init_sim()

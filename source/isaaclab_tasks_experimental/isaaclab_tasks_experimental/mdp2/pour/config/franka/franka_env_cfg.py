@@ -288,8 +288,6 @@ class PourPhysicsCfg(PresetCfg):
     default: NewtonCfg = newton_mjwarp
 
 
-# ----- Actions and policy observations -----
-
 GRIPPER_CLOSE_POSITION = 0.021
 
 robot = mdp2.Entity("robot")
@@ -377,8 +375,6 @@ class PolicyCfg:
     last_action = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}, scale=0.2)
 
 
-# ----- Reset starts -----
-
 JOINTS = {"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel, "joint_pos_target": robot.joint_pos_target}
 CUP_STATE = {
     "source_pose": source_cup.root_link_pose_w,
@@ -427,10 +423,16 @@ def _stage(
                 params={"held": held, "approach": approach or (0.0, 0.0, 0.0), "radius": radius},
             ),
         },
+        quantities={"penetration": mdp2.Quantity(starts.robot_penetration)},
         terminations={
             "invalid": mdp2.Termination(
                 starts.invalid,
-                inputs={**tool, "source": CUP_STATE["source_pose"], "target": CUP_STATE["target_pose"]},
+                inputs={
+                    **tool,
+                    "source": CUP_STATE["source_pose"],
+                    "target": CUP_STATE["target_pose"],
+                    "penetration": mdp2.quantities.penetration,
+                },
                 params={"held": held},
             )
         },
@@ -454,8 +456,6 @@ TRAINING_STARTS = mdp.FromSources([mdp.FromTask(task, num_states=256, max_rolls=
 TABLE_STARTS = mdp.FromTask(STAGES["reach"], num_states=32)
 
 
-# ----- Task -----
-
 particles = mdp2.Entity("media")
 CUPS = {"source": source_cup.root_link_pose_w, "target": target_cup.root_link_pose_w}
 WORKSPACE = {"lower": (-1.0, -1.0, -1.10), "upper": (1.5, 1.0, 1.5)}
@@ -463,12 +463,16 @@ WORKSPACE = {"lower": (-1.0, -1.0, -1.10), "upper": (1.5, 1.0, 1.5)}
 
 @configclass
 class CommandsCfg:
+    """Delivery target, progress goal and initial grasp state."""
+
     target = mdp2.Command(pour.target_fraction, params={"fraction": 0.70})
     reset_info = mdp2.Command(starts.reset_info)
 
 
 @configclass
 class QuantitiesCfg:
+    """Particle statistics, safety checks and progress shared by rewards, observations and resets."""
+
     media = mdp2.Quantity(
         pour.summary,
         inputs={
@@ -536,6 +540,8 @@ class QuantitiesCfg:
 
 @configclass
 class MediaCfg:
+    """Source cup velocity and particle statistics visible to the actor."""
+
     cup_velocity = mdp2.Observation(
         pour.cup_velocity,
         inputs={"velocity": source_cup.root_link_vel_w},
@@ -547,6 +553,8 @@ class MediaCfg:
 
 @configclass
 class PrivilegedCfg:
+    """Time without a grasp, normalized for the critic."""
+
     lost_grasp_dwell = mdp2.Observation(
         mdp.value, inputs={"value": mdp2.term_state("quantities.learning", "lost_grasp_dwell")}
     )
@@ -554,6 +562,8 @@ class PrivilegedCfg:
 
 @configclass
 class ObservationsCfg:
+    """The actor reads policy and media observations. The critic also reads privileged observations."""
+
     policy: PolicyCfg = PolicyCfg()
     media: MediaCfg = MediaCfg()
     privileged: PrivilegedCfg = PrivilegedCfg()
@@ -561,6 +571,8 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
+    """Terminal delivery and failure rewards plus action magnitude and rate penalties."""
+
     success = mdp2.Reward(
         pour.pulse, inputs={"value": mdp2.quantities.success}, params={"step_dt": mdp2.step_dt}, weight=5.0
     )
@@ -573,6 +585,8 @@ class RewardsCfg:
 
 @configclass
 class TerminationsCfg:
+    """End on failure, successful delivery or the episode time limit."""
+
     failure = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.failure})
     success = mdp2.Termination(mdp.is_true, inputs={"value": mdp2.progress.done})
     time_out = mdp2.TimeLimit(episode_length_s=12.0)
@@ -580,6 +594,8 @@ class TerminationsCfg:
 
 @configclass
 class EventsCfg:
+    """Restore a sampled start and refill the source cup before measuring progress."""
+
     reset = mdp2.Event(
         mdp.reset_to_states,
         inputs={
@@ -610,6 +626,8 @@ class EventsCfg:
 
 @configclass
 class FrankaPourTaskCfg(mdp2.TaskCfg):
+    """Declare the pouring task with safe delivery as its success condition."""
+
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
     quantities: QuantitiesCfg = QuantitiesCfg()
@@ -637,6 +655,7 @@ class FrankaPourEnvCfg(MDP2RLEnvCfg):
     grasp_contact_kd: float = 5.0e2
     grasp_contact_kf: float = 1.0e3
     collider_margin: float = 0.002
+    """Contact margin [m] for the receiver's rigid box. Particle contacts use ``MPM_COLLIDER_MARGIN``."""
 
     particle_max_velocity: float = 10.0
     task: FrankaPourTaskCfg = FrankaPourTaskCfg()

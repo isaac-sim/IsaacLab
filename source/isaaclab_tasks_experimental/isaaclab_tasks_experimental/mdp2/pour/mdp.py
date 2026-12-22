@@ -11,9 +11,10 @@ Unsafe states take precedence over particle delivery in every reward and termina
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Real
 
 import warp as wp
-from isaaclab_experimental.mdp2 import Implementation, State, Term
+from isaaclab_experimental.mdp2 import Implementation, State, Term, TermContext
 
 from isaaclab.utils.warp.math import quat_error_magnitude
 
@@ -379,7 +380,13 @@ def _summarize(
 
 
 summary = Term(warp=_summarize, shape=("worlds", 17))
-"""Source, delivered and spilled fractions, source and airborne moments, airborne fraction, and invalid count."""
+"""Particle statistics per world. Columns 0–2 are the source, delivered and spilled fractions.
+
+Columns 3–5 and 6–8 are the mean position and velocity relative to the moving source cup, in its frame,
+scaled by 0.12 m and 2 m/s. Columns 9–11 and 12–14 give the same quantities for airborne particles in the
+fixed receiver frame, scaled by 0.30 m and 2 m/s. Column 15 is the airborne fraction. Column 16 counts
+invalid particles and is used only for safety checks.
+"""
 
 
 @wp.func
@@ -484,6 +491,11 @@ def _failure(world: int, rigid: wp.array(dtype=float), summary: wp.array2d(dtype
     return float(rigid[world] > 0.0 or summary[world, 16] > 0.0 or summary[world, 2] > max_spill)
 
 
+def _validate_target_fraction(ctx: TermContext, fraction: float) -> None:
+    if isinstance(fraction, bool) or not isinstance(fraction, Real) or not 0.0 < fraction <= 1.0:
+        raise ValueError("The delivery fraction must be a number in (0, 1].")
+
+
 @wp.func
 def _target_fraction(world: int, command: wp.array(dtype=float), fraction: float):
     command[world] = fraction
@@ -504,7 +516,7 @@ def _pulse(world: int, value: wp.array(dtype=float), step_dt: float) -> float:
 
 rigid_failure = Term(warp=_rigid_failure)
 failure = Term(warp=_failure)
-target_fraction = Term(warp=_target_fraction)
+target_fraction = Term(warp=_target_fraction, init=_validate_target_fraction)
 success = Term(warp=_success)
 pulse = Term(warp=_pulse)
 

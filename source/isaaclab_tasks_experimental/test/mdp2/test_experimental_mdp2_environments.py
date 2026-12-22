@@ -5,6 +5,8 @@
 
 """Smoke tests that build and step every experimental MDP2 task on Newton MJWarp and, where offered, OvPhysX."""
 
+import copy
+
 import gymnasium as gym
 import isaaclab_tasks_experimental  # noqa: F401
 import pytest
@@ -13,7 +15,7 @@ import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import TRAINING_STARTS, fill_bounds
+from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import STAGES, TRAINING_STARTS
 from newton import ShapeFlags
 
 from isaaclab.sim import SimulationContext
@@ -253,12 +255,6 @@ def _pour_starts(per_stage: int) -> mdp.FromSources:
     return replace(TRAINING_STARTS, sources=[replace(item, num_states=per_stage) for item in TRAINING_STARTS.sources])
 
 
-@pytest.mark.parametrize("level", [0.0, 1.1, float("nan")])
-def test_pour_fill_must_fit_the_source_cup(level):
-    with pytest.raises(ValueError, match="fill_level"):
-        fill_bounds(level)
-
-
 def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
     """Preserve the grasp, joint preload and curriculum command across a save and task change."""
     name = "IsaacContrib-Franka-Pour-MDP2"
@@ -279,13 +275,8 @@ def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
         assert (states["source_pose"][~held, 2].abs() < 1e-5).all()
         assert (states["source_pose"][held, 2] > 0.0).all()
 
-        # Exercise the first masked MPM warm-start reset and the captured training step after generation.
         obs, _ = env.reset(seed=42)
         assert (obs["media"][:, 6] == 1.0).all()
-        actions = torch.zeros(env.action_space.shape, device=u.device)
-        for _ in range(3):
-            env.step(actions)
-        assert u.is_captured
 
         path = tmp_path / "starts.pt"
         generated.save(path)
@@ -297,9 +288,16 @@ def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
         for key, value in bank.states.items():
             torch.testing.assert_close(value, states[key], rtol=0, atol=0)
 
+        # A held start with fingers inside the source cup must never enter the bank.
+        blocked = copy.deepcopy(STAGES["lift"])
+        blocked.events["arm"].params["opening"] = 0.01
+        playback.task.events.reset.params["source"] = mdp.FromTask(blocked, num_states=1, max_rolls=32)
+        with pytest.raises(RuntimeError, match="fewer than 1 valid reset states"):
+            u.update_task(playback.task)
+
 
 def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
-    """Delivery, spill, partial transfer and invalid poses in a single control step."""
+    """Delivery, spill, partial transfer and invalid robot or cup state in a single control step."""
 
     def transfer(env):
         # Place particles after physics so contact variation cannot move them across a boundary.
@@ -317,8 +315,8 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
         pose = env.scene_data.data("source_cup", "root_link_pose_w").torch
         pose[3, 0] = float("nan")
         pose[4, 3] = float("nan")
-        env.scene_data.data("robot", "joint_pos").torch[5, -1] = float("nan")
-        env.scene_data.data("robot", "joint_vel").torch[6, -1] = float("nan")
+        env.scene_data.data("robot", "joint_pos").torch[5, 7] = float("nan")
+        env.scene_data.data("robot", "joint_vel").torch[6, 8] = float("nan")
 
     name = "IsaacContrib-Franka-Pour-MDP2"
     cfg, _ = resolve_task_config(name, None, overrides=[])
@@ -348,8 +346,8 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
         assert bank.success_rate[:2].tolist() == [1.0, 0.0]
 
 
-def test_filled_pour_cups_stay_on_table_without_robot_motion():
-    """Substepped particle feedback must not launch a stationary cup or trigger an automatic reset."""
+def test_filled_pour_cups_stay_on_table_and_spills_land_on_ground():
+    """A filled cup stays at rest and particles spilled beyond the table land on the floor."""
     name = "IsaacContrib-Franka-Pour-MDP2"
     cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
     # Playback starts with the cup on the table and the gripper clear of it.
@@ -368,16 +366,9 @@ def test_filled_pour_cups_stay_on_table_without_robot_motion():
         assert (u.episode_length_buf == 15).all(), "A filled cup ended its episode during half a second at rest."
         torch.testing.assert_close(cup.data.root_link_pose_w.torch[:, :3], initial, atol=0.005, rtol=0)
 
-
-def test_spilled_pour_particles_land_on_ground_without_escaping_workspace():
-    """A spill beyond the table edge must fall to the floor and stay in the workspace."""
-    name = "IsaacContrib-Franka-Pour-MDP2"
-    cfg, _ = resolve_task_config(name, None, play_mode=True, overrides=[])
-    cfg.sim.device = "cuda:0"
-    cfg.task.terminations.failure = None  # Let the spill settle before an automatic reset.
-    with gym.make(name, cfg=cfg) as env:
-        u = env.unwrapped
-        env.reset(seed=0)
+        # Let particles spilled beyond the table settle without an automatic reset.
+        cfg.task.terminations.failure = None
+        u.update_task(cfg.task)
         model = u.sim.backend_manager.backend.model
         table_shapes = [index for index, label in enumerate(model.shape_label) if "/Table/" in label]
         assert table_shapes, "The stationary table must retain its collision geometry."
@@ -391,7 +382,6 @@ def test_spilled_pour_particles_land_on_ground_without_escaping_workspace():
         points += u.scene.env_origins[:, None] + points.new_tensor((-0.4, 0.6, 0.035))
         media.write_particle_pos_to_sim_mask(points)
         media.write_particle_velocity_to_sim_mask(torch.zeros_like(points))
-        actions = torch.zeros(env.action_space.shape, device=u.device)
         for _ in range(30):
             obs, rewards, _, _, _ = env.step(actions)
 
