@@ -395,8 +395,12 @@ class InteractiveSceneData:
         return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
-        """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Capturable
-        when the backend supports scene write capture."""
+        """Apply the masked writes and recompute body poses.
+
+        CUDA graphs can record this operation when ``schema.capturable_commit`` is true. Single-world Newton
+        MPM commits eagerly, even when the physics step can be captured. A reset state generator always
+        runs its first roll eagerly.
+        """
         written = [selector for selector in fields if selector in self._writers]
         for selector in written:
             self._writers[selector](mask)

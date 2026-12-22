@@ -279,12 +279,11 @@ build time to size the shared allocation.
 CUDA graph capture
 ^^^^^^^^^^^^^^^^^^
 
-CUDA graph capture of the MPM step is available only when the grid has
-capture-stable storage:
+CUDA graph capture of the MPM step requires a positive cell capacity set
+with either field above. Capture supports the following grid configurations.
 
-* a ``"fixed"`` grid with a positive ``max_active_cell_count``; or
-* a ``"sparse"`` grid with a positive ``max_active_cell_count``,
-  ``grid_padding=0``, and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
+* A ``"fixed"`` grid.
+* A ``"sparse"`` grid with ``grid_padding=0`` and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
   start with ``"pic"`` or be one of ``"P0"``, ``"P1d"``, ``"Q1d"``, or
   ``"Q1"``. The collider basis must start with ``"pic"`` or be one of
   ``"Q1"``, ``"S2"``, or ``"S3"``.
@@ -313,7 +312,8 @@ the reset outside the captured physics step.
 Franka Pour and UR10 Particle Push use these asset writes. If a task writes
 Newton state arrays directly, or needs to restart particle history after
 writing only rigid state, call :func:`~isaaclab_newton.physics.reset_mpm_solver_state`
-after applying forward kinematics. Check for sparse-grid overflow before
+after applying forward kinematics. Pass ``flags=StateFlags.PARTICLE`` to
+clear only particle history. Check for sparse-grid overflow before
 resetting because a valid reset clears Newton's accumulated error status.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material

@@ -22,6 +22,25 @@ uv run isaaclab play --rl_library rsl_rl --task IsaacContrib-Franka-Pour-MDP2 \
     --checkpoint /path/to/model.pt --device cuda:0 --viz newton
 ```
 
+## Migrate from manager-based Franka Pour
+
+Use the previous release for `IsaacContrib-Franka-Pour`, its Python imports, version 12
+reset files and existing PPO checkpoints. The new task uses the terms in [mdp.py](mdp.py)
+and [reset.py](reset.py). Generate fresh starts with the [shared tool](#reuse-the-same-starts).
+It cannot convert the old 14-phase files.
+
+Train a new checkpoint before using `play` or resuming training. The actor still takes 84
+inputs, but the critic now takes 85 instead of 86. The standard loader restores both networks.
+
+The task loads both cups from the standard asset root. To use a local copy, replace
+`ISAACLAB_FRANKA_POUR_CUPS_USD_PATH` with these overrides before creating the environment.
+Changing only the paths preserves the source and receiver variants.
+
+```python
+cfg.scene.source_cup.spawn.usd_path = "/path/to/franka_pour_cups.usda"
+cfg.scene.target_cup.spawn.usd_path = cfg.scene.source_cup.spawn.usd_path
+```
+
 ## Starting states
 
 Training generates 2,048 starts once at startup and shares them across all worlds.
@@ -31,9 +50,13 @@ No reset dataset download is required. Each of the eight stages in
 - `reach`, `approach`, `align` and `close` start with the source cup on the table.
 - `lift`, `carry`, `tip` and `pour` start with the cup in the gripper.
 
-Each generator samples the arm joints, places the cups using forward kinematics and
-rejects invalid placements. The adaptive sampler draws from the combined set during
-training. A training success rate therefore includes starts partway through the task.
+Each generator samples the arm joints and places the cups using forward kinematics.
+Newton checks contacts without advancing physics. Proposals with more than 0.25 mm of
+robot penetration into another link, the table or either cup are rejected. The tolerance
+allows light contact at the fixed base and fingertips.
+
+The adaptive sampler draws from the combined set during training. Training success
+therefore includes starts partway through the task.
 
 Every reset restores the joints, gripper targets, both cups and the stage's progress
 goal. The refill event places the current particle lattice in the restored cup frame.
@@ -56,7 +79,8 @@ uniformly from **all** its starts, including any that begin with the cup in the 
 
 The default fill of 0.70 of the source cavity produces 250 particles. Pass a fill fraction
 in `(0, 1]` to `fill_bounds` and reserve at least as many grid cells per world as particles.
-The delivery target sets the fraction that must reach the receiver.
+A full cup has 350 particles and exceeds the default budget of 256 cells. The delivery
+target is the fraction in `(0, 1]` that must reach the receiver.
 
 Edit the named groups in [franka_env_cfg.py](config/franka/franka_env_cfg.py) before
 building the environment.
@@ -71,6 +95,7 @@ cfg, _ = resolve_task_config("IsaacContrib-Franka-Pour-MDP2", None, overrides=[]
 grid = cfg.scene.media.spawn
 grid.lower, grid.upper = fill_bounds(0.8)
 mpm = next(entry.solver_cfg for entry in cfg.sim.physics.solver_cfg.entries if entry.name == MPM_ENTRY)
+mpm.max_active_cell_count = -1
 mpm.max_active_cells_per_world = 512
 cfg.task.commands.target.params["fraction"] = 0.80
 cfg.task.rewards.action_rate.weight = -2e-4
@@ -91,9 +116,10 @@ magnitude and rate each have a weight of −0.0001.
 
 `Progress/task` measures successful transfers. The reset sampler tracks the last 50
 `Curriculum/local_progress` outcomes per start, targeting 50% progress with a uniform
-weight of 0.5. The policy earns local progress by safely crossing the next milestone and
-advancing at least 0.08 from its measured start, or by completing the pour. Only delivery
-satisfies the final milestone. Local progress affects sampling only.
+weight of 0.5. From the third control step, the policy earns local progress by safely
+reaching the next milestone and advancing at least 0.08 from its measured start. Safe
+delivery counts from the first step and is the only way to satisfy the final milestone.
+Local progress affects sampling only.
 
 ## Particle simulation
 
