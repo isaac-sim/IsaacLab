@@ -60,7 +60,9 @@ therefore includes starts partway through the task.
 
 Every reset restores the joints, gripper targets, both cups and the stage's progress
 goal. The refill event places the current particle lattice in the restored cup frame.
-Only the resetting worlds clear their MPM history.
+Only the resetting worlds clear their MPM history. A single commit applies both the arm and particle
+writes before the progress term reads the hand pose. With the pinned Newton version, MDP2 checks for
+sparse grid overflow between the physics graph and the reset graph.
 
 ### Reuse the same starts
 

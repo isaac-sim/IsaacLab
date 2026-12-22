@@ -31,7 +31,9 @@ train with RSL-RL:
 Bind a deformable object, such as MPM media, with ``media = mdp2.Entity("media")``. Terms read or write
 ``media.nodal_pos_w`` [m] and ``media.nodal_vel_w`` [m/s] as world-frame ``wp.vec3f`` arrays indexed by world and
 node, which for MPM is a particle. Newton restarts particle history in the worlds whose particle state an event
-writes. Set ``separate_worlds=True`` so that worlds restart independently.
+writes. Set ``separate_worlds=True`` so that worlds restart independently. With sparse MPM, MDP2 checks
+replayed physics before automatic resets on Newton versions that clear pending failures at reset. On these versions
+the physics and reset replay in separate graphs. Newton versions that retain the failure can use one graph.
 
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
@@ -88,6 +90,8 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   forces it and ``commit=False`` skips it. Each commit takes the fields written since the last, so the commit after
   the reset events takes only those written after the last inferred one: a commit can reload what a later event
   changed, as selecting a rigid object's ``mesh_variant_ids`` reloads the masses that an event then randomizes.
+  A state reset hook that reads a derived field also triggers a commit after the events. For example, Pour
+  can restore joints and refill the cup together before the hook measures the initial grasp from the hand pose.
   Where a field is the solver's own state, as Newton's joint positions and
   root state usually are, the commit only tells the solver which worlds changed; otherwise it passes them through the
   asset's ``write_*_to_sim_mask`` methods, which also update what the asset derives from them, such as the previous

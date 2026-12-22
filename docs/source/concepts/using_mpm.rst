@@ -274,16 +274,18 @@ substitute for valid initial states, collision geometry, or a stable timestep.
 Set either ``max_active_cell_count`` for the entire simulation or
 ``max_active_cells_per_world`` for each world. Leave the other field at
 ``-1``. The solver multiplies the per-world value by the world count at
-build time to size the shared allocation.
+build time to size the shared allocation. Either setting supplies the
+positive ``max_active_cell_count`` required for CUDA graph capture.
 
 CUDA graph capture
 ^^^^^^^^^^^^^^^^^^
 
-CUDA graph capture of the MPM step requires a positive cell capacity set
-with either field above. Capture supports the following grid configurations.
+CUDA graph capture of the MPM step is available only when the grid has
+capture-stable storage:
 
-* A ``"fixed"`` grid.
-* A ``"sparse"`` grid with ``grid_padding=0`` and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
+* a ``"fixed"`` grid with a positive ``max_active_cell_count``; or
+* a ``"sparse"`` grid with a positive ``max_active_cell_count``,
+  ``grid_padding=0``, and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
   start with ``"pic"`` or be one of ``"P0"``, ``"P1d"``, ``"Q1d"``, or
   ``"Q1"``. The collider basis must start with ``"pic"`` or be one of
   ``"Q1"``, ``"S2"``, or ``"S3"``.

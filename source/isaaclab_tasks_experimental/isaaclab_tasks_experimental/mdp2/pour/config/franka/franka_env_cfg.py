@@ -619,8 +619,6 @@ class EventsCfg:
         starts.refill,
         inputs={"source_pose": source_cup.root_link_pose_w},
         outputs={"positions": particles.nodal_pos_w, "velocities": particles.nodal_vel_w},
-        # Run forward kinematics before the progress term measures the initial grasp.
-        commit=True,
     )
 
 

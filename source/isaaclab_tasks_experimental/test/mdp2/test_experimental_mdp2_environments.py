@@ -17,6 +17,7 @@ from isaaclab_experimental.envs import Stage, Step
 from isaaclab_experimental.mdp2 import mdp
 from isaaclab_tasks_experimental.mdp2.pour.config.franka.franka_env_cfg import STAGES, TRAINING_STARTS
 from newton import ShapeFlags
+from newton.solvers import SolverImplicitMPM
 
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import replace
@@ -33,14 +34,14 @@ MDP2_TASKS = sorted(
 )
 
 NUM_GRAPHS = {
-    "IsaacContrib-Franka-Pour-MDP2": 1,
+    # Older Newton versions need a host check between physics and reset to retain sparse grid failures.
+    "IsaacContrib-Franka-Pour-MDP2": 1 if hasattr(SolverImplicitMPM.Config, "preserve_sparse_status_on_reset") else 2,
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
     "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
     "IsaacContrib-Velocity-Flat-UnitreeGo1-MDP2": 1,
 }
-"""Graphs that a captured step replays: one, for PD actuators and for the ONNX actuator networks of AnymalD and Go1,
-which Newton runs inside the graph."""
+"""Graphs replayed per captured step. Newton runs PD and ONNX actuators inside the physics graph."""
 
 
 @pytest.mark.parametrize(
@@ -275,8 +276,16 @@ def test_pour_starts_round_trip_through_a_shared_mdp2_file(tmp_path):
         assert (states["source_pose"][~held, 2].abs() < 1e-5).all()
         assert (states["source_pose"][held, 2] > 0.0).all()
 
+        # The initial grasp must use the restored hand pose, even on the first reset from a table start.
+        generated.pin((~held).nonzero().flatten()[: u.num_envs])
+        env.reset(seed=42)
+        generated.pin(held.nonzero().flatten()[: u.num_envs])
         obs, _ = env.reset(seed=42)
         assert (obs["media"][:, 6] == 1.0).all()
+        baseline = u.state.arrays[mdp2.term_state("quantities.learning", "baseline")].torch
+        first = baseline.clone()
+        env.reset(seed=42)
+        torch.testing.assert_close(baseline, first)
 
         path = tmp_path / "starts.pt"
         generated.save(path)
