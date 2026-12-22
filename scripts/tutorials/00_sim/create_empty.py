@@ -67,7 +67,7 @@ def main():
         while sim.is_running():
             # perform step
             sim.step()
-            # update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
+            # update the scene
             scene.update(sim_dt)
 
 
