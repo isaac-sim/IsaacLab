@@ -85,7 +85,7 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
 
 
 def test_vbd_colors_builder_before_finalization():
-    """Particles coupled by active cloth bending must receive distinct solver colors."""
+    """Balance free particles across the distinct colors required by active cloth bending."""
     physics = importlib.import_module("isaaclab_newton.physics")
     builder = ModelBuilder()
     builder.add_cloth_grid(
@@ -99,9 +99,15 @@ def test_vbd_colors_builder_before_finalization():
         mass=0.01,
         edge_ke=1.0,
     )
+    # The initial coloring puts all unconstrained particles in one group. Balancing can move them freely.
+    cloth_count = builder.particle_count
+    for i in range(cloth_count):
+        builder.add_particle(pos=wp.vec3(float(i), 0.0, 1.0), vel=wp.vec3(0.0), mass=1.0)
+
     physics.VBDSolver.prepare_builder(physics.VBDSolverCfg(), builder)
     colors = {int(particle): color for color, group in enumerate(builder.particle_color_groups) for particle in group}
-    assert len(set(colors.values())) == builder.particle_count
+    assert len({colors[i] for i in range(cloth_count)}) == cloth_count
+    assert len({colors[i] for i in range(cloth_count, builder.particle_count)}) > 1
 
 
 def test_vbd_solver_force_input_capability():

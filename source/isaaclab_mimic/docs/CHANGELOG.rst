@@ -3,6 +3,37 @@ Changelog
 
 .. towncrier release notes start
 
+3.0.1 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed first-subtask start randomization ignoring the configured upper offset bound.
+* Fixed Ctrl+C skipping cleanup in Mimic data generation, ``annotate_demos.py`` and ``consolidated_demo.py``.
+
+
+3.0.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added Galbot right-arm suction stacking with relative and absolute differential IK on Newton.
+  Use ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic`` or
+  ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic``.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Migrated steering-wheel generation and GR00T rollout to OVPhysX and OVRTX.
+  Install with ``--extra ov``, select ``--device cuda:0`` and remove ``--kit_args`` and ``--sensor_camera_view``.
+  Configure ``scene.robot_pov_cam`` instead of calling ``add_robot_pov_cam``. Regenerate SDG recordings
+  without table states. Use ``lookahead_point`` for path projection instead of ``find_nearest`` or
+  ``get_segment_by_distance``.
+* Corrected drift during release and aligned oblique approaches with the destination table.
+
+
 2.2.4 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

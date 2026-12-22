@@ -9,7 +9,7 @@
 
 ## Install Path Routing
 
-Ask which install path the user is following before prescribing commands. For a new full-feature Isaac Sim setup, route to the automatic uv guide first.
+Ask which install path the user is following before prescribing commands. For a new setup, route to the automatic uv guide first.
 
 | User context | First reference |
 | --- | --- |
@@ -19,7 +19,7 @@ Ask which install path the user is following before prescribing commands. For a 
 | Isaac Lab pip package | `docs/source/isaaclab/installation.rst` |
 | Binary package | `docs/source/isaaclab/installation.rst` |
 | Cloud setup | `docs/source/features/cloud_deployment.rst` |
-| Legacy installer or setup without Isaac Sim | `docs/source/isaaclab/installation.rst` |
+| Legacy installer | `docs/source/isaaclab/installation.rst` |
 | Newton setup | `docs/source/isaaclab/installation.rst` and `docs/source/concepts/physics_backends.rst` |
 | PhysX setup | `docs/source/isaaclab/installation.rst` and `docs/source/concepts/physics_backends.rst` |
 | OvPhysX setup | `docs/source/isaaclab/installation.rst` and `docs/source/concepts/physics_backends.rst` |
@@ -50,7 +50,7 @@ uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --max_iterations
 | --- | --- |
 | Import fails | Active Python environment and Isaac Lab checkout |
 | `isaaclab_tasks` import fails | Run through `uv run python` from the intended Isaac Lab checkout, then confirm the source packages or external task package are installed with the intended `uv pip` environment |
-| App launch fails | Isaac Sim, display, driver, and launcher docs |
+| App launch fails | Display, driver, and launcher docs |
 | Task registration fails | Gym registration and task package import |
 | Backend preset fails | `uv run python scripts/environments/list_envs.py --show_presets` |
 | Camera or renderer fails | Renderer selection and sensor docs |

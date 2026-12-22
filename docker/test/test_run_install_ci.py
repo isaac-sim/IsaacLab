@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_PATH = REPO_ROOT / "tools" / "run_install_ci.py"
-CONTAINER_RESULTS_XML = "/tmp/isaaclab-installci-results.xml"
+CONTAINER_RESULTS_XML = "/var/lib/isaaclab-installci/results.xml"
 
 
 def _load_runner():
@@ -72,7 +72,7 @@ def test_docker_results_dir_copies_junit_after_container_exit(tmp_path, monkeypa
     assert timeout == 5400
     assert "--rm" not in docker_run_cmd
     assert "--name" in docker_run_cmd
-    assert f"{tmp_path.resolve()}:/tmp/results" not in docker_run_cmd
+    assert not any(arg.startswith(f"{tmp_path.resolve()}:") for arg in docker_run_cmd)
     assert f"--junitxml={CONTAINER_RESULTS_XML}" in docker_run_cmd
 
     container_name = docker_run_cmd[docker_run_cmd.index("--name") + 1]
@@ -89,7 +89,7 @@ def test_docker_results_dir_copies_junit_after_container_exit(tmp_path, monkeypa
     assert ["docker", "rm", "-f", container_name] in side_effect_cmds
 
 
-def test_docker_without_results_dir_uses_rm_and_no_junit_copy(monkeypatch):
+def test_docker_without_results_dir_uses_rm_and_no_junit_copy(tmp_path, monkeypatch):
     runner = _load_runner()
     docker_runs = []
     docker_side_effects = []
@@ -99,13 +99,18 @@ def test_docker_without_results_dir_uses_rm_and_no_junit_copy(monkeypatch):
     monkeypatch.setattr(runner, "run_cmd", lambda cmd, **kwargs: docker_side_effects.append((cmd, kwargs)))
     monkeypatch.setattr(runner.subprocess, "call", lambda cmd, timeout: docker_runs.append((cmd, timeout)) or 0)
 
-    rc = runner._cmd_docker(_docker_args())
+    wheel = tmp_path / "isaaclab-3.1.0-py3-none-any.whl"
+    wheel.touch()
+    rc = runner._cmd_docker(_docker_args(wheel=str(wheel)))
 
     assert rc == 0
     assert len(docker_runs) == 1
 
     docker_run_cmd, _timeout = docker_runs[0]
     assert "--rm" in docker_run_cmd
+    container_wheel = f"/var/lib/isaaclab-installci/{wheel.name}"
+    assert f"{wheel.resolve()}:{container_wheel}:ro" in docker_run_cmd
+    assert f"ISAACLAB_WHEEL={container_wheel}" in docker_run_cmd
     assert "--name" not in docker_run_cmd
     assert all(not arg.startswith("--junitxml=") for arg in docker_run_cmd)
     assert docker_side_effects == []

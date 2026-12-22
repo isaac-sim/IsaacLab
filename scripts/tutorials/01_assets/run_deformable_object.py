@@ -170,9 +170,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         # update buffers of the scene entities, including the deformable object and the viewer's RTX camera
         scene.update(sim_dt)
 
-        # print the root positions every second
+        # Read both means together once per simulated second.
         if count % int(1.0 / sim_dt) == 0:
-            print(f"Time {sim_time:.2f}s: \tRoot position (in world): {cube_object.data.root_pos_w.torch[:, :3]}")
+            position, velocity = cube_object.data.get_root_pos_vel_w()
+            print(f"Time {sim_time:.2f}s, world position [m] {position.torch}, world velocity [m/s] {velocity.torch}")
 
 
 def main():

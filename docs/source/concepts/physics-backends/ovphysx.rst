@@ -346,18 +346,18 @@ This headless example takes several steps before starting a file capture.
        sim.reset()
 
        for _ in range(10):
-           sim.step(render=False)
+           sim.step(visualize=False)
 
        physx = sim.backend_manager.get_physx_instance()
        physx.start_recording(OmniPvdDestination.file("captures/late.ovd"))
        try:
            for _ in range(20):
-               sim.step(render=False)
+               sim.step(visualize=False)
        finally:
            physx.stop_recording()
 
        for _ in range(10):
-           sim.step(render=False)
+           sim.step(visualize=False)
 
 See the `OVPhysX recording guide <https://nvidia-omniverse.github.io/PhysX/ovphysx/0.8.0/tutorials/omnipvd_recording.html>`_
 for file, directory, and TCP destinations and the runtime's performance details.

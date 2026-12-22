@@ -27,12 +27,7 @@ from ...managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 from ...utils import math as math_utils
 
 if TYPE_CHECKING:
-    from isaaclab_isaacsim.assets import DeformableObject
-
-    from omni.replicator.core.scripts.utils.rng import ReplicatorRNG
-    from pxr import Usd
-
-    from ...assets import Articulation, RigidObject
+    from ...assets import Articulation, DeformableObject, RigidObject
     from ...sim import SimulationContext
     from ...terrains import TerrainImporter
     from .. import ManagerBasedEnv
@@ -127,7 +122,7 @@ def randomize_rigid_body_scale(
     elif not relative_child_path.startswith("/"):
         relative_child_path = "/" + relative_child_path
 
-    # use sdf changeblock for faster processing of USD properties (local: pxr only available with Kit)
+    # use sdf changeblock for faster processing of USD properties
     from pxr import Gf, Sdf, UsdGeom, Vt  # noqa: PLC0415
 
     with Sdf.ChangeBlock():
@@ -461,9 +456,9 @@ class randomize_rigid_body_inertia(ManagerTermBase):
         # index rows and columns jointly only when both are tensors; with a slice the result is already 2D
         env_rows = env_ids[:, None] if not isinstance(env_ids, slice) and not isinstance(body_ids, slice) else env_ids
 
-        # get default inertias for affected envs/bodies (advanced indexing creates a copy)
+        # get default inertias for affected envs/bodies, cloned since slice indexing returns a view
         # shape: (len(env_ids), len(body_ids), 9)
-        inertias = self.default_inertia[env_rows, body_ids]
+        inertias = self.default_inertia[env_rows, body_ids].clone()
 
         # resolve the distribution function
         if distribution == "uniform":
@@ -1786,110 +1781,6 @@ def reset_scene_to_default(env: ManagerBasedEnv, env_ids: torch.Tensor | slice, 
         # obtain default and set into the physics simulation
         nodal_state = deformable_object.data.default_nodal_state_w.torch[env_ids].clone()
         deformable_object.write_nodal_state_to_sim(nodal_state, env_ids=env_ids)
-
-
-class randomize_visual_texture_material(ManagerTermBase):
-    """Randomize USD mesh textures with Isaac Sim Replicator.
-
-    Textures are projected onto matched prims and rotated by the sampled angle [rad].
-    The default prim pattern is ``{asset_prim_path}/{body_name}/visuals``; assets
-    without that layout use all descendants of the asset root.
-
-    Requires Kit. All matched prims are updated; ``env_ids`` does not restrict the update.
-    """
-
-    def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
-        """Select the Isaac Sim visual implementation.
-
-        Args:
-            cfg: Event configuration.
-            env: Environment owning this term.
-        """
-        super().__init__(cfg, env)
-        from isaaclab_isaacsim.envs.mdp import events
-
-        self._impl = events.randomize_visual_texture_material(cfg, env)
-
-    def __call__(
-        self,
-        env: ManagerBasedEnv,
-        env_ids: torch.Tensor | slice,
-        event_name: str,
-        asset_cfg: SceneEntityCfg,
-        texture_paths: list[str],
-        texture_rotation: tuple[float, float] = (0.0, 0.0),
-    ) -> None:
-        self._impl(env, env_ids, event_name, asset_cfg, texture_paths, texture_rotation)
-
-    @property
-    def material_prims(self) -> list[Usd.Prim]:
-        """USD materials created by the term."""
-        return self._impl.material_prims
-
-    @material_prims.setter
-    def material_prims(self, value: list[Usd.Prim]) -> None:
-        self._impl.material_prims = value
-
-    @property
-    def texture_rng(self) -> ReplicatorRNG:
-        """Replicator random number generator."""
-        return self._impl.texture_rng
-
-    @texture_rng.setter
-    def texture_rng(self, value: ReplicatorRNG) -> None:
-        self._impl.texture_rng = value
-
-
-class randomize_visual_color(ManagerTermBase):
-    """Randomize USD mesh colors with Isaac Sim Replicator.
-
-    Colors accept RGB tuples or a dictionary of ``r``, ``g``, and ``b`` ranges.
-    ``mesh_name`` selects a path relative to the asset root. Otherwise, the term
-    matches the selected bodies' ``visuals`` prims, falling back to all descendants.
-
-    Requires Kit. All matched prims are updated; ``env_ids`` does not restrict the update.
-    """
-
-    def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv) -> None:
-        """Select the Isaac Sim visual implementation.
-
-        Args:
-            cfg: Event configuration.
-            env: Environment owning this term.
-        """
-        super().__init__(cfg, env)
-        from isaaclab_isaacsim.envs.mdp import events
-
-        self._impl = events.randomize_visual_color(cfg, env)
-
-    def __call__(
-        self,
-        env: ManagerBasedEnv,
-        env_ids: torch.Tensor | slice,
-        event_name: str,
-        asset_cfg: SceneEntityCfg,
-        colors: list[tuple[float, float, float]] | dict[str, tuple[float, float]],
-        mesh_name: str = "",
-    ) -> None:
-        self._impl(env, env_ids, event_name, asset_cfg, colors, mesh_name)
-
-    @property
-    def material_prims(self) -> list[Usd.Prim]:
-        """USD materials created by the term."""
-        return self._impl.material_prims
-
-    @material_prims.setter
-    def material_prims(self, value: list[Usd.Prim]) -> None:
-        self._impl.material_prims = value
-
-    @property
-    def color_rng(self) -> ReplicatorRNG:
-        """Replicator random number generator."""
-        return self._impl.color_rng
-
-    @color_rng.setter
-    def color_rng(self, value: ReplicatorRNG) -> None:
-        self._impl.color_rng = value
 
 
 """

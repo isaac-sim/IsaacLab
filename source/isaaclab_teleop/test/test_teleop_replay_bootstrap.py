@@ -124,7 +124,7 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         scene=SimpleNamespace(physics_backend=backend, env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(
             device="cpu",
-            render=render,
+            step_visualization=render,
             reset=lambda: calls.append("sim-reset"),
             is_running=lambda: False,
             get_physics_step_count=lambda: 0,
@@ -167,7 +167,7 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
     assert calls == [*expected, "device-exit"]
-    assert env.sim.render is render
+    assert env.sim.step_visualization is render
 
 
 @pytest.mark.parametrize(
@@ -449,14 +449,14 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="newton_mjwarp", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: frame < 15),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: frame < 15),
         recorder_manager=SimpleNamespace(reset=lambda: recorder_resets.append(frame)),
         reset=lambda: resets.append(frame),
     )
 
     def step(_actions):
         applied.append(frame)
-        env.sim.render()
+        env.sim.step_visualization()
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env.step = step
@@ -531,7 +531,7 @@ def test_unrendered_replay_reports_its_outcome(monkeypatch):
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(steps) < 3),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(steps) < 3),
         reset=lambda: None,
         step=step,
     )
@@ -627,7 +627,7 @@ def test_required_hand_data_ends_the_run_after_the_recorded_frames(
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(frames) < 6),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(frames) < 6),
         reset=lambda: None,
         step=step,
     )

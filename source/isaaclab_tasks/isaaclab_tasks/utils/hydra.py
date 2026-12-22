@@ -171,7 +171,7 @@ class PresetCfg(_Resolved):
 
         @configclass
         class PhysicsCfg(PresetCfg):
-            default: PhysxCfg = PhysxCfg()
+            default: OvPhysxCfg = OvPhysxCfg()
             newton_mjwarp: NewtonCfg = NewtonCfg()
 
     The preset *name* (``newton_mjwarp``) is decoupled from the config class
@@ -194,13 +194,15 @@ class PresetCfg(_Resolved):
             default = rgb
     """
 
-    _aliases: ClassVar[dict[str, str]] = {}
+    _aliases: ClassVar[dict[str, str]] = {"physx": "ovphysx"}
+    """Names that select another field when the preset does not declare them. Subclasses extend this mapping."""
 
-    _quiet_aliases: ClassVar[frozenset[str]] = frozenset()
+    _quiet_aliases: ClassVar[frozenset[str]] = frozenset({"physx"})
+    """Names in :attr:`_aliases` that are alternative spellings, so selecting them does not warn."""
+
     _explicit_aliases: ClassVar[dict[str, str]] = {}
     """Names that select a field only when chosen explicitly, e.g. ``visualizer=NAME``, never by a global preset such
     as ``physics=NAME`` or ``presets=NAME``."""
-    """Names in :attr:`_aliases` that are alternative spellings, so selecting them does not warn."""
 
     _alias_messages: ClassVar[dict[str, str]] = {}
     """Warning texts that replace the default one for deprecated names in :attr:`_aliases`."""
@@ -648,7 +650,10 @@ def register_task(
             for path, fields in presets.items()
         }
         known_names = {name for fields in available.values() for name in fields}
-        normalized_names = {name: _normalize_preset_name(name, known_names) for name in unknown_presets}
+        normalized_names = {
+            name: _normalize_preset_name(name, known_names, PresetCfg._aliases, PresetCfg._quiet_aliases)
+            for name in unknown_presets
+        }
         unknown = set(normalized_names.values()) - known_names
         unavailable_typed_names = {
             normalized_names[name]
@@ -678,7 +683,7 @@ def register_task(
         f"{target.value}={name}"
         for target, names in requested_targets.items()
         for name in sorted(names)
-        if target not in typed_hits.get(_LEGACY_PRESET_ALIASES.get(name, name), ())
+        if target not in typed_hits.get(name, ())
     ]
     if missing:
         raise ValueError(
@@ -787,7 +792,7 @@ def setup_preset_cli(
     ``parse_known_args``'s remainder.
 
     The remainder contains canonical preset selectors, Hydra path overrides,
-    and unknown flags. Launcher arguments, including ``--kit_args``, are parsed
+    and unknown flags. Launcher arguments are parsed
     first so their values are never interpreted as task selectors.
 
     Does not mutate ``sys.argv``; the caller assigns
@@ -888,9 +893,6 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
     Loads the env config registered under *task_name* and walks its preset tree
     using the same logic that the CLI help-text renderer uses, so the returned
     view matches what ``--task=<name> --help`` shows at the command line.
-
-    This function is safe to call after :class:`~isaaclab_isaacsim.app.KitLauncher` has
-    booted (i.e. inside a running Isaac Sim session).
 
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).

@@ -346,15 +346,15 @@ class MDP2Env:
         # its physics steps reaches the render interval, as in MDP1.
         interval, decimation = self.cfg.sim.render_interval, self.cfg.decimation
         physics_steps = self.common_step_counter * decimation
-        if physics_steps // interval > (physics_steps - decimation) // interval and self.sim.is_rendering:
-            self.sim.render()
+        if physics_steps // interval > (physics_steps - decimation) // interval and self.sim.needs_visualization_step:
+            self.sim.step_visualization()
         for recorder in self.video_recorders:
             recorder.step()
 
     def _idle(self) -> None:
         """Keep the viewer responsive while an external term waits."""
-        if self.sim.is_rendering:
-            self.sim.render()
+        if self.sim.needs_visualization_step:
+            self.sim.step_visualization()
 
     def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:
         """Return the work of a control step, in the order of the config's ``step``, each with whether a CUDA graph
@@ -593,7 +593,7 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self._reward_names = [op.name.split(".", 1)[1] for op in self.mdp.ops[mdp2.Phase.REWARDS]]
         self._termination_names = [op.name.split(".", 1)[1] for op in self.mdp.ops[mdp2.Phase.TERMINATIONS]]
         # The time limit is not an op: whether it ended the last episode of each world is logged under its name.
-        time_limits = [name for name, term in _terminations(cfg.task) if isinstance(term, mdp2.TimeLimit)]
+        time_limits = [name for name, term in _terminations(cfg.task.to_task_cfg()) if isinstance(term, mdp2.TimeLimit)]
         self._time_limit = time_limits[0] if time_limits else None
         if cfg.episode_budget is not None:
             self._init_episode_budget(cfg.episode_budget)

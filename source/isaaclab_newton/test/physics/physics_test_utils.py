@@ -103,5 +103,5 @@ def create_shape_cfg(shape_type: ShapeType, prim_path: str, pos: tuple, disable_
 def perform_sim_step(sim, scene, dt: float):
     """Perform a single simulation step and update scene."""
     scene.write_data_to_sim()
-    sim.step(render=True)
+    sim.step(visualize=True)
     scene.update(dt=dt)

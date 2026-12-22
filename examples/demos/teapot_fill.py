@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import warnings
 from collections.abc import Callable
 from dataclasses import MISSING
 from pathlib import Path
@@ -730,20 +731,19 @@ def create_scene_cfg(container_usd: str, island_usd: str, bowl_usd: str):
             ),
             init_state=AssetBaseCfg.InitialStateCfg(pos=(*ROBOT_BASE_POS[:2], 0.5 * ROBOT_BASE_POS[2])),
         )
-        if {"newton", "newton_gl"}.intersection(args_cli.visualizer or []):
-            cfg.room = AssetBaseCfg(
-                prim_path="/World/Room",
-                spawn=sim_utils.UsdFileCfg(
-                    usd_path=(
-                        f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaTeapot/Environment/enclosed_simple_room_v2.usda"
-                    ),
-                    make_uninstanceable=True,
-                    rigid_props=disable_asset_rigid_bodies,
-                    collision_props=disable_asset_colliders,
+        cfg.room = AssetBaseCfg(
+            prim_path="/World/Room",
+            spawn=sim_utils.UsdFileCfg(
+                usd_path=(
+                    f"{ISAACLAB_NUCLEUS_DIR}/Environments/RizonSharpaTeapot/Environment/enclosed_simple_room_v2.usda"
                 ),
-                init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -0.65, 0.7685705931503188), rot=(0.0, 0.0, 1.0, 0.0)),
-            )
-            cfg.ground.spawn.visible = False
+                make_uninstanceable=True,
+                rigid_props=disable_asset_rigid_bodies,
+                collision_props=disable_asset_colliders,
+            ),
+            init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -0.65, 0.7685705931503188), rot=(0.0, 0.0, 1.0, 0.0)),
+        )
+        cfg.ground.spawn.visible = False
     return cfg
 
 
@@ -780,17 +780,23 @@ def run_simulator(sim, scene, surface_renderer: ParticleSurfaceRenderer | None, 
         else:
             robot_motion.update(count / SIMULATION_HZ)
         scene.write_data_to_sim()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering and count % RENDER_INTERVAL == 0:
+        if sim.needs_visualization_step and count % RENDER_INTERVAL == 0:
             if surface_renderer is not None:
                 surface_renderer.update()
-            sim.render()
+            sim.step_visualization()
         count += 1
 
 
 def main() -> None:
     """Set up and run the Isaac Lab Newton MPM teapot-fill demo."""
+    if ROBOT_ENABLED:
+        warnings.warn(
+            "The bundled Sharpa water-pouring variant is deprecated. Use an Isaac Lab revision that still includes it.",
+            FutureWarning,
+            stacklevel=2,
+        )
     sim_cfg = create_sim_cfg()
     with launch_simulation(sim_cfg, args_cli):
         if ROBOT_ENABLED:

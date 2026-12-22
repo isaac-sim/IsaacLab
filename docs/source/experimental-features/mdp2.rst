@@ -30,6 +30,11 @@ train with RSL-RL:
 
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
+``--checkpoint pretrained`` plays the checkpoint published for the task an MDP2 task migrates, such as
+``Isaac-Cartpole`` for ``Isaac-Cartpole-MDP2``. The Franka and Kuka Allegro Lift tasks and the Franka and UR10 Reach
+tasks have none yet: their observations or robot settings differ from the tasks they migrate. Tasks that migrate no
+task, such as the SO-101 tasks, have none either.
+
 
 Terms and uses
 --------------
@@ -91,6 +96,84 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   episode ``k`` draws the same values in whichever world runs it, at any number of worlds, and
   ``reset(options={"episode_number": k})`` reruns it. Episode records then join on ``episode_number``. Startup events
   still draw per world.
+
+
+Declaring a task with config classes
+------------------------------------
+
+For a task with several variants, give each group of terms a
+:func:`~isaaclab.utils.configclass` and use it as a field on a
+:class:`~isaaclab_experimental.mdp2.TaskCfg` subclass. For example, this locomotion
+component adds a policy, a critic with privileged velocity information, and a penalty
+to a robot task that supplies the actions and resets.
+
+.. code-block:: python
+
+    from isaaclab_experimental import mdp2
+    from isaaclab_experimental.mdp2 import mdp
+    from isaaclab.utils import configclass
+
+    robot = mdp2.Entity("robot")
+
+
+    @configclass
+    class PolicyCfg(mdp2.ObservationGroup):
+        joint_pos = mdp.joint_pos_rel(robot)
+        joint_vel: mdp2.Observation | None = mdp.joint_vel_rel(robot)
+
+
+    @configclass
+    class CriticCfg(PolicyCfg):
+        base_velocity = mdp2.Observation(
+            mdp.base_lin_vel,
+            inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
+        )
+
+
+    @configclass
+    class ObservationsCfg:
+        policy: PolicyCfg = PolicyCfg()
+        critic: CriticCfg = CriticCfg()
+
+
+    @configclass
+    class RewardsCfg:
+        speed_cost = mdp.joint_vel_l1(robot.joints(".*"), weight=-0.01)
+
+
+    @configclass
+    class LocomotionCfg(mdp2.TaskCfg):
+        observations: ObservationsCfg = ObservationsCfg()
+        rewards: RewardsCfg = RewardsCfg()
+
+
+    task = LocomotionCfg()
+    task.rewards.speed_cost.weight = -0.02
+    task.observations.policy.joint_vel.history_length = 3
+    task.observations.critic.joint_vel = None
+
+Assign the instance to ``env_cfg.task`` or pass it to ``mdp2.compose(robot_task, task)``.
+The builder and composition collect fields in declaration order, including inherited
+fields. Override a field in place or disable it with ``None``. A plain observation
+config concatenates its terms. Inherit from ``ObservationGroup`` to also set
+``concatenate``, ``shape``, ``history_by_step``, or ``history_newest_first``.
+
+Each role can still be a dictionary, and ``subtasks`` stays one. A term defined with
+:func:`~isaaclab_experimental.mdp2.typed_term`, such as ``mdp.joint_pos_rel``, is also the typed
+constructor of its uses: ``mdp.joint_pos_rel(robot)`` binds the robot's fields by the names of the
+term's inputs, and ``mdp2.Observation(mdp.joint_pos_rel, inputs=...)`` still binds them explicitly,
+as a term that reads several entities needs.
+Both give ordinary term uses, so tunables, noise and custom terms work in either style. For example, set ``env_cfg.task.events.reset_cart_position.params["offset"]`` on
+Cartpole to change the pair of position and velocity ranges. ``compose`` and the builder work
+on the dictionary form, which ``task.to_task_cfg()`` returns: code that reads a task's roles
+should call it. It shares the term objects with the authoring config. Make edits before
+building the MDP. No config lookup runs on a simulation step.
+
+The registered environments use these groups under ``env_cfg.task``. For example, edit
+``env_cfg.task.rewards.energy.weight`` on Ant or Humanoid. For the Go2 walk and stand split,
+edit ``env_cfg.task.subtasks["stand"].rewards.flat_orientation_l2.weight`` to change only
+the standing task. For a robot variant, see how ``velocity/config/anymal_d/trail_env_cfg.py``
+extends the flat policy with a height scan and disables one inherited reward.
 
 
 Building and inspecting
@@ -279,8 +362,9 @@ episode ended.
   CUDA graph, so that new episodes start with their own images; a step without ``Step.RENDER`` is an error when
   observations read cameras. Only observations may read cameras. With ``compute_final_obs``, the cameras also render
   before the evaluation, for the final observations.
-- **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict of uses,
-  concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`. With
+- **Observation groups.** A group in :attr:`~isaaclab_experimental.mdp2.TaskCfg.observations` is a dict or a config
+  class of uses, concatenated into one ``float32`` tensor, or an :class:`~isaaclab_experimental.mdp2.ObservationGroup`
+  (see `Declaring a task with config classes`_). With
   ``concatenate=False``, the group is observed as a dict of tensors with each term's own shape and type, such as
   ``uint8`` images. Histories are oldest first, or newest first with ``history_newest_first=True``, as some
   deployment runtimes expect, and each term holds its whole history in turn. With ``history_by_step=True``, each step

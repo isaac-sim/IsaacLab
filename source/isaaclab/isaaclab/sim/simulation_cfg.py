@@ -46,7 +46,7 @@ class SimulationCfg:
     Valid options are:
 
     - ``"cpu"``: Use CPU.
-    - ``"cuda"``: Use GPU, where the device ID is inferred from :class:`~isaaclab_isaacsim.app.KitLauncher`'s config.
+    - ``"cuda"``: Use the GPU selected by ``/physics/cudaDevice``, or GPU 0 if the setting is unset.
     - ``"cuda:N"``: Use GPU, where N is the device ID. For example, "cuda:0".
     """
 

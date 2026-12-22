@@ -3,6 +3,41 @@ Changelog
 
 .. towncrier release notes start
 
+21.0.3 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the disabled Kit startup implementation and its headless and rendering experience files.
+  For direct launches or derived experiences that use ``isaaclab.python.headless.kit``,
+  ``isaaclab.python.headless.rendering.kit`` or ``isaaclab.python.rendering.kit``, stay on Isaac Lab 3.1.
+  The launcher still accepts ``--experience`` and ``--kit_args``. Use Newton or OvPhysX for standalone simulation.
+* Removed the sensor benchmark scripts that required Kit startup. Run
+  ``isaaclab microbenchmark --component <sensor> physics=ovphysx`` or select a Newton variant instead.
+  Drop the Kit-only ``--disable_graph`` and ``--disable_recorded_launch`` flags.
+
+
+21.0.2 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_isaacsim.assets.SurfaceGripper` to reject the Newton-only
+  :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit`, like the other Newton pad settings.
+
+
+21.0.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Connected PhysX initialization to the running Kit settings service when Isaac Sim is launched
+  manually, preventing CPU tensor buffers from being used in CUDA simulations.
+
+
 21.0.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~~
 

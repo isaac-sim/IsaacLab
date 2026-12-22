@@ -193,6 +193,7 @@ class BaseContactSensor(SensorBase):
                 f"Sensor at path '{self.cfg.prim_path}' could not find any bodies with contact reporter API."
                 "\nHINT: Make sure to enable 'activate_contact_sensors' in the corresponding asset spawn configuration."
             )
+        self._warn_bodies_without_colliders([prim for prim, _ in bodies])
         plan = self._sim.get_clone_plan()
         filters = {}
         for expr in self.cfg.filter_prim_paths_expr:
@@ -310,6 +311,25 @@ class BaseContactSensor(SensorBase):
     @abstractmethod
     def _initialize_impl(self):
         super()._initialize_impl()
+
+    def _warn_bodies_without_colliders(self, bodies: Sequence[Usd.Prim]) -> None:
+        """Warn about the sensor bodies the backend bound without an enabled collider: they never report a contact."""
+        missing = [
+            str(body.GetPath())
+            for body in bodies
+            if not any(
+                UsdPhysics.CollisionAPI(collider).GetCollisionEnabledAttr().Get()
+                for collider in sim_utils.get_body_colliders(body)
+            )
+        ]
+        if missing:
+            warnings.warn(
+                f"Contact sensor at '{self.cfg.prim_path}' senses {len(missing)} of {len(bodies)} bodies without an"
+                f" enabled collider, which always report zero contact: {missing}. Restrict 'prim_path' to the"
+                " bodies with colliders to skip them each time the sensor updates.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     @abstractmethod
     def _create_buffers(self):

@@ -9,11 +9,16 @@ from __future__ import annotations
 
 import dataclasses
 import enum
-from collections.abc import Mapping
+import inspect
+import typing
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Generic, ParamSpec, TypeVar
 
 from .terms import Term
+
+P = ParamSpec("P")
+U = TypeVar("U", bound="TermCfg")
 
 MISSING: Any = dataclasses.MISSING
 """Leaves a use or a config field for the tasks built on a task to set: :data:`dataclasses.MISSING`, typed so that type
@@ -388,6 +393,62 @@ class Action(TermCfg):
     rate: ActionRate = ActionRate.PHYSICS
 
 
+@dataclass(frozen=True)
+class TypedTerm(Term, Generic[P, U]):
+    """A term that is also the typed constructor of its uses, see :func:`typed_term`."""
+
+    signature: Callable[P, U] = field(kw_only=True)  # The constructor's parameters and the type of use it returns
+    outputs: tuple[str, ...] = field(default=(), kw_only=True)  # Arguments of the Torch hook that an event writes
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.torch is None:
+            raise ValueError("A typed term needs a Torch hook: its parameters name the term's inputs.")
+        hook = inspect.signature(self.torch.compute).parameters
+        constructor = inspect.signature(self.signature).parameters.items()
+        defaults = {name: p.default for name, p in constructor if name in hook and p.default is not p.empty}
+        object.__setattr__(self, "params", {**self.params, **defaults})
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> U:
+        arguments = inspect.signature(self.signature).bind(*args, **kwargs)
+        arguments.apply_defaults()
+        return _bind(self, arguments.arguments)
+
+
+def typed_term(*, outputs: tuple[str, ...] = (), **term: Any) -> Callable[[Callable[P, U]], TypedTerm[P, U]]:
+    """Define a term, from the settings of :class:`~.terms.Term`, that is also the constructor of its uses.
+
+    The decorated function only declares the constructor: its parameters, the use it returns, and the docstring of
+    both. Calling the term binds its inputs by the names of its Torch hook's parameters. The one parameter that is an
+    :class:`Entity` or a :class:`SubsetSelector` selects the elements: ``joint_ids`` and ``body_ids`` get its joints or
+    bodies, all of an entity's, and every other input gets the entity's field of that name, or the MDP's field, such as
+    ``terminated``. The other parameters set the use, such as ``weight`` or ``noise``, or else the term's params.
+    The signature's defaults are the defaults of both, and of :attr:`~.terms.Term.params` for explicit uses.
+
+    .. code-block:: python
+
+        @typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].abs().sum(-1), warp=_joint_vel_l1)
+        def joint_vel_l1(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward: ...
+
+
+        mdp.joint_vel_l1(robot.joints("slider_to_cart"), weight=-0.01)  # A Reward
+        mdp2.Reward(mdp.joint_vel_l1, inputs={...})  # The term, bound explicitly
+
+    Args:
+        outputs: The arguments of the Torch hook that an event writes, rather than reads.
+        term: The settings of the term, such as ``torch``, ``warp`` and ``shape``.
+    """
+
+    def decorate(signature: Callable[P, U]) -> TypedTerm[P, U]:
+        typed = TypedTerm(signature=signature, outputs=outputs, **term)
+        for name in ("__module__", "__name__", "__qualname__", "__doc__"):
+            object.__setattr__(typed, name, getattr(signature, name))
+        object.__setattr__(typed, "__wrapped__", signature)
+        return typed
+
+    return decorate
+
+
 class TaskMode(enum.Enum):
     """How the subtasks of a task run, see :func:`compose`, :func:`sequence`, and :func:`split`."""
 
@@ -408,6 +469,9 @@ class TaskCfg:
     runs alone does: its commands and quantities, the :func:`term_state` and :func:`tunable` values of its uses, and
     the :data:`progress` of itself and its subtasks. Inner names win: inside a subtask, ``mdp2.progress.done`` is the
     subtask's own. The progress of every task is a set of fields that terms read, see :data:`progress`.
+
+    Each role is a dict of uses by name, or a config class instance whose fields are the uses in declaration order;
+    see :meth:`to_task_cfg`.
     """
 
     actions: dict[str, DirectAction | Action | None] = field(default_factory=dict)
@@ -437,6 +501,27 @@ class TaskCfg:
     # Keep the task's progress out of its parent's completion and score, for an event to watch rather than a goal, such
     # as drops of an object. Only a subtask of a task that runs its subtasks together can be tracked
     tracked: bool = False
+
+    def to_task_cfg(self) -> TaskCfg:
+        """Return a plain TaskCfg whose roles and subtasks are dictionaries of the same uses, in declaration order."""
+        groups = {}
+        for name, group in _fields(self.observations).items():
+            if isinstance(group, ObservationGroup):
+                settings = {f.name: getattr(group, f.name) for f in dataclasses.fields(ObservationGroup)}
+                declared = {key: use for key, use in _fields(group).items() if key not in settings}
+                terms = _fields(group.terms)
+                if overlap := terms.keys() & declared.keys():
+                    raise ValueError(f"Observation group '{name}' defines {sorted(overlap)} twice.")
+                settings["terms"] = {**terms, **declared}
+                groups[name] = ObservationGroup(**settings)
+            elif group is not None:
+                groups[name] = _fields(group)
+        values = {f.name: getattr(self, f.name) for f in dataclasses.fields(TaskCfg)}
+        for role in ("actions", "commands", "quantities", "rewards", "terminations", "events"):
+            values[role] = _fields(values[role])
+        values["observations"] = groups
+        values["subtasks"] = {name: task.to_task_cfg() for name, task in self.subtasks.items()}
+        return TaskCfg(**values)
 
 
 @dataclass(init=False)
@@ -510,7 +595,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
             owners[(*path, name)] = index
             target[name] = use
 
-    for index, task in enumerate(tasks):
+    for index, task in enumerate(task.to_task_cfg() for task in tasks):
         merge(("actions",), composed.actions, task.actions, index)
         merge(("commands",), composed.commands, task.commands, index)
         merge(("quantities",), composed.quantities, task.quantities, index)
@@ -613,3 +698,59 @@ def split_shares(task: TaskCfg, num_worlds: int) -> dict[str, tuple[TaskCfg, int
         name: (dataclasses.replace(task, subtasks={name: task.subtasks[name]}, worlds=None), shares[name])
         for name in names
     }
+
+
+def _fields(group: Any) -> dict[str, Any]:
+    """Keep selectors, term identities and disabled slots intact, unlike recursive dataclass serialization."""
+    if isinstance(group, dict):
+        items = group.items()
+    elif not isinstance(group, type) and dataclasses.is_dataclass(group):
+        if "__dataclass_fields__" not in vars(type(group)):
+            raise TypeError(f"{type(group).__name__} is not a config class: add @configclass.")
+        items = ((f.name, getattr(group, f.name)) for f in dataclasses.fields(group))
+    else:
+        raise TypeError(f"Expected a dictionary or config instance, got {group!r}.")
+    # configclass deep-copies defaults, including dataclasses.MISSING. Composition checks identity.
+    return {name: MISSING if type(value) is type(MISSING) else value for name, value in items}
+
+
+def _bind(term: TypedTerm, arguments: Mapping[str, Any]) -> TermCfg:
+    """Return the use of a typed term that its constructor's arguments describe, see :func:`typed_term`."""
+    use_type = typing.get_type_hints(term.signature)["return"]
+    settings = {f.name for f in dataclasses.fields(use_type)} - {"term", "inputs", "params", "outputs"}
+    reserved = {"mask", "out", "cache", "rng", *term.state}
+    hook = [name for name in inspect.signature(term.torch.compute).parameters if name not in reserved]
+    selection, use, params = None, {}, {}
+    for name, value in arguments.items():
+        if isinstance(value, Entity | SubsetSelector):
+            if selection is not None:
+                raise TypeError(
+                    f"{term.__name__} selects one entity or subset; bind a term of several entities explicitly."
+                )
+            selection = value
+        elif name in settings:
+            use[name] = value
+        elif name in hook:
+            params[name] = value
+        else:
+            raise TypeError(f"'{name}' of {term.__name__} is neither a {use_type.__name__} setting nor a term param.")
+    if isinstance(selection, SubsetSelector) and not {"joint_ids", "body_ids"} & set(hook):
+        raise TypeError(f"{term.__name__} reads every element of its entity; pass the entity, not {selection}.")
+    mdp_fields = {f.field: f for f in (last_action, episode_length, steps, terminated, time_out)}
+    inputs, outputs = {}, {}
+    for name in (name for name in hook if name not in params and name not in term.params):
+        if name in mdp_fields:
+            inputs[name] = mdp_fields[name]
+            continue
+        if selection is None:
+            raise TypeError(f"{term.__name__} reads '{name}' of an entity, but no entity or subset was given.")
+        entity = selection if isinstance(selection, Entity) else Entity(selection.entity)
+        if name in ("joint_ids", "body_ids"):
+            dim = "joints" if name == "joint_ids" else "bodies"
+            subset = getattr(selection, dim)(".*") if isinstance(selection, Entity) else selection
+            if subset.dim != dim:
+                raise ValueError(f"{term.__name__} expects {dim}, got {subset}.")
+            inputs[name] = subset
+        else:
+            (outputs if name in term.outputs else inputs)[name] = getattr(entity, name)
+    return use_type(term, inputs=inputs, params=params, **use, **({"outputs": outputs} if outputs else {}))

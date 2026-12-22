@@ -1,10 +1,6 @@
 Known Issues
 ============
 
-.. attention::
-
-    Please also refer to the `Omniverse Isaac Sim documentation`_ for known issues and workarounds.
-
 Each entry below names the backends it affects. An issue listed under one backend does not
 apply to the others unless it says so.
 
@@ -13,55 +9,27 @@ apply to the others unless it says so.
    :depth: 2
 
 
-Kit runtime
------------
-
-Threading-related abort during shutdown
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**Affects:** Isaac Sim 6.2.0 / Isaac Lab workflows using the Kit runtime,
-independent of the physics backend.
-
-The process can abort during shutdown with ``std::terminate`` in
-``carb::thread::recursive_shared_mutex::unlock``, called from
-``omni::usd::UsdContext::Impl::render``. This is a Kit threading issue.
-
-Keep Kit application initialization, updates, and shutdown on the same main thread;
-avoid pumping Kit updates or closing the application from a worker thread.
-
-
 PhysX backends
 --------------
-
-Surface grippers require CPU simulation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**Affects:** Isaac Sim PhysX surface-gripper tasks.
-
-Surface grippers require CPU simulation. This includes the UR10 Long/Short Suction stacking tasks,
-the Galbot Right Arm Suction stacking task, and its relative and absolute Mimic variants.
-These tasks select CPU simulation themselves, so every workflow runs them on the CPU when ``--device``
-is omitted; an explicit GPU override is unsupported.
 
 GPU articulation solver partition aliasing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** Isaac Sim PhysX on CUDA when
-``PhysxCfg.gpu_max_num_partitions > 1``.
+**Affects:** ``physics=ovphysx`` on CUDA when
+``OvPhysxCfg.gpu_max_num_partitions > 1``.
 
 The PhysX GPU articulation solver can corrupt articulation state when a scene contains
 more than 32 articulation instances and at least one articulation has more than 64 links.
 The corruption can appear as runaway joint velocities or NaNs in otherwise separate
 environments. See `Isaac Lab issue #8121`_ for the reported repro.
 
-As a workaround, set ``PhysxCfg(gpu_max_num_partitions=1)`` until the underlying PhysX
-issue is fixed. Isaac Lab logs a warning for managed PhysX
-:class:`~isaaclab.assets.Articulation` assets when the known conditions are detected.
+As a workaround, set ``OvPhysxCfg(gpu_max_num_partitions=1)`` until the underlying PhysX
+issue is fixed.
 
 Sensor readings are stale immediately after a reset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Affects:** Isaac Sim PhysX, ``physics=ovphysx``, and any RTX-based renderer.
+**Affects:** ``physics=ovphysx`` and any RTX-based renderer.
 
 Many physics engines do a simulation step as a two-level call: ``forward()`` and ``simulate()``,
 where the kinematic and dynamic states are updated respectively. PhysX has only a single
@@ -83,23 +51,6 @@ between a reset and the next step returns the previous frame.
 There is currently no direct workaround for the sensor case. From our experience, the reset
 values affect agent learning in proportion to how frequently the environment terminates; as an
 agent learns successfully, the termination rate drops and the effect becomes less significant.
-
-Exiting the process
-~~~~~~~~~~~~~~~~~~~
-
-**Affects:** Isaac Sim PhysX.
-
-When exiting a process with ``Ctrl+C``, occasionally the below error may appear:
-
-.. code-block:: bash
-
-	[Error] [omni.physx.plugin] Subscription cannot be changed during the event call.
-
-This is due to the termination occurring in the middle of a physics event call and
-should not affect the functionality of Isaac Lab. It is safe to ignore the error
-message and continue with terminating the process. On Windows systems, please use
-``Ctrl+Break`` or ``Ctrl+fn+B`` to terminate the process.
-
 
 Newton backends
 ---------------
@@ -140,7 +91,7 @@ its pose:
 
     # note: the number of steps might vary depending on how complicated the scene is.
     for _ in range(12):
-        sim.render()
+        sim.step_visualization()
 
 .. _known-issues-ovrtx-gaussian-cold-cache:
 
@@ -184,8 +135,8 @@ geometry instead of their own.
 
 .. _known-issues-rtx-buffer-limit:
 
-Large RTX camera workloads can return black or corrupted images
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Large tiled render products can return invalid outputs (images or point clouds)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Affects:** The OVRTX renderer (``renderer=ovrtx``), independent of
 the physics backend.
@@ -215,23 +166,26 @@ If RTX image quality is not required, the Newton Warp and Newton OptiX renderers
 (``renderer=newton_warp`` or ``renderer=newton_optix``) do not render through Vulkan and are not
 subject to this limit.
 
-Using instanceable assets for markers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The same limit also applies to a tiled lidar render product. Lidars in one render product share a
+Vulkan storage buffer across all tiles. A higher-resolution scan uses more of that buffer, so it
+leaves room for fewer lidars per product. By default, the renderer splits the lidars into groups
+that fit in the shader-access range of about 4 GiB at initialization. The buffer overflows only
+when ``ISAAC_LAB_OVRTX_MAX_LIDARS_PER_RENDER_PRODUCT`` is ``all`` or a large integer and one
+product still exceeds that range, then OVRTX logs an error that names the render product:
 
-**Affects:** all Kit-based renderers.
+.. code-block:: text
 
-When using `instanceable assets`_ for markers, the markers do not work properly, since Omniverse does not support
-instanceable assets when using the :class:`UsdGeom.PointInstancer` schema. This is a known issue and will hopefully
-be fixed in a future release.
+    [Error] [omni.rtx] buffer must be a raw resource (rp:'/RenderLidar/RenderProduct', aov:'PointCloud')
 
-If you use an instanceable assets for markers, the marker class removes all the physics properties of the asset.
-This is then replicated across other references of the same asset since physics properties of instanceable assets
-are stored in the instanceable asset's USD file and not in its stage reference's USD file.
+Either the points stay non-finite and simulation continues with those invalid points while training
+is unable to converge, or mapping the point cloud raises a RuntimeError exception with this message:
 
-.. _instanceable assets: https://docs.isaacsim.omniverse.nvidia.com/latest/isaac_lab_tutorials/tutorial_instanceable_assets.html
+.. code-block:: text
+
+    RuntimeError: Failed to map output: ovrtx_map_render_var_output: Failed to get render data for AOV 'PointCloud'
+
 .. _Isaac Lab issue #8121: https://github.com/isaac-sim/IsaacLab/issues/8121
 .. _Isaac Lab issue #8412: https://github.com/isaac-sim/IsaacLab/issues/8412
-.. _Omniverse Isaac Sim documentation: https://docs.isaacsim.omniverse.nvidia.com/latest/overview/known_issues.html#
 
 
 Asset import

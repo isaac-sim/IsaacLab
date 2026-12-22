@@ -16,6 +16,7 @@ The following classes are part of the public :mod:`isaaclab_ov.renderers` API.
    OVRTXRenderer
    OVRTXRendererCfg
    OVRTXBackendCfg
+   OVRTXLidarCfg
 
 .. autoclass:: OVRTXRenderer
    :show-inheritance:
@@ -25,6 +26,30 @@ The following classes are part of the public :mod:`isaaclab_ov.renderers` API.
 
 .. autoclass:: OVRTXBackendCfg
    :show-inheritance:
+
+.. autoclass:: OVRTXLidarCfg
+   :show-inheritance:
+
+.. _ovrtx-sensor-poses:
+
+Updating camera and lidar poses
+-------------------------------
+
+Direct renderer callers use ``update_sensor_pose`` for both cameras and lidars. Pass the
+``data_path`` registered with ``create_render_data`` and one world pose per sensor instance.
+For lidars, order the rows as returned by ``renderer.get_lidar_prim_paths(data_path)``.
+Cloning can reorder or expand the paths in ``SensorRenderSpec.prim_paths``.
+Positions are in meters and quaternions use ``(x, y, z, w)`` order.
+
+.. code-block:: python
+
+   renderer.update_sensor_pose(data_path, positions, orientations)
+
+For cameras, supply the Isaac Lab orientation (+X forward, +Z up). OVRTX converts it to
+the OpenGL camera convention (-Z forward, +Y up). For lidars, supply the mount's world
+orientation so the scan rays follow its authored axes. To migrate from ``update_lidar``,
+keep the same positional arguments. If you passed the path by keyword, rename
+``data_path=`` to ``render_data=``.
 
 Simulation-owned stages
 -----------------------
