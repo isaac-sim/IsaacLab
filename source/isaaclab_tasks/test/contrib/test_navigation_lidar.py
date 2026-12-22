@@ -11,9 +11,19 @@ import torch
 
 from isaaclab.app import launch_simulation
 from isaaclab.test.utils import DeviceScope, test_devices
+from isaaclab.utils import validate
 
 from isaaclab_tasks.contrib.navigation.config.primitive_base.policy import GapFollower
-from isaaclab_tasks.utils import parse_env_cfg
+from isaaclab_tasks.utils import parse_env_cfg, resolve_task_config
+
+
+def test_default_navigation_agent_uses_only_the_scan():
+    """Train and play must resolve the agent without requiring privileged critic observations."""
+    task = "IsaacContrib-Navigation-Lidar"
+    library = gym.spec(task).kwargs["default_agent"]
+    _, agent_cfg = resolve_task_config(task, f"{library}_cfg_entry_point", overrides=[])
+    validate(agent_cfg)
+    assert agent_cfg.obs_groups == {"actor": ["policy"], "critic": ["policy"]}
 
 
 def test_gap_follower_brakes_and_turns_away_from_obstructions():

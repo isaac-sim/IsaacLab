@@ -116,11 +116,14 @@ Navigate a warehouse with lidar
 -------------------------------
 
 In ``IsaacContrib-Navigation-Lidar``, a mobile base steers around six staggered obstacles
-between storage racks. Its only policy observation is the latest horizontal scan. No trained
-policy, map, or waypoints are needed. Run this example from the repository root on a CUDA
-device with OvPhysX and OvRTX.
+between storage racks. Both the scripted controller and the trainable policy use only the
+latest horizontal scan, with no map or waypoints. Run the commands below from the repository
+root on a CUDA device with OvPhysX and OvRTX.
 
-To watch the robot, open the Newton OpenGL viewer and select **Camera Source → Tracking Camera**.
+Run the scripted controller
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``GapFollower`` demo needs no checkpoint. In the Newton OpenGL viewer, select **Camera Source → Tracking Camera**.
 The overview shows the layout. The tracking view follows the robot, and red dots mark actual
 lidar hits. The robot starts a new pass when it reaches the loading bay.
 
@@ -150,6 +153,37 @@ Run the same course with 1,024 robots in parallel (the default batch size):
 .. code-block:: bash
 
    uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1024 --num_steps 64
+
+Train and evaluate a neural policy
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The task's default agent uses RSL-RL PPO. The actor and critic each normalize the same 360 ranges
+and process them with two 128-unit hidden layers. The actor commands forward speed and yaw rate.
+PPO learns from forward progress and penalties for collisions and leaving the aisle, without
+demonstrations from ``GapFollower``.
+
+Train headlessly with 32 control steps per environment per update. Checkpoints and TensorBoard
+logs go under ``logs/rsl_rl/warehouse_lidar/``.
+
+.. code-block:: bash
+
+   uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar --num_envs 512 --max_iterations 400 --seed 42
+
+Compare the learned policy with the scripted controller from the same starting pose. Replace
+``latest`` with a checkpoint path to select a specific run.
+
+.. code-block:: bash
+
+   uv run --extra ov isaaclab play --task IsaacContrib-Navigation-Lidar --checkpoint latest --num_envs 32 --seed 42 --deterministic --evaluate
+   uv run --extra ov python scripts/environments/lidar_navigation.py --num_envs 32 --evaluate --deterministic env.seed=42
+
+Both commands score only the first episode of each robot, up to 900 steps (30 seconds).
+Compare ``reached_bay`` as well as ``collision``, ``left_aisle`` and ``time_out``:
+a robot can avoid collisions by stopping short of the 22 m finish. The environments repeat
+the same warehouse layout, so this comparison does not test generalization to new courses.
+
+To watch the learned policy, replace ``--evaluate`` in the ``play`` command with
+``--viz newton --real-time`` and set ``--num_envs 1``.
 
 Run the Cartpole lidar example
 ------------------------------
