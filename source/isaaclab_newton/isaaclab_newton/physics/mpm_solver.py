@@ -71,8 +71,6 @@ def _make_solver_config(solver_cfg: MPMSolverCfg, scene_prim: Usd.Prim | None = 
         "strain_basis": solver_cfg.strain_basis,
         "velocity_basis": solver_cfg.velocity_basis,
     }
-    if hasattr(SolverImplicitMPM.Config, "preserve_sparse_status_on_reset"):
-        values["preserve_sparse_status_on_reset"] = True
     if scene_prim is None:
         return SolverImplicitMPM.Config(**values)
 
@@ -199,7 +197,11 @@ def mpm_solver_config(cfg: MPMSolverCfg) -> SolverImplicitMPM.Config:
     if sim is not None:
         scene_prim = sim.stage.GetPrimAtPath(sim.cfg.physics_prim_path)
         _author_mpm_scene_config(scene_prim, cfg)
-    return _make_solver_config(cfg, scene_prim)
+    config = _make_solver_config(cfg, scene_prim)
+    # Error reporting is an execution policy independent of how the scene was authored.
+    if hasattr(config, "preserve_sparse_status_on_reset"):
+        config.preserve_sparse_status_on_reset = True
+    return config
 
 
 class MPMSolver(NewtonSolver):
