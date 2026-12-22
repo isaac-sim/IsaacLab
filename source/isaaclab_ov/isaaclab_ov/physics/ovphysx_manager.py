@@ -326,6 +326,7 @@ class OvPhysxBackend:
         if requested is not None and requested != ovphysx.get_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE):
             ovphysx.set_global_config(GlobalConfigKey.OVD_RECORDING_CAPABLE, requested)
         is_gpu = cfg.device.startswith("cuda:")
+        use_direct_gpu_key = is_gpu and hasattr(ovphysx.ConfigKey, "DIRECT_GPU")
         carbonite_overrides = {
             "/physics/physxDispatcher": True,
             "/physics/updateToUsd": False,
@@ -334,7 +335,10 @@ class OvPhysxBackend:
             "/ovphysx/clone/useEnvIds": is_gpu and cfg.use_environment_ids,
         }
         if is_gpu:
-            carbonite_overrides.update({"/physics/suppressReadback": True, "/physics/suppressFabricUpdate": True})
+            carbonite_overrides["/physics/suppressFabricUpdate"] = True
+            # Runtimes with a per-instance DirectGPU key reject the raw override at construction.
+            if not use_direct_gpu_key:
+                carbonite_overrides["/physics/suppressReadback"] = True
 
         cache_in_config = hasattr(ovphysx.PhysXConfig, "cooked_collider_cache_dir")
         cache_key = GlobalConfigKey.COOKED_COLLIDER_CACHE_DIRECTORY
@@ -359,6 +363,12 @@ class OvPhysxBackend:
             config=config,
             active_cuda_gpus=cfg.device.removeprefix("cuda:") if is_gpu else None,
         )
+        try:
+            if use_direct_gpu_key:
+                self.physx.set_config(ovphysx.ConfigKey.DIRECT_GPU, True)
+        except BaseException:
+            self.physx.destroy()
+            raise
         self.scene = scene
         self.owns_scene = scene is None
         self.stage: Any = None
