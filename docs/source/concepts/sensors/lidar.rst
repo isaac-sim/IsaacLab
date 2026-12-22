@@ -116,9 +116,10 @@ Navigate a warehouse with lidar
 -------------------------------
 
 In ``IsaacContrib-Navigation-Lidar``, a mobile base steers around six staggered obstacles
-between storage racks. Both the scripted controller and the trainable policy use only the
-latest horizontal scan, with no map or waypoints. Run the commands below from the repository
-root on a CUDA device with OvPhysX and OvRTX.
+between storage racks. The roof-mounted lidar moves with the base. Both the scripted
+controller and the trainable policy use only the latest horizontal scan, with no map or
+waypoints. Run the commands below from the repository root on a CUDA device with OvPhysX
+and OvRTX.
 
 Run the scripted controller
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -135,11 +136,15 @@ lidar hits. The robot starts a new pass when it reaches the loading bay.
    :alt: A mobile base passing a pallet with lidar hits on the warehouse racks and barriers.
    :width: 100%
 
-The roof-mounted lidar fires 360 rays at 1° intervals, starting straight ahead. Each control
-step produces one scan per environment. The ``policy`` tensor has shape ``(num_envs, 360)``
-and holds distances in meters. A miss stays invalid in the point cloud but gives the controller
-8 m of free space, the sensor's maximum range. The controller compares paths wide enough for
-the base, favors forward travel, and slows down as clearance decreases.
+Each control step produces one sensor-frame scan per environment. The ``policy`` tensor has
+shape ``(num_envs, 360)`` and holds distances in meters, one per degree of azimuth starting
+straight ahead. A miss stays invalid in the point cloud but gives the controller 8 m of free
+space, the sensor's maximum range. Keep ``instant_lidar=True`` and the full, ordered scan
+when overriding sensor settings.
+
+The controller slows down near obstacles. If a close hit blocks every candidate path, it
+can pivot toward the more open side. The task checks a 0.42 m radius around the base against
+the rack and obstacle footprints instead of relying on physics contacts with the visual meshes.
 
 Run a short headless check with two robots. The script reports the front, left, and right
 ranges and the resulting speed and turn commands for robot zero:
@@ -164,11 +169,12 @@ than a stop. The second output is the mean yaw rate in rad/s. During training, P
 around these means and the drive enforces the physical limits. The scripted controller still
 sends speed and yaw rate directly.
 
-PPO learns without demonstrations. The task rewards progress along the aisle and penalizes
-collisions and aisle departures. Stopping or spinning in place costs 0.2 reward per second.
-This cost decreases linearly to zero at 0.2 m/s of progress and does not apply on a termination.
-Reaching the 22 m bay earns a one-time **+10** bonus unless the robot also collides, leaves
-the aisle, or times out on that step.
+PPO learns without demonstrations. The task rewards net progress along the aisle over each
+control step. Stopping or spinning in place costs 0.2 reward per second. This cost decreases
+linearly to zero at 0.2 m/s of progress and does not apply on a termination.
+Collisions and aisle departures incur penalties even on the last allowed step. A timeout
+alone incurs no failure penalty. Reaching the 22 m bay earns a one-time **+10** bonus unless
+the robot also collides, leaves the aisle, or times out on that step.
 
 The default command trains headlessly with 1,024 environments, 32 control steps per rollout
 and 400 PPO updates. Omitting ``--seed`` uses the agent's default seed (42).
@@ -192,8 +198,13 @@ Compare the learned and scripted controllers from the same starting pose:
    uv run --extra ov python scripts/environments/lidar_navigation.py --num_envs 32 --evaluate --deterministic env.seed=42
 
 Both commands score only the first episode of each robot, up to 900 steps (30 seconds).
-Count ``reached_bay`` as a clean finish only without ``collision``, ``left_aisle`` or ``time_out``.
-To compare returns with the original progress and failure rewards, append
+The reported percentages count each termination condition independently. A robot can
+trigger ``reached_bay`` and ``time_out`` on the same step, so the percentages can sum to
+more than 100% and do not generally give a clean-arrival rate. Without ``--evaluate``, the
+scripted demo counts only clean finishes in ``Arrivals`` across all episodes in the rollout.
+Use ``--real-time`` only for rollouts.
+
+To compare returns using only progress and failure rewards, append
 ``env.rewards.stall.weight=0.0 env.rewards.arrival.weight=0.0`` to both commands.
 The environments repeat the same warehouse layout, so this comparison does not test
 generalization to new courses.
