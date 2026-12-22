@@ -271,19 +271,20 @@ adds a hard post-step correction for particles that remain inside colliders;
 use it only when that geometric correction is intentional, and not as a
 substitute for valid initial states, collision geometry, or a stable timestep.
 
-CUDA graph capture
-^^^^^^^^^^^^^^^^^^
-
-CUDA graph capture of the MPM step requires a positive cell capacity.
 Set either ``max_active_cell_count`` for the entire simulation or
 ``max_active_cells_per_world`` for each world. Leave the other field at
 ``-1``. The solver multiplies the per-world value by the world count at
 build time to size the shared allocation.
 
-Capture supports the following grid configurations.
+CUDA graph capture
+^^^^^^^^^^^^^^^^^^
 
-* A ``"fixed"`` grid.
-* A ``"sparse"`` grid with ``grid_padding=0`` and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
+CUDA graph capture of the MPM step is available only when the grid has
+capture-stable storage:
+
+* a ``"fixed"`` grid with a positive ``max_active_cell_count``; or
+* a ``"sparse"`` grid with a positive ``max_active_cell_count``,
+  ``grid_padding=0``, and a ``"Q1"`` or ``"B2"`` velocity basis. The strain basis must
   start with ``"pic"`` or be one of ``"P0"``, ``"P1d"``, ``"Q1d"``, or
   ``"Q1"``. The collider basis must start with ``"pic"`` or be one of
   ``"Q1"``, ``"S2"``, or ``"S3"``.
@@ -293,19 +294,27 @@ Dense grids and unbounded grids run without capture.
 Resets
 ^^^^^^
 
-For independent grids (``separate_worlds=True``), Newton resets solver
-history in the selected worlds after forward kinematics. This gives each
-collider its new pose before the next step. Writing particle state also
-resets strain, stress and plastic deformation in those worlds. Franka Pour
-uses this path when MDP2 commits a reset. A single MPM world resets outside
-CUDA graphs.
+Writing positions or velocities through an :class:`~isaaclab_newton.assets.MPMObject`
+schedules a reset of particle history for the affected Newton worlds.
+The next forward pass applies pending joint writes before Newton records
+collider poses and restarts strain, stress and plastic history. A rigid-only
+write preserves particle strain. Multiple writes before a forward pass
+accumulate their world selections. A partial asset view selects the worlds
+that own its particles, regardless of view row order.
 
-A standalone MPM solver with several worlds on one grid retains their
-history across automatic resets. A coupler passes the reset mask to every
-entry. If a coupled MPM entry stores strain or collider warm starts on the
-grid, use ``separate_worlds=True`` for multi-world runs. Only entries with
-both ``strain_basis`` and ``collider_basis`` set to particle bases such as
-``"pic27"`` can share a grid across worlds in a coupler.
+Use ``separate_worlds=True`` for independent grid-backed resets. On a shared
+multi-world grid, a standalone solver keeps its history unless both strain
+and collider bases are particle-based (for example, ``"pic27"``). A coupler
+must be able to reset every entry with a world mask and rejects shared grids
+with grid-backed warm starts. In a single world the solver promotes a selected
+local world to a full reset. This reads the mask on the host, so MDP2 runs
+the reset outside the captured physics step.
+
+Franka Pour and UR10 Particle Push use these asset writes. If a task writes
+Newton state arrays directly, or needs to restart particle history after
+writing only rigid state, call :func:`~isaaclab_newton.physics.reset_mpm_solver_state`
+after applying forward kinematics. Check for sparse-grid overflow before
+resetting because a valid reset clears Newton's accumulated error status.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material
 references and adjust stiffness, cohesion, friction, and hardening on a

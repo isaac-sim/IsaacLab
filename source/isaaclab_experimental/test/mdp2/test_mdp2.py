@@ -10,7 +10,6 @@ import math
 import threading
 import time
 from collections.abc import Collection
-from functools import partial
 
 import pytest
 import torch
@@ -2067,21 +2066,91 @@ def test_declarative_task_observation_layout():
 
 
 @pytest.mark.parametrize(
-    "use",
+    ("use", "explicit"),
     [
-        mdp2.uses.joint_pos_rel,
-        mdp2.uses.joint_vel_rel,
-        partial(mdp2.uses.joint_pos_target_l2, target=0.0),
-        mdp2.uses.joint_vel_l1,
-        partial(mdp2.uses.joint_pos_out_of_bounds, bounds=(-1.0, 1.0)),
-        partial(mdp2.uses.reset_joints, position_range=(0.0, 0.0), velocity_range=(0.0, 0.0)),
+        (
+            mdp2.mdp.joint_pos_rel(robot, scale=2.0),
+            mdp2.Observation(
+                mdp2.mdp.joint_pos_rel,
+                inputs={
+                    "joint_pos": robot.joint_pos,
+                    "default_joint_pos": robot.default_joint_pos,
+                    "joint_ids": robot.joints(".*"),
+                },
+                scale=2.0,
+            ),
+        ),
+        (
+            mdp2.mdp.is_alive(weight=0.5),
+            mdp2.Reward(mdp2.mdp.is_alive, inputs={"terminated": mdp2.terminated}, weight=0.5),
+        ),
+        (
+            mdp2.mdp.joint_pos_target_l2(robot.joints("a"), 0.3, weight=-1.0),
+            mdp2.Reward(
+                mdp2.mdp.joint_pos_target_l2,
+                inputs={"joint_pos": robot.joint_pos, "joint_ids": robot.joints("a")},
+                params={"target": 0.3},
+                weight=-1.0,
+            ),
+        ),
+        (
+            mdp2.mdp.reset_joints(robot.joints("a"), offset=((0.1, 0.1), (0.0, 0.0))),
+            mdp2.Event(
+                mdp2.mdp.reset_joints,
+                inputs={
+                    "default_joint_pos": robot.default_joint_pos,
+                    "default_joint_vel": robot.default_joint_vel,
+                    "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                    "soft_joint_vel_limits": robot.soft_joint_vel_limits,
+                    "joint_ids": robot.joints("a"),
+                },
+                outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
+                params={"offset": ((0.1, 0.1), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
+            ),
+        ),
     ],
 )
-def test_uses_select_every_joint_of_an_entity(use):
-    """A use constructor given an entity binds the same fields as given all of its joints, and rejects bodies."""
-    assert use(robot) == use(robot.joints(".*"))
-    with pytest.raises(ValueError, match="Expected joints"):
-        use(robot.bodies(".*"))
+def test_typed_terms_bind_as_explicit_uses(use, explicit):
+    """Calling a typed term gives the use that binds its inputs explicitly: an entity selects all of its joints, MDP
+    fields bind by name, other arguments set the use or the term's params, and an event writes its outputs."""
+    assert use == explicit
+
+
+def test_typed_terms_reject_wrong_selections_and_arguments():
+    """A typed term rejects a selection of another dimension, a second selection, and an argument it has no use for."""
+    with pytest.raises(ValueError, match="expects joints"):
+        mdp2.mdp.joint_vel_l1(robot.bodies(".*"))
+
+    @mdp2.typed_term(torch=lambda root_link_pose_w, root_com_vel_w: root_link_pose_w[:, 2] - root_com_vel_w[:, 2])
+    def lift(drone: mdp2.Entity, payload: mdp2.Entity) -> mdp2.Reward: ...
+
+    with pytest.raises(TypeError, match="selects one entity"):
+        lift(mdp2.Entity("drone"), mdp2.Entity("payload"))
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        mdp2.mdp.joint_vel_l1(robot, noise=mdp2.UniformNoise(-1.0, 1.0))
+
+
+def test_typed_term_signature_holds_the_defaults():
+    """The defaults of a typed term's signature apply when its arguments are left out, and to explicit uses."""
+
+    @mdp2.typed_term(torch=lambda joint_vel, threshold: (joint_vel.abs() > threshold).float().sum(-1))
+    def fast(entity: mdp2.Entity, threshold: float = 1.0, *, weight: float = 2.0) -> mdp2.Reward: ...
+
+    assert fast(robot) == mdp2.Reward(
+        fast, inputs={"joint_vel": robot.joint_vel}, params={"threshold": 1.0}, weight=2.0
+    )
+    assert fast.params == {"threshold": 1.0}
+
+
+def test_typed_term_rejects_a_subset_its_hook_ignores():
+    """A subset needs a hook that takes the indices of its elements; otherwise the term reads every element."""
+
+    @mdp2.typed_term(torch=lambda joint_vel: joint_vel.abs().sum(-1))
+    def speed(joints: mdp2.Entity | mdp2.SubsetSelector) -> mdp2.Reward: ...
+
+    assert speed(robot).inputs == {"joint_vel": robot.joint_vel}
+    with pytest.raises(TypeError, match="reads every element"):
+        speed(robot.joints("left"))
 
 
 def test_compose_merges_tasks_in_order():

@@ -172,30 +172,6 @@ def implicit_mpm_solvers(solver: SolverBase | None) -> tuple[SolverImplicitMPM, 
     )
 
 
-class MPMWorldReset:
-    """Reset a solver holding implicit MPM, alone or as a coupled entry, in the worlds of a ``(world_count + 1,)``
-    mask.
-
-    A one-world grid has no per-world partition for grid-backed warm starts, so selecting its world resets the whole
-    solver. That reset reads the mask and synchronizes, so a graph cannot record it.
-    """
-
-    def __init__(self, solver: SolverBase, model: Model):
-        self.solver = solver
-        self.capturable = model.world_count > 1
-        """Whether a graph can record the reset."""
-
-    def __call__(self, state: State, world_mask: wp.array | None, flags: StateFlags | int) -> None:
-        """Reset the history of ``flags`` in the masked worlds, see :meth:`~newton.solvers.SolverBase.reset`. The
-        initial forward kinematics of a new solver, without a mask, resets nothing."""
-        if world_mask is None:
-            return
-        if self.capturable:
-            self.solver.reset(state, world_mask=world_mask, flags=flags)
-        elif world_mask.numpy()[0]:
-            self.solver.reset(state, world_mask=None, flags=flags)
-
-
 def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
     """Return whether an implicit-MPM solver satisfies Newton's capture contract."""
     if solver.grid_type == "fixed":
@@ -260,20 +236,27 @@ class MPMSolver(NewtonSolver):
             return "uses MPMSolverCfg and must set in_place=True"
         return None
 
-    def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
-        """Construct implicit MPM from the configuration authored on the active physics scene."""
-        cfg = self.cfg
+    def __init__(
+        self,
+        cfg: MPMSolverCfg,
+        model: Model,
+        mode: wp.DeterministicMode,
+        env_template: str | None = None,
+        collision_args: dict | None = None,
+    ) -> None:
+        """Resolve grid capacity before building the native solver, including custom MPM drivers."""
         per_world = cfg.max_active_cells_per_world
         if isinstance(per_world, bool) or not isinstance(per_world, int) or (per_world != -1 and per_world <= 0):
             raise ValueError("max_active_cells_per_world must be -1 or a positive integer.")
         if per_world > 0:
             if cfg.max_active_cell_count != -1:
                 raise ValueError("Set only one of max_active_cells_per_world and max_active_cell_count.")
-            cfg = replace(cfg, max_active_cell_count=per_world * model.world_count)
-        solver = self.solver_class(model, mpm_solver_config(cfg), temporary_store=TemporaryStore())
-        # A grid shared by several worlds cannot restart a subset of them, so it keeps their history.
-        self.world_reset = MPMWorldReset(solver, model) if cfg.separate_worlds or model.world_count == 1 else None
-        return solver
+            cfg = replace(cfg, max_active_cells_per_world=-1, max_active_cell_count=per_world * model.world_count)
+        super().__init__(cfg, model, mode, env_template, collision_args)
+
+    def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
+        """Construct implicit MPM from the configuration authored on the active physics scene."""
+        return self.solver_class(model, mpm_solver_config(self.cfg), temporary_store=TemporaryStore())
 
     def applies_body_forces(self) -> bool:
         return False
@@ -304,25 +287,25 @@ class MPMSolver(NewtonSolver):
         if self.cfg.project_outside_colliders:
             self.native.project_outside(state_out, state_out, dt)
 
+    @property
+    def reset_after_fk(self) -> bool:
+        return True
+
     def supports_reset_capture(self) -> bool:
-        return self.world_reset is None or self.world_reset.capturable
+        return self.native.model.world_count > 1
+
+    def _supports_masked_reset(self) -> bool:
+        # A shared grid with grid-backed history can only be reset as a whole.
+        return self.native.model.world_count == 1 or self.cfg.separate_worlds or _particle_bases(self.cfg)
 
     def reset(self, state: State, world_mask: wp.array) -> None:
-        """Defer the reset to :meth:`eval_fk`, after which the colliders hold their authored poses."""
-
-    def eval_fk(self, state: State, world_mask: wp.array | None, fk_mask: wp.array | None) -> None:
-        """Update body poses, then restart the warm starts and collider history of the masked worlds.
-
-        A grid that :attr:`~MPMSolverCfg.separate_worlds` does not split keeps the history of several worlds.
-        """
-        super().eval_fk(state, world_mask, fk_mask)
-        if self.world_reset is not None:
-            self.world_reset(state, world_mask, 0)
+        """Refresh collider poses after FK without erasing particle strain."""
+        if world_mask is not None and self._supports_masked_reset():
+            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, 0)
 
     def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
-        """Restart the strain, stress and plastic history of the particles of the masked worlds."""
-        if self.world_reset is not None:
-            self.world_reset(state, world_mask, StateFlags.PARTICLE)
+        if self._supports_masked_reset():
+            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
         """Raise sparse-grid rebuild failures, which an eager rebuild records without raising, after every step."""
@@ -357,21 +340,37 @@ def reset_mpm_solver_state(
         raise RuntimeError("An implicit MPM solver is not initialized; cannot reset solver state.")
     model = backend.model
 
+    candidates = (state,) if state is not None else (backend.state_1, backend.state_0)
+    states = list({id(candidate): candidate for candidate in candidates if candidate is not None}.values())
+    if not states:
+        raise RuntimeError("Newton state is not initialized; provide an explicit state to reset.")
+    _reset_mpm_worlds(solver, model.world_count, states, world_mask, flags)
+
+
+def _particle_bases(cfg: MPMSolverCfg) -> bool:
+    """Whether both warm starts live on particles and can be cleared on a shared grid."""
+    return cfg.collider_basis.startswith("pic") and cfg.strain_basis.startswith("pic")
+
+
+def _reset_mpm_worlds(
+    solver: SolverBase,
+    world_count: int,
+    states: tuple[State, ...] | list[State],
+    world_mask: wp.array | None,
+    flags: StateFlags | int | None,
+) -> None:
+    """Use Newton's canonical mask, promoting a selected single local world to a full grid reset."""
     reset_mask = world_mask
     if world_mask is not None:
-        expected_shape = (model.world_count + 1,)
+        expected_shape = (world_count + 1,)
         if world_mask.shape != expected_shape:
             raise ValueError(f"world_mask must have shape {expected_shape}; got {world_mask.shape}.")
-        if model.world_count == 1:
+        if world_count == 1:
             selected = world_mask.numpy()
             if not selected.any():
                 return
             if selected[0] and not selected[-1]:
                 reset_mask = None
 
-    candidates = (state,) if state is not None else (backend.state_1, backend.state_0)
-    states = list({id(candidate): candidate for candidate in candidates if candidate is not None}.values())
-    if not states:
-        raise RuntimeError("Newton state is not initialized; provide an explicit state to reset.")
     for candidate in states:
         solver.reset(candidate, world_mask=reset_mask, flags=flags)

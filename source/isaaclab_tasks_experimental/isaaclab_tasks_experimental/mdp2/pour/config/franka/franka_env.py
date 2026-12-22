@@ -166,7 +166,17 @@ class FrankaPourEnv(MDP2RLEnv):
 
     cfg: FrankaPourEnvCfg
 
+    def _after_evaluate(self) -> None:
+        """Keep failed episodes finite for the learner after evaluating the original state."""
+        super()._after_evaluate()
+        if self.final_observations:
+            for buffer in self.transition.final_observations.values():
+                buffer.torch.nan_to_num_(nan=0.0, posinf=0.0, neginf=0.0)
+
     def _init_sim(self) -> None:
+        fraction = self.cfg.task.commands.target.params["fraction"]
+        if not 0.0 < fraction <= 1.0:
+            raise ValueError("The target delivery fraction must be in (0, 1].")
         # The particle lattice is cup-local. Apply pose overrides before Newton spawns it.
         cup = self.cfg.scene.source_cup.init_state
         media = self.cfg.scene.media.init_state

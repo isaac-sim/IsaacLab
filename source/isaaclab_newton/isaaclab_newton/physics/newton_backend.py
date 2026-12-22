@@ -442,21 +442,20 @@ class NewtonBackend:
         self._non_finite_worlds = TimestampedBuffer(wp.zeros(self.model.world_count, dtype=wp.bool, device=self.device))
         self.fk_mask = wp.zeros(self.model.articulation_count, dtype=wp.bool, device=self.device)
         """Articulations whose forward kinematics must be evaluated."""
-        self.particle_world_mask = wp.zeros(self.model.world_count + 1, dtype=wp.bool, device=self.device)
-        """Worlds whose particle state was authored, in the layout of :attr:`world_mask`."""
-        self.particles_authored = False
-        """Whether :attr:`particle_world_mask` flags worlds whose solver particle history must restart."""
+        self.particle_world_mask = (
+            wp.zeros(self.model.world_count + 1, dtype=wp.bool, device=self.device)
+            if self.model.particle_count
+            else None
+        )
+        """Worlds with authored MPM particles, independent of worlds with rigid writes."""
+        self.particles_dirty = False
+        self._recording_graph = False
+        self._replay_kinematics = False
+        self._replay_particles = False
         self.kinematics_dirty = False
         """Whether joint coordinates changed since the last forward kinematics."""
         self.transforms_may_change_on_graph_replay = False
-        """Whether state was written inside an outer graph capture, whose replays then bypass host invalidation."""
-        self.replays_leave_kinematics_pending = False
-        """Whether a graph records state writes but not the :meth:`forward` that applies them, so each replay leaves
-        solver reset and FK pending and :meth:`forward` always runs outside capture."""
-        self.replays_leave_particles_pending = False
-        """Whether a graph can replay particle writes without resetting their history."""
-        self._captured_writes_unapplied = False
-        """Whether the graph being recorded wrote state since it last recorded :meth:`forward`."""
+        """Whether outer graph replay can publish a new state without calling a Python writer."""
         self.model_changes: set[int] = set()
         """Model-property categories to notify the solver of at the next step."""
         self.warned_model_changes: set[int] = set()
@@ -522,7 +521,7 @@ class NewtonBackend:
             self.contact_sensors, self.imu_sensors = {}, []
             self.pre_actuator_callbacks, self.post_actuator_callbacks = [], []
             self.state_force_callbacks, self.post_step_callbacks, self.solver_init_callbacks = [], [], []
-            self.world_mask = self.fk_mask = self._non_finite_worlds = None
+            self.world_mask = self.particle_world_mask = self.fk_mask = self._non_finite_worlds = None
 
     def init_solver(
         self,
@@ -584,12 +583,37 @@ class NewtonBackend:
         self.capture = None
         if self.cfg.use_cuda_graph:
             if ops.supports_capture():
-                self.capture = partial(capture_graph, self.device)
+                self.capture = self._capture_graph
             else:
                 logger.warning(
                     "%s cannot be captured in its current configuration; using eager execution.", type(solver).__name__
                 )
         self.invalidate_graph()
+
+    def _capture_graph(self, fn: Callable[[], None]) -> wp.Graph:
+        """Remember the work left by each graph independently of eager writes and other recordings.
+
+        A forward recorded after a write consumes that write on every replay. A graph ending in a write
+        needs the next forward to inspect the device masks even when no Python writer ran.
+        """
+        eager_fk, eager_particles = self.kinematics_dirty, self.particles_dirty
+        self.kinematics_dirty = self.particles_dirty = False
+        self._recording_graph = True
+        try:
+            graph = capture_graph(self.device, fn)
+            self._replay_kinematics |= self.kinematics_dirty
+            self._replay_particles |= self.particles_dirty
+            return graph
+        finally:
+            self._recording_graph = False
+            self.kinematics_dirty, self.particles_dirty = eager_fk, eager_particles
+
+    def invalidate_particle_state(self) -> None:
+        """Schedule history reset for the worlds flagged by MPM asset writes."""
+        self.particles_dirty = True
+        if not self._recording_graph and self.device.is_capturing:
+            # External captures have no end callback. Conservatively consume their masks on each forward.
+            self._replay_particles = True
 
     def invalidate_fk(
         self,
@@ -609,7 +633,9 @@ class NewtonBackend:
             articulation_mask: View-local articulations to flag. None selects every articulation of the view.
             consume_mask: Clear the flagged env_mask entries after reading them. Caller masks are otherwise unchanged.
         """
-        self._request_forward()
+        self.kinematics_dirty = True
+        if not self._recording_graph and self.device.is_capturing:
+            self._replay_kinematics = True
         if env_mask is None or articulation_ids is None:
             self.world_mask[: self.model.world_count].fill_(True)
             self.fk_mask.fill_(True)
@@ -629,7 +655,9 @@ class NewtonBackend:
             env_mask: Environments to flag, shaped (world_count,). None selects every world.
             consume_mask: Clear the flagged env_mask entries after reading them.
         """
-        self._request_forward()
+        self.kinematics_dirty = True
+        if not self._recording_graph and self.device.is_capturing:
+            self._replay_kinematics = True
         if env_mask is None:
             self.world_mask[: self.model.world_count].fill_(True)
             return
@@ -641,62 +669,33 @@ class NewtonBackend:
             device=self.device,
         )
 
-    def invalidate_particle_state(self, env_mask: wp.array | None = None, *, consume_mask: bool = False) -> None:
-        """Schedule a restart of the solver's particle history, such as MPM strain, in the masked worlds.
-
-        Args:
-            env_mask: Environments to flag, shaped (world_count,). None selects every world.
-            consume_mask: Clear the flagged env_mask entries after reading them.
-        """
-        self._request_forward()
-        self.particles_authored = True
-        if env_mask is None:
-            self.particle_world_mask[: self.model.world_count].fill_(True)
-            return
-        wp.launch(
-            _flag_worlds,
-            dim=env_mask.shape[0],
-            inputs=[env_mask, consume_mask],
-            outputs=[self.particle_world_mask],
-            device=self.device,
-        )
-
-    def _request_forward(self) -> None:
-        """Request solver reset and FK at the next :meth:`forward`, also in each replay of a graph being recorded."""
-        self.kinematics_dirty = True
-        if self.device.is_capturing:
-            self._captured_writes_unapplied = True
-
     def forward(self) -> None:
-        """Reset solver internals and evaluate FK for the flagged worlds and articulations, restart the particle
-        history of the worlds with authored particles, then clear the flags.
-
-        A graph that records state writes also records the :meth:`forward` that follows them, which then runs in each
-        replay. Only graphs that end with unapplied writes make every later :meth:`forward` run.
-        """
+        """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags."""
         self.notify_model_changes()
-        capturing = bool(self.device.is_capturing)
-        if not capturing and self._captured_writes_unapplied:
-            self.replays_leave_kinematics_pending = True
-            # Replays set the device mask again without calling invalidate_particle_state on the host.
-            self.replays_leave_particles_pending |= self.particles_authored
-            self._captured_writes_unapplied = False
-        if not (self.kinematics_dirty or self.replays_leave_kinematics_pending):
+        rigid = self.kinematics_dirty or self._replay_kinematics
+        particles = self.particles_dirty or self._replay_particles
+        if not (rigid or particles):
+            # A replay that applied its own writes still invalidates the cached nonfinite-state scan.
+            if self.transforms_may_change_on_graph_replay:
+                self.timestamp += 1
             return
         ops, state = self.solver_ops, self.state_0
         if ops is None:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
-        ops.reset(state, self.world_mask)
-        ops.eval_fk(state, self.world_mask, self.fk_mask)
-        if self.particles_authored or self.replays_leave_particles_pending:
+        if rigid:
+            after_fk = ops.reset_after_fk
+            if not after_fk:
+                ops.reset(state, self.world_mask)
+            ops.eval_fk(state, self.world_mask, self.fk_mask)
+            if after_fk:
+                ops.reset(state, self.world_mask)
+            self.fk_mask.zero_()
+            self.world_mask.zero_()
+            self.kinematics_dirty = False
+        if particles:
             ops.reset_particle_history(state, self.particle_world_mask)
             self.particle_world_mask.zero_()
-            self.particles_authored = False
-        self.fk_mask.zero_()
-        self.world_mask.zero_()
-        self.kinematics_dirty = False
-        if capturing:
-            self._captured_writes_unapplied = False
+            self.particles_dirty = False
         self.timestamp += 1
 
     def notify_model_changes(self) -> None:
@@ -874,7 +873,7 @@ class NewtonBackend:
         CPU MuJoCo has global solver history, so a fault in that history flags every world.
         """
         cache = self._non_finite_worlds
-        if cache.timestamp != self.timestamp:
+        if cache.timestamp != self.timestamp or self.device.is_capturing:
             cache.data.zero_()
             with wp.ScopedDevice(self.device):
                 self.solver_ops.mark_non_finite_worlds(self.state_0, cache.data)

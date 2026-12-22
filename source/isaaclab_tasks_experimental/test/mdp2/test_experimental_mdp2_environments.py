@@ -95,9 +95,9 @@ def test_locomotion_world_configs_must_share_gear_ratios():
     env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
-    energy = env_cfg.task.rewards["energy"]
+    energy = env_cfg.task.rewards.energy
     even_gears = replace(energy, params={**energy.params, "gear_ratio": {".*": 1.0}})
-    even = replace(env_cfg.task, rewards={**env_cfg.task.rewards, "energy": even_gears})
+    even = replace(env_cfg.task, rewards=replace(env_cfg.task.rewards, energy=even_gears))
     env_cfg.task = mdp2.split(authored=env_cfg.task, even=even)
     with pytest.raises(ValueError, match="gear ratios"):
         gym.make(task_name, cfg=env_cfg)
@@ -139,6 +139,7 @@ def test_reset_property_events_replay_in_the_graph_on_newton():
     env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton"])
     env_cfg.sim.device = "cuda:0"
     env_cfg.scene.num_envs = 4
+    env_cfg.task = env_cfg.task.to_task_cfg()
     names = ("robot_physics_material", "object_physics_inertia", "object_scale_mass")
     events = {name: replace(env_cfg.task.events[name], mode=mdp2.EventMode.RESET) for name in names}
     # The inertias change through their own event only.
@@ -183,11 +184,11 @@ def test_materials_are_drawn_per_shape_from_the_whole_range_without_buckets_on_n
     env_cfg.scene.num_envs = 4
     robot = mdp2.Entity("robot")
     event = replace(
-        env_cfg.task.events["robot_physics_material"],
+        env_cfg.task.events.robot_physics_material,
         inputs={"asset": robot, "body_ids": robot.bodies("panda_link[0-7]")},
         params={"friction_range": (0.5, 1.0), "restitution_range": (0.0, 0.0), "num_buckets": None},
     )
-    env_cfg.task = replace(env_cfg.task, events={**env_cfg.task.events, "robot_physics_material": event})
+    env_cfg.task.events.robot_physics_material = event
     env = gym.make(task_name, cfg=env_cfg)
     try:
         env.reset(seed=0)
@@ -316,10 +317,12 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
         pose = env.scene_data.data("source_cup", "root_link_pose_w").torch
         pose[3, 0] = float("nan")
         pose[4, 3] = float("nan")
+        env.scene_data.data("robot", "joint_pos").torch[5, -1] = float("nan")
+        env.scene_data.data("robot", "joint_vel").torch[6, -1] = float("nan")
 
     name = "IsaacContrib-Franka-Pour-MDP2"
     cfg, _ = resolve_task_config(name, None, overrides=[])
-    cfg.scene.num_envs = 5
+    cfg.scene.num_envs = 7
     cfg.sim.device = "cuda:0"
     cfg.compute_final_obs = True
     cfg.task.events.reset.params["source"] = _pour_starts(4)
@@ -333,15 +336,15 @@ def test_pour_credits_only_safe_delivery_and_refills_ended_worlds():
         assert (obs["policy"][:, 15] == 0.75).all()
         actions = torch.zeros(env.action_space.shape, device=u.device)
         obs, rewards, terminated, truncated, extras = env.step(actions)
-        assert terminated.tolist() == [True, True, False, True, True]
+        assert terminated.tolist() == [True, True, False, True, True, True, True]
         assert not truncated.any()
-        torch.testing.assert_close(rewards, actions.new_tensor([5.0, -1.0, 0.0, -1.0, -1.0]))
+        torch.testing.assert_close(rewards, actions.new_tensor([5.0, -1.0, 0.0, -1.0, -1.0, -1.0, -1.0]))
         assert all(torch.isfinite(value[terminated]).all() for value in extras["final_obs"].values())
         assert [obs[key].shape[1] for key in ("policy", "media", "privileged")] == [62, 22, 1]
         # Ended worlds have fresh source fills. The third still holds half a cup in each bowl.
-        torch.testing.assert_close(obs["media"][terminated, 6:9], actions.new_tensor([[1, 0, 0]]).expand(4, -1))
+        torch.testing.assert_close(obs["media"][terminated, 6:9], actions.new_tensor([[1, 0, 0]]).expand(6, -1))
         torch.testing.assert_close(obs["media"][2, 6:9], actions.new_tensor([0.5, 0.5, 0.0]))
-        assert bank.episode_counts[:5].tolist() == [1, 1, 0, 1, 1]
+        assert bank.episode_counts[:7].tolist() == [1, 1, 0, 1, 1, 1, 1]
         assert bank.success_rate[:2].tolist() == [1.0, 0.0]
 
 

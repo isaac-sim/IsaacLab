@@ -18,7 +18,6 @@ from isaaclab.assets.deformable_object.base_deformable_object import BaseDeforma
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, resolve_ids
 
-from isaaclab_newton.assets import kernels as shared_kernels
 from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
 
 from ..deformable_object.kernels import (
@@ -27,7 +26,7 @@ from ..deformable_object.kernels import (
     scatter_particles,
     vec6f,
 )
-from .kernels import scatter_density
+from .kernels import flag_particle_worlds, scatter_density
 from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
@@ -166,7 +165,7 @@ class MPMObject(BaseDeformableObject):
         self,
         *,
         material: dict[str, torch.Tensor | wp.array | ProxyArray],
-        env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
+        env_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
     ) -> None:
         """Set particle material properties using compact rows in environment index order.
 
@@ -178,7 +177,7 @@ class MPMObject(BaseDeformableObject):
             env_ids: Environment indices. Defaults to all environments.
 
         Raises:
-            ValueError: An unknown material name was supplied. No fields are written.
+            ValueError: A field name is unknown or its array is on the wrong device. No fields are written.
         """
         self._set_material(material, self._resolve_env_ids(env_ids))
 
@@ -215,11 +214,16 @@ class MPMObject(BaseDeformableObject):
                 outputs=[getattr(state, target) for target in targets],
                 device=self.device,
             )
-        if selection.dtype == wp.bool:
-            self._backend_manager.invalidate_particle_state(selection)
-            return
-        env_mask = shared_kernels.mask_from_ids(selection, self._ALL_INDICES, self._ALL_ENV_MASK, self._index_env_mask)
-        self._backend_manager.invalidate_particle_state(env_mask, consume_mask=env_mask is self._index_env_mask)
+
+        backend = self._backend_manager.backend
+        wp.launch(
+            flag_particle_worlds,
+            dim=selection.shape[0],
+            inputs=[selection, self._particle_offsets, backend.model.particle_world],
+            outputs=[backend.particle_world_mask],
+            device=self.device,
+        )
+        backend.invalidate_particle_state()
 
     def _set_material(self, material: dict[str, torch.Tensor | wp.array | ProxyArray], selection: wp.array) -> None:
         # Validate the whole request before writing any field.
@@ -230,6 +234,8 @@ class MPMObject(BaseDeformableObject):
                 raise ValueError(f"Unknown MPM material parameter {name!r}; expected one of {MATERIAL_PARAMETERS}.")
             columns = 1 if values.shape[-1] == 1 else self._particles_per_object
             arrays[name] = self._as_warp(values, wp.float32, (rows, columns), name)
+            if arrays[name].device != self._particle_offsets.device:
+                raise ValueError(f"MPM material {name!r} must be on device {self.device}.")
 
         model = self._backend_manager.backend.model
         for name, values in arrays.items():
@@ -250,7 +256,8 @@ class MPMObject(BaseDeformableObject):
             data = data.warp
         self.assert_shape_and_dtype(data, shape, dtype, name)
         if isinstance(data, torch.Tensor):
-            data = wp.from_torch(data.contiguous(), dtype=dtype)
+            # Scalar material columns may be strided. Only vector components need adjacent storage.
+            data = wp.from_torch(data if dtype == wp.float32 else data.contiguous(), dtype=dtype)
         return data
 
     def _initialize_impl(self):
@@ -286,7 +293,6 @@ class MPMObject(BaseDeformableObject):
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self._num_instances,), dtype=wp.bool, device=self.device)
-        self._index_env_mask = wp.zeros((self._num_instances,), dtype=wp.bool, device=self.device)
 
         state = self._backend_manager.backend.state_0
         if state is None or state.particle_q is None or state.particle_qd is None:
@@ -319,7 +325,7 @@ class MPMObject(BaseDeformableObject):
             yield state_1
 
     def _invalidate_caches(self, pos: bool = False, vel: bool = False) -> None:
-        """Invalidate gathered data buffers after a particle write."""
+        """Invalidate gathered data buffers after a particle write and flag the render sync."""
         if pos:
             self._data._nodal_pos_w.timestamp = -1.0
             self._data._root_pos_w.timestamp = -1.0
@@ -327,6 +333,7 @@ class MPMObject(BaseDeformableObject):
             self._data._nodal_vel_w.timestamp = -1.0
             self._data._root_vel_w.timestamp = -1.0
         self._data._nodal_state_w.timestamp = -1.0
+        self._backend_manager._mark_particles_dirty()
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         raise NotImplementedError("Debug visualization is not implemented for MPMObject.")

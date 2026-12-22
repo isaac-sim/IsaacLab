@@ -330,8 +330,8 @@ class ActionsCfg:
 class PolicyCfg:
     """Joint, grasp, and cup state visible to the actor."""
 
-    arm_q = mdp2.uses.joint_pos_rel(arm, scale=0.3)
-    arm_qd = mdp2.uses.joint_vel_rel(arm, scale=0.05)
+    arm_q = mdp.joint_pos_rel(arm, scale=0.3)
+    arm_qd = mdp.joint_vel_rel(arm, scale=0.05)
     time_remaining = mdp2.Observation(
         pour.time_remaining,
         inputs={"episode_length": mdp2.episode_length},

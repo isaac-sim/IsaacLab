@@ -218,7 +218,6 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
     # Exercise every explicit stack-task exclusion plus representative supported and guarded rows.
     expected = {
         "IsaacContrib-NIST-Franka": False,
-        "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow": False,
         "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic": False,
         "IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel": False,
@@ -230,12 +229,9 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor": False,
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow": False,
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0": False,

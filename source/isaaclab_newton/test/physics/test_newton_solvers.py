@@ -42,9 +42,9 @@ from isaaclab_newton.physics import (
 from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
 from isaaclab_newton.physics.newton_builder import register_builder_attributes
-from isaaclab_newton.physics.newton_solver import NewtonSolver, solver_kwargs
+from isaaclab_newton.physics.newton_solver import solver_kwargs
 from isaaclab_newton.test.fixtures.mock_newton import solver_driver
-from newton import ModelBuilder, StateFlags
+from newton import ModelBuilder
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo, SolverXPBD
 
 from isaaclab.sim import SimulationContext
@@ -637,27 +637,13 @@ def test_mpm_step_projects_particles_out_of_colliders_only_when_configured(proje
     assert calls == (["step", "project"] if project_outside else ["step"])
 
 
-@pytest.mark.parametrize(
-    ("separate_worlds", "expected"), [(True, ["fk", 0, StateFlags.PARTICLE]), (False, ["fk"])], ids=["split", "shared"]
-)
-def test_mpm_restarts_history_after_forward_kinematics_unless_worlds_share_the_grid(
-    monkeypatch, separate_worlds, expected
-):
-    """Colliders record their authored poses. A grid that several worlds share keeps their history."""
-    calls = []
-    monkeypatch.setattr(NewtonSolver, "eval_fk", lambda self, state, world_mask, fk_mask: calls.append("fk"))
-    driver = solver_driver(MPMSolver, MPMSolverCfg(separate_worlds=separate_worlds))
-    driver.solver_class = lambda model, config, **kwargs: SimpleNamespace(
-        model=model, reset=lambda state, world_mask, flags: calls.append(flags)
-    )
-    driver.native = driver.build(SimpleNamespace(world_count=2, device=wp.get_device("cpu")), None, None)
-    mask = wp.zeros(3, dtype=wp.bool, device="cpu")
+def test_mpm_keeps_solver_history_on_automatic_resets():
+    """Automatic world resets must not clear shared-grid MPM history; tasks reset it explicitly."""
 
-    driver.reset(None, mask)
-    driver.eval_fk(None, mask, None)
-    driver.reset_particle_history(None, mask)
+    def reject_reset(*args, **kwargs):
+        raise AssertionError("automatic resets must not clear implicit-MPM history")
 
-    assert calls == expected
+    solver_driver(MPMSolver, MPMSolverCfg(), SimpleNamespace(reset=reject_reset)).reset(None, None)
 
 
 @pytest.mark.parametrize(
@@ -690,13 +676,15 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
 
 def test_mpm_scales_the_per_world_cell_capacity_by_the_world_count():
     """A per-world capacity becomes Newton's shared active-cell capacity across every world."""
-    built = []
-    driver = solver_driver(MPMSolver, MPMSolverCfg(max_active_cells_per_world=256))
-    driver.solver_class = lambda model, config, **kwargs: built.append(config)
 
-    driver.build(SimpleNamespace(world_count=7), None, None)
+    class CustomMPM(MPMSolver):
+        def build(self, model, mode, env_template):
+            return self.cfg.max_active_cell_count
 
-    assert built[0].max_active_cell_count == 7 * 256
+    cfg = MPMSolverCfg(max_active_cells_per_world=256)
+    driver = CustomMPM(cfg, SimpleNamespace(world_count=7), wp.DeterministicMode.NOT_GUARANTEED)
+    assert driver.native == 7 * 256
+    assert cfg.max_active_cell_count == -1
 
 
 @pytest.mark.parametrize(
@@ -705,10 +693,8 @@ def test_mpm_scales_the_per_world_cell_capacity_by_the_world_count():
 def test_mpm_rejects_invalid_or_conflicting_per_world_capacity(per_world, total):
     """Reject ambiguous or invalid capacity before creating a Newton solver."""
     cfg = MPMSolverCfg(max_active_cells_per_world=per_world, max_active_cell_count=total)
-    driver = solver_driver(MPMSolver, cfg)
-    driver.solver_class = lambda *args, **kwargs: pytest.fail("Invalid capacity reached Newton.")
     with pytest.raises(ValueError, match="max_active_cells_per_world"):
-        driver.build(SimpleNamespace(world_count=4), None, None)
+        MPMSolver(cfg, SimpleNamespace(world_count=4), wp.DeterministicMode.NOT_GUARANTEED)
 
 
 def test_mpm_checks_sparse_grid_status():

@@ -187,8 +187,7 @@ class NewtonManager(PhysicsManager):
         return self.backend is not None and self.backend.capture is not None
 
     def supports_write_capture(self) -> bool:
-        """Whether a CUDA graph can record the assets' masked state writes: they launch kernels on Newton's state,
-        and the solver records the history reset that follows them."""
+        """Whether a graph can record masked asset writes including the following solver reset."""
         return (
             self.backend is None or self.backend.solver_ops is None or self.backend.solver_ops.supports_reset_capture()
         )
@@ -398,11 +397,6 @@ class NewtonManager(PhysicsManager):
         """Publish directly authored body state; see :meth:`NewtonBackend.invalidate_body_state`."""
         self._mark_transforms_changed()
         self.backend.invalidate_body_state(env_mask, consume_mask=consume_mask)
-
-    def invalidate_particle_state(self, env_mask: wp.array | None = None, *, consume_mask: bool = False) -> None:
-        """Publish authored particle state; see :meth:`NewtonBackend.invalidate_particle_state`."""
-        self._mark_particles_dirty()
-        self.backend.invalidate_particle_state(env_mask, consume_mask=consume_mask)
 
     def start_simulation(self) -> None:
         """Start simulation by finalizing model and initializing state.

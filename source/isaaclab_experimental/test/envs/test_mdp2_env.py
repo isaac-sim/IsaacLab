@@ -30,9 +30,9 @@ from isaaclab_experimental.envs import (
     Step,
     mdp2_env,
 )
-from isaaclab_experimental.mdp2 import mdp, rng, uses
+from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonManager
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
 import isaaclab.sim as sim_utils
@@ -42,7 +42,7 @@ from isaaclab.actuators import (
     ImplicitActuatorCfg,
     RemotizedPDActuatorCfg,
 )
-from isaaclab.actuators.newton import read_group_parameter
+from isaaclab.actuators.newton import NewtonActuatorAdapter, read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
@@ -88,29 +88,27 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
         },
     )
 
-    cart_vel = uses.joint_vel_l1(cart, weight=-0.01)
+    cart_vel = mdp.joint_vel_l1(cart, weight=-0.01)
     if host:
         cart_vel = replace(cart_vel, term=mdp2.Term(torch=host_joint_vel_l1, capturable=False))
     task = mdp2.TaskCfg(
         actions={"joint_effort": mdp2.DirectAction(robot.joint_effort_target, subset=cart, scale=100.0)},
-        observations={
-            "policy": {"joint_pos_rel": uses.joint_pos_rel(robot), "joint_vel_rel": uses.joint_vel_rel(robot)}
-        },
+        observations={"policy": {"joint_pos_rel": mdp.joint_pos_rel(robot), "joint_vel_rel": mdp.joint_vel_rel(robot)}},
         rewards={
-            "alive": uses.is_alive(),
-            "terminating": uses.is_terminated(weight=-2.0),
-            "pole_pos": uses.joint_pos_target_l2(pole, 0.0, weight=-1.0),
+            "alive": mdp.is_alive(),
+            "terminating": mdp.is_terminated(weight=-2.0),
+            "pole_pos": mdp.joint_pos_target_l2(pole, 0.0, weight=-1.0),
             "cart_vel": cart_vel,
-            "pole_vel": uses.joint_vel_l1(pole, weight=-0.005),
+            "pole_vel": mdp.joint_vel_l1(pole, weight=-0.005),
         },
         terminations={
             "time_out": mdp2.TimeLimit(episode_length_s=1.0),
-            "cart_out_of_bounds": uses.joint_pos_out_of_bounds(cart, (-1.5, 1.5)),
+            "cart_out_of_bounds": mdp.joint_pos_out_of_bounds(cart, (-1.5, 1.5)),
         },
         events={
-            "reset_cart_position": uses.reset_joints(cart, (-1.0, 1.0), (-0.5, 0.5)),
-            "reset_pole_position": uses.reset_joints(
-                pole, (-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)
+            "reset_cart_position": mdp.reset_joints(cart, offset=((-1.0, 1.0), (-0.5, 0.5))),
+            "reset_pole_position": mdp.reset_joints(
+                pole, offset=((-0.25 * math.pi, 0.25 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
             ),
         },
     )
@@ -305,7 +303,7 @@ def test_reset_writes_reach_the_solver_of_ball_joint_articulations(tmp_path):
     written ones on through the asset, so the solver starts the episode where the reset event put the cart."""
     cfg = cartpole_cfg()
     ball_joint_tip(cfg, tmp_path)
-    cfg.task.events["reset_cart_position"] = uses.reset_joints(cart, (0.7, 0.7), (0.0, 0.0))
+    cfg.task.events["reset_cart_position"] = mdp.reset_joints(cart, offset=((0.7, 0.7), (0.0, 0.0)))
     env = MDP2RLEnv(cfg)
     try:
         env.reset()
@@ -492,6 +490,30 @@ def zero_gravity_warp(world: int, gravity_w: wp.array(dtype=wp.vec3f)):
     gravity_w[world] = wp.vec3f(0.0, 0.0, 0.0)
 
 
+def test_eager_newton_writes_preserve_gravity_and_actuator_execution(monkeypatch):
+    """An eager reset still writes Newton gravity and runs host-only actuators between graphs."""
+    # Exercise the capabilities of single-world MPM and a noncapturable actuator on a small Newton scene.
+    monkeypatch.setattr(NewtonManager, "supports_write_capture", lambda self: False)
+    monkeypatch.setattr(NewtonActuatorAdapter, "is_all_graphable", property(lambda self: False))
+    cfg = cartpole_cfg()
+    cfg.scene.num_envs = 1
+    delayed_cart(cfg)
+    cfg.task.events["zero_gravity"] = mdp2.Event(
+        mdp2.Term(warp=zero_gravity_warp), outputs={"gravity_w": mdp2.Entity("scene").gravity_w}
+    )
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        actions = torch.ones(1, 1, device=env.device)
+        for _ in range(3):
+            env.step(actions)
+        assert env.is_captured
+        assert env.scene["robot"].data.joint_vel.torch[0, 0] > 0
+        np.testing.assert_array_equal(env.sim.backend_manager.backend.model.gravity.numpy()[0], [0.0, 0.0, 0.0])
+    finally:
+        env.close()
+
+
 def test_startup_and_interval_events_reach_the_solver():
     """Startup and interval events reach physics: every step starts from the held joints, without gravity."""
     cfg = cartpole_cfg()
@@ -500,7 +522,7 @@ def test_startup_and_interval_events_reach_the_solver():
         outputs={"gravity_w": mdp2.Entity("scene").gravity_w},
         mode=mdp2.EventMode.STARTUP,
     )
-    hold = uses.reset_joints(joints, (0.1, 0.1), (0.0, 0.0))
+    hold = mdp.reset_joints(joints, offset=((0.1, 0.1), (0.0, 0.0)))
     cfg.task.events["hold"] = replace(hold, mode=mdp2.EventMode.INTERVAL, interval_range_s=(0.01, 0.01))
     # The joint speed after the physics of a step, before the interval event.
     cfg.task.quantities["speed"] = mdp2.Quantity(
@@ -1081,7 +1103,7 @@ def test_play_mode_removes_observation_noise_and_keeps_each_group():
 
     @configclass
     class Declared(mdp2.ObservationGroup):
-        joint_pos = uses.joint_pos_rel(robot)
+        joint_pos = mdp.joint_pos_rel(robot)
 
         def __post_init__(self):
             self.joint_pos.noise = noise
