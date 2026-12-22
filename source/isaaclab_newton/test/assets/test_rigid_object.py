@@ -311,6 +311,44 @@ def test_collection_single_instance_initialization(device: str) -> None:
             torch.testing.assert_close(object_collection.data.body_link_pose_w.torch, pose)
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_scene_state_restores_collection(device: str) -> None:
+    """A recorded scene state puts a collection back, relative to the origin of the environment it is applied to."""
+    scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=5.0)
+    scene_cfg.collection = _collection_cfg(2)
+    for name, object_cfg in scene_cfg.collection.rigid_objects.items():
+        object_cfg.prim_path = f"{{ENV_REGEX_NS}}/{name}"
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
+        scene = InteractiveScene(scene_cfg, sim)
+        sim.reset()
+        data = scene["collection"].data
+
+        velocity = torch.rand((2, 2, 6), device=device) + 0.5
+        scene["collection"].write_body_velocity_to_sim_index(body_velocities=velocity)
+        recorded_pose = data.body_pose_w.torch.clone()
+        state = scene.get_state(is_relative=True)
+        for _ in range(5):
+            sim.step(visualize=False)
+            scene.update(sim.cfg.dt)
+        moved_pose, moved_velocity = data.body_pose_w.torch.clone(), data.body_vel_w.torch.clone()
+
+        # A state recorded without collections leaves them alone.
+        older_state = {name: assets for name, assets in state.items() if name != "rigid_object_collection"}
+        scene.reset_to(older_state, is_relative=True)
+        torch.testing.assert_close(data.body_pose_w.torch, moved_pose)
+
+        # Environment 1 takes over the state recorded in environment 0.
+        collection_state = {name: value[:1] for name, value in state["rigid_object_collection"]["collection"].items()}
+        env_ids = torch.tensor([1], device=device)
+        scene.reset_to({"rigid_object_collection": {"collection": collection_state}}, env_ids, is_relative=True)
+        expected_position = recorded_pose[0, :, :3] - scene.env_origins[0] + scene.env_origins[1]
+        torch.testing.assert_close(data.body_pose_w.torch[1, :, :3], expected_position)
+        torch.testing.assert_close(data.body_pose_w.torch[1, :, 3:], recorded_pose[0, :, 3:])
+        torch.testing.assert_close(data.body_vel_w.torch[1], velocity[0])
+        torch.testing.assert_close(data.body_pose_w.torch[0], moved_pose[0])
+        torch.testing.assert_close(data.body_vel_w.torch[0], moved_velocity[0])
+
+
 def _nested_body_usd(directory: Path, name: str, mass: float) -> str:
     """Write a file whose rigid body sits at a file-specific path below its default prim."""
     path = str(directory / f"{name}.usda")
