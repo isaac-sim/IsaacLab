@@ -87,7 +87,7 @@ class _FakeModel:
     joint_child: _FakeArray = field(default_factory=lambda: _FakeArray(np.asarray([1, 2], dtype=np.int32)))
     joint_parent: _FakeArray = field(default_factory=lambda: _FakeArray(np.asarray([0, -1], dtype=np.int32)))
     shape_count: int = 4
-    shape_body: _FakeArray = field(default_factory=lambda: _FakeArray(np.asarray([0, 1, 2, -1], dtype=np.int32)))
+    body_shapes: dict[int, list[int]] = field(default_factory=lambda: {0: [0], 1: [1], 2: [2], -1: [3]})
     shape_flags: _FakeArray = field(
         default_factory=lambda: _FakeArray(np.full(4, int(ShapeFlags.COLLIDE_SHAPES), dtype=np.int32))
     )
@@ -248,6 +248,7 @@ def test_proxy_resolution_preserves_config():
 def test_three_named_entries_partition_bodies_joints_shapes_and_particles():
     """Derived joint/shape ownership follows each entry's selected bodies."""
     model = _FakeModel()
+    model.body_shapes = {0: [1], 1: [0], 2: [2], -1: [3]}
     entries = [
         CouplerEntryCfg(
             name="rigid",
@@ -527,6 +528,26 @@ def test_mpm_entry_reuses_builder_lifecycle_hooks(monkeypatch, vbd_entries):
     CouplerSolver.prepare_builder(CouplerProxyCfg(entries=entries), builder)
 
     assert events == [("finalize", builder), ("other", builder)] + ([("color", True)] if vbd_entries else [])
+
+
+def test_mpm_proxy_keeps_dynamic_mass_updates_visible_to_newton():
+    """The pinned solver copies all masses before proxy scaling if a kinematic body has nonzero mass."""
+    builder = ModelBuilder()
+    fixed = builder.add_body(mass=0.35, inertia=wp.mat33(1.0), is_kinematic=True)
+    moving = builder.add_body(mass=1.2, inertia=wp.mat33(2.0))
+    cfg = CouplerProxyCfg(
+        entries=[
+            CouplerEntryCfg(name="arm", solver_cfg=MJWarpSolverCfg()),
+            CouplerEntryCfg(name="media", solver_cfg=MPMSolverCfg(), in_place=True),
+        ],
+        proxies=[CouplerProxyMappingCfg(source="arm", destination="media", bodies=["cup"], mass_scale=1000.0)],
+    )
+    CouplerSolver.prepare_builder(cfg, builder)
+
+    assert builder.body_mass[fixed] == builder.body_inv_mass[fixed] == 0.0
+    np.testing.assert_array_equal(np.array(builder.body_inertia[fixed]), 0.0)
+    assert builder.body_mass[moving] == pytest.approx(1.2)
+    np.testing.assert_allclose(np.array(builder.body_inertia[moving]), 2.0)
 
 
 def test_nested_solvers_register_their_builder_attributes():
