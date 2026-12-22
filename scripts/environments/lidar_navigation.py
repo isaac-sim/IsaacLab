@@ -48,10 +48,9 @@ def main() -> None:
         parser.error("--num_steps and --num_envs must be positive")
 
     cfg = parse_env_cfg(args.task, num_envs=args.num_envs, device=args.device, overrides=overrides)
-    if args.evaluate:
-        from isaaclab_rl.entrypoints.common import request_determinism
+    from isaaclab_rl.entrypoints.common import request_determinism
 
-        request_determinism(args, cfg)
+    request_determinism(args, cfg)
     if cfg.scene.num_envs == 1:
         # Upload the scan for the showcase only. The batch demo keeps the cloud on the GPU.
         viewers = cfg.sim.visualizer_cfgs
