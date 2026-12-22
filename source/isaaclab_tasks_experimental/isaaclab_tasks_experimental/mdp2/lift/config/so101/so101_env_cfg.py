@@ -20,6 +20,7 @@ from isaaclab_tasks.utils import preset
 
 from isaaclab_assets.robots import SO101_CFG
 
+from ... import lift_env_cfg as shared
 from ... import mdp as lift
 from ... import reset
 from ...lift_env_cfg import (
@@ -101,145 +102,146 @@ NEWTON = replace(
 PHYSICS = replace(LiftPhysicsCfg(), newton_mjwarp=NEWTON, default=NEWTON)
 
 
-GENERATOR = mdp2.TaskCfg(
-    events={
-        "reset_object": replace(
-            RESET_OBJECT,
-            params={
-                **RESET_OBJECT.params,
-                "pose_range": ((-0.025, 0.025), (-0.025, 0.025), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.785, 0.785)),
-            },
-        ),
-        "reset_robot_joints": mdp2.Event(
-            mdp.reset_joints,
-            inputs={
-                "default_joint_pos": robot.default_joint_pos,
-                "default_joint_vel": robot.default_joint_vel,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-                "joint_ids": robot.joints("shoulder_.*", "elbow_flex", "wrist_flex", "gripper"),
-            },
-            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"offset": ((-0.2, 0.2), (0.0, 0.0))},
-        ),
-        "reset_robot_wrist_joint": mdp2.Event(
-            mdp.reset_joints,
-            inputs={
-                "default_joint_pos": robot.default_joint_pos,
-                "default_joint_vel": robot.default_joint_vel,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-                "joint_ids": robot.joints("wrist_roll"),
-            },
-            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"offset": ((-0.5, 0.5), (0.0, 0.0))},
-        ),
-        # Most episodes start with the cube between the open jaws: random actions rarely close the small jaw on it.
-        "reset_object_to_grasp": mdp2.Event(
-            reset.reset_to_grasp,
-            inputs={
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": robot.bodies("gripper"),
-                "joint_ids": gripper,
-            },
-            outputs={
-                "joint_pos": robot.joint_pos,
-                "joint_vel": robot.joint_vel,
-                "object_pose_w": target.root_link_pose_w,
-                "object_vel_w": target.root_com_vel_w,
-            },
-            params={
-                "grasps": ((SO101_CUBE, 0.26, (0.0, 0.0, 0.0, 1.0)),),
-                "position_range": tuple((center - 0.002, center + 0.002) for center in PREGRASP_CENTER),
-                "probability": 0.75,
-            },
-        ),
-    },
-)
-
-TASK = replace(
-    LIFT_TASK,
-    commands={
-        "object_pose": mdp2.Command(
-            mdp.uniform_pose_command,
-            resampling_time_range=(4.0, 6.0),
-            params={
-                "pose_range": ((-0.025, 0.025), (-0.295, -0.245), (0.15, 0.2), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
-                "make_quat_unique": False,
-            },
-        ),
-    },
-    quantities={
-        **LIFT_TASK.quantities,
-        "thumb_force": mdp2.Quantity(
-            lift.max_contact_force,
-            inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": thumb},
-        ),
-        "finger_force": mdp2.Quantity(
-            lift.max_contact_force,
-            inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingers},
-        ),
-        # The jaw's speed spikes on contact: only the arm's ends the episode.
-        "abnormal_robot": mdp2.Quantity(
-            lift.abnormal_robot,
-            inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.soft_joint_vel_limits, "joint_ids": arm},
-        ),
-    },
-    observations={
-        **LIFT_TASK.observations,
-        "proprio": {
-            **LIFT_TASK.observations["proprio"],
-            "hand_tips_state_b": mdp2.Observation(
-                lift.body_state_b,
-                inputs={
-                    "body_link_pose_w": robot.body_link_pose_w,
-                    "root_link_pose_w": robot.root_link_pose_w,
-                    "body_ids": jaws,
-                },
-                noise=noise(0.01),
-                clip=(-2.0, 2.0),
-                history_length=5,
-            ),
+@configclass
+class GeneratorEventsCfg:
+    reset_object = replace(
+        RESET_OBJECT,
+        params={
+            **RESET_OBJECT.params,
+            "pose_range": ((-0.025, 0.025), (-0.025, 0.025), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-0.785, 0.785)),
         },
-    },
-    rewards={
-        **LIFT_TASK.rewards,
-        # Both jaw origins are 8-10 cm from the grasp, and random actions rarely touch the small cube: reaching is
-        # measured from the grasp point and paid in full before contact.
-        "fingers_to_object": mdp2.Reward(
-            lift.object_ee_distance,
-            inputs={
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": robot.bodies("gripper"),
-                "object_pose_w": target.root_link_pose_w,
-                "thumb_force": mdp2.quantities.thumb_force,
-                "finger_force": mdp2.quantities.finger_force,
-            },
-            params={"std": 0.1, "contact_threshold": 1.0, "offset": GRASP_CENTER, "no_contact_scale": 1.0},
-            weight=0.5,
-        ),
-        "good_finger_contact": replace(LIFT_TASK.rewards["good_finger_contact"], weight=0.75),
-    },
-    terminations={
-        **LIFT_TASK.terminations,
-        "object_out_of_bound": replace(
-            LIFT_TASK.terminations["object_out_of_bound"],
-            params={
-                "in_bound_range": ((-0.65, 0.25), (-0.25, 0.65), (0.2, 0.75)),
-                "final_in_bound_range": ((-0.65, 0.25), (-0.25, 0.65), (0.2, 0.75)),
-            },
-        ),
-    },
-    events={
-        **LIFT_TASK.events,
-        "finger_closing_speed": None,
-        "reset": reset_bank(GENERATOR),
-    },
-)
+    )
+    reset_robot_joints = mdp.reset_joints(
+        robot.joints("shoulder_.*", "elbow_flex", "wrist_flex", "gripper"), offset=((-0.2, 0.2), (0.0, 0.0))
+    )
+    reset_robot_wrist_joint = mdp.reset_joints(robot.joints("wrist_roll"), offset=((-0.5, 0.5), (0.0, 0.0)))
+    # Most episodes start with the cube between the open jaws: random actions rarely close the small jaw on it.
+    reset_object_to_grasp = mdp2.Event(
+        reset.reset_to_grasp,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "body_ids": robot.bodies("gripper"),
+            "joint_ids": gripper,
+        },
+        outputs={
+            "joint_pos": robot.joint_pos,
+            "joint_vel": robot.joint_vel,
+            "object_pose_w": target.root_link_pose_w,
+            "object_vel_w": target.root_com_vel_w,
+        },
+        params={
+            "grasps": ((SO101_CUBE, 0.26, (0.0, 0.0, 0.0, 1.0)),),
+            "position_range": tuple((center - 0.002, center + 0.002) for center in PREGRASP_CENTER),
+            "probability": 0.75,
+        },
+    )
+
+
+@configclass
+class GeneratorTaskCfg(mdp2.TaskCfg):
+    events: GeneratorEventsCfg = GeneratorEventsCfg()
+
+
+GENERATOR = GeneratorTaskCfg()
+
+
+@configclass
+class CommandsCfg:
+    object_pose = mdp2.Command(
+        mdp.uniform_pose_command,
+        resampling_time_range=(4.0, 6.0),
+        params={
+            "pose_range": ((-0.025, 0.025), (-0.295, -0.245), (0.15, 0.2), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
+            "make_quat_unique": False,
+        },
+    )
+
+
+@configclass
+class QuantitiesCfg(shared.QuantitiesCfg):
+    thumb_force = mdp2.Quantity(
+        lift.max_contact_force,
+        inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": thumb},
+    )
+    finger_force = mdp2.Quantity(
+        lift.max_contact_force,
+        inputs={"normal_force_matrix_w": fingertip_contacts.normal_force_matrix_w, "body_ids": fingers},
+    )
+    # The jaw's speed spikes on contact: only the arm's ends the episode.
+    abnormal_robot = mdp2.Quantity(
+        lift.abnormal_robot,
+        inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.soft_joint_vel_limits, "joint_ids": arm},
+    )
+
+
+@configclass
+class ProprioCfg(shared.ProprioCfg):
+    hand_tips_state_b = mdp2.Observation(
+        lift.body_state_b,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "body_ids": jaws,
+        },
+        noise=noise(0.01),
+        clip=(-2.0, 2.0),
+        history_length=5,
+    )
+
+
+@configclass
+class ObservationsCfg(shared.ObservationsCfg):
+    proprio: ProprioCfg = ProprioCfg()
+
+
+@configclass
+class RewardsCfg(shared.RewardsCfg):
+    # Both jaw origins are 8-10 cm from the grasp, and random actions rarely touch the small cube: reaching is
+    # measured from the grasp point and paid in full before contact.
+    fingers_to_object = mdp2.Reward(
+        lift.object_ee_distance,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "body_ids": robot.bodies("gripper"),
+            "object_pose_w": target.root_link_pose_w,
+            "thumb_force": mdp2.quantities.thumb_force,
+            "finger_force": mdp2.quantities.finger_force,
+        },
+        params={"std": 0.1, "contact_threshold": 1.0, "offset": GRASP_CENTER, "no_contact_scale": 1.0},
+        weight=0.5,
+    )
+    good_finger_contact = replace(LIFT_TASK.rewards.good_finger_contact, weight=0.75)
+
+
+@configclass
+class TerminationsCfg(shared.TerminationsCfg):
+    object_out_of_bound = replace(
+        LIFT_TASK.terminations.object_out_of_bound,
+        params={
+            "in_bound_range": ((-0.65, 0.25), (-0.25, 0.65), (0.2, 0.75)),
+            "final_in_bound_range": ((-0.65, 0.25), (-0.25, 0.65), (0.2, 0.75)),
+        },
+    )
+
+
+@configclass
+class EventsCfg(shared.EventsCfg):
+    finger_closing_speed = None
+    reset = reset_bank(GENERATOR)
+
+
+@configclass
+class SO101LiftTaskCfg(shared.LiftTaskCfg):
+    commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
 
 
 @configclass
 class SO101LiftEnvCfg(LiftEnvCfg):
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(dt=SIM_DT, render_interval=DECIMATION, physics=PHYSICS)
     scene: SO101LiftSceneCfg = SO101LiftSceneCfg(num_envs=4096, env_spacing=2.0)
-    task: mdp2.TaskCfg = TASK
+    task: SO101LiftTaskCfg = SO101LiftTaskCfg()
