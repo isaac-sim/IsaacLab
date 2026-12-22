@@ -32,6 +32,7 @@ from isaaclab.utils.timer import Timer
 
 from isaaclab_newton.renderers.visual_material import VisualMaterialWriter
 
+from .mpm_solver import implicit_mpm_solvers
 from .newton_builder_cfg import NewtonBuilderCfg
 from .newton_collision_cfg import NewtonCollisionPipelineCfg
 from .newton_manager_cfg import NewtonCfg
@@ -496,8 +497,8 @@ class NewtonBackend:
         """Physics steps per environment step."""
         self.capture: Callable[[Callable[[], None]], wp.Graph] | None = None
         """Records the step as a Warp graph, or ``None`` when the step runs eagerly; set by :meth:`init_solver`."""
-        self.graphs: dict[str | tuple[str, int], wp.Graph] = {}
-        """Captured parts of the step, keyed by part; empty until the first step is captured."""
+        self.graphs: dict[str | tuple[str, int], wp.Graph | None] = {}
+        """Captured parts of the step. A ``None`` entry has run eagerly and awaits capture on its next call."""
 
     def create_visual_material_writer(self, batches: tuple[VisualMaterialBatch, ...]) -> VisualMaterialWriter:
         """Bind material writes to this resource's native shape-color buffer."""
@@ -675,10 +676,12 @@ class NewtonBackend:
         rigid = self.kinematics_dirty or self._replay_kinematics
         particles = self.particles_dirty or self._replay_particles
         if not (rigid or particles):
-            # A replay that applied its own writes still invalidates the cached nonfinite-state scan.
+            # A replay that applied its own writes still invalidates derived state cached by the assets.
             if self.transforms_may_change_on_graph_replay:
                 self.timestamp += 1
             return
+        if self.device.is_capturing:
+            self.transforms_may_change_on_graph_replay = True
         ops, state = self.solver_ops, self.state_0
         if ops is None:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
@@ -832,7 +835,7 @@ class NewtonBackend:
             self.contact_observables = outputs.select(step_kinds | SensorContact.solver_observable_kinds)
 
     def invalidate_graph(self) -> None:
-        """Drop the captured step; with capture enabled, the next step runs eagerly and is captured again."""
+        """Drop the captured step so the next step runs eagerly."""
         self.graphs = {}
 
     def step(self) -> None:
@@ -868,16 +871,18 @@ class NewtonBackend:
     def get_non_finite_worlds(self) -> wp.array:
         """Return a borrowed per-world mask of nonfinite Newton state and persistent solver buffers.
 
-        Scan lazily once per state timestamp; physics steps and completed FK/reset invalidate the cache.
+        Scan lazily once per state timestamp. A graph can publish state without advancing the host
+        timestamp, so scan on each request during capture and after recording such a graph.
         Newton's global world is excluded. Solver integrations own checks of their private state.
         CPU MuJoCo has global solver history, so a fault in that history flags every world.
         """
         cache = self._non_finite_worlds
-        if cache.timestamp != self.timestamp or self.device.is_capturing:
+        cacheable = not (self.transforms_may_change_on_graph_replay or self.device.is_capturing)
+        if not cacheable or cache.timestamp != self.timestamp:
             cache.data.zero_()
             with wp.ScopedDevice(self.device):
                 self.solver_ops.mark_non_finite_worlds(self.state_0, cache.data)
-            cache.timestamp = self.timestamp
+            cache.timestamp = self.timestamp if cacheable else -1
         return cache.data
 
     def state_pointers(self) -> tuple[int, int]:
@@ -964,7 +969,7 @@ class NewtonBackend:
         return args
 
     def _launch(self, key: str | tuple[str, int], fn: Callable[..., None], *args: Any) -> None:
-        """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
+        """Run ``fn`` eagerly once, then replay it when enabled. An enclosing capture records it directly."""
         if self.device.is_capturing:
             # The enclosing graph replays this work from now on, in place of a graph of its own.
             self.graphs.pop(key, None)
@@ -974,10 +979,21 @@ class NewtonBackend:
         if graph is not None:
             wp.capture_launch(graph)
             return
-        fn(*args)
-        if self.capture is not None:
-            with Timer(name="newton_graph_capture", msg="Graph capture took:"):
-                self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
+        if self.capture is None:
+            fn(*args)
+            return
+        warmed_up = key in self.graphs
+        if not warmed_up:
+            fn(*args)
+            # MPM capture rebinds the warm-start partition to buffers initialized by the first replay.
+            # A reset between steps still needs the eager partition, so record just before that replay.
+            if implicit_mpm_solvers(self.solver):
+                self.graphs[key] = None
+                return
+        with Timer(name="newton_graph_capture", msg="Graph capture took:"):
+            graph = self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
+        if warmed_up:
+            wp.capture_launch(graph)
 
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""

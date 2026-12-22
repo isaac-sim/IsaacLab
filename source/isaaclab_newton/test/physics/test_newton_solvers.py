@@ -674,17 +674,31 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
     assert mpm_supports_graph_capture(SimpleNamespace(**(values | overrides))) is expected
 
 
-def test_mpm_scales_the_per_world_cell_capacity_by_the_world_count():
-    """A per-world capacity becomes Newton's shared active-cell capacity across every world."""
+def test_mpm_custom_build_receives_scaled_capacity_and_resets_particle_history():
+    """A custom build can run initial FK and reset the selected worlds without calling the default build."""
+    resets = []
 
     class CustomMPM(MPMSolver):
         def build(self, model, mode, env_template):
-            return self.cfg.max_active_cell_count
+            return SimpleNamespace(
+                model=model,
+                capacity=self.cfg.max_active_cell_count,
+                reset=lambda state, world_mask, flags: resets.append((world_mask.numpy().tolist(), flags)),
+            )
 
-    cfg = MPMSolverCfg(max_active_cells_per_world=256)
-    driver = CustomMPM(cfg, SimpleNamespace(world_count=7), wp.DeterministicMode.NOT_GUARANTEED)
-    assert driver.native == 7 * 256
+    builder = ModelBuilder()
+    builder.replicate(ModelBuilder(), copy_count=2)
+    model = builder.finalize(device="cpu")
+    cfg = MPMSolverCfg(max_active_cells_per_world=256, separate_worlds=True)
+    driver = CustomMPM(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+    state = model.state()
+    driver.eval_fk(state, None, None)
+    mask = wp.array([False, True, False], dtype=wp.bool, device="cpu")
+    driver.reset_particle_history(state, mask)
+
+    assert driver.native.capacity == 2 * 256
     assert cfg.max_active_cell_count == -1
+    assert resets == [([False, True, False], newton.StateFlags.PARTICLE)]
 
 
 @pytest.mark.parametrize(

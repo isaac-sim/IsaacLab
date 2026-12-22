@@ -133,15 +133,8 @@ def test_partial_mpm_view_resets_only_its_world_on_replay(device):
             ),
         )
 
-    solver = MPMSolverCfg(
-        separate_worlds=True,
-        grid_type="fixed",
-        grid_padding=1,
-        max_active_cell_count=256,
-        max_iterations=1,
-        solver="jacobi",
-    )
-    cfg = SimulationCfg(device=device, physics=NewtonCfg(solver_cfg=solver))
+    solver = MPMSolverCfg(separate_worlds=True, max_active_cell_count=1024, max_iterations=2, voxel_size=0.05)
+    cfg = SimulationCfg(device=device, physics=NewtonCfg(solver_cfg=solver, use_cuda_graph=True))
     with build_simulation_context(sim_cfg=cfg) as sim:
         scene = InteractiveScene(SceneCfg(num_envs=2, env_spacing=1.0), sim)
         view = MPMObject(MPMObjectCfg(prim_path="/World/envs/env_1/Sand", spawn=None), sim)
@@ -150,11 +143,14 @@ def test_partial_mpm_view_resets_only_its_world_on_replay(device):
         backend = manager.backend
         history = backend.state_0.mpm.particle_Jp
         initial = backend.model.mpm.particle_Jp.numpy().copy()
+        # A reset between the eager step and the first graph replay still needs a valid warm-start partition.
+        sim.step(visualize=False)
         history.fill_(0.5)
         view.reset(env_ids=[0])
         manager.forward()
         np.testing.assert_allclose(history.numpy(), [0.5, initial[1]])
 
+        sim.step(visualize=False)
         mask = wp.array([False, True], device=sim.device, dtype=wp.bool)
         media = scene["media"]
         media.reset(env_mask=mask)
