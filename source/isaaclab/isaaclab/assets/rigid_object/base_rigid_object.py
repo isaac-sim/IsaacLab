@@ -79,6 +79,17 @@ class BaseRigidObject(AssetBase):
         raise NotImplementedError()
 
     @property
+    def num_mesh_variants(self) -> int:
+        """Number of selectable mesh variants; static assets have one choice."""
+        spawn = self.cfg.spawn
+        return 1 if getattr(spawn, "static", True) else len(spawn.spawn_paths)
+
+    @property
+    def mesh_variant_ids(self) -> ProxyArray:
+        """Selected variant index for each environment on backends supporting reset-time selection."""
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
+
+    @property
     @abstractmethod
     def root_view(self):
         """Root view for the asset.
@@ -180,6 +191,21 @@ class BaseRigidObject(AssetBase):
     """
     Operations - Write to simulation.
     """
+
+    def write_mesh_variant_to_sim(
+        self,
+        variant_ids: torch.Tensor | wp.array,
+        env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
+    ) -> None:
+        """Select the configured shape and inertial variant for each requested environment.
+
+        IDs follow the spawner's list order. Unsupported backends raise :class:`NotImplementedError`.
+
+        Args:
+            variant_ids: One signed int32/int64 variant ID per selected environment, on the asset's device.
+            env_ids: Environment indices on the asset's device. If ``None``, select every environment.
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not support reset-time mesh selection.")
 
     @abstractmethod
     def write_root_pose_to_sim_index(
@@ -536,6 +562,18 @@ class BaseRigidObject(AssetBase):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         raise NotImplementedError()
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate what the asset derives from the root state of the masked worlds: its cached data,
+        and the kinematics, which the next forward recomputes.
+
+        This is the work that a state write skips with ``skip_forward``: after several such writes, one call does it
+        once for all of them.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not invalidate its state over a mask.")
 
     """
     Operations - Setters.

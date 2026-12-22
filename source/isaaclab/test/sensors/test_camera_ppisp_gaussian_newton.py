@@ -44,10 +44,13 @@ _SKIP_MISSING_NEWTON = pytest.mark.skipif(
 )
 
 if not _MISSING_MODULES:
-    # Launch Isaac Sim before importing modules that depend on an active app.
+    from isaaclab_newton.physics.mjwarp_solver_cfg import MJWarpSolverCfg  # noqa: E402
+    from isaaclab_newton.physics.newton_manager_cfg import NewtonCfg  # noqa: E402
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg  # noqa: E402
+
     from isaaclab.test.utils import launch_test_simulation  # noqa: E402
 
-    launch_test_simulation(enable_cameras=True)
+    launch_test_simulation(cfg=NewtonCfg(), enable_cameras=True)
 
     import tempfile  # noqa: E402
 
@@ -65,9 +68,6 @@ if not _MISSING_MODULES:
         render_synthetic_gaussian_scene_with_controller_ppisp_attrs,
         render_synthetic_gaussian_scene_with_static_ppisp_attrs,
     )
-    from isaaclab_newton.physics.mjwarp_solver_cfg import MJWarpSolverCfg  # noqa: E402
-    from isaaclab_newton.physics.newton_manager_cfg import NewtonCfg  # noqa: E402
-    from isaaclab_newton.renderers import NewtonWarpRendererCfg  # noqa: E402
 
     from isaaclab.sim import SimulationCfg  # noqa: E402
 else:
@@ -114,7 +114,7 @@ def _center_probed_scene() -> SyntheticGaussianScene:
 def _newton_sim_cfg(device: str) -> SimulationCfg:
     return SimulationCfg(
         dt=SIM_DT,
-        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
         device=device,
     )
 

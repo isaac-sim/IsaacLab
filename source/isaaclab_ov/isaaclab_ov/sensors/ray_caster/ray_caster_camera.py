@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from isaaclab.sensors.ray_caster.base_ray_caster_camera import BaseRayCasterCamera
 
-from .ray_caster import _OvPhysxRayCasterMixin
 
-
-class RayCasterCamera(_OvPhysxRayCasterMixin, BaseRayCasterCamera):
+class RayCasterCamera(BaseRayCasterCamera):
     """OVPhysX RayCasterCamera implementation."""

@@ -11,6 +11,7 @@ external environment configurations.
 
 import warnings
 from copy import deepcopy
+from dataclasses import dataclass
 
 import pytest
 
@@ -106,6 +107,7 @@ class PolicyModeCfg(PresetCfg):
 @configclass
 class PresetCfgEnvCfg:
     decimation: int = 4
+    range: tuple[float, float] = (0.6, 1.7)
     backend: SimBackendCfg = SimBackendCfg()
     observations: ObsModeCfg = ObsModeCfg()
 
@@ -374,7 +376,6 @@ def test_legacy_kamino_attribute_alias_warns():
     "legacy_name,canonical_name",
     [
         ("ovrtx_renderer", "ovrtx"),
-        ("isaacsim_rtx_renderer", "isaacsim_rtx"),
     ],
 )
 def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_name):
@@ -384,7 +385,6 @@ def test_legacy_renderer_suffix_attribute_alias_warns(legacy_name, canonical_nam
     class _RendererPresetsCfg(PresetCfg):
         default: PhysxCfg = PhysxCfg()
         ovrtx: PhysxCfg = PhysxCfg()
-        isaacsim_rtx: PhysxCfg = PhysxCfg()
 
     cfg = _RendererPresetsCfg()
     with pytest.warns(FutureWarning, match=f"Preset '{legacy_name}' is deprecated"):
@@ -468,6 +468,15 @@ def test_register_task_mixed_overrides():
     assert env_cfg.range == (0.1, 0.9)
     assert agent_cfg.learning_rate == 1e-5
     assert hydra_args == ["--flag"]
+
+
+def test_register_task_warns_about_a_misspelled_field():
+    """A misspelled env override warns that it adds a field beside the one it was meant to set."""
+    with pytest.warns(UserWarning, match="has no field 'decimaton'"):
+        env_cfg, _, _ = _register(PresetCfgEnvCfg(), overrides=["env.decimaton=10"])
+    assert env_cfg.decimation == 4
+    with pytest.warns(UserWarning, match="has no field 'dtt'"):
+        _register(PresetCfgEnvCfg(), overrides=["env.backend.dtt=0.001"])
 
 
 def test_resolve_task_config_replaces_task_without_migration_warnings(monkeypatch, tmp_path):
@@ -656,7 +665,7 @@ class RendererBCfg:
 @configclass
 class RendererPresetCfg(PresetCfg):
     default: RendererACfg = RendererACfg()
-    newton_renderer: RendererBCfg = RendererBCfg()
+    newton_warp: RendererBCfg = RendererBCfg()
 
 
 @configclass
@@ -694,7 +703,7 @@ def test_root_presetcfg_with_nested_preset_collect():
     assert "sensor" in presets
     assert set(presets["sensor"].keys()) == {"default", "depth"}
     assert "sensor.renderer" in presets
-    assert set(presets["sensor.renderer"].keys()) == {"default", "newton_renderer"}
+    assert set(presets["sensor.renderer"].keys()) == {"default", "newton_warp"}
 
 
 def test_root_presetcfg_resolve_defaults():
@@ -807,6 +816,18 @@ def test_resolve_presets_traverses_dict_values():
     resolved = resolve_presets(cfg)
     assert resolved.robot.actuators["legs"].armature == 0.0
     assert not isinstance(resolved.robot.actuators["legs"].armature, PresetCfg)
+
+
+def test_resolve_presets_keeps_unchanged_tuples_of_frozen_dataclasses():
+    """resolve_presets does not reassign a frozen dataclass field whose tuple holds no preset."""
+
+    @dataclass(frozen=True)
+    class FrozenTermCfg:
+        joint_ids: tuple = (0, 1)
+
+    term = FrozenTermCfg()
+    resolved = resolve_presets({"term": term})
+    assert resolved["term"] is term
 
 
 def test_dict_preset_global_newton_mjwarp():
@@ -1240,14 +1261,15 @@ def test_resolve_presets_idempotent():
 
 
 def test_unknown_global_preset_name_detected(monkeypatch):
-    """Unknown presets report the bad names, legacy renames, and available config paths."""
+    """Unknown presets report the bad names, legacy renames, and available config paths; ``physx`` is no rename."""
     monkeypatch.setattr(
         "isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry",
         lambda *_: {"mode": preset(default=1, fast=2)},
     )
     with pytest.raises(ValueError, match="typo_preset") as error:
-        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton"])
+        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton,physx"])
     assert "newton' was renamed to 'newton_mjwarp'" in str(error.value)
+    assert "physx' was renamed" not in str(error.value)
     assert "env.mode" in str(error.value) and "fast" in str(error.value)
 
 
@@ -1371,6 +1393,23 @@ def test_register_task_validates_physics_selector(monkeypatch, typed):
         assert cfg.armature == 0.01
 
 
+@pytest.mark.parametrize("declares_physx", [False, True], ids=["ovphysx_only", "declares_physx"])
+@pytest.mark.parametrize("selector", ["presets", "physics"])
+def test_register_task_physx_selects_ovphysx_unless_declared(monkeypatch, selector, declares_physx):
+    """``physx`` selects the ``ovphysx`` field without a warning; a declared ``physx`` field keeps its own value."""
+    physx_option = {"physx": _PhysxPhysicsCfg(dt=0.02)} if declares_physx else {}
+
+    @configclass
+    class Cfg:
+        physics = preset(default=_NewtonPhysicsCfg(), ovphysx=_PhysxPhysicsCfg(dt=0.01), **physx_option)
+
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        cfg, _, _ = hydra_mod.register_task("test", "", overrides=[f"{selector}=physx"])
+    assert cfg.physics.dt == (0.02 if declares_physx else 0.01)
+
+
 def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
     """A defaults-only task should report all selectors and explain how to use its defaults."""
 
@@ -1381,9 +1420,9 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 
     monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
     with pytest.raises(ValueError, match="registered default configuration") as error:
-        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=isaacsim_rtx"])
-    assert "physics=isaacsim_physx" in str(error.value)
-    assert "renderer=isaacsim_rtx" in str(error.value)
+        hydra_mod.register_task("test", "", overrides=["physics=ovphysx", "renderer=ovrtx"])
+    assert "physics=ovphysx" in str(error.value)
+    assert "renderer=ovrtx" in str(error.value)
 
 
 # =============================================================================

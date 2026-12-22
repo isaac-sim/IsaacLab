@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import math
+import os
+import sys
 import warnings
 from copy import deepcopy
 from dataclasses import MISSING, fields
@@ -20,11 +22,17 @@ if TYPE_CHECKING:
     from .base_visualizer import BaseVisualizer
 
 
-VISUALIZER_TYPES = ("kit", "newton_gl", "newton_rtx", "rerun", "viser")
+VISUALIZER_TYPES = ("newton", "rerun", "viser")
 """Built-in visualizer identifiers accepted by legacy recording sources."""
 
-VISUALIZER_ALIASES = {"newton": "newton_gl"}
-"""Deprecated ``--visualizer`` names and their replacements."""
+VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
+"""Alternative ``--visualizer`` names and the identifiers they select."""
+
+VISUALIZER_ALIAS_OPTIONS = {
+    "newton_gl": {"initial_renderer": "opengl"},
+    "newton_rtx": {"initial_renderer": "rtx"},
+}
+"""Backend options an alias in :data:`VISUALIZER_ALIASES` sets on the visualizer it selects."""
 
 
 @configclass
@@ -42,6 +50,48 @@ class PerspectiveCameraCfg:
 
     focal_length: float = 12.0
     """Perspective camera focal length [mm]."""
+
+
+@configclass
+class TrackingCameraCfg(PerspectiveCameraCfg):
+    """A camera that frames an environment or follows an asset in it, however the scene is laid out.
+
+    The Newton GL window shows it in either renderer. Only Newton GL supports it; other visualizers ignore it.
+    """
+
+    eye: tuple[float, float, float] = (4.0, -4.0, 3.0)
+    """Eye position [m], as an offset from the tracked asset, or from the origin of :attr:`env_index`."""
+
+    lookat: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Look-at target [m], in the same frame as :attr:`eye`."""
+
+    env_index: int | None = None
+    """Environment to frame, or the one holding the tracked asset; None picks the middle one of the visible
+    environments."""
+
+    track_path: str | None = None
+    """Scene asset to follow, or None for a view fixed relative to the environment origin.
+
+    Use ``"robot"`` for an asset root or ``"robot/base"`` for a named body, which must match exactly one body.
+    """
+
+    follow_heading: bool = False
+    """Rotate :attr:`eye` and :attr:`lookat` with the tracked asset's yaw, keeping the horizon level.
+
+    Without it the offsets stay aligned with the world axes. Only used with :attr:`track_path`.
+    """
+
+    heading_smoothing_time_constant: float = 0.0
+    """Exponential heading-filter time constant [s]; zero follows the heading immediately.
+
+    Larger values damp rapid turns more, with more lag. Only used with :attr:`follow_heading`.
+    """
+
+    def __post_init__(self) -> None:
+        if self.env_index is not None and self.env_index < 0:
+            raise ValueError("env_index must be non-negative.")
+        if not math.isfinite(self.heading_smoothing_time_constant) or self.heading_smoothing_time_constant < 0.0:
+            raise ValueError("heading_smoothing_time_constant must be finite and non-negative.")
 
 
 @configclass
@@ -113,7 +163,7 @@ class WindowCfg:
     fps: float = 30.0
     """Maximum Newton window update rate [Hz], measured in wall-clock time.
 
-    Headless on-demand recording is independent of this limit. Kit owns its application update cadence.
+    Headless on-demand recording is independent of this limit.
     """
 
     def validate_config(self) -> None:
@@ -122,6 +172,26 @@ class WindowCfg:
             raise ValueError("WindowCfg.size must contain positive integer width and height.")
         if not math.isfinite(self.fps) or self.fps <= 0:
             raise ValueError("WindowCfg.fps must be finite and positive.")
+
+    def fit_to_display(self, margin: float = 0.92) -> tuple[int, int]:
+        """Shrink :attr:`size`, keeping its aspect ratio, so the window fits the display with room for decorations.
+
+        Args:
+            margin: Fraction of the display the window may occupy.
+
+        Returns:
+            :attr:`size`, or a proportionally smaller size; unchanged when the display size is unknown.
+        """
+        if sys.platform not in ("win32", "darwin") and not os.environ.get("DISPLAY"):
+            return self.size
+        try:
+            import pyglet  # noqa: PLC0415
+
+            screen = pyglet.display.get_display().get_default_screen()
+            scale = min(1.0, margin * screen.width / self.size[0], margin * screen.height / self.size[1])
+        except Exception:
+            return self.size
+        return (max(1, int(self.size[0] * scale)), max(1, int(self.size[1] * scale)))
 
 
 @configclass
@@ -155,18 +225,20 @@ class VisualizerCfg:
     """Shared image view, or None to use the visualizer's camera selection."""
 
     window: WindowCfg = WindowCfg()
-    """Native window settings used by Newton and Kit; network visualizers manage their own presentation."""
+    """Native window settings used by Newton; network visualizers manage their own presentation."""
 
     headless: bool = False
     """Render on demand without opening a native viewer window."""
 
     # Primary interactive camera settings
-    cameras: list[PerspectiveCameraCfg | SceneCameraCfg] | None = None
+    cameras: list[PerspectiveCameraCfg | TrackingCameraCfg | SceneCameraCfg] | None = None
     """Camera sources available to the visualizer.
 
-    PerspectiveCameraCfg configures the interactive view; SceneCameraCfg refers to an existing scene
-    sensor. Newton GL and RTX display the first source and offer a dropdown for switching sources.
-    Kit, Rerun, and Viser display the first scene source in their camera panel.
+    PerspectiveCameraCfg configures the interactive view and may appear at most once, TrackingCameraCfg a view that
+    frames an environment or follows an asset, and SceneCameraCfg refers to an existing scene sensor.
+    Newton GL and RTX display the first source and offer a dropdown for switching sources. Newton GL adds a free
+    view in front of a leading TrackingCameraCfg and shows that one first.
+    Rerun and Viser display the first scene source in their camera panel.
     None uses eye/lookat/focal_length and the streaming settings below.
     Every explicit scene source must provide all requested streaming_gt_types channels.
     """
@@ -183,7 +255,7 @@ class VisualizerCfg:
     background_color: tuple[float, float, float] | None = None
     """Viewer perspective-camera background as normalized RGB values in ``[0, 1]``.
 
-    None preserves the scene HDR background in Kit and Newton RTX, or Newton GL's procedural sky.
+    None preserves the scene HDR background in Newton RTX, or Newton GL's procedural sky.
     An explicit color changes only the visible background, not scene lighting or reflections.
     Scene-camera images retain their sensor's :attr:`~isaaclab.sensors.CameraCfg.background_color`.
     """
@@ -191,7 +263,7 @@ class VisualizerCfg:
     # ── Streaming view ────────────────────────────────────────────────────────
     # Reads pixels from a scene-declared camera sensor, tiles them
     # across envs and GT types, and shows the result as an image panel in interactive
-    # visualizers (Newton GL, Kit) or pushes it per-step to sink-based ones (Rerun, Viser).
+    # visualizers (Newton GL) or pushes it per-step to sink-based ones (Rerun, Viser).
 
     streaming_view: bool = False
     """Enable the streaming camera image view (opt-in, disabled by default)."""
@@ -265,10 +337,17 @@ class VisualizerCfg:
         if self.view is not None:
             backends = self.backend if isinstance(self.backend, list) else [self.backend]
             for backend in backends:
-                if backend.visualizer_type not in ("newton_gl", "newton_rtx"):
-                    raise ValueError("VisualizerCfg.view requires a Newton GL or RTX visualizer.")
-            if self.cameras is not None or self.streaming_sensor_prim_path is not None:
+                if backend.visualizer_type != "newton":
+                    raise ValueError("VisualizerCfg.view requires the Newton visualizer.")
+            # tracking cameras only add views, so a task that declares one still accepts an explicit view, which wins
+            if (self.cameras is not None and not self.tracking_cameras_only()) or (
+                self.streaming_sensor_prim_path is not None
+            ):
                 raise ValueError("Choose view or legacy cameras/streaming_sensor_prim_path, not both.")
+
+    def tracking_cameras_only(self) -> bool:
+        """Whether every declared camera is a :class:`TrackingCameraCfg`, so scene cameras are still discovered."""
+        return bool(self.cameras) and all(isinstance(camera, TrackingCameraCfg) for camera in self.cameras)
 
     def __post_init__(self) -> None:
         if self.background_color is not None:
@@ -279,8 +358,22 @@ class VisualizerCfg:
         if self.cameras is not None:
             if not self.cameras:
                 raise ValueError("cameras must contain at least one display source.")
-            self.streaming_view = any(isinstance(camera, SceneCameraCfg) for camera in self.cameras)
-            if isinstance(camera := self.cameras[0], PerspectiveCameraCfg):
+            if (
+                sum(
+                    isinstance(camera, PerspectiveCameraCfg) and not isinstance(camera, TrackingCameraCfg)
+                    for camera in self.cameras
+                )
+                > 1
+            ):
+                raise ValueError(
+                    "cameras may contain at most one PerspectiveCameraCfg, the viewer's interactive camera."
+                )
+            # tracking cameras only add to the cameras the visualizer finds, so they leave the streaming choice alone
+            if not self.tracking_cameras_only():
+                self.streaming_view = any(isinstance(camera, SceneCameraCfg) for camera in self.cameras)
+            if isinstance(camera := self.cameras[0], PerspectiveCameraCfg) and not isinstance(
+                camera, TrackingCameraCfg
+            ):
                 self.eye, self.lookat, self.focal_length = camera.eye, camera.lookat, camera.focal_length
 
 

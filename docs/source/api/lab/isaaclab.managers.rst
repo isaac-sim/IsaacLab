@@ -99,9 +99,11 @@ Set ``delay_hold_prob`` below 1.0 to vary latency within an episode:
 
     joint_pos = ObservationTermCfg(func=mdp.joint_pos_rel, delay_min_lag=1, delay_max_lag=3, delay_hold_prob=0.8)
 
-On each recorded sample, each environment retains its lag with probability 0.8 and otherwise draws a new
-one. Zero redraws on every sample. Holding the lag keeps the latency constant while frames continue to
-advance; it does not freeze the returned frame. Reset always redraws the selected environments' lags.
+On each recorded sample, each environment keeps its lag with probability 0.8 and otherwise draws a new
+one. Zero redraws on every sample. Reads follow the lag but rise by at most one per sample, so an observation
+is never older than the previous one: while the read lag rises the previous frame repeats, and a lower lag
+applies at once. Holding a reached lag keeps the latency constant while frames continue to advance.
+Reset always redraws the selected environments' lags.
 
 The processing order is observation function, tensor processors, noise, clipping, scaling, delay, then history.
 The ``delay_min_lag`` and ``delay_max_lag`` field names and delay placement follow
@@ -114,6 +116,30 @@ reset-based delay policy.
 For a delay buffer with no recorded sample after initialization or reset, the current input is returned
 without recording it. Once recording starts, delays exceeding the available history return the oldest
 sample. Partial resets invalidate only the selected environments' histories.
+
+Sharing a delay across values
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each term samples its own lag, even when the delay settings match. Values that must stay the same age,
+such as joint positions and velocities measured together, belong in one term:
+
+.. code-block:: python
+
+    import torch
+
+    from isaaclab.envs import mdp
+    from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
+
+
+    def joint_pos_vel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+        return torch.cat((mdp.joint_pos_rel(env, asset_cfg), mdp.joint_vel_rel(env, asset_cfg)), dim=-1)
+
+
+    joint_state = ObservationTermCfg(func=joint_pos_vel, delay_max_lag=2)
+
+Processing can still differ per value within the term: ``scale`` accepts a tuple, and noise parameters accept
+tensors. To use the values separately, split the term's output, for example
+``pos, vel = obs["policy"]["joint_state"].chunk(2, dim=-1)`` with ``concatenate_terms=False`` and no history.
 
 Observation outputs are independent snapshots: later simulation steps, processor updates, and resets
 do not overwrite previously returned tensors. The manager automatically copies borrowed storage before
@@ -228,8 +254,39 @@ Curriculum Manager
     :members:
     :exclude-members: __init__
 
+.. _recorder-capture:
+
 Recorder Manager
 ----------------
+
+Tasks configure recorder terms to capture the state, controls and other fields their consumers need.
+Terms run at pre/post step and reset callbacks; reset callbacks receive slices or indices directly.
+Consumers own subsequent processing, replay and learning.
+
+Returning a field path and a batched tensor (or nested dictionary of tensors) retains samples.
+For online use without retention, publish the batch on the term and return ``(None, None)``.
+Consumers access it through ``env.recorder_manager.get_term(name)`` and copy data before the next capture.
+``EXPORT_NONE`` disables file export only; disabling the term removes capture itself.
+
+Fields may have different sample rates. ``buffer_initial_capacity`` sets the initial samples per world
+and field; choose it with payload size and episode length in mind. Storage grows without dropping
+samples and is reused across resets.
+
+**Observation migration:** RL post-step callbacks run after rewards and terminations, before reset
+and observation updates. ``env.obs_buf`` still contains the preceding policy input. Read physical
+state from the scene or call ``env.observation_manager.compute_group("recording", update_history=False)``
+for current observations. Use a separate noiseless group without history or delay to avoid stale
+measurements and additional policy noise draws. History is not advanced, but noise and modifiers still
+run. Non-RL environments update their normal observations before post-step capture.
+
+**Storage migration:** ``get_episode(env_id)`` returns an owned tensor snapshot with a leading sample
+dimension; reading copies data and may synchronize the device. Modify live recording through
+``add_to_episodes`` and ``set_success_to_episodes``, not the snapshot. ``EpisodeData.add()`` and
+``pre_export()`` are removed: collect through the manager, or assign completed tensors to
+``episode.data``. HDF5 loading and playback keep the same tensor format.
+
+The unused ``RecorderTerm.close(file_path)`` hook is removed. Dataset handlers finalize files;
+applications explicitly close any additional resources they own.
 
 .. autoclass:: RecorderManager
     :members:

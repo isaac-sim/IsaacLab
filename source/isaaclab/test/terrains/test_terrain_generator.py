@@ -30,6 +30,7 @@ from isaaclab.terrains.height_field import (
     HfSteppingStonesTerrainCfg,
     HfWaveTerrainCfg,
 )
+from isaaclab.terrains.height_field.utils import height_field_to_mesh
 from isaaclab.terrains.trimesh.utils import make_box, make_cone, make_cylinder
 from isaaclab.utils.seed import configure_seed
 
@@ -116,6 +117,31 @@ def test_repeated_objects_default_object_type():
     assert origin.shape == (3,)
 
 
+def test_repeated_objects_stay_inside_terrain_and_off_platform():
+    """Object footprints stay inside the terrain and clear of the platform grown by its 10% clearance."""
+    object_cfg = MeshRepeatedBoxesTerrainCfg.ObjectCfg(num_objects=40, height=0.1, size=(0.6, 0.6), max_yx_angle=30.0)
+    cfg = MeshRepeatedBoxesTerrainCfg(
+        size=(8.0, 4.0), platform_width=1.0, object_params_start=object_cfg, object_params_end=object_cfg
+    )
+    np.random.seed(0)
+    meshes, origin = cfg.function(0.5, cfg)
+    # the last two meshes are the ground plane and the platform
+    low, high = np.stack([mesh.bounds[:, :2] for mesh in meshes[:-2]]).transpose(1, 0, 2)
+    assert np.all(low >= -1e-6) and np.all(high <= np.asarray(cfg.size) + 1e-6)
+    on_platform = np.all(high > origin[:2] - 0.55 + 1e-6, axis=1) & np.all(low < origin[:2] + 0.55 - 1e-6, axis=1)
+    assert not np.any(on_platform)
+
+
+def test_repeated_objects_not_fitting_beside_platform_raises():
+    """An object that fits the terrain but not beside the platform raises instead of sampling forever."""
+    object_cfg = MeshRepeatedBoxesTerrainCfg.ObjectCfg(num_objects=1, height=0.1, size=(3.6, 3.6))
+    cfg = MeshRepeatedBoxesTerrainCfg(
+        size=(8.0, 8.0), platform_width=1.0, object_params_start=object_cfg, object_params_end=object_cfg
+    )
+    with pytest.raises(ValueError, match="does not fit"):
+        cfg.function(0.0, cfg)
+
+
 def test_mesh_file_terrain(tmp_path):
     """A mesh file is centered on the sub-terrain with its height kept and the origin on its top surface."""
     mesh_path = tmp_path / "terrain.obj"
@@ -186,6 +212,23 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     meshes, _ = cfg.function(0.5, cfg)
 
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
+
+
+def test_height_field_generator_without_origin_raises_type_error():
+    """A height-field generator that returns no origin raises a TypeError and leaves the terrain size unchanged."""
+
+    @height_field_to_mesh
+    def flat_terrain(difficulty: float, cfg: HfRandomUniformTerrainCfg) -> np.ndarray:
+        return np.zeros((1, 1), dtype=np.int16)
+
+    cfg = HfRandomUniformTerrainCfg(
+        size=(2.0, 2.0), horizontal_scale=0.1, border_width=0.2, noise_range=(0.0, 0.0), noise_step=0.02
+    )
+
+    with pytest.raises(TypeError, match=r"'flat_terrain' must return \(height_field, origin\)"):
+        flat_terrain(0.5, cfg)
+
+    assert cfg.size == (2.0, 2.0)
 
 
 @pytest.mark.parametrize("size, border_width", [(4.6, 0.3), (4.67, 0.37)])

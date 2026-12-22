@@ -3,6 +3,8 @@
 Examples: Data Generation and Imitation Learning for Humanoids
 ==============================================================
 
+.. include:: /source/features/imitation-learning/_mimic_deprecation.include
+
 These Isaac Lab Mimic examples cover three humanoid tasks:
 
 * **Demo 1:** Data generation and policy training for a humanoid robot (GR-1 pick and place)
@@ -22,7 +24,7 @@ These Isaac Lab Mimic examples cover three humanoid tasks:
 Demo 1: Data Generation and Policy Training for a Humanoid Robot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/gr-1_steering_wheel_pick_place.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/gr1_steering_wheel_pick_place.gif
    :width: 100%
    :align: center
    :alt: GR-1 humanoid robot performing a pick and place task
@@ -64,11 +66,11 @@ position. Mimic uses the object pose to interpolate the right-hand trajectory wh
 object positions change during generation.
 
 
-.. |good_demo| image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/gr-1_steering_wheel_pick_place_good_demo.gif
+.. |good_demo| image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/gr1_steering_wheel_pick_place_good_demo.gif
    :width: 49%
    :alt: GR-1 humanoid robot performing a good pick and place demonstration
 
-.. |bad_demo| image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/gr-1_steering_wheel_pick_place_bad_demo.gif
+.. |bad_demo| image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/gr1_steering_wheel_pick_place_bad_demo.gif
    :width: 49%
    :alt: GR-1 humanoid robot performing a bad pick and place demonstration
 
@@ -81,13 +83,13 @@ Collect five demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop record \
+   uv run --extra ovxr isaaclab teleop record \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
-   --xr \
-   --device cpu \
+   --device cpu physics=ovphysx --ovxr \
    --num_demos 5 \
    --dataset_file ./datasets/dataset_gr1.hdf5
+
+Recording uses OVXR (see :ref:`ovxr-teleoperation`) because Kit XR (``--xr``) was removed.
 
 
 .. note::
@@ -103,9 +105,9 @@ You can replay the collected demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
+   --visualizer newton \
    --device cpu \
    --dataset_file ./datasets/dataset_gr1.hdf5
 
@@ -124,7 +126,7 @@ Annotations denote the end of a subtask. For the pick and place task, this means
 Each demo requires a single annotation between the first and second subtask of the right arm. This annotation ("S" button press) should be done when the right robot arm finishes the "idle" subtask and begins to
 move towards the target object. An example of a correct annotation is shown below:
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/tasks/manipulation/gr-1_pick_place_annotation.jpg
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/environments/previews/manipulation/gr1_pick_place_annotation.jpg
    :width: 100%
    :align: center
 
@@ -132,9 +134,9 @@ Annotate the demonstrations by running the following command:
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
    --task Isaac-PickPlace-GR1T2-Abs-Mimic-v0 \
-   --visualizer kit \
+   --visualizer newton \
    --device cpu \
    --input_file ./datasets/dataset_gr1.hdf5 \
    --output_file ./datasets/dataset_annotated_gr1.hdf5
@@ -165,12 +167,12 @@ Generate the dataset
 ^^^^^^^^^^^^^^^^^^^^
 
 If you skipped the prior collection and annotation step, download the pre-recorded annotated dataset ``dataset_annotated_gr1.hdf5`` from
-here: `[Annotated GR1 Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/pick_place_datasets/dataset_annotated_gr1.hdf5>`_.
+here: `[Annotated GR1 Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/pick_place_datasets/dataset_annotated_gr1.hdf5>`_.
 Place the file under ``IsaacLab/datasets`` and run the following command to generate a new dataset with 1000 demonstrations.
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
    --device cpu \
    --num_envs 20 \
    --generation_num_trials 1000 \
@@ -184,7 +186,7 @@ Use `Robomimic <https://robomimic.github.io/>`__ to train a policy for the gener
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
    --algo bc \
    --normalize_training_actions \
@@ -204,9 +206,9 @@ Visualize the results of the trained policy by running the following command, us
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-PickPlace-GR1T2-Abs \
-   --visualizer kit \
+   --visualizer newton \
    --device cpu \
    --num_rollouts 50 \
    --horizon 400 \
@@ -222,7 +224,7 @@ Visualize the results of the trained policy by running the following command, us
    **If you don't see expected performance results:** It is critical to test policies from various checkpoint epochs.
    Performance can vary significantly between epochs, and the best-performing checkpoint is often not the final one.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/gr-1_steering_wheel_pick_place_policy.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/gr1_steering_wheel_pick_place_policy.gif
    :width: 100%
    :align: center
    :alt: GR-1 humanoid robot performing a pick and place task
@@ -243,7 +245,7 @@ Visualize the results of the trained policy by running the following command, us
 Demo 2: Visuomotor Policy for a Humanoid Robot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/gr-1_nut_pouring_policy.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/gr1_nut_pouring_policy.gif
    :width: 100%
    :align: center
    :alt: GR-1 humanoid robot performing a pouring task
@@ -252,7 +254,7 @@ Demo 2: Visuomotor Policy for a Humanoid Robot
 Download the Dataset
 ^^^^^^^^^^^^^^^^^^^^
 
-Download the pre-generated dataset from `here <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/pick_place_datasets/generated_dataset_gr1_nut_pouring.hdf5>`__ and place it under ``IsaacLab/datasets/generated_dataset_gr1_nut_pouring.hdf5``
+Download the pre-generated dataset from `here <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/pick_place_datasets/generated_dataset_gr1_nut_pouring.hdf5>`__ and place it under ``IsaacLab/datasets/generated_dataset_gr1_nut_pouring.hdf5``
 (**Note: The dataset size is approximately 15GB**). The dataset contains 1000 demonstrations of a humanoid robot performing a pouring/placing task that was
 generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0`` task.
 
@@ -270,25 +272,16 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
    .. attention::
       **The following commands are only for your reference and are not required for this demo.**
 
-   To collect demonstrations:
-
-   .. code:: bash
-
-      uv run --extra teleop,isaacsim isaaclab teleop record \
-      --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
-      --visualizer kit \
-      --device cpu \
-      --xr \
-      --num_demos 5 \
-      --dataset_file ./datasets/dataset_gr1_nut_pouring.hdf5
+   Collecting new demonstrations needs XR, which this task does not support yet (Kit XR was removed
+   and the task does not run on OVXR). Use the provided dataset.
 
    To annotate the demonstrations:
 
    .. code:: bash
 
-      uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
-      --visualizer kit \
+      --visualizer newton \
       --device cpu \
       --input_file ./datasets/dataset_gr1_nut_pouring.hdf5 \
       --output_file ./datasets/dataset_annotated_gr1_nut_pouring.hdf5
@@ -302,9 +295,9 @@ generated using Isaac Lab Mimic for the ``Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-
 
    .. code:: bash
 
-      uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
       --task Isaac-NutPour-GR1T2-Pink-IK-Abs-Mimic-v0 \
-      --visualizer kit \
+      --visualizer newton \
       --device cpu \
       --generation_num_trials 1000 \
       --num_envs 5 \
@@ -319,7 +312,7 @@ Use `Robomimic <https://robomimic.github.io/>`__ to train a visuomotor BC agent 
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
    --algo bc \
    --normalize_training_actions \
@@ -345,9 +338,9 @@ Visualize the results of the trained policy by running the following command, us
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --task IsaacContrib-NutPour-GR1T2-Pink-IK-Abs \
-   --visualizer kit \
+   --visualizer newton \
    --device cpu \
    --num_rollouts 50 \
    --horizon 350 \
@@ -363,7 +356,7 @@ Visualize the results of the trained policy by running the following command, us
    **If you don't see expected performance results:** Test policies from various checkpoint epochs, not just the final one.
    Policy performance can vary substantially across training, and intermediate checkpoints often yield better results.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/gr-1_nut_pouring_policy.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/gr1_nut_pouring_policy.gif
    :width: 100%
    :align: center
    :alt: GR-1 humanoid robot performing a pouring task
@@ -388,7 +381,7 @@ This example combines G1 manipulation and navigation. First generate pick-and-pl
 data, then add a route between two locations. The robot picks up the object at
 point A, walks to point B, and places it there.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/locomanipulation-g-1_steering_wheel_pick_place.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_g1_steering_wheel_pick_place.gif
    :width: 100%
    :align: center
    :alt: G1 humanoid robot with locomanipulation performing a pick and place task
@@ -427,25 +420,23 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop record \
-      --device cpu \
-      --xr \
-      --visualizer kit \
+      uv run --extra ovxr isaaclab teleop record \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
+      --device cpu physics=ovphysx --ovxr \
       --dataset_file ./datasets/dataset_g1_locomanip.hdf5 \
       --num_demos 5
 
    .. note::
 
-      Depending on how the Apple Vision Pro app was initialized, the hands of the operator might be very far up or far down compared to the hands of the G1 robot. If this is the case, you can click **Stop XR** in the XR tab in Isaac Lab, and move the AR Anchor prim. Adjust it down to bring the hands of the operator lower, and up to bring them higher. Click **Start XR** to resume teleoperation session. Make sure to match the hands of the robot before clicking **Play** in the Apple Vision Pro, otherwise there will be an undesired large force generated initially.
+      Depending on how the Apple Vision Pro app was initialized, the hands of the operator might be very far up or far down compared to the hands of the G1 robot. If this is the case, you can change the z value of ``anchor_pos`` in the task's ``XrCfg`` and restart recording. Lower it to bring the hands of the operator lower, and raise it to bring them higher. Make sure to match the hands of the robot before clicking **Play** in the Apple Vision Pro, otherwise there will be an undesired large force generated initially.
 
    You can replay the collected demonstrations by running:
 
    .. code:: bash
 
-      uv run --extra teleop,isaacsim isaaclab teleop replay \
+      uv run --extra teleop isaaclab teleop replay \
       --device cpu \
-      --visualizer kit \
+      --visualizer newton \
       --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
       --dataset_file ./datasets/dataset_g1_locomanip.hdf5
 
@@ -453,21 +444,21 @@ Follow the same data collection, annotation, and generation process as demonstra
 
    .. code:: bash
 
-      uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+      uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
       --device cpu \
-      --visualizer kit \
+      --visualizer newton \
       --task Isaac-Locomanipulation-G1-Abs-Mimic-v0 \
       --input_file ./datasets/dataset_g1_locomanip.hdf5 \
       --output_file ./datasets/dataset_annotated_g1_locomanip.hdf5
 
 
 If you skipped the prior collection and annotation step, download the pre-recorded annotated dataset ``dataset_annotated_g1_locomanip.hdf5`` from
-here: `[Annotated G1 Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/pick_place_datasets/dataset_annotated_g1_locomanip.hdf5>`_.
+here: `[Annotated G1 Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/pick_place_datasets/dataset_annotated_g1_locomanip.hdf5>`_.
 Place the file under ``IsaacLab/datasets`` and run the following command to generate a new dataset with 1000 demonstrations.
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+   uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
    --device cpu --num_envs 20 --generation_num_trials 1000 \
    --input_file ./datasets/dataset_annotated_g1_locomanip.hdf5 --output_file ./datasets/generated_dataset_g1_locomanip.hdf5
 
@@ -479,7 +470,7 @@ At this point you can train a policy that only performs manipulation tasks using
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs --algo bc \
    --normalize_training_actions \
    --dataset ./datasets/generated_dataset_g1_locomanip.hdf5
@@ -491,9 +482,9 @@ Visualize the trained policy performance:
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+   uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
    --device cpu \
-   --visualizer kit \
+   --visualizer newton \
    --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
    --num_rollouts 50 \
    --horizon 400 \
@@ -509,7 +500,7 @@ Visualize the trained policy performance:
    **If you don't see expected performance results:** Always test policies from various checkpoint epochs.
    Different epochs can produce significantly different results, so evaluate multiple checkpoints to find the optimal model.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/locomanipulation-g-1_steering_wheel_pick_place.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_g1_steering_wheel_pick_place.gif
    :width: 100%
    :align: center
    :alt: G1 humanoid robot performing a pick and place task
@@ -555,13 +546,13 @@ To create a comprehensive locomanipulation dataset that combines both manipulati
    :widths: 50 50
    :header-rows: 0
 
-   * - .. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/g1_locomanip_no_obstacles.gif
+   * - .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/g1_locomanip_no_obstacles.gif
          :height: 260px
          :align: center
          :alt: G1 locomanipulation data generation without obstacles
 
          Default: no obstacles (open scene).
-     - .. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/g1_locomanip_with_obstacles.gif
+     - .. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/g1_locomanip_with_obstacles.gif
          :height: 260px
          :align: center
          :alt: G1 locomanipulation data generation with forklift obstacles
@@ -570,26 +561,37 @@ To create a comprehensive locomanipulation dataset that combines both manipulati
 
 The locomanipulation dataset generation process takes the previously generated manipulation dataset and creates scenarios where the robot must navigate from one location to another while performing manipulation tasks. This creates a more complex dataset that includes both locomotion and manipulation behaviors.
 
-To generate the locomanipulation dataset, use the following command:
+Steering-wheel generation and policy rollout use OVPhysX and the OVRTX robot camera on a CUDA GPU.
+The generator plans a route on the occupancy grid and retries until it records the requested number
+of successful trajectories. Run the following command from the Isaac Lab repository root.
 
 .. code:: bash
 
-   uv run python \
+   uv run --extra mimic --extra ov python \
        scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
-       --device cpu \
-       --kit_args="--enable isaacsim.replicator.experimental.mobility_gen" \
+       --device cuda:0 \
        --task="Isaac-G1-SteeringWheel-Locomanipulation" \
        --dataset ./datasets/generated_dataset_g1_locomanip.hdf5 \
        --num_runs 1 \
        --lift_step 60 \
        --navigate_step 130 \
        --output_file ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 \
-       --randomize_placement \
-       --visualizer kit
+       --randomize_placement
 
 .. note::
 
-   The input dataset (``--dataset``) should be the manipulation dataset generated in the previous step. You can specify any output filename using the ``--output_file_name`` parameter.
+   The input dataset (``--dataset``) should be the manipulation dataset generated in the previous step. You can specify any output filename using the ``--output_file`` parameter.
+
+To check a generated recording, replay the actions against the recorded scene states.
+Use a file generated by the OVPhysX command above. It contains the task ID and both table poses.
+Regenerate older SDG recordings that lack these states. Install with ``--extra ov`` and use
+``--device cuda:0`` for the OVRTX camera. Omit the former ``--kit_args`` and ``--sensor_camera_view`` flags.
+
+.. code:: bash
+
+   uv run --extra mimic --extra ov python scripts/tools/replay_demos.py \
+       --dataset_file ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 \
+       --device cuda:0 --viz none --reset_sim_buffer_each_episode --validate_states --validate_success_rate
 
 The key parameters for locomanipulation dataset generation are:
 
@@ -680,7 +682,7 @@ pre-built wheels for both x86_64 and aarch64 systems, including DGX Spark.
    Run GR00T commands with ``uv run --no-project --python "$GR00T_PYTHON"`` as shown below.
    ``--no-sync`` alone does not select the GR00T interpreter or bypass install-time overrides.
    If an earlier shared installation changed Isaac Lab's dependencies, restore that
-   environment with ``uv sync --extra isaacsim --extra mimic`` before rollout.
+   environment with ``uv sync --extra mimic`` before rollout.
 
 The compiled PyTorch3D extension is intentionally disabled here because GR00T N1.5 uses only
 ``pytorch3d.transforms``. This avoids compiling unused CUDA renderers and supports systems where
@@ -690,6 +692,13 @@ Convert dataset to LeRobot format
 """""""""""""""""""""""""""""""""
 
 GR00T N1.5 expects data in LeRobot format. From the **IsaacLab** repository root, run the conversion script. ``<input_dir>`` is a directory containing one or more SDG ``.hdf5`` files produced by ``generate_data.py`` (and **no other HDF5 files**). ``<output_path>`` is the LeRobot-format output directory (e.g. ``./datasets/datasets_train_200_lerobot``). Episodes with very low object displacement are skipped.
+
+The converter uses PyAV from Isaac-GR00T to encode H.264 video. Use the same camera resolution
+for all recordings in the input directory. Keep recordings made with ``--high_res_video`` separate.
+The encoder repeats the final row or column for odd image dimensions.
+
+Re-exporting replaces the ``data``, ``videos`` and ``meta`` folders, including old episodes and the
+cached GR00T normalization file ``meta/stats.json``. Files outside those folders are preserved.
 
 .. code:: bash
 
@@ -762,15 +771,14 @@ not import GR00T, Transformers, or GR00T's dataset schema through the policy cli
 
 .. code:: bash
 
-   uv run --extra isaacsim --extra mimic --with msgpack==1.2.3 --with pyzmq==27.2.0 \
+   uv run --extra mimic --extra ov --with msgpack==1.2.3 --with pyzmq==27.2.0 \
        python scripts/imitation_learning/locomanipulation_sdg/gr00t/rollout_policy.py \
        --policy_host 127.0.0.1 \
        --dataset ./datasets/generated_dataset_g1_locomanip.hdf5 \
        --demo demo_0 \
        --output_file ./datasets/rollout_output.hdf5 \
        --task Isaac-G1-SteeringWheel-Locomanipulation \
-       --device cpu \
-       --visualizer kit
+       --device cuda:0
 
 Optional arguments include ``--randomize_placement`` and ``--policy_quat_format wxyz`` (use if your checkpoint was trained with wxyz quaternion format).
 Use ``--max_steps 32`` for a bounded smoke run. ``--policy_port`` defaults to 5555 and
@@ -781,7 +789,7 @@ its protocol is intended for a trusted local connection.
 The legacy ``--model_path`` rollout option remains available for custom compatible
 environments, but the standard Isaac Lab environment requires the server/client workflow.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/locomanipulation_sdg_disjoint_nav_groot_policy_4x.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_sdg_disjoint_nav_groot_policy_4x.gif
    :width: 100%
    :align: center
    :alt: Simulation rollout of GR00T N1.5 policy finetuned for locomanipulation
@@ -872,9 +880,8 @@ Run the generation command:
 
 .. code:: bash
 
-   uv run --extra isaacsim,mimic python scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
-       --device cpu \
-       --kit_args="--enable isaacsim.replicator.experimental.mobility_gen" \
+   uv run --extra mimic --extra ov python scripts/imitation_learning/locomanipulation_sdg/generate_data.py \
+       --device cuda:0 \
        --task="Isaac-G1-SteeringWheel-Locomanipulation" \
        --dataset <DATASET_FOLDER>/dataset_annotated_g1_locomanip.hdf5 \
        --num_runs 1 \
@@ -885,8 +892,7 @@ Run the generation command:
        --background_occupancy_yaml_file <PATH_TO_USD_ASSET>/hand_hold-voyager-babyboom/occupancy_map.yaml \
        --high_res_video
 
-To inspect the run in the GUI, add ``--viz kit``; adjust the perspective camera, or switch
-the viewport to the robot camera view for clearer visualization.
+To inspect the run in a window, add ``--viz newton`` and adjust the perspective camera.
 
 The key parameters are:
 
@@ -913,7 +919,7 @@ observations. Install FFmpeg-enabled OpenCV, then convert the ego-centric camera
 Set ``--video_width`` and ``--video_height`` to match the resolution captured during
 generation: 512×320 with ``--high_res_video``, or 256×160 without it.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/locomanipulation_sdg_gaussian_background_2x.webp
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/imitation_learning/humanoids/locomanipulation_sdg_gaussian_background_2x.webp
    :width: 100%
    :align: center
    :alt: locomanipulation SDG with a 3D Gaussian background

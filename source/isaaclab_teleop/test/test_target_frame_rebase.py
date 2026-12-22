@@ -5,7 +5,7 @@
 
 # pyright: reportPrivateUsage=none
 
-"""Tests for the target-frame rebase logic, _to_numpy_4x4 helper, and config-driven auto-selection.
+"""Tests for the target-frame rebase logic, _to_numpy_4x4 helper, and target-frame forwarding.
 
 These tests need no Omniverse/Isaac Sim stack.
 """
@@ -143,28 +143,16 @@ class TestBuildExternalInputsRebase:
 
 
 # ---------------------------------------------------------------------------
-# Config-driven auto-selection in IsaacTeleopDevice.advance()
+# Target frame forwarding in IsaacTeleopDevice
 # ---------------------------------------------------------------------------
 
 _EXPLICIT = np.diag([2.0, 2.0, 2.0, 1.0]).astype(np.float32)
-_AUTO = np.array([[0, 1, 0, -2], [-1, 0, 0, 1], [0, 0, 1, -3], [0, 0, 0, 1]], dtype=np.float32)
 
 
-@pytest.mark.parametrize(
-    ("configured", "explicit", "expected"),
-    [
-        pytest.param(False, None, None, id="no-config-no-explicit"),
-        pytest.param(False, _EXPLICIT, _EXPLICIT, id="explicit-only"),
-        pytest.param(True, None, _AUTO, id="config-auto-read"),
-        pytest.param(True, _EXPLICIT, _EXPLICIT, id="explicit-overrides-config"),
-    ],
-)
-def test_advance_selects_target_frame(configured, explicit, expected):
-    """An explicit transform wins; otherwise invert the bound frame's current pose."""
+@pytest.mark.parametrize("explicit", [None, _EXPLICIT], ids=["no-explicit", "explicit"])
+def test_advance_passes_target_frame(explicit):
+    """The caller's transform reaches the session unchanged."""
     device = object.__new__(IsaacTeleopDevice)
-    reference = MagicMock()
-    reference.Get.return_value = Gf.Matrix4d(0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1)
-    device._target_world_matrix = reference if configured else None
     device._session_lifecycle = MagicMock()
     device._session_lifecycle.step.return_value = None
     device._anchor_manager = MagicMock()
@@ -174,7 +162,50 @@ def test_advance_selects_target_frame(configured, explicit, expected):
 
     step_kwargs = device._session_lifecycle.step.call_args.kwargs
     assert step_kwargs["anchor_world_matrix_fn"] is device._anchor_manager.get_world_matrix
-    if expected is None or explicit is not None:
-        assert step_kwargs["target_T_world"] is expected
-    else:
-        np.testing.assert_allclose(step_kwargs["target_T_world"], expected, atol=1e-6)
+    assert step_kwargs["target_T_world"] is explicit
+
+
+def test_target_frame_without_ovxr_is_rejected():
+    """Only the OVXR session reads a configured target frame."""
+    device = object.__new__(IsaacTeleopDevice)
+    device._cfg = MagicMock(target_frame_prim_path="/World/Robot/base")
+    device._ovxr_session = False
+    device._session_lifecycle = MagicMock()
+    device._anchor_manager = MagicMock()
+
+    with pytest.raises(ValueError, match="read through the OVXR session"):
+        device.__enter__()
+    device._session_lifecycle.start.assert_not_called()
+
+
+def test_external_replay_reads_resolved_target_frame(monkeypatch):
+    """A cloned target path reaches the scene reader without mutating the task template."""
+    from types import SimpleNamespace
+
+    from isaaclab_teleop import IsaacTeleopCfg
+    from isaaclab_teleop.entrypoints.teleop_replay_agent import _advance_replay_input
+    from isaaclab_teleop.isaac_teleop_device import create_isaac_teleop_device
+
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.CreateInMemory()
+    frame = UsdGeom.Xform.Define(stage, "/Lab/Cells/Cell0/Robot/base")
+    frame.AddTranslateOp().Set(Gf.Vec3d(4, 5, 6))
+    cfg = IsaacTeleopCfg(target_frame_prim_path="{ENV_REGEX_NS}/Robot/base", sim_device="cpu")
+    lifecycle = MagicMock()
+    monkeypatch.setattr("isaaclab_teleop.isaac_teleop_device.TeleopSessionLifecycle", lambda *a, **k: lifecycle)
+    monkeypatch.setattr("isaaclab_teleop.isaac_teleop_device.ExternalXrAnchor", lambda *a, **k: MagicMock())
+    device = create_isaac_teleop_device(cfg, env_prim_path="/Lab/Cells/Cell0", ovxr_session=True)
+    device._dispatch_control_callbacks = lambda: None
+
+    def read_target(path):
+        prim = stage.GetPrimAtPath(path)
+        assert prim.IsValid(), f"Target path did not resolve to the scene: {path}"
+        return np.asarray(UsdGeom.XformCache().GetLocalToWorldTransform(prim).GetInverse()).T
+
+    presentation = SimpleNamespace(session=SimpleNamespace(get_target_frame_T_world=read_target))
+    _advance_replay_input(device, presentation)
+    expected = np.eye(4)
+    expected[:3, 3] = [-4, -5, -6]
+    np.testing.assert_allclose(lifecycle.step.call_args.kwargs["target_T_world"], expected)
+    assert cfg.target_frame_prim_path == "{ENV_REGEX_NS}/Robot/base"

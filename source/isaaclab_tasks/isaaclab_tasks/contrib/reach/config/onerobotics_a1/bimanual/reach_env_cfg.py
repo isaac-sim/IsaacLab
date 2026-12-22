@@ -17,7 +17,7 @@ import isaaclab.envs.mdp as mdp
 from isaaclab.managers import ActionTermCfg as ActionTerm
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.utils import configclass
+from isaaclab.utils import clone, configclass, replace
 
 from isaaclab_tasks.core.reach.reach_env_cfg import (
     ActionsCfg,
@@ -49,7 +49,7 @@ class AllPoseCommandsSuccess(ManagerTermBase):
         """Replace the per-arm command metric with simultaneous bimanual success."""
         if env_ids is None:
             env_ids = slice(None)
-        self._env.extras.setdefault("log", {})["Metrics/success_rate"] = self._succeeded[env_ids].float().mean().item()
+        self._env.extras.setdefault("log", {})["Metrics/success_rate"] = self._succeeded[env_ids].float().mean()
         self._succeeded[env_ids] = False
 
 
@@ -58,8 +58,8 @@ class BimanualCommandsCfg(CommandsCfg):
     """Use a standard uniform pose command for each end effector."""
 
     ee_pose = None
-    right_ee_pose = CommandsCfg().ee_pose.copy()
-    left_ee_pose = CommandsCfg().ee_pose.copy()
+    right_ee_pose = clone(CommandsCfg().ee_pose)
+    left_ee_pose = clone(CommandsCfg().ee_pose)
 
 
 @configclass
@@ -77,18 +77,20 @@ class BimanualObservationsCfg(ObservationsCfg):
 
     @configclass
     class PolicyCfg(ObservationsCfg.PolicyCfg):
-        joint_pos = ObservationsCfg.PolicyCfg().joint_pos.replace(
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=MISSING, preserve_order=True)}
+        joint_pos = replace(
+            ObservationsCfg.PolicyCfg().joint_pos,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=MISSING, preserve_order=True)},
         )
-        joint_vel = ObservationsCfg.PolicyCfg().joint_vel.replace(
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=MISSING, preserve_order=True)}
+        joint_vel = replace(
+            ObservationsCfg.PolicyCfg().joint_vel,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=MISSING, preserve_order=True)},
         )
         # Preserve joint positions, velocities, both commands, then actions in the policy vector.
         pose_command = None
         actions = None
-        right_pose_command = ObservationsCfg.PolicyCfg().pose_command.replace(params={"command_name": "right_ee_pose"})
-        left_pose_command = ObservationsCfg.PolicyCfg().pose_command.replace(params={"command_name": "left_ee_pose"})
-        last_action = ObservationsCfg.PolicyCfg().actions.copy()
+        right_pose_command = replace(ObservationsCfg.PolicyCfg().pose_command, params={"command_name": "right_ee_pose"})
+        left_pose_command = replace(ObservationsCfg.PolicyCfg().pose_command, params={"command_name": "left_ee_pose"})
+        last_action = clone(ObservationsCfg.PolicyCfg().actions)
 
     policy: PolicyCfg = PolicyCfg()
 
@@ -99,17 +101,21 @@ class BimanualRewardsCfg(RewardsCfg):
 
     end_effector_position_tracking = None
     end_effector_orientation_tracking = None
-    right_end_effector_position_tracking = RewardsCfg().end_effector_position_tracking.replace(
-        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "right_ee_pose"}
+    right_end_effector_position_tracking = replace(
+        RewardsCfg().end_effector_position_tracking,
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "right_ee_pose"},
     )
-    left_end_effector_position_tracking = RewardsCfg().end_effector_position_tracking.replace(
-        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "left_ee_pose"}
+    left_end_effector_position_tracking = replace(
+        RewardsCfg().end_effector_position_tracking,
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "left_ee_pose"},
     )
-    right_end_effector_orientation_tracking = RewardsCfg().end_effector_orientation_tracking.replace(
-        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "right_ee_pose"}
+    right_end_effector_orientation_tracking = replace(
+        RewardsCfg().end_effector_orientation_tracking,
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "right_ee_pose"},
     )
-    left_end_effector_orientation_tracking = RewardsCfg().end_effector_orientation_tracking.replace(
-        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "left_ee_pose"}
+    left_end_effector_orientation_tracking = replace(
+        RewardsCfg().end_effector_orientation_tracking,
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=MISSING), "command_name": "left_ee_pose"},
     )
 
 

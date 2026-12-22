@@ -165,7 +165,7 @@ def _render_distance(distortion: OpenCvDistortionCfg) -> np.ndarray:
         scene_cfg = _DistortionSceneCfg(num_envs=1, env_spacing=20.0)
         scene_cfg.camera.offset = CameraCfg.OffsetCfg(pos=_CAM_EYE, rot=rot, convention="opengl")
         scene_cfg.camera.spawn.distortion = distortion
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         camera: Camera = scene["camera"]
         sim.reset()
         for _ in range(WARMUP_STEPS):

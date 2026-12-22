@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import subprocess
 from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
@@ -25,7 +26,7 @@ def container_context(tmp_path: Path) -> Path:
         "\n".join(
             (
                 "ISAACSIM_BASE_IMAGE=nvcr.io/nvidia/isaac-sim",
-                "ISAACSIM_VERSION=6.2.0",
+                "ISAACSIM_VERSION=6.3.0",
                 "DOCKER_ISAACSIM_ROOT_PATH=/isaac-sim",
                 "DOCKER_ISAACLAB_PATH=/workspace/isaaclab",
                 "DOCKER_USER_HOME=/root",
@@ -85,32 +86,43 @@ def test_build_uses_profile_dependency_chain(
         assert interface.dot_vars["DOCKER_USER_HOME"] == "/home/isaaclab"
 
 
-def test_kitless_start_does_not_build_base(
+@pytest.mark.parametrize("running", [[], ["isaac-lab-kitless"], ["isaac-lab-kitless-custom"]])
+def test_kitless_start_does_not_build_base_or_replace_another_suffix(
+    make_interface: Callable[[str], ContainerInterface], monkeypatch: pytest.MonkeyPatch, running: list[str]
+):
+    """Starting kit-less invokes only its standalone Compose profile, and refuses while a container of the
+    profile with another suffix runs, which Compose would otherwise replace."""
+    run = MagicMock(return_value=Namespace(returncode=0, stdout="\n".join(running)))
+    monkeypatch.setattr("docker.utils.container_interface.subprocess.run", run)
+    interface = make_interface("kitless")
+    compose = ["docker", "compose", "--file", "docker-compose.yaml", "--profile", "kitless"]
+    compose += ["--env-file", ".env.kitless"]
+    check = compose + ["ps", "--format", "{{.Name}}", "isaac-lab-kitless"]
+    up = compose + ["up", "--detach", "--build", "--remove-orphans"]
+
+    if running == ["isaac-lab-kitless-custom"]:
+        with pytest.raises(RuntimeError, match="while 'isaac-lab-kitless-custom' of the profile 'kitless' is running"):
+            interface.start()
+        expected = [check]
+    else:
+        interface.start()
+        expected = [check, up]
+
+    assert [call.args[0] for call in run.call_args_list] == expected
+
+
+def test_start_reports_a_failed_running_container_check(
     make_interface: Callable[[str], ContainerInterface], monkeypatch: pytest.MonkeyPatch
 ):
-    """Starting kit-less invokes only its standalone Compose profile."""
-    run = MagicMock()
-    run.return_value.returncode = 0
+    """A failing ``compose ps`` surfaces as a readable error, and nothing is built or started."""
+    error = subprocess.CalledProcessError(1, "docker", stderr="Cannot connect to the Docker daemon")
+    run = MagicMock(side_effect=error)
     monkeypatch.setattr("docker.utils.container_interface.subprocess.run", run)
 
-    make_interface("kitless").start()
+    with pytest.raises(RuntimeError, match="(?s)Failed to list the running containers.*Cannot connect to the Docker"):
+        make_interface("kitless").start()
 
-    assert [call.args[0] for call in run.call_args_list] == [
-        [
-            "docker",
-            "compose",
-            "--file",
-            "docker-compose.yaml",
-            "--profile",
-            "kitless",
-            "--env-file",
-            ".env.kitless",
-            "up",
-            "--detach",
-            "--build",
-            "--remove-orphans",
-        ]
-    ]
+    assert run.call_count == 1
 
 
 def test_kitless_enter_and_stop_target_profile_container(
@@ -237,9 +249,11 @@ def test_image_is_verified_before_it_is_published():
 
     assert names.index("Verify freshly built image") < names.index("Push to ECR") < names.index("Push deps tag")
 
-    build = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "build.yaml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "license-check.yaml").read_text(encoding="utf-8"))
     (base_build,) = [
-        step for step in build["jobs"]["build"]["steps"] if step.get("uses") == "./.github/actions/ecr-build-push-pull"
+        step
+        for step in workflow["jobs"]["docker-license-check"]["steps"]
+        if step.get("uses") == "./.github/actions/ecr-build-push-pull"
     ]
 
     assert base_build["with"]["verify-test-path"] == "docker/test/test_image_invariants.py"

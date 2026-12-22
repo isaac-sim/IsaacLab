@@ -62,6 +62,9 @@ Configure and read the sensor
 The data fields are :class:`~isaaclab.utils.warp.ProxyArray` buffers. Convert them to Torch views only
 where Torch operations are required:
 
+The existing ``BasePvaData`` and backend-specific ``PvaData`` classes remain
+importable. Read measurements through ``sensor.data`` in new code.
+
 .. code-block:: python
 
    pva_data = scene["base_state"].data
@@ -76,4 +79,4 @@ A complete runnable example is available as ``pva``:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab example pva
+   uv run --extra ov isaaclab example pva

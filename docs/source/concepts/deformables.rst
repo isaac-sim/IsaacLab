@@ -100,8 +100,8 @@ A deformable is a mesh spawner with two extra fields:
 Each fragment writes one USD namespace, so a backend's properties are split across fragments:
 :class:`~isaaclab.sim.schemas.OmniPhysicsDeformableBodyCfg` carries the ``omniphysics:*`` body
 attributes (``mass``, ``kinematic_enabled``, ``deformable_body_enabled``),
-:class:`~isaaclab_physx.sim.schemas.PhysxDeformableBodyCfg` the PhysX solver attributes, and
-:class:`~isaaclab_physx.sim.schemas.PhysxSurfaceDeformableBodyCfg` the PhysX surface-only ones.
+:class:`~isaaclab_ov.sim.schemas.PhysxDeformableBodyCfg` the PhysX solver attributes, and
+:class:`~isaaclab_ov.sim.schemas.PhysxSurfaceDeformableBodyCfg` the PhysX surface-only ones.
 An empty slot creates the body with the active backend's defaults; add fragments only for
 properties you want to set. The backend applies its own deformable anchor schemas.
 
@@ -111,7 +111,7 @@ Wrap the spawner in a :class:`~isaaclab.assets.DeformableObjectCfg` to get a run
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import DeformableObjectCfg
-    from isaaclab_physx.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
+    from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
     cfg = DeformableObjectCfg(
         prim_path="/World/env_.*/Cube",
@@ -194,7 +194,7 @@ the deformable schema to the loaded prim, or modifies it in place if the prim al
 .. code-block:: python
 
     from isaaclab.sim.schemas import OmniPhysicsDeformableBodyCfg
-    from isaaclab_physx.sim.schemas import PhysxDeformableBodyCfg
+    from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg
 
     cfg_usd = sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Objects/Teddy_Bear/teddy_bear.usd",
@@ -334,7 +334,8 @@ segment is free-floating.
                 collision_props=[sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True)],
             ),
             init_state=CableObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.5)),
-        )
+        ),
+        sim=sim,
     )
 
 This authors a straight 0.9 m red cable along the cable-local x-axis: 9 capsule segments (0.1 m
@@ -466,13 +467,9 @@ prim before construction.
 Cable rendering
 ^^^^^^^^^^^^^^^
 
-Cables render in the Kit viewport as ``UsdGeom.BasisCurves``. At render cadence the curve points are
+Cables render as ``UsdGeom.BasisCurves``. At render cadence the curve points are
 refreshed from the cable segment endpoints so the rendered shape always matches the simulation.
-
-.. note::
-    Curve points are synchronized through **CPU** Fabric because the RTX Hydra delegate does not
-    read GPU-backed Fabric arrays for ``BasisCurves`` (NVBug 6502662). Periodic curves are skipped
-    by the sync.
+The curve points stay on the simulation device. Periodic curves are skipped by the sync.
 
 Cable limitations
 ^^^^^^^^^^^^^^^^^
@@ -486,7 +483,6 @@ Cable limitations
   ball joint, so it constrains position only and the cable pivots freely at the anchor. Rigid plugs
   and end fittings that must transfer orientation are not representable.
 * **No damping knobs.** The four stiffness moduli are exposed; their damping counterparts are not.
-* **CPU-only render sync** (NVBug 6502662); periodic curves are not synced.
 
 .. note::
     An attachment joint is created only when the attachment stiffness is unauthored or infinite. A
@@ -511,7 +507,7 @@ everything else fixed. The labels give the value used in each run.
 Volume
 ^^^^^^
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/volume_youngs_1e3_1e4_1e5.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/volume_youngs_1e3_1e4_1e5.gif
     :width: 640px
     :align: center
     :alt: A soft ball dropped on a table at three values of Young's modulus
@@ -520,7 +516,7 @@ Volume
     impact; at ``1e5`` Pa it barely deforms. This is the first knob to reach for when a soft body
     is too floppy or too rigid.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/volume_poisson.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/volume_poisson.gif
     :width: 640px
     :align: center
     :alt: A soft ball dropped on a table at three values of Poisson's ratio
@@ -529,7 +525,7 @@ Volume
     the ball squashes without spreading. At ``0.49`` it is nearly incompressible, so the same
     squash has to go somewhere and pushes outward into a wide bulge.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/volume_particle_radius.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/volume_particle_radius.gif
     :width: 640px
     :align: center
     :alt: A soft ball resting on a table at three values of particle radius
@@ -542,7 +538,7 @@ Volume
 Surface
 ^^^^^^^
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/cloth_stretch_stiffness.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/cloth_stretch_stiffness.gif
     :width: 640px
     :align: center
     :alt: A cloth sheet draped over a roller at three values of stretch stiffness
@@ -550,7 +546,7 @@ Surface
     **Stretch stiffness**: resistance to in-plane elongation. The low value lets the sheet stretch
     and sag under its own weight; the high value holds it near its rest length.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/cloth_bendstiffness.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/cloth_bendstiffness.gif
     :width: 640px
     :align: center
     :alt: A cloth sheet falling from a roller at three values of bend stiffness
@@ -562,7 +558,7 @@ Surface
 Cable
 ^^^^^
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/cable_bend_1e0_1e1_1e.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/cable_bend_1e0_1e1_1e.gif
     :width: 640px
     :align: center
     :alt: A cable spanning two posts at three values of bend stiffness
@@ -570,7 +566,7 @@ Cable
     **Bend stiffness**: at ``1e0`` the cable droops between its supports like slack rope; at
     ``1e2`` it holds itself straight like a stiff hose.
 
-.. figure:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/cable_twiststiffness_1e_1_1e0_1e1.gif
+.. figure:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/deformables/cable_twiststiffness_1e_1_1e0_1e1.gif
     :width: 640px
     :align: center
     :alt: A weighted hanging cable twisted at the top, at three values of twist stiffness

@@ -8,7 +8,6 @@ import os
 
 import numpy as np
 import torch
-import warp as wp
 
 from isaaclab.envs import DirectRLEnv
 from isaaclab.utils import index_fill_
@@ -22,6 +21,8 @@ from isaaclab.utils.math import (
     quat_from_euler_xyz,
     quat_mul,
 )
+
+from isaaclab_tasks.contrib.factory import factory_utils
 
 from . import automate_algo_utils as automate_algo
 from . import factory_control as fc
@@ -79,17 +80,9 @@ class DisassemblyEnv(DirectRLEnv):
         )
 
         # Set masses and frictions.
-        self._set_friction(self._held_asset, self.cfg_task.held_asset_cfg.friction)
-        self._set_friction(self._fixed_asset, self.cfg_task.fixed_asset_cfg.friction)
-        self._set_friction(self._robot, self.cfg_task.robot_cfg.friction)
-
-    def _set_friction(self, asset, value):
-        """Update material properties for a given asset."""
-        materials = wp.to_torch(asset.root_view.get_material_properties())
-        materials[..., 0] = value  # Static friction.
-        materials[..., 1] = value  # Dynamic friction.
-        env_ids = torch.arange(self.scene.num_envs, device="cpu", dtype=torch.int32)
-        asset.root_view.set_material_properties(wp.from_torch(materials), wp.from_torch(env_ids))
+        factory_utils.set_friction(self._held_asset, self.cfg_task.held_asset_cfg.friction, self.scene.num_envs)
+        factory_utils.set_friction(self._fixed_asset, self.cfg_task.fixed_asset_cfg.friction, self.scene.num_envs)
+        factory_utils.set_friction(self._robot, self.cfg_task.robot_cfg.friction, self.scene.num_envs)
 
     def _init_tensors(self):
         """Initialize tensors once."""
@@ -320,7 +313,7 @@ class DisassemblyEnv(DirectRLEnv):
     def _apply_action(self):
         """Apply actions for policy as delta targets from current position."""
         # Get current yaw for success checking.
-        _, _, curr_yaw = euler_xyz_from_quat(self.fingertip_midpoint_quat)
+        _, _, curr_yaw = euler_xyz_from_quat(self.fingertip_midpoint_quat, wrap_to_2pi=True)
         self.curr_yaw = torch.where(curr_yaw > np.deg2rad(235), curr_yaw - 2 * np.pi, curr_yaw)
 
         # Note: We use finite-differenced velocities for control and observations.
@@ -562,7 +555,7 @@ class DisassemblyEnv(DirectRLEnv):
             self.actions *= 0.0
             self.actions[env_ids, :6] = delta_hand_pose
 
-            is_rendering = self.sim.is_rendering
+            needs_visualization_step = self.sim.needs_visualization_step
             # perform physics stepping
             for _ in range(self.cfg.decimation):
                 self._sim_step_counter += 1
@@ -571,12 +564,12 @@ class DisassemblyEnv(DirectRLEnv):
                 # set actions into simulator
                 self.scene.write_data_to_sim()
                 # simulate
-                self.sim.step(render=False)
+                self.sim.step(visualize=False)
                 # render between steps only if the GUI or an RTX sensor needs it
                 # note: we assume the render interval to be the shortest accepted rendering interval.
                 #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-                if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                    self.sim.render()
+                if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                    self.sim.step_visualization()
                 # update buffers at sim dt
                 self.scene.update(dt=self.physics_dt)
 
@@ -605,7 +598,7 @@ class DisassemblyEnv(DirectRLEnv):
     def step_sim_no_action(self):
         """Step the simulation without an action. Used for resets."""
         self.scene.write_data_to_sim()
-        self.sim.step(render=True)
+        self.sim.step(visualize=True)
         self.scene.update(dt=self.physics_dt)
         self._compute_intermediate_values(dt=self.physics_dt)
 

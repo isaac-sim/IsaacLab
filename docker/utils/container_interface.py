@@ -41,7 +41,7 @@ class ContainerInterface:
                 extended in the order they are provided. Defaults to None, in which case no additional environment
                 variable files are added.
             statefile:
-                An instance of the :class:`Statefile` class to manage state variables. Defaults to None, in
+                An instance of the :class:`StateFile` class to manage state variables. Defaults to None, in
                 which case a new configuration object is created by reading the configuration file at the path
                 ``context_dir/.container.cfg``.
             suffix:
@@ -204,7 +204,36 @@ class ContainerInterface:
             print(f"[INFO] Finished building the docker image for the profile '{self.profile}'.\n")
 
     def start(self):
-        """Build and start the Docker container using the Docker compose command."""
+        """Build and start the Docker container using the Docker compose command.
+
+        Raises:
+            RuntimeError: If the running containers of the profile cannot be listed, or if another container of the
+                same profile is running. Every suffix of a profile shares one Compose project and service, so
+                starting would replace that container.
+        """
+        ps_cmd = (
+            ["docker", "compose"]
+            + self.add_yamls
+            + self.add_profiles
+            + self.add_env_files
+            + ["ps", "--format", "{{.Name}}", self.service_name]
+        )
+        try:
+            result = subprocess.run(
+                ps_cmd, capture_output=True, text=True, check=True, cwd=self.context_dir, env=self.environ
+            )
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(
+                f"Failed to list the running containers of the profile '{self.profile}' (exit code {e.returncode})."
+                f" Command: {' '.join(ps_cmd)}\n{(e.stderr or '').strip()}"
+            ) from e
+        others = set(result.stdout.splitlines()) - {self.container_name}
+        if others:
+            raise RuntimeError(
+                f"Cannot start '{self.container_name}' while '{', '.join(sorted(others))}' of the profile"
+                f" '{self.profile}' is running: only one container per profile runs at a time, so starting would"
+                " replace it. Use its --suffix to enter it, or stop it first."
+            )
         print(
             f"[INFO] Building the docker image and starting the container '{self.container_name}' in the"
             " background...\n"

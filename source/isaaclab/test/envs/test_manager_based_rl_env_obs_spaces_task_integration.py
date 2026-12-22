@@ -9,10 +9,6 @@ This temporary relocation handoff intentionally remains in the core test tree un
 task-backed reset/step, camera, and ray-caster scenarios can move to the task package.
 """
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import gymnasium as gym
 import numpy as np
 import pytest
@@ -25,7 +21,10 @@ from isaaclab.test.utils import DeviceScope, test_devices
 
 from isaaclab_tasks.utils import resolve_task_config
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 # Gym spaces are built on the host, so one device covers them. Camera image terms have no clip and share the
@@ -44,6 +43,7 @@ def test_obs_space_follows_clip_constraint(device):
         if isinstance(group_cfg, ObservationGroupCfg):
             group_cfg.concatenate_terms = False
     env_cfg.sim.device = device
+    env_cfg.sim.physics = OvPhysxCfg()
 
     env = ManagerBasedRLEnv(cfg=env_cfg)
     try:

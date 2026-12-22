@@ -32,6 +32,8 @@ from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
 from isaaclab.test.utils import DeviceScope, test_devices
 
+pytestmark = pytest.mark.ov
+
 
 @pytest.fixture(scope="module", params=test_devices(DeviceScope.CUDA))
 def event_env(request, tmp_path_factory):
@@ -75,7 +77,7 @@ def event_env(request, tmp_path_factory):
         )
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         yield SimpleNamespace(sim=sim, scene=scene, num_envs=scene.num_envs, device=sim.device)
 

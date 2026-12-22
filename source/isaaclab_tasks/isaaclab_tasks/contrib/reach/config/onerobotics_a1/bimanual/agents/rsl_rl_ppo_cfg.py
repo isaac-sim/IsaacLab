@@ -12,6 +12,6 @@ from ...unimanual.agents.rsl_rl_ppo_cfg import OneRoboticsA1ReachPPORunnerCfg
 
 @configclass
 class OneRoboticsA1BimanualReachPPORunnerCfg(OneRoboticsA1ReachPPORunnerCfg):
-    """Reuse the validated unimanual PPO settings under a distinct experiment name."""
+    """Reuse the unimanual PPO settings under a distinct experiment name."""
 
     experiment_name = "onerobotics_a1_bimanual_reach"

@@ -30,7 +30,7 @@ pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
-from isaaclab_physx.sim.schemas import PhysxJointCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxJointCfg  # noqa: E402
 from joint_wrench_contract import (  # noqa: E402, F401
     assert_sensors_reject_partial_environment_coverage,
     test_joint_wrench_body_ordering,
@@ -49,6 +49,8 @@ from isaaclab.utils import configclass, replace  # noqa: E402
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR  # noqa: E402
 
 from isaaclab_assets.robots.ant import ANT_CFG  # noqa: E402
+
+pytestmark = pytest.mark.ov
 
 wp.init()
 
@@ -153,14 +155,25 @@ def test_data_before_init_is_none():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_initialization_and_shapes(sim, device):
-    """Sensor initializes on sim reset and exposes correctly-shaped buffers."""
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2))
-    sim.reset()
-
+@pytest.mark.parametrize("device,shared", [("cuda:0", True), ("cpu", False)])
+def test_initialization_and_shapes(sim, device, shared):
+    """Shared wrench state precedes public callbacks while owned priorities stay unchanged."""
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=2), sim)
     robot: Articulation = scene["robot"]
     sensor: JointWrenchSensor = scene["wrench"]
+    if shared:
+        from isaaclab_ov.stage import OvstageBackendCfg
+
+        sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+    ready = []
+    from isaaclab.physics import PhysicsEvent
+
+    sim.backend_manager.register_callback(
+        lambda _: ready.append(sensor.is_initialized), PhysicsEvent.PHYSICS_READY, order=-1000
+    )
+    sim.reset()
+    assert ready == [shared]
+    assert sensor.is_initialized
     sim.step()
     scene.update(sim.get_physics_dt())
 
@@ -178,7 +191,7 @@ def test_initialization_and_shapes(sim, device):
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
 def test_nested_articulation_root_resolution(sim, device):
     """Resolve a nested articulation root and preserve the wrench belonging to each physical link."""
-    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1))
+    scene = InteractiveScene(_NestedRootAntSceneCfg(num_envs=1), sim)
     sim.reset()
 
     robot: Articulation = scene["robot"]
@@ -216,7 +229,7 @@ def test_reset_with_env_ids_only_zeros_selected_envs(sim, device):
     The public read after the full reset is also the regression for #4970: it must not surface the
     pre-reset wrenches that OVPhysX still holds.
     """
-    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=4))
+    scene = InteractiveScene(_SingleJointSceneCfg(num_envs=4), sim)
     sim.reset()
 
     sensor: JointWrenchSensor = scene["wrench"]

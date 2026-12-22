@@ -32,9 +32,16 @@ belong to the same body. Targets with ``track_mesh_transforms=False`` retain the
 initial poses. The deprecated Newton multi-mesh adapters use this same path;
 Newton's native ray-cast sensor continues to use its scene BVH.
 
-Choose a ray pattern and a parent frame. The frame and sensor offset set the pose;
-the pattern sets the ray origins and directions. Built-in patterns include lidar
-and grids.
+Set ``prim_path`` to an existing mount frame and place the sensor with ``offset``.
+Ray casters do not spawn prims or infer a parent from names such as ``Camera`` or
+``RayCaster``. The frame and offset set the pose; the pattern sets the ray origins
+and directions. Built-in patterns include lidar and grids.
+
+For OVPhysX and Newton, the scene's frame view resolves the declared mount across
+cloned environments and follows its body's published pose. The ray caster applies
+its configured offset and casts the rays; it does not register physics sites or
+resolve body ancestry itself. Backend indices and clone placements belong to the
+frame infrastructure, not task configuration.
 
 .. literalinclude:: ../../../../examples/sensors/raycaster_sensor.py
     :language: python

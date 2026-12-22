@@ -5,16 +5,15 @@
 
 from __future__ import annotations
 
-import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
 
 import torch
+import warp as wp
 
 from ..utils import string as string_utils
 from ..utils.types import ArticulationActions
-from .actuator_compat import limits_equal, resolve_limit_aliases
 
 if TYPE_CHECKING:
     from .actuator_base_cfg import ActuatorBaseCfg
@@ -110,6 +109,16 @@ class ActuatorBase(ABC):
     If a class inherits from :class:`ImplicitActuator`, then this flag should be set to :obj:`True`.
     """
 
+    capturable: ClassVar[bool] = False
+    """Whether :meth:`compute` and :meth:`reset` with an ``env_mask`` can be recorded into a CUDA graph and replayed.
+
+    They must then not synchronize with the host, nor draw from Torch's random generators, which cannot record their
+    draws when Torch joins the capture on the capturing stream. Environments that replay their steps as
+    graphs with Torch work inside them, such as MDP2's, accept only such actuators. Unlike
+    :attr:`~isaaclab.actuators.ActuatorCollection.is_graphable`, Torch models qualify. An instance turns it off when it
+    cannot be recorded, such as a network actuator that Torch runs (a TorchScript file).
+    """
+
     computed_effort: torch.Tensor
     """The computed effort [N or N·m, depending on joint type] for the actuator group.
 
@@ -143,8 +152,6 @@ class ActuatorBase(ABC):
         device: str,
         actuator_effort_limit: torch.Tensor | float | None = None,
         actuator_velocity_limit: torch.Tensor | float | None = None,
-        effort_limit: torch.Tensor | float | None = None,  # TODO: Deprecated. Remove in 4.0.
-        velocity_limit: torch.Tensor | float | None = None,  # TODO: Deprecated. Remove in 4.0.
     ):
         """Initialize the actuator.
 
@@ -167,8 +174,6 @@ class ActuatorBase(ABC):
             actuator_velocity_limit: Default actuator velocity limit
                 [m/s or rad/s, depending on joint type]. Defaults to infinity.
                 If a tensor, then the shape is (num_envs, num_joints).
-            effort_limit: Deprecated alias for :paramref:`actuator_effort_limit`.
-            velocity_limit: Deprecated alias for :paramref:`actuator_velocity_limit`.
         """
         # save parameters
         self.cfg = cfg
@@ -180,43 +185,6 @@ class ActuatorBase(ABC):
         # create commands buffers for allocation
         self.computed_effort = torch.zeros(self._num_envs, self.num_joints, device=self._device)
         self.applied_effort = torch.zeros_like(self.computed_effort)
-
-        # normalize deprecated configuration aliases for direct construction
-        # TODO: Deprecated. Remove in 4.0.
-        if (
-            self.cfg.effort_limit is not None
-            or self.cfg.effort_limit_sim is not None
-            or self.cfg.velocity_limit is not None
-            or self.cfg.velocity_limit_sim is not None
-        ):
-            resolve_limit_aliases(type(self).__name__, self.cfg, self.joint_names)
-
-        # normalize deprecated constructor aliases
-        # TODO: Deprecated. Remove in 4.0.
-        if effort_limit is not None:
-            warnings.warn(
-                "The effort_limit constructor argument is deprecated. Use actuator_effort_limit instead; "
-                "effort_limit will be removed in 3.1.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            if actuator_effort_limit is not None and not limits_equal(actuator_effort_limit, effort_limit):
-                raise ValueError(
-                    "Received conflicting actuator_effort_limit and deprecated effort_limit constructor arguments."
-                )
-            actuator_effort_limit = effort_limit
-        if velocity_limit is not None:
-            warnings.warn(
-                "The velocity_limit constructor argument is deprecated. Use actuator_velocity_limit instead; "
-                "velocity_limit will be removed in 3.1.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            if actuator_velocity_limit is not None and not limits_equal(actuator_velocity_limit, velocity_limit):
-                raise ValueError(
-                    "Received conflicting actuator_velocity_limit and deprecated velocity_limit constructor arguments."
-                )
-            actuator_velocity_limit = velocity_limit
 
         # parse the actuator-model limits. Implicit models expose their effort limit as a live
         # projection of the articulation joint effort limit instead of a local buffer.
@@ -279,11 +247,14 @@ class ActuatorBase(ABC):
     """
 
     @abstractmethod
-    def reset(self, env_ids: Sequence[int]):
+    def reset(self, env_ids: Sequence[int] | slice | None = None, env_mask: wp.array | None = None) -> None:
         """Reset the internals within the group.
 
         Args:
-            env_ids: List of environment IDs to reset.
+            env_ids: Environment indices or a slice to reset. Defaults to None, which resets all environments.
+            env_mask: Boolean mask of the environments to reset. Shape is (num_envs,). Takes precedence over
+                ``env_ids``; implementations must leave the unselected environments unchanged and must not
+                synchronize the device. Defaults to None.
         """
         raise NotImplementedError
 
@@ -324,53 +295,3 @@ class ActuatorBase(ABC):
             The clipped effort [N or N·m, depending on joint type].
         """
         return torch.clip(effort, min=-self.actuator_effort_limit, max=self.actuator_effort_limit)
-
-    @property
-    def effort_limit(self) -> torch.Tensor:
-        """Deprecated actuator effort limit [N or N·m, depending on joint type].
-
-        .. deprecated:: 3.0
-            Use :attr:`actuator_effort_limit` instead. This alias will be removed in 3.1.
-        """
-        warnings.warn(
-            "ActuatorBase.effort_limit is deprecated. Use actuator_effort_limit instead; "
-            "effort_limit will be removed in 3.1.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.actuator_effort_limit
-
-    @effort_limit.setter
-    def effort_limit(self, value: torch.Tensor) -> None:
-        warnings.warn(
-            "ActuatorBase.effort_limit is deprecated. Use actuator_effort_limit instead; "
-            "effort_limit will be removed in 3.1.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.actuator_effort_limit = value
-
-    @property
-    def velocity_limit(self) -> torch.Tensor:
-        """Deprecated actuator velocity limit [m/s or rad/s, depending on joint type].
-
-        .. deprecated:: 3.0
-            Use :attr:`actuator_velocity_limit` instead. This alias will be removed in 3.1.
-        """
-        warnings.warn(
-            "ActuatorBase.velocity_limit is deprecated. Use actuator_velocity_limit instead; "
-            "velocity_limit will be removed in 3.1.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.actuator_velocity_limit
-
-    @velocity_limit.setter
-    def velocity_limit(self, value: torch.Tensor) -> None:
-        warnings.warn(
-            "ActuatorBase.velocity_limit is deprecated. Use actuator_velocity_limit instead; "
-            "velocity_limit will be removed in 3.1.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.actuator_velocity_limit = value

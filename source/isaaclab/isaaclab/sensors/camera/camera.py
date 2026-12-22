@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import uuid
+import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -18,18 +20,25 @@ from pxr import Usd, UsdGeom, UsdPhysics
 
 from ... import sim as sim_utils
 from ...app.logging_utils import force_log_level
-from ...renderers import BaseRenderer, CameraRenderSpec
+from ...renderers import BaseRenderer, SensorRenderSpec
 from ...sim.views import FrameView
+from ...utils import replace
 from ...utils.math import (
     convert_camera_frame_orientation_convention,
     create_rotation_matrix_from_view,
     quat_from_matrix,
 )
 from ...utils.warp import ProxyArray
+from ...utils.warp.memory import resolve_1d_indices, resolve_ids
 from ..sensor_base import SensorBase
+from .camera_cfg import ExposureCfg, render_data_types
 from .camera_data import CameraData, RenderBufferKind
+from .camera_exposure import apply_neutral_exposure
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
+    from ...utils.tensor_processors import TensorProcessor
     from .camera_cfg import CameraCfg
 
 logger = logging.getLogger(__name__)
@@ -132,6 +141,7 @@ def _camera_update_state_kernel(
     pos_dst: wp.array(dtype=wp.vec3f),
     quat_world_dst: wp.array(dtype=wp.quatf),
     frame: wp.array(dtype=wp.int64),
+    pose_pending: wp.array(dtype=wp.bool),
     env_mask: wp.array(dtype=wp.bool),
     env_ids: wp.array(dtype=wp.int32),
     use_env_ids: bool,
@@ -151,12 +161,14 @@ def _camera_update_state_kernel(
         return
 
     if update_pose:
+        pose_pending[dst_id] = False
         pos_dst[dst_id] = pos_src[src_id]
         quat_world_dst[dst_id] = quat_src[src_id] * wp.quatf(-0.5, 0.5, 0.5, 0.5)
     if frame_op == 1:
         frame[dst_id] = frame[dst_id] + wp.int64(1)
     elif frame_op == 2:
         frame[dst_id] = wp.int64(0)
+        pose_pending[dst_id] = True
 
 
 class Camera(SensorBase):
@@ -186,7 +198,6 @@ class Camera(SensorBase):
     .. note::
         Currently the following sensor types are not supported in a "view" format:
 
-        - ``"instance_segmentation"``: The instance segmentation data. Please use the fast counterparts instead.
         - ``"instance_id_segmentation"``: The instance id segmentation data. Please use the fast counterparts instead.
         - ``"bounding_box_2d_tight"``: The tight 2D bounding box data (only contains non-occluded regions).
         - ``"bounding_box_2d_tight_fast"``: The tight 2D bounding box data (only contains non-occluded regions).
@@ -214,11 +225,12 @@ class Camera(SensorBase):
     }
     """The set of sensor types that are not supported by the camera class."""
 
-    def __init__(self, cfg: CameraCfg):
+    def __init__(self, cfg: CameraCfg, sim: SimulationContext):
         """Initializes the camera sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
 
         Raises:
             RuntimeError: If no camera prim is found at the given path.
@@ -227,7 +239,7 @@ class Camera(SensorBase):
         # perform check on supported data types
         self._check_supported_data_types(cfg)
         # initialize base class
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         # Compute camera orientation (convention conversion) and spawn.
         rot = torch.tensor(self.cfg.offset.rot, dtype=torch.float32, device="cpu").unsqueeze(0)
@@ -256,76 +268,81 @@ class Camera(SensorBase):
             if not sim_utils.find_matching_prims(spawn_target):
                 raise RuntimeError(f"Could not find prim with path {spawn_target!r}.")
 
-        # Complete camera authoring before cloning or importing the scene into a native backend.
         if self.cfg.isp_cfg is not None:
-            from isaaclab_ppisp import apply_rtx_exposure_overrides, resolve_and_normalize
+            from isaaclab_ppisp import PpispProcessorCfg, resolve_and_normalize
 
+            msg = (
+                "CameraCfg.isp_cfg is deprecated and will be removed in a future release. Add"
+                " isaaclab_ppisp.PpispProcessorCfg to tensor_processors instead."
+            )
+            warnings.warn(msg, FutureWarning, stacklevel=2)
+            if any(isinstance(cfg, PpispProcessorCfg) for cfg in self.cfg.tensor_processors):
+                raise ValueError(
+                    "CameraCfg.isp_cfg and a PpispProcessorCfg in tensor_processors both configure PPISP, which"
+                    " would run twice. Remove isp_cfg."
+                )
+            # PPISP applies its own exposure, and every renderer applies the camera's exposure, so make it neutral.
+            first_prim = sim_utils.find_first_matching_prim(self.cfg.prim_path, self.stage)
+            first_path = str(first_prim.GetPath()) if first_prim else None
+            isp_cfg = resolve_and_normalize(self.cfg.isp_cfg, self.stage, first_path)
+            if isp_cfg is not None:
+                self.cfg.tensor_processors = [PpispProcessorCfg(isp_cfg=isp_cfg), *self.cfg.tensor_processors]
+                self.cfg.exposure = ExposureCfg(mode="neutral")
+            # The processor now owns the value, so a camera built from this cfg does not forward it again.
+            self.cfg.isp_cfg = None
+        # Complete camera authoring before cloning or importing the scene into a native backend.
+        if self.cfg.exposure.mode == "neutral" or self.cfg.tensor_processors:
             camera_paths = [str(p.GetPath()) for p in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage)]
-            self.cfg.isp_cfg = resolve_and_normalize(self.cfg.isp_cfg, self.stage, camera_paths[0])
-            if self.cfg.isp_cfg is not None and self.cfg.renderer_cfg.renderer_type in ("isaac_rtx", "ovrtx"):
-                apply_rtx_exposure_overrides(self.stage, camera_paths)
+        if self.cfg.exposure.mode == "neutral":
+            apply_neutral_exposure(self.stage, camera_paths)
+        if self.cfg.tensor_processors:
+            prepared = [
+                cfg.func.prepare_camera(cfg, self.stage, camera_paths, self.cfg.renderer_cfg)
+                if hasattr(cfg.func, "prepare_camera")
+                else cfg
+                for cfg in self.cfg.tensor_processors
+            ]
+            self.cfg.tensor_processors = [cfg for cfg in prepared if cfg is not None]
+        self._render_data_types = render_data_types(self.cfg)
 
         # Every renderer backend draws the visual-only geometry, so it must survive cloning even
         # when the run is otherwise headless. This must happen before plan dispatch, which is why
         # it is here rather than in ``_initialize_impl``.
-        sim_ctx = sim_utils.SimulationContext.instance()
-        sim_ctx.require_visual_shapes()
-
-        # An ISP (any ``isp_cfg`` other than ``None``) requires the HDR AOV;
-        # an explicit ``"rgb_hdr"`` in ``data_types`` also requires the
-        # HDR-routing flag flipped on the RTX-bearing backends.
-        require_hdr_output = "rgb_hdr" in self.cfg.data_types or self.cfg.isp_cfg is not None
-
-        # Rendering policy is read before the first reset, so configure it during camera construction.
-        if self.cfg.renderer_cfg.renderer_type == "isaac_rtx":
-            from ...app.settings_manager import get_settings_manager
-
-            settings = get_settings_manager()
-            settings.set("/isaaclab/render/rtx_sensors", True)
-            settings.set("/physics/fabricUpdateTransformations", True)
-            if require_hdr_output:
-                settings.set("/rtx/rtpt/gaussian/skipTonemapping/enabled", False)
-        elif self.cfg.renderer_cfg.renderer_type == "ovrtx" and require_hdr_output:
-            from ...app.settings_manager import get_settings_manager
-
-            get_settings_manager().set("/rtx/rtpt/gaussian/skipTonemapping/enabled", False)
-            # FIXME: settings.set is a no-op for ovrtx
-            # warning only since it affects only ParticleField3DGaussianSplat scene
-            logger.warning(
-                "OVRTX backend with PPISP/HDR requires /rtx/rtpt/gaussian/skipTonemapping/enabled to be false."
-            )
+        self._sim.require_visual_shapes()
 
         # UsdGeom Camera prim for the sensor
         self._sensor_prims: list[UsdGeom.Camera] = []
         # Allocated in :meth:`_create_buffers` once the renderer's output contract is known.
         self._data: CameraData | None = None
         # Register before clone dispatch; sensor initialization runs only after physics is ready.
-        self._renderer: BaseRenderer = sim_ctx.get_or_create_backend(self.cfg.renderer_cfg)
+        self._renderer: BaseRenderer = self._sim.get_or_create_backend(self.cfg.renderer_cfg)
         with force_log_level(logging.INFO):
             logger.info("Using renderer: %s", type(self._renderer).__name__)
-        # Render data — assigned in _initialize_impl.
-        self._render_data = None
+        # Render data and outputs — assigned in _initialize_impl; processors — at the first capture.
+        self._render_data: str | None = None
+        self._render_outputs: dict[str, ProxyArray] = {}
+        self._tensor_processors: list[TensorProcessor] = []
         # Frame view — assigned in _initialize_impl.
         self._view: FrameView | None = None
 
     def __del__(self, _sys=sys):
-        """Unsubscribes from callbacks and cleans up renderer resources.
+        """Cleans up renderer resources.
 
         Skips cleanup during interpreter shutdown so destructor-time imports or renderer teardown
         cannot raise ``ImportError: sys.meta_path is None`` and mask the original exception.
         """
         if _sys.is_finalizing() or _sys.meta_path is None:
             return
-        # unsubscribe callbacks
-        super().__del__()
-
         # release the frame view's backend state, getattr covers partial initialization
         if getattr(self, "_view", None) is not None:
             self._view.close()
             self._view = None
-        # cleanup render resources, allowing construction to have failed before renderer creation
-        if getattr(self, "_renderer", None) is not None:
-            self._renderer.cleanup(getattr(self, "_render_data", None))
+        try:
+            self._close_tensor_processors()
+        finally:
+            render_path = getattr(self, "_render_data", None)
+            if render_path is not None:
+                self._renderer.cleanup(render_path)
 
     def __str__(self) -> str:
         """Returns: A string containing information about the instance."""
@@ -388,7 +405,7 @@ class Camera(SensorBase):
         """Set runtime camera calibration without authoring USD.
 
         Camera buffers own the active calibration. The renderer receives device arrays directly:
-        Kit writes Fabric, OVRTX writes its scene, and Newton updates its persistent ray field.
+        OVRTX writes its scene, and Newton updates its persistent ray field.
         USD is read at initialization; saving USD does not save these runtime overrides. To persist
         calibration, configure :meth:`PinholeCameraCfg.from_intrinsic_matrix` when spawning cameras.
 
@@ -396,13 +413,13 @@ class Camera(SensorBase):
         averaged and ``cx/cy`` become half the image dimensions. OpenCV distortion cameras retain
         their spawn-time calibration and are skipped with a warning.
 
-        All three backends support uniform runtime updates to ordinary pinhole cameras: all
+        OVRTX and Newton Warp support uniform runtime updates to ordinary pinhole cameras: all
         environments in a camera batch use the same new calibration.
 
         .. warning::
             Different intrinsics per environment are unsupported in the tested tiled configurations:
 
-            * Kit/OVRTX update per-view attributes and reported intrinsic matrices, but rendered
+            * OVRTX updates per-view attributes and reported intrinsic matrices, but rendered
               views still use the first camera's projection. This also occurs with direct USD writes.
             * Newton Warp shares one ray field across environments. It raises :class:`ValueError`
               if the resulting calibration differs between environments, leaving active calibration
@@ -484,6 +501,7 @@ class Camera(SensorBase):
             logger.warning("Camera aperture offsets are not supported; c_x and c_y are half of width and height.")
         if status & 8:
             logger.warning("set_intrinsic_matrices() skipped cameras with an OpenCV lens-distortion model.")
+        # Warp needs native arrays to infer the float32 or float64 kernel overload.
         wp.launch(
             _camera_set_intrinsics_kernel,
             dim=self._view.count,
@@ -496,19 +514,19 @@ class Camera(SensorBase):
                 focal_length is not None,
                 self._data.intrinsic_matrices.warp,
                 self._intrinsic_parameters,
-                self._intrinsic_pending,
-                self._intrinsic_parameters_pending,
+                self._intrinsic_pending.warp,
+                self._intrinsic_parameters_pending.warp,
             ],
             device=self._device,
         )
         # Let the backend validate its constraints before committing the public calibration buffers.
-        self._renderer.update_camera_intrinsics(
+        self._renderer.update_sensor_intrinsics(
             self._render_data, self._intrinsic_pending, self._intrinsic_parameters_pending
         )
         wp.launch(
             _camera_commit_intrinsics_kernel, self._view.count,
             [self._intrinsic_rows, self._intrinsic_pending, self._intrinsic_parameters_pending,
-             self._data.intrinsic_matrices.warp, self._intrinsic_parameters, self._is_outdated], device=self._device,
+             self._data.intrinsic_matrices, self._intrinsic_parameters, self._is_outdated], device=self._device,
         )  # fmt: skip
         self._data_dirty = True
 
@@ -550,8 +568,11 @@ class Camera(SensorBase):
         - :obj:`"ros"`    - forward axis: +Z - up axis -Y - Offset is applied in the ROS convention
         - :obj:`"world"`  - forward axis: +X - up axis +Z - Offset is applied in the World Frame convention
 
-        See :meth:`isaaclab.sensors.camera.utils.convert_camera_frame_orientation_convention` for more details
+        See :func:`isaaclab.utils.math.convert_camera_frame_orientation_convention` for more details
         on the conventions.
+
+        Call this method after simulation initialization, for example after resetting the simulation,
+        so the sensor's physics-ready callback has run.
 
         Args:
             positions: The cartesian coordinates (in meters). Shape is (N, 3).
@@ -560,9 +581,6 @@ class Camera(SensorBase):
                 Defaults to None, in which case the camera orientation in not changed.
             env_ids: A sensor ids to manipulate. Defaults to None, which means all sensor indices.
             convention: The convention in which the poses are fed. Defaults to "ros".
-
-        Raises:
-            RuntimeError: If the camera prim is not set. Need to call :meth:`initialize` method first.
         """
         pos_wp = None
         if positions is not None:
@@ -587,14 +605,16 @@ class Camera(SensorBase):
     ):
         """Set the poses of the camera from the eye position and look-at target position.
 
+        Call this method after simulation initialization, for example after resetting the simulation,
+        so the sensor's physics-ready callback has run.
+
         Args:
             eyes: The positions of the camera's eye. Shape is (N, 3).
             targets: The target locations to look at. Shape is (N, 3).
             env_ids: A sensor ids to manipulate. Defaults to None, which means all sensor indices.
 
         Raises:
-            RuntimeError: If the camera prim is not set. Need to call :meth:`initialize` method first.
-            NotImplementedError: If the stage up-axis is not "Y" or "Z".
+            ValueError: If the stage up-axis is not "Y" or "Z".
             ValueError: If every eye position equals its target (look-at direction undefined for the
                 whole batch). When only some rows are degenerate, those rows are skipped and the
                 remaining poses are still applied; a warning is logged.
@@ -657,19 +677,15 @@ class Camera(SensorBase):
         if isinstance(env_ids, slice):
             env_ids = range(*env_ids.indices(self._num_envs))
         self._renderer.reset(self._render_data, env_ids)
+        for processor in self._tensor_processors:
+            processor.reset(env_ids=env_ids, env_mask=env_mask)
         # reset the timestamps
         reset_mask = self._resolve_indices_and_mask(env_ids, env_mask)
         super().reset(env_mask=reset_mask)
         self._invalidate_buffers(reset_mask)
-        # reset the data
-        # note: this recomputation is useful if one performs events such as randomizations on the camera poses.
-        if env_mask is not None:
-            self._update_poses(env_mask=env_mask, frame_op=2)
-        elif env_ids is None:
-            self._update_poses(frame_op=2)
-        else:
-            env_ids_wp = self._resolve_env_ids_wp(env_ids)
-            self._update_poses(env_ids_wp, frame_op=2)
+        # Reset events can move cameras after sensors reset. Read poses at the next capture.
+        self._update_camera_state(env_mask=reset_mask, frame_op=2)
+        self._has_pending_poses = True
 
     """
     Implementation.
@@ -695,11 +711,13 @@ class Camera(SensorBase):
 
         # Runtime paths and instance counts are available after physics initialization.
         cam_paths = tuple(str(p.GetPath()) for p in sim_utils.find_matching_prims(self.cfg.prim_path, self.stage))
-        render_spec = CameraRenderSpec(
-            cfg=self.cfg,
+        # The renderer produces processor inputs instead of processor outputs.
+        render_cfg = replace(self.cfg, data_types=self._render_data_types) if self.cfg.tensor_processors else self.cfg
+        render_spec = SensorRenderSpec(
+            cfg=render_cfg,
             device=str(self._device),
             num_instances=self._num_envs,
-            camera_prim_paths=cam_paths,
+            prim_paths=cam_paths,
             view_count=self._num_envs,
         )
 
@@ -721,6 +739,8 @@ class Camera(SensorBase):
         self._ALL_INDICES = wp.array(np.arange(self._view.count, dtype=np.int32), device=self._device)
         # Create frame count buffer
         self._frame = ProxyArray(wp.zeros(self._view.count, device=self._device, dtype=wp.int64))
+        self._pose_pending = wp.zeros(self._view.count, device=self._device, dtype=wp.bool)
+        self._has_pending_poses = False
 
         # Convert all encapsulated prims to Camera. Newton keeps only source USD camera prims.
         self._sensor_prims.clear()
@@ -736,7 +756,9 @@ class Camera(SensorBase):
             # Add to list
             self._sensor_prims.append(UsdGeom.Camera(cam_prim))
 
-        self._render_data = self._renderer.create_render_data(render_spec)
+        data_path = f"/CameraSensor/rp_{uuid.uuid4().hex}"
+        self._renderer.create_render_data(render_spec, data_path=data_path)
+        self._render_data = data_path
 
         # Create internal buffers (includes intrinsic matrix and pose init)
         self._create_buffers()
@@ -747,7 +769,10 @@ class Camera(SensorBase):
         if self.cfg.update_latest_camera_pose:
             self._update_poses(env_mask=env_mask, frame_op=1)
         else:
+            if self._has_pending_poses:
+                self._update_poses(env_mask=self._pose_pending)
             self._update_camera_state(env_mask=env_mask, frame_op=1)
+        self._has_pending_poses = False
         self._renderer.prepare_capture(self._render_data, self._data, self._frame)
 
     def _update_buffers_impl(self, env_mask: wp.array):
@@ -758,6 +783,7 @@ class Camera(SensorBase):
         self._sim.render_context.render_into_camera(
             self._renderer, self._render_data, self._data, self._sim.get_physics_step_count()
         )
+        self._apply_tensor_processors(env_mask)
 
     @staticmethod
     def _update_buffers_batch_impl(sensors: Sequence[SensorBase]) -> None:
@@ -777,6 +803,55 @@ class Camera(SensorBase):
             [(camera._renderer, camera._render_data, camera._data) for camera in ready],
             sim.get_physics_step_count(),
         )
+        for camera in ready:
+            camera._apply_tensor_processors(camera._is_outdated)
+
+    def _close_tensor_processors(self) -> None:
+        """Close every processor, then raise their failures, so one failure does not leave the others open."""
+        processors, self._tensor_processors = getattr(self, "_tensor_processors", []), []
+        errors = []
+        for processor in processors:
+            try:
+                processor.close()
+            except Exception as error:  # noqa: BLE001 - reported after every processor is closed
+                logger.error("Error closing camera tensor processor: %s", error)
+                errors.append(error)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            # TODO: Use ExceptionGroup when ruff target-version is bumped to py311+
+            raise RuntimeError(f"{len(errors)} camera tensor processors failed to close") from errors[0]
+
+    def _apply_tensor_processors(self, env_mask: wp.array) -> None:
+        """Run the processors in order on the capture and publish their outputs."""
+        if not self.cfg.tensor_processors:
+            return
+        # The current mask cannot describe an earlier asynchronous request's image.
+        if getattr(self.cfg.renderer_cfg, "async_rendering", False):
+            env_mask = None
+        buffers = dict(self._render_outputs)
+        for index, processor_cfg in enumerate(self.cfg.tensor_processors):
+            # Construction needs the outputs of earlier processors, which exist after their first call.
+            if index == len(self._tensor_processors):
+                self._tensor_processors.append(processor_cfg.func(processor_cfg, buffers))
+            outputs = self._tensor_processors[index](buffers, env_mask=env_mask)
+            # The renderer is asked for inputs according to the listed outputs, so the two must agree.
+            if outputs.keys() != set(processor_cfg.outputs):
+                raise ValueError(
+                    f"Camera tensor processor {type(self._tensor_processors[index]).__name__} returned"
+                    f" {sorted(outputs)}, but its configuration lists the outputs {sorted(processor_cfg.outputs)}."
+                )
+            buffers.update(outputs)
+        self._data.output.update(buffers)
+        # Processor outputs enter info at their first publication. Renderers fill only existing info keys, so a new
+        # output takes the capture metadata of the render outputs it was computed from; later captures fill it.
+        new_names = buffers.keys() - self._data.info.keys()
+        if new_names:
+            capture = next(
+                (info["capture"] for info in self._data.info.values() if isinstance(info, dict) and "capture" in info),
+                None,
+            )
+            self._data.info.update({name: None if capture is None else {"capture": capture} for name in new_names})
 
     """
     Private Helpers
@@ -790,9 +865,9 @@ class Camera(SensorBase):
                 " Please update your CameraCfg.data_types and any camera.data.output / camera.data.info key"
                 " lookups to use 'instance_segmentation'."
             )
-        # check if there is any intersection in unsupported types
+        # check if there is any intersection in unsupported types requested from the renderer
         # reason: these use np structured data types which are not compatible with the camera buffer contract
-        common_elements = set(cfg.data_types) & Camera.UNSUPPORTED_TYPES
+        common_elements = set(render_data_types(cfg)) & Camera.UNSUPPORTED_TYPES
         if common_elements:
             # provide alternative fast counterparts
             fast_common_elements = []
@@ -815,7 +890,7 @@ class Camera(SensorBase):
         known: list[str] = []
         unknown: list[str] = []
         unsupported: list[str] = []
-        for name in self.cfg.data_types:
+        for name in self._render_data_types:
             try:
                 if RenderBufferKind(name) in specs:
                     known.append(name)
@@ -847,7 +922,9 @@ class Camera(SensorBase):
         self._data.create_buffers(self._view.count, str(self._device))
         self._initialize_intrinsics()
         self._update_poses()
-        self._renderer.set_outputs(self._render_data, self._data.output)
+        # A processor may publish an output under the name of a render output that it reads.
+        self._render_outputs = dict(self._data.output)
+        self._renderer.set_outputs(self._render_data, self._render_outputs)
 
     def _read_authored_opencv_intrinsics(
         self, prim: Usd.Prim, width: int, height: int, env_id: int
@@ -932,8 +1009,8 @@ class Camera(SensorBase):
         self._intrinsic_fixed = wp.array(fixed, dtype=wp.bool, device=device)
         self._intrinsic_rows = wp.empty(self._view.count, dtype=wp.int32, device=device)
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=device)
-        self._intrinsic_pending = wp.empty_like(self._data.intrinsic_matrices.warp)
-        self._intrinsic_parameters_pending = wp.empty_like(self._intrinsic_parameters)
+        self._intrinsic_pending = ProxyArray(wp.empty_like(self._data.intrinsic_matrices.warp))
+        self._intrinsic_parameters_pending = ProxyArray(wp.empty_like(self._intrinsic_parameters))
 
     def _update_poses(
         self, env_ids: Sequence[int] | wp.array | None = None, env_mask: wp.array | None = None, frame_op: int = 0
@@ -942,9 +1019,6 @@ class Camera(SensorBase):
 
         This methods uses the ROS convention to resolve the input pose. In this convention,
         we assume that the camera front-axis is +Z-axis and up-axis is -Y-axis.
-
-        Returns:
-            A tuple of the position (in meters) and quaternion (x, y, z, w).
         """
         # check camera prim exists
         if len(self._sensor_prims) == 0:
@@ -953,36 +1027,17 @@ class Camera(SensorBase):
         # get the poses from the view (returns ProxyArray)
         env_ids_wp = None if env_mask is not None else self._resolve_env_ids_wp(env_ids)
         pos_w, quat_w = self._view.get_world_poses(env_ids_wp)
-        pos_w_wp = pos_w.warp
-        pos_w_wp = wp.array(
-            ptr=pos_w_wp.ptr,
-            dtype=wp.vec3f,
-            shape=(pos_w_wp.shape[0],),
-            device=pos_w_wp.device,
-            copy=False,
-        )
-        quat_w_wp = quat_w.warp
-        quat_w_wp = wp.array(
-            ptr=quat_w_wp.ptr,
-            dtype=wp.quatf,
-            shape=(quat_w_wp.shape[0],),
-            device=quat_w_wp.device,
-            copy=False,
-        )
-
         self._update_camera_state(
             env_ids=env_ids_wp,
             env_mask=env_mask,
-            pos_src=pos_w_wp,
-            quat_src=quat_w_wp,
+            pos_src=pos_w.warp.view(wp.vec3f),
+            quat_src=quat_w.warp.view(wp.quatf),
             update_pose=True,
             frame_op=frame_op,
         )
         # notify renderer of updated poses (guarded in case called before initialization completes)
         if self._render_data is not None:
-            self._renderer.update_camera(
-                self._render_data, self._data.pos_w, self._data.quat_w_world, self._data.intrinsic_matrices
-            )
+            self._renderer.update_sensor_pose(self._render_data, self._data.pos_w, self._data.quat_w_world)
 
     def _update_camera_state(
         self,
@@ -1006,6 +1061,7 @@ class Camera(SensorBase):
                 self._data.pos_w.warp,
                 self._data.quat_w_world.warp,
                 self._frame.warp,
+                self._pose_pending,
                 env_mask if env_mask is not None else self._ALL_ENV_MASK,
                 env_ids if env_ids is not None else self._ALL_INDICES,
                 env_ids is not None,
@@ -1028,27 +1084,7 @@ class Camera(SensorBase):
         """Resolve camera indices to a Warp ``int32`` array."""
         if env_ids is None:
             return None
-        if isinstance(env_ids, wp.array):
-            if env_ids.dtype != wp.int32:
-                raise TypeError(f"Unsupported wp.array dtype for env_ids: {env_ids.dtype}. Expected wp.int32.")
-            if env_ids.ndim != 1:
-                raise ValueError("Warp camera indices must be a one-dimensional array.")
-            if str(env_ids.device) == str(self._device):
-                return env_ids
-            return env_ids.to(self._device)
-        elif isinstance(env_ids, torch.Tensor):
-            env_ids = env_ids.to(device=self._device, dtype=torch.int32).reshape(-1)
-            if not env_ids.is_contiguous():
-                env_ids = env_ids.contiguous()
-            return wp.from_torch(env_ids, dtype=wp.int32)
-        elif isinstance(env_ids, slice) and (env_ids.step or 1) > 0:
-            return wp.from_torch(wp.to_torch(self._ALL_INDICES)[env_ids])
-        elif isinstance(env_ids, slice):
-            # Torch cannot slice with a negative step.
-            env_ids = np.arange(self._view.count, dtype=np.int32)[env_ids]
-        else:
-            env_ids = np.asarray(env_ids, dtype=np.int32).reshape(-1)
-        return wp.array(env_ids, dtype=wp.int32, device=self._device)
+        return resolve_1d_indices(resolve_ids(ids=env_ids, all_ids=self._ALL_INDICES))
 
     def _env_mask_has_any(self, env_mask: wp.array) -> bool:
         """Return whether the mask selects any camera."""
@@ -1061,12 +1097,15 @@ class Camera(SensorBase):
 
     def _invalidate_initialize_callback(self, event):
         """Invalidates the scene elements."""
-        if self._render_data is not None:
-            self._renderer.cleanup(self._render_data)
-        self._render_data = None
-        # call parent
-        super()._invalidate_initialize_callback(event)
-        # release backend state deterministically, then invalidate the view
-        if self._view is not None:
-            self._view.close()
-            self._view = None
+        try:
+            self._close_tensor_processors()
+        finally:
+            if self._render_data is not None:
+                self._renderer.cleanup(self._render_data)
+            self._render_data = None
+            # call parent
+            super()._invalidate_initialize_callback(event)
+            # release backend state deterministically, then invalidate the view
+            if self._view is not None:
+                self._view.close()
+                self._view = None

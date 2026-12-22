@@ -6,26 +6,26 @@
 """Joint-position reach configuration for the OneRobotics A1 bimanual robot."""
 
 import isaaclab.envs.mdp as mdp
-from isaaclab.utils.configclass import configclass
+from isaaclab.utils import configclass, replace
 
-from isaaclab_assets import ONEROBOTICS_A1_BIMANUAL_CFG  # isort: skip
+from isaaclab_assets import ONEROBOTICS_A1_BIMANUAL_CFG
 
 from .reach_env_cfg import BimanualReachEnvCfg
 
-_A1_RIGHT_JOINT_PATTERNS = [f".*joint_r{index}.*" for index in range(1, 8)]
-_A1_LEFT_JOINT_PATTERNS = [f".*joint_l{index}.*" for index in range(1, 8)]
+_A1_RIGHT_JOINT_PATTERNS = [f"joint_r{index}" for index in range(1, 8)]
+_A1_LEFT_JOINT_PATTERNS = [f"joint_l{index}" for index in range(1, 8)]
 _A1_JOINT_PATTERNS = _A1_RIGHT_JOINT_PATTERNS + _A1_LEFT_JOINT_PATTERNS
-_A1_RIGHT_END_EFFECTOR_PATTERN = ".*Link_r7.*"
-_A1_LEFT_END_EFFECTOR_PATTERN = ".*Link_l7.*"
+_A1_RIGHT_END_EFFECTOR_PATTERN = "Link_r7"
+_A1_LEFT_END_EFFECTOR_PATTERN = "Link_l7"
 
 
 @configclass
 class OneRoboticsA1BimanualReachEnvCfg(BimanualReachEnvCfg):
-    """Reach task for the fixed-base, 14-DoF OneRobotics A1 bimanual source model.
+    """Reach task for the fixed-base, 14-DoF OneRobotics A1 V2.1 assembly.
 
     One articulation exposes a 14-D right-then-left joint-position action. Both
-    standard pose commands sample independent Cartesian targets in the robot
-    base frame. The source model retains its fixed shoulder mounts and joint axes.
+    commands target the wrist frames, with both grippers fixed at zero.
+    The model retains the original shoulder mounts and joint axes.
     Reset is centered on the source model's all-zero pose; it is not labeled as a
     physical hardware home pose.
     """
@@ -33,13 +33,9 @@ class OneRoboticsA1BimanualReachEnvCfg(BimanualReachEnvCfg):
     def __post_init__(self) -> None:
         super().__post_init__()
 
-        # The source integration is validated with Isaac Sim PhysX; do not expose unvalidated backends.
-        self.sim.physics = self.sim.physics.isaacsim_physx
-        self.scene.robot = ONEROBOTICS_A1_BIMANUAL_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
-        self.scene.robot.init_state.joint_pos = {"joint_[rl][1-7]": 0.0}
-        # The source URDF retains two fixed shoulder joints. PhysX scene replication
-        # drops one cloned fixed-root body relation and destabilizes later environments.
-        self.scene.replicate_physics = False
+        # This model rests on its own stand; it does not need the Reach tabletop.
+        self.scene.table = None
+        self.scene.robot = replace(ONEROBOTICS_A1_BIMANUAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
         # Match the A1 control stack: 200 Hz implicit servo and 50 Hz policy actions.
         self.sim.dt = 1.0 / 200.0
@@ -79,7 +75,7 @@ class OneRoboticsA1BimanualReachEnvCfg(BimanualReachEnvCfg):
             preserve_order=True,
         )
 
-        # Both Cartesian workspaces lie above the table and are expressed in the robot base frame.
+        # Both Cartesian workspaces are expressed in the robot base frame.
         self.commands.right_ee_pose.body_name = _A1_RIGHT_END_EFFECTOR_PATTERN
         self.commands.right_ee_pose.ranges = mdp.UniformPoseCommandCfg.Ranges(
             pos_x=(0.16, 0.28),

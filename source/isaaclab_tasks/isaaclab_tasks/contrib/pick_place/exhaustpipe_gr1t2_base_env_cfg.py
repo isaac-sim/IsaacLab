@@ -3,8 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import tempfile
 from dataclasses import MISSING
+
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -24,7 +25,6 @@ from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
-from isaaclab_tasks.utils.presets import set_isaac_rtx_global_settings
 
 from . import mdp
 
@@ -262,9 +262,6 @@ class ExhaustPipeGR1T2BaseEnvCfg(ManagerBasedRLEnvCfg):
     rewards = None
     curriculum = None
 
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
-
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3),
     #                 right arm quat (4), left/right hand joint pos (22)]
@@ -313,12 +310,12 @@ class ExhaustPipeGR1T2BaseEnvCfg(ManagerBasedRLEnvCfg):
         self.decimation = 5
         self.episode_length_s = 20.0
         # simulation settings
+        self.sim.physics = OvPhysxCfg()
         self.sim.dt = 1 / 100
         self.sim.render_interval = 2
 
         # Set settings for camera rendering
         self.num_rerenders_on_reset = 3
-        set_isaac_rtx_global_settings(self.scene.robot_pov_cam.renderer_cfg, antialiasing_mode="DLAA")
 
         # List of image observations in policy observations
         self.image_obs_list = ["robot_pov_cam"]

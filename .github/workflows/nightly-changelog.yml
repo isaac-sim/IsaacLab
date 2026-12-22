@@ -49,7 +49,7 @@ on:
         # default branch) without needing to update the workflow. A branch
         # that lacks ``tools/changelog/towncrier.toml`` fails the verify step
         # below with a clear error, which is the desired failure mode.
-        description: 'Branch to compile (e.g. main, release/3.0.0). Must carry tools/changelog/towncrier.toml.'
+        description: 'Branch to compile (e.g. main, release/3.1.0). Must carry tools/changelog/towncrier.toml.'
         required: true
         type: string
       dry_run:
@@ -58,13 +58,12 @@ on:
         type: boolean
         default: false
 
-permissions:
-  # Reduced: the App installation token below carries its own write scope.
-  # GITHUB_TOKEN only needs read access for the standard checkout machinery.
-  contents: read
+permissions: {}
 
 jobs:
   resolve-branches:
+    permissions:
+      contents: read
     # Static/manual branches plus supported ``release/*`` refs → JSON array.
     # ``workflow_dispatch`` remains exactly one explicitly requested branch.
     name: Resolve branch list
@@ -185,9 +184,9 @@ jobs:
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
-          # Keep equal to the uv that generated uv.lock: another uv release can
-          # re-serialize the whole lockfile, which ``compile`` then refuses.
-          version: "0.13.1"
+          # Keep equal to the uv that generated uv.lock (pre-commit check-uv-version): another uv
+          # release can re-serialize the whole lockfile, which ``compile`` then refuses.
+          version: "0.12.9"
 
       - name: Compile fragments
         # Capture the compile exit code so the next step can commit/push

@@ -3,8 +3,14 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
-from isaaclab_physx.physics import PhysxCfg
+from isaaclab_newton.physics import (
+    MJWarpSolverCfg,
+    NewtonCfg,
+    NewtonCollisionPipelineCfg,
+    NewtonShapeCfg,
+    SteelSolverCfg,
+)
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -16,7 +22,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import MultiAssetSpawnerCfg, SimulationCfg
@@ -47,7 +52,7 @@ class KeyboardAssetCfg(PresetCfg):
 
     # PhysX: 18 articulation roots/env under ``parts/part_*`` (its ArticulationView flattens them).
     # (Octi) partitioned keyboard investigate if topologies can be harnessed to improve performance
-    default = ArticulationCfg(
+    ovphysx = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Keyboard",
         articulation_root_prim_path="/parts/part_.*",
         spawn=MultiAssetSpawnerCfg(assets_cfg=list(TYPING_KEYBOARD_POOL.spawners_partitioned), random_choice=False),
@@ -62,14 +67,11 @@ class KeyboardAssetCfg(PresetCfg):
     )
     # Newton: one 108-DOF articulation/env, root auto-resolved at ``prim_path`` (Newton's
     # ArticulationData reads only the first articulation per env, so separate parts would be invisible).
-    newton_mjwarp = replace(
-        default,
+    default = replace(
+        ovphysx,
         articulation_root_prim_path=None,
         spawn=MultiAssetSpawnerCfg(assets_cfg=list(TYPING_KEYBOARD_POOL.spawners_single), random_choice=False),
     )
-    isaacsim_physx = default
-    physx = default
-    default = newton_mjwarp
 
 
 @configclass
@@ -97,7 +99,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             variants={
                 "Robot": "robot",
                 "Sensor": "sensors",
-                "Physics": preset(default="physics", isaacsim_physx="physx", physx="physx", newton_mjwarp="physics"),
+                "Physics": preset(default="physics", ovphysx="physx"),
             },
         ),
     )
@@ -118,7 +120,6 @@ class SO101SceneCfg(InteractiveSceneCfg):
         prim_path="/World/GroundPlane",
         init_state=AssetBaseCfg.InitialStateCfg(),
         spawn=sim_utils.GroundPlaneCfg(color=(1.0, 1.0, 1.0)),
-        collision_group=-1,
     )
 
     # lights
@@ -283,7 +284,7 @@ class PhysicsCfg(PresetCfg):
     # Octi: note
     # physx is usable but extremely slow for this task and is only for evaluation purposes
     # for training please only use newton_mjwarp.
-    isaacsim_physx = PhysxCfg(
+    ovphysx = OvPhysxCfg(
         bounce_threshold_velocity=0.01,
         gpu_max_rigid_patch_count=16 * 5 * 2**15,
         gpu_found_lost_pairs_capacity=2**27,
@@ -297,7 +298,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=600,
             impratio=1.0,
             cone="pyramidal",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=15,
             use_mujoco_contacts=False,
@@ -307,7 +307,21 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
         debug_mode=False,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx)
+    newton_steel = NewtonCfg(
+        solver_cfg=SteelSolverCfg(
+            update_mass_matrix_interval=2,
+            use_parallel_streams=True,
+            enable_joint_limits=True,
+            joint_limit_activation_gap=0.1,
+            articulation_constraint_max=1024,
+            free_body_constraint_max=64,
+            parallel_tree=True,
+        ),
+        # Default 4096 environments, 170 contacts each.
+        collision_cfg=NewtonCollisionPipelineCfg(rigid_contact_max=170 * 4096),
+        default_shape_cfg=NewtonShapeCfg(gap=0.002),
+        num_substeps=2,
+    )
     default = newton_mjwarp
 
 

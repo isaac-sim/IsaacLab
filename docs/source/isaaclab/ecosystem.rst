@@ -44,11 +44,11 @@ Isaac Sim PhysX implementation and a standalone (Kit-less) OvPhysX implementatio
 .. raw:: html
 
    <video autoplay loop muted playsinline controls preload="metadata" aria-label="A PhysX-trained ANYmal-D policy runs side by side in PhysX and Newton MJWarp" style="width:100%; max-width:960px; display:block; margin:1.5em auto;">
-     <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/sim2sim_anymal_d_transfer_10s_trimmed.mp4" type="video/mp4">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/policy_deployment/sim2sim/sim2sim_anymal_d_transfer_10s_trimmed.mp4" type="video/mp4">
    </video>
 
 Additionally, Isaac Lab provides multiple rendering options through the Newton Tiled Camera sensor and
-RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isaac Sim RTX.
+RTX, available as a standalone library OvRTX.
 
 .. list-table::
    :header-rows: 1
@@ -68,17 +68,13 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
      - Provides higher throughput minimal mode; supports photo-real rendering and can be combined
        with Newton or OvPhysX without requiring Isaac Sim
      - Requires the optional ``ovrtx`` runtime; may require higher VRAM for high fidelity rendering
-   * - **Isaac RTX**
-     - Isaac Sim-based workflows that require full RTX fidelity and the broadest sensor-output coverage
-     - Provides higher throughput minimal mode and photo-real rendering integrated with PhysX, Kit, and the Isaac Sim toolchain
-     - Requires the larger Isaac Sim and Kit runtime
 
-.. grid:: 1 1 3 3
+.. grid:: 1 1 2 2
    :gutter: 2
 
    .. grid-item-card:: Newton Tiled Camera
 
-      .. image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/camera-renderer-newton.webp
+      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_newton.webp
          :alt: Material spheres rendered with the Newton Tiled Camera Sensor
          :width: 100%
 
@@ -86,19 +82,11 @@ RTX, available as a standalone library OvRTX, as well as Isaac Sim Kit-based Isa
 
    .. grid-item-card:: OVRTX
 
-      .. image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/camera-renderer-ovrtx.webp
+      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/renderers/camera_renderer_ovrtx.webp
          :alt: Material spheres rendered with the kit-less OVRTX renderer
          :width: 100%
 
       Kit-less RTX materials, lighting, and camera outputs.
-
-   .. grid-item-card:: Isaac RTX
-
-      .. image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/camera-renderer-isaac-rtx.webp
-         :alt: Material spheres rendered with Isaac RTX in Isaac Sim
-         :width: 100%
-
-      Full RTX fidelity and camera-output coverage in Isaac Sim.
 
 See :ref:`renderer-visual-comparison` for the complete output gallery.
 
@@ -123,7 +111,7 @@ for more examples.
 
    .. grid-item-card:: Real-to-sim scene reconstruction
 
-      .. image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/nurec_real2sim_living_room.gif
+      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/policy_deployment/compass_nurec/nurec_real2sim_living_room.gif
          :width: 100%
          :alt: A camera capture becomes a simulation-ready NuRec reconstruction of a living room.
 
@@ -133,29 +121,19 @@ for more examples.
 
    .. grid-item-card:: Vision-policy distillation
 
-      .. image:: https://download.isaacsim.omniverse.nvidia.com/isaaclab/images/tutorial_so101_vialplace_play.gif
+      .. image:: https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/tutorials/tutorial_so101_vialplace_play.gif
          :width: 100%
          :alt: An SO-101 arm uses a wrist-camera policy to place a vial in a rack.
 
       The SO-101 tutorial trains a state teacher and distills it into a wrist-camera policy for
       vial placement. See the :doc:`SO-101 tutorial </source/isaaclab/tutorial>`.
 
-   .. grid-item-card:: Robot cable manipulation
-
-      .. raw:: html
-
-         <video autoplay loop muted playsinline preload="metadata" aria-label="A Rizon robot uses a Sharpa hand to manipulate an RJ45 cable" style="width:100%;">
-           <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/rizon_sharpa_rj45_gb300.mp4" type="video/mp4">
-         </video>
-
-      A Rizon robot and Sharpa hand demonstrate contact-rich manipulation of an RJ45 cable.
-
    .. grid-item-card:: Robot teapot manipulation
 
       .. raw:: html
 
          <video autoplay loop muted playsinline preload="metadata" aria-label="A Rizon robot uses a Sharpa hand to manipulate a teapot" style="width:100%;">
-           <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/rizon_sharpa_teapot.mp4" type="video/mp4">
+           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/demos/rizon_sharpa_teapot.mp4" type="video/mp4">
          </video>
 
       A Rizon robot and Sharpa hand demonstrate dexterous teapot manipulation with MPM fluid simulation.
@@ -214,10 +192,12 @@ Concretely, Isaac Lab offers:
   Kit-based RTX, or OvRTX for rendering pipelines.
 * **Rich sensor suite** — cameras, ray-casters, contact sensors, IMU,
   frame transformers, joint-wrench sensors, and visuo-tactile sensors.
-* **Imitation learning tooling** — ``isaaclab_mimic`` provides cuRobo-based planners and a
-  full dataset-generation pipeline for human demonstration collection.
-* **Teleoperation and XR** — ``isaaclab_teleop`` supports OpenXR, CloudXR, gamepads,
-  spacemouses, and Haply devices with retargeters for manipulators and humanoids.
+* **Imitation learning tooling** — ``isaaclab_mimic`` (deprecated) provides cuRobo-based planners
+  and a dataset-generation pipeline for human demonstrations. Use
+  `AutoData <https://isaac-sim.github.io/AutoData/main/>`__ for new data generation workflows.
+* **Teleoperation and XR** — ``isaaclab_teleop`` connects keyboards, SpaceMice, gamepads, XR
+  headsets (through OVXR and CloudXR), gloves, and leader arms to Isaac Lab through Isaac Capture,
+  with retargeters for manipulators and humanoids. Haply devices have a separate integration.
 * **Hydra configuration management** — hierarchical configs with command-line overrides and a
   preset system for multi-backend environment variants.
 * **RL library integrations** — wrappers for RSL-RL, skrl, Stable Baselines 3, and RL Games

@@ -3,6 +3,138 @@ Changelog
 
 .. towncrier release notes start
 
+8.0.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_contrib.sensors.tacsl_sensor.VisuoTactileSensor` to read body states and signed distance
+  fields through OVPhysX, so it runs without Isaac Sim. The sensor raises on other physics backends.
+  Partial resets refresh contacts and tactile images only for the selected environments.
+  The default sampling path avoids a GPU mask readback. The camera clock advances between tactile samples.
+  Loading the sensor background uses Pillow. Saving visualizations (``--save_viz``) requires OpenCV.
+  The normal channel follows the inward pad axis. On the GelSight R15 this corrects a swap between
+  normal and shear forces. Compression is positive.
+
+
+8.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added procedurally generated mountain-bike trail terrains, :class:`~isaaclab_contrib.terrains.TrailTerrainCfg`,
+  with twelve trail features, semantic vertex colors, and the ``TRAIL_TERRAINS_CFG`` generator configuration.
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_contrib.assets.Multirotor` to build on the OVPhysX articulation of ``isaaclab_ov``
+  instead of the Isaac Sim one, so it runs without Kit. The thrust wrench now goes through the instantaneous wrench
+  composer, so a wrench set on the permanent wrench composer is applied as well; before, it was ignored.
+
+Removed
+^^^^^^^
+
+* Removed the ``Multirotor`` asset, the ``Thruster`` actuator, the Lee geometric controllers, the ``ThrustAction``
+  and ``NavigationAction`` terms, and the ``isaaclab_contrib.actuators``, ``isaaclab_contrib.assets``,
+  ``isaaclab_contrib.controllers``, ``isaaclab_contrib.mdp`` and ``isaaclab_contrib.utils`` modules.
+
+
+7.1.1 (2026-12-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :class:`~isaaclab_contrib.assets.Multirotor` and
+  :class:`~isaaclab_contrib.sensors.VisuoTactileSensor` to take the simulation they belong to as a required
+  constructor argument, ``Multirotor(cfg, sim)``.
+
+
+7.1.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added split-aware RLinf policy image resizing with matching GR00T metadata and driver-side validation.
+* Added configurable terminal-success metrics that preserve completed-episode results across action chunks.
+
+Fixed
+^^^^^
+
+* Fixed RLinf environment workers to register the selected Isaac Lab task and discover installed
+  external tasks in the simulator subprocess.
+* Fixed a device mismatch when RLinf sends CPU action chunks to a GPU Isaac Lab environment
+  with hold-on-reset enabled.
+
+
+7.0.3 (2026-11-17)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added support for environment config overrides in the RLinf generic Isaac Lab environment, read from
+  ``init_params.env_overrides``.
+
+Fixed
+^^^^^
+
+* Fixed the RLinf extension ignoring ``embodiment_tag_id`` for tags that RLinf already registers. RLinf maps
+  ``new_embodiment`` to projector 10, so GR00T N1.5 checkpoints fine-tuned with ``new_embodiment`` = 31 decoded
+  actions with the wrong projector. A configured ID now overrides the registered one.
+* Fixed multi-GPU RLinf training crashing the renderer at startup. Each env worker now launches Isaac Sim with
+  ``multi_gpu=False``, so its renderer only uses the worker's GPU instead of every GPU on the node.
+
+
+7.0.2 (2026-11-12)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Lee controller inertia aggregation for bodies with principal axes rotated relative to their link frames.
+
+
+7.0.1 (2026-11-11)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_contrib.actuators.Thruster` and :class:`~isaaclab_contrib.assets.Multirotor` resets to
+  take ``env_mask`` and reset the masked environments without synchronizing the device.
+
+
+7.0.0 (2026-11-10)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the unused manual MJWarp/VBD solver, its configuration, and the opt-in
+  ``IsaacContrib-Lift-Soft-Franka-Custom-Coupling`` task. Use
+  :class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` and ``Isaac-Lift-Soft-Franka`` with
+  ``physics=newton_mjwarp_vbd_proxy`` instead.
+* **Breaking:** Removed ``isaaclab_contrib.coupling``. Import the generic coupler and its configurations from
+  :mod:`isaaclab_newton.physics.coupling` instead.
+
+
+6.0.0 (2026-11-07)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed :class:`~isaaclab_contrib.coupling.CouplerSolver` and
+  :class:`~isaaclab_contrib.custom_coupling.CoupledMJWarpVBDSolver` into solver drivers. The coupler kept each entry's
+  driver in ``entries`` and ``build_coupled`` became an instance method; the custom coupled solver kept its sub-solver
+  drivers as ``rigid`` and ``soft``.
+
+
 5.0.1 (2026-10-29)
 ~~~~~~~~~~~~~~~~~~
 

@@ -66,7 +66,7 @@ def test_resolved_environment_has_no_second_usd_provider(source_checkout_root: P
 def test_standalone_importers_are_opt_in(source_checkout_root: Path):
     """Standalone URDF/MJCF importers must not constrain the base environment."""
     project = _root_project(source_checkout_root)
-    importers = {"isaacsim-asset-isolated", "tinyobjloader"}
+    importers = {"isaacsim-asset-isolated", "tinyobjloader", "physx-usd-schemas"}
 
     assert not {_requirement_name(dep) for dep in project["dependencies"]} & importers
     assert {_requirement_name(dep) for dep in project["optional-dependencies"]["importers"]} == importers

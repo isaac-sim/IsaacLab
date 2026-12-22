@@ -8,7 +8,7 @@
 .. code-block:: bash
 
     # Usage
-    uvx isaaclab demo h1-locomotion
+    uvx --from 'isaaclab[ovrtx]' isaaclab demo h1-locomotion
 
 """
 
@@ -26,13 +26,9 @@ parser = argparse.ArgumentParser(
 cli_args.add_rsl_rl_args(parser)
 parser.add_argument("--num_envs", type=int, default=9, help="Number of H1 robots to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-parser.add_argument(
-    "--physics", default="newton_mjwarp", choices=["isaacsim_physx", "newton_mjwarp"], help="Physics backend."
-)
+parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 add_launcher_args(parser)
-# a Newton viewer cannot build its model from this PhysX scene, so PhysX defaults to the Kit viewer
-physics_args, _ = parser.parse_known_args()
-parser.set_defaults(visualizer=["kit"] if physics_args.physics == "isaacsim_physx" else ["newton_gl"])
+parser.set_defaults(visualizer=["newton_rtx"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
@@ -106,7 +102,7 @@ class H1RoughDemo:
         self._viewers = [
             visualizer
             for visualizer in self.env.unwrapped.sim.visualizers
-            if visualizer.cfg.backend.visualizer_type in {"newton_gl", "newton_rtx"}
+            if visualizer.cfg.backend.visualizer_type == "newton"
         ]
         self._key_to_control = {
             "i": torch.tensor([FORWARD_SPEED, 0.0, 0.0], device=self.device),
@@ -197,8 +193,6 @@ def main() -> None:
     env_cfg.commands.base_velocity.ranges.lin_vel_x = (0.0, 1.0)
     env_cfg.commands.base_velocity.heading_command = False
     env_cfg.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
-    if args_cli.device is not None:
-        env_cfg.sim.device = args_cli.device
 
     # The physics preset is already selected above; forwarding --physics would replace the
     # task's tuned solver settings with backend defaults the policy was not trained on.

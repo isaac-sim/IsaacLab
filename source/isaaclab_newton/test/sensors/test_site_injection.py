@@ -33,23 +33,19 @@ def test_sites_bind_once_to_clone_sources_or_explicit_builder(replicated):
     xform = wp.transform((1.0, 2.0, 3.0), wp.quat_identity())
     global_label = manager.register_site(None, xform)
     local_label = manager.register_site("Robot/.*_foot", xform)
-    world_label = manager.register_site(None, xform, per_world=True)
-    assert manager.register_site(None, xform, per_world=True) == world_label
 
     sources = {"Robot": source} if replicated else {}
-    global_sites, body_sites, world_sites = manager.inject_sites(main, sources)
+    global_sites, body_sites = manager.inject_sites(main, sources)
     assert main.shape_body[global_sites[global_label]] == -1
     indices = body_sites[id(source)][local_label]
     assert [source.shape_body[index] for index in indices] == list(range(4))
     assert [source.shape_label[index] for index in indices] == [f"{name}/{local_label}" for name in source.body_label]
-    assert world_sites == {world_label: xform}
 
     # Requests persist across hard resets, but resolved sites are never added to the retained builder again.
     manager._site_index_map.update((label, (index, None)) for label, index in global_sites.items())
     manager._site_index_map[local_label] = (None, [indices])
-    manager._site_index_map[world_label] = (None, [[0]])
     shape_count = main.shape_count
-    assert manager.inject_sites(main, sources) == ({}, {}, {})
+    assert manager.inject_sites(main, sources) == ({}, {})
     assert main.shape_count == shape_count
     assert manager.register_site("Robot/.*_foot", xform) == local_label
 
@@ -110,20 +106,20 @@ def test_hard_resets_keep_sensor_sites(num_envs, device):
     """Site sensors stay on their bodies through hard resets, which leave one native IMU sensor.
 
     Sensors registered their sites again on ``STOP`` and the kept builder received them a second time: the second
-    ``sim.reset()`` of two environments failed, and in one environment the ray caster, which registers its site
-    once, followed the IMU's cube. When the frame transformer initialized again, its single target also took the
-    name of the wildcard target's second match.
+    ``sim.reset()`` of two environments failed, and in one environment the ray caster followed the IMU's cube.
+    When the frame transformer initialized again, its single target also took the name of the wildcard target's
+    second match.
     """
     sim_cfg = SimulationCfg(device=device, dt=0.005, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(SiteSensorSceneCfg(num_envs=num_envs))
+        scene = InteractiveScene(SiteSensorSceneCfg(num_envs=num_envs), sim)
         spin = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 2.0]] * num_envs, device=sim.device)
         first_pass = None
         for _ in range(3):
             sim.reset()
             scene["cube_b"].write_root_velocity_to_sim_index(root_velocity=spin)
             for _ in range(2):
-                sim.step(render=False)
+                sim.step(visualize=False)
                 scene.update(sim.get_physics_dt())
 
             assert scene["frame_transformer"].data.target_frame_names == ["CubeA", "CubeB", "cube_a"]

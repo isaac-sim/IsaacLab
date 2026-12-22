@@ -3,56 +3,39 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configurations for OneRobotics A1 robots.
+"""Fixed-base OneRobotics A1 V2.1 configurations for arm-only Reach.
 
-The following configurations are available:
+* :obj:`ONEROBOTICS_A1_UNIMANUAL_CFG`: 7-DoF right arm extracted from the dual system.
+* :obj:`ONEROBOTICS_A1_BIMANUAL_CFG`: 14-DoF bimanual system including the stand.
 
-* :obj:`ONEROBOTICS_A1_UNIMANUAL_CFG`: fixed-base 7-DoF right arm.
-* :obj:`ONEROBOTICS_A1_BIMANUAL_CFG`: fixed-base 14-DoF bimanual robot and stand.
-* :obj:`ONEROBOTICS_A1_CFG`: compatibility alias for the unimanual configuration.
+Set ``ONEROBOTICS_A1_ASSET_DIR`` to the directory containing ``A1_URDF_V2_1``.
+Run ``python scripts/tools/prepare_onerobotics_a1.py "$ONEROBOTICS_A1_ASSET_DIR"``
+once before launching. Both models include the gripper geometry and inertia rigidly
+attached to the wrist at zero driver angle. The policy does not control the fingers.
 
-Set ``ONEROBOTICS_A1_ASSET_DIR`` to the root of the review-bundle checkout
-while the official hosted assets are being prepared. The configurations use
-the standard URDF spawner and do not download assets or invoke Git.
-The final officially hosted asset paths must be supplied before merging.
+The V2.1 URDF provides joint positions but leaves effort and velocity limits at zero.
+The previous Reach arm drive parameters are retained for simulation comparisons only;
+they are not verified V2.1 hardware ratings.
 
-The robot model assets are copyright 2026 OneRobotics and licensed under
-CC BY 4.0. The unimanual source URDF currently identifies the Link7 mass and
-inertia as a v1 flange placeholder; those values are retained without
-modification. The bimanual CAD export contains zero effort and velocity fields;
-the confirmed hardware limits below supersede those source placeholders.
-The actuator configuration keeps rated torque as model-facing metadata and
-uses the confirmed peak torque as the static solver limit. Peak duration and
-thermal derating are intentionally outside this simple saturation model.
-The source assets were audited at commit
-``004905e528bdbf26d00b9826c64741c2a48a1089`` and published in the immutable
-review bundle at commit ``3db6f614c8443bd9396fcd9304cf64a519f98f2a``.
-
-References:
-
-* OneRobotics: http://www.onerobot.com/
-* Model source: https://github.com/katazen/onerobot_h1
-* Review bundle: https://github.com/katazen/onerobot_h1/releases/tag/onerobotics-a1-2026-review-v1
-* Asset license: https://github.com/katazen/onerobot_h1/blob/main/ASSET_LICENSE_STATUS.md
+Assets © 2026 OneRobotics, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://github.com/katazen/onerobot_h1/tree/e7f0ffbf6bcd8856a6fd35ae5f6bef51bc04cdf9
 """
 
 import math
 import os
 
-from isaaclab_physx.sim.schemas import PhysxArticulationRootPropertiesCfg, PhysxRigidBodyPropertiesCfg
+from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 
 _ONEROBOTICS_A1_ASSET_DIR = os.path.expanduser(os.environ.get("ONEROBOTICS_A1_ASSET_DIR", ""))
-_ONEROBOTICS_A1_RIGHT_URDF_PATH = "source/h1_reach/h1_reach/assets/urdf/A1_2026/a1_r.urdf"
-_ONEROBOTICS_A1_BIMANUAL_URDF_PATH = (
-    "source/h1_reach/h1_reach/assets/urdf/A1_2026/bimanual_stand/a1_bimanual_stand.urdf"
-)
+_ONEROBOTICS_A1_RIGHT_URDF_PATH = "A1_URDF_V2_1/reach/a1_r.urdf"
+_ONEROBOTICS_A1_BIMANUAL_URDF_PATH = "A1_URDF_V2_1/reach/a1_bimanual_stand.urdf"
 
-
-# OneRobotics hardware values reflected at the arm joints.
+# Arm drive values from the gripper-free Reach model, used only for simulation comparison.
 _A1_MOTOR_ROTOR_INERTIA = 2.193e-5
 _A1_4340_GEAR_RATIO = 48.19
 _A1_4310_GEAR_RATIO = 10.0
@@ -65,143 +48,90 @@ _A1_4310_PEAK_EFFORT = 5.975
 _A1_4340_RATED_SPEED = 25.0 * 2.0 * math.pi / 60.0
 _A1_4310_RATED_SPEED = 120.0 * 2.0 * math.pi / 60.0
 
-_A1_JOINT_STIFFNESS = {".*joint[1-4].*": 150.0, ".*joint[5-7].*": 40.0}
-_A1_JOINT_DAMPING = {".*joint[1-4].*": 4.0, ".*joint[5-7].*": 1.0}
+# Joint 4 uses the smaller 4310 motor but the same gains as joints 1–3.
+_A1_HIGH_STIFFNESS = 150.0
+_A1_LOW_STIFFNESS = 40.0
+_A1_HIGH_DAMPING = 4.0
+_A1_LOW_DAMPING = 1.0
+_A1_RIGHT_JOINT = "joint_r{}"
+_A1_BIMANUAL_JOINT = "joint_[rl]{}"
 
 
-def _a1_actuators() -> dict[str, ImplicitActuatorCfg]:
-    """Create A1 actuator groups with rated metadata and peak solver limits."""
+def _a1_actuators(joint_pattern: str) -> dict[str, ImplicitActuatorCfg]:
+    """Configure the two motor groups for one or both arms."""
     return {
         "arm_4340": ImplicitActuatorCfg(
-            joint_names_expr=[".*joint[1-3].*"],
+            joint_names_expr=[joint_pattern.format("[1-3]")],
             actuator_effort_limit=_A1_4340_RATED_EFFORT,
             joint_effort_limit=_A1_4340_PEAK_EFFORT,
             actuator_velocity_limit=_A1_4340_RATED_SPEED,
             joint_velocity_limit=_A1_4340_RATED_SPEED,
-            stiffness=150.0,
-            damping=4.0,
+            stiffness=_A1_HIGH_STIFFNESS,
+            damping=_A1_HIGH_DAMPING,
             armature=_A1_4340_ARMATURE,
         ),
         "arm_4310": ImplicitActuatorCfg(
-            joint_names_expr=[".*joint[4-7].*"],
+            joint_names_expr=[joint_pattern.format("[4-7]")],
             actuator_effort_limit=_A1_4310_RATED_EFFORT,
             joint_effort_limit=_A1_4310_PEAK_EFFORT,
             actuator_velocity_limit=_A1_4310_RATED_SPEED,
             joint_velocity_limit=_A1_4310_RATED_SPEED,
-            stiffness={".*joint4.*": 150.0, ".*joint[5-7].*": 40.0},
-            damping={".*joint4.*": 4.0, ".*joint[5-7].*": 1.0},
+            stiffness={joint_pattern.format(4): _A1_HIGH_STIFFNESS, joint_pattern.format("[5-7]"): _A1_LOW_STIFFNESS},
+            damping={joint_pattern.format(4): _A1_HIGH_DAMPING, joint_pattern.format("[5-7]"): _A1_LOW_DAMPING},
             armature=_A1_4310_ARMATURE,
         ),
     }
 
 
-def _a1_urdf_spawn(asset_path: str) -> sim_utils.UrdfFileCfg:
-    """Create the common A1 URDF spawn configuration."""
+def _a1_urdf_spawn(asset_path: str, joint_pattern: str, *, merge_fixed_joints: bool = True) -> sim_utils.UrdfFileCfg:
+    """Use matching joint drives and self-collisions on both supported physics backends."""
+    proximal = joint_pattern.format("[1-4]")
+    distal = joint_pattern.format("[5-7]")
     return sim_utils.UrdfFileCfg(
         asset_path=os.path.join(_ONEROBOTICS_A1_ASSET_DIR, asset_path),
         fix_base=True,
+        merge_fixed_joints=merge_fixed_joints,
         self_collision=True,
         joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
             gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(
-                stiffness=_A1_JOINT_STIFFNESS,
-                damping=_A1_JOINT_DAMPING,
+                stiffness={proximal: _A1_HIGH_STIFFNESS, distal: _A1_LOW_STIFFNESS},
+                damping={proximal: _A1_HIGH_DAMPING, distal: _A1_LOW_DAMPING},
             )
         ),
         activate_contact_sensors=False,
-        rigid_props=PhysxRigidBodyPropertiesCfg(
-            disable_gravity=False,
-            max_depenetration_velocity=5.0,
-        ),
-        articulation_props=PhysxArticulationRootPropertiesCfg(
-            enabled_self_collisions=True,
-            solver_position_iteration_count=8,
-            solver_velocity_iteration_count=0,
-        ),
-    )
-
-
-def _a1_bimanual_actuators() -> dict[str, ImplicitActuatorCfg]:
-    """Create actuator groups for both arms of the bimanual A1."""
-    return {
-        "arm_4340": ImplicitActuatorCfg(
-            joint_names_expr=["joint_[rl][1-3]"],
-            actuator_effort_limit=_A1_4340_RATED_EFFORT,
-            joint_effort_limit=_A1_4340_PEAK_EFFORT,
-            actuator_velocity_limit=_A1_4340_RATED_SPEED,
-            joint_velocity_limit=_A1_4340_RATED_SPEED,
-            stiffness=150.0,
-            damping=4.0,
-            armature=_A1_4340_ARMATURE,
-        ),
-        "arm_4310": ImplicitActuatorCfg(
-            joint_names_expr=["joint_[rl][4-7]"],
-            actuator_effort_limit=_A1_4310_RATED_EFFORT,
-            joint_effort_limit=_A1_4310_PEAK_EFFORT,
-            actuator_velocity_limit=_A1_4310_RATED_SPEED,
-            joint_velocity_limit=_A1_4310_RATED_SPEED,
-            stiffness={"joint_[rl]4": 150.0, "joint_[rl][5-7]": 40.0},
-            damping={"joint_[rl]4": 4.0, "joint_[rl][5-7]": 1.0},
-            armature=_A1_4310_ARMATURE,
-        ),
-    }
-
-
-def _a1_bimanual_urdf_spawn(asset_path: str) -> sim_utils.UrdfFileCfg:
-    """Create the bimanual A1 URDF spawn configuration.
-
-    The fixed shoulder mounts contain pitch angles at the URDF Euler singularity.
-    Keeping the fixed joints prevents the importer from re-expressing those mounts
-    through a lossy RPY round trip while preserving the source articulation.
-    """
-    return sim_utils.UrdfFileCfg(
-        asset_path=os.path.join(_ONEROBOTICS_A1_ASSET_DIR, asset_path),
-        fix_base=True,
-        merge_fixed_joints=False,
-        self_collision=True,
-        joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
-            gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(
-                stiffness={"joint_[rl][1-4]": 150.0, "joint_[rl][5-7]": 40.0},
-                damping={"joint_[rl][1-4]": 4.0, "joint_[rl][5-7]": 1.0},
-            )
-        ),
-        activate_contact_sensors=False,
-        rigid_props=PhysxRigidBodyPropertiesCfg(
-            disable_gravity=False,
-            max_depenetration_velocity=5.0,
-        ),
-        articulation_props=PhysxArticulationRootPropertiesCfg(
-            enabled_self_collisions=True,
-            solver_position_iteration_count=8,
-            solver_velocity_iteration_count=0,
-        ),
+        rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
+        articulation_props=[
+            PhysxArticulationCfg(
+                enabled_self_collisions=True, solver_position_iteration_count=8, solver_velocity_iteration_count=0
+            ),
+            NewtonArticulationCfg(self_collision_enabled=True),
+        ],
     )
 
 
 ONEROBOTICS_A1_UNIMANUAL_CFG = ArticulationCfg(
-    spawn=_a1_urdf_spawn(_ONEROBOTICS_A1_RIGHT_URDF_PATH),
+    spawn=_a1_urdf_spawn(_ONEROBOTICS_A1_RIGHT_URDF_PATH, _A1_RIGHT_JOINT),
     init_state=ArticulationCfg.InitialStateCfg(
         joint_pos={
-            ".*joint1.*": 0.0,
-            ".*joint2.*": -0.6,
-            ".*joint3.*": 0.0,
-            ".*joint4.*": 1.0,
-            ".*joint5.*": 0.0,
-            ".*joint6.*": 0.5,
-            ".*joint7.*": 0.0,
+            "joint_r1": 0.0,
+            "joint_r2": -0.6,
+            "joint_r3": 0.0,
+            "joint_r4": 1.0,
+            "joint_r5": 0.0,
+            "joint_r6": 0.5,
+            "joint_r7": 0.0,
         },
     ),
-    actuators=_a1_actuators(),
+    actuators=_a1_actuators(_A1_RIGHT_JOINT),
     soft_joint_pos_limit_factor=1.0,
 )
 """Configuration of the OneRobotics A1 fixed-base right arm."""
 
 ONEROBOTICS_A1_BIMANUAL_CFG = ArticulationCfg(
-    spawn=_a1_bimanual_urdf_spawn(_ONEROBOTICS_A1_BIMANUAL_URDF_PATH),
+    # Keep both fixed shoulder mounts: their singular pitch is lost in an RPY round trip during merging.
+    spawn=_a1_urdf_spawn(_ONEROBOTICS_A1_BIMANUAL_URDF_PATH, _A1_BIMANUAL_JOINT, merge_fixed_joints=False),
     init_state=ArticulationCfg.InitialStateCfg(joint_pos={"joint_[rl][1-7]": 0.0}),
-    actuators=_a1_bimanual_actuators(),
+    actuators=_a1_actuators(_A1_BIMANUAL_JOINT),
     soft_joint_pos_limit_factor=1.0,
 )
 """Configuration of the fixed-base OneRobotics A1 bimanual robot and stand."""
-
-ONEROBOTICS_A1_CFG = ONEROBOTICS_A1_UNIMANUAL_CFG
-"""Compatibility alias for :obj:`ONEROBOTICS_A1_UNIMANUAL_CFG`."""

@@ -60,7 +60,7 @@ jobs:
   # Shared change-detection gate. The trigger is unfiltered (see header) so the
   # arm-ci check is always creatable; this decides whether the expensive jobs
   # actually run. Lists arm-ci's real inputs — including the root files
-  # Dockerfile.base copies (pyproject.toml and uv.lock) that a
+  # Dockerfile.kitless copies (pyproject.toml and uv.lock) that a
   # path filter would otherwise miss.
   changes:
     name: Detect Changes
@@ -91,38 +91,24 @@ jobs:
           ^uv\.lock$ :: Dependency lockfile
           ^pyproject\.toml$ :: Root Python project (OV pins + Docker copy)
           ^\.github/workflows/arm-ci\.yml$ :: This workflow file
-          ^\.github/workflows/config\.yaml$ :: Base image config
           ^\.github/actions/ :: CI actions
 
-  # Loads the Isaac Sim base image name/tag from config.yaml and computes the
-  # per-run CI image tag. Inlined here (rather than shared with build.yaml)
-  # because arm-ci builds its own independent -arm64 image and only needs three
-  # of the values build.yaml's config job produces.
-  config:
-    name: Load Config
+  # Build and test on the same DGX Spark runner because the ARM64 image is local.
+  arm-ci:
+    name: Build & Test
+    runs-on: [self-hosted, arm64]
     needs: [changes]
     if: needs.changes.outputs.should_run == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      isaacsim_image_name: ${{ steps.load.outputs.isaacsim_image_name }}
-      isaacsim_image_tag: ${{ steps.load.outputs.isaacsim_image_tag }}
-      ci_image_tag: ${{ steps.image_tag.outputs.ci_image_tag }}
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v6
       with:
         fetch-depth: 1
-        sparse-checkout: .github/workflows/config.yaml
-        sparse-checkout-cone-mode: false
-    - id: load
-      run: |
-        set -euo pipefail
-        f=.github/workflows/config.yaml
-        echo "isaacsim_image_name=$(yq -r .isaacsim_image_name "$f")" >> "$GITHUB_OUTPUT"
-        echo "isaacsim_image_tag=$(yq -r .isaacsim_image_tag "$f")" >> "$GITHUB_OUTPUT"
-    # NOTE: this ci_image_tag formula is intentionally duplicated in build.yaml's
-    # config job — the two images are independent (-arm64 here vs x86 there), so
-    # they are not shared. Keep the two formulas in sync if either changes.
-    - id: image_tag
+        lfs: true
+
+    # Keep the ref/SHA portion in sync with build.yaml's default CI tag.
+    - name: Compute ARM64 image tag
+      id: image_tag
       shell: bash
       env:
         EVENT_NAME: ${{ github.event_name }}
@@ -140,31 +126,17 @@ jobs:
 
         # Sanitize the ref name for use as a Docker tag suffix.
         sanitized_ref=$(echo "$ref_component" | sed 's/[^a-zA-Z0-9._-]/-/g')
-        echo "ci_image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}" >> "$GITHUB_OUTPUT"
-        echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}"
+        ci_image_tag="isaac-lab-ci:${sanitized_ref}-${SHA}-arm64"
+        echo "ci_image_tag=$ci_image_tag" >> "$GITHUB_OUTPUT"
+        echo "CI image tag: $ci_image_tag"
 
-  # aarch64 build + marker-gated tests on NVIDIA DGX Spark self-hosted runners.
-  # Build and test must share one runner because ECR is not wired for arm64 —
-  # the locally-built image cannot be handed off across machines.
-  arm-ci:
-    name: Build & Test
-    runs-on: [self-hosted, arm64]
-    needs: [changes, config]
-    if: needs.changes.outputs.should_run == 'true'
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
-
-    - name: Build base image (linux/arm64)
+    - name: Build kit-less image (linux/arm64)
       uses: ./.github/actions/docker-build
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-arm64
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
-        dockerfile-path: docker/Dockerfile.base
+        image-tag: ${{ steps.image_tag.outputs.ci_image_tag }}
+        isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
+        isaacsim-version: "24.04"
+        dockerfile-path: docker/Dockerfile.kitless
         platform: linux/arm64
         # The Spark runner is long-lived self-hosted with no ECR, so its local
         # deps-cache tags accumulate; evict ones older than 14 days each run.
@@ -174,26 +146,25 @@ jobs:
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
 
-    # Same action as the x86 test jobs, with four file slots; rendering files still
-    # run one at a time. With no ECR on the Spark, it picks up the image built above from the local
+    # Same action as the x86 test jobs. Rendering files still run one at a time.
+    # With no ECR on the Spark, it picks up the image built above from the local
     # store. Pushes to protected branches publish the arm64 Warp and OVRTX caches
     # that pull requests restore, the role x86's cache-warm jobs play.
     - name: Run arm_ci marker tests
       id: tests
       uses: ./.github/actions/run-package-tests
       with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-arm64
+        image-tag: ${{ steps.image_tag.outputs.ci_image_tag }}
         platform: linux/arm64
-        isaacsim-base-image: ${{ needs.config.outputs.isaacsim_image_name }}
-        isaacsim-version: ${{ needs.config.outputs.isaacsim_image_tag }}
         ci-marker: arm_ci
         # ovstage rendering cases are post-merge only on x86 as well.
         test-k-expr: not ovstage
-        test-jobs: "4"
+        # GB10 shares RAM with the GPU. Limit concurrent allocations and leave
+        # host page-cache management to the runner.
+        test-jobs: "2"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         warp-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         ovrtx-shader-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
-        ovrtx-shader-cache-trees: kitless
         result-file: arm-ci-report.xml
         container-name: isaac-lab-arm-ci
         omni-github-test-type: arm-ci
@@ -206,7 +177,7 @@ jobs:
         test-path: source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py
         result-file: arm-ci-smoke-report.xml
         container-name: isaac-lab-arm-ci-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}-arm64
+        image-tag: ${{ steps.image_tag.outputs.ci_image_tag }}
         volume-mount-source: ${{ github.workspace }}
         warp-cache-host-dir: ${{ steps.tests.outputs.warp-cache-host-dir }}
         ovrtx-shader-cache-host-dir: ${{ steps.tests.outputs.ovrtx-shader-cache-host-dir }}

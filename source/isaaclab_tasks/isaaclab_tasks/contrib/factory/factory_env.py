@@ -347,7 +347,7 @@ class FactoryEnv(DirectRLEnv):
         curr_successes = torch.logical_and(is_centered, is_close_or_below)
 
         if check_rot:
-            _, _, curr_yaw = torch_utils.euler_xyz_from_quat(self.fingertip_midpoint_quat)
+            _, _, curr_yaw = torch_utils.euler_xyz_from_quat(self.fingertip_midpoint_quat, wrap_to_2pi=True)
             curr_yaw = factory_utils.wrap_yaw(curr_yaw)
             is_rotated = curr_yaw < self.cfg_task.ee_success_yaw
             curr_successes = torch.logical_and(curr_successes, is_rotated)
@@ -586,7 +586,7 @@ class FactoryEnv(DirectRLEnv):
         reset at the same time.
         """
         self.scene.write_data_to_sim()
-        self.sim.step(render=False)
+        self.sim.step(visualize=False)
         self.scene.update(dt=self.physics_dt)
         self._compute_intermediate_values(dt=self.physics_dt)
 

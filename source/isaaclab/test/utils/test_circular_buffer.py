@@ -117,14 +117,20 @@ def test_empty_buffer_access(circular_buffer):
         _ = circular_buffer.buffer
 
 
-def test_invalid_batch_size(circular_buffer):
-    """Test appending data with an invalid batch size."""
-    data = torch.ones((circular_buffer.batch_size + 1, 2), device=circular_buffer.device)
+def test_invalid_inputs() -> None:
+    """Test that data and keys not matching the buffer layout are rejected."""
+    # two slots shift by slot copies, which would broadcast a narrower frame
+    circular_buffer = CircularBuffer(max_len=2, batch_size=3, device="cpu")
     with pytest.raises(ValueError):
-        circular_buffer.append(data)
-
+        circular_buffer.append(torch.ones(4, 2))
+    circular_buffer.append(torch.ones(3, 2))
     with pytest.raises(ValueError):
-        circular_buffer[torch.tensor([0, 0], device=circular_buffer.device)]
+        circular_buffer.append(torch.zeros(3, 1))
+    for key in (torch.tensor([0, 0]), torch.zeros(3, 1, dtype=torch.long)):
+        with pytest.raises(ValueError):
+            circular_buffer[key]
+    with pytest.raises(TypeError):
+        circular_buffer[torch.zeros(3)]
 
 
 def test_key_greater_than_pushes(circular_buffer):

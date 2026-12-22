@@ -9,14 +9,14 @@
 The following configuration parameters are available:
 
 * :obj:`UR10_CFG`: The UR10 arm without a gripper.
-* :obj:`UR10E_ROBOTIQ_GRIPPER_CFG`: The UR10E arm with Robotiq_2f_140 gripper.
+* :obj:`UR10e_ROBOTIQ_GRIPPER_CFG`: The UR10E arm with Robotiq_2f_140 gripper.
 * :obj:`UR10e_ROBOTIQ_2F_85_CFG`: The UR10E arm with Robotiq 2F-85 gripper.
 
 Reference: https://github.com/ros-industrial/universal_robot
 """
 
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-from isaaclab_physx.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
+from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg, NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -109,7 +109,12 @@ UR10e_CFG = ArticulationCfg(
 UR10_LONG_SUCTION_CFG = clone(UR10_CFG)
 UR10_LONG_SUCTION_CFG.spawn.usd_path = f"{ISAAC_NUCLEUS_DIR}/Robots/UniversalRobots/ur10/ur10.usd"
 UR10_LONG_SUCTION_CFG.spawn.variants = {"Gripper": "Long_Suction"}
-UR10_LONG_SUCTION_CFG.spawn.rigid_props.disable_gravity = True
+# PhysX switches gravity off per body, while Newton reads gravity switches only on the physics scene, so MuJoCo Warp
+# compensates gravity on the bodies instead.
+UR10_LONG_SUCTION_CFG.spawn.rigid_props = [
+    PhysxRigidBodyCfg(disable_gravity=True, max_depenetration_velocity=5.0),
+    MujocoRigidBodyCfg(gravcomp=1.0),
+]
 UR10_LONG_SUCTION_CFG.init_state.joint_pos = {
     "shoulder_pan_joint": 0.0,
     "shoulder_lift_joint": -1.5707,
@@ -167,7 +172,7 @@ UR10e_ROBOTIQ_GRIPPER_CFG.actuators["gripper_passive"] = ImplicitActuatorCfg(
 
 
 UR10e_ROBOTIQ_2F_85_CFG = clone(UR10e_CFG)
-"""Configuration of UR-10E arm with Robotiq_2f_140 gripper."""
+"""Configuration of UR-10E arm with Robotiq 2F-85 gripper."""
 UR10e_ROBOTIQ_2F_85_CFG.spawn.variants = {"Gripper": "Robotiq_2f_85"}
 UR10e_ROBOTIQ_2F_85_CFG.spawn.rigid_props.disable_gravity = True
 UR10e_ROBOTIQ_2F_85_CFG.init_state.joint_pos["finger_joint"] = 0.0

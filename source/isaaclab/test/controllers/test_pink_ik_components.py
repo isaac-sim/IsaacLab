@@ -72,6 +72,34 @@ def test_concurrent_controller_conversion_preserves_model(monkeypatch, tmp_path,
         assert second.result(timeout=10).pink_configuration.full_model.name == "second"
 
 
+def test_controller_resolves_meshes_from_mesh_directory(tmp_path):
+    """The controller hands ``mesh_path`` to Pinocchio as the directory resolving ``package://`` meshes."""
+    from isaaclab.assets import ArticulationCfg
+    from isaaclab.controllers.pink_ik import PinkIKController, PinkIKControllerCfg
+
+    mesh = tmp_path / "robot" / "meshes" / "triangle.obj"
+    mesh.parent.mkdir(parents=True)
+    mesh.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    urdf = tmp_path / "robot.urdf"
+    urdf.write_text(
+        (Path(__file__).parent / "urdfs/test_urdf_two_link_robot.urdf")
+        .read_text()
+        .replace(
+            '<link name="link_2"/>',
+            '<link name="link_2"><visual><geometry>'
+            '<mesh filename="package://robot/meshes/triangle.obj"/></geometry></visual></link>',
+        )
+    )
+    cfg = PinkIKControllerCfg(
+        urdf_path=str(urdf),
+        mesh_path=str(tmp_path),
+        joint_names=["joint_1", "joint_2"],
+        all_joint_names=["joint_1", "joint_2"],
+    )
+    controller = PinkIKController(cfg, ArticulationCfg(), "cpu", [0, 1])
+    assert controller.pink_configuration.robot_wrapper.visual_model.ngeoms == 1
+
+
 class TestPinkKinematicsConfiguration:
     """Test suite for PinkKinematicsConfiguration class."""
 
@@ -282,6 +310,44 @@ class TestPinkKinematicsConfiguration:
         test_model.update(full_q)
         np.testing.assert_allclose(test_model.q, full_q[[all_names.index(controlled)]])
 
+    def test_floating_root_matches_fixed_base(self, urdf_path, pink_config, controlled_joint_names, tmp_path):
+        """A floating root joint, as the URDF exporter writes for floating-base robots, yields the fixed-base model."""
+        floating_urdf = tmp_path / "floating.urdf"
+        floating_urdf.write_text(
+            urdf_path.read_text().replace('name="universe" type="fixed"', 'name="floating_base" type="floating"')
+        )
+        floating = PinkKinematicsConfiguration(controlled_joint_names, str(floating_urdf))
+        assert floating.all_joint_names_pinocchio_order == pink_config.all_joint_names_pinocchio_order
+
+        q = np.array([0.3, -0.5])
+        floating.update(q)
+        pink_config.update(q)
+        np.testing.assert_allclose(
+            floating.get_transform_frame_to_world("link_2").homogeneous,
+            pink_config.get_transform_frame_to_world("link_2").homogeneous,
+        )
+        np.testing.assert_allclose(floating.get_frame_jacobian("link_2"), pink_config.get_frame_jacobian("link_2"))
+
+    def test_floating_root_with_origin_raises(self, urdf_path, controlled_joint_names, tmp_path):
+        """A floating root joint with a non-zero origin would not put the base at the origin, so it is rejected."""
+        offset_urdf = tmp_path / "offset.urdf"
+        offset_urdf.write_text(
+            urdf_path.read_text()
+            .replace('name="universe" type="fixed"', 'name="floating_base" type="floating"')
+            .replace('xyz="0.0 0.0 0.0"', 'xyz="1.0 0.0 0.0"')
+        )
+        with pytest.raises(ValueError, match="origin on the floating root joint 'floating_base'"):
+            PinkKinematicsConfiguration(controlled_joint_names, str(offset_urdf))
+
+    def test_multi_entry_joint_raises(self, urdf_path, tmp_path):
+        """A joint with more than one q entry, such as a continuous joint, is rejected even when not controlled."""
+        continuous_urdf = tmp_path / "continuous.urdf"
+        continuous_urdf.write_text(
+            urdf_path.read_text().replace('name="joint_1" type="revolute"', 'name="joint_1" type="continuous"')
+        )
+        with pytest.raises(ValueError, match=r"joint_1 \(nq=2, nv=1\)"):
+            PinkKinematicsConfiguration(["joint_2"], str(continuous_urdf))
+
 
 # The robot config only supplies ``disable_gravity``, which each row overrides, so one robot covers the branches.
 @pytest.mark.parametrize(
@@ -322,3 +388,27 @@ def test_action_gravity_compensation_with_migrated_robot_configs(fixed_base, dis
         assert kwargs["joint_ids"] == [0, 2]
         expected = forces[:, [0, 2]] if fixed_base else forces[:, [6, 8]]
         torch.testing.assert_close(kwargs["target"], expected)
+
+
+def test_action_without_hand_joints_has_no_hand_targets():
+    """An arm-only controller takes no action columns as hand joint targets."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import torch
+
+    from isaaclab.envs.mdp.actions.pink_task_space_actions import PinkInverseKinematicsAction
+
+    actions = torch.zeros(2, 7)
+    action = SimpleNamespace(_raw_actions=torch.zeros_like(actions), _num_frame_tasks=1, pose_dim=7, hand_joint_dim=0)
+    for name in (
+        "_get_base_link_frame_transform",
+        "_extract_controlled_frame_poses",
+        "_transform_poses_to_base_link_frame",
+        "_set_task_targets",
+    ):
+        setattr(action, name, Mock())
+
+    PinkInverseKinematicsAction.process_actions(action, actions)
+
+    assert action._target_hand_joint_positions.shape == (2, 0)

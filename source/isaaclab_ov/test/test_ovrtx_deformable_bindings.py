@@ -21,7 +21,10 @@ from isaaclab.sim import SimulationContext
 
 _REQUIRED_MODULES = ("isaaclab_ov", "ovrtx", "pxr")
 _MISSING_MODULES = [module for module in _REQUIRED_MODULES if importlib.util.find_spec(module) is None]
-pytestmark = pytest.mark.skipif(bool(_MISSING_MODULES), reason=f"requires optional modules: {_MISSING_MODULES}")
+pytestmark = [
+    pytest.mark.skipif(bool(_MISSING_MODULES), reason=f"requires optional modules: {_MISSING_MODULES}"),
+    pytest.mark.ov,
+]
 
 if not _MISSING_MODULES:
     import isaaclab_ov.renderers.ovrtx_renderer as ovrtx_renderer_module
@@ -42,7 +45,7 @@ def _simulation(monkeypatch):
 
 def _make_renderer_without_backend() -> tuple[OVRTXRenderer, MagicMock]:
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
-    renderer.backend = SimpleNamespace(renderer=MagicMock())
+    renderer.backend = SimpleNamespace(renderer=MagicMock(), cfg=SimpleNamespace(use_ovstage=False))
     renderer.scene = renderer.backend
     renderer.scene.query = OvstageBackend.query.__get__(renderer.scene)
     renderer._device = "cpu"
@@ -56,7 +59,7 @@ def test_geometry_bindings_follow_mixed_sdp_points_and_pointer_swaps(mode):
     renderer, native = _make_renderer_without_backend()
     renderer.cfg.async_rendering = mode == "async"
     use_ovstage = mode == "ovstage"
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer._warp_device = SimpleNamespace(stream=SimpleNamespace(cuda_stream=42))
     points = {
         path: wp.array(np.arange(count * 3, dtype=np.float32).reshape(count, 3), dtype=wp.vec3f, device="cpu")
@@ -190,7 +193,7 @@ def test_update_transforms_consumes_sdp_matrices_once_per_publication(monkeypatc
     UsdGeom.Xform.Define(stage, paths[0]).AddScaleOp().Set(Gf.Vec3d(2, 3, 4) if scaled else Gf.Vec3d(1))
     renderer.scene.clone_copies = [(paths[0], [])]
     renderer._warp_device = SimpleNamespace(stream=SimpleNamespace(cuda_stream=0))
-    renderer._use_ovstage = use_ovstage
+    renderer.backend.cfg.use_ovstage = use_ovstage
     renderer.scene.ordinal = 5
     writes = []
 

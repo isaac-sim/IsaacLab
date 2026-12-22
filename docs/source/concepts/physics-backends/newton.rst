@@ -33,20 +33,40 @@ list configuration fields and defaults.
      - Workflow
    * - :class:`~isaaclab_newton.physics.MJWarpSolverCfg`
      - :ref:`mjwarp-solver-tuning` for the primary validated solver path
+   * - :class:`~isaaclab_newton.physics.SteelSolverCfg`
+     - Experimental reduced-coordinate rigid-body solver with projected
+       Gauss-Seidel constraints; select ``presets=newton_steel`` on supported tasks
    * - :class:`~isaaclab_newton.physics.KaminoPADMMSolverCfg` and
-       :class:`~isaaclab_newton.physics.KaminoDVISolverCfg`
+       :class:`~isaaclab_newton.physics.KaminoSCCSolverCfg`
      - :ref:`kamino-solver-tuning` for Kamino configuration
    * - :class:`~isaaclab_newton.physics.VBDSolverCfg`
      - :ref:`newton-using-vbd` for cloth, soft bodies, and coupled scenes
    * - :class:`~isaaclab_newton.physics.MPMSolverCfg`
      - :ref:`newton-using-mpm` for how the integration works and
        :ref:`newton-tuning-mpm` for parameter studies
+   * - :class:`~isaaclab_neural.physics.NeRDSolverCfg` and
+       :class:`~isaaclab_neural.physics.MJWarpNeRDSolverCfg`
+     - :ref:`newton-neural-robot-dynamics` for training policies on neural
+       robot dynamics models, which need the ``newton-neural`` extra
 
 Additional solver configurations are
 :class:`~isaaclab_newton.physics.XPBDSolverCfg` and
 :class:`~isaaclab_newton.physics.FeatherstoneSolverCfg`. Use their generated
 API references and the Newton solver guide when evaluating a task-specific
 preset.
+
+Steel uses Newton's collision pipeline and point friction by default
+(``friction_anchor_beta=0``). Its ``solve_mode="matrix_free"`` requires CUDA,
+and fixed-tendon tasks do not offer a Steel preset. For a
+runtime comparison at each task's configured environment count, run
+``isaaclab benchmark runtime --task TASK presets=newton_steel`` and repeat with
+``presets=newton_mjwarp`` without passing ``--num_envs``.
+
+Steel solves every contact the collision pipeline reports, including
+speculative contacts with a positive gap. Set ``contact_gap_gate=0.0`` to omit
+constraint rows for contacts with a positive gap. This can reduce row counts in
+contact-rich scenes but removes the speculative contact response, so validate
+the setting for the task.
 
 Related workflows
 -----------------

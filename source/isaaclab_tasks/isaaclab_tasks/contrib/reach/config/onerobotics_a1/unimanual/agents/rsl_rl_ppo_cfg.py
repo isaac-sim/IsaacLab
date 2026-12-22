@@ -12,7 +12,7 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPp
 
 @configclass
 class OneRoboticsA1ReachPPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    """PPO hyperparameters ported from the validated A1 Isaac Lab integration."""
+    """PPO hyperparameters for the A1 right-arm Reach task."""
 
     num_steps_per_env = 24
     max_iterations = 3000
