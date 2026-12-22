@@ -136,9 +136,7 @@ Updating the state
 
 After stepping the simulation, we update the internal buffers of the rigid object prims to reflect their new state
 inside the :class:`assets.RigidObject.data` attribute. This is done using the :meth:`assets.RigidObject.update` method.
-We also call :meth:`scene.InteractiveScene.update`, which updates the scene's sensors. These include the RTX
-camera that the ``newton_rtx`` viewer displays, so without this call the viewer image only refreshes when the
-view moves.
+We also call :meth:`scene.InteractiveScene.update`, which updates the assets and sensors held by the scene.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
    :language: python
