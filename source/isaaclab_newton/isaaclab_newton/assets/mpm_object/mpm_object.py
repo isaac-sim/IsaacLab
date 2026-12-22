@@ -20,13 +20,8 @@ from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, reso
 
 from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
 
-from ..deformable_object.kernels import (
-    gather_particle_state,
-    scatter_particle_state,
-    scatter_particles,
-    vec6f,
-)
-from .kernels import flag_particle_worlds, scatter_density
+from ..deformable_object.kernels import gather_particle_state, scatter_particles, vec6f
+from .kernels import scatter_density, scatter_mpm_state
 from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
@@ -92,9 +87,7 @@ class MPMObject(BaseDeformableObject):
         full_data: bool = False,
     ) -> None:
         ids = self._resolve_env_ids(env_ids)
-        self._scatter_to_sim(
-            nodal_state, ids, full_data, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
-        )
+        self._scatter_to_sim(nodal_state, ids, full_data, vec6f, "particle_q", "nodal_state")
         self._invalidate_caches(pos=True, vel=True)
 
     def write_nodal_pos_to_sim_index(
@@ -104,7 +97,7 @@ class MPMObject(BaseDeformableObject):
         full_data: bool = False,
     ) -> None:
         ids = self._resolve_env_ids(env_ids)
-        self._scatter_to_sim(nodal_pos, ids, full_data, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
+        self._scatter_to_sim(nodal_pos, ids, full_data, wp.vec3f, "particle_q", "nodal_pos")
         self._invalidate_caches(pos=True)
 
     def write_nodal_velocity_to_sim_index(
@@ -114,7 +107,7 @@ class MPMObject(BaseDeformableObject):
         full_data: bool = False,
     ) -> None:
         ids = self._resolve_env_ids(env_ids)
-        self._scatter_to_sim(nodal_vel, ids, full_data, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
+        self._scatter_to_sim(nodal_vel, ids, full_data, wp.vec3f, "particle_qd", "nodal_vel")
         self._invalidate_caches(vel=True)
 
     def write_nodal_kinematic_target_to_sim_index(
@@ -131,9 +124,7 @@ class MPMObject(BaseDeformableObject):
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
         mask = self._resolve_mask(env_mask)
-        self._scatter_to_sim(
-            nodal_state, mask, True, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
-        )
+        self._scatter_to_sim(nodal_state, mask, True, vec6f, "particle_q", "nodal_state")
         self._invalidate_caches(pos=True, vel=True)
 
     def write_nodal_pos_to_sim_mask(
@@ -142,7 +133,7 @@ class MPMObject(BaseDeformableObject):
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
         mask = self._resolve_mask(env_mask)
-        self._scatter_to_sim(nodal_pos, mask, True, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
+        self._scatter_to_sim(nodal_pos, mask, True, wp.vec3f, "particle_q", "nodal_pos")
         self._invalidate_caches(pos=True)
 
     def write_nodal_velocity_to_sim_mask(
@@ -151,7 +142,7 @@ class MPMObject(BaseDeformableObject):
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
         mask = self._resolve_mask(env_mask)
-        self._scatter_to_sim(nodal_vel, mask, True, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
+        self._scatter_to_sim(nodal_vel, mask, True, wp.vec3f, "particle_qd", "nodal_vel")
         self._invalidate_caches(vel=True)
 
     def write_nodal_kinematic_target_to_sim_mask(
@@ -202,28 +193,25 @@ class MPMObject(BaseDeformableObject):
     write_particle_pos_to_sim_mask = write_nodal_pos_to_sim_mask
     write_particle_velocity_to_sim_mask = write_nodal_velocity_to_sim_mask
 
-    def _scatter_to_sim(self, data, selection, full_data: bool, dtype, kernel, targets, name: str) -> None:
-        """Scatter per-environment particle data into the Newton state arrays in ``targets``."""
+    def _scatter_to_sim(self, data, selection, full_data: bool, dtype, target: str, name: str) -> None:
+        """Write the selected rows to each distinct state and schedule the corresponding world resets."""
         num_rows = self.num_instances if full_data else selection.shape[0]
         data = self._as_warp(data, dtype, (num_rows, self._particles_per_object), name)
+        backend = self._backend_manager.backend
         for state in self._iter_particle_states():
             wp.launch(
-                kernel,
+                scatter_mpm_state,
                 dim=(selection.shape[0], self._particles_per_object),
-                inputs=[data, selection, self._particle_offsets, full_data],
-                outputs=[getattr(state, target) for target in targets],
+                inputs=[data, selection, self._particle_offsets, full_data, backend.model.particle_world],
+                outputs=[
+                    backend.particle_world_mask,
+                    getattr(state, target),
+                    state.particle_qd if dtype == vec6f else None,
+                ],
                 device=self.device,
             )
-
-        backend = self._backend_manager.backend
-        wp.launch(
-            flag_particle_worlds,
-            dim=selection.shape[0],
-            inputs=[selection, self._particle_offsets, backend.model.particle_world],
-            outputs=[backend.particle_world_mask],
-            device=self.device,
-        )
-        backend.invalidate_particle_state()
+        if backend.particle_world_mask is not None:
+            backend.invalidate_particle_state()
 
     def _set_material(self, material: dict[str, torch.Tensor | wp.array | ProxyArray], selection: wp.array) -> None:
         # Validate the whole request before writing any field.

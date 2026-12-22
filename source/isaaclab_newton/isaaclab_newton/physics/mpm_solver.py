@@ -71,6 +71,8 @@ def _make_solver_config(solver_cfg: MPMSolverCfg, scene_prim: Usd.Prim | None = 
         "strain_basis": solver_cfg.strain_basis,
         "velocity_basis": solver_cfg.velocity_basis,
     }
+    if hasattr(SolverImplicitMPM.Config, "preserve_sparse_status_on_reset"):
+        values["preserve_sparse_status_on_reset"] = True
     if scene_prim is None:
         return SolverImplicitMPM.Config(**values)
 
@@ -287,25 +289,16 @@ class MPMSolver(NewtonSolver):
         if self.cfg.project_outside_colliders:
             self.native.project_outside(state_out, state_out, dt)
 
-    @property
-    def reset_after_fk(self) -> bool:
-        return True
-
-    def supports_reset_capture(self) -> bool:
-        return self.native.model.world_count > 1
-
-    def _supports_masked_reset(self) -> bool:
-        # A shared grid with grid-backed history can only be reset as a whole.
-        return self.native.model.world_count == 1 or self.cfg.separate_worlds or _particle_bases(self.cfg)
+    reset_after_fk = True
 
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Refresh collider poses after FK without erasing particle strain."""
-        if world_mask is not None and self._supports_masked_reset():
-            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, 0)
+        if world_mask is not None and _supports_masked_reset(self.cfg, self.native.model.world_count):
+            _reset_mpm_worlds(self.native, (state,), world_mask, 0)
 
     def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
-        if self._supports_masked_reset():
-            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, StateFlags.PARTICLE)
+        if _supports_masked_reset(self.cfg, self.native.model.world_count):
+            _reset_mpm_worlds(self.native, (state,), world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
         """Raise sparse-grid rebuild failures, which an eager rebuild records without raising, after every step."""
@@ -338,39 +331,37 @@ def reset_mpm_solver_state(
     solver = backend.solver
     if not implicit_mpm_solvers(solver):
         raise RuntimeError("An implicit MPM solver is not initialized; cannot reset solver state.")
-    model = backend.model
-
+    expected_shape = (backend.model.world_count + 1,)
+    if world_mask is not None and world_mask.shape != expected_shape:
+        raise ValueError(f"world_mask must have shape {expected_shape}; got {world_mask.shape}.")
     candidates = (state,) if state is not None else (backend.state_1, backend.state_0)
     states = list({id(candidate): candidate for candidate in candidates if candidate is not None}.values())
     if not states:
         raise RuntimeError("Newton state is not initialized; provide an explicit state to reset.")
-    _reset_mpm_worlds(solver, model.world_count, states, world_mask, flags)
+    _reset_mpm_worlds(solver, states, world_mask, flags)
 
 
-def _particle_bases(cfg: MPMSolverCfg) -> bool:
-    """Whether both warm starts live on particles and can be cleared on a shared grid."""
-    return cfg.collider_basis.startswith("pic") and cfg.strain_basis.startswith("pic")
+def _supports_masked_reset(cfg: MPMSolverCfg, world_count: int) -> bool:
+    """A shared multi-world grid can only clear warm starts stored on particles."""
+    return (
+        world_count == 1
+        or cfg.separate_worlds
+        or (cfg.collider_basis.startswith("pic") and cfg.strain_basis.startswith("pic"))
+    )
 
 
 def _reset_mpm_worlds(
     solver: SolverBase,
-    world_count: int,
     states: tuple[State, ...] | list[State],
     world_mask: wp.array | None,
     flags: StateFlags | int | None,
 ) -> None:
     """Use Newton's canonical mask, promoting a selected single local world to a full grid reset."""
-    reset_mask = world_mask
-    if world_mask is not None:
-        expected_shape = (world_count + 1,)
-        if world_mask.shape != expected_shape:
-            raise ValueError(f"world_mask must have shape {expected_shape}; got {world_mask.shape}.")
-        if world_count == 1:
-            selected = world_mask.numpy()
-            if not selected.any():
-                return
-            if selected[0] and not selected[-1]:
-                reset_mask = None
-
+    if world_mask is not None and world_mask.shape == (2,):
+        local, shared = world_mask.numpy()
+        if not local and not shared:
+            return
+        if local and not shared:
+            world_mask = None
     for candidate in states:
-        solver.reset(candidate, world_mask=reset_mask, flags=flags)
+        solver.reset(candidate, world_mask=world_mask, flags=flags)

@@ -263,14 +263,12 @@ class NewtonSolver:
         """Update body state from the joint coordinates of the masked articulations; ``None`` selects everything."""
         eval_fk(self.native.model, state.joint_q, state.joint_qd, state, fk_mask)
 
-    @property
-    def reset_after_fk(self) -> bool:
-        """Whether the reset needs collider poses computed by forward kinematics."""
-        return False
+    reset_after_fk = False
+    """Whether the reset needs collider poses computed by forward kinematics."""
 
     def supports_reset_capture(self) -> bool:
-        """Whether the solver can reset selected worlds during graph capture."""
-        return True
+        """The single-world MPM reset promotes a selected mask to a full grid reset on the host."""
+        return not self.reset_after_fk or self.native.model.world_count > 1
 
     def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
         """Restart particle history for worlds with authored particles after forward kinematics."""

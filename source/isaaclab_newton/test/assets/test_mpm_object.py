@@ -155,6 +155,18 @@ def test_partial_mpm_view_resets_only_its_world_on_replay(device):
         media = scene["media"]
         media.reset(env_mask=mask)
         manager.forward()
+
+        # The rigid reset overlaps the particle reset in one world. It must preserve the other world's strain.
+        def reset_both():
+            manager.invalidate_body_state()
+            media.reset(env_mask=mask)
+            manager.forward()
+
+        combined = manager.capture(reset_both)
+        history.fill_(0.5)
+        wp.capture_launch(combined)
+        np.testing.assert_allclose(history.numpy(), [0.5, initial[1]])
+
         graph = manager.capture(lambda: media.reset(env_mask=mask))
         for selected in (1, 0):
             history.fill_(0.5)

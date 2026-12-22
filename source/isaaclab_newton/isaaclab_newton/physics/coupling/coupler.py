@@ -13,7 +13,7 @@ status).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import cached_property, partial
 
 import warp as wp
 from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State, StateFlags
@@ -24,7 +24,7 @@ from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from isaaclab.utils import instantiate
 from isaaclab.utils.string import resolve_matching_names
 
-from ..mpm_solver import _particle_bases, _reset_mpm_worlds
+from ..mpm_solver import _reset_mpm_worlds, _supports_masked_reset
 from ..mpm_solver_cfg import MPMSolverCfg
 from ..newton_collision_cfg import NewtonCollisionPipelineCfg
 from ..newton_manager_cfg import NewtonSolverCfg
@@ -227,11 +227,7 @@ def _validate_resolved_entries(
     active_proxy_destinations = active_proxy_destinations or set()
     for entry in entries:
         solver = entry.config.solver_cfg
-        if (
-            isinstance(solver, MPMSolverCfg)
-            and model.world_count > 1
-            and not (solver.separate_worlds or _particle_bases(solver))
-        ):
+        if isinstance(solver, MPMSolverCfg) and not _supports_masked_reset(solver, model.world_count):
             raise ValueError(
                 f"CouplerEntryCfg {entry.config.name!r} cannot reset grid-backed MPM warm starts per world on a"
                 " shared grid. Set separate_worlds=True or use pic bases for both collider_basis and strain_basis."
@@ -357,24 +353,21 @@ class CouplerSolver(NewtonSolver):
             kwargs["shape_pairs_filtered"] = self.native.view(self.cfg.outer_contact_entry).shape_contact_pairs
         return super().create_collision_pipeline(**kwargs)
 
-    @property
+    @cached_property
     def reset_after_fk(self) -> bool:
-        """MPM entries record collider poses at reset."""
+        """MPM entries sample collider poses when resetting."""
         return any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
-
-    def supports_reset_capture(self) -> bool:
-        return not self.reset_after_fk or self.native.model.world_count > 1
 
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Reset every entry, preserving particle history on rigid-only writes."""
         if self.reset_after_fk:
-            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, 0)
+            _reset_mpm_worlds(self.native, (state,), world_mask, 0)
         else:
             super().reset(state, world_mask)
 
     def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
         if self.reset_after_fk:
-            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, StateFlags.PARTICLE)
+            _reset_mpm_worlds(self.native, (state,), world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
         """Raise mandatory asynchronous failures from every entry's solver."""

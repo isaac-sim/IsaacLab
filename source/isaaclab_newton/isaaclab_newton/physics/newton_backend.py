@@ -32,7 +32,6 @@ from isaaclab.utils.timer import Timer
 
 from isaaclab_newton.renderers.visual_material import VisualMaterialWriter
 
-from .mpm_solver import implicit_mpm_solvers
 from .newton_builder_cfg import NewtonBuilderCfg
 from .newton_collision_cfg import NewtonCollisionPipelineCfg
 from .newton_manager_cfg import NewtonCfg
@@ -85,6 +84,17 @@ def _make_flag_worlds_and_articulations(num_articulations: int, masked: bool) ->
             env_mask[env] = False
 
     return flag_worlds_and_articulations
+
+
+@wp.kernel(enable_backward=False)
+def _select_resets(rigid: wp.array[wp.bool], particles: wp.array[wp.bool], active: wp.array[int]):
+    """A particle reset refreshes rigid history too. Exclude those worlds from the rigid reset."""
+    world = wp.tid()
+    if particles[world]:
+        rigid[world] = False
+        wp.atomic_or(active, 1, 1)
+    elif rigid[world]:
+        wp.atomic_or(active, 0, 1)
 
 
 @wp.kernel(enable_backward=False)
@@ -443,12 +453,7 @@ class NewtonBackend:
         self._non_finite_worlds = TimestampedBuffer(wp.zeros(self.model.world_count, dtype=wp.bool, device=self.device))
         self.fk_mask = wp.zeros(self.model.articulation_count, dtype=wp.bool, device=self.device)
         """Articulations whose forward kinematics must be evaluated."""
-        self.particle_world_mask = (
-            wp.zeros(self.model.world_count + 1, dtype=wp.bool, device=self.device)
-            if self.model.particle_count
-            else None
-        )
-        """Worlds with authored MPM particles, independent of worlds with rigid writes."""
+        self.particle_world_mask = self._active_resets = None
         self.particles_dirty = False
         self._recording_graph = False
         self._replay_kinematics = False
@@ -522,7 +527,8 @@ class NewtonBackend:
             self.contact_sensors, self.imu_sensors = {}, []
             self.pre_actuator_callbacks, self.post_actuator_callbacks = [], []
             self.state_force_callbacks, self.post_step_callbacks, self.solver_init_callbacks = [], [], []
-            self.world_mask = self.particle_world_mask = self.fk_mask = self._non_finite_worlds = None
+            self.world_mask = self.fk_mask = self._non_finite_worlds = None
+            self.particle_world_mask = self._active_resets = None
 
     def init_solver(
         self,
@@ -551,6 +557,8 @@ class NewtonBackend:
             self.model.rigid_contact_max = contact_max
         ops = self.solver_ops = instantiate(solver_cfg, self.model, mode, env_template, self._collision_args())
         solver = self.solver = ops.native
+        self.particle_world_mask = wp.zeros_like(self.world_mask) if ops.reset_after_fk else None
+        self._active_resets = wp.zeros(2, dtype=wp.int32, device=self.device) if ops.reset_after_fk else None
         # A newly built solver already reflects the setup-time model. Subsequent changes remain queued.
         self.model_changes.clear()
         if initial_body_variants:
@@ -592,7 +600,7 @@ class NewtonBackend:
         self.invalidate_graph()
 
     def _capture_graph(self, fn: Callable[[], None]) -> wp.Graph:
-        """Remember the work left by each graph independently of eager writes and other recordings.
+        """Keep eager writes separate from the union of pending writes across recorded graphs.
 
         A forward recorded after a write consumes that write on every replay. A graph ending in a write
         needs the next forward to inspect the device masks even when no Python writer ran.
@@ -616,6 +624,11 @@ class NewtonBackend:
             # External captures have no end callback. Conservatively consume their masks on each forward.
             self._replay_particles = True
 
+    def _invalidate_kinematics(self) -> None:
+        self.kinematics_dirty = True
+        if not self._recording_graph and self.device.is_capturing:
+            self._replay_kinematics = True
+
     def invalidate_fk(
         self,
         env_mask: wp.array | None = None,
@@ -634,9 +647,7 @@ class NewtonBackend:
             articulation_mask: View-local articulations to flag. None selects every articulation of the view.
             consume_mask: Clear the flagged env_mask entries after reading them. Caller masks are otherwise unchanged.
         """
-        self.kinematics_dirty = True
-        if not self._recording_graph and self.device.is_capturing:
-            self._replay_kinematics = True
+        self._invalidate_kinematics()
         if env_mask is None or articulation_ids is None:
             self.world_mask[: self.model.world_count].fill_(True)
             self.fk_mask.fill_(True)
@@ -656,9 +667,7 @@ class NewtonBackend:
             env_mask: Environments to flag, shaped (world_count,). None selects every world.
             consume_mask: Clear the flagged env_mask entries after reading them.
         """
-        self.kinematics_dirty = True
-        if not self._recording_graph and self.device.is_capturing:
-            self._replay_kinematics = True
+        self._invalidate_kinematics()
         if env_mask is None:
             self.world_mask[: self.model.world_count].fill_(True)
             return
@@ -686,20 +695,41 @@ class NewtonBackend:
         if ops is None:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
         if rigid:
-            after_fk = ops.reset_after_fk
-            if not after_fk:
+            if not ops.reset_after_fk:
                 ops.reset(state, self.world_mask)
             ops.eval_fk(state, self.world_mask, self.fk_mask)
-            if after_fk:
-                ops.reset(state, self.world_mask)
             self.fk_mask.zero_()
+        if ops.reset_after_fk:
+            self._reset_after_fk(rigid, particles)
+        if rigid:
             self.world_mask.zero_()
             self.kinematics_dirty = False
         if particles:
-            ops.reset_particle_history(state, self.particle_world_mask)
             self.particle_world_mask.zero_()
             self.particles_dirty = False
         self.timestamp += 1
+
+    def _reset_after_fk(self, rigid: bool, particles: bool) -> None:
+        """Dispatch disjoint resets inside CUDA graphs without reading the selection on the host."""
+        ops, state = self.solver_ops, self.state_0
+        if self.device.is_cuda and self.device.is_capturing:
+            active = self._active_resets
+            active.zero_()
+            wp.launch(
+                _select_resets,
+                self.world_mask.size,
+                [self.world_mask, self.particle_world_mask, active],
+                device=self.device,
+            )
+            if rigid:
+                wp.capture_if(active[:1], lambda: ops.reset(state, self.world_mask))
+            if particles:
+                wp.capture_if(active[1:], lambda: ops.reset_particle_history(state, self.particle_world_mask))
+            return
+        if rigid:
+            ops.reset(state, self.world_mask)
+        if particles:
+            ops.reset_particle_history(state, self.particle_world_mask)
 
     def notify_model_changes(self) -> None:
         """Notify the solver of the queued model-property changes once, combining their categories.
@@ -987,7 +1017,7 @@ class NewtonBackend:
             fn(*args)
             # MPM capture rebinds the warm-start partition to buffers initialized by the first replay.
             # A reset between steps still needs the eager partition, so record just before that replay.
-            if implicit_mpm_solvers(self.solver):
+            if self.particle_world_mask is not None:
                 self.graphs[key] = None
                 return
         with Timer(name="newton_graph_capture", msg="Graph capture took:"):
