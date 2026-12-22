@@ -3,31 +3,22 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configurations for OneRobotics A1 robots.
+"""Fixed-base OneRobotics A1 V2.1 configurations for arm-only Reach.
 
-The following configurations are available:
+* :obj:`ONEROBOTICS_A1_UNIMANUAL_CFG`: 7-DoF right arm extracted from the dual system.
+* :obj:`ONEROBOTICS_A1_BIMANUAL_CFG`: 14-DoF bimanual system including the stand.
 
-* :obj:`ONEROBOTICS_A1_UNIMANUAL_CFG`: fixed-base 7-DoF right arm.
-* :obj:`ONEROBOTICS_A1_BIMANUAL_CFG`: fixed-base 14-DoF bimanual robot and stand.
+Set ``ONEROBOTICS_A1_ASSET_DIR`` to the directory containing ``A1_URDF_V2_1``.
+Run ``python scripts/tools/prepare_onerobotics_a1.py "$ONEROBOTICS_A1_ASSET_DIR"``
+once before launching. Both models include the gripper geometry and inertia rigidly
+attached to the wrist at zero driver angle. The policy does not control the fingers.
 
-Set ``ONEROBOTICS_A1_ASSET_DIR`` to the extracted A1 2026 source root containing ``source/``.
-These configurations use the gripper-free URDFs and their adjacent meshes.
+The V2.1 URDF provides joint positions but leaves effort and velocity limits at zero.
+The previous Reach arm drive parameters are retained for simulation comparisons only;
+they are not verified V2.1 hardware ratings.
 
-The robot model assets are copyright 2026 OneRobotics and licensed under
-CC BY 4.0. The unimanual source URDF currently identifies the Link7 mass and
-inertia as a v1 flange placeholder; those values are retained without
-modification. The bimanual CAD export contains zero effort and velocity fields;
-the confirmed hardware limits below supersede those source placeholders.
-The actuator configuration keeps rated torque as model-facing metadata and
-uses the confirmed peak torque as the static solver limit. Peak duration and
-thermal derating are intentionally outside this simple saturation model.
-
-References:
-
-* OneRobotics: http://www.onerobot.com/
-* Model source: https://github.com/katazen/onerobot_h1/tree/onerobotics-a1-2026-review-v1
-* Source archive: https://github.com/katazen/onerobot_h1/releases/tag/onerobotics-a1-2026-review-v1
-* Asset license: https://github.com/katazen/onerobot_h1/blob/onerobotics-a1-2026-review-v1/ASSET_LICENSE_STATUS.md
+Assets © 2026 OneRobotics, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://github.com/katazen/onerobot_h1/tree/e7f0ffbf6bcd8856a6fd35ae5f6bef51bc04cdf9
 """
 
 import math
@@ -41,13 +32,10 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 
 _ONEROBOTICS_A1_ASSET_DIR = os.path.expanduser(os.environ.get("ONEROBOTICS_A1_ASSET_DIR", ""))
-_ONEROBOTICS_A1_RIGHT_URDF_PATH = "source/h1_reach/h1_reach/assets/urdf/A1_2026/a1_r.urdf"
-_ONEROBOTICS_A1_BIMANUAL_URDF_PATH = (
-    "source/h1_reach/h1_reach/assets/urdf/A1_2026/bimanual_stand/a1_bimanual_stand.urdf"
-)
+_ONEROBOTICS_A1_RIGHT_URDF_PATH = "A1_URDF_V2_1/reach/a1_r.urdf"
+_ONEROBOTICS_A1_BIMANUAL_URDF_PATH = "A1_URDF_V2_1/reach/a1_bimanual_stand.urdf"
 
-
-# OneRobotics hardware values reflected at the arm joints.
+# Arm drive values from the gripper-free Reach model, used only for simulation comparison.
 _A1_MOTOR_ROTOR_INERTIA = 2.193e-5
 _A1_4340_GEAR_RATIO = 48.19
 _A1_4310_GEAR_RATIO = 10.0
@@ -65,12 +53,12 @@ _A1_HIGH_STIFFNESS = 150.0
 _A1_LOW_STIFFNESS = 40.0
 _A1_HIGH_DAMPING = 4.0
 _A1_LOW_DAMPING = 1.0
-_A1_RIGHT_JOINT = ".*joint{}.*"
+_A1_RIGHT_JOINT = "joint_r{}"
 _A1_BIMANUAL_JOINT = "joint_[rl]{}"
 
 
 def _a1_actuators(joint_pattern: str) -> dict[str, ImplicitActuatorCfg]:
-    """Configure the two motor groups for either URDF's joint naming convention."""
+    """Configure the two motor groups for one or both arms."""
     return {
         "arm_4340": ImplicitActuatorCfg(
             joint_names_expr=[joint_pattern.format("[1-3]")],
@@ -125,13 +113,13 @@ ONEROBOTICS_A1_UNIMANUAL_CFG = ArticulationCfg(
     spawn=_a1_urdf_spawn(_ONEROBOTICS_A1_RIGHT_URDF_PATH, _A1_RIGHT_JOINT),
     init_state=ArticulationCfg.InitialStateCfg(
         joint_pos={
-            ".*joint1.*": 0.0,
-            ".*joint2.*": -0.6,
-            ".*joint3.*": 0.0,
-            ".*joint4.*": 1.0,
-            ".*joint5.*": 0.0,
-            ".*joint6.*": 0.5,
-            ".*joint7.*": 0.0,
+            "joint_r1": 0.0,
+            "joint_r2": -0.6,
+            "joint_r3": 0.0,
+            "joint_r4": 1.0,
+            "joint_r5": 0.0,
+            "joint_r6": 0.5,
+            "joint_r7": 0.0,
         },
     ),
     actuators=_a1_actuators(_A1_RIGHT_JOINT),

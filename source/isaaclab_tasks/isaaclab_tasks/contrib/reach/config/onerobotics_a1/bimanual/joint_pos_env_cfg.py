@@ -12,20 +12,20 @@ from isaaclab_assets import ONEROBOTICS_A1_BIMANUAL_CFG
 
 from .reach_env_cfg import BimanualReachEnvCfg
 
-_A1_RIGHT_JOINT_PATTERNS = [f".*joint_r{index}.*" for index in range(1, 8)]
-_A1_LEFT_JOINT_PATTERNS = [f".*joint_l{index}.*" for index in range(1, 8)]
+_A1_RIGHT_JOINT_PATTERNS = [f"joint_r{index}" for index in range(1, 8)]
+_A1_LEFT_JOINT_PATTERNS = [f"joint_l{index}" for index in range(1, 8)]
 _A1_JOINT_PATTERNS = _A1_RIGHT_JOINT_PATTERNS + _A1_LEFT_JOINT_PATTERNS
-_A1_RIGHT_END_EFFECTOR_PATTERN = ".*Link_r7.*"
-_A1_LEFT_END_EFFECTOR_PATTERN = ".*Link_l7.*"
+_A1_RIGHT_END_EFFECTOR_PATTERN = "Link_r7"
+_A1_LEFT_END_EFFECTOR_PATTERN = "Link_l7"
 
 
 @configclass
 class OneRoboticsA1BimanualReachEnvCfg(BimanualReachEnvCfg):
-    """Reach task for the fixed-base, 14-DoF OneRobotics A1 bimanual source model.
+    """Reach task for the fixed-base, 14-DoF OneRobotics A1 V2.1 assembly.
 
     One articulation exposes a 14-D right-then-left joint-position action. Both
-    standard pose commands sample independent Cartesian targets in the robot
-    base frame. The source model retains its fixed shoulder mounts and joint axes.
+    commands target the wrist frames, with both grippers fixed at zero.
+    The model retains the original shoulder mounts and joint axes.
     Reset is centered on the source model's all-zero pose; it is not labeled as a
     physical hardware home pose.
     """
