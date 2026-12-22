@@ -14,6 +14,7 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import validate
 
 from isaaclab_tasks.contrib.navigation.config.primitive_base.policy import GapFollower
+from isaaclab_tasks.contrib.navigation.config.primitive_base.warehouse import EXIT_X
 from isaaclab_tasks.utils import parse_env_cfg, resolve_task_config
 
 
@@ -42,7 +43,7 @@ def test_gap_follower_brakes_and_turns_away_from_obstructions():
 @pytest.mark.ov
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_warehouse_scan_follows_the_moving_base(device):
-    """Only the moving tile changes; driving straight into a pallet resets just the other tile."""
+    """Check per-robot scans, rewards and resets after a collision or arrival."""
     task = "IsaacContrib-Navigation-Lidar"
     cfg = parse_env_cfg(task, device=device, num_envs=2)
     with launch_simulation(cfg), gym.make(task, cfg=cfg) as env, torch.inference_mode():
@@ -83,3 +84,32 @@ def test_warehouse_scan_follows_the_moving_base(device):
         assert reward[1] < 0
         torch.testing.assert_close(obs["policy"][1], scan[1], atol=1e-3, rtol=0)
         assert scene["robot"].data.root_link_pos_w.torch[0, 0] - scene.env_origins[0, 0] > 3.4
+
+        # Zero speed isolates the terminal rewards. Both reach the line, but only one stays in the aisle.
+        robot = scene["robot"]
+        at_bay = robot.data.root_link_pose_w.torch.clone()
+        at_bay[:, :2] = scene.env_origins[:, :2]
+        at_bay[:, 0] += EXIT_X
+        at_bay[1, 1] += 2.2
+        robot.write_root_pose_to_sim_index(root_pose=at_bay)
+        stopped = torch.zeros_like(actions)
+        _, reward, terminated, truncated, _ = env.step(stopped)
+        assert terminated.all() and not truncated.any()
+        assert env.unwrapped.termination_manager.get_term("reached_bay").all()
+        torch.testing.assert_close(reward, scan.new_tensor([10.0, -10.0]))
+
+        # The first robot stays at its reset pose. The second arrives exactly at the time limit.
+        pose = robot.data.root_link_pose_w.torch.clone()
+        pose[1, 0] += EXIT_X
+        robot.write_root_pose_to_sim_index(root_pose=pose)
+        env.unwrapped.episode_length_buf[1] = env.unwrapped.max_episode_length - 1
+        _, reward, terminated, truncated, _ = env.step(stopped)
+        assert terminated.tolist() == [False, True] and truncated.tolist() == [False, True]
+        assert not reward.any()
+
+        # With the bonus disabled the same two endings keep only the original failure penalty.
+        baseline = parse_env_cfg(task, overrides=["env.rewards.arrival.weight=0.0"])
+        env.unwrapped.reward_manager.set_term_cfg("arrival", baseline.rewards.arrival)
+        robot.write_root_pose_to_sim_index(root_pose=at_bay)
+        _, reward, _, _, _ = env.step(stopped)
+        torch.testing.assert_close(reward, scan.new_tensor([0.0, -10.0]))
