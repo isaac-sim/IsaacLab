@@ -10,7 +10,7 @@ import numpy as np
 from isaaclab.controllers.rmp_flow import _LulaRmpFlowSmoothed
 
 
-def test_rmp_flow_euler_integration_without_jerk_smoothing_flags():
+def test_rmp_flow_euler_integration_without_jerk_smoothing_flags() -> None:
     """Disabling both jerk smoothing flags must still evaluate qdd_eval without UnboundLocalError."""
     policy = object.__new__(_LulaRmpFlowSmoothed)
     policy._reset_smoothing_state()
