@@ -8,10 +8,12 @@
 import gymnasium as gym
 import pytest
 import torch
+from rsl_rl.utils import resolve_class
+from tensordict import TensorDict
 
 from isaaclab.app import launch_simulation
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils import validate
+from isaaclab.utils import to_dict, validate
 
 from isaaclab_tasks.contrib.navigation.config.primitive_base.policy import GapFollower
 from isaaclab_tasks.contrib.navigation.config.primitive_base.warehouse import EXIT_X
@@ -25,6 +27,32 @@ def test_default_navigation_agent_uses_only_the_scan():
     _, agent_cfg = resolve_task_config(task, f"{library}_cfg_entry_point", overrides=[])
     validate(agent_cfg)
     assert agent_cfg.obs_groups == {"actor": ["policy"], "critic": ["policy"]}
+
+
+def test_warehouse_actor_speed_mean():
+    """Training, playback and export must interpret the two network outputs in the same units."""
+    obs = TensorDict({"policy": torch.full((1, 360), 8.0)}, batch_size=[1])
+
+    def make_actor(key):
+        _, cfg = resolve_task_config("IsaacContrib-Navigation-Lidar", key, overrides=[])
+        model, kwargs = resolve_class(to_dict(cfg.actor))
+        return model(obs, cfg.obs_groups, "actor", 2, **kwargs).eval()
+
+    actor = make_actor("rsl_rl_cfg_entry_point")
+    legacy = make_actor("rsl_rl_legacy_cfg_entry_point")
+    # Loading an old physical-speed checkpoint as speed logits would silently change its actions.
+    with pytest.raises(RuntimeError, match="state_dict"):
+        actor.load_state_dict(legacy.state_dict())
+
+    # Zero logits mean half forward speed but no turning.
+    for param in actor.parameters():
+        torch.nn.init.zeros_(param)
+    expected = torch.tensor([[0.8, 0.0]])
+    actor(obs, stochastic_output=True)
+    torch.testing.assert_close(actor.output_mean, expected)
+    torch.testing.assert_close(actor(obs), expected)
+    torch.testing.assert_close(torch.jit.script(actor.as_jit())(obs["policy"]), expected)
+    torch.testing.assert_close(actor.as_onnx()(obs["policy"]), expected)
 
 
 def test_gap_follower_brakes_and_turns_away_from_obstructions():
@@ -49,6 +77,7 @@ def test_warehouse_scan_follows_the_moving_base(device):
     with launch_simulation(cfg), gym.make(task, cfg=cfg) as env, torch.inference_mode():
         obs, _ = env.reset()
         scene = env.unwrapped.scene
+        dt = env.unwrapped.step_dt
         scan = obs["policy"].clone()
         cloud = scene["lidar"].data
         assert scan.shape == (2, 360)
@@ -68,7 +97,8 @@ def test_warehouse_scan_follows_the_moving_base(device):
             obs, reward, _, _, _ = env.step(actions)
         position = scene["robot"].data.root_link_pos_w.torch - scene.env_origins
         assert position[0, 0] > 1.0 and position[0, 1] > 0.2
-        assert reward[0] > 0 and reward[1] == 0
+        assert reward[0] > 0
+        torch.testing.assert_close(reward[1], scan.new_tensor(-0.2 * dt))
         assert obs["policy"][0, 0] > 4.0
         torch.testing.assert_close(obs["policy"][1], scan[1], atol=1e-3, rtol=0)
 
@@ -98,18 +128,31 @@ def test_warehouse_scan_follows_the_moving_base(device):
         assert env.unwrapped.termination_manager.get_term("reached_bay").all()
         torch.testing.assert_close(reward, scan.new_tensor([10.0, -10.0]))
 
-        # The first robot stays at its reset pose. The second arrives exactly at the time limit.
+        # Spinning in place after reset costs as much as stopping. The second arrives at the time limit.
         pose = robot.data.root_link_pose_w.torch.clone()
         pose[1, 0] += EXIT_X
         robot.write_root_pose_to_sim_index(root_pose=pose)
         env.unwrapped.episode_length_buf[1] = env.unwrapped.max_episode_length - 1
-        _, reward, terminated, truncated, _ = env.step(stopped)
+        _, reward, terminated, truncated, _ = env.step(scan.new_tensor([[0.0, 1.0], [0.0, 0.0]]))
         assert terminated.tolist() == [False, True] and truncated.tolist() == [False, True]
-        assert not reward.any()
+        torch.testing.assert_close(reward, scan.new_tensor([-0.2 * dt, 0.0]))
 
         # With the bonus disabled the same two endings keep only the original failure penalty.
-        baseline = parse_env_cfg(task, overrides=["env.rewards.arrival.weight=0.0"])
+        baseline = parse_env_cfg(task, overrides=["env.rewards.arrival.weight=0.0", "env.rewards.stall.weight=0.0"])
         env.unwrapped.reward_manager.set_term_cfg("arrival", baseline.rewards.arrival)
         robot.write_root_pose_to_sim_index(root_pose=at_bay)
         _, reward, _, _, _ = env.step(stopped)
         torch.testing.assert_close(reward, scan.new_tensor([0.0, -10.0]))
+
+        # Half the stall cost cancels progress at 0.1 m/s. Normal motion earns full progress.
+        motion = scan.new_tensor([[0.1, 0.0], [1.0, 0.0]])
+        _, reward, _, _, _ = env.step(motion)
+        torch.testing.assert_close(reward, scan.new_tensor([0.0, dt]))
+        env.unwrapped.episode_length_buf[1] = env.unwrapped.max_episode_length - 1
+        _, reward, terminated, truncated, _ = env.step(stopped)
+        assert not terminated.any() and truncated.tolist() == [False, True]
+        torch.testing.assert_close(reward, scan.new_full((2,), -0.2 * dt))
+
+        env.unwrapped.reward_manager.set_term_cfg("stall", baseline.rewards.stall)
+        _, reward, _, _, _ = env.step(motion)
+        torch.testing.assert_close(reward, motion[:, 0] * dt)
