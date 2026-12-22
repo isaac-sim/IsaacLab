@@ -1548,7 +1548,7 @@ ui = [
 
 [[package]]
 name = "isaaclab"
-version = "59.0.0"
+version = "59.0.1"
 source = { editable = "source/isaaclab" }
 
 [[package]]
@@ -1967,7 +1967,7 @@ provides-extras = ["tetrahedralization", "video", "optix", "newton-neural", "imp
 
 [[package]]
 name = "isaaclab-experimental"
-version = "5.2.0"
+version = "5.2.1"
 source = { editable = "source/isaaclab_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2036,7 +2036,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-newton"
-version = "27.0.0"
+version = "27.0.1"
 source = { editable = "source/isaaclab_newton" }
 dependencies = [
     { name = "isaaclab" },
@@ -2047,7 +2047,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-ov"
-version = "15.0.0"
+version = "15.0.1"
 source = { editable = "source/isaaclab_ov" }
 dependencies = [
     { name = "isaaclab" },
@@ -2107,7 +2107,7 @@ requires-dist = [
 
 [[package]]
 name = "isaaclab-tasks-experimental"
-version = "2.0.0"
+version = "2.0.1"
 source = { editable = "source/isaaclab_tasks_experimental" }
 dependencies = [
     { name = "isaaclab" },
@@ -2133,7 +2133,7 @@ requires-dist = [{ name = "isaaclab", editable = "source/isaaclab" }]
 
 [[package]]
 name = "isaaclab-visualizers"
-version = "6.0.1"
+version = "6.0.2"
 source = { editable = "source/isaaclab_visualizers" }
 dependencies = [
     { name = "isaaclab" },

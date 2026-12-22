@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+27.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Restored graph color balancing for standalone and coupled Newton VBD solvers.
+
+
 27.0.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+15.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Removed the extra renderer step before the first camera or lidar capture when using legacy OVRTX with GPU transforms.
+
+
 15.0.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~~
 

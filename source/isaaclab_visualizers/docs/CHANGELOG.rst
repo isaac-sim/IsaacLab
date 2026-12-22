@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+6.0.2 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed redundant RTX captures when stepping the headless Newton viewer while simulation is paused.
+
+
 6.0.1 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~
 
