@@ -3,13 +3,28 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels that read and write the material parameters of MPM particles."""
+"""Warp kernels that read and write the world selections and material parameters of MPM particles."""
 
 from typing import Any
 
 import warp as wp
 
 from ..deformable_object.kernels import particle_env
+
+
+@wp.kernel(enable_backward=False)
+def flag_particle_worlds(
+    selection: wp.array(dtype=Any),
+    offsets: wp.array(dtype=wp.int32),
+    particle_world: wp.array(dtype=wp.int32),
+    world_mask: wp.array(dtype=wp.bool),
+):
+    """Map each selected asset row to the world of its particle range. Leave global history untouched."""
+    row = particle_env(selection, wp.tid())
+    if row >= 0:
+        world = particle_world[offsets[row]]
+        if world >= 0:
+            world_mask[world] = True
 
 
 @wp.func

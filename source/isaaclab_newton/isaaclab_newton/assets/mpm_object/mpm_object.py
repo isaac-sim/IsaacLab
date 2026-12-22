@@ -26,7 +26,7 @@ from ..deformable_object.kernels import (
     scatter_particles,
     vec6f,
 )
-from .kernels import scatter_density
+from .kernels import flag_particle_worlds, scatter_density
 from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
@@ -214,6 +214,16 @@ class MPMObject(BaseDeformableObject):
                 outputs=[getattr(state, target) for target in targets],
                 device=self.device,
             )
+
+        backend = self._backend_manager.backend
+        wp.launch(
+            flag_particle_worlds,
+            dim=selection.shape[0],
+            inputs=[selection, self._particle_offsets, backend.model.particle_world],
+            outputs=[backend.particle_world_mask],
+            device=self.device,
+        )
+        backend.invalidate_particle_state()
 
     def _set_material(self, material: dict[str, torch.Tensor | wp.array | ProxyArray], selection: wp.array) -> None:
         # Validate the whole request before writing any field.

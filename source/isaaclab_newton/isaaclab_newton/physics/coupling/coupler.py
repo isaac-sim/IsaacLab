@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 import warp as wp
-from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State
+from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State, StateFlags
 from newton.solvers import SolverBase
 from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledADMM, SolverCoupledProxy
 
@@ -24,6 +24,7 @@ from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from isaaclab.utils import instantiate
 from isaaclab.utils.string import resolve_matching_names
 
+from ..mpm_solver import _particle_bases, _reset_mpm_worlds
 from ..mpm_solver_cfg import MPMSolverCfg
 from ..newton_collision_cfg import NewtonCollisionPipelineCfg
 from ..newton_manager_cfg import NewtonSolverCfg
@@ -225,6 +226,16 @@ def _validate_resolved_entries(
     """Reject entries that neither own nor receive model elements."""
     active_proxy_destinations = active_proxy_destinations or set()
     for entry in entries:
+        solver = entry.config.solver_cfg
+        if (
+            isinstance(solver, MPMSolverCfg)
+            and model.world_count > 1
+            and not (solver.separate_worlds or _particle_bases(solver))
+        ):
+            raise ValueError(
+                f"CouplerEntryCfg {entry.config.name!r} cannot reset grid-backed MPM warm starts per world on a"
+                " shared grid. Set separate_worlds=True or use pic bases for both collider_basis and strain_basis."
+            )
         owns_any = any((entry.bodies, entry.particles, entry.joints, entry.shapes))
         if not owns_any and entry.config.name not in active_proxy_destinations:
             raise ValueError(f"CouplerEntryCfg {entry.config.name!r} neither owns nor receives any model elements.")
@@ -346,18 +357,24 @@ class CouplerSolver(NewtonSolver):
             kwargs["shape_pairs_filtered"] = self.native.view(self.cfg.outer_contact_entry).shape_contact_pairs
         return super().create_collision_pipeline(**kwargs)
 
+    @property
+    def reset_after_fk(self) -> bool:
+        """MPM entries record collider poses at reset."""
+        return any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
+
+    def supports_reset_capture(self) -> bool:
+        return not self.reset_after_fk or self.native.model.world_count > 1
+
     def reset(self, state: State, world_mask: wp.array) -> None:
-        """Reset every entry for masked worlds, promoting a selected single MPM world to the full-reset path."""
-        solver = self.native
-        has_mpm_entry = any(isinstance(entry.solver_cfg, MPMSolverCfg) for entry in self.cfg.entries)
-        if solver.model.world_count == 1 and has_mpm_entry:
-            selected = world_mask.numpy()
-            if not selected.any():
-                return
-            if selected[0] and not selected[-1]:
-                solver.reset(state, world_mask=None, flags=0)
-                return
-        solver.reset(state, world_mask=world_mask, flags=0)
+        """Reset every entry, preserving particle history on rigid-only writes."""
+        if self.reset_after_fk:
+            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, 0)
+        else:
+            super().reset(state, world_mask)
+
+    def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
+        if self.reset_after_fk:
+            _reset_mpm_worlds(self.native, self.native.model.world_count, (state,), world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
         """Raise mandatory asynchronous failures from every entry's solver."""

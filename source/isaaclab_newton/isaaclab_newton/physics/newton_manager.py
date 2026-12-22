@@ -187,8 +187,10 @@ class NewtonManager(PhysicsManager):
         return self.backend is not None and self.backend.capture is not None
 
     def supports_write_capture(self) -> bool:
-        """Whether a CUDA graph can record the assets' masked state writes: they launch kernels on Newton's state."""
-        return True
+        """Whether a graph can record masked asset writes including the following solver reset."""
+        return (
+            self.backend is None or self.backend.solver_ops is None or self.backend.solver_ops.supports_reset_capture()
+        )
 
     def capture(self, fn: Callable[[], None]) -> Any:
         """Record ``fn`` with the same capture settings as the physics step."""

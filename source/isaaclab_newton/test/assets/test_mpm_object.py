@@ -26,6 +26,7 @@ from isaaclab.assets import RigidObjectCfg
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, build_simulation_context
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass, validate
 
 
@@ -113,6 +114,59 @@ def test_mpm_object_initializes_from_interactive_scene():
             sim.step(visualize=False)
             scene.update(sim.cfg.dt)
             assert torch.all(media.data.particle_pos_w.torch[..., 2] < default_state[..., 2])
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
+def test_partial_mpm_view_resets_only_its_world_on_replay(device):
+    """Row zero of a view of the second world must never reset the first world's history."""
+
+    @configclass
+    class SceneCfg(InteractiveSceneCfg):
+        media = MPMObjectCfg(
+            prim_path="{ENV_REGEX_NS}/Sand",
+            spawn=MPMGridCfg(
+                lower=(0.0, 0.0, 0.0),
+                upper=(0.1, 0.1, 0.1),
+                voxel_size=0.1,
+                particle_placement="cell_center",
+                visible=False,
+            ),
+        )
+
+    solver = MPMSolverCfg(
+        separate_worlds=True,
+        grid_type="fixed",
+        grid_padding=1,
+        max_active_cell_count=256,
+        max_iterations=1,
+        solver="jacobi",
+    )
+    cfg = SimulationCfg(device=device, physics=NewtonCfg(solver_cfg=solver))
+    with build_simulation_context(sim_cfg=cfg) as sim:
+        scene = InteractiveScene(SceneCfg(num_envs=2, env_spacing=1.0), sim)
+        view = MPMObject(MPMObjectCfg(prim_path="/World/envs/env_1/Sand", spawn=None), sim)
+        sim.reset()
+        manager = sim.backend_manager
+        backend = manager.backend
+        history = backend.state_0.mpm.particle_Jp
+        initial = backend.model.mpm.particle_Jp.numpy().copy()
+        history.fill_(0.5)
+        view.reset(env_ids=[0])
+        manager.forward()
+        np.testing.assert_allclose(history.numpy(), [0.5, initial[1]])
+
+        mask = wp.array([False, True], device=sim.device, dtype=wp.bool)
+        media = scene["media"]
+        media.reset(env_mask=mask)
+        manager.forward()
+        graph = manager.capture(lambda: media.reset(env_mask=mask))
+        for selected in (1, 0):
+            history.fill_(0.5)
+            mask.assign([selected == 0, selected == 1])
+            wp.capture_launch(graph)
+            manager.forward()
+            assert history.numpy()[selected] == pytest.approx(initial[selected])
+            assert history.numpy()[1 - selected] == pytest.approx(0.5)
 
 
 def test_mpm_solver_refreshes_kinematic_rigid_body_transforms():

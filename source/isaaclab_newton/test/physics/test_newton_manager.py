@@ -1276,6 +1276,42 @@ def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_
 # ----- Independent backends ----------------------------------------------------------------
 
 
+@pytest.mark.parametrize("separate_forward", [False, True], ids=["publish_in_graph", "separate_forward"])
+def test_graph_writes_survive_separate_forward_capture_and_refresh_faults(separate_forward):
+    """An independent capture cannot consume pending joint writes or leave a cached fault scan stale."""
+    cfg = NewtonCfg(solver_cfg=XPBDSolverCfg())
+    backend = _pendulums(cfg, 1, "cpu", captured=True)
+    manager = NewtonManager(cfg)
+    manager.backend = backend
+    state = backend.state_0
+    source = wp.clone(state.joint_q)
+
+    def write():
+        wp.copy(state.joint_q, source)
+        manager.invalidate_fk()
+
+    def publish():
+        write()
+        if not separate_forward:
+            manager.forward()
+
+    graph = manager.capture(publish)
+    if separate_forward:
+        manager.capture(manager.forward)
+    before = state.body_q.numpy().copy()
+    source.fill_(1.0)
+    wp.capture_launch(graph)
+    manager.forward()
+    assert not np.array_equal(state.body_q.numpy(), before)
+    assert not manager.get_non_finite_worlds().numpy().any()
+
+    for angle, faulted in ((float("nan"), True), (0.25, False)):
+        source.fill_(angle)
+        wp.capture_launch(graph)
+        manager.forward()
+        assert manager.get_non_finite_worlds().numpy().tolist() == [faulted] * 4
+
+
 def _pendulums(physics_cfg: NewtonCfg, decimation: int, device: str, *, captured=False) -> NewtonBackend:
     """A backend of four pendulum worlds, released from a different angle each, advancing ``decimation`` steps."""
     builder = create_builder(physics_cfg)
