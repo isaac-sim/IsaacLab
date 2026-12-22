@@ -262,8 +262,10 @@ source of truth for fields and defaults. The fields group as follows:
        projection of particles out of colliders.
 
 Newton treats a body marked ``BodyFlags.KINEMATIC`` as having zero effective
-mass for MPM contact. Its authored mass and inertia remain available to other
-solvers that share the model.
+mass for MPM contact. Standalone MPM preserves authored inertia. With rigid
+proxies targeting MPM, the pinned Newton solver can cache masses before proxy
+scaling. For this configuration Isaac Lab still clears kinematic mass and
+inertia on the shared builder so the solver sees the scaled dynamic masses.
 
 The implicit solve already resolves collider contact. ``project_outside_colliders``
 adds a hard post-step correction for particles that remain inside colliders;
@@ -389,8 +391,7 @@ follows:
   Newton's collision pipeline.
 * It treats rigid geometry as colliders. It is not a rigid-body or
   articulation dynamics solver, and it does not accept external rigid-body
-  forces. Kinematic bodies are given zero mass before the model is finalized,
-  and convex meshes are passed to the solver as triangle meshes.
+  forces. Convex meshes are passed to the solver as triangle meshes.
 
 
 Limitations

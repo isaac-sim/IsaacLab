@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from functools import partial
 
+import newton
 import warp as wp
 from newton import CollisionPipeline, Model, ModelBuilder, ShapeFlags, State
 from newton.solvers import SolverBase
@@ -272,6 +273,17 @@ class CouplerSolver(NewtonSolver):
         """Prepare the shared builder once per distinct entry solver class."""
         for entry_cfg in {entry.solver_cfg.class_type: entry.solver_cfg for entry in cfg.entries}.values():
             entry_cfg.class_type.prepare_builder(entry_cfg, builder)
+
+        if isinstance(cfg, CouplerProxyCfg):
+            destinations = {proxy.destination for proxy in cfg.proxies if proxy.bodies}
+            if any(entry.name in destinations and isinstance(entry.solver_cfg, MPMSolverCfg) for entry in cfg.entries):
+                # Pinned Newton copies all collider masses if any kinematic mass is nonzero.
+                # That copy misses the dynamic proxy masses installed after entry construction.
+                for body, flags in enumerate(builder.body_flags):
+                    if flags & newton.BodyFlags.KINEMATIC:
+                        builder.body_mass[body] = builder.body_inv_mass[body] = 0.0
+                        builder.body_inertia[body] = wp.mat33()
+                        builder.body_inv_inertia[body] = wp.mat33()
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverCoupled:
         """Resolve entry ownership, build each entry's solver on its model view, and couple the entries.
