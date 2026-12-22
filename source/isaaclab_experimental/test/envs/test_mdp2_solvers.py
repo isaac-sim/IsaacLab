@@ -4,6 +4,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Exercise MDP2 step capture with real Newton particle solvers."""
 
+from collections.abc import Callable
+
 import pytest
 import torch
 import warp as wp
@@ -21,11 +23,12 @@ from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 import isaaclab.sim as sim
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 
 
 @configclass
-class SandSceneCfg(InteractiveSceneCfg):
+class _SandSceneCfg(InteractiveSceneCfg):
     media = MPMObjectCfg(
         prim_path="{ENV_REGEX_NS}/Sand",
         spawn=MPMGridCfg(
@@ -39,7 +42,7 @@ class SandSceneCfg(InteractiveSceneCfg):
 
 
 @configclass
-class CoupledSceneCfg(SandSceneCfg):
+class _CoupledSceneCfg(_SandSceneCfg):
     box = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Box",
         spawn=sim.CuboidCfg(
@@ -51,12 +54,18 @@ class CoupledSceneCfg(SandSceneCfg):
     )
 
 
-def rollout(coupled, capture, host_read=False, after_physics=None):
+def _rollout(
+    device: str,
+    coupled: bool,
+    capture: bool,
+    host_read: bool = False,
+    after_physics: Callable[[MDP2Env], None] | None = None,
+) -> torch.Tensor:
     """Drop two clouds under gravity. Reset only the first cloud during replay."""
     solver = MPMSolverCfg(max_iterations=3, voxel_size=0.05, max_active_cell_count=4096, separate_worlds=True)
-    scene = SandSceneCfg
+    scene = _SandSceneCfg
     if coupled:
-        scene = CoupledSceneCfg
+        scene = _CoupledSceneCfg
         bodies = ["{ENV_REGEX_NS}/Box"]
         solver = CouplerProxyCfg(
             entries=[
@@ -74,26 +83,26 @@ def rollout(coupled, capture, host_read=False, after_physics=None):
                 )
             ],
         )
-    ticks = torch.zeros(2, device="cuda")
-    mask = torch.zeros(2, device="cuda", dtype=torch.bool)
+    ticks = torch.zeros(2, device=device)
+    mask = torch.zeros(2, device=device, dtype=torch.bool)
 
-    def select(env):
+    def select(env: MDP2Env) -> None:
         env.transition.done.torch.copy_(mask)
 
-    def mark(env):
+    def mark(env: MDP2Env) -> None:
         ticks.add_(1)
         if after_physics:
             after_physics(env)
 
     seen = []
 
-    def observe(env):
+    def observe(env: MDP2Env) -> None:
         seen.append(env.scene["media"].data.particle_pos_w.torch.clone())
 
     tail = [Stage(fn=observe, capturable=False), Stage(fn=mark)] if host_read else []
     cfg = MDP2EnvCfg(
         scene=scene(num_envs=2, env_spacing=2.0),
-        sim=sim.SimulationCfg(device="cuda:0", dt=1 / 120, physics=NewtonCfg(solver_cfg=solver)),
+        sim=sim.SimulationCfg(device=device, dt=1 / 120, physics=NewtonCfg(solver_cfg=solver)),
         task=mdp2.TaskCfg(),
         decimation=2,
         capture=capture,
@@ -121,7 +130,7 @@ def rollout(coupled, capture, host_read=False, after_physics=None):
             torch.testing.assert_close(data.particle_state_w.torch[..., 3:], data.particle_vel_w.torch)
             torch.testing.assert_close(data.root_pos_w.torch, x.mean(1))
             torch.testing.assert_close(data.root_vel_w.torch, data.particle_vel_w.torch.mean(1))
-            trace.append(data.particle_state_w.torch.cpu().clone())
+            trace.append(data.particle_state_w.torch.cpu())
         assert env.num_graphs == int(capture) * (1 + int(host_read))
         states = torch.stack(trace)
         assert (states[3, 0, :, 2] > states[2, 0, :, 2]).all()
@@ -132,10 +141,11 @@ def rollout(coupled, capture, host_read=False, after_physics=None):
         env.close()
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 @pytest.mark.parametrize("coupled", [False, True])
-def test_mpm_capture(coupled):
+def test_mpm_capture(device: str, coupled: bool) -> None:
     """Reset one world on replay and keep the other falling without stale lazy reads."""
-    eager = rollout(coupled, False)
-    torch.testing.assert_close(eager, rollout(coupled, True))
+    eager = _rollout(device, coupled, False)
+    torch.testing.assert_close(eager, _rollout(device, coupled, True))
     if not coupled:
-        torch.testing.assert_close(eager, rollout(coupled, True, host_read=True))
+        torch.testing.assert_close(eager, _rollout(device, coupled, True, host_read=True))
