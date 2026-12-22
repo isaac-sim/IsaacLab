@@ -57,6 +57,37 @@ binary_joint_position = Term(torch=_binary_joint_position_torch, warp=_binary_jo
 ``close_position`` where the action is above ``threshold`` if ``close_above``, or at most ``threshold`` otherwise,
 and ``open_position`` elsewhere. Bind ``joint_pos_target`` as an output.
 
-MDP1's ``BinaryJointPositionAction`` closes below zero: ``threshold=0.0, close_above=False``, which also closes at
-zero. Its
-``AbsBinaryJointPositionAction`` opens above 0.5 by default: ``threshold=0.5, close_above=False``."""
+Use ``signed_binary_joint_position`` for the MDP1 convention that opens at zero."""
+
+
+@wp.func
+def _signed_binary_joint_position(
+    world: int,
+    action: wp.array2d(dtype=float),
+    joint_pos_target: wp.array2d(dtype=float),
+    joint_ids: wp.array(dtype=wp.int32),
+    open_position: float,
+    close_position: float,
+):
+    target = open_position
+    if action[world, 0] < 0.0:
+        target = close_position
+    for joint in range(joint_ids.shape[0]):
+        joint_pos_target[world, joint_ids[joint]] = target
+
+
+def _signed_binary_joint_position_torch(
+    action: torch.Tensor,
+    joint_pos_target: torch.Tensor,
+    joint_ids: torch.Tensor,
+    open_position: float,
+    close_position: float,
+    mask: torch.Tensor | None,
+) -> None:
+    _binary_joint_position_torch(-action, joint_pos_target, joint_ids, open_position, close_position, 0.0, True, mask)
+
+
+signed_binary_joint_position = Term(
+    torch=_signed_binary_joint_position_torch, warp=_signed_binary_joint_position, shape=("worlds", 1)
+)
+"""MDP1's BinaryJointPositionAction. Negative commands close, zero and positive commands open."""

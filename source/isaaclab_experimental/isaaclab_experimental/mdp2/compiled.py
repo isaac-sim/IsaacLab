@@ -555,6 +555,8 @@ class MDP:
         for op in self.ops[Phase.ACTIONS]:
             if not isinstance(op, ActionOp):
                 continue  # Action terms write their outputs themselves
+            if isinstance(op.offset, tuple):
+                arrays["action_offset", op.name] = ProxyArray(wp.array(op.offset, dtype=wp.float32, device=self.device))
             if isinstance(op.scale, tuple):
                 arrays["action_scale", op.name] = ProxyArray(wp.array(op.scale, dtype=wp.float32, device=self.device))
             if op.clip is not None:

@@ -1114,7 +1114,7 @@ def test_direct_actions_scale_and_clip_by_element_name():
     for world, scale in ((slice(0, 2), 2.0), (slice(2, 4), 3.0)):
         world_actions = actions[world]
         expected[world, 0] = (world_actions[:, 0] * scale).clamp(-1.0, 1.0)  # x: named scale and clip
-        expected[world, 2] = world_actions[:, 1]  # z: matched by neither
+        expected[world, 2] = world_actions[:, 1] + 0.25  # z: fixed offset, independent of the initial state
         expected[world, 1] = (world_actions[:, 2] * 0.5 + offset[1]).clamp(-0.25, 0.25)  # y: uniform clip of the offset
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=4, joint_names=("x", "y", "z"), device=DEVICE)
@@ -1125,6 +1125,7 @@ def test_direct_actions_scale_and_clip_by_element_name():
             named = mdp2.DirectAction(
                 robot.joint_effort_target,
                 scale={"[xy]": scale},
+                offset={"z": 0.25},
                 clip={"x": (-1.0, 1.0)},
                 subset=robot.joints("[xz]"),
             )
@@ -1146,6 +1147,26 @@ def test_direct_actions_scale_and_clip_by_element_name():
 
         mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
 
+        torch.testing.assert_close(scene.data("robot", "joint_effort_target").torch, expected)
+
+
+def test_signed_binary_command_opens_at_zero():
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=3, joint_names=("x", "y"), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_action(
+            "grip",
+            mdp2.Action(
+                mdp2.mdp.signed_binary_joint_position,
+                inputs={"joint_ids": robot.joints("y")},
+                outputs={"joint_pos_target": robot.joint_effort_target},
+                params={"open_position": 0.04, "close_position": 0.0},
+            ),
+        )
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        actions = torch.tensor([[-1.0], [0.0], [1.0]], device=DEVICE)
+        mdp2.apply_actions(mdp, mdp.state(scene), ProxyArray(wp.from_torch(actions)))
+        expected = torch.tensor([[0.0, 0.0], [0.0, 0.04], [0.0, 0.04]], device=DEVICE)
         torch.testing.assert_close(scene.data("robot", "joint_effort_target").torch, expected)
 
 
@@ -2297,6 +2318,24 @@ def test_together_requires_some_subtasks_and_scores_the_best():
     assert history[0]["red.score"].item() == 0.25 and history[0]["score"].item() == 0.125
     assert history[1]["red.done"].item() and not history[1]["done"].item()
     assert history[2]["score"].item() == 0.625 and not history[2]["done"].item()
+
+
+@pytest.mark.parametrize("episode_wide", [False, True])
+def test_subtask_failure_can_end_the_episode_before_its_stage(episode_wide):
+    """A dropped object can end the episode during reach, but early lift never completes the lift stage."""
+    lift = mdp2.TaskCfg(quantities=above("lift", "drop"), done=mdp2.quantities.lift)
+    lift.quantities["drop"].episode_wide = episode_wide
+    lift.terminations["dropped"] = mdp2.Termination(
+        mdp2.mdp.is_positive, inputs={"value": mdp2.quantities.drop}, episode_wide=episode_wide
+    )
+    reach = mdp2.TaskCfg(quantities=above("reach"), done=mdp2.quantities.reach)
+    history = check_progress(
+        mdp2.sequence(reach=reach, lift=lift),
+        [[0, 1, 1], [1, 1, 0], [1, 0, 0], [1, 1, 1]],
+        joints=("reach", "lift", "drop"),
+    )
+    assert [step["terminated"].item() for step in history] == [episode_wide, False, False, True]
+    assert [step["done"].item() for step in history] == [False, False, False, True]
 
 
 def test_tasks_of_a_sequence_run_their_uses_in_turn():

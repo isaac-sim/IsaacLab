@@ -81,6 +81,9 @@ class InteractiveSceneData:
         self.sim = sim
         self.step_dt = step_dt
         self.physics_steps = physics_steps
+        self.substep = 0
+        self.num_envs = scene.num_envs
+        self.device = scene.device
         # What a CUDA graph can capture, as the backend and the renderers declare it. Backends that synchronize on
         # scene writes, such as OvPhysX, write between the graphs. Newton actuators that it cannot capture, such as
         # networks loaded from Torch checkpoints, run on the host: the physics, which steps them, and the scene reset,
@@ -398,7 +401,8 @@ class InteractiveSceneData:
         """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
         such as applying actions, write the asset data to the simulation, step the physics, and refresh the assets,
         the sensors other than cameras, and the bound views. Safe to capture where the physics is."""
-        for _ in range(self.physics_steps):
+        for substep in range(self.physics_steps):
+            self.substep = substep
             if before_physics is not None:
                 before_physics()
             self.scene.write_data_to_sim()

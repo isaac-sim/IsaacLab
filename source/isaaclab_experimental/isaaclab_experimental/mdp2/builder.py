@@ -284,6 +284,8 @@ class MDPBuilder:
                 raise ValueError(f"Task '{task_path}': the tasks of a sequence cannot have a time limit.")
             # Reset and startup events set up whole episodes, so they run in every world of their task.
             setup = isinstance(cfg, Event) and cfg.mode in (EventMode.STARTUP, EventMode.RESET)
+            # Keep the subtask's namespace but run episode-wide measurements and failures outside its stage.
+            episode_wide = isinstance(cfg, (Quantity, Termination)) and cfg.episode_wide
             full = f"{prefix}.{name}" if prefix else name
             entry_path = (kind, full) if group is None else (kind, group, full)
             slot = ".".join((*columns, name))
@@ -296,7 +298,9 @@ class MDPBuilder:
                     for arg, selector in cfg.outputs.items()
                 }
                 cfg = replace(cfg, outputs=outputs)
-            entry = ScheduleEntry(entry_path, _scoped(cfg, scope), slot, None if setup else stage, settings)
+            entry = ScheduleEntry(
+                entry_path, _scoped(cfg, scope), slot, None if setup or episode_wide else stage, settings
+            )
             self._add(_checked_observation(entry) if group is not None else entry)
 
         for kind in ("actions", "commands", "quantities"):
@@ -805,10 +809,10 @@ class MDPBuilder:
             if op.target == cfg.target and (op.subset is None or elements & written):
                 context.errors.append(f"{entry}: '{cfg.target}' is already written by '{op.name}'.")
 
-        scale, clip = cfg.scale, cfg.clip
-        if isinstance(scale, dict) or isinstance(clip, dict):
+        scale, offset, clip = cfg.scale, cfg.offset, cfg.clip
+        if isinstance(scale, dict) or isinstance(offset, dict) or isinstance(clip, dict):
             if len(target.sizes) != 1:
-                context.errors.append(f"{entry}: named scales and clip ranges need a one-dimensional field.")
+                context.errors.append(f"{entry}: named scales, offsets and clip ranges need a one-dimensional field.")
                 return
             dim = next(iter(target.sizes))
             names = self.schema.entities[cfg.target.entity].names[dim]
@@ -816,6 +820,8 @@ class MDPBuilder:
             try:
                 if isinstance(scale, dict):
                     scale = _resolve_action_values(scale, selected, 1.0)
+                if isinstance(offset, dict):
+                    offset = _resolve_action_values(offset, selected, 0.0)
                 if isinstance(clip, dict):
                     clip = _resolve_action_values(clip, selected, (-math.inf, math.inf))
             except ValueError as exc:
@@ -824,7 +830,7 @@ class MDPBuilder:
         if cfg.clip is not None and not isinstance(cfg.clip, dict):
             clip = (cfg.clip,) * len(indices)
 
-        action = replace(action, scale=scale, clip=clip)
+        action = replace(action, scale=scale, offset=offset, clip=clip)
         context.ops[Phase.ACTIONS].append(action)
 
     def _compile_term(self, entry: ScheduleEntry, context: CompileContext) -> None:

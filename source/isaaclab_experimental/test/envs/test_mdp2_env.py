@@ -124,6 +124,38 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
     )
 
 
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_differential_ik_holds_a_relative_cart_target(backend):
+    """Sliding the cart in X has a unit Jacobian. Repeated physics steps must not accumulate the delta."""
+    from isaaclab.controllers import DifferentialIKControllerCfg
+    from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
+
+    cfg = cartpole_cfg(backend)
+    cfg.scene.robot.actuators["cart"].stiffness = 100.0
+    cfg.task.events.clear()
+    command = DifferentialInverseKinematicsActionCfg(
+        asset_name="robot",
+        joint_names=["slider_to_cart"],
+        body_name="cart",
+        controller=DifferentialIKControllerCfg(command_type="position", use_relative_mode=True, ik_method="pinv"),
+    )
+    cfg.task.actions = {"cart": mdp.differential_ik(command)}
+    env = MDP2RLEnv(cfg)
+    try:
+        env.reset()
+        actions = torch.zeros(env.num_envs, 3, device=env.device)
+        actions[::2, 0] = 0.1
+        data = env.scene["robot"].data
+        for _ in range(3):
+            expected = data.joint_pos.torch[:, 0] + actions[:, 0]
+            env.step(actions)
+            torch.testing.assert_close(
+                env.scene["robot"].actuators.target_command.position.torch[:, 0], expected, atol=1e-5, rtol=1e-5
+            )
+    finally:
+        env.close()
+
+
 def rollout(cfg: MDP2RLEnvCfg, num_steps: int) -> tuple[int, list[dict[str, torch.Tensor]]]:
     """Reset, step random actions, and close; return the graphs that a captured step replays and the step results."""
     env = MDP2RLEnv(cfg)
