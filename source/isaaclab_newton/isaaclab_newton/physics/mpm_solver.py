@@ -18,6 +18,7 @@ from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
 from isaaclab.sim import SimulationContext
+from isaaclab.utils import replace
 
 from .mpm_solver_cfg import MPMSolverCfg
 from .newton_solver import NewtonSolver
@@ -211,6 +212,24 @@ class MPMSolver(NewtonSolver):
         if not in_place:
             return "uses MPMSolverCfg and must set in_place=True"
         return None
+
+    def __init__(
+        self,
+        cfg: MPMSolverCfg,
+        model: Model,
+        mode: wp.DeterministicMode,
+        env_template: str | None = None,
+        collision_args: dict | None = None,
+    ) -> None:
+        """Resolve grid capacity before building the native solver, including custom MPM drivers."""
+        per_world = cfg.max_active_cells_per_world
+        if isinstance(per_world, bool) or not isinstance(per_world, int) or (per_world != -1 and per_world <= 0):
+            raise ValueError("max_active_cells_per_world must be -1 or a positive integer.")
+        if per_world > 0:
+            if cfg.max_active_cell_count != -1:
+                raise ValueError("Set only one of max_active_cells_per_world and max_active_cell_count.")
+            cfg = replace(cfg, max_active_cells_per_world=-1, max_active_cell_count=per_world * model.world_count)
+        super().__init__(cfg, model, mode, env_template, collision_args)
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
         """Construct implicit MPM from the configuration authored on the active physics scene."""

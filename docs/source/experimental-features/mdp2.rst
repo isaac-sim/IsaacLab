@@ -9,10 +9,10 @@ MDP2: Compiled MDPs
    experimental feature: expect its API to change.
 
 MDP2 describes a task's MDP (actions, observations, rewards, terminations, commands, events, and quantities) as
-configuration, and compiles it into a few kernels per step. With the Warp backend, a whole environment step, physics
-included, replays as one CUDA graph. :class:`~isaaclab_experimental.envs.MDP2RLEnv` runs an MDP2 task on Newton or OvPhysX with
-the Gym interface of :class:`~isaaclab.envs.ManagerBasedRLEnv`, so the RL wrappers work unchanged. MDP2 tasks do not
-import Isaac Sim.
+configuration, and compiles it into a few kernels per step. With the Warp backend, a whole environment step can
+replay as one CUDA graph, including the physics. :class:`~isaaclab_experimental.envs.MDP2RLEnv` runs an MDP2 task
+on Newton or OvPhysX with the Gym interface of :class:`~isaaclab.envs.ManagerBasedRLEnv`, so the RL wrappers work
+unchanged. MDP2 tasks do not import Isaac Sim.
 
 
 Quick Start
@@ -27,6 +27,13 @@ train with RSL-RL:
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp
    uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-MDP2 physics=newton_mjwarp \
        --checkpoint latest --viz newton
+
+Bind a deformable object, such as MPM media, with ``media = mdp2.Entity("media")``. Terms read or write
+``media.nodal_pos_w`` [m] and ``media.nodal_vel_w`` [m/s] as world-frame ``wp.vec3f`` arrays indexed by world and
+node, which for MPM is a particle. Newton restarts particle history in the worlds whose particle state an event
+writes. Set ``separate_worlds=True`` so that worlds restart independently. With sparse MPM, MDP2 checks
+replayed physics before automatic resets on Newton versions that clear pending failures at reset. On these versions
+the physics and reset replay in separate graphs. Newton versions that retain the failure can use one graph.
 
 The :ref:`environment browser <environment-browser>` lists every MDP2 task. The tasks run on ``physics=newton_mjwarp``.
 
@@ -83,6 +90,8 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
   forces it and ``commit=False`` skips it. Each commit takes the fields written since the last, so the commit after
   the reset events takes only those written after the last inferred one: a commit can reload what a later event
   changed, as selecting a rigid object's ``mesh_variant_ids`` reloads the masses that an event then randomizes.
+  A state reset hook that reads a derived field also triggers a commit after the events. For example, Pour
+  can restore joints and refill the cup together before the hook measures the initial grasp from the hand pose.
   Where a field is the solver's own state, as Newton's joint positions and
   root state usually are, the commit only tells the solver which worlds changed; otherwise it passes them through the
   asset's ``write_*_to_sim_mask`` methods, which also update what the asset derives from them, such as the previous
@@ -292,15 +301,17 @@ move its expensive terms to Warp. Both backends, and such mixed MDPs, are captur
 after the first as CUDA graphs. Torch work in a graph runs on Warp's stream and allocates from a private memory pool,
 so it must not copy data from the host or draw from Torch's random generators; use the term's ``rng`` instead.
 
-**Python hooks** can do anything Python can. A hook can take scene entities bound as inputs, such as
-``inputs={"robot": robot}``, and call any of their methods (writers, setters) or launch its own kernels, and it can
-keep host objects in ``cache``. It runs inside the graphs unless the term is ``capturable=False``, for code that reads
-values on the host, or the hook takes entities of a scene whose commit cannot be captured, such as OvPhysX's: the
-environment then captures the work before and after it, physics included, and runs it between the graphs. The
-physical property events write through the assets' masked setters, so on Newton they run inside the graphs, also on
-reset. An event that writes through an entity's methods declares it as an output,
-``outputs={"robot": robot}``, so that the builder orders and commits around it. ``Term(init=fn)`` fills a term's
-state once at startup, on the host, with ``fn(ctx, **params)``.
+**Scene commits** can run inside CUDA graphs when ``schema.capturable_commit`` is true. This depends on the physics
+backend and solver. OvPhysX and single-world Newton MPM commit scene writes between graphs, including reset writes.
+The physics step can still run in a graph if the solver and actuators support capture. Reset state generators run
+their first roll eagerly and can capture eligible work on later rolls.
+
+**Python hooks** can take scene entities as inputs, such as ``inputs={"robot": robot}``, call their methods, launch
+kernels, and keep host objects in ``cache``. A hook runs between graphs if its term sets ``capturable=False`` or if
+it takes an entity and the scene cannot capture commits. Physical property events call the assets' masked setters,
+so they follow the same capture rule as scene commits. An event that writes through an entity's methods declares
+it as an output, ``outputs={"robot": robot}``, so that the builder orders and commits around it. ``Term(init=fn)``
+fills a term's state once at startup, on the host, with ``fn(ctx, **params)``.
 
 **The step is a list.** ``MDP2EnvCfg.step`` holds the built-in work of a control step, and ``reset_step`` that of a
 reset, which a step's ``Step.RESET`` and ``reset()`` run; ``reset()`` then renders and observes. Insert a :class:`~isaaclab_experimental.envs.Stage` anywhere
@@ -717,6 +728,6 @@ Limitations
 - A step that replays as a CUDA graph does the host work of its physics steps once, after the replay
   (:meth:`~isaaclab.sim.SimulationContext.after_replay`): it counts them, advances the simulation time, and waits
   while a visualizer pauses training. The solver's post-step host checks do not run.
-- Asset data that is derived on demand, such as ``root_lin_vel_b``, is not refreshed by a captured step. Terms read
-  the fields of the scene data, which alias the solver state; code outside the MDP that reads asset data between
-  steps should use those too, for example ``root_com_vel_w`` rotated by ``root_link_pose_w``.
+- A captured step does not refresh derived asset data without a scene-data refresh binding, such as
+  ``root_lin_vel_b``. Use scene fields between steps. Most alias the solver state directly. Newton's
+  ``root_link_vel_w`` uses a separate buffer that MDP2 refreshes after each commit and physics step.

@@ -718,6 +718,43 @@ def test_mpm_capture_supports_only_static_topology(overrides, expected):
     assert mpm_supports_graph_capture(SimpleNamespace(**(values | overrides))) is expected
 
 
+def test_mpm_custom_build_receives_scaled_capacity_and_resets_particle_history():
+    """A custom build can run initial FK and reset the selected worlds without calling the default build."""
+    resets = []
+
+    class CustomMPM(MPMSolver):
+        def build(self, model, mode, env_template):
+            return SimpleNamespace(
+                model=model,
+                capacity=self.cfg.max_active_cell_count,
+                reset=lambda state, world_mask, flags: resets.append((world_mask.numpy().tolist(), flags)),
+            )
+
+    builder = ModelBuilder()
+    builder.replicate(ModelBuilder(), copy_count=2)
+    model = builder.finalize(device="cpu")
+    cfg = MPMSolverCfg(max_active_cells_per_world=256, separate_worlds=True)
+    driver = CustomMPM(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+    state = model.state()
+    driver.eval_fk(state, None, None)
+    mask = wp.array([False, True, False], dtype=wp.bool, device="cpu")
+    driver.reset_particle_history(state, mask)
+
+    assert driver.native.capacity == 2 * 256
+    assert cfg.max_active_cell_count == -1
+    assert resets == [([False, True, False], newton.StateFlags.PARTICLE)]
+
+
+@pytest.mark.parametrize(
+    ("per_world", "total"), [(0, -1), (-5, -1), (True, -1), (2.5, -1), (float("nan"), -1), (256, 512)]
+)
+def test_mpm_rejects_invalid_or_conflicting_per_world_capacity(per_world, total):
+    """Reject ambiguous or invalid capacity before creating a Newton solver."""
+    cfg = MPMSolverCfg(max_active_cells_per_world=per_world, max_active_cell_count=total)
+    with pytest.raises(ValueError, match="max_active_cells_per_world"):
+        MPMSolver(cfg, SimpleNamespace(world_count=4), wp.DeterministicMode.NOT_GUARANTEED)
+
+
 def test_mpm_checks_sparse_grid_status():
     calls = []
     solver = object.__new__(SolverImplicitMPM)

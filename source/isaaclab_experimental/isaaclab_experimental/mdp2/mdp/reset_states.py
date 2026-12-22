@@ -139,9 +139,9 @@ class StateGenerator:
     simulation as many control steps, with zero actions, such as to let an object settle, and evaluates the
     terminations after each: a termination at any step rejects the state. The scene then holds the proposals.
 
-    With ``capture``, on scene data that can capture, such as an environment's, the first roll runs eagerly and the
-    next ones replay CUDA graphs: one of the proposal, and one of a control step, which each step replays. The task's
-    terms must then be safe to capture, as an environment's are, see :class:`~isaaclab_experimental.mdp2.Term`.
+    With ``capture`` and scene data that supports capture, the first roll runs eagerly. Later rolls replay a CUDA
+    graph for the proposal and another for each control step. The task's terms must be safe to capture, see
+    :class:`~isaaclab_experimental.mdp2.Term`.
     """
 
     def __init__(
@@ -751,6 +751,13 @@ def _init(
         and any(value.shape[0] != num_groups for value in states.values())
     ):
         raise ValueError("Every output needs the same number of states, per group of worlds unless they are shared.")
+    for name, value in states.items():
+        output = ctx.outputs[name]
+        if value.shape[leading:] != output.shape[1:] or value.dtype != output.dtype or not value.isfinite().all():
+            raise ValueError(
+                f"The reset states for {name} must be finite {output.dtype} with trailing shape"
+                f" {tuple(output.shape[1:])}, got {value.dtype} {tuple(value.shape)}."
+            )
 
     strata_shape = None if strata is None else tuple(strata.values())
     stratum = None if strata is None else _strata(states, strata)
