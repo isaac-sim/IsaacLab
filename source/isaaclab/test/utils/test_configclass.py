@@ -1193,6 +1193,36 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
     assert "node.children.right[1]" in str(error.value)
 
 
+def test_validation_does_not_expand_aliases_of_complete_subgraphs():
+    """Shared subgraphs must not multiply the work of validating a complete config."""
+
+    class Values(dict):
+        reads = 0
+
+        def items(self):
+            self.reads += 1
+            return super().items()
+
+    @configclass
+    class Root:
+        branches: dict = {}
+
+    cfg = Root()
+    leaf = Values()
+    shared = leaf
+    for _ in range(8):
+        shared = [shared, shared]
+    cfg.branches["complete"] = shared
+    assert cfg.validate() == []
+    assert leaf.reads == 1
+
+    cfg.branches["missing"] = MISSING
+    with pytest.raises(TypeError, match=r"branches\.missing"):
+        cfg.validate()
+    # The complete sibling costs at most one validation pass and one diagnostic index pass.
+    assert leaf.reads <= 3
+
+
 def test_missing_fields_precede_nested_custom_validation():
     """Missing-field reporting remains the first validation phase for the whole tree."""
 

@@ -416,28 +416,50 @@ def _add_annotation_types(cls):
     cls.__annotations__ = hints
 
 
+def _missing_paths(obj: object, prefix: str) -> list[str]:
+    """Expand aliases only along edges that can lead to a missing value."""
+    parents = {}
+
+    def index(node):
+        for key, child in config_items(node):
+            parents.setdefault(id(child), []).append(id(node))
+            yield key, child
+
+    missing = {id(node) for _, node in walk_config(obj, children=index, seen=set()) if type(node) is type(MISSING)}
+    pending = list(missing)
+    while pending:
+        for parent in parents.get(pending.pop(), ()):
+            if parent not in missing:
+                missing.add(parent)
+                pending.append(parent)
+
+    def incomplete(node):
+        return ((k, v) for k, v in config_items(node) if id(v) in missing)
+
+    return [path for path, value in walk_config(obj, prefix, children=incomplete) if type(value) is type(MISSING)]
+
+
 def _validate(obj: object, prefix: str = "") -> list[str]:
     """Report missing fields before running configclass validation hooks, children first."""
-    missing: list[str] = []
-    validators = {}
-    for path, node in walk_config(obj, prefix):
+    validators = []
+    for _, node in walk_config(obj, seen=set()):
         if type(node) is type(MISSING):
-            missing.append(path)
-        elif getattr(type(node), "validate", None) is _validate:
+            missing = _missing_paths(obj, prefix)
+            if prefix:
+                return missing
+            paths = "\n".join(f"  - {path}" for path in missing)
+            raise TypeError(
+                f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
+            )
+        if getattr(type(node), "validate", None) is _validate:
             hook = getattr(node, "validate_config", None)
             if callable(hook):
-                validators[id(node)] = hook
+                validators.append(hook)
 
-    if prefix:
-        return missing
-    if missing:
-        paths = "\n".join(f"  - {path}" for path in missing)
-        raise TypeError(
-            f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
-        )
-    for hook in validators.values():
-        hook()
-    return missing
+    if not prefix:
+        for hook in validators:
+            hook()
+    return []
 
 
 def _process_mutable_types(cls):
