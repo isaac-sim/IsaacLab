@@ -394,11 +394,13 @@ class VisuoTactileSensor(SensorBase):
         logger.info(f"Generating tactile points from USD mesh: {elastomer_mesh_prim.GetPath().pathString}")
 
         mesh = create_trimesh_from_geom_mesh(elastomer_mesh_prim)
-        # Express the mesh in the elastomer body frame. Physics body poses carry no scale, so keep it in the points.
-        body_to_world = UsdGeom.Xformable(elastomer_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-        body_to_world.Orthonormalize()
+        # Sample along the mesh axes so the grid follows a rotated pad. Physics body poses carry no scale, so apply the
+        # scale to the mesh and use only the rigid transform to reach the body frame.
         mesh_to_world = UsdGeom.Xformable(elastomer_mesh_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-        mesh.apply_transform(np.array(mesh_to_world * body_to_world.GetInverse()).T)
+        body_to_world = UsdGeom.Xformable(elastomer_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+        rigid_mesh_to_world = mesh_to_world.GetOrthonormalized()
+        mesh.apply_transform(np.array(mesh_to_world * rigid_mesh_to_world.GetInverse()).T)
+        mesh_to_body = np.array(rigid_mesh_to_world * body_to_world.GetOrthonormalized().GetInverse())
         mesh_bounds = mesh.bounds
 
         # Generate grid on elastomer
@@ -452,9 +454,8 @@ class VisuoTactileSensor(SensorBase):
             query_pointcloud = trimesh.PointCloud(locations, colors=(0.0, 0.0, 1.0))
             trimesh.Scene([mesh, query_pointcloud]).show()
 
-        # Sort and store tactile points
-        tactile_points = locations[index_ray.argsort()]
-        # in the frame of the elastomer
+        # Sort and store tactile points in the frame of the elastomer. USD matrices transform row vectors.
+        tactile_points = locations[index_ray.argsort()] @ mesh_to_body[:3, :3] + mesh_to_body[3, :3]
         self._tactile_pos_local = torch.tensor(tactile_points, dtype=torch.float32, device=self._device)
         self.num_tactile_points = self._tactile_pos_local.shape[0]
         if self.num_tactile_points != self.cfg.tactile_array_size[0] * self.cfg.tactile_array_size[1]:
@@ -464,7 +465,7 @@ class VisuoTactileSensor(SensorBase):
             )
 
         # Point +Z into the pad so compression is positive. Keep the reversed first grid axis.
-        axes = np.eye(3, dtype=np.float32)
+        axes = mesh_to_body[:3, :3].astype(np.float32)
         normal = -tip_direction_sign * axes[slim_axis]
         tangent = -axes[axis_idxs[0]]
         frame = np.column_stack((tangent, np.cross(normal, tangent), normal))

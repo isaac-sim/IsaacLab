@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for the tactile point layout of the visuo-tactile sensor."""
-
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +11,7 @@ import torch
 from pxr import Gf, UsdGeom
 
 import isaaclab.sim as sim_utils
+import isaaclab.utils.math as math_utils
 
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor import VisuoTactileSensor
 
@@ -29,23 +28,27 @@ _TRIANGLES = [triangle for a, b, c, d in _QUADS for triangle in ((a, b, c), (a, 
 
 
 @pytest.mark.parametrize(
-    ("faces", "translation", "rotation_x", "scale", "normal_axis", "face_center"),
+    ("faces", "translation", "rotation", "scale"),
     [
-        pytest.param(_QUADS, (0.0, 0.0, 0.0), 0.0, 1.0, 2, (0.0, 0.0, 0.004), id="quad-faces"),
-        pytest.param(_TRIANGLES, (0.01, 0.0, 0.02), 90.0, 1.0, 1, (0.01, -0.004, 0.02), id="mesh-pose"),
-        pytest.param(_TRIANGLES, (0.0, 0.0, 0.0), 0.0, 0.001, 2, (0.0, 0.0, 0.004), id="millimeter-mesh"),
+        pytest.param(_QUADS, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0, id="quad-faces"),
+        pytest.param(_TRIANGLES, (0.01, 0.0, 0.02), (20.0, 30.0, 40.0), 1.0, id="mesh-pose"),
+        pytest.param(_TRIANGLES, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.001, id="millimeter-mesh"),
     ],
 )
-def test_tactile_points_lie_on_contact_face(
-    monkeypatch, faces, translation, rotation_x, scale, normal_axis, face_center
-):
-    """Tactile points cover the contact face in the elastomer body frame, however the mesh is authored."""
+def test_tactile_frames_follow_contact_face(
+    monkeypatch: pytest.MonkeyPatch,
+    faces: list[tuple[int, ...]],
+    translation: tuple[float, float, float],
+    rotation: tuple[float, float, float],
+    scale: float,
+) -> None:
+    """Tactile points and frames follow the contact face in the elastomer body frame, however the mesh is authored."""
     stage = sim_utils.create_new_stage()
     body = UsdGeom.Xform.Define(stage, "/Body")
     body.AddTranslateOp().Set(Gf.Vec3d(1.0, 2.0, 3.0))
     visuals = UsdGeom.Xform.Define(stage, "/Body/visuals")
     visuals.AddTranslateOp().Set(Gf.Vec3d(*translation))
-    visuals.AddRotateXOp().Set(rotation_x)
+    visuals.AddRotateXYZOp().Set(Gf.Vec3f(*rotation))
     visuals.AddScaleOp().Set(Gf.Vec3f(scale))
     mesh = UsdGeom.Mesh.Define(stage, "/Body/visuals/pad")
     mesh.CreatePointsAttr([Gf.Vec3f(*(value / scale for value in point)) for point in _POINTS])
@@ -59,8 +62,16 @@ def test_tactile_points_lie_on_contact_face(
     sensor = SimpleNamespace(cfg=SimpleNamespace(prim_path="/Body/sensor", tactile_array_size=(20, 25)), _device="cpu")
     VisuoTactileSensor._generate_tactile_points(sensor, num_divs=[20, 25], margin=0.003, visualize=False)
 
-    points = sensor._tactile_pos_local
-    expected = torch.tensor(face_center)
-    assert points.shape == (500, 3)
-    torch.testing.assert_close(points.mean(dim=0), expected, atol=1e-6, rtol=0.0)
-    torch.testing.assert_close(points[:, normal_axis], expected[normal_axis].expand(len(points)), atol=1e-6, rtol=0.0)
+    # The 3 mm margins leave 18 mm for the 21 gaps across the short side, which sets the spacing of the centered grid.
+    spacing = 0.018 / 21
+    grid = torch.cartesian_prod(
+        spacing * (torch.arange(20) - 9.5), spacing * (torch.arange(25) - 12.0), torch.tensor([0.004])
+    )
+    pad_to_body = math_utils.matrix_from_quat(math_utils.quat_from_euler_xyz(*torch.deg2rad(torch.tensor(rotation))))
+    expected_points = grid @ pad_to_body.T + torch.tensor(translation)
+    torch.testing.assert_close(sensor._tactile_pos_local, expected_points, atol=1e-6, rtol=0.0)
+
+    # The first frame axis runs against the first grid axis, and the last one points into the pad.
+    expected_frames = (pad_to_body @ torch.diag(torch.tensor([-1.0, 1.0, -1.0]))).expand(500, 3, 3)
+    frames = math_utils.matrix_from_quat(sensor._tactile_quat_local)
+    torch.testing.assert_close(frames, expected_frames, atol=1e-5, rtol=0.0)
