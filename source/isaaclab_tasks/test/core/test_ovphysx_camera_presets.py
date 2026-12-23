@@ -21,7 +21,7 @@ from isaaclab_tasks.utils import resolve_task_config
     "task_name,presets",
     [
         ("Isaac-Reorient-Cube-Shadow-Camera-Direct", "ovphysx,ovrtx,rgb"),
-        ("Isaac-Reorient-KukaAllegro-Camera", "ovphysx,ovrtx,rgb64,single_camera"),
+        ("Isaac-Reorient-KukaAllegro-Camera", "ovphysx,ovrtx,rgb64,duo_camera"),
         ("Isaac-Lift-KukaAllegro-Camera", "ovphysx,ovrtx,rgb64,single_camera"),
     ],
 )
@@ -47,6 +47,11 @@ def test_ovphysx_camera_preset_resolves_kitless(task_name: str, presets: str):
     assert isinstance(camera_cfg.renderer_cfg, OVRTXRendererCfg)
 
     if task_name != "Isaac-Reorient-Cube-Shadow-Camera-Direct":
+        policy_dt = env_cfg.sim.dt * env_cfg.decimation
+        assert camera_cfg.update_period == pytest.approx(policy_dt)
+        if "duo_camera" in presets:
+            assert env_cfg.scene.wrist_camera.update_period == pytest.approx(policy_dt)
+
         robot_asset_cfg = env_cfg.events.robot_physics_material.params["asset_cfg"]
         object_asset_cfg = env_cfg.events.object_physics_material.params["asset_cfg"]
 

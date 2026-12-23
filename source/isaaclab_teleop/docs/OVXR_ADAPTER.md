@@ -80,12 +80,11 @@ The adapter retains the renderer and Stage if lease retirement cannot establish 
 - Camera panels provide colour (`rgb`, `rgba`) or `depth` outputs. On a CPU simulation
   device, or when `OvxrRendererCfg.active_cuda_gpus` excludes the simulation GPU, their
   render products leave GPU selection to OVRTX.
-- Eager scene updates (`lazy_sensor_update=False`) write nothing to the XR renderer;
-  its scene publisher writes the same physics state at the reserved ordinal. Camera
-  panels' sensors would still attempt their own capture, which the XR renderer rejects,
-  so camera panels require `lazy_sensor_update=True`; the adapter rejects eager
-  retained cameras before starting the worker. The scene publisher refreshes
-  their world poses without triggering camera capture before publication.
+- The XR worker renders camera panels. `select_ovxr_camera_feeds()` sets
+  `render_on_demand=True` on each selected camera so scene updates skip its capture.
+  When configuring feeds manually, set this flag before creating the environment.
+  The adapter checks each live camera before starting the worker. The scene publisher
+  refreshes panel poses before publishing the matching physics state.
 - CPU simulation devices publish scene transforms, but visual-material
   publication requires CUDA material buffers, as it does for Isaac Lab's OVRTX
   renderer. With `--device cpu`, an environment that has `VisualMaterial` assets

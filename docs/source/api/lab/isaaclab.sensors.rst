@@ -49,12 +49,12 @@ Sensor Base
 
 .. rubric:: Extending batch updates
 
-Sensors opt into eager batch updates by overriding
+Sensors opt into batch updates by overriding
 :attr:`SensorBase.supports_batch_update`, which defaults to ``False``.
-Eager scene updates advance sensors in order, then batch the remaining buffer refreshes for
-sensors that opted in. Lazy data access remains per sensor.
+Scene updates advance the sensor clocks, refresh individual sensors and batch the remaining
+pending sensors that opted in. Reads reuse cached observations.
 
-For standalone use, :meth:`SensorBase.update_batch` performs the complete eager update for a
+For standalone use, :meth:`SensorBase.update_batch` performs the complete update for a
 sequence of batch-capable sensors. It calls each sensor's ``update()`` once in the supplied order,
 then refreshes pending buffers together. Each call advances sensor clocks by ``dt``, so use it
 in place of separate ``sensor.update(dt)`` calls. An unsupported sensor raises ``ValueError``

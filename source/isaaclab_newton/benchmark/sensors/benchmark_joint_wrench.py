@@ -59,7 +59,6 @@ def main() -> None:
         scene_cfg = JointWrenchBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=4.0,
-            lazy_sensor_update=True,
         )
         scene = InteractiveScene(scene_cfg, sim)
         sim.reset()

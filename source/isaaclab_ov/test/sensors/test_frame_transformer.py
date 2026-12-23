@@ -141,7 +141,7 @@ def test_frame_transformer_debug_vis_callback_noops_before_init(device):
     """Test debug visualization callback is safe before physics initialization."""
     with _ovphysx_sim_context(device=device) as sim:
         sim._app_control_on_stop_handle = None
-        scene_cfg = _SceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)
+        scene_cfg = _SceneCfg(num_envs=1, env_spacing=2.0)
         scene_cfg.frame_transformer = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base",
             target_frames=[FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/LF_SHANK")],
@@ -166,7 +166,7 @@ def test_frame_transformer_feet_wrt_base(device):
     with _ovphysx_sim_context(device=device) as sim:
         sim._app_control_on_stop_handle = None
         # Spawn things into stage
-        scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
+        scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0)
         lf_foot = FrameTransformerCfg.FrameCfg(
             name="LF_FOOT_USER",
             prim_path="{ENV_REGEX_NS}/Robot/LF_SHANK",
@@ -460,7 +460,7 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
         env_spacing = 10.0 if path_prefix == "{ENV_REGEX_NS}" else 0.0
 
         # Create scene config with appropriate prim paths
-        scene_cfg = MultiRobotSceneCfg(num_envs=num_envs, env_spacing=env_spacing, lazy_sensor_update=False)
+        scene_cfg = MultiRobotSceneCfg(num_envs=num_envs, env_spacing=env_spacing)
         scene_cfg.robot = replace(ANYMAL_C_CFG, prim_path=f"{path_prefix}/Robot")
         scene_cfg.robot_1 = replace(
             ANYMAL_C_CFG,
@@ -656,7 +656,7 @@ def test_frame_transformer_nested_rigid_bodies(device):
     """Nested link selection and sensor-first reads honor articulation state writes."""
     with _ovphysx_sim_context(device=device) as sim:
         sim._app_control_on_stop_handle = None
-        scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
+        scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0)
         scene_cfg.clone_cfg.clone_template = "/Lab/Cells/Cell{}"
         scene_cfg.robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
         scene_cfg.robot.spawn.activate_contact_sensors = True

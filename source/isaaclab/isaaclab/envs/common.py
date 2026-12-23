@@ -7,13 +7,26 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import MISSING, fields
-from typing import Dict, Literal, TypeVar  # noqa: UP035
+from typing import TYPE_CHECKING, Dict, Literal, TypeVar  # noqa: UP035
 
 import gymnasium as gym
 import torch
 
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
+
+if TYPE_CHECKING:
+    from ..scene import InteractiveScene
+
+
+def can_skip_scene_updates(scene: InteractiveScene, decimation: int) -> bool:
+    """Whether the physics backend can run the substeps without intermediate scene updates.
+
+    Even a long-period sensor can be due on the first physics step after a partial reset.
+    On-demand cameras can advance their clocks once for the whole interval.
+    """
+    return decimation == 1 or all(getattr(sensor.cfg, "render_on_demand", False) for sensor in scene.sensors.values())
+
 
 ##
 # Deprecated: ViewerCfg

@@ -526,26 +526,6 @@ def test_host_lends_the_selected_auxiliary_product_without_rendering_it(xr_modul
     assert binding.frame_consumers[0].render_product_paths == bootstrap.lease.auxiliary_render_product_paths
 
 
-def test_host_rejects_a_missing_selected_auxiliary_camera(xr_module, monkeypatch):
-    bootstrap = _FakeBootstrap()
-    env = SimpleNamespace(unwrapped=SimpleNamespace(scene=SimpleNamespace(stage=None, sensors={})))
-    monkeypatch.setattr(xr_module, "_declare_ovxr_runtime_prims", lambda *_args: None)
-    host = xr_module._IsaacLabOvxrApplicationInterface(
-        bootstrap,
-        env,
-        xr_module.OvLibrariesXrCfg(
-            camera_feeds=(
-                xr_module.OvLibrariesXrCameraFeedCfg("robot_pov_cam", SimpleNamespace(width=720, height=450)),
-            ),
-        ),
-    )
-
-    with pytest.raises(RuntimeError, match="not present"):
-        host.attach_on_render_thread(host.offer_render_owner_transfer())
-    # The selection fails before native Stage binding and visual-exclusion export.
-    assert not any(isinstance(event, tuple) and event[0] == "bind" for event in bootstrap.events)
-
-
 def test_headless_attach_does_not_import_the_desktop_mirror(xr_module, monkeypatch):
     """``--headless`` must work without the optional desktop-mirror modules."""
     host, _bootstrap, _env = _make_host(xr_module, monkeypatch)
@@ -854,9 +834,8 @@ def test_session_delegates_lifecycle_to_isaacteleop_owner(xr_module, monkeypatch
     env = SimpleNamespace(
         scene=SimpleNamespace(
             stage=None,
-            sensors={"robot_pov_cam": object()},
+            sensors={"robot_pov_cam": SimpleNamespace(cfg=SimpleNamespace(render_on_demand=True))},
             env_prim_paths=["/World/envs/env_0"],
-            cfg=SimpleNamespace(lazy_sensor_update=True),
         ),
         close=lambda: calls.append(("environment-close",)),
     )
@@ -1068,17 +1047,21 @@ def test_host_owned_session_requires_proven_retirement(xr_module) -> None:
     assert session.retirement_complete
 
 
-def test_eager_selected_cameras_are_rejected_before_worker_ownership(xr_module, monkeypatch) -> None:
-    """Eager scene updates would call ordinary capture on the leased panel renderer."""
+def test_invalid_panel_cameras_are_rejected_before_worker_ownership(xr_module, monkeypatch) -> None:
+    """Each panel needs a live camera excluded from scheduled scene captures."""
     external = importlib.import_module("isaaccapture.ovxr_session_manager.ovxr_session")
     monkeypatch.setattr(external, "OvxrSession", lambda *_args, **_kwargs: pytest.fail("created an XR owner"))
     bootstrap = _FakeBootstrap()
-    camera = xr_module.OvLibrariesXrCameraFeedCfg("robot_pov_cam", SimpleNamespace(width=720, height=450))
-    session = xr_module.OvLibrariesXrSession(bootstrap, xr_module.OvLibrariesXrCfg(camera_feeds=(camera,)))
-    env = SimpleNamespace(
-        unwrapped=SimpleNamespace(scene=SimpleNamespace(cfg=SimpleNamespace(lazy_sensor_update=False)))
+    camera = xr_module.OvLibrariesXrCameraFeedCfg(
+        "robot_pov_cam", SimpleNamespace(width=720, height=450, render_on_demand=True)
     )
-    with pytest.raises(ValueError, match="lazy_sensor_update=True"):
+    session = xr_module.OvLibrariesXrSession(bootstrap, xr_module.OvLibrariesXrCfg(camera_feeds=(camera,)))
+    scene = SimpleNamespace(sensors={})
+    env = SimpleNamespace(unwrapped=SimpleNamespace(scene=scene))
+    with pytest.raises(RuntimeError, match="not present"):
+        session.start_render_worker(env)
+    scene.sensors[camera.name] = SimpleNamespace(cfg=SimpleNamespace(render_on_demand=False))
+    with pytest.raises(ValueError, match="render_on_demand=True"):
         session.start_render_worker(env)
     assert bootstrap.events == []
 

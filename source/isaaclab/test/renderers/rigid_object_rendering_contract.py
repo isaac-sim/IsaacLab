@@ -108,7 +108,7 @@ def _make_scene_cfg(backend: RigidObjectRenderingBackend) -> InteractiveSceneCfg
                 },
             )
 
-    return _SceneCfg(num_envs=_NUM_ENVS, env_spacing=_ENV_SPACING, lazy_sensor_update=False)
+    return _SceneCfg(num_envs=_NUM_ENVS, env_spacing=_ENV_SPACING)
 
 
 def _require(condition: torch.Tensor | bool, message: str) -> None:

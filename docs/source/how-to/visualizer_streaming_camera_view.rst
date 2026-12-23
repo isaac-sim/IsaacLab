@@ -237,9 +237,9 @@ sensor observe the new viewpoint too. Navigation reads the live sensor pose, inc
 motion, independently of ``CameraCfg.update_latest_camera_pose``. Pausing rendering freezes the
 displayed image and sensor navigation; pausing training alone does not.
 
-With ``InteractiveSceneCfg.lazy_sensor_update=True``, the viewer reads only the selected camera.
-Unselected cameras are still allocated and may render if another consumer reads them or the
-scene uses eager sensor updates. ``streaming_envs`` selects displayed tiles, not capture work.
+The viewer reads only the selected camera. Other scene cameras still capture at their scheduled
+periods. For cameras used only by a viewer, set ``CameraCfg.render_on_demand=True`` to defer
+capture until a consumer reads them. ``streaming_envs`` controls which tiles are displayed.
 
 
 .. _how-to-visualizer-tracking-cameras:

@@ -170,11 +170,11 @@ class OvLibrariesXrSession:
         Raises:
             RuntimeError: If the session is closed or already started, or ``env`` does not reuse the
                 prepared simulation context, has no completed stage or not exactly one environment,
-                selects a different simulation device or physics time step, or already has a prim of
+                lacks a selected camera, selects a different simulation device or physics time step, or has a prim of
                 another type at a configured OVXR prim path.
             TypeError: If ``external_anchor_state`` does not implement :class:`ExternalAnchorState`.
             ValueError: If ``max_blank_frames`` is not a nonnegative integer, selected camera feeds
-                use eager scene sensor updates, or a configured OVXR prim path is not absolute or is
+                use scheduled scene captures, or a configured OVXR prim path is not absolute or is
                 requested with two types.
         """
         self._require_open()
@@ -186,11 +186,12 @@ class OvLibrariesXrSession:
         # Reject an inconsistent environment or configuration before the worker claims the single-use
         # transfer and declares the eye cameras.
         self._bootstrap.validate_environment(env)
-        if self._cfg.camera_feeds and not env.unwrapped.scene.cfg.lazy_sensor_update:
-            raise ValueError(
-                "OVXR camera feeds require scene.lazy_sensor_update=True; eager sensor updates"
-                " would capture cameras whose renderer is owned by the XR worker"
-            )
+        for camera in self._cfg.camera_feeds:
+            sensor = env.unwrapped.scene.sensors.get(camera.name)
+            if sensor is None:
+                raise RuntimeError(f"Configured camera feed {camera.name!r} is not present in the environment")
+            if not sensor.cfg.render_on_demand:
+                raise ValueError(f"OVXR camera feed {camera.name!r} requires render_on_demand=True")
         _resolve_ovxr_runtime_prims(env, self._cfg)
         from isaaccapture.ovxr_session_manager.ovxr_session import (
             OvxrSession,
@@ -704,12 +705,6 @@ class _IsaacLabOvxrApplicationInterface(OvxrApplicationInterface):
 
         self._bootstrap.claim_render_owner_transfer(capability)
         unwrapped = self._env.unwrapped
-        if self._camera_feeds:
-            # Fail before native Stage binding and visual-exclusion export.
-            sensors = unwrapped.scene.sensors
-            for camera in self._camera_feeds:
-                if sensors.get(camera.name) is None:
-                    raise RuntimeError(f"Configured camera feed {camera.name!r} is not present in the environment")
         _declare_ovxr_runtime_prims(self._env, self._cfg)
         from .xr_visual_exclusions import exclude_visual_meshes
 

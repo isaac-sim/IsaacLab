@@ -86,7 +86,6 @@ def main() -> None:
         scene_cfg = FrameTransformerBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=1.0,
-            lazy_sensor_update=True,
         )
         scene_cfg.frame_transformer = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Source",

@@ -50,18 +50,22 @@ and methods:
 * ``prim_path`` selects the prim or prims measured in every cloned environment.
 * ``update_period`` sets the sampling period in simulated seconds. A value of ``0.0`` samples every
   simulation step.
-* :meth:`~isaaclab.sensors.SensorBase.update` advances the sensor clock. Sensor data is evaluated
-  lazily when the :attr:`~isaaclab.sensors.SensorBase.data` property is read, unless recomputation or
-  debug visualization is requested.
+* :meth:`~isaaclab.scene.InteractiveScene.update` advances the sensor clocks and refreshes due
+  observations. Repeated reads of :attr:`~isaaclab.sensors.SensorBase.data` reuse the cached sample.
 * :meth:`~isaaclab.sensors.SensorBase.reset` clears per-environment timestamps and internal state.
 
 Cleared measurement outputs remain available after reset until the next sensor update.
 Sensors that derive poses, ray hits, or images invalidate those cached results for a fresh read.
 Reading sensor data never advances physics.
 
-Set ``scene.cfg.lazy_sensor_update=False`` to refresh data during ``scene.update(dt)``.
-Sensors keep their own sampling periods and reset state. Sensors that support
-batching refresh together; cameras :ref:`batch captures by renderer <renderer-camera-batching>`.
+Sensors keep their own sampling periods and reset state. Compatible sensors refresh together.
+Cameras :ref:`batch captures by renderer <renderer-camera-batching>`. Remove the deprecated
+``scene.cfg.lazy_sensor_update`` setting. To defer a particular camera until its data is read,
+set ``CameraCfg.render_on_demand=True``.
+
+For a standalone sensor, :meth:`~isaaclab.sensors.SensorBase.update` advances its clock.
+Read ``sensor.data`` to refresh pending data or use :meth:`~isaaclab.sensors.SensorBase.update_batch`
+to advance and refresh compatible sensors together.
 
 Sensor data is exposed through :class:`~isaaclab.utils.warp.ProxyArray` buffers, including camera
 outputs. Use the ``torch`` property for a cached zero-copy Torch view or ``warp`` for the underlying

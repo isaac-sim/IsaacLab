@@ -36,8 +36,10 @@ def test_ovxr_feed_selection_preserves_order_shared_renderer_and_rate_limits():
     with pytest.raises(ValueError, match="missing.*CameraCfg"):
         camera_feed.select_ovxr_camera_feeds(cfg, ["robot_pov_cam", "missing"], renderer)
     assert cfg.scene.robot_pov_cam.renderer_cfg is original
+    assert not cfg.scene.robot_pov_cam.render_on_demand
 
     selected = camera_feed.select_ovxr_camera_feeds(cfg, ["wrist_cam", "robot_pov_cam"], renderer)
+    assert cfg.scene.wrist_cam.render_on_demand and cfg.scene.robot_pov_cam.render_on_demand
     cameras = camera_feed.resolve_ovxr_camera_configs(selected, XrCameraFeedLayoutCfg(), max_fps=20.0)
     assert [camera.name for camera in cameras] == ["wrist_cam", "robot_pov_cam"]
     assert [camera.max_fps for camera in cameras] == [20.0, 12.0]

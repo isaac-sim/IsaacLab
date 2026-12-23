@@ -39,12 +39,15 @@ GRIPPER_BODY = "robot/Gripper/Robotiq_2F_85/left_inner_finger"
 """Gripper link, relative to the environment prim, whose contacts decide whether an object is held."""
 
 
+_PHYSICS_DT = 1.0 / 120.0
+_DECIMATION = 8
+
 CAMERA_CFG = CameraCfg(
     prim_path="{ENV_REGEX_NS}/camera",
     width=448,
     height=252,
     data_types=["rgb"],
-    update_period=0.0,
+    update_period=_PHYSICS_DT * _DECIMATION,
     renderer_cfg=NewtonWarpRendererCfg(),
     spawn=sim_utils.PinholeCameraCfg(
         focal_length=2.1,
@@ -1113,16 +1116,16 @@ class TabletopPickPlaceEnvCfg(ManagerBasedRLEnvCfg):
     Select ``physics=newton_steel`` to use Steel instead of the default MJWarp solver.
     """
 
-    scene: TabletopSceneCfg = TabletopSceneCfg(num_envs=1, env_spacing=10.0, lazy_sensor_update=True)
+    scene: TabletopSceneCfg = TabletopSceneCfg(num_envs=1, env_spacing=10.0)
     actions: ActionsCfg = ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
     events: EventsCfg = EventsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     rewards = {}
-    decimation = 8
+    decimation = _DECIMATION
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        dt=1.0 / 120.0,
-        render_interval=8,
+        dt=_PHYSICS_DT,
+        render_interval=_DECIMATION,
         physics=PhysicsCfg(),
     )
 

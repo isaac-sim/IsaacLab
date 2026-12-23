@@ -31,7 +31,7 @@ from isaaclab_assets.robots.franka import FRANKA_PANDA_HIGH_PD_CFG
 BenchmarkMode = Literal["render", "physics_render"]
 """Animation mode used by the render benchmark.
 
-``"render"`` writes analytic joint poses after physics and requires ``scene.lazy_sensor_update=True``.
+``"render"`` writes analytic joint poses after physics and captures them when observations are read.
 Isaac RTX direct posing also requires no Kit app-pumping visualizer (for example, omit ``--visualizer``).
 ``"physics_render"`` sends actuator targets before physics and renders the resulting state.
 Both modes still step physics; the renderer sweep reports physics and rendering timings separately.
@@ -96,6 +96,8 @@ class RenderBenchmarkTiledCameraCfg(PresetCfg):
         """
 
         prim_path: str = "{ENV_REGEX_NS}/Camera"
+        # Each measured frame includes every physics step and the final pose write.
+        render_on_demand: bool = True
         offset: CameraCfg.OffsetCfg = CameraCfg.OffsetCfg(
             pos=(2.0, 0.0, 1.5), rot=(-0.296, 0.0, 0.955, 0.0), convention="world"
         )
@@ -229,7 +231,7 @@ class RenderBenchmarkFrankaCabinetEnvCfg(DirectRLEnvCfg):
 
     See :data:`BenchmarkMode`. Defaults to the ``BENCHMARK_MODE`` environment variable, or
     ``None`` when it is unset. ``None`` leaves physics and camera rendering active without
-    benchmark animation or scope profiling. Render mode requires ``scene.lazy_sensor_update=True``.
+    benchmark animation or scope profiling. Render mode requires ``scene.tiled_camera.render_on_demand=True``.
     With Isaac RTX, run without visualizers or with ones that do not pump the Kit app loop.
     """
 

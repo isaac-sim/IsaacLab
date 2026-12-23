@@ -425,7 +425,7 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
         monkeypatch.setattr(PhysX, "create_contact_binding", create_binding_with_missing_filter)
     with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=True) as sim:
         # Instance new scene for the current terrain and contact prim.
-        scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=1.0)
         scene_cfg.terrain = replace(FLAT_TERRAIN_CFG, prim_path="/World/ground")
         # -- cube 1
         scene_cfg.shape = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube_1")
@@ -492,7 +492,7 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 def test_heterogeneous_clone_contact_report_order(device):
     """Shared GPU and owned CPU reporters retain numeric environment order and variant forces."""
     with _ovphysx_sim_context(device=device, dt=0.01) as sim:
-        cfg = ContactSensorSceneCfg(num_envs=12, env_spacing=2.0, lazy_sensor_update=False)
+        cfg = ContactSensorSceneCfg(num_envs=12, env_spacing=2.0)
         cfg.terrain = FLAT_TERRAIN_CFG.replace(prim_path="/World/ground")
         cfg.shape = CUBE_CFG.replace(prim_path="{ENV_REGEX_NS}/Object")
         cfg.shape.spawn = sim_utils.MultiAssetSpawnerCfg(
@@ -570,7 +570,7 @@ def test_multi_body_per_sensor_indexing(device, detail_mode):
     """
     num_envs = 3
     with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=True) as sim:
-        scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=2.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=2.0)
         scene_cfg.terrain = replace(FLAT_TERRAIN_CFG, prim_path="/World/ground")
         # -- Cube_low: on the ground, will report contact forces
         scene_cfg.shape = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube_low")
@@ -748,7 +748,7 @@ def test_contact_sensor_threshold(device):
     Regression for #3498, where the spawner passed ``activate_contact_sensors`` (a bool) as the threshold.
     """
     with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=False) as sim:
-        scene_cfg = ContactSensorSceneCfg(num_envs=1, env_spacing=1.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorSceneCfg(num_envs=1, env_spacing=1.0)
         scene_cfg.terrain = replace(FLAT_TERRAIN_CFG, prim_path="/World/ground")
         scene_cfg.shape = CUBE_CFG
         scene_cfg.contact_sensor = ContactSensorCfg(
@@ -780,16 +780,13 @@ def test_contact_sensor_threshold(device):
 
 
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_lazy_sensor_reports_contact_loss(device):
-    """Regression for issue #7613: a lazily read sensor must report the loss of contact.
+def test_standalone_sensor_reports_contact_loss(device):
+    """Regression for issue #7613 with a standalone sensor read once per four physics steps.
 
-    Mirrors the PhysX regression test: with ``history_length=0`` and ``lazy_sensor_update=True``
-    the sensor is only refreshed when :attr:`ContactSensor.data` is accessed, which a policy-rate
-    reader does once per four physics steps. The reported force must still drop to zero once the
-    shape is held in the air.
+    With ``history_length=0`` the reported force must still drop to zero once the shape is held in the air.
     """
     with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=False) as sim:
-        scene_cfg = ContactSensorSceneCfg(num_envs=1, env_spacing=1.0, lazy_sensor_update=True)
+        scene_cfg = ContactSensorSceneCfg(num_envs=1, env_spacing=1.0)
         scene_cfg.terrain = FLAT_TERRAIN_CFG
         scene_cfg.shape = CUBE_CFG
         scene_cfg.contact_sensor = ContactSensorCfg(
@@ -816,7 +813,9 @@ def test_lazy_sensor_reports_contact_loss(device):
             """Holds the shape at ``root_pose`` for one policy step and reads the sensor once."""
             for _ in range(decimation):
                 shape.write_root_pose_to_sim_index(root_pose=root_pose)
-                _perform_sim_step(sim, scene, _SIM_DT)
+                scene.write_data_to_sim()
+                sim.step(visualize=False)
+                sensor.update(_SIM_DT)
             return torch.linalg.norm(sensor.data.net_normal_forces_w.torch, dim=-1).max().item()
 
         contact_forces = [run_policy_step(contact_pose) for _ in range(num_policy_steps)]
@@ -843,7 +842,7 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
     num_envs = 3
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), dt=_SIM_DT, device=device, gravity=grav_dir)
     with build_simulation_context(device=device, sim_cfg=sim_cfg, add_lighting=False) as sim:
-        scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=2.0, lazy_sensor_update=True)
+        scene_cfg = ContactSensorSceneCfg(num_envs=num_envs, env_spacing=2.0)
         scene_cfg.terrain = FLAT_TERRAIN_CFG
         scene_cfg.shape = replace(CUBE_CFG, prim_path="{ENV_REGEX_NS}/Cube")
         scene_cfg.shape.spawn.mass_props = sim_utils.MassCfg(mass=1.0)
@@ -979,9 +978,12 @@ def test_friction_reporting(device, grav_dir, history_length, max_count):
         pose = shape.data.root_pose_w.torch.clone()
         pose[:, 2] += 2.0
         shape.write_root_pose_to_sim_index(root_pose=pose)
-        # Do not read during separation: zero-history sensors must handle lazy contact loss.
+        # Advance the sensors individually so zero-history sensors go unread during separation.
         for _ in range(effective_history + 4):
-            _perform_sim_step(sim, scene, _SIM_DT)
+            scene.write_data_to_sim()
+            sim.step(visualize=False)
+            for current_sensor in sensors:
+                current_sensor.update(_SIM_DT)
         assert torch.isnan(sensor.data.contact_pos_w.torch).all()
         for current_sensor in sensors:
             for name in force_names:
@@ -1031,7 +1033,7 @@ def _run_contact_sensor_test(
     """
     for terrain in terrains:
         with _ovphysx_sim_context(device=device, dt=sim_dt, add_lighting=True) as sim:
-            scene_cfg = ContactSensorSceneCfg(num_envs=1, env_spacing=1.0, lazy_sensor_update=False)
+            scene_cfg = ContactSensorSceneCfg(num_envs=1, env_spacing=1.0)
             scene_cfg.terrain = terrain
             scene_cfg.shape = shape_cfg
 

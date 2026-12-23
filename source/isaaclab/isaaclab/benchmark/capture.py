@@ -334,7 +334,7 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
 
     Called once after the timed workload, while the environment is still alive.
     Reads shape metadata only: no image copies, device synchronization, rendering,
-    or access to the lazy ``sensor.data`` property. Camera output buffers follow
+    or access to the ``sensor.data`` property. Camera output buffers follow
     the public ``(N, H, W, C)`` layout for both RTX and ray-cast sensors.
 
     Args:

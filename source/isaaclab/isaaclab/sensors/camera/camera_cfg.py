@@ -105,7 +105,7 @@ class CameraCfg(SensorBaseCfg):
     """
 
     render_on_demand: bool = False
-    """Whether the camera renders only when its data is read, even when the scene updates its sensors eagerly.
+    """Whether to defer due captures until the camera's data is read.
 
     Defaults to False. A visualizer's viewer camera sets it, so that it renders only while its view is shown.
     """

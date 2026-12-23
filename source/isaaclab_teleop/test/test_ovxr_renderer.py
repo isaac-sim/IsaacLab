@@ -745,8 +745,8 @@ def test_render_lease_defers_application_thread_stage_until_owner_transfer(lease
     assert renderer._initialized_scene
 
 
-def test_render_lease_eager_scene_updates_defer_to_the_publisher(leased_renderer, monkeypatch):
-    """``lazy_sensor_update=False`` refreshes every renderer; the OVXR renderer's publisher owns those writes."""
+def test_render_lease_scene_updates_defer_to_the_publisher(leased_renderer, monkeypatch):
+    """Scene updates refresh every renderer, and the OVXR publisher owns its scene writes."""
     renderer = leased_renderer
     lease = renderer.acquire_render_lease()
     _prepare_leased_renderer(renderer)

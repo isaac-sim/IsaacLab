@@ -67,17 +67,17 @@ def test_benchmark_mode_from_environment(monkeypatch, mode):
 
 
 @pytest.mark.parametrize(
-    ("mode", "lazy_sensor_update", "error"),
+    ("mode", "render_on_demand", "error"),
     [
-        ("render", False, "lazy_sensor_update=True"),
+        ("render", False, "render_on_demand=True"),
         ("physics_render", False, None),
         ("render", True, None),
     ],
 )
-def test_render_mode_rejects_rendering_before_direct_pose(monkeypatch, mode, lazy_sensor_update, error):
+def test_render_mode_rejects_rendering_before_direct_pose(monkeypatch, mode, render_on_demand, error):
     """Direct posing requires camera rendering to follow the joint writes."""
-    cfg = replace(_load_cfg(), benchmark_mode=mode)
-    cfg.scene.lazy_sensor_update = lazy_sensor_update
+    cfg = replace(resolve_presets(_load_cfg(), selected=()), benchmark_mode=mode)
+    cfg.scene.tiled_camera.render_on_demand = render_on_demand
 
     def initialize(self, *args, **kwargs):
         self.scene = {"tiled_camera": None}
@@ -187,6 +187,7 @@ def test_camera_presets_resolve_to_expected_data_types(render_benchmark_presets)
         assert resolved.data_types == (["rgb"] if preset_name == "default" else [preset_name])
         assert resolved.width > 0
         assert resolved.height > 0
+        assert resolved.render_on_demand
         assert isinstance(resolved.renderer_cfg.newton_warp, NewtonWarpRendererCfg)
 
 

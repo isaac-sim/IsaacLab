@@ -139,7 +139,7 @@ def test_frame_transformer_sources_and_targets(sim):
     * ``ft_offsets``: +-0.1 m offset frames on the cube w.r.t. the cube itself.
     * ``ft_all``: every robot body through a ``[^/]*`` wildcard, named after the bodies.
     """
-    scene_cfg = MySceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
+    scene_cfg = MySceneCfg(num_envs=2, env_spacing=5.0)
     scene_cfg.ft_base = FrameTransformerCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base", target_frames=_feet_frames(["LF", "RF", "LH", "RH"])
     )
@@ -399,7 +399,7 @@ def test_frame_transformer_duplicate_body_names(sim, source_robot, path_prefix):
     env_spacing = 10.0 if path_prefix == "{ENV_REGEX_NS}" else 0.0
 
     # Create scene config with appropriate prim paths
-    scene_cfg = MultiRobotSceneCfg(num_envs=num_envs, env_spacing=env_spacing, lazy_sensor_update=False)
+    scene_cfg = MultiRobotSceneCfg(num_envs=num_envs, env_spacing=env_spacing)
     scene_cfg.robot = replace(ANYMAL_C_CFG, prim_path=f"{path_prefix}/Robot")
     scene_cfg.robot_1 = replace(
         ANYMAL_C_CFG,

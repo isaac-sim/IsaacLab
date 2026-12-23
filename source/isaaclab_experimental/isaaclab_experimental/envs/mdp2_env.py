@@ -81,10 +81,8 @@ class MDP2Env:
     def _init_sim(self) -> None:
         """Build the scene and the MDP; on failure, the caller clears the simulation context."""
         cfg, sim = self.cfg, self.sim
-        # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
-        # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
+        # Keep dynamically added entities while overriding renderer graphs only on the local copy.
         scene_cfg = copy.copy(cfg.scene)
-        scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
             self.scene = InteractiveScene(scene_cfg, sim)

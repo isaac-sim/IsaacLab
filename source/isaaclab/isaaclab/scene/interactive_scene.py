@@ -515,15 +515,14 @@ class InteractiveScene:
             rigid_object_collection.write_data_to_sim()
 
     def update(self, dt: float) -> None:
-        """Update the scene entities.
+        """Update assets, advance sensor clocks and refresh due observations.
+
+        Compatible sensors share a batch. Cameras configured for on-demand rendering
+        advance their clocks but wait until their data is read to capture.
 
         Args:
             dt: The amount of time passed from last :meth:`update` call.
         """
-        # Publish transforms before eager sensors read their Fabric-backed poses.
-        if not self.cfg.lazy_sensor_update:
-            self.sim.render_context.update_scene_state(self.sim.get_physics_step_count())
-
         # -- assets
         for articulation in self._articulations.values():
             articulation.update(dt)
@@ -537,20 +536,20 @@ class InteractiveScene:
             rigid_object_collection.update(dt)
         for surface_gripper in self._surface_grippers.values():
             surface_gripper.update(dt)
-        # -- sensors
-        force_recompute = not self.cfg.lazy_sensor_update
+        # Advance every clock before a sensor can read a peer during its buffer refresh.
+        # Forcing an update here can bypass a sensor's sampling period (e.g. lidar).
+        for sensor in self._sensors.values():
+            sensor.update(dt, force_recompute=False)
+
         batched_sensors: list[SensorBase] = []
         for sensor in self._sensors.values():
-            if force_recompute and getattr(sensor.cfg, "render_on_demand", False) is True:
-                sensor.update(dt, force_recompute=False)  # rendered when its data is read, not on every update
-            elif force_recompute and sensor.supports_batch_update:
-                # Defer buffer refresh until all sensors have advanced.
-                sensor.update(dt, force_recompute=False)
+            if not sensor.is_initialized or getattr(sensor.cfg, "render_on_demand", False):
+                continue
+            if sensor.supports_batch_update:
                 batched_sensors.append(sensor)
             else:
-                sensor.update(dt, force_recompute=force_recompute)
+                sensor._update_outdated_buffers()
 
-        # Process batched sensors only during eager updates.
         if batched_sensors:
             SensorBase._process_batch(batched_sensors)
 

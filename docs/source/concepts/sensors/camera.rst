@@ -123,6 +123,11 @@ configurations, including output types and backgrounds, remain per sensor.
 Read camera data
 ----------------
 
+By default, ``scene.update(dt)`` captures a camera whenever it is due, even if nobody reads it.
+For example, a camera with ``update_period=0.0`` in a task with four physics steps per policy
+step captures four times. To sample at the policy rate, set ``update_period`` to
+``sim.dt * decimation``. For an occasional viewer, set ``render_on_demand=True``.
+
 ``camera.get_world_poses(convention="opengl")`` reads the current world poses without capturing images
 or changing cached measurement poses. This includes motion of the camera's parent body even when
 ``update_latest_camera_pose=False``. It accepts the same orientation conventions as

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import builtins
 import logging
-import math
 import sys
 import warnings
 from typing import Any
@@ -22,7 +21,7 @@ from ..sim.utils.stage import use_stage
 from ..utils import validate
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import VecEnvObs, _apply_deprecated_viewer_cfg
+from .common import VecEnvObs, _apply_deprecated_viewer_cfg, can_skip_scene_updates
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 from .utils.io_descriptors import (
     _warn_io_descriptors_deprecated,
@@ -37,8 +36,7 @@ logger = logging.getLogger(__name__)
 def _physics_can_handle_actions(env: ManagerBasedEnv) -> bool:
     """Whether nothing runs between the physics steps of one environment step.
 
-    Renders, recorder terms that record every physics step, and sensors that refresh on update at times other than
-    whole environment steps all run there.
+    Rendering, recording and scheduled sensor samples can require intermediate steps.
 
     Args:
         env: Environment with its managers loaded.
@@ -48,15 +46,7 @@ def _physics_can_handle_actions(env: ManagerBasedEnv) -> bool:
     """
     if env.cfg.sim.render_interval % env.cfg.decimation != 0 or env.recorder_manager.records_physics_steps:
         return False
-    eager_sensors = not env.scene.cfg.lazy_sensor_update
-    for sensor in env.scene.sensors.values():
-        # a sensor that refreshes on update samples between env steps unless its period spans whole env steps
-        periods = sensor.cfg.update_period / env.step_dt
-        if (eager_sensors or getattr(sensor.cfg, "history_length", 0) > 0) and (
-            round(periods) == 0 or not math.isclose(periods, round(periods), abs_tol=1e-6)
-        ):
-            return False
-    return True
+    return can_skip_scene_updates(env.scene, env.cfg.decimation)
 
 
 class ManagerBasedEnv:
@@ -225,8 +215,6 @@ class ManagerBasedEnv:
                 self.sim.reset()
             # update scene to pre populate data buffers for assets and sensors.
             # this is needed for the observation manager to get valid tensors for initialization.
-            # this shouldn't cause an issue since later on, users do a reset over all the environments
-            # so the lazy buffers would be reset.
             self.scene.update(dt=self.physics_dt)
         self.video_recorders: list[VideoRecorder] = [VideoRecorder(cfg, self) for cfg in self.cfg.video_recorders]
 
@@ -237,7 +225,6 @@ class ManagerBasedEnv:
         report_activity("Setting up managers")
         self.load_managers()
         report_activity(None)
-        self.sim.backend_manager.set_decimation(self.cfg.decimation)
 
         # Wire live plots into all active visualizers (Newton, Rerun, Viser).
         # Skipped when truly headless (no GUI and no standalone visualizers active).
@@ -540,10 +527,12 @@ class ManagerBasedEnv:
 
         Decided on the first step, so code that wraps the action manager after construction can mark it not graphable.
         """
-        self._physics_handles_actions = _physics_can_handle_actions(self) and self.sim.backend_manager.handle_actions(
-            self.action_manager, self.scene
-        )
-        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+        manager = self.sim.backend_manager
+        # Native actuators can fold substeps even when the backend does not handle actions.
+        can_decimate = _physics_can_handle_actions(self)
+        manager.set_decimation(self.cfg.decimation if can_decimate else 1)
+        self._physics_handles_actions = can_decimate and manager.handle_actions(self.action_manager, self.scene)
+        self._physics_handles_decimation = can_decimate and manager.handles_decimation()
 
     def step(self, action: torch.Tensor) -> tuple[VecEnvObs, dict]:
         """Execute one time-step of the environment's dynamics.

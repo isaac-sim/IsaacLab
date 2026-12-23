@@ -513,7 +513,7 @@ def test_reset(sim_ctx, device):
 @pytest.mark.parametrize("device", _DEVICES)
 def test_no_stale_data_after_scene_reset(sim_ctx, device):
     """Test ``scene.reset(env_ids)`` does not expose stale native velocity through ``pva.data``."""
-    scene_cfg = _StaleResetSceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)
+    scene_cfg = _StaleResetSceneCfg(num_envs=1, env_spacing=2.0)
     scene = InteractiveScene(scene_cfg, sim_ctx)
     sim_ctx.reset()
     scene.reset()

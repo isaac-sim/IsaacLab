@@ -30,6 +30,7 @@ FINGERTIP_LIST = ["index_link_3", "middle_link_3", "ring_link_3", "thumb_link_3"
 
 BASE_CAMERA_CFG = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Camera",
+    update_period=lift.POLICY_DT,
     offset=CameraCfg.OffsetCfg(
         pos=(0.57, -0.8, 0.5),
         rot=(0.6124, 0.3536, 0.3536, 0.6124),
@@ -44,6 +45,7 @@ BASE_CAMERA_CFG = CameraCfg(
 
 WRIST_CAMERA_CFG = CameraCfg(
     prim_path="{ENV_REGEX_NS}/Robot/ee_link/palm_link/Camera",
+    update_period=lift.POLICY_DT,
     # The camera rides on the palm, so the renderer needs its pose refreshed every capture.
     update_latest_camera_pose=True,
     offset=CameraCfg.OffsetCfg(
@@ -81,6 +83,7 @@ RAYCASTER_CAMERA_MESH_PRIM_PATHS = [
 
 BASE_RAYCASTER_CAMERA_CFG = MultiMeshRayCasterCameraCfg(
     prim_path="{ENV_REGEX_NS}",
+    update_period=lift.POLICY_DT,
     offset=MultiMeshRayCasterCameraCfg.OffsetCfg(
         pos=(0.57, -0.8, 0.5),
         rot=(0.6124, 0.3536, 0.3536, 0.6124),
@@ -95,6 +98,7 @@ BASE_RAYCASTER_CAMERA_CFG = MultiMeshRayCasterCameraCfg(
 
 WRIST_RAYCASTER_CAMERA_CFG = MultiMeshRayCasterCameraCfg(
     prim_path="{ENV_REGEX_NS}/Robot/ee_link/palm_link",
+    update_period=lift.POLICY_DT,
     offset=MultiMeshRayCasterCameraCfg.OffsetCfg(
         pos=(0.038, -0.38, -0.18),
         rot=(0.641, 0.641, -0.299, 0.299),

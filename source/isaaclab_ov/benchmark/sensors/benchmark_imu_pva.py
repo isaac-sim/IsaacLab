@@ -94,7 +94,6 @@ def main() -> None:
         scene_cfg = ImuPvaBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=1.0,
-            lazy_sensor_update=True,
         )
         if args_cli.sensor == "imu":
             scene_cfg.imu = ImuCfg(prim_path="{ENV_REGEX_NS}/Body")

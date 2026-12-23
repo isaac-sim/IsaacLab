@@ -96,12 +96,8 @@ class InteractiveSceneCfg:
     number of environments is greater than one.
     """
 
-    lazy_sensor_update: bool = True
-    """Whether to update sensors only when they are accessed. Default is True.
-
-    If true, the sensor data is only updated when their attribute ``data`` is accessed. Otherwise, the sensor
-    data is updated every time sensors are updated.
-    """
+    lazy_sensor_update: bool | None = None
+    """Deprecated and ignored. Scene updates refresh due sensors. Use ``CameraCfg.render_on_demand`` for viewers."""
 
     replicate_physics: bool | None = None
     """Deprecated and ignored. Clone contexts are selected per asset."""
@@ -113,7 +109,14 @@ class InteractiveSceneCfg:
             )
 
     def validate_config(self) -> None:
-        """Report the deprecated :attr:`filter_collisions` and reject filters naming undeclared groups."""
+        """Report deprecated options and reject filters naming undeclared groups."""
+        if self.lazy_sensor_update is not None:
+            warnings.warn(
+                "InteractiveSceneCfg.lazy_sensor_update is deprecated and ignored. Scene updates refresh due sensors."
+                " Set CameraCfg.render_on_demand=True to defer a camera until its data is read.",
+                FutureWarning,
+                stacklevel=2,
+            )
         if self.filter_collisions is not None:
             warnings.warn(
                 "InteractiveSceneCfg.filter_collisions is deprecated and ignored; cloned worlds are always isolated.",

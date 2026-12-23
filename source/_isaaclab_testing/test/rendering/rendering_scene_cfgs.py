@@ -880,7 +880,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         return RenderingSceneSpec(cfg, image_max_diff_pct=4.0, min_ssim=0.99, dt=0.005, steps_before_capture=1)
     if scene == "rendering_scene":
         return RenderingSceneSpec(
-            cfg=RenderingTestSceneCfg(num_envs=1, env_spacing=5.0, lazy_sensor_update=True),
+            cfg=RenderingTestSceneCfg(num_envs=1, env_spacing=5.0),
             expected_instances={
                 "/World/Ground": "ground",
                 "/World/envs/env_0/Robot": "robot",
@@ -893,7 +893,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
         )
     if scene == "cartpole":
         return RenderingSceneSpec(
-            cfg=CartpoleRenderingSceneCfg(num_envs=4, env_spacing=20.0, lazy_sensor_update=True),
+            cfg=CartpoleRenderingSceneCfg(num_envs=4, env_spacing=20.0),
             expected_instances={f"/World/envs/env_{env_id}/Robot": "cartpole" for env_id in range(4)},
             image_max_diff_pct=1.5,
             dt=1.0 / 120.0,
@@ -909,7 +909,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             ),
         }[scene]
         # Match the former golden harness override so neighboring task markers stay outside every camera view.
-        cfg = scene_cfg_type(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
+        cfg = scene_cfg_type(num_envs=4, env_spacing=3.0)
         cfg.deformable = deformable.copy()
         cfg.robot.spawn.variants["Physics"] = "mujoco"
         if scene == "franka_cloth":
@@ -923,7 +923,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             steps_before_capture=4 if scene == "franka_cloth" else 0,
         )
     if scene == "kuka_heterogeneous":
-        cfg = KukaHeterogeneousRenderingSceneCfg(num_envs=4, env_spacing=3.0, lazy_sensor_update=True)
+        cfg = KukaHeterogeneousRenderingSceneCfg(num_envs=4, env_spacing=3.0)
         cfg.fill_light.spawn.texture_file = retrieve_file_path(cfg.fill_light.spawn.texture_file)
         return RenderingSceneSpec(
             cfg=cfg,
@@ -931,7 +931,7 @@ def make_rendering_scene_spec(scene: str, physics: str) -> RenderingSceneSpec:
             min_ssim=0.95,
         )
     if scene == "shadow_hand":
-        cfg = ShadowHandRenderingSceneCfg(num_envs=4, env_spacing=2.0, lazy_sensor_update=True)
+        cfg = ShadowHandRenderingSceneCfg(num_envs=4, env_spacing=2.0)
         cfg.robot = {"ovphysx": _SHADOW_HAND_PHYSX, "newton": _SHADOW_HAND_NEWTON}[physics].copy()
         cfg.object = _SHADOW_OBJECT.copy()
         return RenderingSceneSpec(

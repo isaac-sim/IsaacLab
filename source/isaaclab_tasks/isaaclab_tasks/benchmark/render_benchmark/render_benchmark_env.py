@@ -29,14 +29,16 @@ class RenderBenchmarkEnv(DirectRLEnv):
     positions. With ``None``, no benchmark animation is applied. Actions are ignored and rewards are zero.
 
     ``"physics_render"`` mode tracks the sinusoid through actuator targets. ``"render"`` mode
-    writes joint poses after physics and requires lazy sensor updates so rendering sees those poses.
+    writes joint poses after physics, then reads the on-demand camera to capture those poses.
     """
 
     cfg: RenderBenchmarkFrankaCabinetEnvCfg
 
     def __init__(self, cfg: RenderBenchmarkFrankaCabinetEnvCfg, render_mode: str | None = None, **kwargs):
-        if cfg.benchmark_mode == "render" and not cfg.scene.lazy_sensor_update:
-            raise ValueError("Render benchmark mode requires scene.lazy_sensor_update=True to render the direct pose.")
+        if cfg.benchmark_mode == "render" and not cfg.scene.tiled_camera.render_on_demand:
+            raise ValueError(
+                "Render mode requires scene.tiled_camera.render_on_demand=True to capture the direct pose."
+            )
         # Per-(env, joint) sinusoid phases [rad] and the elapsed animation time [s]. The phases
         # are filled on the first step; see :meth:`_sample_animation_phases`.
         self._anim_phases: dict[str, torch.Tensor] | None = None
@@ -113,9 +115,7 @@ class RenderBenchmarkEnv(DirectRLEnv):
             self._pose_joints_directly()
             self.sim.forward()
 
-        # Sensor buffers update lazily, so reading the camera's data is what drives the render.
-        # This access is the work the benchmark measures: keep it unconditional even when no
-        # image is written, or the profile records a scene that was never rendered.
+        # Read the on-demand camera once per control step even when no image is written.
         output = self._tiled_camera.data.output
         if self.cfg.write_image_to_file:
             self._write_camera_image(output)

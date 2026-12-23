@@ -100,8 +100,8 @@ For ``Isaac-RenderBenchmark-Franka-Cabinet``, an unset ``BENCHMARK_MODE`` defaul
 ``None``: physics and camera rendering still run, without benchmark animation or
 scope profiling. Set ``BENCHMARK_MODE=render`` to write analytic joint poses after
 physics, while ``BENCHMARK_MODE=physics_render``
-sets actuator targets before physics. Both modes still step physics. Direct posing
-requires ``scene.lazy_sensor_update=True``.
+sets actuator targets before physics. Both modes still step physics. The benchmark uses
+``scene.tiled_camera.render_on_demand=True`` so the camera captures the final pose.
 
 Set ``ISAACLAB_PHYSICS_PROFILE=1`` to time physics steps with
 :func:`~isaaclab.benchmark.stepping.profile_physics_steps`.

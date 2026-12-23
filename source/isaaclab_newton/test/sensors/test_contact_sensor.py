@@ -123,7 +123,7 @@ def test_contact_lifecycle(device: str, use_mujoco_contacts: bool, shape_type: S
     sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, -gravity_mag))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0)
         scene_cfg.object_a = create_shape_cfg(
             shape_type,
             "{ENV_REGEX_NS}/Object",
@@ -264,7 +264,7 @@ def test_horizontal_collision_detects_contact(device: str, use_mujoco_contacts: 
         lateral_offset = (
             0.01 if use_mujoco_contacts and device.startswith("cuda") and shape_type == ShapeType.MESH_CAPSULE else 0.0
         )
-        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0)
         scene_cfg.terrain = None
         scene_cfg.object_a = create_shape_cfg(
             shape_type,
@@ -382,7 +382,7 @@ def test_resting_object_contact_force(device: str, use_mujoco_contacts: bool, so
         sim_cfg.physics.solver_cfg = solver_cfg
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0)
         rigid_props = [PhysxRigidBodyCfg(disable_gravity=False, linear_damping=0.5, angular_damping=0.5)]
 
         scene_cfg.object_a = RigidObjectCfg(
@@ -510,7 +510,7 @@ def test_filtered_contact_forces_and_points(device: str, use_mujoco_contacts: bo
     sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, -gravity))
 
     with build_simulation_context(sim_cfg=sim_cfg, auto_add_lighting=True) as sim:
-        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0)
 
         rigid_props = [PhysxRigidBodyCfg(disable_gravity=False, linear_damping=0.5, angular_damping=0.5)]
         scene_cfg.object_a = RigidObjectCfg(
@@ -738,7 +738,7 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
     sim_cfg = make_sim_cfg(use_mujoco_contacts=use_mujoco_contacts, device=device, gravity=(0.0, 0.0, 0.0))
 
     with build_simulation_context(sim_cfg=sim_cfg, add_lighting=True) as sim:
-        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
+        scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=1.0)
 
         scene_cfg.hand = clone(ALLEGRO_HAND_CFG)
         scene_cfg.hand.prim_path = "{ENV_REGEX_NS}/Hand"
@@ -869,7 +869,7 @@ def test_finger_contact_sensor_isolation(device: str, use_mujoco_contacts: bool,
 def _make_two_box_scene_cfg(num_envs: int) -> ContactSensorTestSceneCfg:
     """Scene with two distinct Cuboid bodies (BoxA, BoxB) per env."""
     rigid_props = [PhysxRigidBodyCfg(disable_gravity=True, linear_damping=0.0, angular_damping=0.0)]
-    scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0, lazy_sensor_update=False)
+    scene_cfg = ContactSensorTestSceneCfg(num_envs=num_envs, env_spacing=5.0)
     scene_cfg.object_a = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/BoxA",
         spawn=sim_utils.CuboidCfg(

@@ -929,7 +929,7 @@ def test_heterogeneous_mixed_deformable_rigid_scene_materializes_missing_targets
     """Materialize mixed clones and preserve environment identity in state, materials, and geometry."""
     with _ovphysx_sim_context(device="cuda:0") as sim:
         num_envs = 12
-        cfg = HeterogeneousMixedDeformableRigidSceneCfg(num_envs=num_envs, env_spacing=1.0, lazy_sensor_update=False)
+        cfg = HeterogeneousMixedDeformableRigidSceneCfg(num_envs=num_envs, env_spacing=1.0)
         scene = InteractiveScene(cfg, sim)
         plan = sim.get_clone_plan()
         source_paths = path.get_asset_prototype_paths(plan)

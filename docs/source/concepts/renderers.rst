@@ -423,15 +423,15 @@ rendering, then read each camera's output. Calling ``renderer.render()`` perform
 Pass a single path with ``renderer.render(first_path)`` or unpack a collection with ``renderer.render(*paths)``.
 OVRTX steps all registered render products together and publishes the requested cameras' observations.
 
-With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
-sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera
-batch implementation prepares the remaining due captures for submission.
+``scene.update(dt)`` advances sensor clocks and refreshes due sensors. The camera batch
+prepares the pose of every due camera before submitting any of them.
 :meth:`~isaaclab.renderers.RenderContext.render_into_cameras` groups these requests by renderer
 instance, renders each group, and reads its outputs. The context does not retain a pending-camera
 queue. Each camera retains its own update period and reset state.
 
-With lazy sensor updates, reading a camera's ``data`` refreshes only that camera's sensor buffers
-and capture timestamps. It does not refresh peer camera sensors sharing the renderer.
+Reading ``camera.data`` after a scene update reuses the cached image. With
+``CameraCfg.render_on_demand=True``, only a read requests a due capture for that camera.
+Its peers keep their own observations.
 
 Core concepts
 -------------

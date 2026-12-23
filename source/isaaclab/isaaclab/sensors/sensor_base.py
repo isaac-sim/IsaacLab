@@ -40,9 +40,9 @@ logger = logging.getLogger(__name__)
 class SensorBase(ABC):
     """The base class for implementing a sensor.
 
-    The implementation is based on lazy evaluation. Sensor buffers are refreshed through the
-    :attr:`data` property, by setting ``force_recompute=True`` in :meth:`update`, or by calling
-    :meth:`update_batch`. This avoids unnecessary computation when sensor data is not used.
+    Scene updates refresh due sensors together and :attr:`data` returns the cached observation.
+    For standalone use, :meth:`update` advances the clock and :attr:`data` refreshes pending
+    buffers. Use :meth:`update_batch` to capture compatible standalone sensors together.
 
     The sensor is updated at the specified update period. If the update period is zero, then the
     sensor is updated at every simulation step.
@@ -99,7 +99,7 @@ class SensorBase(ABC):
 
     @property
     def supports_batch_update(self) -> bool:
-        """Whether eager buffer refreshes can share work through :meth:`update_batch`.
+        """Whether buffer refreshes can share work through :meth:`update_batch`.
 
         Defaults to False. Sensors may opt in and implement ``_update_buffers_batch_impl``
         to share work with sensors that use the same batch implementation.
@@ -111,11 +111,9 @@ class SensorBase(ABC):
     def data(self) -> Any:
         """Data from the sensor.
 
-        This property is only updated when the user tries to access the data. This is done to avoid
-        unnecessary computation when the sensor data is not used.
-
-        For updating the sensor when this property is accessed, you can use the following
-        code snippet in your sensor implementation:
+        After a scene update, reads reuse the latest sample. Check for pending work to
+        support standalone sensors, on-demand cameras and explicit invalidation after
+        a reset or pose change:
 
         .. code-block:: python
 
@@ -209,13 +207,12 @@ class SensorBase(ABC):
             ],
             device=self._device,
         )
-        # Update the buffers; debug visualization refreshes lazily from its callback.
         if force_recompute:
             self._update_outdated_buffers()
 
     @staticmethod
     def update_batch(sensors: Sequence[SensorBase], dt: float) -> None:
-        """Advance batch-capable sensors and eagerly refresh their data in compatible groups.
+        """Advance batch-capable sensors and refresh their data in compatible groups.
 
         All sensors must report :attr:`supports_batch_update` as True. Calls each sensor's
         :meth:`update` once in input order with ``force_recompute=False``, then processes
@@ -313,8 +310,7 @@ class SensorBase(ABC):
         """Callback for debug visualization.
 
         This function calls the visualization objects and sets the data to visualize into them.
-        Sensor buffers are refreshed lazily, so implementations must refresh outdated buffers
-        (for example through :attr:`data`) before reading internal data.
+        Access :attr:`data` before reading internal buffers to honor pending invalidations.
         """
         raise NotImplementedError(f"Debug visualization is not implemented for {self.__class__.__name__}.")
 

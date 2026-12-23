@@ -21,7 +21,7 @@ from isaaclab.cloner import ReplicateContext
 from isaaclab.renderers.base_renderer import BaseRenderer
 from isaaclab.renderers.render_context import RenderContext
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.scene import InteractiveScene
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import Camera, SensorBase
 from isaaclab.sensors.camera.camera_data import CameraData
 from isaaclab.sim import BackendCfg, SimulationContext
@@ -380,10 +380,10 @@ def camera_batch_context(sim, monkeypatch):
     return ctx, renderer, batches
 
 
-def _camera_scene(cameras, lazy=False, **sensors):
+def _camera_scene(cameras, **sensors):
     return SimpleNamespace(
         sim=SimulationContext.instance(),
-        cfg=SimpleNamespace(lazy_sensor_update=lazy),
+        cfg=InteractiveSceneCfg(num_envs=2, env_spacing=1.0),
         _sensors={**{camera._render_data.name: camera for camera in cameras}, **sensors},
         **{
             name: {}
@@ -399,43 +399,52 @@ def _camera_scene(cameras, lazy=False, **sensors):
     )
 
 
-def test_camera_eager_updates_render_shared_batch_with_current_poses(camera_batch_context, monkeypatch):
-    """Eager scene updates batch initialized cameras and still update other sensor types."""
+def test_scene_update_batches_current_poses_by_renderer_and_caches_observations(camera_batch_context, monkeypatch):
+    """Scene updates capture initialized cameras once per renderer before any reads."""
     _, renderer, batches = camera_batch_context
+    second = renderer._sim.get_or_create_backend(OVRTXRendererCfg(class_type=_renderer))
+    second.render.side_effect = renderer.render.side_effect
+    second.read_output.side_effect = renderer.read_output.side_effect
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
     cameras[0].pose, cameras[1].pose = 1.0, 2.0
+    wrist = _CpuCamera(second, "wrist")
+    wrist.pose = 3.0
     uninitialized = _CpuCamera(renderer, "uninitialized")
     uninitialized._is_initialized = False
-    other_sensor = Mock(supports_batch_update=False)
-    scene = _camera_scene([*cameras, uninitialized], other=other_sensor)
+    scene = _camera_scene([cameras[0], wrist, cameras[1], uninitialized])
     monkeypatch.setattr(SimulationContext, "_instance", None)
 
     InteractiveScene.update(scene, 0.01)
-    assert batches == [[("wide", 1.0), ("tele", 2.0)]]
-    other_sensor.update.assert_called_once_with(0.01, force_recompute=True)
+    expected = [[("wide", 1.0), ("tele", 2.0)], [("wrist", 3.0)]]
+    assert batches == expected
+    cameras[0].pose = 4.0
     assert cameras[0].data.info["pose"] == 1.0
     assert cameras[1].data.info["pose"] == 2.0
-    assert batches == [[("wide", 1.0), ("tele", 2.0)]]
-    for camera in cameras:
+    assert wrist.data.info["pose"] == 3.0
+    assert batches == expected
+    for camera in (*cameras, wrist):
         np.testing.assert_array_equal(camera.frame.warp.numpy(), [1, 1])
         np.testing.assert_allclose(camera._timestamp_last_update.numpy(), [0.01, 0.01])
     np.testing.assert_array_equal(uninitialized.frame.warp.numpy(), [0, 0])
 
 
-def test_camera_lazy_reads_leave_peer_cameras_outdated(camera_batch_context, monkeypatch):
-    """Reading a lazy camera captures only that camera, even when a peer shares its renderer."""
+def test_on_demand_cameras_capture_independently_of_scheduled_peers(camera_batch_context, monkeypatch):
+    """Only explicitly on-demand cameras wait for a read, even on a shared renderer."""
     _, renderer, batches = camera_batch_context
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
+    for camera in cameras:
+        camera.cfg.render_on_demand = True
     cameras[0].pose, cameras[1].pose = 1.0, 2.0
-    other_sensor = Mock(supports_batch_update=False)
-    scene = _camera_scene(cameras, lazy=True, other=other_sensor)
+    scene = _camera_scene([*cameras, _CpuCamera(renderer, "scheduled")])
+    scene.cfg.lazy_sensor_update = True
+    with pytest.warns(FutureWarning, match="lazy_sensor_update"):
+        scene.cfg.validate_config()
     monkeypatch.setattr(SimulationContext, "_instance", None)
 
     InteractiveScene.update(scene, 0.01)
-    assert not batches
-    other_sensor.update.assert_called_once_with(0.01, force_recompute=False)
+    assert batches == [[("scheduled", 0.0)]]
     assert cameras[0].data.info["pose"] == 1.0
-    assert batches == [[("wide", 1.0)]]
+    assert batches == [[("scheduled", 0.0)], [("wide", 1.0)]]
     np.testing.assert_array_equal(cameras[1].frame.warp.numpy(), [0, 0])
     np.testing.assert_array_equal(cameras[1]._timestamp_last_update.numpy(), [-1.0, -1.0])
 
@@ -444,11 +453,11 @@ def test_camera_lazy_reads_leave_peer_cameras_outdated(camera_batch_context, mon
         assert camera.data.info["pose"] == camera.pose
         np.testing.assert_array_equal(camera.frame.warp.numpy(), [1, 1])
         np.testing.assert_allclose(camera._timestamp_last_update.numpy(), [0.01, 0.01])
-    assert batches == [[("wide", 1.0)], [("tele", 2.0)]]
+    assert batches == [[("scheduled", 0.0)], [("wide", 1.0)], [("tele", 2.0)]]
 
 
-def test_eager_scene_batches_multiple_sensor_families(camera_batch_context):
-    """Sensor families batch together unless an earlier update already refreshed their data."""
+def test_scene_advances_all_clocks_before_refreshing_multiple_sensor_families(camera_batch_context):
+    """A sensor can read a later peer at the current time without duplicating its capture."""
     _, renderer, camera_batches = camera_batch_context
     sensor_batches = []
 
@@ -471,7 +480,7 @@ def test_eager_scene_batches_multiple_sensor_families(camera_batch_context):
     second = InheritedSensor("second", sensor_batches)
     other = OtherSensor("other", sensor_batches)
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
-    scene = _camera_scene(cameras, observed=observed, observer=observer, first=first, other=other, second=second)
+    scene = _camera_scene(cameras, observer=observer, observed=observed, first=first, other=other, second=second)
 
     InteractiveScene.update(scene, 0.25)
 
@@ -535,10 +544,10 @@ def test_sensor_batch_rejects_unsupported_input_before_updating():
         np.testing.assert_array_equal(sensor._timestamp.numpy(), [0.0, 0.0])
 
 
-@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("on_demand", [False, True])
 @pytest.mark.parametrize("hook", ["_update_buffers_impl", "_update_outdated_buffers"])
-def test_camera_updates_preserve_custom_buffer_hooks(camera_batch_context, monkeypatch, lazy, hook):
-    """Custom camera capture hooks run in both eager and lazy scenes."""
+def test_camera_updates_preserve_custom_buffer_hooks(camera_batch_context, monkeypatch, on_demand, hook):
+    """Scheduled and on-demand cameras retain their custom capture hooks."""
     _, renderer, _ = camera_batch_context
     custom_updates = Mock()
 
@@ -551,14 +560,15 @@ def test_camera_updates_preserve_custom_buffer_hooks(camera_batch_context, monke
 
     monkeypatch.setattr(CustomCamera, hook, custom_update)
     custom = CustomCamera(renderer, "custom")
+    custom.cfg.render_on_demand = on_demand
     peer = _CpuCamera(renderer, "peer")
-    InteractiveScene.update(_camera_scene([custom, peer], lazy=lazy), 0.01)
-    assert custom_updates.call_count == (0 if lazy else 1)
+    InteractiveScene.update(_camera_scene([custom, peer]), 0.01)
+    assert custom_updates.call_count == (0 if on_demand else 1)
 
     assert custom.data.info["pose"] == 0.0
-    if lazy:
+    if on_demand:
         custom_updates.assert_called_once_with()
-        renderer.render.assert_called_once_with(custom._render_data)
+        assert renderer.render.call_args_list == [call(peer._render_data), call(custom._render_data)]
     else:
         assert renderer.render.call_args_list == [call(custom._render_data), call(peer._render_data)]
 
@@ -597,8 +607,8 @@ def test_camera_batch_respects_period_partial_reset_and_updated_pose(camera_batc
     np.testing.assert_allclose(slow._timestamp_last_update.numpy(), [1.3, 0.1])
 
 
-@pytest.mark.parametrize("lazy,async_rendering", [(False, False), (True, False), (True, True)])
-def test_camera_processors_receive_the_due_environments(camera_batch_context, lazy, async_rendering):
+@pytest.mark.parametrize("on_demand,async_rendering", [(False, False), (True, False), (False, True)])
+def test_camera_processors_receive_the_due_environments(camera_batch_context, on_demand, async_rendering):
     """Synchronous captures forward the due mask; asynchronous captures cannot identify fresh rows."""
     _, renderer, _ = camera_batch_context
     masks = []
@@ -608,10 +618,11 @@ def test_camera_processors_receive_the_due_environments(camera_batch_context, la
         )
     )
     camera = _CpuCamera(renderer, "camera", update_period=1.0, processors=[processor], async_rendering=async_rendering)
-    scene = _camera_scene([camera], lazy=lazy)
+    camera.cfg.render_on_demand = on_demand
+    scene = _camera_scene([camera])
 
     InteractiveScene.update(scene, 0.1)
-    assert camera.data.info["pose"] == 0.0  # lazy scenes capture on read
+    assert camera.data.info["pose"] == 0.0
     camera.reset(env_mask=wp.array([False, True], dtype=wp.bool, device="cpu"))
     InteractiveScene.update(scene, 0.1)
     assert camera.data.info["pose"] == 0.0
@@ -663,8 +674,8 @@ def test_failed_processor_close_still_releases_the_camera(camera_batch_context):
 
 
 @pytest.mark.parametrize("failure", ["render", "read_output"])
-def test_failed_eager_capture_can_retry_one_camera(camera_batch_context, failure):
-    """Failed captures leave timestamps outdated, and lazy retries do not capture peer cameras."""
+def test_failed_scene_capture_can_retry_one_camera(camera_batch_context, failure):
+    """Failed captures leave timestamps outdated, and retries do not capture peer cameras."""
     _, renderer, batches = camera_batch_context
     cameras = [_CpuCamera(renderer, "wide"), _CpuCamera(renderer, "tele")]
     scene = _camera_scene(cameras)

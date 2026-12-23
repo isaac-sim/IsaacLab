@@ -66,7 +66,6 @@ def create_contact_sensor_scene_cfg(
     scene_cfg = ContactSensorBenchmarkSceneCfg(
         num_envs=num_envs,
         env_spacing=env_spacing,
-        lazy_sensor_update=True,
     )
     scene_cfg.contact_sensor.history_length = history_length
     return scene_cfg

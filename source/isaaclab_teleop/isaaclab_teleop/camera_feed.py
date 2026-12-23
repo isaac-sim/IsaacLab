@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 def select_ovxr_camera_feeds(
     env_cfg: Any, names: Sequence[str], renderer_cfg: OvxrRendererCfg
 ) -> list[tuple[str, CameraCfg, XrCameraFeedCfg]]:
-    """Validate selected camera feeds and assign their shared renderer before launch.
+    """Assign selected camera feeds to the shared renderer and leave capture to the XR worker.
 
     Selection order is retained. Each name must identify a scene camera and exactly
     one enabled feed. Validation completes before any camera configuration changes.
@@ -60,6 +60,7 @@ def select_ovxr_camera_feeds(
         selected.append((name, camera, feeds[0]))
     for _name, camera, _feed in selected:
         camera.renderer_cfg = renderer_cfg
+        camera.render_on_demand = True
     return selected
 
 

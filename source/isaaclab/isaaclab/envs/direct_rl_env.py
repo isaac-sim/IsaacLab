@@ -27,7 +27,7 @@ from ..utils import index_fill_, instantiate, validate
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import VecEnvObs, VecEnvStepReturn, _apply_deprecated_viewer_cfg
+from .common import VecEnvObs, VecEnvStepReturn, _apply_deprecated_viewer_cfg, can_skip_scene_updates
 from .direct_rl_env_cfg import DirectRLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
 from .utils.video_recorder import VideoRecorder
@@ -175,15 +175,12 @@ class DirectRLEnv(gym.Env):
                 self.sim.reset()
             # update scene to pre populate data buffers for assets and sensors.
             # this is needed for the observation manager to get valid tensors for initialization.
-            # this shouldn't cause an issue since later on, users do a reset over all the environments
-            # so the lazy buffers would be reset.
             self.scene.update(dt=self.physics_dt)
         self.video_recorders: list[VideoRecorder] = [VideoRecorder(cfg, self) for cfg in self.cfg.video_recorders]
 
-        # let the physics backend know about the env decimation so it can
-        # fold the full loop into a single step() when possible
-        self.sim.backend_manager.set_decimation(self.cfg.decimation)
-        self._physics_handles_decimation = self.sim.backend_manager.handles_decimation()
+        can_decimate = can_skip_scene_updates(self.scene, self.cfg.decimation)
+        self.sim.backend_manager.set_decimation(self.cfg.decimation if can_decimate else 1)
+        self._physics_handles_decimation = can_decimate and self.sim.backend_manager.handles_decimation()
         # export after asset initialization, before startup events
         if self.cfg.scene.export_usd_path is not None:
             self.scene.export_to_usd(self.cfg.scene.export_usd_path)

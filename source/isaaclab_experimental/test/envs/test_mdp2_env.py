@@ -269,7 +269,7 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
         torch.testing.assert_close(robot_data.body_pos_w.torch[:, 0, 0], base_x, atol=1e-5, rtol=0.0)
         assert torch.equal(observations["policy"][:, :2], robot_data.joint_pos.torch)
 
-        # A seed also reseeds the MDP's streams, which the reset events draw from; the config is left as it was.
+        # A seed also reseeds the MDP's streams, which the reset events draw from.
         seeded = [env.reset(seed=7)[0]["policy"].clone() for _ in range(2)]
         assert torch.equal(seeded[0], seeded[1])
         # And on reset, they restart from it.
@@ -277,7 +277,6 @@ def test_env_follows_the_gym_interface_and_commits_resets(monkeypatch):
         expected = rng.streams(123, env.mdp.streams, NUM_ENVS, env.device)
         rng.advance(expected)  # Once by the reset
         assert torch.equal(env.state.rng.torch, expected)
-        assert cfg.scene.lazy_sensor_update
     finally:
         env.close()
 
@@ -1064,6 +1063,8 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
     cfg.episode_budget = budget
     env = MDP2RLEnv(cfg)
     try:
+        # Disabling renderer graphs for the captured step leaves the caller's cameras unchanged.
+        assert cfg.scene.camera.renderer_cfg.use_cuda_graph
         assert env.single_observation_space["cameras"]["rgb"].shape == (3, 64, 96)
         assert env.single_observation_space["image"].shape == (6, 64, 96)
         observations, _ = env.reset()

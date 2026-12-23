@@ -134,7 +134,6 @@ def main() -> None:
         scene_cfg = RayCasterBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=_ENV_SPACING,
-            lazy_sensor_update=True,
         )
         workloads = _WORKLOADS if args_cli.terrain == "all" else (args_cli.terrain,)
         pattern_cfg = patterns.GridPatternCfg(

@@ -41,6 +41,9 @@ from isaaclab_tasks.utils import PresetCfg
 from . import mdp
 from .adr_curriculum import CurriculumCfg
 
+POLICY_DT = 1 / 30
+"""Time between policy observations and actions, in seconds."""
+
 ##
 # Scene assets
 ##
@@ -583,7 +586,7 @@ class ReorientEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self):
         """Post initialization."""
         # general settings
-        self.decimation = 4  # 30 Hz
+        self.decimation = 4
         self.episode_length_s = 12.0
         self.is_finite_horizon = False
 
@@ -591,7 +594,7 @@ class ReorientEnvCfg(ManagerBasedRLEnvCfg):
         self.commands.object_pose.position_only = False
 
         # simulation settings
-        self.sim.dt = 1 / 120
+        self.sim.dt = POLICY_DT / self.decimation
         self.sim.render_interval = self.decimation
         self.sim.physics = PhysicsCfg()
         # visualizer settings

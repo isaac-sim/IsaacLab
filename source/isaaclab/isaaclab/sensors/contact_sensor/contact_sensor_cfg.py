@@ -77,9 +77,8 @@ class ContactSensorCfg(SensorBaseCfg):
     """Number of past frames to store in the sensor buffers. Defaults to 0, which means that only
     the current data is stored (no history).
 
-    A positive value updates the sensor buffers at :attr:`update_period` during scene updates,
-    including when the scene uses lazy sensor updates. This preserves physics-step contact history
-    until it is read at a later environment step.
+    A positive value retains samples taken at :attr:`update_period` between reads,
+    including when the sensor is updated outside a scene.
     """
 
     filter_prim_paths_expr: list[str] = []
