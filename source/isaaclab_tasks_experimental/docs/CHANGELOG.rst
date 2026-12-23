@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.2 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``IsaacBenchmark-Aloha-Clutter`` MDP2 environment, a contact-rich tabletop scene with camera observations for
+  benchmarking physics and rendering throughput.
+
+
 2.0.1 (2026-12-22)
 ~~~~~~~~~~~~~~~~~~
 

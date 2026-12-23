@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+6.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed support for absolute RMPflow actions in the zero agent. Use differential IK instead.
+
+
 5.10.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~~
 
