@@ -188,7 +188,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
     visited = {}
     configs = []
 
-    def visit(node, _key=None):
+    def visit(node: Any, key: Any = None) -> Any:
         if id(node) in visited:
             return visited[id(node)]
         if id(node) in replacements and replacements[id(node)] is not node:

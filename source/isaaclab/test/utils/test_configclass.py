@@ -1016,7 +1016,7 @@ def test_config_double_inheritance():
     assert cfg.i == ["a", "b"]
 
 
-def test_config_with_class_type():
+def test_config_with_class_type(monkeypatch):
     """Tests that configclass works properly with class type."""
 
     cfg = DummyClassCfg()
@@ -1034,6 +1034,10 @@ def test_config_with_class_type():
     assert cfg.class_name_3 == DummyClass
     assert cfg.class_name_4 == DummyClass
     assert cfg.b == "dummy"
+
+    monkeypatch.setattr(DummyClass, "required", MISSING, raising=False)
+    with pytest.raises(TypeError, match=r"class_name_1\.required"):
+        cfg.validate()
 
 
 @pytest.mark.parametrize("lazy", [False, True])
@@ -1126,7 +1130,7 @@ def test_nested_configclass_custom_validation(validate_cfg):
     class ChildCfg:
         value: int = 0
 
-        def __call__(self):
+        def __call__(self) -> int:
             return self.value
 
         def validate_config(self) -> None:
@@ -1148,7 +1152,7 @@ def test_nested_non_configclass_custom_validation_is_not_called():
         def __init__(self):
             self.path = MISSING
 
-        def __call__(self):
+        def __call__(self) -> str:
             return self.path
 
         def validate_config(self) -> None:
@@ -1190,7 +1194,7 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
     with pytest.raises(TypeError) as error:
         validate(cfg)
     assert "node.children.left[1]" in str(error.value)
-    assert "node.children.right[1]" in str(error.value)
+    assert "node.children.right[1]" not in str(error.value)
 
 
 def test_validation_does_not_expand_aliases_of_complete_subgraphs():
@@ -1219,8 +1223,7 @@ def test_validation_does_not_expand_aliases_of_complete_subgraphs():
     cfg.branches["missing"] = MISSING
     with pytest.raises(TypeError, match=r"branches\.missing"):
         cfg.validate()
-    # The complete sibling costs at most one validation pass and one diagnostic index pass.
-    assert leaf.reads <= 3
+    assert leaf.reads == 2
 
 
 def test_missing_fields_precede_nested_custom_validation():
@@ -1236,8 +1239,10 @@ def test_missing_fields_precede_nested_custom_validation():
         child: ChildCfg = ChildCfg()
         _required: int = MISSING
 
+    cfg = ParentCfg()
+    assert cfg.validate(prefix="env") == ["env._required"]
     with pytest.raises(TypeError, match="_required"):
-        validate(ParentCfg())
+        validate(cfg)
 
 
 # =============================================================================

@@ -334,6 +334,10 @@ def test_scene_entities_finalize_after_class_terms_are_constructed(env, playing)
     env.sim.is_playing.return_value = playing
     env = SimpleNamespace(**env._asdict(), scene=dict(robot=SimpleNamespace(joint_names=["a", "b", "c"])))
     cfg = {"term": ManagerTermBaseCfg(func=record_joint_selection_class)}
+    shared = SceneEntityCfg("robot", joint_ids=[2, 0])
+    for name in ("left", "right"):
+        cfg[name] = ManagerTermBaseCfg(func=record_joint_selection_class)
+        cfg[name].params["asset_cfg"] = shared
     manager = SimpleManager(cfg, env)
     if not playing:
         callback, _ = env.sim.backend_manager.register_callback.call_args.args
@@ -344,6 +348,9 @@ def test_scene_entities_finalize_after_class_terms_are_constructed(env, playing)
     assert isinstance(term_cfg.params["asset_cfg"].joint_ids, torch.Tensor)
     assert term_cfg.params["asset_cfg"].joint_ids.tolist() == [2, 0]
     assert cfg["term"].params == {}
+    left, right = (term.params["asset_cfg"] for _, term in manager._term_cfgs[1:])
+    assert left is right
+    assert left.joint_ids.tolist() == [2, 0]
 
 
 def test_term_defaults_are_isolated_and_explicit_values_win(env):

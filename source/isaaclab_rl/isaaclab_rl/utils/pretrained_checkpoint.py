@@ -269,7 +269,7 @@ def get_pretrained_checkpoint_backend_names(
 
     render_backends = {
         _normalize_render_backend_name(node.renderer_type)
-        for _, node in walk_config(env_cfg, children=children, seen=set())
+        for _, node in walk_config(env_cfg, children=children)
         if isinstance(node, RendererCfg)
     }
     if not render_backends:

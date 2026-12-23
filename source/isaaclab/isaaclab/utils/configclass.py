@@ -166,7 +166,7 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
-_SCALARS = (str, int, float, bool, bytes, type, type(None), type(MISSING))
+_SCALARS = (str, int, float, bool, bytes, type(None), type(MISSING))
 
 
 def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
@@ -174,6 +174,12 @@ def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
 
     Python and Warp routines are implementation references. Callable instances
     can carry configuration just like other data objects.
+
+    Args:
+        cfg: A mapping, sequence, configuration object or leaf.
+
+    Returns:
+        An iterable of key-value pairs. Leaves have no children.
     """
     if type(cfg) in _SCALARS:
         return ()
@@ -194,16 +200,26 @@ def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
 
 
 def walk_config(
-    cfg: Any, path: str = "", *, children: Callable = config_items, seen: set[int] | None = None
+    cfg: Any,
+    path: str = "",
+    *,
+    children: Callable[[Any], Iterable[tuple[Any, Any]]] = config_items,
+    every_path: bool = False,
 ) -> Iterable[tuple[str, Any]]:
     """Yield (path, value) pairs children first, skipping references back to ancestors.
 
-    Supply a shared set to visit each non-scalar identity once across roots.
-    The children function defines which fields belong to the caller.
-    """
-    visited = set() if seen is None else seen
+    Args:
+        cfg: Root configuration.
+        path: Path of the root.
+        children: Select the fields owned by the caller.
+        every_path: Follow every path to shared objects. By default each object is visited once.
 
-    def visit(node, path):
+    Returns:
+        An iterable of paths and values, including scalar leaves at each occurrence.
+    """
+    visited = set()
+
+    def visit(node: Any, path: str) -> Iterable[tuple[str, Any]]:
         key = id(node)
         if key in visited:
             return
@@ -218,7 +234,7 @@ def walk_config(
                 yield child_path, child
             else:
                 yield from visit(child, child_path)
-        if seen is None:
+        if every_path:
             visited.remove(key)
         yield path, node
 
@@ -226,7 +242,15 @@ def walk_config(
 
 
 def map_config_children(cfg: Any, transform: Callable[[Any, Any], Any]) -> Any:
-    """Apply transform(value, key) to direct children, rebuilding tuples only on change."""
+    """Replace changed children in place, rebuilding tuples only on change.
+
+    Args:
+        cfg: Configuration or container to update.
+        transform: Function accepting a child value and its key.
+
+    Returns:
+        The updated object or a replacement tuple.
+    """
     if isinstance(cfg, tuple):
         values = tuple(transform(value, i) for i, value in enumerate(cfg))
         return cfg if all(a is b for a, b in zip(cfg, values)) else values
@@ -416,49 +440,36 @@ def _add_annotation_types(cls):
     cls.__annotations__ = hints
 
 
-def _missing_paths(obj: object, prefix: str) -> list[str]:
-    """Expand aliases only along edges that can lead to a missing value."""
-    parents = {}
-
-    def index(node):
-        for key, child in config_items(node):
-            parents.setdefault(id(child), []).append(id(node))
-            yield key, child
-
-    missing = {id(node) for _, node in walk_config(obj, children=index, seen=set()) if type(node) is type(MISSING)}
-    pending = list(missing)
-    while pending:
-        for parent in parents.get(pending.pop(), ()):
-            if parent not in missing:
-                missing.add(parent)
-                pending.append(parent)
-
-    def incomplete(node):
-        return ((k, v) for k, v in config_items(node) if id(v) in missing)
-
-    return [path for path, value in walk_config(obj, prefix, children=incomplete) if type(value) is type(MISSING)]
-
-
 def _validate(obj: object, prefix: str = "") -> list[str]:
-    """Report missing fields before running configclass validation hooks, children first."""
+    """Report the first path to each incomplete object before running hooks children first.
+
+    A nonempty prefix requests a list of qualified missing paths without running hooks.
+    """
+
+    def children(node: Any) -> Iterable[tuple[Any, Any]]:
+        if isinstance(node, type):
+            return ((name, value) for name, value in vars(node).items() if not name.startswith("__"))
+        return config_items(node)
+
+    missing = []
     validators = []
-    for _, node in walk_config(obj, seen=set()):
+    for path, node in walk_config(obj, prefix, children=children):
         if type(node) is type(MISSING):
-            missing = _missing_paths(obj, prefix)
-            if prefix:
-                return missing
-            paths = "\n".join(f"  - {path}" for path in missing)
-            raise TypeError(
-                f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
-            )
-        if getattr(type(node), "validate", None) is _validate:
+            missing.append(path)
+        elif getattr(type(node), "validate", None) is _validate:
             hook = getattr(node, "validate_config", None)
             if callable(hook):
                 validators.append(hook)
 
-    if not prefix:
-        for hook in validators:
-            hook()
+    if prefix:
+        return missing
+    if missing:
+        paths = "\n".join(f"  - {path}" for path in missing)
+        raise TypeError(
+            f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
+        )
+    for hook in validators:
+        hook()
     return []
 
 
@@ -604,11 +615,35 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
     Returns:
         True if the class member should be skipped, False otherwise.
     """
-    if key.startswith("__") or key in _CONFIGCLASS_METHODS or (hints is not None and key in hints):
+    # skip dunder members
+    if key.startswith("__"):
         return True
-    if inspect.isfunction(value):
-        return not {"self", "cls"}.isdisjoint(inspect.signature(value).parameters)
-    return isinstance(value, (types.MethodType, property))
+    # skip manually-added special class functions
+    if key in _CONFIGCLASS_METHODS:
+        return True
+    # check if key is already present
+    if hints is not None and key in hints:
+        return True
+    # skip functions bounded to class
+    if inspect.isroutine(value) or isinstance(value, type):
+        # FIXME: This doesn't yet work for static methods because they are essentially seen as function types.
+        # check for class methods
+        if isinstance(value, types.MethodType):
+            return True
+
+        if "CollisionAPI" in value.__name__:
+            return False
+
+        # check for instance methods
+        signature = inspect.signature(value)
+        if "self" in signature.parameters or "cls" in signature.parameters:
+            return True
+
+    # skip property methods
+    if isinstance(value, property):
+        return True
+    # Otherwise, don't skip
+    return False
 
 
 def _return_f(f: Any) -> Callable[[], Any]:

@@ -22,6 +22,7 @@ from isaaclab_newton.physics import (
 )
 from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg, CouplerProxyCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.benchmark.capture import (
     camera_resolutions_from_env_cfg,
@@ -286,7 +287,7 @@ def test_run_config_uses_concrete_backend_configuration(
 ):
     env_cfg = SimpleNamespace(
         sim=SimpleNamespace(physics=physics_cfg),
-        camera=SimpleNamespace(renderer_cfg=SimpleNamespace(renderer_type="ovrtx")),
+        camera=SimpleNamespace(renderer_cfg=OVRTXRendererCfg()),
     )
     cfg = run_config_from_env_cfg(env_cfg)
     assert cfg.physics_backend == expected_backend

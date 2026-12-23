@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
+from .. import renderers
 from .schema import (
     CameraResolution,
     CameraResolutionValidation,
@@ -34,6 +35,9 @@ from .schema import (
     RunConfig,
     Versions,
 )
+
+# Benchmark labels are persisted in reports independently of CLI preset aliases.
+_RENDERER_NAMES = {"ovrtx": "ovrtx", "newton_warp": "newton", "newton_optix": "newton_optix"}
 
 
 def _find_value(measurements: Any, name: str, default: float = 0.0) -> float:
@@ -255,25 +259,12 @@ def _is_camera_cfg(cfg_type: type) -> bool:
     )
 
 
-def _render_config(env_cfg: object) -> tuple[str, dict[str, object]]:
-    """Discover the renderer and every camera path, retaining aliases but excluding cycles."""
-    from ..utils.configclass import config_items, walk_config
+def _camera_configs(env_cfg: object) -> dict[str, object]:
+    """Keep each camera path, even when two fields reference the same camera."""
+    from ..utils.configclass import walk_config
 
-    renderer_names = {"ovrtx": "ovrtx", "newton_warp": "newton", "newton_optix": "newton_optix"}
-    rendering = None
-    cameras = {}
-    for path, node in walk_config(env_cfg, "env"):
-        if node is None or isinstance(node, (str, bytes, int, float, bool, type)):
-            continue
-        if (renderer := getattr(node, "renderer_type", None)) and config_items(node):
-            rendering = renderer_names.get(renderer, rendering)
-        if _is_camera_cfg(type(node)):
-            cameras[path] = node
-    return rendering or "none", dict(sorted(cameras.items()))
-
-
-def _camera_resolutions(cameras: dict[str, object]) -> dict[str, CameraResolution]:
-    return {path: size for path, cfg in cameras.items() if (size := _camera_resolution(cfg)) is not None}
+    cameras = {path: node for path, node in walk_config(env_cfg, "env", every_path=True) if _is_camera_cfg(type(node))}
+    return dict(sorted(cameras.items()))
 
 
 def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResolution]:
@@ -286,8 +277,9 @@ def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResoluti
         Dimensions keyed by camera config path, rooted at ``env``. These values
         describe configuration, not observed image output sizes.
     """
-    _, cameras = _render_config(env_cfg)
-    return _camera_resolutions(cameras)
+    return {
+        path: size for path, cfg in _camera_configs(env_cfg).items() if (size := _camera_resolution(cfg)) is not None
+    }
 
 
 def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> CameraResolutionValidation:
@@ -312,7 +304,7 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
     from ..cloner.cloner_cfg import expand_env_regex_ns
 
     env = env.unwrapped
-    _, configs = _render_config(env.cfg)
+    configs = _camera_configs(env.cfg)
     # Multiple ray cameras can share a mount. Prefer the scene key over the prim path.
     scene_cameras = {}
     for name, sensor in env.scene.sensors.items():
@@ -378,6 +370,8 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     Raises:
         ValueError: If the config does not contain a supported concrete physics backend.
     """
+    from ..utils.configclass import walk_config
+
     # Config identities keep this lookup independent of optional simulator imports.
     # Ordering preserves the existing Kamino-before-MJWarp primary backend label.
     physics_names = {
@@ -430,13 +424,16 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
         raise ValueError(f"Unsupported concrete physics config: {type(physics_cfg).__name__}.")
     physics = next(name for name in physics_names.values() if name in solvers)
 
-    rendering, cameras = _render_config(env_cfg)
+    rendering = "none"
+    for _, node in walk_config(env_cfg):
+        if isinstance(node, renderers.RendererCfg):
+            rendering = _RENDERER_NAMES.get(node.renderer_type, rendering)
     return RunConfig(
         physics_backend=physics,
         rendering_backend=rendering,
         physics_solvers=sorted(solvers),
         physics_coupling=coupling,
-        camera_resolutions=_camera_resolutions(cameras),
+        camera_resolutions=camera_resolutions_from_env_cfg(env_cfg),
     )
 
 

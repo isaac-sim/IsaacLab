@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import inspect
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
@@ -145,8 +145,7 @@ class ManagerBase(ABC):
         """
         self.cfg = copy.deepcopy(cfg)
         self._env = env
-        self._scene_entity_cfgs: list[SceneEntityCfg] = []
-        self._resolved: set[int] = set()
+        self._scene_entity_cfgs: dict[int, SceneEntityCfg] = {}
         self._pending_terms: list[tuple[str, ManagerTermBaseCfg]] | None = None
         if not env.sim.is_playing():
             self._pending_terms = []
@@ -330,7 +329,7 @@ class ManagerBase(ABC):
     def _process_term_cfg_at_play(self, term_name: str, term_cfg: ManagerTermBaseCfg):
         """Resolve manager-owned fields before constructing their enclosing class terms."""
 
-        def children(node):
+        def children(node: Any) -> Iterable[tuple[Any, Any]]:
             if isinstance(node, (ManagerTermBaseCfg, TensorProcessorCfg)):
                 if node is not term_cfg:
                     if isinstance(node.func, str):
@@ -340,22 +339,21 @@ class ManagerBase(ABC):
                 return ((f.name, getattr(node, f.name)) for f in fields(node) if f.name != "func")
             return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
 
-        for path, node in walk_config(term_cfg, term_name, children=children, seen=self._resolved):
-            if isinstance(node, SceneEntityCfg):
+        for path, node in walk_config(term_cfg, term_name, children=children):
+            if isinstance(node, SceneEntityCfg) and id(node) not in self._scene_entity_cfgs:
                 try:
                     node.resolve(self._env.scene)
                 except ValueError as e:
                     raise ValueError(f"Error while parsing '{path}'. {e}") from e
-                self._scene_entity_cfgs.append(node)
+                self._scene_entity_cfgs[id(node)] = node
             elif isinstance(node, ManagerTermBaseCfg) and inspect.isclass(node.func):
                 node.func = node.func(cfg=node, env=self._env)
 
     def _finalize_scene_entities(self) -> None:
         """Keep host selections available until every class term has been constructed."""
-        for scene_entity_cfg in self._scene_entity_cfgs:
+        for scene_entity_cfg in self._scene_entity_cfgs.values():
             scene_entity_cfg.finalize(self.device)
         self._scene_entity_cfgs.clear()
-        self._resolved.clear()
 
 
 def _populate_term_defaults(func: Callable, params: dict[str, Any]) -> Mapping[str, inspect.Parameter]:
