@@ -145,31 +145,39 @@ underlying contact formulation, see the `MuJoCo contact documentation
 Keep grippers from closing through light objects
 ------------------------------------------------
 
-MuJoCo contacts soften as the force on a body grows relative to its mass. With the default settings, a gripper
-with 15 N and small fingers sinks 1 mm into each side of a 200 g block, 2 mm into 50 g, and 7 mm into 10 g. It
-closes completely through a 16 mm wide block of 2.3 g. The simulation reports nothing, and the block still rises
-with the gripper, so a success check that looks at its height counts a grasp.
+MuJoCo contacts soften as the force on a body grows relative to its mass. With the default contact settings and a
+friction of 1, a gripper with 15 N and small fingers sinks 1 mm into each side of a 200 g block, 2 mm into 50 g,
+and 7 mm into 10 g. It closes completely through a 16 mm wide block of 2.3 g. The simulation reports nothing, and
+the block still rises with the gripper, so a success check that looks at its height counts a grasp.
 
-Choose the contact settings of a gripped object from its mass and the largest gripper force:
+Choose the contact settings of a gripped object from its mass and the largest gripper force. With a pyramidal cone,
+the depth also depends on friction, so pass the ``cone`` and ``impratio`` of your solver and the larger friction of
+the object and the gripper:
 
 .. code-block:: python
 
     from isaaclab_newton.sim.schemas import mujoco_collision_cfg_for_load
 
     import isaaclab.sim as sim_utils
+    from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 
     block = sim_utils.CuboidCfg(
         size=(0.032, 0.016, 0.020),
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.0023),
+        rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg()],
+        mass_props=sim_utils.MassCfg(mass=0.0023),
+        physics_material=UsdPhysicsRigidBodyMaterialCfg(static_friction=1.0, dynamic_friction=1.0),
         collision_props=[
             sim_utils.UsdPhysicsCollisionCfg(),
-            mujoco_collision_cfg_for_load(mass=0.0023, force=15.0, max_depth=0.0008),
+            mujoco_collision_cfg_for_load(
+                mass=0.0023, force=15.0, max_depth=0.0008, friction=1.0, cone="pyramidal", impratio=1.0
+            ),
         ],
     )
 
-The settings apply to every contact of the object, with both contact pipelines. For heavy objects the function
-returns MuJoCo's default impedance. Compare the opening of the closed gripper with the width of the object to
-find grasps that still fail.
+The function works with both contact pipelines and changes nothing for objects that are heavy enough. Otherwise it
+raises the contact priority of the object, so the object's friction applies in its contacts instead of the larger
+friction of the two bodies. Colliders with a higher priority keep their own settings. Compare the opening of the
+closed gripper with the width of the object to find grasps that still fail.
 
 Choose the contact pipeline
 ---------------------------

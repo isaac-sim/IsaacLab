@@ -28,6 +28,125 @@ from isaaclab.sim.spawners.materials.physics_materials_cfg import RigidBodyMater
 from isaaclab.utils import configclass
 
 
+def mujoco_collision_cfg_for_load(
+    mass: float,
+    force: float,
+    max_depth: float,
+    *,
+    friction: float = 1.0,
+    cone: Literal["pyramidal", "elliptic"] = "pyramidal",
+    impratio: float = 1.0,
+    stiffness: float = 2.5e3,
+    num_contacts: int = 4,
+) -> MujocoCollisionCfg:
+    """Return contact settings that limit how far a force sinks into a light body.
+
+    Use it on objects that a robot grips. With the default settings, a 15 N gripper closes right through an object of
+    a few grams, and the object can still be carried along as if it had been grasped. The limit follows
+    :func:`predict_contact_depth`, so the depth exceeds it if the fingers are not much heavier than the object.
+
+    .. note::
+        Stiffer settings come with a contact priority of 1, because MuJoCo otherwise averages them with those of the
+        other body. In contacts with bodies of a lower priority, the friction of the object then applies instead of
+        the larger friction of the two. Bodies of a higher priority keep their own settings.
+
+    Args:
+        mass: Mass of the object [kg].
+        force: Largest force that presses on it, such as the largest force of the gripper [N].
+        max_depth: Depth to stay near or below on each side of the object [m], for example 5 % of its thickness.
+        friction: Largest sliding friction of the object and the bodies that press on it. Only matters for a pyramidal
+            cone.
+        cone: Friction cone of the solver, :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.cone`.
+        impratio: Impedance ratio of the solver, :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.impratio`. Only
+            matters for a pyramidal cone.
+        stiffness: Contact stiffness of the shape, :attr:`~isaaclab_newton.physics.NewtonShapeCfg.ke`.
+        num_contacts: Number of contact points that share the force.
+
+    Returns:
+        A fragment for the object's ``collision_props``. It changes nothing if the default settings are stiff enough.
+
+    Raises:
+        ValueError: If an argument is not positive and finite, or if the depth needs an impedance above MuJoCo's limit
+            of 0.9999.
+    """
+
+    def depth(impedance: float) -> float:
+        return predict_contact_depth(
+            mass,
+            force,
+            impedance=impedance,
+            friction=friction,
+            cone=cone,
+            impratio=impratio,
+            stiffness=stiffness,
+            num_contacts=num_contacts,
+        )
+
+    if not (math.isfinite(max_depth) and max_depth > 0.0):
+        raise ValueError(f"The depth must be positive and finite, but is {max_depth}.")
+    # The default impedance rises from 0.9 to 0.95 over the first millimeter.
+    if depth(0.9) <= max_depth:
+        return MujocoCollisionCfg()
+    impedance = max(0.95, 1.0 - max_depth / depth(0.0))
+    if impedance > 0.9999:
+        raise ValueError(
+            f"A force of {force:g} N sinks at least {1.0e3 * depth(0.9999):.2g} mm into a body of {1.0e3 * mass:g} g."
+            " Accept a larger depth, limit the force, or raise the contact stiffness."
+        )
+    return MujocoCollisionCfg(solimp=(impedance, impedance, 0.001, 0.5, 2.0), priority=1)
+
+
+def predict_contact_depth(
+    mass: float,
+    force: float,
+    *,
+    impedance: float = 0.95,
+    friction: float = 1.0,
+    cone: Literal["pyramidal", "elliptic"] = "pyramidal",
+    impratio: float = 1.0,
+    stiffness: float = 2.5e3,
+    num_contacts: int = 4,
+) -> float:
+    """Predict how far a resting force sinks into a light body with MuJoCo's soft contacts.
+
+    MuJoCo scales the softness of a contact by the inverse mass of the bodies it joins, so the depth grows with the
+    ratio of force to mass:
+
+    .. math::
+
+        depth = c \\cdot \\frac{force}{num\\_contacts} \\cdot \\frac{1 - impedance}{mass \\cdot stiffness}
+
+    The factor :math:`c` is 1 for an elliptic friction cone. For a pyramidal cone with friction in the two sliding
+    directions, MuJoCo's default, it is :math:`friction^2 (1 + friction^2) / (2 \\cdot impratio)`.
+
+    The prediction holds for depths above the width of the impedance curve, 1 mm by default, and for a second body
+    that is much heavier than the first. A light second body, such as a small finger, adds to the depth.
+
+    Args:
+        mass: Mass of the lighter body [kg].
+        force: Force that presses on it, such as the largest force of a gripper [N].
+        impedance: Largest contact impedance, the second entry of :attr:`MujocoCollisionCfg.solimp`.
+        friction: Sliding friction of the contact. Only matters for a pyramidal cone.
+        cone: Friction cone of the solver, :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.cone`.
+        impratio: Impedance ratio of the solver, :attr:`~isaaclab_newton.physics.MJWarpSolverCfg.impratio`. Only
+            matters for a pyramidal cone.
+        stiffness: Contact stiffness of the shape, :attr:`~isaaclab_newton.physics.NewtonShapeCfg.ke`.
+        num_contacts: Number of contact points that share the force.
+
+    Returns:
+        The depth on each side of the body [m].
+
+    Raises:
+        ValueError: If an argument is not positive and finite, or if the cone is unknown.
+    """
+    if not all(math.isfinite(v) and v > 0 for v in (mass, force, friction, impratio, stiffness, num_contacts)):
+        raise ValueError("Mass, force, friction, impratio, stiffness and num_contacts must be positive and finite.")
+    if cone not in ("pyramidal", "elliptic"):
+        raise ValueError(f"The friction cone must be 'pyramidal' or 'elliptic', but is '{cone}'.")
+    factor = 1.0 if cone == "elliptic" else friction**2 * (1.0 + friction**2) / (2.0 * impratio)
+    return factor * force / num_contacts * (1.0 - impedance) / (mass * stiffness)
+
+
 @deprecated_schema_cfg("[UsdPhysicsRigidBodyCfg(...), PhysxRigidBodyCfg(...)]")
 @configclass
 class NewtonRigidBodyPropertiesCfg(RigidBodyBaseCfg):
@@ -333,69 +452,6 @@ class MujocoCollisionCfg(CollisionFragment):
     In non-positive direct format, they are ``(-stiffness [s^-2], -damping [s^-1])``. Written to
     ``mjc:solref`` as a two-element array.
     """
-
-
-def predict_contact_depth(
-    mass: float, force: float, impedance: float = 0.95, stiffness: float = 2.5e3, num_contacts: int = 4
-) -> float:
-    """Predict how far a resting force sinks into a light body with MuJoCo's soft contacts.
-
-    MuJoCo scales the softness of a contact by the inverse mass of the bodies it joins, so the depth grows with the
-    ratio of force to mass:
-
-    .. math::
-
-        depth = \\frac{force}{num\\_contacts} \\cdot \\frac{1 - impedance}{mass \\cdot stiffness}
-
-    The prediction holds for depths above the width of the impedance curve, 1 mm by default, and for a second body
-    that is much heavier than the first. A light second body, such as a small finger, adds to the depth.
-
-    Args:
-        mass: Mass of the lighter body [kg].
-        force: Force that presses on it, such as the largest force of a gripper [N].
-        impedance: Largest contact impedance, the second entry of :attr:`MujocoCollisionCfg.solimp`.
-        stiffness: Contact stiffness of the shape, :attr:`~isaaclab_newton.physics.NewtonShapeCfg.ke`.
-        num_contacts: Number of contact points that share the force.
-
-    Returns:
-        The depth on each side of the body [m].
-    """
-    return force / num_contacts * (1.0 - impedance) / (mass * stiffness)
-
-
-def mujoco_collision_cfg_for_load(
-    mass: float, force: float, max_depth: float, stiffness: float = 2.5e3, num_contacts: int = 4
-) -> MujocoCollisionCfg:
-    """Return contact settings that limit how far a force sinks into a light body.
-
-    Use it on objects that a robot grips. With the default settings, a 15 N gripper closes right through an object of
-    a few grams, and the object can still be carried along as if it had been grasped. The limit follows
-    :func:`predict_contact_depth`, so it is approximate if the gripper's fingers are about as light as the object.
-
-    Args:
-        mass: Mass of the object [kg].
-        force: Largest force that presses on it, such as the largest force of the gripper [N].
-        max_depth: Depth to stay near or below on each side of the object [m], for example 5 % of its thickness.
-        stiffness: Contact stiffness of the shape, :attr:`~isaaclab_newton.physics.NewtonShapeCfg.ke`.
-        num_contacts: Number of contact points that share the force.
-
-    Returns:
-        A fragment for the object's ``collision_props``. Its impedance is never below the default 0.95, and its
-        priority makes it apply to every contact of the object.
-
-    Raises:
-        ValueError: If an argument is not positive, or the depth needs an impedance above MuJoCo's limit of 0.9999.
-    """
-    if min(mass, force, max_depth, stiffness, num_contacts) <= 0:
-        raise ValueError("Mass, force, depth, stiffness and number of contacts must be positive.")
-    impedance = max(0.95, 1.0 - max_depth / predict_contact_depth(mass, force, 0.0, stiffness, num_contacts))
-    if impedance > 0.9999:
-        depth = predict_contact_depth(mass, force, 0.9999, stiffness, num_contacts)
-        raise ValueError(
-            f"A force of {force:g} N sinks at least {1.0e3 * depth:.2g} mm into a body of {1.0e3 * mass:g} g."
-            " Accept a larger depth, limit the force, or raise the contact stiffness."
-        )
-    return MujocoCollisionCfg(solimp=(impedance, impedance, 0.001, 0.5, 2.0), priority=1)
 
 
 @configclass
