@@ -218,7 +218,7 @@ To submit a job, use the ``osmo`` CLI:
       --set args="--task Isaac-Reorient-KukaAllegro --num_envs 4096"
 
 .. _Singularity: https://docs.sylabs.io/guides/2.6/user-guide/index.html
-.. _ETH Zurich Euler: https://www.gdc-docs.ethz.ch/EulerManual/site/overview/
+.. _ETH Zurich Euler: https://docs.hpc.ethz.ch/
 .. _PBS Official Site: https://openpbs.org/
 .. _apptainer: https://apptainer.org/
 .. _documentation: https://www.apptainer.org/docs/admin/main/installation.html#install-ubuntu-packages
