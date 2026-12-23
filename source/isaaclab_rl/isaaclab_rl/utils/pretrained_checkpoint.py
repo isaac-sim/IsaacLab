@@ -262,9 +262,10 @@ def get_pretrained_checkpoint_backend_names(
         # Streaming-camera renderers do not produce policy observations.
         if isinstance(node, (VisualizerCfg, RendererCfg)):
             return ()
-        if dataclasses.is_dataclass(node) or isinstance(node, (dict, list, tuple)):
-            return config_items(node)
-        return ()
+        # Launchers can attach viewer cameras to the scene after the task is configured.
+        if dataclasses.is_dataclass(node) and not isinstance(node, type):
+            return ((f.name, getattr(node, f.name)) for f in dataclasses.fields(node))
+        return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
 
     render_backends = {
         _normalize_render_backend_name(node.renderer_type)
