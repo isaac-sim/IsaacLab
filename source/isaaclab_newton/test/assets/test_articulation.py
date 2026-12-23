@@ -1984,7 +1984,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
       trigger before ``eval_jacobian``, ``eval_mass_matrix`` and the RNEA pass);
     * the link-origin Jacobian contract: ``J · q_dot`` must encode the link-origin twist
       ``v_origin = v_com - omega x (R · body_com_pos_b)``, which the IsaacLab task-space
-      controllers (IK / OSC / RMPFlow) rely on. Newton's ``eval_jacobian`` natively produces
+      controllers (IK / OSC) rely on. Newton's ``eval_jacobian`` natively produces
       COM-referenced rows, so the ground truth reads Newton's per-body twist directly from the
       ArticulationView state. The fixed island's links carry center-of-mass offsets.
     """

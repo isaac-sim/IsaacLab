@@ -30,7 +30,7 @@ from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place import mdp as place_mdp
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 from isaaclab_tasks.utils import PresetCfg, preset
 
 ##
@@ -72,7 +72,7 @@ class EventCfgPlaceToy2Box:
     reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
 
     init_toy_position = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {
@@ -85,7 +85,7 @@ class EventCfgPlaceToy2Box:
         },
     )
     init_box_position = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {

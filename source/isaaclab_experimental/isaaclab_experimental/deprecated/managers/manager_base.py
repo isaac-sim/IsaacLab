@@ -33,9 +33,6 @@ from isaaclab_experimental.deprecated.utils.warp import is_warp_capturable
 
 from .scene_entity_cfg import SceneEntityCfg
 
-# import omni.timeline
-
-
 if TYPE_CHECKING:
     import torch
 

@@ -18,9 +18,8 @@ from isaaclab.utils import clone, configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.visualizers import VisualizerCfg
 
-from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import (
     ObservationsCfg,
     StackEnvCfg,
@@ -34,82 +33,6 @@ from isaaclab.markers.config import FRAME_MARKER_CFG  # isort: skip
 from isaaclab_assets.robots.galbot import GALBOT_ONE_CHARLIE_CFG  # isort: skip
 
 
-def _build_se3_abs_gripper_pipeline(hand_side="left"):
-    """Build an Isaac Capture Se3Abs + Gripper pipeline for single-arm manipulator teleoperation.
-
-    Creates a Se3AbsRetargeter for end-effector absolute pose tracking and
-    a GripperRetargeter for pinch-based gripper control from hand tracking data.
-    All outputs are flattened into a single 8D action tensor via TensorReorderer.
-    """
-    from isaacteleop.retargeters import (
-        GripperRetargeter,
-        GripperRetargeterConfig,
-        Se3AbsRetargeter,
-        Se3RetargeterConfig,
-        TensorReorderer,
-    )
-    from isaacteleop.retargeting_engine.deviceio_source_nodes import ControllersSource, HandsSource
-    from isaacteleop.retargeting_engine.interface import OutputCombiner, ValueInput
-    from isaacteleop.retargeting_engine.tensor_types import TransformMatrix
-
-    controllers = ControllersSource(name="controllers")
-    hands = HandsSource(name="hands")
-    transform_input = ValueInput("world_T_anchor", TransformMatrix())
-    transformed_hands = hands.transformed(transform_input.output(ValueInput.VALUE))
-
-    hand_key = HandsSource.LEFT if hand_side == "left" else HandsSource.RIGHT
-
-    # SE3 Absolute Pose Retargeter
-    se3_cfg = Se3RetargeterConfig(
-        input_device=hand_key,
-        zero_out_xy_rotation=True,
-        use_wrist_rotation=False,
-        use_wrist_position=True,
-        target_offset_roll=0.0,
-        target_offset_pitch=0.0,
-        target_offset_yaw=0.0,
-    )
-    se3 = Se3AbsRetargeter(se3_cfg, name="ee_pose")
-    connected_se3 = se3.connect({hand_key: transformed_hands.output(hand_key)})
-
-    # Gripper Retargeter (pinch-based)
-    gripper_cfg = GripperRetargeterConfig(hand_side=hand_side)
-    gripper = GripperRetargeter(gripper_cfg, name="gripper")
-    controller_key = ControllersSource.LEFT if hand_side == "left" else ControllersSource.RIGHT
-    connected_gripper = gripper.connect(
-        {
-            f"hand_{hand_side}": hands.output(hand_key),
-            f"controller_{hand_side}": controllers.output(controller_key),
-        }
-    )
-
-    # TensorReorderer: flatten into an 8D action tensor [ee_pose(7), gripper(1)]
-    ee_elements = ["pos_x", "pos_y", "pos_z", "quat_x", "quat_y", "quat_z", "quat_w"]
-    gripper_elements = ["gripper_cmd"]
-
-    reorderer = TensorReorderer(
-        input_config={
-            "ee_pose": ee_elements,
-            "gripper": gripper_elements,
-        },
-        output_order=ee_elements + gripper_elements,
-        name="action_reorderer",
-        input_types={
-            "ee_pose": "array",
-            "gripper": "scalar",
-        },
-    )
-    connected_reorderer = reorderer.connect(
-        {
-            "ee_pose": connected_se3.output("ee_pose"),
-            "gripper": connected_gripper.output("gripper_command"),
-        }
-    )
-
-    pipeline = OutputCombiner({"action": connected_reorderer.output("output")})
-    return pipeline
-
-
 @configclass
 class EventCfg:
     """Configuration for events."""
@@ -117,7 +40,7 @@ class EventCfg:
     reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
 
     randomize_cube_positions = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {
@@ -234,7 +157,9 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
     def __post_init__(self):
         # post init of parent
         super().__post_init__()
-        # MDP settings
+        self.sim.dt = 1 / 60
+        self.sim.render_interval = 6
+        self.decimation = 3
 
         # visualizer camera settings
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(1.8, 0.0, 1.8), lookat=(0.3, 0.0, 0.8))
@@ -315,10 +240,6 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
             ),
         )
 
-        # Set actions for the specific robot type (galbot)
-        self.actions.arm_action = mdp.JointPositionActionCfg(
-            asset_name="robot", joint_names=["left_arm_joint.*"], scale=0.5, use_default_offset=True
-        )
         # Enable Parallel Gripper
         self.actions.gripper_action = mdp.BinaryJointPositionActionCfg(
             asset_name="robot",
@@ -394,13 +315,3 @@ class GalbotLeftArmCubeStackEnvCfg(StackEnvCfg):
                 ),
             ],
         )
-
-        # Isaac Capture-based teleoperation pipeline (left hand)
-        if ISAACLAB_TELEOP_AVAILABLE:
-            from isaaclab_teleop import IsaacTeleopCfg
-
-            self.isaac_teleop = IsaacTeleopCfg(
-                pipeline_builder=lambda: _build_se3_abs_gripper_pipeline(hand_side="left"),
-                sim_device=self.sim.device,
-                **({"xr_cfg": self.xr} if self.xr is not None else {}),
-            )

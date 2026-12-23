@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
 import torch
 
 import isaaclab.utils.math as PoseUtils
@@ -14,20 +16,13 @@ from .galbot_stack_ik_rel_mimic_env import IKGalbotCubeStackRelMimicEnv
 class IKGalbotCubeStackAbsMimicEnv(IKGalbotCubeStackRelMimicEnv):
     """Generate absolute IK targets with the same motion limits as the relative task."""
 
-    def target_eef_pose_to_action(
-        self,
-        target_eef_pose_dict: dict[str, torch.Tensor],
-        gripper_action_dict: dict[str, torch.Tensor],
-        action_noise_dict: dict[str, float | torch.Tensor] | None = None,
-        env_id: int = 0,
+    def _pose_command(
+        self, current: torch.Tensor, target: torch.Tensor, noise: float | torch.Tensor | None, env_id: int
     ) -> torch.Tensor:
-        """Apply the bounded motion to the measured pose, keeping the commanded quaternion normalized."""
-        delta = super().target_eef_pose_to_action(
-            target_eef_pose_dict, gripper_action_dict, action_noise_dict=action_noise_dict, env_id=env_id
-        )
-        pose = self.get_robot_eef_pose(next(iter(target_eef_pose_dict)), env_ids=[env_id])
-        pos, rot = PoseUtils.unmake_pose(pose)
-        pos, quat = PoseUtils.apply_delta_pose(pos, PoseUtils.quat_from_matrix(rot), delta[None, :6])
-        return torch.cat((pos[0], quat[0], delta[-1:]), dim=-1)
+        """Apply the same bounded motion to the measured pose for absolute IK."""
+        delta = super()._pose_command(current, target, noise, env_id)
+        pos, rot = PoseUtils.unmake_pose(current[None])
+        pos, quat = PoseUtils.apply_delta_pose(pos, PoseUtils.quat_from_matrix(rot), delta[None])
+        return torch.cat((pos[0], quat[0]))
 
     action_to_target_eef_pose = FrankaCubeStackIKAbsMimicEnv.action_to_target_eef_pose

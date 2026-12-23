@@ -226,13 +226,13 @@ EVENTS = {
         params={"mass_distribution_params": (0.95, 1.05), "operation": "scale"},
     ),
     "reset_base": replace(
-        base["reset_base"],
+        base.reset_base,
         params={
             "pose_range": ((-0.5, 0.5), (-0.5, 0.5), (-0.005, 0.005), (0.0, 0.0), (0.0, 0.0), (-3.14, 3.14)),
             "velocity_range": ((0.0, 0.0),) * 6,
         },
     ),
-    "reset_robot_joints": replace(base["reset_robot_joints"], params={"offset": ((0.0, 0.0), (0.0, 0.0))}),
+    "reset_robot_joints": replace(base.reset_robot_joints, params={"offset": ((0.0, 0.0), (0.0, 0.0))}),
     "randomize_com": _com(trunk, max_offset=0.015),
     "randomize_head_com": _com(robot.bodies("neck", "neck_pitch(_[0-9]+)?", "yaw_roll_motion", "jaw_soft")),
     "randomize_joint_friction": mdp2.Event(mdp2.Term(torch=microduck.friction, random=True), inputs={"robot": robot}),
@@ -242,7 +242,7 @@ EVENTS = {
         params={"armature_distribution_params": (0.9, 1.1), "operation": "scale"},
     ),
     "push_robot": replace(
-        base["push_robot"],
+        base.push_robot,
         interval_range_s=(3.0, 6.0),
         params={"velocity_range": ((-0.3, 0.3), (-0.3, 0.3)) + ((0.0, 0.0),) * 4},
     ),
