@@ -22,7 +22,7 @@ class NavigationLidarPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 32
     max_iterations = 400
     save_interval = 25
-    experiment_name = "warehouse_lidar"
+    experiment_name = "nova_carter_lidar_legacy"
     obs_groups = {"actor": ["policy"], "critic": ["policy"]}
     actor = _ACTOR_CFG
     critic = RslRlMLPModelCfg(
@@ -50,5 +50,6 @@ class NavigationLidarPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 class BoundedSpeedPPORunnerCfg(NavigationLidarPPORunnerCfg):
     """Train a scan-only warehouse policy with a forward speed mean in the drive's range."""
 
-    experiment_name = "warehouse_lidar_bounded"
+    # Keep checkpoint selectors from silently picking a policy trained with the kinematic base.
+    experiment_name = "nova_carter_lidar"
     actor = replace(_ACTOR_CFG, class_name=f"{__package__}.models:BoundedSpeedActor")

@@ -115,11 +115,23 @@ publishes a complete scan.
 Navigate a warehouse with lidar
 -------------------------------
 
-In ``IsaacContrib-Navigation-Lidar``, a mobile base steers around six staggered obstacles
-between storage racks. The roof-mounted lidar moves with the base. Both the scripted
-controller and the trainable policy use only the latest horizontal scan, with no map or
-waypoints. Run the commands below from the repository root on a CUDA device with OvPhysX
-and OvRTX.
+In ``IsaacContrib-Navigation-Lidar``, NVIDIA's `Nova Carter`_ drives 22 m between two
+rack rows, steering around four pallet loads and two concrete barriers. The scripted
+controller and the trainable policy each use only the latest horizontal lidar scan,
+with no map or waypoints. Run the commands below from the repository root on a CUDA
+device with OvPhysX and OvRTX.
+
+On first use, Isaac Lab downloads the robot and its dependencies from the Isaac Sim 6.3
+catalog. The scenery uses three SimReady assets:
+NVIDIA's `bulk storage rack A03`_ (2026.10.09) and `sealed cardboard carton A01`_
+(2026.10.08), and NdotLight's `concrete barrier`_ (2026.11.10). All three are licensed
+under `CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/>`__.
+
+To use a :ref:`local mirror <manage-asset-downloads>`, set ``ISAACSIM_ASSET_ROOT`` to the
+versioned root (for example, ``/path/to/Assets/Isaac/6.3``) before starting Python.
+Keep ``Isaac/Robots/NVIDIA/NovaCarter/``, the ground plane under ``Isaac/IsaacLab/Environments/Grid/``
+and the versioned ``Isaac/SimReady/`` directories for the scenery. Preserve all referenced
+layers, materials and textures at their original relative paths.
 
 Run the scripted controller
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -133,8 +145,15 @@ lidar hits. The robot starts a new pass when it reaches the loading bay.
    uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1 --num_steps 1200 --viz newton --real-time
 
 .. image:: /source/_static/environment-previews/warehouse_lidar.jpg
-   :alt: A mobile base passing a pallet with lidar hits on the warehouse racks and barriers.
+   :alt: Nova Carter passing a pallet, with red lidar hits on the racks and striped concrete barrier.
    :width: 100%
+
+The robot's ``Sensors=None`` USD variant keeps the tower housing. The task mounts one
+``OVRTXLidarCfg`` on ``chassis_link``, centered over the XT-32 tower, 0.2317 m behind the
+drive axle and 0.57 m above the chassis origin. This clears the housing. For example, the
+first pallet starts at x = 2.6 m, so the forward ray at reset measures about 2.83 m.
+Rack kick plates, wooden sheets between carton layers and the height of the barrier curbs
+keep the scan from passing through gaps.
 
 Each control step produces one sensor-frame scan per environment. The ``policy`` tensor has
 shape ``(num_envs, 360)`` and holds distances in meters, one per degree of azimuth starting
@@ -142,9 +161,15 @@ straight ahead. A miss stays invalid in the point cloud but gives the controller
 space, the sensor's maximum range. Keep ``instant_lidar=True`` and the full, ordered scan
 when overriding sensor settings.
 
-The controller slows down near obstacles. If a close hit blocks every candidate path, it
-can pivot toward the more open side. The task checks a 0.42 m radius around the base against
-the rack and obstacle footprints instead of relying on physics contacts with the visual meshes.
+``GapFollower`` scores paths from the axle, accounting for the scanner offset. It slows
+near obstacles and can pivot toward the more open side. At 30 Hz, the drive converts
+forward speed and yaw rate into velocity targets for the two drive wheels. The casters
+roll and swivel passively. OvPhysX advances four 120 Hz steps per command.
+
+``NavigationLidarEnvCfg.scene`` defines both the scaled SimReady visuals and one static
+box collider per rack row, pallet load and barrier. A contact with any of these eight
+boxes during any physics step ends the episode. The contact filter excludes the floor
+and the robot's own links. Contact forces are not policy inputs.
 
 Run a short headless check with two robots. The script reports the front, left, and right
 ranges and the resulting speed and turn commands for robot zero:
@@ -169,8 +194,9 @@ than a stop. The second output is the mean yaw rate in rad/s. During training, P
 around these means and the drive enforces the physical limits. The scripted controller still
 sends speed and yaw rate directly.
 
-PPO learns without demonstrations. The task rewards net progress along the aisle over each
-control step. Stopping or spinning in place costs 0.2 reward per second. This cost decreases
+PPO learns without demonstrations. The task rewards the drive axle's measured displacement
+along the aisle, so spinning the wheels without moving earns no progress. Stopping or
+spinning in place costs 0.2 reward per second. This cost decreases
 linearly to zero at 0.2 m/s of progress and does not apply on a termination.
 Collisions and aisle departures incur penalties even on the last allowed step. A timeout
 alone incurs no failure penalty. Reaching the 22 m bay earns a one-time **+10** bonus unless
@@ -185,10 +211,12 @@ The second example uses 512 environments and opens the Newton viewer.
    uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar
    uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar --num_envs 512 --max_iterations 400 --viz newton
 
-Checkpoints and TensorBoard logs go under ``logs/rsl_rl/warehouse_lidar_bounded/``.
-Replace ``latest`` with the path to a run's ``model_399.pt`` to evaluate its final policy.
-For older checkpoints with an unbounded speed mean, supply ``--agent legacy`` and an explicit
-checkpoint path under ``logs/rsl_rl/warehouse_lidar/``.
+Checkpoints and TensorBoard logs go under ``logs/rsl_rl/nova_carter_lidar/`` by default,
+or ``logs/rsl_rl/nova_carter_lidar_legacy/`` for the unbounded speed actor.
+Replace ``latest`` with an explicit checkpoint path to evaluate a particular run.
+For older unbounded checkpoints, also pass ``--agent legacy``. The observation and
+action dimensions are unchanged, but the scanner position, wheel dynamics and contact
+terminations differ from the kinematic task. Retrain on Carter before relying on a policy.
 
 Compare the learned and scripted controllers from the same starting pose:
 
@@ -234,3 +262,7 @@ References
 * `Lidar generic WPM model`_
 
 .. _Lidar generic WPM model: https://nvidia-omniverse.github.io/ovrtx/0.7.0/sensors/nonvisual/lidar_wpm/index.html
+.. _Nova Carter: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/Robots/NVIDIA/NovaCarter/nova_carter.usd
+.. _bulk storage rack A03: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/SimReady/Industrial/Warehouse/Racks/Sm_Rack_Bulk_Storage_A03_01/2026.10.09/sm_rack_bulk_storage_a03_01.usd
+.. _sealed cardboard carton A01: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/SimReady/Industrial/Warehouse/Containers/Sm_Box_Cardboard_A01_01/2026.10.08/sm_box_cardboard_a01_01.usd
+.. _concrete barrier: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/SimReady/OEMs/NdotLight/Concrete_Barrier/2026.11.10/concrete_barrier.usd

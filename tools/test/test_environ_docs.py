@@ -285,6 +285,14 @@ def test_cartpole_browser_viewers_follow_validated_runs_and_install_extras():
     assert visualizer_runs["ovphysx||"]["rerun"] == ["ovphysx", "rerun"]
 
 
+def test_lidar_browser_offers_newton_with_explicit_viewer_settings():
+    """The warehouse's GL and RTX viewer choices must still offer the public --viz newton command."""
+    row = collect_environment_doc_rows([gym.spec("IsaacContrib-Navigation-Lidar")])[0]
+    choices = row.visualizer_runs[(None, None, None)]
+    assert choices["newton"] == ("ovphysx", "ovrtx")
+    assert not {"newton_gl", "newton_rtx"}.intersection(choices)
+
+
 def test_camera_browser_viewers_include_optix_install_extra():
     row = collect_environment_doc_rows([gym.spec("Isaac-Cartpole-Camera-Direct")])[0]
     browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
