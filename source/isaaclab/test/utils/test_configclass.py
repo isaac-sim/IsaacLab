@@ -10,7 +10,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import MISSING, asdict, field
+from dataclasses import MISSING, asdict, field, fields
 from dataclasses import dataclass as plain_dataclass
 from functools import wraps
 from types import ModuleType
@@ -933,6 +933,20 @@ def test_update_functions_config_with_functions():
     assert cfg.func() == 2
     assert cfg.wrapped_func() == 5
     assert cfg.func_in_dict["func"]() == 2
+
+
+def test_callable_defaults_without_signature():
+    """Tests that callables without a signature, such as C functions and builtin classes, become fields."""
+
+    @configclass
+    class CallableDefaultsCfg:
+        transform = torch.sin
+        kind: type = int
+
+    assert [f.name for f in fields(CallableDefaultsCfg)] == ["transform", "kind"]
+    cfg = CallableDefaultsCfg(transform=torch.cos)
+    assert cfg.transform is torch.cos
+    assert cfg.kind is int
 
 
 def test_missing_type_in_config():
