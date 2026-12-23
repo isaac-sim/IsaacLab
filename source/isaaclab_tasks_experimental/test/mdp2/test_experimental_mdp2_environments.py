@@ -24,10 +24,13 @@ pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton ne
 MDP2_TASKS = sorted(
     spec.id
     for spec in gym.registry.values()
-    if str(spec.kwargs.get("env_cfg_entry_point", "")).startswith("isaaclab_tasks_experimental.mdp2.")
+    if str(spec.kwargs.get("env_cfg_entry_point", "")).startswith(
+        ("isaaclab_tasks_experimental.mdp2.", "isaaclab_tasks_experimental.benchmarks.")
+    )
 )
 
 NUM_GRAPHS = {
+    "IsaacBenchmark-Aloha-Clutter": 1,
     "IsaacContrib-Velocity-Flat-UnitreeA1-MDP2": 1,
     "Isaac-Velocity-Flat-AnymalD-MDP2": 1,
     "Isaac-Velocity-Flat-MicroDuck-MDP2": 1,
@@ -80,6 +83,25 @@ def test_mdp2_environment_resets_and_steps(task_name, physics):
         # The second step captured the step's graphs.
         if physics == "newton_mjwarp" and task_name in NUM_GRAPHS:
             assert env.unwrapped.num_graphs == NUM_GRAPHS[task_name]
+    finally:
+        env.close()
+
+
+def test_aloha_clutter_props_rest_in_every_world():
+    """The props start settled and stay there under zero actions, in the cloned worlds as in the first."""
+    task_name = "IsaacBenchmark-Aloha-Clutter"
+    env_cfg, _ = resolve_task_config(task_name, None, overrides=["physics=newton_mjwarp"])
+    env_cfg.sim.device = "cuda:0"
+    env_cfg.scene.num_envs = 4
+    env = gym.make(task_name, cfg=env_cfg)
+    try:
+        env.reset(seed=0)
+        props = env.unwrapped.scene.rigid_objects.values()
+        start = torch.stack([prop.data.root_link_pose_w.torch[:, :3].clone() for prop in props])
+        for _ in range(25):
+            env.step(torch.zeros(env.action_space.shape, device=env.unwrapped.device))
+        end = torch.stack([prop.data.root_link_pose_w.torch[:, :3] for prop in props])
+        torch.testing.assert_close(end, start, atol=0.01, rtol=0.0)
     finally:
         env.close()
 
