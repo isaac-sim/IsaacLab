@@ -286,11 +286,14 @@ def _preset_fields(preset_obj) -> dict:
     return d
 
 
-def _has_interpolations(cfg: object) -> bool:
+def _has_interpolations(cfg: object, ancestors=frozenset()) -> bool:
     """Check whether the active configuration contains OmegaConf interpolations."""
     if isinstance(cfg, str):
         return "${" in cfg
-    return any(_has_interpolations(value) for _, value in config_items(cfg))
+    if id(cfg) in ancestors:
+        return False
+    ancestors = ancestors | {id(cfg)}
+    return any(_has_interpolations(value, ancestors) for _, value in config_items(cfg))
 
 
 def collect_presets(cfg, path: str = "") -> dict:
@@ -304,13 +307,22 @@ def collect_presets(cfg, path: str = "") -> dict:
         A mapping from config paths to named alternatives.
     """
     result = {}
-    if isinstance(cfg, PresetCfg):
-        result[path] = _preset_fields(cfg)
-        for alternative in result[path].values():
-            result.update(collect_presets(alternative, path))
-    else:
-        for key, value in config_items(cfg):
-            result.update(collect_presets(value, f"{path}.{key}" if path else str(key)))
+    active = set()
+
+    def visit(node, path):
+        if id(node) in active:
+            return
+        active.add(id(node))
+        if isinstance(node, PresetCfg):
+            result[path] = _preset_fields(node)
+            for alternative in result[path].values():
+                visit(alternative, path)
+        else:
+            for key, child in config_items(node):
+                visit(child, f"{path}.{key}" if path else str(key))
+        active.remove(id(node))
+
+    visit(cfg, path)
     return result
 
 
@@ -419,6 +431,8 @@ def _resolve_active_presets(
     consumed_explicit = consumed_explicit if consumed_explicit is not None else set()
     consumed_selectors = consumed_selectors if consumed_selectors is not None else set()
 
+    active = set()
+
     def resolve(value, path):
         seen = set()
         while isinstance(value, PresetCfg):
@@ -436,9 +450,12 @@ def _resolve_active_presets(
                         choice = names
                     consumed_selectors.add(matches)
             value = _pick_alternative(value, selected, path or "<root>", choice, consumed_selected, on_selected)
+        if id(value) in active:
+            return value
+        active.add(id(value))
         if isinstance(value, tuple):
-            children = tuple(resolve(child, f"{path}.{key}" if path else str(key)) for key, child in enumerate(value))
-            # Keep the tuple when nothing in it changed, so that frozen parents are not reassigned.
+            children = tuple(resolve(v, f"{path}.{k}" if path else str(k)) for k, v in enumerate(value))
+            active.remove(id(value))
             return value if all(new is old for new, old in zip(children, value)) else children
         for key, child in config_items(value):
             resolved = resolve(child, f"{path}.{key}" if path else str(key))
@@ -448,6 +465,7 @@ def _resolve_active_presets(
                 value[key] = resolved
             else:
                 setattr(value, key, resolved)
+        active.remove(id(value))
         return value
 
     cfg = resolve(cfg, "")

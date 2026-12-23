@@ -317,9 +317,16 @@ def test_run_config_rejects_unknown_physics():
         run_config_from_env_cfg(SimpleNamespace(sim=SimpleNamespace(physics=incomplete)))
 
 
-def test_camera_resolutions_omit_no_camera_metadata():
-    env_cfg = SimpleNamespace(viewport=SimpleNamespace(width=1920, height=1080))
-    assert camera_resolutions_from_env_cfg(env_cfg) == {}
+def test_camera_resolutions_ignore_viewports_and_function_state():
+    def render():
+        pass
+
+    render.camera = _camera_cfg()
+    render.renderer_type = "ovrtx"
+    env_cfg = SimpleNamespace(viewport=SimpleNamespace(width=1920, height=1080), render=render)
+    run = run_config_from_env_cfg(env_cfg)
+    assert run.camera_resolutions == {}
+    assert run.rendering_backend == "none"
 
 
 def test_camera_resolutions_report_distinct_cameras_sorted_by_path():
@@ -347,6 +354,7 @@ def test_camera_resolutions_preserve_aliased_camera_paths():
 
 def test_camera_resolutions_preserve_paths_through_aliased_containers():
     shared_container = SimpleNamespace(camera=_camera_cfg())
+    shared_container.self = shared_container
     env_cfg = SimpleNamespace(left=shared_container, right=shared_container)
 
     assert camera_resolutions_from_env_cfg(env_cfg) == {

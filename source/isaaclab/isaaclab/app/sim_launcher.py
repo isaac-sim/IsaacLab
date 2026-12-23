@@ -195,8 +195,6 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
             visited[id(node)] = visit(replacements[id(node)])
             return visited[id(node)]
         visited[id(node)] = node
-        if callable(node):
-            return node
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node

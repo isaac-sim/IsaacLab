@@ -5,7 +5,6 @@
 
 """Configuration dataclasses and construction of their selected implementations."""
 
-import argparse
 import dataclasses
 import inspect
 import re
@@ -14,7 +13,10 @@ import types
 from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import MISSING, Field, dataclass, field
+from enum import Enum
 from typing import Any, ClassVar, TypeVar, dataclass_transform
+
+import warp as wp
 
 from .dict import to_dict, update_from_dict
 from .string import ResolvableString
@@ -165,14 +167,20 @@ def clone(cfg: _ConfigT) -> _ConfigT:
 
 
 def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
-    """Iterate public config fields and container entries without inspecting properties or runtime objects."""
-    if dataclasses.is_dataclass(type(cfg)) or isinstance(cfg, (argparse.Namespace, types.SimpleNamespace)):
-        return ((name, value) for name, value in vars(cfg).items() if not name.startswith("_"))
-    if isinstance(cfg, Mapping):
-        return cfg.items()
+    """Yield config children by field name, mapping key or sequence index.
+
+    Python and Warp routines are implementation references. Callable instances
+    can carry configuration just like other data objects.
+    """
     if isinstance(cfg, (list, tuple)):
         return enumerate(cfg)
-    return ()
+    if isinstance(cfg, Mapping):
+        return cfg.items()
+    if not hasattr(cfg, "__dict__") or isinstance(cfg, (type, types.ModuleType, Enum, wp.Function, wp.Kernel)):
+        return ()
+    if callable(cfg) and inspect.isroutine(cfg):
+        return ()
+    return ((name, value) for name, value in vars(cfg).items() if not name.startswith("_"))
 
 
 def validate(cfg: Any) -> Any:
@@ -352,11 +360,7 @@ def _add_annotation_types(cls):
 
 
 def _validate(obj: object, prefix: str = "") -> list[str]:
-    """Report missing fields before running configclass validation hooks, children first.
-
-    Fields of callable implementations (including Warp functions and their modules) are
-    runtime state. Callable configclasses still participate in validation.
-    """
+    """Report missing fields before running configclass validation hooks, children first."""
     missing: list[str] = []
     validators = []
     visited = set()
@@ -365,30 +369,18 @@ def _validate(obj: object, prefix: str = "") -> list[str]:
         if type(node) is type(MISSING):
             missing.append(path)
             return
-        if isinstance(node, (tuple, list)):
-            for index, item in enumerate(node):
-                visit(item, f"{path}[{index}]")
+        if node is None or type(node) in (str, int, float, bool, type) or id(node) in visited:
             return
-
-        if isinstance(node, dict):
-            fields = node
-        else:
-            if type(node).__name__ == "MeshConverterCfg" or not hasattr(node, "__dict__"):
-                return
-            if callable(node) and not dataclasses.is_dataclass(node):
-                return
-            if id(node) in visited:
-                return
-            visited.add(id(node))
-            fields = vars(node)
-
-        for name, value in fields.items():
-            if value is None or type(value) in (str, int, float, bool, type):
-                continue
-            name = str(name)
-            if not name.startswith("__"):
-                visit(value, f"{path}.{name}" if path else name)
-        if node is obj or getattr(type(node), "validate", None) is _validate:
+        visited.add(id(node))
+        for key, value in config_items(node):
+            if isinstance(node, (list, tuple)):
+                visit(value, f"{path}[{key}]")
+            else:
+                visit(value, f"{path}.{key}" if path else str(key))
+        if isinstance(node, (list, tuple, Mapping)):
+            # Report every path to a shared container, but stop at back edges.
+            visited.remove(id(node))
+        if getattr(type(node), "validate", None) is _validate:
             hook = getattr(node, "validate_config", None)
             if callable(hook):
                 validators.append(hook)
@@ -548,35 +540,11 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
     Returns:
         True if the class member should be skipped, False otherwise.
     """
-    # skip dunder members
-    if key.startswith("__"):
+    if key.startswith("__") or key in _CONFIGCLASS_METHODS or (hints is not None and key in hints):
         return True
-    # skip manually-added special class functions
-    if key in _CONFIGCLASS_METHODS:
-        return True
-    # check if key is already present
-    if hints is not None and key in hints:
-        return True
-    # skip functions bounded to class
-    if callable(value):
-        # FIXME: This doesn't yet work for static methods because they are essentially seen as function types.
-        # check for class methods
-        if isinstance(value, types.MethodType):
-            return True
-
-        if "CollisionAPI" in value.__name__:
-            return False
-
-        # check for instance methods
-        signature = inspect.signature(value)
-        if "self" in signature.parameters or "cls" in signature.parameters:
-            return True
-
-    # skip property methods
-    if isinstance(value, property):
-        return True
-    # Otherwise, don't skip
-    return False
+    if inspect.isfunction(value):
+        return not {"self", "cls"}.isdisjoint(inspect.signature(value).parameters)
+    return isinstance(value, (types.MethodType, property))
 
 
 def _return_f(f: Any) -> Callable[[], Any]:

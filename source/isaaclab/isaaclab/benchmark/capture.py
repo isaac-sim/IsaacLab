@@ -19,7 +19,6 @@ are never imported here.
 from __future__ import annotations
 
 import socket
-from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
@@ -232,32 +231,6 @@ def capture_hardware(bm: Any) -> Hardware:
     )
 
 
-def _iter_config_nodes(root: object) -> Iterator[object]:
-    """Yield non-scalar nodes from a concrete configuration tree."""
-    stack = [root]
-    visited: set[int] = set()
-    while stack:
-        node = stack.pop()
-        if id(node) in visited:
-            continue
-        visited.add(id(node))
-        yield node
-        if isinstance(node, dict):
-            children = node.values()
-        elif isinstance(node, (list, tuple)):
-            children = node
-        else:
-            try:
-                children = vars(node).values()
-            except TypeError:
-                continue
-        stack.extend(
-            child
-            for child in children
-            if child is not None and not isinstance(child, (str, bytes, int, float, bool, type))
-        )
-
-
 def _camera_resolution(cfg: object) -> CameraResolution | None:
     """Ray-cast cameras store their image dimensions on the projection pattern."""
     source = getattr(cfg, "pattern_cfg", cfg)
@@ -280,36 +253,32 @@ def _is_camera_cfg(node: object) -> bool:
     )
 
 
-def _camera_configs_from_env_cfg(env_cfg: object) -> dict[str, object]:
-    """Collect camera configurations by path without following configuration cycles."""
-    cameras: dict[str, object] = {}
-    stack: list[tuple[str, object, frozenset[int]]] = [("env", env_cfg, frozenset())]
+def _render_config(env_cfg: object) -> tuple[str, dict[str, object]]:
+    """Discover the renderer and every camera path, retaining aliases but excluding cycles."""
+    from ..utils.configclass import config_items
 
+    renderer_names = {"ovrtx": "ovrtx", "newton_warp": "newton", "newton_optix": "newton_optix"}
+    rendering = None
+    cameras = {}
+    stack = [("env", env_cfg, frozenset())]
     while stack:
         path, node, ancestors = stack.pop()
-        if node is None or isinstance(node, (str, bytes, int, float, bool, type)):
+        if node is None or isinstance(node, (str, bytes, int, float, bool, type)) or id(node) in ancestors:
             continue
-
+        items = config_items(node)
+        if rendering is None and items:
+            rendering = renderer_names.get(getattr(node, "renderer_type", None))
         if _is_camera_cfg(node):
             cameras[path] = node
-            continue
+        ancestors = ancestors | {id(node)}
+        for key, child in items:
+            child_path = f"{path}[{key}]" if isinstance(node, (list, tuple)) else f"{path}.{key}"
+            stack.append((child_path, child, ancestors))
+    return rendering or "none", dict(sorted(cameras.items()))
 
-        if id(node) in ancestors:
-            continue
-        child_ancestors = ancestors | {id(node)}
 
-        if isinstance(node, dict):
-            children = [(f"{path}.{key}", value) for key, value in node.items()]
-        elif isinstance(node, (list, tuple)):
-            children = [(f"{path}[{index}]", value) for index, value in enumerate(node)]
-        else:
-            try:
-                children = [(f"{path}.{name}", value) for name, value in vars(node).items() if not name.startswith("_")]
-            except TypeError:
-                continue
-        stack.extend((child_path, child, child_ancestors) for child_path, child in reversed(children))
-
-    return dict(sorted(cameras.items()))
+def _camera_resolutions(cameras: dict[str, object]) -> dict[str, CameraResolution]:
+    return {path: size for path, cfg in cameras.items() if (size := _camera_resolution(cfg)) is not None}
 
 
 def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResolution]:
@@ -322,11 +291,8 @@ def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResoluti
         Dimensions keyed by camera config path, rooted at ``env``. These values
         describe configuration, not observed image output sizes.
     """
-    return {
-        path: size
-        for path, cfg in _camera_configs_from_env_cfg(env_cfg).items()
-        if (size := _camera_resolution(cfg)) is not None
-    }
+    _, cameras = _render_config(env_cfg)
+    return _camera_resolutions(cameras)
 
 
 def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> CameraResolutionValidation:
@@ -351,7 +317,7 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
     from ..cloner.cloner_cfg import expand_env_regex_ns
 
     env = env.unwrapped
-    configs = _camera_configs_from_env_cfg(env.cfg)
+    _, configs = _render_config(env.cfg)
     # Multiple ray cameras can share a mount. Prefer the scene key over the prim path.
     scene_cameras = {}
     for name, sensor in env.scene.sensors.items():
@@ -469,22 +435,13 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
         raise ValueError(f"Unsupported concrete physics config: {type(physics_cfg).__name__}.")
     physics = next(name for name in physics_names.values() if name in solvers)
 
-    renderer_names = {
-        "ovrtx": "ovrtx",
-        "newton_warp": "newton",
-        "newton_optix": "newton_optix",
-    }
-    rendering = None
-    for node in _iter_config_nodes(env_cfg):
-        rendering = renderer_names.get(getattr(node, "renderer_type", None))
-        if rendering is not None:
-            break
+    rendering, cameras = _render_config(env_cfg)
     return RunConfig(
         physics_backend=physics,
-        rendering_backend=rendering or "none",
+        rendering_backend=rendering,
         physics_solvers=sorted(solvers),
         physics_coupling=coupling,
-        camera_resolutions=camera_resolutions_from_env_cfg(env_cfg),
+        camera_resolutions=_camera_resolutions(cameras),
     )
 
 

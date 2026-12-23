@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import MISSING, asdict, field
 from dataclasses import dataclass as plain_dataclass
 from functools import wraps
+from types import ModuleType
 from typing import Any, ClassVar
 
 import pytest
@@ -1134,16 +1135,22 @@ def test_nested_configclass_custom_validation(validate_cfg):
 
     @configclass
     class ParentCfg:
-        child: ChildCfg = MISSING
+        child: ChildCfg = ChildCfg()
 
     with pytest.raises(ValueError, match="nested validation ran"):
-        validate_cfg(ParentCfg(child=ChildCfg()))
+        validate_cfg(ParentCfg())
 
 
 def test_nested_non_configclass_custom_validation_is_not_called():
-    """Arbitrary nested objects do not participate in configclass custom validation."""
+    """Stateful callables hold configuration data but do not own configclass hooks."""
 
     class Child:
+        def __init__(self):
+            self.path = MISSING
+
+        def __call__(self):
+            return self.path
+
         def validate_config(self) -> None:
             raise ValueError("must not run")
 
@@ -1151,7 +1158,11 @@ def test_nested_non_configclass_custom_validation_is_not_called():
     class ParentCfg:
         child: Child = Child()
 
-    assert validate(ParentCfg()) == []
+    cfg = ParentCfg()
+    with pytest.raises(TypeError, match=r"child\.path"):
+        validate(cfg)
+    cfg.child.path = "states.pt"
+    assert validate(cfg) == []
 
 
 def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
@@ -1167,7 +1178,18 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
         node: Node = Node()
         compute: Callable = dummy_function1
 
-    assert validate(ParentCfg()) == []
+    cfg = ParentCfg()
+    cfg.node.module = ModuleType("runtime")
+    cfg.node.module.internal = MISSING
+    shared = []
+    cfg.node.children = {"left": shared, "right": shared}
+    shared.append(cfg.node.children)
+    assert validate(cfg) == []
+    shared.append(MISSING)
+    with pytest.raises(TypeError) as error:
+        validate(cfg)
+    assert "node.children.left[1]" in str(error.value)
+    assert "node.children.right[1]" in str(error.value)
 
 
 def test_missing_fields_precede_nested_custom_validation():
