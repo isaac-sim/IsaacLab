@@ -1803,8 +1803,9 @@ class NewtonVisualizerBase(BaseVisualizer):
             return
         self._sim_time += dt
         if self._runtime_headless:
-            self.current_image_view.invalidate()
-            self._last_render_step = -1
+            if not (self.rtx_rendering and self.is_training_paused()):
+                self.current_image_view.invalidate()
+                self._last_render_step = -1
             return
         now = time.monotonic()
         if now - self._last_present_time < 1.0 / self.cfg.window.fps:
@@ -1898,7 +1899,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         if self._last_render_step != self._sim.get_physics_step_count() or (
             self.current_image_view.camera is not None and self.current_image_view.frame.timestamp < 0
         ):
-            if not self._sim.is_rendering:
+            if not self._sim.needs_visualization_step:
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()

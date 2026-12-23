@@ -18,6 +18,7 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import MISSING
 from isaaclab_experimental.mdp2.fusion import Fusion
 
+from isaaclab.utils import configclass
 from isaaclab.utils.warp import ProxyArray
 
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
@@ -1997,18 +1998,160 @@ def test_shaped_groups_stack_channel_first_frames():
         )
 
 
+def test_declarative_task_observation_layout():
+    """An inherited policy keeps term order, group settings and per-instance overrides through composition and
+    compilation, a group set to None is dropped, and a subclass without ``@configclass`` is rejected rather than
+    ignored."""
+
+    @configclass
+    class Policy(mdp2.ObservationGroup):
+        velocity = mdp2.Observation(joint_vel, inputs={"joint_vel": robot.joint_vel})
+        unused = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+
+    @configclass
+    class ExtendedPolicy(Policy):
+        unused = None
+        position = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
+        concatenate = False
+
+    class Forgotten(Policy):
+        unused = None
+
+    with pytest.raises(TypeError, match="add @configclass"):
+        mdp2.TaskCfg(observations={"policy": Forgotten()}).to_task_cfg()
+
+    @configclass
+    class Observations:
+        policy: ExtendedPolicy = ExtendedPolicy()
+        critic: Policy | None = Policy()
+
+    @configclass
+    class Task(mdp2.TaskCfg):
+        observations: Observations = Observations()
+
+    task = Task()
+    task.observations.policy.velocity.scale = 2.0
+    task.observations.critic = None
+    scene = PointMassScene(num_worlds=1, device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    builder.add_task(mdp2.compose(task, mdp2.TaskCfg(terminations={"timeout": mdp2.TimeLimit(1.0)})))
+    mdp = builder.finalize(device=DEVICE, backend="torch")
+    state, observations = mdp.state(scene), mdp.observations()
+    scene.data("robot", "joint_vel").torch.fill_(3.0)
+    scene.data("robot", "joint_pos").torch.fill_(4.0)
+    mdp2.observe(mdp, state, observations, ProxyArray(wp.ones(1, dtype=wp.bool, device=DEVICE)))
+    assert list(observations) == ["policy/velocity", "policy/position"]
+    assert observations["policy/velocity"].torch.flatten().tolist() == [6.0]
+    assert observations["policy/position"].torch.flatten().tolist() == [4.0]
+
+
+@pytest.mark.parametrize(
+    ("use", "explicit"),
+    [
+        (
+            mdp2.mdp.joint_pos_rel(robot, scale=2.0),
+            mdp2.Observation(
+                mdp2.mdp.joint_pos_rel,
+                inputs={
+                    "joint_pos": robot.joint_pos,
+                    "default_joint_pos": robot.default_joint_pos,
+                    "joint_ids": robot.joints(".*"),
+                },
+                scale=2.0,
+            ),
+        ),
+        (
+            mdp2.mdp.is_alive(weight=0.5),
+            mdp2.Reward(mdp2.mdp.is_alive, inputs={"terminated": mdp2.terminated}, weight=0.5),
+        ),
+        (
+            mdp2.mdp.joint_pos_target_l2(robot.joints("a"), 0.3, weight=-1.0),
+            mdp2.Reward(
+                mdp2.mdp.joint_pos_target_l2,
+                inputs={"joint_pos": robot.joint_pos, "joint_ids": robot.joints("a")},
+                params={"target": 0.3},
+                weight=-1.0,
+            ),
+        ),
+        (
+            mdp2.mdp.reset_joints(robot.joints("a"), offset=((0.1, 0.1), (0.0, 0.0))),
+            mdp2.Event(
+                mdp2.mdp.reset_joints,
+                inputs={
+                    "default_joint_pos": robot.default_joint_pos,
+                    "default_joint_vel": robot.default_joint_vel,
+                    "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                    "soft_joint_vel_limits": robot.soft_joint_vel_limits,
+                    "joint_ids": robot.joints("a"),
+                },
+                outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
+                params={"offset": ((0.1, 0.1), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
+            ),
+        ),
+    ],
+)
+def test_typed_terms_bind_as_explicit_uses(use, explicit):
+    """Calling a typed term gives the use that binds its inputs explicitly: an entity selects all of its joints, MDP
+    fields bind by name, other arguments set the use or the term's params, and an event writes its outputs."""
+    assert use == explicit
+
+
+def test_typed_terms_reject_wrong_selections_and_arguments():
+    """A typed term rejects a selection of another dimension, a second selection, and an argument it has no use for."""
+    with pytest.raises(ValueError, match="expects joints"):
+        mdp2.mdp.joint_vel_l1(robot.bodies(".*"))
+
+    @mdp2.typed_term(torch=lambda root_link_pose_w, root_com_vel_w: root_link_pose_w[:, 2] - root_com_vel_w[:, 2])
+    def lift(drone: mdp2.Entity, payload: mdp2.Entity) -> mdp2.Reward: ...
+
+    with pytest.raises(TypeError, match="selects one entity"):
+        lift(mdp2.Entity("drone"), mdp2.Entity("payload"))
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        mdp2.mdp.joint_vel_l1(robot, noise=mdp2.UniformNoise(-1.0, 1.0))
+
+
+def test_typed_term_signature_holds_the_defaults():
+    """The defaults of a typed term's signature apply when its arguments are left out, and to explicit uses."""
+
+    @mdp2.typed_term(torch=lambda joint_vel, threshold: (joint_vel.abs() > threshold).float().sum(-1))
+    def fast(entity: mdp2.Entity, threshold: float = 1.0, *, weight: float = 2.0) -> mdp2.Reward: ...
+
+    assert fast(robot) == mdp2.Reward(
+        fast, inputs={"joint_vel": robot.joint_vel}, params={"threshold": 1.0}, weight=2.0
+    )
+    assert fast.params == {"threshold": 1.0}
+
+
+def test_typed_term_rejects_a_subset_its_hook_ignores():
+    """A subset needs a hook that takes the indices of its elements; otherwise the term reads every element."""
+
+    @mdp2.typed_term(torch=lambda joint_vel: joint_vel.abs().sum(-1))
+    def speed(joints: mdp2.Entity | mdp2.SubsetSelector) -> mdp2.Reward: ...
+
+    assert speed(robot).inputs == {"joint_vel": robot.joint_vel}
+    with pytest.raises(TypeError, match="reads every element"):
+        speed(robot.joints("left"))
+
+
 def test_compose_merges_tasks_in_order():
     """Composed tasks merge term by term in the order of the parts, a later part removes a use by setting it to None,
     a part fills the uses that another leaves MISSING, and two parts that define the same use conflict."""
     event = mdp2.Event(push_by_adding_velocity, outputs={"joint_vel": robot.joint_vel})
     observation = mdp2.Observation(joint_pos, inputs={"joint_pos": robot.joint_pos})
     scene_part = mdp2.TaskCfg(events={"place": event}, observations={"policy": {"a": observation}})
-    embodiment = mdp2.TaskCfg(
-        events={"reset_arm": event, "hold": event, "settle": MISSING}, observations={"policy": {"b": observation}}
-    )
+
+    @configclass
+    class EventsCfg:
+        reset_arm = event
+        hold = event
+        settle: mdp2.Event = MISSING
+
+    embodiment = mdp2.TaskCfg(events=EventsCfg(), observations={"policy": {"b": observation}})
     task_part = mdp2.TaskCfg(events={"hold": None, "settle": event, "reset_arm": MISSING})
     task = mdp2.compose(scene_part, embodiment, task_part)
     assert list(task.observations["policy"].terms) == ["a", "b"] and task.events["hold"] is None
+    milestone = mdp2.Milestone(mdp2.quantities.a)
+    assert mdp2.compose(mdp2.sequence(first=milestone)).subtasks["first"] is milestone
 
     with pytest.raises(ValueError, match=r"leaves \['events.settle'\] MISSING"):
         mdp2.MDPBuilder(PointMassScene(num_worlds=1).schema).add_task(embodiment)

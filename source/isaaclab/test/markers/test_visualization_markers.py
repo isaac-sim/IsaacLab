@@ -110,7 +110,7 @@ def test_marker_backend_selection(
     """Marker backend selection follows rendering state and active visualizer type.
 
     Regression coverage for a bug where a non-Kit-pumping visualizer (e.g. ``newton``) alone
-    would still spin up the Kit/USD marker backend (because it also makes ``sim.is_rendering``
+    would still spin up the Kit/USD marker backend (because it also makes ``sim.needs_visualization_step``
     true), leaving raw USD marker writes undigested by Fabric. That desynced the point-instancer
     prototype table and crashed the next PhysX GPU step. The ``newton``-only case below
     (``rtx_sensors``/``has_gui``/``has_offscreen_render`` all False) must select
@@ -436,6 +436,7 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
     provider = SimpleNamespace(
         get_transforms=lambda output, **kwargs: False,
         get_contact_sensors=lambda: {},
+        get_interactive_scene=lambda: None,
     )
     monkeypatch.setattr(module, "render_newton_visualization_markers", render_markers)
     cfg = VisualizerCfg(backend=cfg_type())

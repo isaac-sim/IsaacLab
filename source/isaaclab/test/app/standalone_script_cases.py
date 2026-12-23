@@ -229,11 +229,6 @@ OVERRIDES = {
         startup_timeout=600.0,
         visualizers=(None, "newton"),
     ),
-    "examples/sharpa_rj45.py": ScriptOverride(
-        startup_timeout=600.0,
-        fixed_physics_backend="newton_coupler",
-        visualizers=(None, "newton"),
-    ),
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
@@ -289,10 +284,6 @@ OVERRIDES = {
         fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton"),
         required_modules=("isaaclab_contrib",),
-    ),
-    "examples/demos/rizon_sharpa_coffee.py": ScriptOverride(
-        fixed_physics_backend="newton_coupler",
-        visualizers=(None, "newton"),
     ),
     "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
         args=("--viz", "none"),

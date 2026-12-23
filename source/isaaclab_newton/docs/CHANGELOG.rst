@@ -3,6 +3,96 @@ Changelog
 
 .. towncrier release notes start
 
+27.1.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :class:`~isaaclab_newton.envs.mdp.randomize_mpm_material`, an event term that draws material parameters of an
+  :class:`~isaaclab_newton.assets.MPMObject` once per environment, uniformly or log-uniformly between given bounds.
+
+
+27.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Restored graph color balancing for standalone and coupled Newton VBD solvers.
+
+
+27.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab_newton.assets.MPMObject.set_material_index` and
+  :meth:`~isaaclab_newton.assets.MPMObject.set_material_mask` to change the material parameters of an MPM object's
+  particles at runtime, and :meth:`~isaaclab_newton.assets.MPMObjectData.particle_material` to read them. A density
+  sets the particle masses and leaves kinematic particles as they are.
+
+Changed
+^^^^^^^
+
+* Changed the default :attr:`~isaaclab_newton.physics.KaminoSCCCfg.bilateral_solver_type` from ``"LLTB"`` to
+  ``"LLTBRCM"``, matching Newton's default. On the Cartpole, Four-bar Pole, Ant, AnymalD, G1 and DR Legs Kamino
+  presets, LLTBRCM shortened mean environment steps by 11 to 66 %, and iteration counts, converged fractions and
+  residuals agreed with LLTB to 2 to 3 digits.
+* Changed the default :attr:`~isaaclab_newton.physics.KaminoPADMMCfg.use_graph_conditionals` to ``True``, matching
+  Newton's default. P-ADMM now stops once every world has converged instead of replaying all iterations, which
+  shortened mean Cartpole and Four-bar Pole steps by about 20 %. On the Ant, AnymalD, G1 and DR Legs tasks, which
+  have contacts, the median step grew by at most 3 %; six repeated DR Legs runs showed no change in the mean.
+* Set ``bilateral_solver_type="LLTB"`` or ``use_graph_conditionals=False`` to keep the previous behavior.
+* **Breaking:** Renamed ``NewtonWarpRenderer.update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+* **Breaking:** Newton now rejects differing pinhole intrinsics when the first capture initializes
+  the shared ray field. Use matching calibration across environments or a renderer with per-view intrinsics.
+  Direct renderer callers must call ``prepare_capture`` after updating poses and before ``render``.
+
+
+26.0.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated visual shape loading to use ``SimulationContext.needs_visualization_step``.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``DriveBam.State.delay_seed`` and ``DriveBam.State.reset_count``. The per-actuator
+  ``reset_seed`` array now tracks the sequence on device, initialized from the drive's ``delay_seed``.
+
+Fixed
+^^^^^
+
+* Fixed repeated BAM command delay sequences on CUDA graph replay by advancing the reset seed on the device.
+* Fixed Newton GL loading of USD assets with BAM drives when OVPhysX runs the simulation.
+
+
+25.1.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added particle prims as :class:`~isaaclab.scene.CollisionGroupCfg` members on Newton: a shape whose groups filter
+  the particle prims it can reach no longer collides with particles.
+* Added :class:`~isaaclab_newton.sensors.TactileSensor`, :class:`~isaaclab_newton.sensors.TactileSensorCfg`,
+  and :class:`~isaaclab_newton.sensors.TactileSensorData` wrapping Newton's experimental
+  :class:`newton.sensors.SensorTactile` for hydroelastic normal surface deformation sensing
+  and optional 2D max-pooled tactile maps.
+* Updated :class:`~isaaclab_newton.physics.HydroelasticSDFCfg` to expose the remaining Newton 1.9
+  ``HydroelasticSDF.Config`` options (``pre_prune_contacts``, ``buffer_mult_broad``,
+  ``buffer_mult_iso``, ``buffer_mult_contact``, ``contact_buffer_fraction``,
+  ``contact_reduction_hashtable_size_factor``, ``grid_size``, ``moment_matching``,
+  ``pressure_func``, ``pressure_data``, ``mc_edge_clamp_min``, and ``generate_damping``).
+
+
 25.0.0 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~~
 

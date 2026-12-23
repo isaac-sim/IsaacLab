@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import warnings
 from collections.abc import Callable
 from dataclasses import MISSING
 from pathlib import Path
@@ -779,17 +780,23 @@ def run_simulator(sim, scene, surface_renderer: ParticleSurfaceRenderer | None, 
         else:
             robot_motion.update(count / SIMULATION_HZ)
         scene.write_data_to_sim()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering and count % RENDER_INTERVAL == 0:
+        if sim.needs_visualization_step and count % RENDER_INTERVAL == 0:
             if surface_renderer is not None:
                 surface_renderer.update()
-            sim.render()
+            sim.step_visualization()
         count += 1
 
 
 def main() -> None:
     """Set up and run the Isaac Lab Newton MPM teapot-fill demo."""
+    if ROBOT_ENABLED:
+        warnings.warn(
+            "The bundled Sharpa water-pouring variant is deprecated. Use an Isaac Lab revision that still includes it.",
+            FutureWarning,
+            stacklevel=2,
+        )
     sim_cfg = create_sim_cfg()
     with launch_simulation(sim_cfg, args_cli):
         if ROBOT_ENABLED:

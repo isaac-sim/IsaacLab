@@ -78,7 +78,6 @@ class RightHandCfg(PresetCfg):
 
     newton_mjwarp = _hand_cfg(SHADOW_HAND_NEWTON_CFG, *_RIGHT_POSE)
     ovphysx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_RIGHT_POSE)
-    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -88,7 +87,6 @@ class LeftHandCfg(PresetCfg):
 
     newton_mjwarp = _hand_cfg(SHADOW_HAND_NEWTON_CFG, *_LEFT_POSE)
     ovphysx = _hand_cfg(SHADOW_HAND_PHYSX_CFG, *_LEFT_POSE)
-    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -143,7 +141,6 @@ class PhysicsCfg(PresetCfg):
         debug_mode=False,
     )
     ovphysx = OvPhysxCfg()
-    physx = ovphysx
     default = newton_mjwarp
 
 

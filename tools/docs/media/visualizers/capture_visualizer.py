@@ -1646,14 +1646,14 @@ def _main_showcase(num_envs: int = 512, skip: list[str] | None = None) -> None:
 # Streaming: Newton GL + Galbot (standalone worker -- never goes through play.py)
 # ---------------------------------------------------------------------------
 
-_STREAMING_NEWTON_GL_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
+_STREAMING_NEWTON_GL_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position"
 _STREAMING_NEWTON_GL_NUM_ENVS = 25
 _STREAMING_NEWTON_GL_STREAMING_ENVS = 12
 _STREAMING_NEWTON_GL_PANEL_KEY = "Streaming View"
 _STREAMING_NEWTON_GL_WINDOW_TITLE = "Newton Visualizer"
 # The Galbot task's config module imports isaaclab_teleop (stack_joint_pos_env_cfg.py); "mimic"
 # is the lightest extra providing it without the heavier full "teleop" extra's deps.
-_STREAMING_NEWTON_GL_UV_EXTRAS = "isaacsim,rerun,viser,rsl-rl,ov,video,mimic"
+_STREAMING_NEWTON_GL_UV_EXTRAS = "rerun,viser,rsl-rl,ov,video,mimic"
 
 
 def _streaming_step_for(env, seconds: float) -> None:

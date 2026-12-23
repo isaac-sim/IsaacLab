@@ -835,7 +835,7 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
                 torch.testing.assert_close(articulation.actuators.computed_effort.torch, torch.full_like(position, 2.0))
                 positions.append(position)
 
-            sim.step(render=False)
+            sim.step(visualize=False)
             for articulation, position in zip(articulations.values(), positions, strict=True):
                 articulation.update(sim.cfg.dt)
                 assert torch.isfinite(articulation.data.body_link_pose_w.torch).all()
@@ -923,7 +923,7 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         for yaw in (0.4, -0.3):
             root_pose[:, 3:] = torch.tensor([0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)], device=device)
             articulation.write_root_pose_to_sim_index(root_pose=root_pose)
-            sim.step(render=False)
+            sim.step(visualize=False)
             np.testing.assert_allclose(sampled_heading.numpy(), yaw, atol=1e-5)
 
 
@@ -959,7 +959,7 @@ def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(dev
         spin = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 5.0]], device=device).repeat(articulation.num_instances, 1)
         articulation.write_root_velocity_to_sim_index(root_velocity=spin)
         for _ in range(3):
-            sim.step(render=False)
+            sim.step(visualize=False)
         assert not np.allclose(backend.numpy()[:, body_u2b], data._body_link_pose_w_user.numpy())
         np.testing.assert_allclose(read.numpy(), backend.numpy()[:, body_u2b])
 
@@ -1984,7 +1984,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
       trigger before ``eval_jacobian``, ``eval_mass_matrix`` and the RNEA pass);
     * the link-origin Jacobian contract: ``J · q_dot`` must encode the link-origin twist
       ``v_origin = v_com - omega x (R · body_com_pos_b)``, which the IsaacLab task-space
-      controllers (IK / OSC / RMPFlow) rely on. Newton's ``eval_jacobian`` natively produces
+      controllers (IK / OSC) rely on. Newton's ``eval_jacobian`` natively produces
       COM-referenced rows, so the ground truth reads Newton's per-body twist directly from the
       ArticulationView state. The fixed island's links carry center-of-mass offsets.
     """

@@ -210,6 +210,37 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
     torch.testing.assert_close(torch.cat(actions), expected[:, :6] if task == "Reach" else expected)
 
 
+def test_consolidated_demo_guards_teleop_on_generation_only_task(source_checkout_root, monkeypatch):
+    """Teleop fails fast on generation-only tasks while --teleop_env_index -1 keeps generation working."""
+    script = source_checkout_root / "scripts/imitation_learning/isaaclab_mimic/consolidated_demo.py"
+    task = "Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Abs-Mimic-v0"
+    rec_task = "Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0"
+
+    def _run_main(teleop_env_index: int):
+        monkeypatch.setattr(sys, "argv", [str(script), "--task", task, "--teleop_env_index", str(teleop_env_index)])
+        namespace = runpy.run_path(str(script))
+        cfg = SimpleNamespace(
+            terminations=SimpleNamespace(success=object()),
+            observations=SimpleNamespace(policy=SimpleNamespace(concatenate_terms=True)),
+            recording_task=rec_task,
+        )
+        launch = mock.MagicMock()
+        run_demo = mock.Mock()
+        monkeypatch.setitem(namespace["main"].__globals__, "parse_env_cfg", lambda *a, **kw: cfg)
+        monkeypatch.setitem(namespace["main"].__globals__, "launch_simulation", launch)
+        monkeypatch.setitem(namespace["main"].__globals__, "run_consolidated_demo", run_demo)
+        namespace["main"]()
+        return launch, run_demo
+
+    with pytest.raises(ValueError, match=rec_task):
+        _run_main(0)
+
+    launch, run_demo = _run_main(-1)
+    launch.assert_called_once()
+    run_demo.assert_called_once()
+    assert run_demo.call_args.args[2] is None
+
+
 @pytest.mark.parametrize("has_keyboard", [False, True], ids=["windowless", "standalone-window"])
 def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     source_checkout_root, monkeypatch, capsys, has_keyboard
@@ -252,7 +283,7 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     if has_keyboard:
         expected = torch.tensor([[0.25, -0.5, effort, 1.0] for effort in (100.0, 30.0, 30.0, 100.0)])
         torch.testing.assert_close(torch.cat(steps), expected)
-        assert sim.render.call_count == 2
+        assert sim.step_visualization.call_count == 2
         assert closed == ["capture", "environment"]
     else:
         factory.assert_not_called()

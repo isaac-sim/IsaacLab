@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from collections.abc import Callable
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING
@@ -19,7 +18,6 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.controllers.pink_ik import DampingTaskCfg, FrameTaskCfg, NullSpacePostureTaskCfg, PinkIKControllerCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
-from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -53,6 +51,9 @@ from isaaclab_tasks.contrib.robot_pov_camera_cfg import robot_pov_camera_cfg  # 
 
 if TYPE_CHECKING:
     from pxr import Usd
+
+
+GR1T2_KINEMATICS_URDF = os.path.join(os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf")
 
 
 def build_gr1t2_pickplace_pipeline():
@@ -390,7 +391,7 @@ class PickPlaceGR1T2SceneCfg(ObjectTableSceneCfg):
 class ActionsCfg:
     """Action specifications for the MDP."""
 
-    upper_body_ik = PinkInverseKinematicsActionCfg(
+    upper_body_ik = GR1T2BoundedPinkIKActionCfg(
         pink_controlled_joint_names=[
             "left_shoulder_pitch_joint",
             "left_shoulder_roll_joint",
@@ -439,8 +440,8 @@ class ActionsCfg:
         asset_name="robot",
         # Configuration for the IK controller
         # The frames names are the ones present in the URDF file
-        # The urdf has to be generated from the USD that is being used in the scene
         controller=PinkIKControllerCfg(
+            urdf_path=GR1T2_KINEMATICS_URDF,
             articulation_name="robot",
             base_link_name="base_link",
             num_hand_joints=22,
@@ -614,9 +615,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
     rewards = None
     curriculum = None
 
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
-
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3), right arm quat (4),
     #                 left hand joint pos (11), right hand joint pos (11)]
@@ -674,10 +672,6 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
         self.sim.render_interval = 2
         self.num_rerenders_on_reset = 3
 
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
-        self.actions.upper_body_ik.controller.usd_path = self.scene.robot.spawn.usd_path
-        self.actions.upper_body_ik.controller.urdf_output_dir = self.temp_urdf_dir
-
         if ISAACLAB_TELEOP_AVAILABLE:
             from isaaclab_teleop import GloveHapticFeedbackCfg, IsaacTeleopCfg, XrCameraFeedCfg, XrCfg
 
@@ -716,11 +710,7 @@ class PickPlaceGR1T2EnvCfg(ManagerBasedRLEnvCfg):
 def prepare_gr1t2_for_ovphysx(env_cfg: ManagerBasedRLEnvCfg) -> None:
     """Configure a GR1T2 task's asset and action boundaries for OVPhysX.
 
-    Replaces the Pink action term with the bounded GR1T2 term and selects the vendored kinematics
-    URDF for it, requires initial bimanual hand tracking, restores actuator coverage, conditions the
-    robot spawn, and authors PhysX contact offsets on the packing table. The configured controlled
-    joints (with or without the waist) are kept. A prepared configuration only re-attaches its spawn
-    conditioning.
+    Require initial bimanual tracking and configure actuator gains, spawn properties and table contacts.
 
     Args:
         env_cfg: GR1T2 pick-place task configuration.
@@ -731,7 +721,6 @@ def prepare_gr1t2_for_ovphysx(env_cfg: ManagerBasedRLEnvCfg) -> None:
     if check_backend_preparation(env_cfg, "ovphysx"):
         condition_standalone_gr1t2_stage(env_cfg.scene.robot)
         return
-    _use_bounded_pink_action_term(env_cfg)
     # Do not apply retargeter defaults before hand tracking starts.
     if env_cfg.isaac_teleop is not None:
         env_cfg.isaac_teleop.require_initial_bimanual_hand_tracking = True
@@ -745,9 +734,7 @@ def prepare_gr1t2_for_ovphysx(env_cfg: ManagerBasedRLEnvCfg) -> None:
 def prepare_gr1t2_for_newton_mjwarp(env_cfg: ManagerBasedRLEnvCfg) -> None:
     """Configure a GR1T2 task's actuators, contacts and action boundaries for Newton.
 
-    Shares the bounded action term and its URDF with :func:`prepare_gr1t2_for_ovphysx`,
-    applies Newton actuator gains and MJWarp contact budgets, and keeps the configured
-    controlled joints. Hand joint limits are not widened on Newton.
+    Apply Newton actuator gains and MJWarp contact budgets without widening hand joint limits.
 
     Args:
         env_cfg: GR1T2 pick-place task configuration.
@@ -758,32 +745,15 @@ def prepare_gr1t2_for_newton_mjwarp(env_cfg: ManagerBasedRLEnvCfg) -> None:
     if check_backend_preparation(env_cfg, "newton_mjwarp"):
         condition_standalone_gr1t2_stage(env_cfg.scene.robot, widen_hand_limits=False)
         return
-    _use_bounded_pink_action_term(env_cfg)
     if env_cfg.isaac_teleop is not None:
         env_cfg.isaac_teleop.require_initial_bimanual_hand_tracking = True
     _stabilize_gr1t2_for_newton_mjwarp(env_cfg)
-    # Newton orders joints and bodies differently; keep the PhysX order of Kit-recorded data.
+    # Keep recorded joint and body ordering when Newton reorders the model.
     env_cfg.scene.robot.joint_ordering = "physx"
     env_cfg.scene.robot.body_ordering = "physx"
     condition_standalone_gr1t2_stage(env_cfg.scene.robot, widen_hand_limits=False)
     configure_packing_table_collisions(env_cfg.scene.packing_table)
     env_cfg._prepared_physics_backend = "newton_mjwarp"
-
-
-def _use_bounded_pink_action_term(env_cfg: ManagerBasedRLEnvCfg) -> GR1T2BoundedPinkIKActionCfg:
-    """Replace the Pink action term with the bounded GR1T2 term and select the vendored URDF.
-
-    The bounded term keeps the task's Pink settings, including caller changes made before preparation.
-    """
-    action_cfg = env_cfg.actions.upper_body_ik
-    if not isinstance(action_cfg, GR1T2BoundedPinkIKActionCfg):
-        settings = {name: value for name, value in vars(action_cfg).items() if name != "class_type"}
-        action_cfg = GR1T2BoundedPinkIKActionCfg(**settings)
-        env_cfg.actions.upper_body_ik = action_cfg
-    action_cfg.controller.urdf_path = os.path.join(
-        os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"
-    )
-    return action_cfg
 
 
 def _stabilize_gr1t2_for_newton_mjwarp(env_cfg: ManagerBasedRLEnvCfg) -> None:
@@ -994,7 +964,7 @@ def condition_standalone_gr1t2_stage(robot_cfg: ArticulationCfg, *, widen_hand_l
 
     The spawner records the original mimic relations and anatomical limits on the
     spawn configuration it receives, where the bounded Pink action term reads them
-    for target conditioning. The source USD and normal Kit path remain unchanged.
+    for target conditioning. The source USD remains unchanged.
     """
     if robot_cfg.spawn is None:
         return

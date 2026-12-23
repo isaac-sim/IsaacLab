@@ -3,9 +3,9 @@
 Installation
 ============
 
-.. image:: https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg
+.. image:: https://img.shields.io/badge/IsaacSim-6.3.0-silver.svg
    :target: https://developer.nvidia.com/isaac-sim
-   :alt: Isaac Sim 6.2.0
+   :alt: Isaac Sim 6.3.0
 
 .. image:: https://img.shields.io/badge/python-3.12-blue.svg
    :target: https://www.python.org/downloads/release/python-3120/
@@ -341,7 +341,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
          uvx --index https://pypi.nvidia.com \
             --torch-backend cu130 \
-            --from "isaaclab==3.0.0" \
+            --from "isaaclab==3.1.0" \
             isaaclab demo zoo
 
       This resolves the published wheel from the package index into an isolated environment. It does
@@ -360,7 +360,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
          uv add \
             --index-strategy unsafe-best-match \
             --index nvidia=https://pypi.nvidia.com \
-            isaaclab==3.0.0
+            isaaclab==3.1.0
 
    .. tab-item:: Standalone uv environment
 
@@ -374,7 +374,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
                uv venv --python 3.12 env_isaaclab
                source env_isaaclab/bin/activate
-               uv pip install isaaclab==3.0.0 \
+               uv pip install isaaclab==3.1.0 \
                   --index https://pypi.nvidia.com \
                   --torch-backend cu130
 
@@ -385,7 +385,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
                uv venv --python 3.12 env_isaaclab
                env_isaaclab\Scripts\activate
-               uv pip install isaaclab==3.0.0 ^
+               uv pip install isaaclab==3.1.0 ^
                   --index https://pypi.nvidia.com ^
                   --torch-backend cu130
 
@@ -396,7 +396,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
                uv venv --python 3.12 env_isaaclab
                source env_isaaclab/bin/activate
-               uv pip install isaaclab==3.0.0 \
+               uv pip install isaaclab==3.1.0 \
                   --index https://pypi.nvidia.com \
                   --torch-backend cu130
 
@@ -658,9 +658,13 @@ one set of environment files, and one image name:
      - nothing -- standalone, no Isaac Sim
 
 Every command below takes the profile as its first positional argument and defaults to ``base``.
+The profile can also be passed with ``-p``/``--profile`` before the command, so that stepping a
+container through its lifecycle only changes the last word: ``./docker/container.py -p kitless build``,
+then ``./docker/container.py -p kitless start``.
 Only one profile applies at a time, and the resulting image and container are both named
-``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want several variants of
-the same profile side by side. Do not use ``--suffix`` with cluster deployments, whose export
+``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want to keep several images
+of the same profile. Only one container per profile runs at a time, so stop it before starting the
+profile under another suffix. Do not use ``--suffix`` with cluster deployments, whose export
 commands expect the unsuffixed image name.
 
 For what each image actually contains and how to choose between them, see :ref:`docker-images`.
@@ -738,7 +742,7 @@ Run ``./docker/container.py --help`` to list commands and
    * - ``start``
      - Build the image and start the container in the background.
    * - ``enter``
-     - Open a Bash shell in the running container.
+     - Open a Bash shell in the container, starting it first if it is not running.
    * - ``config``
      - Print the merged Compose configuration. Use ``--output-yaml <path>`` to write it to a file instead.
    * - ``copy``
@@ -995,7 +999,7 @@ registry repository, distinguished by a ``-kitless`` tag suffix:
 
 .. code:: bash
 
-    docker pull nvcr.io/nvidia/isaac-lab:3.0.0-kitless
+    docker pull nvcr.io/nvidia/isaac-lab:3.1.0-kitless
 
 Running it directly, outside the Compose workflow, is a convenient way to verify the image and your
 NVIDIA Container Toolkit setup. ``--interactive`` and ``--tty`` keep the container's shell alive so
@@ -1007,7 +1011,7 @@ after the container is removed:
     docker run --name isaac-lab-kitless --detach --interactive --tty --gpus all --network host \
         -e NVIDIA_DRIVER_CAPABILITIES=all \
         -v isaac-lab-kitless-logs:/workspace/isaaclab/logs \
-        nvcr.io/nvidia/isaac-lab:3.0.0-kitless
+        nvcr.io/nvidia/isaac-lab:3.1.0-kitless
 
     docker exec isaac-lab-kitless \
         isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct \
@@ -1041,7 +1045,7 @@ you need, and configure graphics access separately when rendering.
 .. note::
 
   Use an explicit published version tag for reproducible runs. The examples below use
-  ``3.0.0``; the corresponding kit-less image uses ``3.0.0-kitless``.
+  ``3.1.0``; the corresponding kit-less image uses ``3.1.0-kitless``.
 
 .. attention::
 
@@ -1071,7 +1075,7 @@ otherwise every start recompiles shaders:
      -v ~/docker/isaac-sim/logs:/root/.nvidia-omniverse/logs:rw \
      -v ~/docker/isaac-sim/data:/root/.local/share/ov/data:rw \
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
-     nvcr.io/nvidia/isaac-lab:3.0.0
+     nvcr.io/nvidia/isaac-lab:3.1.0
 
 The command above opens no windows: without a display, ``--viz newton`` runs
 headless. The ``viser`` and ``rerun`` visualizers serve a web page instead
@@ -1094,7 +1098,7 @@ server and pass the display into the container:
      -v ~/docker/isaac-sim/logs:/root/.nvidia-omniverse/logs:rw \
      -v ~/docker/isaac-sim/data:/root/.local/share/ov/data:rw \
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
-     nvcr.io/nvidia/isaac-lab:3.0.0
+     nvcr.io/nvidia/isaac-lab:3.1.0
 
 ``xhost +local:`` lets every local client use your display, not only the container; run
 ``xhost -local:`` on the host to revoke it when you are done.
@@ -1158,6 +1162,6 @@ Next steps
 ----------
 
 Continue with the :doc:`quickstart </source/isaaclab/quickstart>` to run a task and train a policy.
-For asset caching, Nucleus migration, and regional asset services, see
+For a local asset root or a regional asset service, see
 :doc:`/source/how-to/manage_asset_downloads`. For setup, launch, and performance problems, use the
 :doc:`troubleshooting reference </source/refs/troubleshooting>`.

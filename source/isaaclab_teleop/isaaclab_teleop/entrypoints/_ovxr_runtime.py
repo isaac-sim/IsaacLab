@@ -75,7 +75,7 @@ def hold_teleop_frame(env, haptic_driver, *, render: bool = True) -> None:
     ``render`` is false under OVXR, which owns rendering and republishes the unchanged scene.
     """
     if render:
-        env.sim.render()
+        env.sim.step_visualization()
     if haptic_driver is not None:
         haptic_driver.stop()
 

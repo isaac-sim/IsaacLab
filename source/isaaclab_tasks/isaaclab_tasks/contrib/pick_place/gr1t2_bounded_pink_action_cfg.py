@@ -21,10 +21,7 @@ if TYPE_CHECKING:
 class GR1T2BoundedPinkIKActionCfg(PinkInverseKinematicsActionCfg):
     """Pink action with backend-specific target conditioning for GR1T2.
 
-    OVPhysX and Newton preparation replace the task's Pink action term
-    with this one; the regular Kit/PhysX path keeps the base term. Preparation
-    fills the hand metadata while conditioning the spawned USD before physics
-    parses it.
+    The spawn callback supplies hand mimic relations before physics parses the robot.
     """
 
     class_type: type[GR1T2BoundedPinkIKAction] | str = "{DIR}.gr1t2_bounded_pink_action:GR1T2BoundedPinkIKAction"

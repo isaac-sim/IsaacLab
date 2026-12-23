@@ -512,7 +512,7 @@ def test_mpm_entry_reuses_builder_lifecycle_hooks(monkeypatch, vbd_entries):
 
     CouplerSolver.prepare_builder(CouplerProxyCfg(entries=entries), builder)
 
-    assert events == [("finalize", builder), ("other", builder)] + ([("color", False)] if vbd_entries else [])
+    assert events == [("finalize", builder), ("other", builder)] + ([("color", True)] if vbd_entries else [])
 
 
 def test_nested_solvers_register_their_builder_attributes():

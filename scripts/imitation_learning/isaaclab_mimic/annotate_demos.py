@@ -291,7 +291,7 @@ def annotate_dataset(env_cfg, dataset_file_handler: HDF5DatasetFileHandler, succ
     exported_episode_count = 0
     processed_episode_count = 0
     successful_task_count = 0  # Counter for successful task completions
-    with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
+    with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while env.sim.is_running():
             # Iterate over the episodes in the loaded dataset file
             for episode_index, episode_name in enumerate(dataset_file_handler.get_episode_names()):
@@ -368,7 +368,7 @@ def replay_episode(
             first_action = False
         else:
             while is_paused or skip_episode:
-                env.sim.render()
+                env.sim.step_visualization()
                 if skip_episode:
                     return False
                 continue
