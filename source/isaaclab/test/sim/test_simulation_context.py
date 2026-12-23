@@ -72,8 +72,6 @@ def test_init(device, monkeypatch):
     assert sim.stage is not None
     # verify device property
     assert sim.device == device
-    # verify no RTX sensors are available
-    assert not sim.get_setting("/isaaclab/render/rtx_sensors")
 
     # obtain physics scene from USD (string-based schema: physxScene:*)
     from pxr import UsdPhysics
@@ -126,23 +124,10 @@ Property Tests.
 
 
 @pytest.mark.isaacsim_ci
-def test_carb_setting():
-    """Test setting carb settings."""
-    sim = SimulationContext()
-    # known carb setting
-    sim.set_setting("/physics/physxDispatcher", False)
-    assert sim.get_setting("/physics/physxDispatcher") is False
-    # unknown carb setting
-    sim.set_setting("/myExt/test_value", 42)
-    assert sim.get_setting("/myExt/test_value") == 42
-
-
-@pytest.mark.isaacsim_ci
 def test_headless_mode():
-    """Test that render mode is headless since we are running in headless mode."""
+    """The default simulation has no viewer or frame capture."""
     sim = SimulationContext()
-    # check default render mode (no GUI and no offscreen rendering)
-    assert not sim.has_gui and not sim.has_offscreen_render
+    assert not sim.needs_visualization_step and not sim.can_render_rgb_array()
 
 
 """
@@ -196,7 +181,7 @@ def test_reset(monkeypatch):
     sim.forward()
     physics_forward.assert_called_once()
 
-    sim.set_setting("/isaaclab/render/rtx_sensors", True)
+    monkeypatch.setattr(SimulationContext, "needs_visualization_step", property(lambda self: True))
     visualize_step = Mock(wraps=sim.step_visualization)
     monkeypatch.setattr(sim, "step_visualization", visualize_step)
     with warnings.catch_warnings():

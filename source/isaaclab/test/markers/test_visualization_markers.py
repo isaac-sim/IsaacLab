@@ -33,7 +33,6 @@ else:
 import isaaclab.sim as sim_utils
 from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.markers.config import POSITION_GOAL_MARKER_CFG
-from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import clone
 from isaaclab.visualizers import ImageView, ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg
@@ -55,95 +54,25 @@ def sim():
     sim_context = SimulationContext(SimulationCfg(dt=dt, physics=OvPhysxCfg()))
     yield sim_context
     # Cleanup
-    sim_context._disable_app_control_on_stop_handle = True  # prevent timeout
     sim_context.stop()
     sim_context.clear_instance()
     sim_utils.close_stage()
 
 
-@pytest.mark.parametrize(
-    ("has_gui", "rtx_sensors", "has_offscreen_render", "visualizers", "expected_backends"),
-    [
-        (True, False, False, [], []),
-        (False, True, False, [], []),
-        (False, False, True, [], []),
-        (False, False, False, [], []),
-        (
-            False,
-            False,
-            False,
-            [newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))],
-            ["newton"],
-        ),
-        pytest.param(
-            False,
-            False,
-            False,
-            [rerun_visualizer.RerunVisualizer(VisualizerCfg(backend=RerunBackendCfg()))]
-            if rerun_visualizer is not None
-            else [],
-            ["newton"],
-            marks=pytest.mark.skipif(rerun_visualizer is None, reason="requires rerun"),
-        ),
-        pytest.param(
-            False,
-            False,
-            False,
-            [viser_visualizer.ViserVisualizer(VisualizerCfg(backend=ViserBackendCfg()))]
-            if viser_visualizer is not None
-            else [],
-            ["newton"],
-            marks=pytest.mark.skipif(viser_visualizer is None, reason="requires viser"),
-        ),
-    ],
-)
-def test_marker_backend_selection(
-    monkeypatch,
-    has_gui: bool,
-    rtx_sensors: bool,
-    has_offscreen_render: bool,
-    visualizers: list,
-    expected_backends: list[str],
-):
-    """Marker backend selection follows the active visualizers, not the rendering state."""
-    marker = object.__new__(VisualizationMarkers)
-    marker._backends = []
-    settings = {"/isaaclab/render/rtx_sensors": rtx_sensors}
-    fake_sim = type(
-        "FakeSim",
-        (),
-        {
-            "has_gui": has_gui,
-            "has_offscreen_render": has_offscreen_render,
-            "visualizers": visualizers,
-            "vis_marker_registry": VisMarkerRegistry(),
-            "get_setting": lambda self, key: settings.get(key, False),
-        },
-    )()
-
-    monkeypatch.setattr(sim_utils.SimulationContext, "instance", staticmethod(lambda: fake_sim))
-    monkeypatch.setattr(VisualizationMarkers, "_ensure_newton_backend", lambda self: self._backends.append("newton"))
-
-    marker._ensure_backends_initialized()
-
-    assert marker._backends == expected_backends
-
-
 def test_newton_marker_backend_registers_and_updates_state_without_frame_capture(sim):
     """Newton marker backend state should be registered and ready for Newton-family viewers."""
-    sim._visualizers.append(newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg())))
     config = clone(POSITION_GOAL_MARKER_CFG)
     config.prim_path = "/World/Visuals/newton_marker_state"
     test_marker = VisualizationMarkers(config)
+    assert not sim.vis_marker_registry.get_groups()
+    sim._visualizers.append(newton_visualizer.NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg())))
     translations = torch.arange(6, dtype=torch.float32, device=sim.device).reshape(2, 3)
     marker_indices = torch.tensor([0, 0], device=sim.device)
 
     # Host inputs must use the configured simulation device, even on the first update.
     test_marker.visualize(translations=translations.cpu().numpy(), marker_indices=[0, 0])
 
-    newton_backend = test_marker._backends[0]
-    assert isinstance(newton_backend, newton_markers.NewtonVisualizationMarkers)
-    assert sim.vis_marker_registry.get_groups()[newton_backend.group_id] is newton_backend
+    (newton_backend,) = sim.vis_marker_registry.get_groups().values()
     assert torch.equal(newton_backend.translations, translations)
     assert torch.equal(newton_backend.marker_indices, marker_indices.to(dtype=torch.int32))
     assert newton_backend.count == 2
@@ -151,6 +80,13 @@ def test_newton_marker_backend_registers_and_updates_state_without_frame_capture
     test_marker.visualize(scales=torch.ones((2, 3)), marker_indices=[0, 0])
     assert newton_backend.scales.device == newton_backend.marker_indices.device == translations.device
     torch.testing.assert_close(newton_backend.translations, translations)
+    # The viewer can hide the group independently of the task.
+    newton_backend.set_visibility(False)
+    assert not test_marker.is_visible()
+    test_marker.visualize(translations=translations + 1)
+    torch.testing.assert_close(newton_backend.translations, translations)
+    test_marker.set_visibility(True)
+    assert newton_backend.is_visible()
 
 
 @pytest.mark.parametrize(

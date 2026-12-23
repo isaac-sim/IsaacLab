@@ -253,5 +253,3 @@ class PickAndPlaceAppleEnvCfg(ManagerBasedRLEnvCfg):
     sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=OvPhysxCfg(gpu_max_num_partitions=32))
     decimation = 4
     episode_length_s = 20.0
-    # Return camera observations from the reset episode, not the previous one.
-    num_rerenders_on_reset = 2

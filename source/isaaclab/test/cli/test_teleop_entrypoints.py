@@ -253,7 +253,7 @@ def test_pick_and_place_waits_for_capture_and_closes_it_before_the_environment(
     run = runpy.run_path(str(script))["main"]
     closed = []
     keyboard = KeyEventSource() if has_keyboard else None
-    sim = mock.Mock(has_gui=False, visualizers=[SimpleNamespace(key_event_source=keyboard)])
+    sim = mock.Mock(visualizers=[SimpleNamespace(key_event_source=keyboard)])
     env = mock.Mock(sim=sim, num_envs=1, device="cpu")
     env.close.side_effect = lambda: closed.append("environment")
     monkeypatch.setitem(run.__globals__, "PickAndPlaceEnv", lambda cfg: env)

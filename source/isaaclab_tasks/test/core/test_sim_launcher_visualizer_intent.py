@@ -130,8 +130,8 @@ def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypa
         def __init__(self, launcher_args):
             launches.append(launcher_args)
 
-        def close(self, exit_code=0):
-            closed.append(exit_code)
+        def close(self):
+            closed.append(self)
 
     monkeypatch.setattr(ov_app, "OvrtxLauncher", OvrtxRuntime)
     sim_cfg = SimulationCfg(
@@ -143,7 +143,7 @@ def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypa
     with sim_launcher.launch_simulation(cfg, args):
         assert launches == [vars(args)]
         assert all(viewer.max_visible_envs == 3 for viewer in sim_cfg.visualizer_cfgs)
-    assert closed == [0]
+    assert len(closed) == 1
 
     monkeypatch.setattr(sim_launcher, "resolve_python_logging_level", lambda _: 42)
     levels = []

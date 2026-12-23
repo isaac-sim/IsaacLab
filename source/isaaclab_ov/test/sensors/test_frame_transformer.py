@@ -138,7 +138,6 @@ class _SceneCfg(InteractiveSceneCfg):
 def test_frame_transformer_debug_vis_callback_noops_before_init(device):
     """Test debug visualization callback is safe before physics initialization."""
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _SceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)
         scene_cfg.frame_transformer = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base",
@@ -162,7 +161,6 @@ def test_frame_transformer_feet_wrt_base(device):
     * ``ft_all``: every robot body via a regex target, checking the target reordering.
     """
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
         # Spawn things into stage
         scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
         lf_foot = FrameTransformerCfg.FrameCfg(
@@ -441,8 +439,6 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
         path_prefix: The path prefix to use ("{ENV_REGEX_NS}" for env patterns or "/World" for direct paths).
     """
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
-
         # Create a custom scene config with two robots
         @configclass
         class MultiRobotSceneCfg(InteractiveSceneCfg):
@@ -653,7 +649,6 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
 def test_frame_transformer_nested_rigid_bodies(device):
     """Nested link selection and sensor-first reads honor articulation state writes."""
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
         scene_cfg.clone_cfg.clone_template = "/Lab/Cells/Cell{}"
         scene_cfg.robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")

@@ -46,7 +46,7 @@ class SimulationCfg:
     Valid options are:
 
     - ``"cpu"``: Use CPU.
-    - ``"cuda"``: Use the GPU selected by ``/physics/cudaDevice``, or GPU 0 if the setting is unset.
+    - ``"cuda"``: Use GPU 0.
     - ``"cuda:N"``: Use GPU, where N is the device ID. For example, "cuda:0".
     """
 

@@ -948,7 +948,7 @@ def _record_ovxr_demos(
             renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
         )
         try:
-            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+            env = gym.make(args_cli.task, cfg=env_cfg, sim=presentation.session.simulation_context).unwrapped
         except Exception:
             # Cleanup below keeps this error; the command must not report success.
             logger.exception("Failed to create environment")

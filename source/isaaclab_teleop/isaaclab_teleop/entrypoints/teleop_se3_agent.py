@@ -336,7 +336,8 @@ def run_teleoperation(  # noqa: C901
 
         try:
             # create environment
-            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+            kwargs = {"sim": presentation.session.simulation_context} if presentation is not None else {}
+            env = gym.make(args_cli.task, cfg=env_cfg, **kwargs).unwrapped
             # check environment name (for reach , we don't allow the gripper)
             if "Reach" in args_cli.task:
                 logger.warning(

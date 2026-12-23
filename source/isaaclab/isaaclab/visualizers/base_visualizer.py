@@ -359,14 +359,6 @@ class BaseVisualizer(ABC):
         """
         return False
 
-    def pumps_app_update(self) -> bool:
-        """Whether this visualizer pumps an external application loop in step().
-
-        :meth:`~isaaclab.sim.SimulationContext.step_visualization` uses this flag to skip
-        these visualizers when app pumping is disabled.
-        """
-        return False
-
     def get_visualized_env_ids(self) -> list[int] | None:
         """Return env IDs this visualizer is displaying, if any.
 

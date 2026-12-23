@@ -160,7 +160,13 @@ def run_live_workflow(monkeypatch):
             ),
             raising=False,
         )
-        monkeypatch.setattr(agent.gym, "make", lambda *_args, **_kwargs: SimpleNamespace(unwrapped=env))
+        session.simulation_context = env.sim
+
+        def make_env(task, *, cfg, sim):
+            assert sim is env.sim
+            return SimpleNamespace(unwrapped=env)
+
+        monkeypatch.setattr(agent.gym, "make", make_env)
         monkeypatch.setattr(agent, "create_teleop_device", lambda *_args, **_kwargs: Device())
         monkeypatch.setattr(isaaclab_teleop, "create_haptic_feedback_driver", lambda *_args: None)
         monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", lambda *_args, **_kwargs: session)
@@ -429,11 +435,14 @@ def run_record_workflow(monkeypatch):
     from isaaclab_teleop.entrypoints import record_demos
 
     def run(env, session, events, *arguments, make=None, create_device=None, teleop_cfg=None, haptic_driver=None):
+        session.simulation_context = env.sim
+
         def prepare(*_args, **_kwargs):
             events.append("xr-prepare")
             return session
 
-        def make_env(*_args, **_kwargs):
+        def make_env(task, *, cfg, sim):
+            assert sim is env.sim
             events.append("make")
             return SimpleNamespace(unwrapped=env)
 

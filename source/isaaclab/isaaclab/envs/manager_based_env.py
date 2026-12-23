@@ -5,11 +5,9 @@
 
 from __future__ import annotations
 
-import builtins
 import logging
 import math
 import sys
-import warnings
 from typing import Any
 
 import torch
@@ -101,15 +99,15 @@ class ManagerBasedEnv:
     querying the :attr:`physics_dt` and the :attr:`step_dt` properties respectively.
     """
 
-    def __init__(self, cfg: ManagerBasedEnvCfg):
+    def __init__(self, cfg: ManagerBasedEnvCfg, *, sim: SimulationContext | None = None):
         """Initialize the environment.
 
         Args:
             cfg: The configuration object for the environment.
+            sim: Active context prepared with ``cfg.sim``. The environment takes ownership on successful construction.
 
         Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
+            RuntimeError: If an unrelated simulation is active or the supplied context does not match the configuration.
         """
         # The env remains closed until initialization completes.
         self._is_closed = True
@@ -133,26 +131,20 @@ class ManagerBasedEnv:
         # them to sim.visualizer_cfgs so the scene camera still matches user intent.
         _apply_deprecated_viewer_cfg(self.cfg)
 
-        # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            # the type-annotation is required to avoid a type-checking error
-            # since it gets confused with Isaac Sim's SimulationContext class
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-            created_sim = True
-        else:
-            # simulation context should only be created before the environment
-            # when in extension mode
-            if not builtins.ISAAC_LAUNCHED_FROM_TERMINAL:
+        active = SimulationContext.instance()
+        if sim is None:
+            if active is not None:
                 raise RuntimeError("Simulation context already exists. Cannot create a new one.")
-            self.sim: SimulationContext = SimulationContext.instance()
-            created_sim = False
+            self.sim = SimulationContext(cfg.sim)
+        elif sim is not active or sim.cfg is not cfg.sim:
+            raise RuntimeError("Pass the active simulation context prepared with this environment's cfg.sim.")
+        else:
+            self.sim = sim
 
-        # From this point on, if __init__ fails we must tear down the SimulationContext
-        # singleton (only if we created it) so callers can retry or proceed.
         try:
             self._init_sim()
         except Exception:
-            if created_sim:
+            if sim is None:
                 self.sim.clear_instance()
             raise
         self._is_closed = False
@@ -187,10 +179,6 @@ class ManagerBasedEnv:
         # counter for simulation steps
         self._sim_step_counter = 0
 
-        # -- controls camera and app-pumping rendering in step().
-        # Disable visualizers that pump the application loop during a simulation step.
-        self.render_enabled: bool = True
-
         # allocate dictionary to store metrics
         self.extras = {}
 
@@ -213,7 +201,6 @@ class ManagerBasedEnv:
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
         with Timer("[INFO]: Time taken for simulation start", "simulation_start", activity="Starting physics"):
             # since the reset can trigger callbacks which use the stage,
             # we need to set the stage context here
@@ -229,7 +216,6 @@ class ManagerBasedEnv:
         # export after asset initialization, before startup events
         if self.cfg.scene.export_usd_path is not None:
             self.scene.export_to_usd(self.cfg.scene.export_usd_path)
-        # add timeline event to load managers
         report_activity("Setting up managers")
         self.load_managers()
         report_activity(None)
@@ -239,25 +225,10 @@ class ManagerBasedEnv:
         # Skipped when truly headless (no GUI and no standalone visualizers active).
         self.setup_manager_visualizers()
 
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
         self.obs_buf = {}
 
         if self.cfg.export_io_descriptors:
             self.export_IO_descriptors()
-
-        # show deprecation message for rerender_on_reset
-        if self.cfg.rerender_on_reset:
-            msg = (
-                "[DEPRECATION WARNING] ManagerBasedEnvCfg.rerender_on_reset is deprecated. Use"
-                " ManagerBasedEnvCfg.num_rerenders_on_reset instead."
-            )
-            warnings.warn(
-                msg,
-                FutureWarning,
-                stacklevel=2,
-            )
-            if self.cfg.num_rerenders_on_reset == 0:
-                self.cfg.num_rerenders_on_reset = 1
 
     def __del__(self, _sys=sys):
         """Cleanup for the environment."""
@@ -362,14 +333,6 @@ class ManagerBasedEnv:
         events, etc.) for the environment. Since the managers require access to physics handles,
         they can only be created after the simulator is reset (i.e. played for the first time).
 
-        .. note::
-            In case of standalone application (when running simulator from Python), the function is called
-            automatically when the class is initialized.
-
-            However, in case of extension mode, the user must call this function manually after the simulator
-            is reset. This is because the simulator is only reset when the user calls
-            :meth:`~isaaclab.sim.SimulationContext.reset`.
-
         """
         # prepare the managers
         # -- event manager (we print it here to make the logging consistent)
@@ -398,7 +361,7 @@ class ManagerBasedEnv:
 
         Does nothing when running truly headless (no GUI and no standalone visualizers).
         """
-        if not (self.sim.has_gui or any(cfg.backend and not cfg.headless for cfg in self.sim.cfg.visualizer_cfgs)):
+        if not self.sim.needs_visualization_step:
             return
         managers = {
             "action_manager": self.action_manager,
@@ -453,22 +416,12 @@ class ManagerBasedEnv:
 
         # update articulation kinematics
         self.sim.forward()
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
 
         # compute observations
         self.obs_buf = self.observation_manager.compute(update_history=True)
-
-        if self.cfg.wait_for_textures and self.has_rtx_sensors:
-            # Wait for assets to finish loading (PhysX-specific)
-            if hasattr(self.sim.backend_manager, "assets_loading"):
-                while self.sim.backend_manager.assets_loading():
-                    self.sim.step_visualization()
 
         # return observations
         return self.obs_buf, self.extras
@@ -517,11 +470,6 @@ class ManagerBasedEnv:
         # update articulation kinematics
         self.sim.forward()
 
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
-
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
 
@@ -550,12 +498,6 @@ class ManagerBasedEnv:
         simulation steps per environment step) and the :attr:`ManagerBasedEnvCfg.sim.dt` (physics time-step).
         Based on these parameters, the environment time-step is computed as the product of the two.
 
-        Rendering can be controlled per-step via :attr:`render_enabled`.
-
-        When ``render_enabled`` is False:
-
-        - Visualizers that pump the application loop are skipped. Other visualizers continue to update.
-
         Args:
             action: The actions to apply on the environment. Shape is (num_envs, action_dim).
 
@@ -579,9 +521,8 @@ class ManagerBasedEnv:
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            # Skip visualizers that pump the application loop when rendering is disabled.
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
-                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step: step interval event

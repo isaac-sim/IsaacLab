@@ -86,10 +86,6 @@ The following classes are part of the public :mod:`isaaclab.app` API.
    :nosignatures:
 
    LoadingScreen
-   SettingsManager
 
 .. autoclass:: LoadingScreen
-   :show-inheritance:
-
-.. autoclass:: SettingsManager
    :show-inheritance:

@@ -10,7 +10,6 @@ Runtimes are never actually started here: launchers named by configs are faked. 
 
 import argparse
 import contextlib
-import signal
 import sys
 import types
 import warnings
@@ -135,32 +134,45 @@ def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
         sim_launcher.validate_launch(cfg, {})
 
 
-@pytest.mark.parametrize(("outcome", "exit_code"), [("ok", 0), ("interrupt", 130), ("error", 1)])
-def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome, exit_code):
-    """A config-selected launcher closes on success, interruption or failure with the matching exit status."""
+@pytest.mark.parametrize("outcome", ["ok", "interrupt", "error", "startup_error"])
+def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome):
+    """A config-selected launcher closes on success, interruption or failure."""
     events = []
 
     class FakeLauncher(SimulationLauncher):
         def __init__(self, launcher_args):
             events.append("start")
 
-        def close(self, exit_code=0):
-            events.append(exit_code)
+        def close(self):
+            events.append("close")
 
     class CustomRendererCfg(RendererCfg):
         launcher_type = "fake_runtime:FakeLauncher"
 
-    monkeypatch.setitem(sys.modules, "fake_runtime", types.SimpleNamespace(FakeLauncher=FakeLauncher))
-    cfg = argparse.Namespace(physics=sim_launcher.NewtonCfg(), renderer=CustomRendererCfg())
+    class FailingLauncher(SimulationLauncher):
+        def __init__(self, launcher_args):
+            raise RuntimeError("startup failed")
 
-    with contextlib.suppress(KeyboardInterrupt, RuntimeError), launch_simulation(cfg):
+    class FailingRendererCfg(RendererCfg):
+        launcher_type = "fake_runtime:FailingLauncher"
+
+    module = types.SimpleNamespace(FakeLauncher=FakeLauncher, FailingLauncher=FailingLauncher)
+    monkeypatch.setitem(sys.modules, "fake_runtime", module)
+    cfg = argparse.Namespace(renderers=[CustomRendererCfg(), CustomRendererCfg()])
+    if outcome == "startup_error":
+        cfg.renderers.append(FailingRendererCfg())
+        with pytest.raises(RuntimeError, match="startup failed"), launch_simulation(cfg):
+            pytest.fail("User code must not run after startup failure")
+        assert events == ["start", "close"]
+        return
+
+    error = {"interrupt": KeyboardInterrupt, "error": RuntimeError}.get(outcome)
+    with pytest.raises(error) if error else contextlib.nullcontext(), launch_simulation(cfg):
         events.append("user")
-        if outcome == "interrupt":
-            signal.raise_signal(signal.SIGINT)
-        elif outcome == "error":
-            raise RuntimeError("user failure")
+        if error:
+            raise error()
 
-    assert events == ["start", "user", exit_code]
+    assert events == ["start", "user", "close"]
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])

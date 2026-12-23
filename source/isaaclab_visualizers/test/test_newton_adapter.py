@@ -36,6 +36,7 @@ from isaaclab_visualizers.newton_adapter import (
 )
 from newton import ModelFlags
 
+from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import validate
@@ -142,53 +143,21 @@ def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(mo
     assert viewer.logged_mesh[2].shape[0] == 0
 
 
-class _MarkerRegistry:
-    def __init__(self) -> None:
-        self.groups: dict[str, object] = {}
+def test_newton_marker_registry_lifecycle():
+    """Closing a shared marker group retires it exactly once."""
+    marker_registry = VisMarkerRegistry()
 
-    def set_group(self, group_id: str, marker) -> None:
-        self.groups[group_id] = marker
-
-    def remove_group(self, group_id: str) -> None:
-        self.groups.pop(group_id)
-
-    def get_groups(self) -> dict[str, object]:
-        return self.groups
-
-
-class _FakeSimulationContext:
-    current: object | None = None
-
-    @classmethod
-    def instance(cls):
-        return cls.current
-
-
-@pytest.fixture
-def marker_registry(monkeypatch: pytest.MonkeyPatch):
-    """Marker registry that ``NewtonVisualizationMarkers`` finds through a fake simulation context."""
-    registry = _MarkerRegistry()
-    monkeypatch.setattr(newton_markers.sim_utils, "SimulationContext", _FakeSimulationContext)
-    _FakeSimulationContext.current = SimpleNamespace(vis_marker_registry=registry)
-    yield registry
-    _FakeSimulationContext.current = None
-
-
-def test_newton_marker_registry_lifecycle(marker_registry: _MarkerRegistry):
-    """Construction caches the registry; close survives context teardown and is idempotent."""
     marker = newton_markers.NewtonVisualizationMarkers(
-        newton_markers.VisualizationMarkersCfg(prim_path="/Visuals/test", markers={}), visible=False
+        newton_markers.VisualizationMarkersCfg(prim_path="/Visuals/test", markers={}),
+        visible=False,
+        registry=marker_registry,
     )
-    assert marker_registry.groups == {marker.group_id: marker}
-
-    # the context is torn down before markers close during interpreter shutdown
-    _FakeSimulationContext.current = None
+    assert marker_registry.get_groups() == {marker.group_id: marker}
 
     marker.close()
     marker.close()
 
-    assert marker._registry is None
-    assert marker_registry.groups == {}
+    assert marker_registry.get_groups() == {}
 
 
 def test_importing_newton_visualizer_lets_pyglet_resolve_a_screen_without_monitors():
@@ -1196,8 +1165,6 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     visualizer = NewtonGLVisualizer(cfg)
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
-    sim._has_gui = False
-    sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
     sim.backend_manager = Mock(step=Mock(return_value=1))
     sim._scene_data_provider = SimpleNamespace(num_envs=2)
@@ -1346,7 +1313,7 @@ def test_infer_newton_marker_cfg_frame_prim_usd_still_maps_to_frame_renderer():
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_marker_batches_preserve_selected_instances(device, marker_registry, monkeypatch) -> None:
+def test_marker_batches_preserve_selected_instances(device, monkeypatch) -> None:
     """Shared geometry keeps each prototype's color/scale, filtering, and live tensor updates."""
     from isaaclab.sim import CuboidCfg, GroundPlaneCfg, PreviewSurfaceCfg, UsdFileCfg
 

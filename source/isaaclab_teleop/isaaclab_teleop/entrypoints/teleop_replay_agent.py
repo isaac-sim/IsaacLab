@@ -1745,7 +1745,8 @@ def _run_replay_batch(
         else:
             cloudxr_launcher = _maybe_launch_cloudxr(args_cli.cloudxr_env, args_cli.auto_launch_cloudxr)
 
-        env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        kwargs = {"sim": presentation.session.simulation_context} if presentation is not None else {}
+        env = gym.make(args_cli.task, cfg=env_cfg, **kwargs).unwrapped
 
         for run_idx in range(args_cli.num_replays):
             # Keep the input owner visible to batch cleanup even when its drain fails.

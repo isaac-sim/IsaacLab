@@ -196,7 +196,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     monkeypatch.setattr(SimulationContext, "clear_instance", clear_context)
     handlers = {}
     reports = []
-    session = SimpleNamespace(shutdown_requested=False, request_shutdown=lambda: None)
+    session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
 
     class Presentation:
         @classmethod
@@ -219,6 +219,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         return
 
     def make_env(*args, **kwargs):
+        assert kwargs["sim"] is session.simulation_context
         if stop_at == "native-replaced":
             # An embedded native library replaces both dispositions during initialization.
             handlers.update({1: "native", 2: "native"})

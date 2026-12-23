@@ -160,7 +160,6 @@ class DirectMARLEnv(gym.Env):
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
         logger.info("Starting the simulation. This may take a few seconds. Please wait...")
         with Timer("[INFO]: Time taken for simulation start", "simulation_start", activity="Starting physics"):
             # since the reset can trigger callbacks which use the stage,
@@ -191,9 +190,6 @@ class DirectMARLEnv(gym.Env):
 
         # initialize data and constants
         self._sim_step_counter = 0
-        # -- controls camera and app-pumping rendering in step().
-        # Disable visualizers that pump the application loop during a simulation step.
-        self.render_enabled: bool = True
         # -- counter for curriculum
         self.common_step_counter = 0
         # -- init buffers
@@ -223,7 +219,6 @@ class DirectMARLEnv(gym.Env):
 
             if "startup" in self.event_manager.available_modes:
                 self.event_manager.apply(mode="startup")
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
 
         logger.info("Completed setting up the environment...")
 
@@ -346,9 +341,6 @@ class DirectMARLEnv(gym.Env):
         indices = torch.arange(self.num_envs, dtype=torch.int64, device=self.device)
         self._reset_idx(indices)
         self.sim.forward()
-        if self.has_rtx_sensors:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
 
         # update observations and the list of current agents (sorted as in possible_agents)
         self.obs_dict = self._compute_observations()
@@ -374,12 +366,6 @@ class DirectMARLEnv(gym.Env):
         4. Reset environments that have terminated or reached the maximum episode length.
         5. Apply interval events if they are enabled.
         6. Compute observations.
-
-        Rendering can be controlled per-step via :attr:`render_enabled`.
-
-        When ``render_enabled`` is False:
-
-        - Visualizers that pump the application loop are skipped. Other visualizers continue to update.
 
         Args:
             actions: The actions to apply on the environment (keyed by the agent ID).
@@ -412,9 +398,8 @@ class DirectMARLEnv(gym.Env):
             self._apply_action()
             self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            # Skip visualizers that pump the application loop when rendering is disabled.
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
-                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -445,9 +430,6 @@ class DirectMARLEnv(gym.Env):
                     self.extras[agent]["final_obs"] = obs
             self._reset_idx(reset_env_ids)
             self.sim.forward()
-            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -521,8 +503,7 @@ class DirectMARLEnv(gym.Env):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again since step already rendered
-        if not self.has_rtx_sensors and not recompute:
+        if not recompute:
             self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":

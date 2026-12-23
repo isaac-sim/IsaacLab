@@ -11,9 +11,8 @@ import argparse
 import logging
 import os
 import sys
-import traceback
 from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import is_dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +32,7 @@ from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.device import set_cuda_device
+from ..utils.device import resolve_device, set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
@@ -43,7 +42,6 @@ from ..visualizers.visualizer_cfg import (
     migrate_visualizer_cfgs,
 )
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
-from .settings_manager import get_settings_manager
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +55,6 @@ class SimulationLauncher:
     :func:`validate_launch`, does not import launchers.
     """
 
-    device: str | None = None
-    """Simulation device chosen by the runtime, or None to keep the config's device."""
-
     def __init__(self, launcher_args: argparse.Namespace | dict | None = None):
         """Start the runtime.
 
@@ -67,12 +62,8 @@ class SimulationLauncher:
             launcher_args: Parsed launcher arguments.
         """
 
-    def close(self, exit_code: int = 0) -> None:
-        """Stop the runtime.
-
-        Args:
-            exit_code: Exit status of the simulation, for runtimes that end the process.
-        """
+    def close(self) -> None:
+        """Stop the runtime."""
 
     @staticmethod
     def resolve_configs(configs: tuple[Any, ...]) -> None:
@@ -206,12 +197,8 @@ def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     return bool(backend.rtx_camera)
 
 
-def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> str:
-    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene.
-
-    Returns:
-        The camera name.
-    """
+def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
+    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene."""
     name = f"viewer_camera_{viewer_index}_rtx"
     # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
     visualizer.window.size = visualizer.window.fit_to_display()
@@ -232,7 +219,6 @@ def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, vi
     )  # fmt: skip
     visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     visualizer.backend.rtx_camera_path = f"/World/{name}"
-    return name
 
 
 def validate_launch(  # noqa: C901
@@ -385,12 +371,11 @@ def validate_launch(  # noqa: C901
         and selected
         and (type(node), type(getattr(node, "solver_cfg", None))) != selected
     }
-    configs = tuple(replacements.get(id(node), node) for node in configs)
     for node in configs:
         if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
 
-    return _walk_runtime_configs(cfg, replacements)
+    return _walk_runtime_configs(cfg, replacements) if replacements else configs
 
 
 @contextmanager
@@ -454,41 +439,25 @@ def launch_simulation(
     # Every runtime resolves its settings before the first one starts.
     for launcher_class in launcher_classes:
         launcher_class.resolve_configs(configs)
-    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
     device = launcher_args.get("device")
-    for launcher in launchers:
-        device = launcher.device or device
     if device is not None and device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
-    if device == "cuda":
-        cuda_device = get_settings_manager().get("/physics/cudaDevice")
-        device = f"cuda:{max(0, int(cuda_device) if cuda_device is not None else 0)}"
     if device is not None:
+        device = resolve_device(device)
         launcher_args["device"] = device
         if sim_cfg is not None:
             sim_cfg.device = device
 
     from ..sim.simulation_context import SimulationContext
 
-    previous_context = SimulationContext.instance()
-    exit_code = 0
-    try:
-        yield physics_cfg
-    except KeyboardInterrupt:
-        exit_code = 130
-        raise
-    except SystemExit as exc:
-        # keep the status of ``sys.exit(n)`` in the block for launchers that end the process
-        exit_code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
-        raise
-    except Exception:
-        exit_code = 1
-        traceback.print_exc()
-        raise
-    finally:
-        # Release runtime consumers before a launcher can terminate the process.
-        context = SimulationContext.instance()
-        if context is not None and context is not previous_context:
-            SimulationContext.clear_instance()
-        for launcher in reversed(launchers):
-            launcher.close(exit_code)
+    with ExitStack() as runtimes:
+        for launcher_class in launcher_classes:
+            launcher = launcher_class(launcher_args)
+            runtimes.callback(launcher.close)
+        previous_context = SimulationContext.instance()
+        try:
+            yield physics_cfg
+        finally:
+            context = SimulationContext.instance()
+            if context is not None and context is not previous_context:
+                SimulationContext.clear_instance()

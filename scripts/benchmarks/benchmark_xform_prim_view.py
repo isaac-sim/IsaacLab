@@ -92,7 +92,6 @@ def benchmark_frame_view(  # noqa: C901
     if api == "isaaclab-newton-site":
         ctx = build_simulation_context(device=device, sim_cfg=sim_cfgs[api], add_ground_plane=True)
         sim = ctx.__enter__()
-        sim._app_control_on_stop_handle = None
         scene_cfg = _NewtonSceneCfg(num_envs=num_envs, env_spacing=2.0)
         scene = instantiate(scene_cfg, sim)
 
