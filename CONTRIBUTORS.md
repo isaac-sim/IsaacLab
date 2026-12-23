@@ -163,6 +163,7 @@ Guidelines for modifications:
 * Luca Schwarzenbach
 * Lukas Fröhlich
 * Manuel Schweiger
+* maqia
 * Marco Alesiani
 * Mark Finean
 * Masoud Moghani

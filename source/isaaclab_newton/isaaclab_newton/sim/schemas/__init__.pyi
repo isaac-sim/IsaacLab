@@ -27,6 +27,8 @@ __all__ = [
     "NewtonSDFCollisionCfg",
     "NewtonSDFCollisionPropertiesCfg",
     "apply_mujoco_joint",
+    "mujoco_collision_cfg_for_load",
+    "predict_contact_depth",
 ]
 
 from .schemas import (
@@ -55,4 +57,6 @@ from .schemas_cfg import (
     NewtonRigidBodyPropertiesCfg,
     NewtonSDFCollisionCfg,
     NewtonSDFCollisionPropertiesCfg,
+    mujoco_collision_cfg_for_load,
+    predict_contact_depth,
 )

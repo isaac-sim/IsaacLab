@@ -142,6 +142,35 @@ underlying contact formulation, see the `MuJoCo contact documentation
 <https://mujoco.readthedocs.io/en/stable/computation/index.html#contact>`__ and
 `option reference <https://mujoco.readthedocs.io/en/stable/XMLreference.html#option-impratio>`__.
 
+Keep grippers from closing through light objects
+------------------------------------------------
+
+MuJoCo contacts soften as the force on a body grows relative to its mass. With the default settings, a gripper
+with 15 N and small fingers sinks 1 mm into each side of a 200 g block, 2 mm into 50 g, and 7 mm into 10 g. It
+closes completely through a 16 mm wide block of 2.3 g. The simulation reports nothing, and the block still rises
+with the gripper, so a success check that looks at its height counts a grasp.
+
+Choose the contact settings of a gripped object from its mass and the largest gripper force:
+
+.. code-block:: python
+
+    from isaaclab_newton.sim.schemas import mujoco_collision_cfg_for_load
+
+    import isaaclab.sim as sim_utils
+
+    block = sim_utils.CuboidCfg(
+        size=(0.032, 0.016, 0.020),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.0023),
+        collision_props=[
+            sim_utils.UsdPhysicsCollisionCfg(),
+            mujoco_collision_cfg_for_load(mass=0.0023, force=15.0, max_depth=0.0008),
+        ],
+    )
+
+The settings apply to every contact of the object, with both contact pipelines. For heavy objects the function
+returns MuJoCo's default impedance. Compare the opening of the closed gripper with the width of the object to
+find grasps that still fail.
+
 Choose the contact pipeline
 ---------------------------
 

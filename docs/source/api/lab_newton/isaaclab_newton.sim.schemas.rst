@@ -86,6 +86,10 @@ Collision
     :show-inheritance:
     :exclude-members: __init__
 
+.. autofunction:: mujoco_collision_cfg_for_load
+
+.. autofunction:: predict_contact_depth
+
 .. autoclass:: MPMCollisionCfg
     :members:
     :show-inheritance:
