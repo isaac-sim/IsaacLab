@@ -8,13 +8,14 @@ from __future__ import annotations
 import copy
 import inspect
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
 from ..physics import PhysicsEvent
 from ..utils import string as string_utils
 from ..utils import string_to_callable, to_dict
+from ..utils.configclass import config_items, walk_config
 from ..utils.tensor_processors import TensorProcessorCfg
 from .manager_term_cfg import ManagerTermBaseCfg
 from .scene_entity_cfg import SceneEntityCfg
@@ -142,22 +143,14 @@ class ManagerBase(ABC):
             cfg: The configuration object. If None, the manager is initialized without any terms.
             env: The environment instance.
         """
-        # store the inputs
         self.cfg = copy.deepcopy(cfg)
         self._env = env
-        # scene entities resolved for the terms; finalized once every term is constructed
         self._scene_entity_cfgs: list[SceneEntityCfg] = []
-
-        # flag for whether the scene entities have been resolved
-        # if sim is playing, we resolve the scene entities directly while preparing the terms
-        self._is_scene_entities_resolved = self._env.sim.is_playing()
-
-        # if the simulation is not playing, we use callbacks to trigger the resolution of the scene
-        # entities configuration. this is needed for cases where the manager is created after the
-        # simulation, but before the simulation is playing.
-        if not self._env.sim.is_playing():
-            # The order is set to 20 to allow asset/sensor initialization to complete before the scene entities are
-            # resolved. Those have the order 10. The registration ends when this manager is freed.
+        self._resolved: set[int] = set()
+        self._pending_terms: list[tuple[str, ManagerTermBaseCfg]] | None = None
+        if not env.sim.is_playing():
+            self._pending_terms = []
+            # Assets and sensors initialize at order 10, before terms resolve their selections.
             self._env.sim.backend_manager.register_callback(
                 self._resolve_terms_callback, PhysicsEvent.PHYSICS_READY, order=20, owner=self
             )
@@ -165,7 +158,7 @@ class ManagerBase(ABC):
         # parse config to create terms information
         if self.cfg:
             self._prepare_terms()
-            if self._is_scene_entities_resolved:
+            if self._pending_terms is None:
                 self._finalize_scene_entities()
 
     """
@@ -255,28 +248,13 @@ class ManagerBase(ABC):
     """
 
     def _resolve_terms_callback(self, event):
-        """Resolve configurations of terms once the simulation starts.
-
-        Please check the :meth:`_process_term_cfg_at_play` method for more information.
-        """
-        if self._is_scene_entities_resolved:
+        """Resolve just the terms registered during preparation, including grouped terms."""
+        if self._pending_terms is None:
             return
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-
-        # iterate over all the terms
-        for term_name, term_cfg in cfg_items:
-            # check for non config
-            if term_cfg is None:
-                continue
-            # process attributes at runtime
-            # these properties are only resolvable once the simulation starts playing
-            self._process_term_cfg_at_play(term_name, term_cfg)
+        for name, term in self._pending_terms:
+            self._process_term_cfg_at_play(name, term)
         self._finalize_scene_entities()
-        self._is_scene_entities_resolved = True
+        self._pending_terms = None
 
     """
     Internal functions.
@@ -320,134 +298,76 @@ class ManagerBase(ABC):
                 f" Received: '{type(term_cfg)}'."
             )
 
-        # get the corresponding function or functional class
-        term_cfg.func = self._resolve_param_value(term_name, "func", term_cfg.func, resolve_callable=True)
-        # check if function is callable
-        if not callable(term_cfg.func):
-            raise AttributeError(f"The term '{term_name}' is not callable. Received: {term_cfg.func}")
-
-        # check if the term is a class of valid type
-        if inspect.isclass(term_cfg.func):
-            if not issubclass(term_cfg.func, ManagerTermBase):
+        if isinstance(term_cfg.func, str):
+            term_cfg.func = string_to_callable(term_cfg.func)
+        func = term_cfg.func
+        if inspect.isclass(func):
+            if not issubclass(func, ManagerTermBase):
                 raise TypeError(
-                    f"Configuration for the term '{term_name}' is not of type ManagerTermBase."
-                    f" Received: '{type(term_cfg.func)}'."
+                    f"Configuration for the term '{term_name}' is not of type ManagerTermBase. Received: '{func}'."
                 )
-            func_static = term_cfg.func.__call__
-            min_argc += 1  # forward by 1 to account for 'self' argument
-        else:
-            func_static = term_cfg.func
-        # check if function is callable
-        if not callable(func_static):
+            func = func.__call__
+            min_argc += 1  # self
+        if not callable(func):
             raise AttributeError(f"The term '{term_name}' is not callable. Received: {term_cfg.func}")
 
-        # check statically if the term's arguments are matched by params
-        term_params = list(term_cfg.params.keys())
-        args = inspect.signature(func_static).parameters
-        args_with_defaults = [arg for arg in args if args[arg].default is not inspect.Parameter.empty]
-        args_without_defaults = [arg for arg in args if args[arg].default is inspect.Parameter.empty]
-        args = args_without_defaults + args_with_defaults
-        # ignore first two arguments for env and env_ids
-        # Think: Check for cases when kwargs are set inside the function?
-        if len(args) > min_argc:
-            if set(args[min_argc:]) != set(term_params + args_with_defaults):
-                raise ValueError(
-                    f"The term '{term_name}' expects mandatory parameters: {args_without_defaults[min_argc:]}"
-                    f" and optional parameters: {args_with_defaults}, but received: {term_params}."
-                )
+        supplied = list(term_cfg.params)
+        parameters = _populate_term_defaults(func, term_cfg.params)
+        required = [k for k, p in parameters.items() if p.default is inspect.Parameter.empty]
+        optional = [k for k, p in parameters.items() if p.default is not inspect.Parameter.empty]
+        expected = (required + optional)[min_argc:]
+        if expected and set(expected) != set(supplied + optional):
+            raise ValueError(
+                f"The term '{term_name}' expects mandatory parameters: {required[min_argc:]}"
+                f" and optional parameters: {optional}, but received: {supplied}."
+            )
 
-        _populate_term_defaults(func_static, term_cfg.params)
-
-        # process attributes at runtime
-        # these properties are only resolvable once the simulation starts playing
-        if self._env.sim.is_playing():
+        if self._pending_terms is None:
             self._process_term_cfg_at_play(term_name, term_cfg)
+        else:
+            self._pending_terms.append((term_name, term_cfg))
 
     def _process_term_cfg_at_play(self, term_name: str, term_cfg: ManagerTermBaseCfg):
-        """Process the term configuration at runtime.
+        """Resolve manager-owned fields before constructing their enclosing class terms."""
 
-        This function is called when the simulation starts playing. It is used to process the term
-        configuration at runtime. This includes:
+        def children(node):
+            if isinstance(node, (ManagerTermBaseCfg, TensorProcessorCfg)):
+                if node is not term_cfg:
+                    if isinstance(node.func, str):
+                        node.func = string_to_callable(node.func)
+                    if isinstance(node, ManagerTermBaseCfg):
+                        _populate_term_defaults(node.func, node.params)
+                return ((f.name, getattr(node, f.name)) for f in fields(node) if f.name != "func")
+            return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
 
-        * Resolving scene entity configurations and nested terms throughout the term configuration.
-        * Initializing the term if it is a class.
-
-        Since the above steps rely on PhysX to parse over the simulation scene, they are deferred
-        until the simulation starts playing.
-
-        Args:
-            term_name: The name of the term.
-            term_cfg: The term configuration.
-        """
-        term_cfg.func = self._resolve_param_value(term_name, "func", term_cfg.func, resolve_callable=True)
-        _populate_term_defaults(term_cfg.func, term_cfg.params)
-        for field in fields(term_cfg):
-            value = getattr(term_cfg, field.name)
-            resolved_value = self._resolve_param_value(
-                term_name, field.name, value, resolve_callable=field.name == "func"
-            )
-            if resolved_value is not value:
-                setattr(term_cfg, field.name, resolved_value)
-
-        # initialize class-based terms
-        if inspect.isclass(term_cfg.func):
-            term_cfg.func = term_cfg.func(cfg=term_cfg, env=self._env)
+        for path, node in walk_config(term_cfg, term_name, children=children, seen=self._resolved):
+            if isinstance(node, SceneEntityCfg):
+                try:
+                    node.resolve(self._env.scene)
+                except ValueError as e:
+                    raise ValueError(f"Error while parsing '{path}'. {e}") from e
+                self._scene_entity_cfgs.append(node)
+            elif isinstance(node, ManagerTermBaseCfg) and inspect.isclass(node.func):
+                node.func = node.func(cfg=node, env=self._env)
 
     def _finalize_scene_entities(self) -> None:
-        """Finalize resolved scene-entity selections once every term has been constructed.
-
-        Class-based terms read host selections during construction; term calls then receive
-        device selections. See :meth:`SceneEntityCfg.finalize`.
-        """
+        """Keep host selections available until every class term has been constructed."""
         for scene_entity_cfg in self._scene_entity_cfgs:
             scene_entity_cfg.finalize(self.device)
-
-    def _resolve_param_value(
-        self, term_name: str, key: str | int, value: Any, *, resolve_callable: bool = False
-    ) -> Any:
-        """Recursively resolve manager-owned values in a term configuration."""
-        if resolve_callable and isinstance(value, str):
-            return string_to_callable(value)
-        if isinstance(value, SceneEntityCfg):
-            try:
-                value.resolve(self._env.scene)
-            except ValueError as e:
-                raise ValueError(f"Error while parsing '{term_name}:{key}'. {e}")
-            self._scene_entity_cfgs.append(value)
-        elif isinstance(value, ManagerTermBaseCfg):
-            self._process_term_cfg_at_play(f"{term_name}.{key}", value)
-        elif isinstance(value, TensorProcessorCfg):
-            for field in fields(value):
-                field_value = getattr(value, field.name)
-                resolved_value = self._resolve_param_value(
-                    f"{term_name}.{key}", field.name, field_value, resolve_callable=field.name == "func"
-                )
-                if resolved_value is not field_value:
-                    setattr(value, field.name, resolved_value)
-        elif isinstance(value, dict):
-            for sub_key, sub_value in value.items():
-                value[sub_key] = self._resolve_param_value(f"{term_name}.{key}", sub_key, sub_value)
-        elif isinstance(value, list):
-            for i, item in enumerate(value):
-                value[i] = self._resolve_param_value(f"{term_name}.{key}", i, item)
-        elif isinstance(value, tuple):
-            resolved_items = tuple(
-                self._resolve_param_value(f"{term_name}.{key}", i, item) for i, item in enumerate(value)
-            )
-            if any(resolved is not original for resolved, original in zip(resolved_items, value, strict=True)):
-                value = resolved_items
-        return value
+        self._scene_entity_cfgs.clear()
+        self._resolved.clear()
 
 
-def _populate_term_defaults(func: Callable[..., Any], params: dict[str, Any]) -> None:
+def _populate_term_defaults(func: Callable, params: dict[str, Any]) -> Mapping[str, inspect.Parameter]:
     """Give each term its own omitted keyword defaults without replacing explicit parameters."""
-    if inspect.isclass(func):
-        func = func.__call__
+    parameters = inspect.signature(func.__call__ if inspect.isclass(func) else func).parameters
     defaults = {
         name: parameter.default
-        for name, parameter in inspect.signature(func).parameters.items()
+        for name, parameter in parameters.items()
         if parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
         and parameter.default is not inspect.Parameter.empty
         and name not in params
     }
-    params.update(copy.deepcopy(defaults))
+    if defaults:
+        params.update(copy.deepcopy(defaults))
+    return parameters

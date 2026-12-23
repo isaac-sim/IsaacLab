@@ -1179,6 +1179,7 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
         compute: Callable = dummy_function1
 
     cfg = ParentCfg()
+    cfg.node._runtime = MISSING
     cfg.node.module = ModuleType("runtime")
     cfg.node.module.internal = MISSING
     shared = []
@@ -1203,9 +1204,9 @@ def test_missing_fields_precede_nested_custom_validation():
     @configclass
     class ParentCfg:
         child: ChildCfg = ChildCfg()
-        required: int = MISSING
+        _required: int = MISSING
 
-    with pytest.raises(TypeError, match="required"):
+    with pytest.raises(TypeError, match="_required"):
         validate(ParentCfg())
 
 

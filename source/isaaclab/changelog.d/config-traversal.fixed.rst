@@ -1,3 +1,4 @@
-* Fixed config validation inspecting runtime function state and skipping required fields on callable objects
-  and mesh converters. Validation now handles cyclic containers, and benchmark capture uses the same public
-  fields to discover renderers and cameras.
+* Fixed required-field validation for callable objects, mesh converters and declared private fields.
+  Configuration traversal skips runtime function state and follows shared paths without recursing through cycles.
+* Fixed repeated resolution of shared scene entities in manager terms. Deferred resolution now uses the terms
+  registered by each manager and finalizes selections after class terms are constructed.

@@ -51,7 +51,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
-from isaaclab.utils.configclass import config_items
+from isaaclab.utils.configclass import config_items, map_config_children, walk_config
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -286,16 +286,6 @@ def _preset_fields(preset_obj) -> dict:
     return d
 
 
-def _has_interpolations(cfg: object, ancestors=frozenset()) -> bool:
-    """Check whether the active configuration contains OmegaConf interpolations."""
-    if isinstance(cfg, str):
-        return "${" in cfg
-    if id(cfg) in ancestors:
-        return False
-    ancestors = ancestors | {id(cfg)}
-    return any(_has_interpolations(value, ancestors) for _, value in config_items(cfg))
-
-
 def collect_presets(cfg, path: str = "") -> dict:
     """Discover preset alternatives, including those inside inactive branches.
 
@@ -453,20 +443,9 @@ def _resolve_active_presets(
         if id(value) in active:
             return value
         active.add(id(value))
-        if isinstance(value, tuple):
-            children = tuple(resolve(v, f"{path}.{k}" if path else str(k)) for k, v in enumerate(value))
-            active.remove(id(value))
-            return value if all(new is old for new, old in zip(children, value)) else children
-        for key, child in config_items(value):
-            resolved = resolve(child, f"{path}.{key}" if path else str(key))
-            if resolved is child:
-                continue
-            if isinstance(value, (dict, list)):
-                value[key] = resolved
-            else:
-                setattr(value, key, resolved)
+        resolved = map_config_children(value, lambda v, k: resolve(v, f"{path}.{k}" if path else str(k)))
         active.remove(id(value))
-        return value
+        return resolved
 
     cfg = resolve(cfg, "")
     missing = sorted(set(explicit) - consumed_explicit)
@@ -730,7 +709,7 @@ def register_task(
         else:
             hydra_args.append(arg)
 
-    if not hydra_args and not _has_interpolations(cfgs):
+    if not hydra_args and not any(isinstance(v, str) and "${" in v for _, v in walk_config(cfgs)):
         return env_cfg, agent_cfg, hydra_args
 
     # Convert to dict for Hydra (handle gym spaces and slices)

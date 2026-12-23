@@ -13,7 +13,7 @@ import os
 import sys
 import traceback
 import warnings
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -33,7 +33,7 @@ from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.configclass import config_items
+from ..utils.configclass import map_config_children
 from ..utils.device import set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
@@ -188,7 +188,7 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
     visited = {}
     configs = []
 
-    def visit(node):
+    def visit(node, _key=None):
         if id(node) in visited:
             return visited[id(node)]
         if id(node) in replacements and replacements[id(node)] is not node:
@@ -200,17 +200,8 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
             return node
         if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
-        if isinstance(node, tuple):
-            children = tuple(visit(child) for child in node)
-            if any(old is not new for old, new in zip(node, children, strict=True)):
-                visited[id(node)] = children
-            return visited[id(node)]
-        for name, child in config_items(node):
-            replacement = visit(child)
-            if replacement is not child:
-                children = node if isinstance(node, (Mapping, list)) else vars(node)
-                children[name] = replacement
-        return node
+        visited[id(node)] = map_config_children(node, visit)
+        return visited[id(node)]
 
     visit(cfg)
     return tuple(configs)

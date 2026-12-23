@@ -21,6 +21,7 @@ from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, NUCLEUS_ASSET_ROOT_DIR, retrieve_file_path
+from isaaclab.utils.configclass import config_items, walk_config
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry  # noqa: F401
@@ -257,8 +258,19 @@ def get_pretrained_checkpoint_backend_names(
     physics_cfg = getattr(sim_cfg, "physics", None)
     physics_backend = _get_physics_backend_name(physics_cfg)
 
-    renderer_types = {cfg.renderer_type for cfg in _find_renderer_cfgs(env_cfg)}
-    render_backends = {_normalize_render_backend_name(name) for name in renderer_types}
+    def children(node):
+        # Streaming-camera renderers do not produce policy observations.
+        if isinstance(node, (VisualizerCfg, RendererCfg)):
+            return ()
+        if dataclasses.is_dataclass(node) or isinstance(node, (dict, list, tuple)):
+            return config_items(node)
+        return ()
+
+    render_backends = {
+        _normalize_render_backend_name(node.renderer_type)
+        for _, node in walk_config(env_cfg, children=children, seen=set())
+        if isinstance(node, RendererCfg)
+    }
     if not render_backends:
         render_backend = "none"
     elif len(render_backends) == 1:
@@ -568,38 +580,6 @@ def _normalize_render_backend_name(renderer_type: str) -> str:
     if renderer_type in {"default", "ovrtx", "rtx"}:
         return "rtx"
     raise ValueError(f"Unable to identify render backend from renderer type {renderer_type!r}")
-
-
-def _find_renderer_cfgs(value, visited: set[int] | None = None) -> list[RendererCfg]:
-    """Find renderer configs nested in a resolved environment config."""
-    if visited is None:
-        visited = set()
-    value_id = id(value)
-    if value_id in visited:
-        return []
-    visited.add(value_id)
-
-    if isinstance(value, RendererCfg):
-        return [value]
-    # a visualizer's streaming-camera renderer does not produce policy observations
-    if isinstance(value, VisualizerCfg):
-        return []
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        configs = []
-        for field in dataclasses.fields(value):
-            configs.extend(_find_renderer_cfgs(getattr(value, field.name), visited))
-        return configs
-    if isinstance(value, dict):
-        configs = []
-        for item in value.values():
-            configs.extend(_find_renderer_cfgs(item, visited))
-        return configs
-    if isinstance(value, (list, tuple)):
-        configs = []
-        for item in value:
-            configs.extend(_find_renderer_cfgs(item, visited))
-        return configs
-    return []
 
 
 def _get_pretrained_checkpoint_stem(

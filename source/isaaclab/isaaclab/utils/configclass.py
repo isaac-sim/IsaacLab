@@ -166,21 +166,78 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
+_SCALARS = (str, int, float, bool, bytes, type, type(None), type(MISSING))
+
+
 def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
     """Yield config children by field name, mapping key or sequence index.
 
     Python and Warp routines are implementation references. Callable instances
     can carry configuration just like other data objects.
     """
+    if type(cfg) in _SCALARS:
+        return ()
     if isinstance(cfg, (list, tuple)):
         return enumerate(cfg)
     if isinstance(cfg, Mapping):
         return cfg.items()
-    if not hasattr(cfg, "__dict__") or isinstance(cfg, (type, types.ModuleType, Enum, wp.Function, wp.Kernel)):
+    if not hasattr(cfg, "__dict__"):
+        if dataclasses.is_dataclass(cfg) and not isinstance(cfg, type):
+            return ((f.name, getattr(cfg, f.name)) for f in dataclasses.fields(cfg))
         return ()
-    if callable(cfg) and inspect.isroutine(cfg):
+    if isinstance(cfg, (type, types.ModuleType, Enum, wp.Function, wp.Kernel)) or (
+        callable(cfg) and inspect.isroutine(cfg)
+    ):
         return ()
-    return ((name, value) for name, value in vars(cfg).items() if not name.startswith("_"))
+    declared = getattr(type(cfg), "__dataclass_fields__", ())
+    return ((k, v) for k, v in vars(cfg).items() if not k.startswith("_") or k in declared)
+
+
+def walk_config(
+    cfg: Any, path: str = "", *, children: Callable = config_items, seen: set[int] | None = None
+) -> Iterable[tuple[str, Any]]:
+    """Yield (path, value) pairs children first, skipping references back to ancestors.
+
+    Supply a shared set to visit each non-scalar identity once across roots.
+    The children function defines which fields belong to the caller.
+    """
+    visited = set() if seen is None else seen
+
+    def visit(node, path):
+        key = id(node)
+        if key in visited:
+            return
+        visited.add(key)
+        sequence = isinstance(node, (list, tuple))
+        for name, child in children(node):
+            if sequence:
+                child_path = f"{path}[{name}]"
+            else:
+                child_path = f"{path}.{name}" if path else str(name)
+            if type(child) in _SCALARS:
+                yield child_path, child
+            else:
+                yield from visit(child, child_path)
+        if seen is None:
+            visited.remove(key)
+        yield path, node
+
+    return visit(cfg, path)
+
+
+def map_config_children(cfg: Any, transform: Callable[[Any, Any], Any]) -> Any:
+    """Apply transform(value, key) to direct children, rebuilding tuples only on change."""
+    if isinstance(cfg, tuple):
+        values = tuple(transform(value, i) for i, value in enumerate(cfg))
+        return cfg if all(a is b for a, b in zip(cfg, values)) else values
+    for name, value in config_items(cfg):
+        replacement = transform(value, name)
+        if replacement is not value:
+            if isinstance(cfg, (Mapping, list)):
+                cfg[name] = replacement
+            else:
+                setattr(cfg, name, replacement)
+    return cfg
 
 
 def validate(cfg: Any) -> Any:
@@ -362,30 +419,15 @@ def _add_annotation_types(cls):
 def _validate(obj: object, prefix: str = "") -> list[str]:
     """Report missing fields before running configclass validation hooks, children first."""
     missing: list[str] = []
-    validators = []
-    visited = set()
-
-    def visit(node, path):
+    validators = {}
+    for path, node in walk_config(obj, prefix):
         if type(node) is type(MISSING):
             missing.append(path)
-            return
-        if node is None or type(node) in (str, int, float, bool, type) or id(node) in visited:
-            return
-        visited.add(id(node))
-        for key, value in config_items(node):
-            if isinstance(node, (list, tuple)):
-                visit(value, f"{path}[{key}]")
-            else:
-                visit(value, f"{path}.{key}" if path else str(key))
-        if isinstance(node, (list, tuple, Mapping)):
-            # Report every path to a shared container, but stop at back edges.
-            visited.remove(id(node))
-        if getattr(type(node), "validate", None) is _validate:
+        elif getattr(type(node), "validate", None) is _validate:
             hook = getattr(node, "validate_config", None)
             if callable(hook):
-                validators.append(hook)
+                validators[id(node)] = hook
 
-    visit(obj, prefix)
     if prefix:
         return missing
     if missing:
@@ -393,7 +435,7 @@ def _validate(obj: object, prefix: str = "") -> list[str]:
         raise TypeError(
             f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
         )
-    for hook in validators:
+    for hook in validators.values():
         hook()
     return missing
 

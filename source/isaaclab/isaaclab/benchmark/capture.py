@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import socket
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 from .schema import (
@@ -241,7 +242,8 @@ def _camera_resolution(cfg: object) -> CameraResolution | None:
     return None
 
 
-def _is_camera_cfg(node: object) -> bool:
+@lru_cache
+def _is_camera_cfg(cfg_type: type) -> bool:
     """Identify camera configs without importing optional sensor or simulator dependencies."""
     return any(
         f"{cls.__module__}.{cls.__name__}"
@@ -249,31 +251,24 @@ def _is_camera_cfg(node: object) -> bool:
             "isaaclab.sensors.camera.camera_cfg.CameraCfg",
             "isaaclab.sensors.ray_caster.ray_caster_camera_cfg.RayCasterCameraCfg",
         )
-        for cls in type(node).__mro__
+        for cls in cfg_type.__mro__
     )
 
 
 def _render_config(env_cfg: object) -> tuple[str, dict[str, object]]:
     """Discover the renderer and every camera path, retaining aliases but excluding cycles."""
-    from ..utils.configclass import config_items
+    from ..utils.configclass import config_items, walk_config
 
     renderer_names = {"ovrtx": "ovrtx", "newton_warp": "newton", "newton_optix": "newton_optix"}
     rendering = None
     cameras = {}
-    stack = [("env", env_cfg, frozenset())]
-    while stack:
-        path, node, ancestors = stack.pop()
-        if node is None or isinstance(node, (str, bytes, int, float, bool, type)) or id(node) in ancestors:
+    for path, node in walk_config(env_cfg, "env"):
+        if node is None or isinstance(node, (str, bytes, int, float, bool, type)):
             continue
-        items = config_items(node)
-        if rendering is None and items:
-            rendering = renderer_names.get(getattr(node, "renderer_type", None))
-        if _is_camera_cfg(node):
+        if (renderer := getattr(node, "renderer_type", None)) and config_items(node):
+            rendering = renderer_names.get(renderer, rendering)
+        if _is_camera_cfg(type(node)):
             cameras[path] = node
-        ancestors = ancestors | {id(node)}
-        for key, child in items:
-            child_path = f"{path}[{key}]" if isinstance(node, (list, tuple)) else f"{path}.{key}"
-            stack.append((child_path, child, ancestors))
     return rendering or "none", dict(sorted(cameras.items()))
 
 
@@ -321,7 +316,7 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
     # Multiple ray cameras can share a mount. Prefer the scene key over the prim path.
     scene_cameras = {}
     for name, sensor in env.scene.sensors.items():
-        if _is_camera_cfg(getattr(sensor, "cfg", None)):
+        if _is_camera_cfg(type(getattr(sensor, "cfg", None))):
             scene_cameras[f"env.scene.{name}"] = sensor
         elif (camera := getattr(sensor, "_camera_sensor", None)) is not None:
             # VisuoTactileSensor owns the camera configured under camera_cfg.
@@ -331,7 +326,7 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
     sensors = {
         id(sensor): sensor
         for sensor in (*scene_cameras.values(), *vars(env).values())
-        if _is_camera_cfg(getattr(sensor, "cfg", None))
+        if _is_camera_cfg(type(getattr(sensor, "cfg", None)))
     }
     outputs: dict[str, dict[str, CameraResolution]] = {}
     errors: list[str] = []
