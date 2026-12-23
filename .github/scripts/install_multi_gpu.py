@@ -43,8 +43,8 @@ def main():
             continue
         # Main tracks Newton at an immutable Git revision; it has no wheel.
         if package["name"] == "newton" and source.get("git") == (
-            "https://github.com/newton-physics/newton.git?rev=7fe30483f6136c5dcc8065f70ff6585f8e09a5d4"
-            "#7fe30483f6136c5dcc8065f70ff6585f8e09a5d4"
+            "https://github.com/StafaH/newton.git?rev=16a997dd5e072ec5dd7078f6a2cf24e1192289b9"
+            "#16a997dd5e072ec5dd7078f6a2cf24e1192289b9"
         ):
             continue
         if (

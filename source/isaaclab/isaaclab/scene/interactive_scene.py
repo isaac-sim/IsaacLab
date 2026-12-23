@@ -47,7 +47,15 @@ from ..assets import (
 )
 from ..markers import VisualizationMarkers, VisualizationMarkersCfg
 from ..physics import PhysicsEvent
-from ..sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg, LidarCfg, SensorBase, SensorBaseCfg
+from ..sensors import (
+    CameraCfg,
+    ContactSensorCfg,
+    FrameTransformerCfg,
+    LidarCfg,
+    RayCasterCfg,
+    SensorBase,
+    SensorBaseCfg,
+)
 from ..sim import SimulationContext
 from ..sim.usd_export import UsdExporter
 from ..utils import instantiate, validate
@@ -859,6 +867,16 @@ class InteractiveScene:
                         asset_cfg.contact_object_prim_path_expr = cloner.expand_env_regex_ns(
                             asset_cfg.contact_object_prim_path_expr, self._env_fmt
                         )
+                elif isinstance(asset_cfg, RayCasterCfg):
+                    asset_cfg.mesh_prim_paths = [
+                        cloner.expand_env_regex_ns(p, self._env_fmt) if isinstance(p, str) else p
+                        for p in asset_cfg.mesh_prim_paths
+                    ]
+                elif isinstance(asset_cfg, CameraCfg) and getattr(asset_cfg.renderer_cfg, "visible_prim_paths", None):
+                    # Renderers that limit the geometry a camera sees take environment expressions too.
+                    asset_cfg.renderer_cfg.visible_prim_paths = [
+                        cloner.expand_env_regex_ns(p, self._env_fmt) for p in asset_cfg.renderer_cfg.visible_prim_paths
+                    ]
 
                 self._sensors[asset_name] = instantiate(asset_cfg, self.sim)
             elif isinstance(asset_cfg, VisualMaterialCfg):
