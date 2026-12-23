@@ -12,17 +12,14 @@ or add a separate resume policy. Explicit references must not overwrite filename
 from __future__ import annotations
 
 import argparse
-import re
-from pathlib import Path
 
-from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.string import string_to_callable
 
 from isaaclab_tasks.utils import get_checkpoint_path
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg
 from ...utils.wandb import is_wandb_checkpoint, resolve_wandb_checkpoint
-from ..common import CHECKPOINT_SELECTORS, resolve_checkpoint_selector, resolve_seed
+from ..common import CHECKPOINT_SELECTORS, resolve_checkpoint_file, resolve_checkpoint_selector, resolve_seed
 
 
 def add_rsl_rl_args(parser: argparse.ArgumentParser) -> None:
@@ -146,18 +143,7 @@ def resolve_rsl_rl_training_checkpoint(
             metadata={"agent": args_cli.agent},
         )
     if args_cli.checkpoint:
-        run_dir = Path(args_cli.checkpoint)
-        if not run_dir.is_dir():
-            return retrieve_file_path(args_cli.checkpoint)
-        checkpoints = [
-            path for path in run_dir.iterdir() if path.is_file() and re.fullmatch(r"model_.*\.pt", path.name)
-        ]
-        if not checkpoints:
-            raise ValueError(f"No checkpoints in the directory: '{run_dir}'.")
-        checkpoints.sort(
-            key=lambda path: [int(token) if token.isdigit() else token for token in re.split(r"(\d+)", path.name)]
-        )
-        return str(checkpoints[-1].resolve())
+        return resolve_checkpoint_file(args_cli.checkpoint, r"model_.*\.pt")
     if agent_cfg.resume:
         return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
     if isinstance(agent_cfg, RslRlDistillationRunnerCfg):

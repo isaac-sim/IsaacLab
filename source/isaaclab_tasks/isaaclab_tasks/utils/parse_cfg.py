@@ -263,9 +263,7 @@ def get_checkpoint_path(
     # check if runs present in directory
     try:
         # find all runs in the directory that match the regex expression
-        runs = [
-            os.path.join(log_path, run) for run in os.scandir(log_path) if run.is_dir() and re.match(run_dir, run.name)
-        ]
+        runs = [run.path for run in os.scandir(log_path) if run.is_dir() and re.match(run_dir, run.name)]
         # sort matched runs by alphabetical order (latest run should be last)
         if sort_alpha:
             runs.sort()

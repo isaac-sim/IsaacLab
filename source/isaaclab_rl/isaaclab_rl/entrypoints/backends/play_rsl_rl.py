@@ -18,7 +18,6 @@ from torch import Tensor
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs import DirectMARLEnvCfg, ManagerBasedRLEnvCfg
-from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.string import list_intersection
 
@@ -36,6 +35,7 @@ from ..common import (
     create_isaaclab_env,
     normalize_task_name,
     pre_launch_video_config,
+    resolve_checkpoint_file,
     resolve_checkpoint_selector,
     resolve_published_checkpoint,
     run_playback,
@@ -96,12 +96,8 @@ def _resolve_checkpoint(
             checkpoint_pattern=r"model_.*\.pt",
             metadata={"agent": args_cli.agent},
         )
-    if args_cli.checkpoint and os.path.isdir(args_cli.checkpoint):
-        return get_checkpoint_path(
-            os.path.dirname(args_cli.checkpoint), os.path.basename(args_cli.checkpoint), agent_cfg.load_checkpoint
-        )
     if args_cli.checkpoint:
-        return retrieve_file_path(args_cli.checkpoint)
+        return resolve_checkpoint_file(args_cli.checkpoint, agent_cfg.load_checkpoint)
     return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
 
 

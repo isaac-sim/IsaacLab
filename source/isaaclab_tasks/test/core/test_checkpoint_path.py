@@ -3,6 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from pathlib import Path
+
 import pytest
 
 from isaaclab_tasks.utils import get_checkpoint_path
@@ -101,3 +103,14 @@ def test_get_checkpoint_path_prefers_final_model_over_steps(tmp_path):
     )
 
     assert checkpoint_path == str(expected_checkpoint)
+
+
+def test_get_checkpoint_path_resolves_relative_log_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    expected_checkpoint = Path("cartpole_camera_direct", "2026-06-07_02-41-41", "model_10.pt")
+    expected_checkpoint.parent.mkdir(parents=True)
+    expected_checkpoint.touch()
+
+    checkpoint_path = get_checkpoint_path("cartpole_camera_direct", "2026-06-07_02-41-41")
+
+    assert Path(checkpoint_path) == expected_checkpoint

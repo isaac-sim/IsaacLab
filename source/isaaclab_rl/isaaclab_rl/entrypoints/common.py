@@ -647,6 +647,33 @@ def resolve_play_checkpoint(
     return path
 
 
+def resolve_checkpoint_file(checkpoint: str, checkpoint_pattern: str) -> str:
+    """Resolve an explicit checkpoint path, which may name a run directory, to a checkpoint file.
+
+    A directory resolves to the naturally last file directly inside it whose name fully matches
+    ``checkpoint_pattern``. Any other path is retrieved with :func:`~isaaclab.utils.assets.retrieve_file_path`.
+
+    Args:
+        checkpoint: Checkpoint file or run directory, absolute or relative to the working directory.
+        checkpoint_pattern: Regular expression matching checkpoint filenames.
+
+    Returns:
+        Local path to the checkpoint file.
+
+    Raises:
+        ValueError: If the directory contains no matching checkpoint file.
+        FileNotFoundError: If the checkpoint file cannot be found.
+    """
+    run_dir = Path(checkpoint)
+    if not run_dir.is_dir():
+        return retrieve_file_path(checkpoint)
+    checkpoints = [path for path in run_dir.iterdir() if path.is_file() and re.fullmatch(checkpoint_pattern, path.name)]
+    if not checkpoints:
+        raise ValueError(f"No checkpoints in the directory: '{run_dir}' match '{checkpoint_pattern}'.")
+    checkpoints.sort(key=lambda path: _natural_sort_key(path.name))
+    return str(checkpoints[-1].resolve())
+
+
 def write_run_manifest(
     log_dir: str,
     *,
