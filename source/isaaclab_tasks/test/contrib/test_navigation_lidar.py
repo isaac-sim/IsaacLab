@@ -174,7 +174,7 @@ def test_stall_cost_uses_net_progress():
 @pytest.mark.ov
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_warehouse_scan_follows_the_moving_base(device):
-    """Check wheel motion, tower scans and independent contact resets in two physical worlds."""
+    """Check wheel motion, centered scans and independent contact resets in two physical worlds."""
     from pxr import Usd, UsdPhysics
 
     task = "IsaacContrib-Navigation-Lidar"
@@ -192,14 +192,14 @@ def test_warehouse_scan_follows_the_moving_base(device):
         cloud = scene["lidar"].data
         assert scan.shape == (2, 360)
         assert scan.dtype == torch.float32 and scan.device == cloud.points.torch.device
-        # The tower is 0.2317 m behind the axle. No ray should see Carter itself.
+        # The first pallet is 2.6 m ahead. The 10° beam clears it and hits the concrete barrier.
         assert scan.amin() > 2.09
         assert cloud.valid.torch[:, [0, 10, 340, 341]].all()
-        assert torch.allclose(cloud.points.torch[:, [0, 340, 341], 0], scan.new_tensor(2.8317), atol=0.002)
-        assert torch.allclose(cloud.points.torch[:, 10, 0], scan.new_tensor(6.3317), atol=0.01)
+        assert torch.allclose(cloud.points.torch[:, [0, 340, 341], 0], scan.new_tensor(2.6), atol=0.002)
+        assert torch.allclose(cloud.points.torch[:, 10, 0], scan.new_tensor(6.1), atol=0.01)
         assert not cloud.valid.torch[:, 180].any()
         assert not cloud.points.torch[:, 180].isfinite().any()
-        assert torch.allclose(scan[:, [0, 90, 180]], scan.new_tensor([2.8317, 2.1, 8.0]), atol=0.01)
+        assert torch.allclose(scan[:, [0, 90, 180]], scan.new_tensor([2.6, 2.1, 8.0]), atol=0.01)
 
         # One robot rolls straight, the other pivots left. Neither should terminate on wheel-ground contact.
         drive = scan.new_tensor([[1.0, 0.0], [0.0, 1.2]])
@@ -219,9 +219,9 @@ def test_warehouse_scan_follows_the_moving_base(device):
         assert position[0, 0] > 0.6 and position[0, 1].abs() < 0.05
         assert robot.data.root_link_quat_w.torch[1, 2] > 0.3
         assert scene["contact"].data.net_normal_forces_w.torch[:, :, 2].sum(dim=1).amin() > 100.0
-        torch.testing.assert_close(obs["policy"][0, 0] + position[0, 0], scan.new_tensor(2.8317), atol=0.01, rtol=0)
+        torch.testing.assert_close(obs["policy"][0, 0] + position[0, 0], scan.new_tensor(2.6), atol=0.01, rtol=0)
         # A retained observation must not change when the renderer reuses its point cloud.
-        torch.testing.assert_close(scan[:, 0], scan.new_full((2,), 2.8317), atol=0.002, rtol=0)
+        torch.testing.assert_close(scan[:, 0], scan.new_full((2,), 2.6), atol=0.002, rtol=0)
 
         # Only the first robot hits the pallet. Its targets and scan must reset immediately.
         for _ in range(70):
@@ -253,11 +253,11 @@ def test_warehouse_scan_follows_the_moving_base(device):
         env.step(stopped)
         assert world.termination_manager.get_term("collision").all()
 
-        # The tower offset rotates with the chassis; the left ray now looks out the open entrance.
+        # With a quarter turn the left ray now looks out the open entrance.
         # The other robot touches a rack without crossing the aisle boundary.
         place_robots([(0.0, 0.0), (1.0, 1.99)], yaw=math.pi / 2)
         obs, _, _, _, _ = env.step(stopped)
-        assert torch.allclose(obs["policy"][0, ::90], scan.new_tensor([2.3317, 8.0, 1.8683, 2.6]), atol=0.01)
+        assert torch.allclose(obs["policy"][0, ::90], scan.new_tensor([2.1, 8.0, 2.1, 2.6]), atol=0.01)
         assert world.termination_manager.get_term("collision").tolist() == [False, True]
 
         # Broadside and oblique rays see a continuous face on the pallets (Y) and above
@@ -267,14 +267,14 @@ def test_warehouse_scan_follows_the_moving_base(device):
             (((13.2, -1.0), (20.0, -1.0)), 90, 1, (0.9, 0.5)),
             (((8.9, 1.0), (19.1, -1.0)), 180, 0, (-2.2, -2.2)),
         ):
-            place_robots([(x + 0.2317, y) for x, y in positions])
+            place_robots(positions)
             env.step(stopped)
             hits = cloud.points.torch[:, azimuth - 14 : azimuth + 15, axis]
             assert torch.allclose(hits, scan.new_tensor(face)[:, None], atol=0.005)
 
         # At z=0.88 m the forward beams hit a carton and the tapered barrier face. The
         # side beams see the shelf cartons, a rack upright and the first pallet's load.
-        place_robots([(2.2317, 0.0), (3.2117, 1.0)], lift=0.31)
+        place_robots([(2.0, 0.0), (2.98, 1.0)], lift=0.31)
         obs, _, _, _, _ = env.step(stopped)
         expected = scan.new_tensor([[0.61, 2.25, 2.25], [3.28, 1.11, 0.91]])
         torch.testing.assert_close(obs["policy"][:, [0, 90, 270]], expected, atol=0.02, rtol=0)
@@ -283,7 +283,7 @@ def test_warehouse_scan_follows_the_moving_base(device):
         place_robots([(2.0, 0.0), (21.91, 2.0)])
         obs, _, _, _, _ = env.step(stopped)
         # From the second base the 170° ray hits the rack's kick plate at x=21.
-        torch.testing.assert_close(cloud.points.torch[1, 170, 0], scan.new_tensor(-0.6783), atol=0.005, rtol=0)
+        torch.testing.assert_close(cloud.points.torch[1, 170, 0], scan.new_tensor(-0.91), atol=0.005, rtol=0)
         controller = GapFollower(device)
         for _ in range(135):
             actions = controller(obs["policy"])

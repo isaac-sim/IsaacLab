@@ -148,10 +148,10 @@ lidar hits. The robot starts a new pass when it reaches the loading bay.
    :alt: Nova Carter passing a pallet, with red lidar hits on the racks and striped concrete barrier.
    :width: 100%
 
-The robot's ``Sensors=None`` USD variant keeps the tower housing. The task mounts one
-``OVRTXLidarCfg`` on ``chassis_link``, centered over the XT-32 tower, 0.2317 m behind the
-drive axle and 0.57 m above the chassis origin. This clears the housing. For example, the
-first pallet starts at x = 2.6 m, so the forward ray at reset measures about 2.83 m.
+The robot's ``Sensors=None`` USD variant keeps the tower housing. The task places one
+``OVRTXLidarCfg`` on ``chassis_link``, directly above the drive axle and 0.57 m above
+the chassis origin. The scan clears the housing and measures 2.6 m to the first pallet
+on the forward ray at reset.
 Rack kick plates, wooden sheets between carton layers and the height of the barrier curbs
 keep the scan from passing through gaps.
 
@@ -161,7 +161,7 @@ straight ahead. A miss stays invalid in the point cloud but gives the controller
 space, the sensor's maximum range. Keep ``instant_lidar=True`` and the full, ordered scan
 when overriding sensor settings.
 
-``GapFollower`` scores paths from the axle, accounting for the scanner offset. It slows
+``GapFollower`` scores paths from the center of the drive axle. It slows
 near obstacles and can pivot toward the more open side. At 30 Hz, the drive converts
 forward speed and yaw rate into velocity targets for the two drive wheels. The casters
 roll and swivel passively. OvPhysX advances four 120 Hz steps per command.
@@ -215,7 +215,7 @@ Checkpoints and TensorBoard logs go under ``logs/rsl_rl/nova_carter_lidar/`` by 
 or ``logs/rsl_rl/nova_carter_lidar_legacy/`` for the unbounded speed actor.
 Replace ``latest`` with an explicit checkpoint path to evaluate a particular run.
 For older unbounded checkpoints, also pass ``--agent legacy``. The observation and
-action dimensions are unchanged, but the scanner position, wheel dynamics and contact
+action dimensions are unchanged, but the wheel dynamics and contact
 terminations differ from the kinematic task. Retrain on Carter before relying on a policy.
 
 Compare the learned and scripted controllers from the same starting pose:
