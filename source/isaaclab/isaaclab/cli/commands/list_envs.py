@@ -79,7 +79,6 @@ def command_list_envs(args: list[str] | None = None) -> None:
         ]
         row = [index, spec.id, spec.entry_point, spec.kwargs["env_cfg_entry_point"], ", ".join(libraries) or "(none)"]
         if parsed_args.show_presets:
-            # Resolving every preset combination takes seconds per task, so report progress on stderr.
             print(f"[{index}/{len(task_specs)}] Resolving presets of {spec.id}", file=sys.stderr, flush=True)
             runs = resolve_task_runs(spec.id)
             if runs is None:

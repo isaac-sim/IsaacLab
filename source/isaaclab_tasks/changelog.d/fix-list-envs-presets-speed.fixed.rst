@@ -1,1 +1,2 @@
-* Fixed :func:`~isaaclab_tasks.utils.hydra.resolve_task_runs` re-instantiating the task's env config for every preset combination. It now loads the config once and deep-copies it, which made ``isaaclab list_envs --show_presets`` about three times faster.
+* Accelerated :func:`~isaaclab_tasks.utils.hydra.resolve_task_runs` by loading the task once and
+  materializing the active branches once per distinct selection for configs without interpolations.
