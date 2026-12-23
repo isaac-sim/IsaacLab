@@ -251,11 +251,7 @@ def discrete_obstacles_terrain(
     # -- center of the terrain
     platform_width = to_discrete_units(cfg.platform_width, cfg.horizontal_scale)
 
-    # create discrete ranges for the obstacles
-    # -- shape
-    obs_width_range = np.arange(obs_width_min, obs_width_max, 4)
-    obs_length_range = np.arange(obs_width_min, obs_width_max, 4)
-    # -- position
+    # create discrete ranges for the obstacle positions
     obs_x_range = np.arange(0, width_pixels, 4)
     obs_y_range = np.arange(0, length_pixels, 4)
 
@@ -270,8 +266,8 @@ def discrete_obstacles_terrain(
             height = obs_height
         else:
             raise ValueError(f"Unknown obstacle height mode '{cfg.obstacle_height_mode}'. Must be 'choice' or 'fixed'.")
-        width = int(np.random.choice(obs_width_range))
-        length = int(np.random.choice(obs_length_range))
+        width = np.random.randint(obs_width_min, obs_width_max + 1)
+        length = np.random.randint(obs_width_min, obs_width_max + 1)
         # sample position
         x_start = int(np.random.choice(obs_x_range))
         y_start = int(np.random.choice(obs_y_range))

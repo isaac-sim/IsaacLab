@@ -214,6 +214,28 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
 
 
+@pytest.mark.parametrize("width_range, expected_pixels", [((0.3, 0.3), {3}), ((0.3, 0.8), {3, 4, 5, 6, 7, 8})])
+def test_discrete_obstacles_cover_width_range(width_range: tuple[float, float], expected_pixels: set[int]) -> None:
+    """Obstacle sides take every whole-pixel length in the width range, including the maximum."""
+    cfg = HfDiscreteObstaclesTerrainCfg(
+        size=(2.0, 2.0),
+        horizontal_scale=0.1,
+        obstacle_height_mode="fixed",
+        obstacle_width_range=width_range,
+        obstacle_height_range=(0.1, 0.1),
+        num_obstacles=1,
+        platform_width=0.0,
+    )
+    np.random.seed(0)
+    side_pixels = set()
+    for _ in range(50):
+        meshes, _ = cfg.function(0.5, cfg)
+        raised = meshes[0].vertices[meshes[0].vertices[:, 2] > 0.0].round(6)
+        side_pixels |= {len(np.unique(raised[:, 0])), len(np.unique(raised[:, 1]))}
+
+    assert side_pixels == expected_pixels
+
+
 def test_height_field_generator_without_origin_raises_type_error():
     """A height-field generator that returns no origin raises a TypeError and leaves the terrain size unchanged."""
 
