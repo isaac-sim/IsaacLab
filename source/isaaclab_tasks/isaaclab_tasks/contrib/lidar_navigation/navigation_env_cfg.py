@@ -35,8 +35,8 @@ from . import mdp
 if TYPE_CHECKING:
     from pxr import Sdf, Usd
 
-LIDAR_OFFSET = (-0.2317, 0.0, 0.57)
-"""Scanner position in chassis_link [m], centered on the XT-32 tower and 14 mm above its housing."""
+LIDAR_OFFSET = (0.0, 0.0, 0.57)
+"""Scanner position in chassis_link [m], directly above the drive axle and clear of the tower."""
 
 
 @configclass
@@ -100,7 +100,7 @@ def _spawn_carter(prim_path: str, cfg: sim_utils.UsdFileCfg, translation=None, o
 
 @configclass
 class WarehouseSceneCfg(InteractiveSceneCfg):
-    """A warehouse aisle and a wheel-driven Nova Carter with one tower-mounted lidar."""
+    """A warehouse aisle and a wheel-driven Nova Carter with one axle-centered lidar."""
 
     # All clones roll on one plane. The marked warehouse floor is visual only.
     floor = AssetBaseCfg(prim_path="/World/Ground", spawn=sim_utils.GroundPlaneCfg(visible=False))
@@ -349,7 +349,7 @@ def _spawn_warehouse(prim_path: str, cfg: _WarehouseCfg, translation=None, orien
         scale = (width / 3.0, length / 0.79, width / 3.0)
         place(f"{stock}/Barrier_{index}", barrier, (x, y, cfg.curb_height), scale=scale, orientation=quarter_turn)
 
-    # The wooden divider closes the carton seams across the tower's scan plane, including slight chassis pitch.
+    # The wooden divider closes the carton seams across the scan plane, including slight chassis pitch.
     box_length, box_width, box_height = cfg.carton_size
     for index, (x, y, length, width) in enumerate(cfg.pallets):
         box(wood, (x, y, 0.075), (length, width, 0.15))

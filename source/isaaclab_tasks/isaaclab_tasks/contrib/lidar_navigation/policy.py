@@ -7,10 +7,8 @@
 
 import torch
 
-from .navigation_env_cfg import LIDAR_OFFSET
-
-# The leading tire edge is 0.37 m ahead of the scan. Leave another 0.18 m to brake.
-_STOP_RANGE = 0.55
+# Ranges start at the drive axle. Allow 0.14 m for the tires and 0.31 m to brake.
+_STOP_RANGE = 0.45
 _TURN_RATE = 1.2
 
 
@@ -22,22 +20,16 @@ class GapFollower:
         self._heading_cost = self._headings.abs()
         rays = torch.deg2rad(torch.arange(360, device=device))
         angle = rays - self._headings[:, None]
-        # Each corridor starts at the drive axle. Project the lidar offset into that heading's frame
-        # and precompute where each forward ray first crosses the axle plane.
-        along = angle.cos()
-        self._start = torch.where(along > 0, -LIDAR_OFFSET[0] * self._headings[:, None].cos() / along, torch.inf)
-        self._side_offset = -LIDAR_OFFSET[0] * self._headings[:, None].sin()
-        self._across = angle.sin()
+        # Distance to the edge of a unit half-width corridor. Ignore hits behind each heading.
+        self._limits = torch.where(angle.cos() > 0, 1.0 / angle.sin().abs().clamp_min(1e-6), 0.0)
 
     def __call__(self, scan: torch.Tensor) -> torch.Tensor:
         """Map ranges [m] of shape (N, 360) to (forward speed [m/s], yaw rate [rad/s])."""
         # Near a corner leave 7 cm beyond the 0.25 m half-width and slow down.
-        tight = scan.amin(dim=1, keepdim=True) < 0.65
+        tight = scan.amin(dim=1, keepdim=True) < 0.55
         half_width = torch.where(tight, 0.32, 0.5)
-        distance = scan[:, None, :]
-        lateral = torch.addcmul(self._side_offset, distance, self._across).abs_()
-        inside = (distance > self._start) & (lateral < half_width[:, :, None])
-        clearance = torch.where(inside, distance, torch.inf).amin(dim=2)
+        inside = (scan / half_width)[:, None, :] < self._limits
+        clearance = torch.where(inside, scan[:, None, :], torch.inf).amin(dim=2)
         # Look through the next gap early enough to steer while the wheels are still accelerating.
         lookahead = torch.where(tight, 3.4, 4.0)
         score = clearance.minimum(lookahead) - self._heading_cost
