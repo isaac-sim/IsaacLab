@@ -141,6 +141,7 @@ class WarehouseSceneCfg(InteractiveSceneCfg):
         tiled_subsampling=1,
         max_returns=1,
         far_range_m=8.0,
+        return_processing_mode="directDetector",
     )
     contact = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*",
