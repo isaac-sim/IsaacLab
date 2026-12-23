@@ -17,6 +17,7 @@ import warp as wp
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp.math import quat_error_magnitude, yaw_quat
 
+from ..config import Entity, Reward, SubsetSelector, Tunable, typed_term
 from ..eager import TermContext
 from ..terms import Implementation, State, Term
 from .observations import projected_gravity_b, projected_gravity_torch
@@ -33,8 +34,13 @@ def _is_alive(world: int, terminated: wp.array(dtype=wp.bool)) -> float:
     return wp.where(terminated[world], 0.0, 1.0)
 
 
-is_alive = Term(torch=lambda terminated: (~terminated).float(), warp=_is_alive)
-"""One for worlds whose episode did not terminate this step, bound to ``mdp2.terminated``."""
+@typed_term(torch=lambda terminated: (~terminated).float(), warp=_is_alive)
+def is_alive(*, weight: float | Tunable = 1.0) -> Reward:
+    """One for worlds whose episode did not terminate this step, bound to ``mdp2.terminated``.
+
+    Args:
+        weight: Weight of the reward.
+    """
 
 
 @wp.func
@@ -42,8 +48,13 @@ def _is_terminated(world: int, terminated: wp.array(dtype=wp.bool)) -> float:
     return wp.where(terminated[world], 1.0, 0.0)
 
 
-is_terminated = Term(torch=lambda terminated: terminated.float(), warp=_is_terminated)
-"""One for worlds whose episode terminated this step, not by a time-out, bound to ``mdp2.terminated``."""
+@typed_term(torch=lambda terminated: terminated.float(), warp=_is_terminated)
+def is_terminated(*, weight: float | Tunable = 1.0) -> Reward:
+    """One for worlds whose episode terminated this step, not by a time-out, bound to ``mdp2.terminated``.
+
+    Args:
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -124,8 +135,14 @@ def _joint_vel_l1(world: int, joint_vel: wp.array2d(dtype=float), joint_ids: wp.
     return total
 
 
-joint_vel_l1 = Term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].abs().sum(-1), warp=_joint_vel_l1)
-"""Sum of the absolute joint velocities."""
+@typed_term(torch=lambda joint_vel, joint_ids: joint_vel[:, joint_ids].abs().sum(-1), warp=_joint_vel_l1)
+def joint_vel_l1(joints: Entity | SubsetSelector, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the absolute joint velocities.
+
+    Args:
+        joints: The joints to penalize, or an entity for all of its joints.
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func
@@ -238,9 +255,16 @@ def _joint_pos_target_l2_torch(joint_pos: torch.Tensor, joint_ids: torch.Tensor,
     return math_utils.wrap_to_pi(joint_pos[:, joint_ids] - target).square().sum(-1)
 
 
-joint_pos_target_l2 = Term(torch=_joint_pos_target_l2_torch, warp=_joint_pos_target_l2)
-"""Sum of the squared errors of the joint positions from ``target``, each wrapped to ``[-pi, pi]``, so that a joint
-that turned a full revolution is back at its target."""
+@typed_term(torch=_joint_pos_target_l2_torch, warp=_joint_pos_target_l2)
+def joint_pos_target_l2(joints: Entity | SubsetSelector, target: float, *, weight: float | Tunable = 1.0) -> Reward:
+    """Sum of the squared errors of the joint positions from ``target``, each wrapped to ``[-pi, pi]``, so that a
+    joint that turned a full revolution is back at its target.
+
+    Args:
+        joints: The joints to compare, or an entity for all of its joints.
+        target: Target position of every selected joint [rad or m].
+        weight: Weight of the reward, negative for a penalty.
+    """
 
 
 @wp.func

@@ -10,7 +10,6 @@ from pathlib import Path
 import gymnasium as gym
 import pytest
 from gymnasium.envs.registration import EnvSpec
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     KaminoDVISolverCfg,
     KaminoPADMMSolverCfg,
@@ -19,6 +18,7 @@ from isaaclab_newton.physics import (
     NewtonCfg,
 )
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -41,7 +41,7 @@ class _CameraCfg:
 class _EnvCfg:
     """Minimal resolved environment config for backend discovery."""
 
-    sim: SimulationCfg = SimulationCfg(physics=PhysxCfg())
+    sim: SimulationCfg = SimulationCfg(physics=OvPhysxCfg())
     camera: _CameraCfg | None = None
 
 
@@ -210,7 +210,7 @@ def test_get_pretrained_checkpoint_filename_requires_both_backends():
 )
 def test_get_pretrained_checkpoint_backend_names_identifies_physx_without_renderer(visualizer_cfgs):
     """Test backend discovery for a state-only PhysX task; a visualizer's renderer does not count."""
-    env_cfg = _EnvCfg(sim=SimulationCfg(physics=PhysxCfg(), visualizer_cfgs=visualizer_cfgs))
+    env_cfg = _EnvCfg(sim=SimulationCfg(physics=OvPhysxCfg(), visualizer_cfgs=visualizer_cfgs))
 
     assert pretrained_checkpoint.get_pretrained_checkpoint_backend_names(env_cfg) == ("physx", "none")
 

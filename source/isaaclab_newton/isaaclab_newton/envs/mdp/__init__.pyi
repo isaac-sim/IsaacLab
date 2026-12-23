@@ -13,6 +13,8 @@ __all__ = [
     "NewtonInverseKinematicsActionCfg",
     "NewtonOperationalSpaceControllerAction",
     "NewtonOperationalSpaceControllerActionCfg",
+    "MPMMaterialRangesCfg",
+    "randomize_mpm_material",
     "randomize_visual_shape",
     "solver_fault",
     "zero_reward_on_solver_fault",
@@ -28,6 +30,8 @@ from .actions import (
     NewtonOperationalSpaceControllerActionCfg,
 )
 from .events import (
+    MPMMaterialRangesCfg,
+    randomize_mpm_material,
     randomize_physics_scene_gravity,
     randomize_rigid_body_collider_offsets,
     randomize_rigid_body_material,

@@ -227,12 +227,12 @@ override is given:
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
     from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_tasks.utils import PresetCfg
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        default: PhysxCfg = PhysxCfg()
+        default: OvPhysxCfg = OvPhysxCfg()
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass

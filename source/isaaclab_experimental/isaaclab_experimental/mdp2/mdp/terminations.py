@@ -13,6 +13,7 @@ from __future__ import annotations
 import torch
 import warp as wp
 
+from ..config import Entity, SubsetSelector, Termination, typed_term
 from ..terms import Term
 from .observations import projected_gravity_b, projected_gravity_torch
 from .rewards import contact_count, contact_mask_torch
@@ -67,8 +68,14 @@ def _joint_pos_out_of_bounds_torch(
     return ((position < bounds[0]) | (position > bounds[1])).any(-1)
 
 
-joint_pos_out_of_bounds = Term(torch=_joint_pos_out_of_bounds_torch, warp=_joint_pos_out_of_bounds)
-"""Whether a joint position is outside ``bounds``, a ``(lower, upper)`` pair."""
+@typed_term(torch=_joint_pos_out_of_bounds_torch, warp=_joint_pos_out_of_bounds)
+def joint_pos_out_of_bounds(joints: Entity | SubsetSelector, bounds: tuple[float, float]) -> Termination:
+    """Whether a joint position is outside ``bounds``.
+
+    Args:
+        joints: The joints to check, or an entity for all of its joints.
+        bounds: Lower and upper joint position [rad or m].
+    """
 
 
 @wp.func

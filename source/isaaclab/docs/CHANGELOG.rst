@@ -3,6 +3,33 @@ Changelog
 
 .. towncrier release notes start
 
+59.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a ``-p``/``--profile`` option to ``./docker/container.py``, accepted before or after the
+  command, so stepping a container through ``build``, ``start``, ``enter``, and ``stop`` only changes
+  the last argument (``./docker/container.py -p kitless start``). The positional
+  ``<command> <profile>`` form is unchanged.
+
+Changed
+^^^^^^^
+
+* Changed ``./docker/container.py enter`` to start the container when it is not already running,
+  instead of failing with ``The container '<name>' is not running.``. This also resolves the
+  ``X11 forwarding is enabled but the temporary .xauth file does not exist`` error that followed a
+  ``stop``, since the file is recreated as part of starting.
+
+Fixed
+^^^^^
+
+* Fixed ``./docker/container.py start`` (and ``enter``, which starts a stopped container) replacing a
+  running container of the same profile started with another ``--suffix``. It now stops with an error
+  naming that container; stop it before starting the profile under a new suffix.
+
+
 59.0.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~~
 
