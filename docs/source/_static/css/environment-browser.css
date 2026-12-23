@@ -731,12 +731,6 @@ html[data-theme="dark"] .environment-browser {
     font-weight: 750;
 }
 
-.environment-chart-backend-isaacsim-physx {
-    --environment-series-color: #d97706;
-    fill: var(--environment-series-color);
-    stroke: var(--environment-series-color);
-}
-
 .environment-chart-backend-newton-kamino {
     --environment-series-color: #1677b8;
     fill: var(--environment-series-color);

@@ -20,7 +20,7 @@ from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place import mdp as place_mdp
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 
 from .place_toy2box_env_cfg import PlaceToy2BoxEnvCfg
 
@@ -41,7 +41,7 @@ class EventCfgPlaceUprightMug:
     reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
 
     randomize_mug_positions = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {

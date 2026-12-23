@@ -25,7 +25,6 @@ class IKRelAgibotPlaceUprightMugEnvCfg(AgibotPlaceUprightMugEnvCfg):
         self.scene.robot.actuators["left_arm"].stiffness = 20000.0
         self.scene.robot.actuators["left_arm"].damping = 600.0
         # These solver and closure settings were tuned for the stiffer IK drives.
-        # Keep the original RMPFlow gains and grasp unchanged.
         for props in self.scene.robot.spawn.articulation_props:
             if isinstance(props, PhysxArticulationCfg):
                 props.solver_position_iteration_count = 64

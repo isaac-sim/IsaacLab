@@ -60,7 +60,9 @@ def scatter_density(
         return
     particle = offsets[env] + j
     density = src[i, wp.min(j, src.shape[1] - 1)]
-    if mass[particle] > 0.0 and density > 0.0 and wp.isfinite(density):
-        value = density * particle_volume(radius[particle])
-        mass[particle] = value
-        inv_mass[particle] = 1.0 / value
+    value = density * particle_volume(radius[particle])
+    if mass[particle] > 0.0 and value > 0.0 and wp.isfinite(value):
+        inverse = 1.0 / value
+        if wp.isfinite(inverse):
+            mass[particle] = value
+            inv_mass[particle] = inverse

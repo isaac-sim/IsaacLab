@@ -53,8 +53,7 @@ motion along its surface while maintaining a force normal to it.
 
 The :doc:`IK walkthrough <../how-to/run_diff_ik>` and
 :doc:`OSC walkthrough <../how-to/run_osc>` provide complete scenes, state extraction,
-and runnable demonstrations. Both tutorial scripts use Isaac Sim PhysX and require
-an Isaac Sim installation.
+and runnable demonstrations. Both tutorial scripts use OvPhysX and require the ``ov`` extra.
 
 .. grid:: 1 1 2 2
    :gutter: 2
@@ -422,20 +421,9 @@ constraints in the optimization that computes motion and control.
 
 Examples of reactive planners include:
 
--  **RMPFlow (lula):** An acceleration-based policy that composes various Reimannian Motion Policies (RMPs) to
-   solve a hierarchy of tasks :cite:p:`cheng2021rmpflow`. It is capable of performing dynamic collision
-   avoidance while navigating the end-effector to a target.
-
 -  **MPC (OCS2):** A receding horizon control policy based on sequential linear-quadratic (SLQ) programming.
    It formulates various constraints into a single optimization problem via soft-penalties and uses automatic
    differentiation to compute derivatives of the system dynamics, constraints and costs. The MPC formulation
    for end-effector trajectory tracking in fixed-arm and mobile manipulators described in
    :cite:p:`mittal2021articulated` considers a kinematic system model with joint limits and self-collision avoidance.
    See the `OCS2 documentation <https://leggedrobotics.github.io/ocs2/>`_ for the external toolbox and examples.
-
-
-.. warning::
-
-    ``isaaclab.controllers.rmp_flow.RmpFlowController`` wraps the CPU-based Lula bindings, so its computation can
-    limit throughput in large batches. It also needs the Lula library and robot description
-    files; these dependencies are separate from the selected physics backend.

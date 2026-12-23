@@ -15,7 +15,6 @@ from PIL import Image
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
-import isaaclab
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
@@ -95,9 +94,7 @@ def test_spawn_urdf(sim):
     ground.func("/World/Ground", ground)
     # Spawn franka from the repository's URDF; the converter loads the importer itself
     cfg = sim_utils.UrdfFileCfg(
-        asset_path=os.path.join(
-            os.path.dirname(isaaclab.__file__), "controllers", "config", "data", "lula_franka_gen.urdf"
-        ),
+        asset_path=os.path.join(os.path.dirname(__file__), "urdfs", "franka.urdf"),
         force_usd_conversion=True,
         fix_base=True,
         joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
