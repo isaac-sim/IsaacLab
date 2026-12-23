@@ -1274,13 +1274,21 @@ def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_
     assert not backend.world_mask.numpy().any() and not backend.fk_mask.numpy().any()
 
 
-@pytest.mark.parametrize("use_cuda_graph", [True, False], ids=["captured", "eager"])
+@pytest.mark.parametrize(
+    "use_cuda_graph, hide_conditional_graphs",
+    [(True, False), (False, False), (True, True)],
+    ids=["captured", "eager", "no_conditional_graphs"],
+)
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-def test_kamino_fk_reset_poses_only_flagged_worlds_on_every_forward(device, use_cuda_graph):
+def test_kamino_fk_reset_poses_only_flagged_worlds_on_every_forward(
+    device, use_cuda_graph, hide_conditional_graphs, monkeypatch
+):
     """Each forward poses the flagged world from its joint coordinates and leaves the other world's pose alone.
 
-    The reset is captured only when the config allows it.
+    The reset is captured only when the config allows it and the device supports conditional graph nodes.
     """
+    if hide_conditional_graphs:
+        monkeypatch.setattr(wp, "is_conditional_graph_supported", lambda: False)
     cfg = NewtonCfg(solver_cfg=KaminoSCCSolverCfg(use_fk_solver=True), use_cuda_graph=use_cuda_graph)
     builder = create_builder(cfg)
     for _ in range(2):
@@ -1311,7 +1319,8 @@ def test_kamino_fk_reset_poses_only_flagged_worlds_on_every_forward(device, use_
         # The joint sits one unit along the link's x axis, so the link origin trails the joint's rotation.
         expected = np.stack([-np.cos(posed), -np.sin(posed)], axis=1)
         np.testing.assert_allclose(backend.state_0.body_q.numpy()[:, :2], expected, atol=1e-4)
-    assert ("forward" in backend.graphs) is use_cuda_graph
+    # Not supports_reset_capture(): that would also accept Kamino never opting in.
+    assert ("forward" in backend.graphs) is (use_cuda_graph and wp.is_conditional_graph_supported())
 
 
 # ----- Independent backends ----------------------------------------------------------------

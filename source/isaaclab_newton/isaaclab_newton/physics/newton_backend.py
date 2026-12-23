@@ -923,10 +923,7 @@ class NewtonBackend:
         timer_name: str = "newton_graph_capture",
         timer_msg: str = "Graph capture took:",
     ) -> None:
-        """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it.
-
-        ``timer_name`` and ``timer_msg`` label the capture's timing.
-        """
+        """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
         if self.device.is_capturing:
             # The enclosing graph replays this work from now on, in place of a graph of its own.
             self.graphs.pop(key, None)
@@ -942,7 +939,7 @@ class NewtonBackend:
                 self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
 
     def _reset_flagged(self) -> None:
-        """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags."""
+        """Do the masked work of :meth:`forward`; a graph may replay it, so it must not read the masks on the host."""
         state = self.state_0
         self.solver_ops.reset(state, self.world_mask)
         self.solver_ops.eval_fk(state, self.world_mask, self.fk_mask)
