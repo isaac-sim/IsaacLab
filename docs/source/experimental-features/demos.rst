@@ -26,6 +26,9 @@ its demos:
    git clone https://github.com/isaac-sim/isaaclab_demos.git
    cd isaaclab_demos
    uv run --locked isaaclab-demos list
+   uv run --locked isaaclab-demos list --tag sharpa --tag pouring
+
+Tag filters select demos matching all requested tags. Add ``--json`` to inspect their pinned commits and metadata.
 
 Run a demo by its ID, for example ``uv run --locked isaaclab-demos run coffee --water``. Its first run downloads and
 installs the Isaac Lab commit it pins, which takes a few minutes. Arguments after the ID go to the demo; ``--help``
@@ -68,10 +71,6 @@ Demos
    * - ``conveyor-suction``
      - A Franka suction tool sorts parcels of different sizes onto receiving belts and into bins.
      - `Suction sorting <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/conveyor_suction/README.md>`_
-   * - ``cube-reorient``
-     - Trains the Shadow Hand camera task to turn a cube to a goal pose on images Cosmos3-Nano-Sim-Transfer
-       generates from the camera's depth. It needs the Cosmos server.
-     - `Cube reorientation <https://github.com/isaac-sim/isaaclab_demos/blob/main/demos/cube_reorient/README.md>`_
    * - ``apple-pick-place``
      - A GR00T N1.7 policy moves an apple onto a plate with a Unitree G1, seeing the head camera image
        Cosmos3-Nano-Sim-Transfer generates from depth. It needs a GR00T policy server and the Cosmos server.
@@ -86,9 +85,19 @@ Each guide explains how to install and run its demo, including what else it need
 Cosmos server. The repository's `README <https://github.com/isaac-sim/isaaclab_demos#install-and-run-a-demo>`_ has
 every demo's run command.
 
-The gallery commands for cube reorientation and apple pick-and-place use ``--cosmos`` to pass Cosmos-generated
-images to the policy. The demo command installs the simulator-side integration; follow the guides to install and
-start the Cosmos server and download its model separately. Apple pick-and-place also needs its GR00T policy server.
+The gallery command for apple pick-and-place uses ``--cosmos`` to pass Cosmos-generated images to the policy:
+
+.. code-block:: bash
+
+   uv run --locked isaaclab-demos run apple-pick-place --cosmos physics=newton_mjwarp renderer=newton_warp
+
+Start the GR00T and Cosmos servers before launching, following the apple pick-and-place guide. Cosmos runs in a
+separate environment using the public Cosmos Framework and checkpoint; plan for about 47 GB of GPU memory for
+one environment, plus about 9 GB for each additional environment, and about 50 GB of disk. The GR00T server needs
+about 7 GB of GPU memory as well. Omit ``--cosmos`` to send simulator camera images directly to GR00T instead.
+See the `Cosmos integration guide
+<https://github.com/isaac-sim/isaaclab_demos/blob/main/packages/cosmos_transfer/README.md>`_ to use Cosmos on another
+camera task.
 
 Newton GL is the default visualizer. Optional dependencies are selected with ``--extra`` before the demo ID; for
 example, ``--extra ovrtx`` enables the RTX renderer and ``--extra rsl-rl`` enables conveyor training and playback.
