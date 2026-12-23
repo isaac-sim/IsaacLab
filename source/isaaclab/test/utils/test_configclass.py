@@ -1119,11 +1119,14 @@ def test_validity(validate_cfg):
 
 @pytest.mark.parametrize("validate_cfg", [validate, lambda cfg: cfg.validate()], ids=["function", "method"])
 def test_nested_configclass_custom_validation(validate_cfg):
-    """Custom validation hooks run for nested configclass instances."""
+    """Nested configclasses run their validation hooks even when callable."""
 
     @configclass
     class ChildCfg:
         value: int = 0
+
+        def __call__(self):
+            return self.value
 
         def validate_config(self) -> None:
             if self.value == 0:
@@ -1131,10 +1134,10 @@ def test_nested_configclass_custom_validation(validate_cfg):
 
     @configclass
     class ParentCfg:
-        child: ChildCfg = ChildCfg()
+        child: ChildCfg = MISSING
 
     with pytest.raises(ValueError, match="nested validation ran"):
-        validate_cfg(ParentCfg())
+        validate_cfg(ParentCfg(child=ChildCfg()))
 
 
 def test_nested_non_configclass_custom_validation_is_not_called():
@@ -1151,8 +1154,9 @@ def test_nested_non_configclass_custom_validation_is_not_called():
     assert validate(ParentCfg()) == []
 
 
-def test_validation_enters_objects_that_refer_to_themselves_once():
-    """Objects held by a config may refer back to themselves, like the module of a Warp function."""
+def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
+    """Visit cyclic data once and leave callable implementation state opaque."""
+    monkeypatch.setattr(dummy_function1, "module", {"internal": MISSING}, raising=False)
 
     class Node:
         def __init__(self):
@@ -1161,6 +1165,7 @@ def test_validation_enters_objects_that_refer_to_themselves_once():
     @configclass
     class ParentCfg:
         node: Node = Node()
+        compute: Callable = dummy_function1
 
     assert validate(ParentCfg()) == []
 

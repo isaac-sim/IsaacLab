@@ -32,8 +32,6 @@ import enum
 import sys
 import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import is_dataclass
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
@@ -53,6 +51,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
+from isaaclab.utils.configclass import config_items
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -287,22 +286,11 @@ def _preset_fields(preset_obj) -> dict:
     return d
 
 
-def _iter_cfg_items(cfg):
-    """Iterate declared config fields and container entries without inspecting properties."""
-    if is_dataclass(cfg) and not isinstance(cfg, type) or isinstance(cfg, (argparse.Namespace, SimpleNamespace)):
-        return ((name, value) for name, value in vars(cfg).items() if not name.startswith("_"))
-    if isinstance(cfg, Mapping):
-        return cfg.items()
-    if isinstance(cfg, (list, tuple)):
-        return enumerate(cfg)
-    return ()
-
-
 def _has_interpolations(cfg: object) -> bool:
     """Check whether the active configuration contains OmegaConf interpolations."""
     if isinstance(cfg, str):
         return "${" in cfg
-    return any(_has_interpolations(value) for _, value in _iter_cfg_items(cfg))
+    return any(_has_interpolations(value) for _, value in config_items(cfg))
 
 
 def collect_presets(cfg, path: str = "") -> dict:
@@ -321,7 +309,7 @@ def collect_presets(cfg, path: str = "") -> dict:
         for alternative in result[path].values():
             result.update(collect_presets(alternative, path))
     else:
-        for key, value in _iter_cfg_items(cfg):
+        for key, value in config_items(cfg):
             result.update(collect_presets(value, f"{path}.{key}" if path else str(key)))
     return result
 
@@ -452,7 +440,7 @@ def _resolve_active_presets(
             children = tuple(resolve(child, f"{path}.{key}" if path else str(key)) for key, child in enumerate(value))
             # Keep the tuple when nothing in it changed, so that frozen parents are not reassigned.
             return value if all(new is old for new, old in zip(children, value)) else children
-        for key, child in _iter_cfg_items(value):
+        for key, child in config_items(value):
             resolved = resolve(child, f"{path}.{key}" if path else str(key))
             if resolved is child:
                 continue

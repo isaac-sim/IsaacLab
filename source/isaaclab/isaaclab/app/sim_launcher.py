@@ -15,8 +15,6 @@ import traceback
 import warnings
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import is_dataclass
-from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -35,6 +33,7 @@ from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
+from ..utils.configclass import config_items
 from ..utils.device import set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
@@ -208,17 +207,10 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
             if any(old is not new for old, new in zip(node, children, strict=True)):
                 visited[id(node)] = children
             return visited[id(node)]
-        if is_dataclass(node) or isinstance(node, (argparse.Namespace, SimpleNamespace)):
-            children = vars(node)
-            items = ((name, value) for name, value in children.items() if not name.startswith("_"))
-        elif isinstance(node, (Mapping, list)):
-            children = node
-            items = enumerate(node) if isinstance(node, list) else node.items()
-        else:
-            return node
-        for name, child in items:
+        for name, child in config_items(node):
             replacement = visit(child)
             if replacement is not child:
+                children = node if isinstance(node, (Mapping, list)) else vars(node)
                 children[name] = replacement
         return node
 
