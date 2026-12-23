@@ -11,7 +11,7 @@ import argparse
 import logging
 import os
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from typing import Any
 
@@ -138,22 +138,30 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:
+def _walk_runtime_configs(
+    cfg: Any, physics: PhysicsCfg | None = None, prepare_sim: Callable[[SimulationCfg], None] | None = None
+) -> tuple[Any, ...]:
     """Collect runtime configs once per object, preserving aliases when applying launcher selections."""
-    replacements = {} if replacements is None else replacements
+    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
     visited = {}
     configs = []
 
     def visit(node: Any, key: Any = None) -> Any:
+        if node is None or type(node) in (str, int, float, bool, type):
+            return node
         if id(node) in visited:
             return visited[id(node)]
-        if id(node) in replacements and replacements[id(node)] is not node:
-            visited[id(node)] = visit(replacements[id(node)])
-            return visited[id(node)]
+        # Preserve configured settings when the selected backend and solver already match.
+        if selected and isinstance(node, PhysicsCfg):
+            if (type(node), type(getattr(node, "solver_cfg", None))) != selected:
+                visited[id(node)] = visit(physics)
+                return visited[id(node)]
         visited[id(node)] = node
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
+        if isinstance(node, SimulationCfg) and prepare_sim is not None:
+            prepare_sim(node)
         if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
         visited[id(node)] = map_config_children(node, visit)
@@ -253,10 +261,12 @@ def validate_launch(  # noqa: C901
         if any(name not in visualizer_types for name in selection):
             raise ValueError(f"Invalid visualizer selection: {selection}. Expected one of {tuple(visualizer_types)}.")
 
-    configs = _walk_runtime_configs(cfg)
     configured = []
-    simulations = [node for node in configs if isinstance(node, SimulationCfg)]
-    for node in simulations:
+    simulations = []
+
+    def prepare_sim(node: SimulationCfg) -> None:
+        # Resolve viewer declarations before walking their children.
+        simulations.append(node)
         if node.physics is None and physics is not None:
             node.physics = physics
         if launcher_args.get("device"):
@@ -272,28 +282,22 @@ def validate_launch(  # noqa: C901
                 viewers.extend(viewer.replace(backend=visualizer_types[name]()) for name in selection)
             else:
                 viewers.append(viewer)
-        node.visualizer_cfgs = viewers
-        configured.extend(node.visualizer_cfgs)
+        configured.extend(viewers)
         if selection is not None:
-            viewers = []
+            selected = []
             for name in selection:
-                viewers.extend(
-                    [
-                        viewer
-                        for viewer in node.visualizer_cfgs
-                        if viewer.backend and viewer.backend.visualizer_type == name
-                    ]
-                    or [viewer.replace(backend=visualizer_types[name]()) for viewer in declarations]
-                )
-            node.visualizer_cfgs = viewers
-            if alias_options:  # a name that also chose how the window starts, such as newton_rtx
-                for viewer in node.visualizer_cfgs:
-                    if isinstance(viewer.backend, NewtonGLBackendCfg):
-                        for option, value in alias_options.items():
-                            setattr(viewer.backend, option, value)
-        node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
+                matches = [v for v in viewers if v.backend and v.backend.visualizer_type == name]
+                selected.extend(matches or [v.replace(backend=visualizer_types[name]()) for v in declarations])
+            viewers = selected
+            for viewer in viewers:
+                if isinstance(viewer.backend, NewtonGLBackendCfg):
+                    for option, value in alias_options.items():
+                        setattr(viewer.backend, option, value)
+        node.visualizer_cfgs = [viewer for viewer in viewers if viewer.backend]
 
+    configs = _walk_runtime_configs(cfg, physics, prepare_sim)
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
+    display_count = len(viewers)
     for recorder in (node for node in configs if isinstance(node, VideoRecorderCfg)):
         if isinstance(recorder.source, ImageViewCfg):
             if isinstance(recorder.source.source, str):
@@ -336,27 +340,21 @@ def validate_launch(  # noqa: C901
             simulations[0].visualizer_cfgs.append(producer)
             viewers.append(producer)
 
-    # Declare RTX perspective cameras before scene construction; runtime viewers only borrow their output.
-    scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
-    # A Newton window can switch its main view to an OVRTX camera, which must already exist in the scene.
-    for viewer_index, visualizer in enumerate(viewers):
-        if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
-            _declare_viewer_camera(scene_cfg, viewer_index, visualizer)
-    configs = _walk_runtime_configs(cfg)
-    # A config already of the selected backend and solver keeps the caller's settings.
-    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
-    replacements = {
-        id(node): physics
-        for node in configs
-        if isinstance(node, PhysicsCfg)
-        and selected
-        and (type(node), type(getattr(node, "solver_cfg", None))) != selected
-    }
+    if len(viewers) != display_count:
+        configs = _walk_runtime_configs(cfg, physics)
     for node in configs:
         if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
 
-    return _walk_runtime_configs(cfg, replacements) if replacements else configs
+    # A Newton window can switch its main view to an OVRTX camera, which must already exist in the scene.
+    scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
+    if scene_cfg is not None:
+        cameras = [(i, viewer) for i, viewer in enumerate(viewers) if _wants_rtx_viewer_camera(viewer)]
+        for index, viewer in cameras:
+            _declare_viewer_camera(scene_cfg, index, viewer)
+        if cameras:
+            configs = _walk_runtime_configs(cfg, physics)
+    return configs
 
 
 @contextmanager
