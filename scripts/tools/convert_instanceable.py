@@ -9,10 +9,9 @@ Utility to bulk convert URDFs or mesh files into instanceable USD format.
 Unified Robot Description Format (URDF) is an XML file format used in ROS to describe all elements of
 a robot. For more information, see: http://wiki.ros.org/urdf
 
-This script uses the URDF importer extension from Isaac Sim (``omni.isaac.urdf_importer``) to convert a
-URDF asset into USD format. It is designed as a convenience script for command-line use. For more
-information on the URDF importer, see the documentation for the extension:
-https://docs.omniverse.nvidia.com/app_isaacsim/app_isaacsim/ext_omni_isaac_urdf.html
+URDF conversion uses the standalone URDF importer from the importers extra.
+Mesh conversion uses trimesh and can run without the importers extra.
+
 
 
 positional arguments:
@@ -29,8 +28,12 @@ optional arguments:
 """
 
 import argparse
+import os
 
 from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.sim.converters import MeshConverter, MeshConverterCfg, UrdfConverter, UrdfConverterCfg
+from isaaclab.sim.schemas import schemas_cfg
+from isaaclab.utils.version import standalone_importers_available
 
 parser = argparse.ArgumentParser(description="Utility to convert a URDF or mesh into an Instanceable asset.")
 parser.add_argument("input", type=str, help="The path to the input directory.")
@@ -70,19 +73,11 @@ parser.add_argument(
 
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-# the URDF importer and mesh asset converter are Kit extensions
-args_cli.require_kit = True
-
-import os
-
-from isaaclab.sim.converters import MeshConverterCfg, UrdfConverterCfg
-from isaaclab.sim.schemas import schemas_cfg
+if args_cli.conversion_type.lower() != "mesh" and not standalone_importers_available():
+    raise SystemExit("URDF conversion requires the importers extra. Run with uv run --extra importers.")
 
 
 def main():
-    # the mesh converter imports Kit modules, so load it after Kit starts
-    from isaaclab.sim.converters import MeshConverter, UrdfConverter
-
     # Define conversion time given
     conversion_type = args_cli.conversion_type.lower()
     # Warning if conversion type input is not valid
@@ -113,10 +108,7 @@ def main():
                 print(f"Generated USD file: {urdf_converter.usd_path}")
 
             elif (conversion_type == "mesh" or conversion_type == "both") and (
-                filename.lower().endswith(".fbx")
-                or filename.lower().endswith(".obj")
-                or filename.lower().endswith(".dae")
-                or filename.lower().endswith(".stl")
+                filename.lower().endswith((".dae", ".glb", ".gltf", ".obj", ".ply", ".stl"))
             ):
                 # Mass properties
                 if args_cli.mass is not None:
@@ -137,8 +129,8 @@ def main():
                     collision_props=collision_props,
                     asset_path=f"{root}/{filename}",
                     force_usd_conversion=True,
-                    usd_dir=f"{args_cli.output}/{filename[:-4]}",
-                    usd_file_name=f"{filename[:-4]}.usd",
+                    usd_dir=f"{args_cli.output}/{os.path.splitext(filename)[0]}",
+                    usd_file_name=f"{os.path.splitext(filename)[0]}.usd",
                     make_instanceable=args_cli.make_instanceable,
                     mesh_collision_props=(
                         schemas_cfg.UsdPhysicsMeshCollisionCfg(mesh_approximation_name=args_cli.collision_approximation)

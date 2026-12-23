@@ -218,7 +218,6 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
     # Exercise every explicit stack-task exclusion plus representative supported and guarded rows.
     expected = {
         "IsaacContrib-NIST-Franka": False,
-        "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow": False,
         "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic": False,
         "IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel": False,
@@ -229,17 +228,15 @@ def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen": False,
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor": False,
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel": False,
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper": False,
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position": False,
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow": False,
-        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow": False,
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel": False,
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0": False,
         "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0": False,
         "IsaacContrib-Stack-Cube-SO101-v0": False,
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel": False,
     }
 
     rows = collect_environment_doc_rows([gym.spec(task_name) for task_name in expected])
@@ -275,6 +272,26 @@ def test_collect_environment_doc_rows_from_mock_specs():
     assert len(rows) == 1
     assert rows[0].task_name == "Isaac-Cartpole-Direct"
     assert "sb3" in rows[0].rl_libraries
+
+
+def test_cartpole_browser_viewers_follow_validated_runs_and_install_extras():
+    """Generated choices must reflect each resolved backend, including its optional runtime."""
+    row = collect_environment_doc_rows([gym.spec("Isaac-Cartpole")])[0]
+    browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
+    visualizer_runs = {run: choices for runs, choices in browser_row[11] for run in runs}
+
+    assert visualizer_runs["||"] == {"newton": [], "none": [], "rerun": ["rerun"], "viser": ["viser"]}
+    assert visualizer_runs["ovphysx||"]["none"] == ["ovphysx"]
+    assert visualizer_runs["ovphysx||"]["rerun"] == ["ovphysx", "rerun"]
+
+
+def test_camera_browser_viewers_include_optix_install_extra():
+    row = collect_environment_doc_rows([gym.spec("Isaac-Cartpole-Camera-Direct")])[0]
+    browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
+    visualizer_runs = {run: choices for runs, choices in browser_row[11] for run in runs}
+
+    assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["none"] == ["optix"]
+    assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["rerun"] == ["optix", "rerun"]
 
 
 def test_collect_environment_doc_rows_includes_checkpoint_preset_compatibility():
@@ -477,6 +494,15 @@ def test_environment_browser_rows_include_concrete_core_and_contributed_selector
     assert '"rsl_rl": ["depth"]' in updated
     assert updated.index('"Isaac-Cartpole"') < updated.index('"IsaacContrib-Cartpole"')
     assert "const preserved = true;" in updated
+
+
+def test_collect_environment_doc_rows_names_the_checkpoint_task_of_migrated_tasks() -> None:
+    """An MDP2 row names the task whose published checkpoints it plays, unless its registration keeps its own."""
+    import isaaclab_tasks_experimental  # noqa: F401
+
+    rows = collect_environment_doc_rows([gym.spec("Isaac-Cartpole-MDP2"), gym.spec("Isaac-Lift-Franka-MDP2")])
+
+    assert [row.pretrained_checkpoint_task for row in rows] == ["Isaac-Cartpole", ""]
 
 
 def test_environment_browser_rows_include_mappo_as_the_skrl_default():

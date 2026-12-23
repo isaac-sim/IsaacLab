@@ -19,7 +19,7 @@ from isaaclab.renderers.rtx_renderer_cfg import RTX_MINIMAL_MODE_ATTR, RTX_RENDE
 from .ovrtx_renderer_cfg import RtxRenderMode
 
 if TYPE_CHECKING:
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+    from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 
     from .ovrtx_renderer import OVRTXCameraRenderData, OVRTXRenderProduct
 
@@ -121,7 +121,7 @@ def render_var_prim_paths_by_source(render_scope_name: str) -> Mapping[str, str]
 
 
 def build_render_product_as_string(
-    spec: CameraRenderSpec,
+    spec: SensorRenderSpec,
     render_data: OVRTXCameraRenderData,
     *,
     device_id: int,

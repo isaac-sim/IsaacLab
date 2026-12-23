@@ -21,6 +21,7 @@ from isaaclab_tasks.contrib.locomanip_pick_place.locomanipulation_g1_env_cfg imp
     LocomanipulationG1EnvCfg,
     prepare_locomanipulation_g1_for_ovphysx,
 )
+from isaaclab_tasks.contrib.locomanip_pick_place.mdp.actions import AgileBasedLowerBodyAction
 from isaaclab_tasks.contrib.packing_table import PackingTableUsdFileCfg
 
 pytestmark = pytest.mark.ov
@@ -118,7 +119,7 @@ def test_g1_wheel_remains_supported_on_ovphysx_cpu(cfg_type, task, prepare) -> N
                 minimum_z = float("inf")
                 with torch.inference_mode():
                     for _ in range(300):
-                        env.sim.step(render=False)
+                        env.sim.step(visualize=False)
                         env.scene.update(env_cfg.sim.dt)
                         minimum_z = min(minimum_z, float(wheel.data.root_pos_w.torch[0, 2].item()))
                         assert torch.isfinite(wheel.data.root_pose_w.torch).all()
@@ -138,3 +139,13 @@ def test_g1_wheel_remains_supported_on_ovphysx_cpu(cfg_type, task, prepare) -> N
     finally:
         if env is not None:
             env.close()
+
+
+def test_walking_action_reset_is_per_environment() -> None:
+    """The next policy observation reads raw_actions, even before the first new command."""
+    term = object.__new__(AgileBasedLowerBodyAction)
+    term._raw_actions = torch.tensor([[0.5, 0.3], [0.7, -0.2]])
+    term._processed_actions = term.raw_actions * 2
+    term.reset(env_ids=torch.tensor([1]))
+    torch.testing.assert_close(term.raw_actions, torch.tensor([[0.5, 0.3], [0.0, 0.0]]))
+    torch.testing.assert_close(term.processed_actions, torch.tensor([[1.0, 0.6], [0.0, 0.0]]))

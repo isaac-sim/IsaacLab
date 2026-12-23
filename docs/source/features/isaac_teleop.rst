@@ -31,7 +31,7 @@ Get Started
 Keyboard teleoperation
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Teleoperate a Franka arm with relative IK from the keyboard. This needs no headset and no Isaac Sim:
+Teleoperate a Franka arm with relative IK from the keyboard. This needs no headset:
 
 .. code-block:: bash
 
@@ -47,7 +47,7 @@ Bimanual teleoperation with an XR headset
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Teleoperate a Unitree G1 humanoid with two motion controllers through OVXR, which streams the
-scene to the headset without Isaac Sim:
+scene to the headset:
 
 .. code-block:: bash
 
@@ -186,9 +186,6 @@ The ``B`` / ``P`` / ``R`` start/pause/reset keys work with every pipeline, inclu
 and gamepad ones: :class:`~isaaclab_teleop.IsaacTeleopDevice` reads them from the focused visualizer
 window.
 
-Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow tasks load Isaac Sim's
-``lula`` library, and suction-gripper tasks run only on Isaac Sim PhysX.
-
 .. list-table::
    :header-rows: 1
    :widths: 34 18 48
@@ -205,50 +202,32 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
      - Keyboard, SpaceMouse
      - Same as ``IsaacContrib-Stack-Cube-Franka-IK-Rel``; success requires the cubes stacked in
        the order named in the task ID.
-   * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow``
-
-       **Requires Isaac Sim.**
+   * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel``
      - Keyboard, SpaceMouse
-     - **Arm:** end-effector pose via RMPFlow.
+     - **Arm:** relative left-arm end-effector pose via differential IK on OVPhysX.
+       Grasp the mug around its body, lift it clear of the table and turn it upright before releasing.
        **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
-   * - ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow``
-
-       **Note:** With the RMPFlow controller, avoid colliding with
-       the cubes during teleoperation: contact forces cause the
-       controller to overtune and the arm to drift. Move the
-       end-effector close to and just above the cube, stop, then
-       close the suction cup.
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
+   * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel``
      - Keyboard, SpaceMouse
-     - **Arm:** end-effector pose via RMPFlow.
+     - **Arm:** relative right-arm end-effector pose via differential IK on OVPhysX.
+       Lift the truck clear of the box rim before moving sideways.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative IK end-effector control.
+       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel``
+     - Keyboard, SpaceMouse
+     - Same controls with the four visuomotor cameras.
+   * - ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``
+     - Keyboard, SpaceMouse
+     - **Arm:** relative IK end-effector control on Newton.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
-   * - ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor``
-
-       **Requires Isaac Sim.**
-     - Keyboard, SpaceMouse
-     - Same as left-arm gripper above with camera observations.
-   * - ``IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow``
-
-       **Requires Isaac Sim.**
-     - Keyboard, SpaceMouse
-     - **Arm:** left-arm end-effector pose via RMPFlow.
-       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
-   * - ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow``
-
-       **Requires Isaac Sim.**
-     - Keyboard, SpaceMouse
-     - **Arm:** right-arm end-effector pose via RMPFlow.
-       **Gripper:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - **Arm:** relative IK end-effector control.
        **Suction:** ``K`` on keyboard, left button on SpaceMouse.
    * - ``IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel``
-
-       **Requires Isaac Sim.** **CPU simulation only:** pass ``--device cpu`` for teleoperation.
      - Keyboard, SpaceMouse
      - Same as long-suction UR10 above with a shorter suction cup.
    * - ``Isaac-Reach-Franka`` with ``presets=diffik``
@@ -261,11 +240,9 @@ Tasks marked **Requires Isaac Sim** need an Isaac Sim installation: RMPFlow task
 
 .. note::
 
-   Humanoid arms (e.g. Galbot, Agibot) have joint limits that inverse kinematics must respect.
-   The differential IK controller ignores these limits, so RMPFlow is preferred for teleoperating
-   them as it enforces joint limits while solving IK. Consequently, the arm may occasionally stop
-   responding when the commanded target pose is unreachable within those limits -- this is expected,
-   not a bug.
+   Differential IK leaves joint targets unbounded by default. Tasks with ``clip_to_soft_joint_limits``
+   enabled constrain commanded positions to the soft limits. Joint-limit avoidance is configured separately.
+   Actual joint positions can still deviate from these targets while the drives track them.
 
 
 Isaac Capture (XR Headset) Environments
@@ -388,7 +365,9 @@ The workflow is:
 #. Run ``isaaclab teleop record`` with the task and any selectors it needs.
 #. For XR tasks, connect your headset and press **Play**. For keyboard or SpaceMouse, click the
    viewer window and use the device directly.
-#. Successful demonstrations are written to the HDF5 file. OVXR recordings are state-only.
+#. Successful demonstrations are written to the HDF5 file. OVXR recordings include the task's
+   camera observations; cameras that render with OVRTX need a CUDA device, so ``--device cpu``
+   records without them (see :ref:`ovxr-teleoperation-record`).
 #. Generate more demonstrations and train a policy with :ref:`teleoperation-imitation-learning`.
 
 
@@ -453,7 +432,7 @@ Use :func:`~isaaclab_teleop.poll_control_events` to read the latest control stat
            if action is not None and running:
                env.step(action.repeat(num_envs, 1))
            else:
-               env.sim.render()
+               env.sim.step_visualization()
 
 :class:`~isaaclab_teleop.ControlEvents` has two fields:
 
@@ -670,22 +649,27 @@ Prerequisites
      cd /path/to/IsaacCapture
      ./install/plugins/so101_leader/so101_leader_plugin calibrate /dev/ttyACM0 so101_leader.calib
 
-  It runs two interactive steps (hold the arm at mid-range, then sweep every joint through its full
-  range) and writes the calibration file, which the plugin reads at startup to map raw encoder
-  values to joint angles. An existing LeRobot calibration ``.json`` can be passed instead. Running
-  without calibration produces incorrect joint mappings and the follower arm will not track the
-  leader.
+  It runs two interactive steps (hold the arm at mid-range with the gripper fully closed, then sweep
+  every joint through its full range) and writes the calibration file, which the plugin reads at
+  startup to map raw encoder values to joint angles. Running without calibration produces incorrect
+  joint mappings and the follower arm will not track the leader.
 
   .. figure:: ../_static/teleop/so101-leader-calibration-pose.jpg
      :width: 60%
-     :alt: SO-101 leader arm held in the mid-range calibration pose
+     :alt: SO-101 leader arm held in the mid-range calibration pose with the gripper fully closed
 
-     SO-101 leader arm in the mid-range pose used for the first calibration step.
+     SO-101 leader arm in the mid-range pose used for the first calibration step, with the gripper
+     fully closed.
 
-  .. tip::
+  .. important::
 
-     In the mid-range step, also set the gripper to the midpoint of its travel, as pictured.
-     Leaving it fully open or closed can produce an incorrect gripper mapping.
+     Close the gripper fully in the mid-range step, even though the plugin's prompt asks for the
+     middle of every joint's range. The task maps the leader's closed gripper onto the follower's
+     closed stop, so the leader's full travel opens and closes the follower's jaw.
+     A calibration taken with the gripper at mid travel or open keeps the follower's jaw closed for
+     part of the leader's travel and stops it short of fully open; recalibrate if your file was made
+     that way. A LeRobot calibration ``.json`` sets the gripper's zero at the middle of its range, so
+     use the plugin's ``calibrate`` subcommand for this task.
 
 Run the simulation
 ^^^^^^^^^^^^^^^^^^
@@ -923,8 +907,7 @@ starts it asks for it on stdin:
 
 There is no terminal to answer on in a headless, container or CI run, so the launch fails with
 ``RuntimeError: CloudXR EULA was not accepted; cannot start the runtime``. Set
-``ISAACLAB_CXR_ACCEPT_EULA=1`` to accept it up front, the same way ``OMNI_KIT_ACCEPT_EULA``
-works for the Omniverse license:
+``ISAACLAB_CXR_ACCEPT_EULA=1`` to accept it up front:
 
 .. code-block:: bash
 
@@ -932,8 +915,8 @@ works for the Omniverse license:
        --task IsaacContrib-PickPlace-Locomanipulation-G1-Abs \
        --device cpu physics=ovphysx --ovxr
 
-``y``, ``yes`` and ``1`` accept it, case-insensitively and ignoring surrounding whitespace --
-the same spellings ``OMNI_KIT_ACCEPT_EULA`` takes; leaving the variable unset, or setting any
+``y``, ``yes`` and ``1`` accept it, case-insensitively and ignoring surrounding whitespace;
+leaving the variable unset, or setting any
 other value, keeps the interactive prompt. Acceptance is recorded in
 ``~/.cloudxr/run/eula_accepted``, so once the license has been accepted -- interactively or
 through this variable -- later runs no longer prompt. The variable applies to every script

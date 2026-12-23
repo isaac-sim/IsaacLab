@@ -236,7 +236,7 @@ def test_step_waits_for_visualizer_training_pause_before_physics():
     viz = _FakeVisualizer(training_paused_steps=2)
     ctx = _make_context([viz], provider=_FakeProvider())
 
-    ctx.step(render=False)
+    ctx.step(visualize=False)
 
     assert viz.step_calls == [0.0, 0.0]
     assert ctx.backend_manager.wait_for_playing_calls == 1
@@ -691,6 +691,31 @@ def _make_context_with_settings(
     return ctx
 
 
+def test_visualization_dt_uses_first_positive_override_or_configured_interval():
+    class TimedVisualizer(_FakeVisualizer):
+        def __init__(self, dt):
+            super().__init__()
+            self.dt = dt
+
+        def get_visualization_dt(self):
+            return self.dt
+
+    ctx = _make_context_with_settings({})
+    assert ctx.get_visualization_dt() == 0.01
+    default = _FakeVisualizer()
+    assert default.get_visualization_dt() is None
+    ctx.visualizers.extend([default, TimedVisualizer(0.0), TimedVisualizer(-0.1)])
+    assert ctx.get_visualization_dt() == 0.01
+
+    first = TimedVisualizer(0.02)
+    ctx.visualizers.extend([first, TimedVisualizer(0.03)])
+    assert ctx.get_visualization_dt() == 0.02
+    with pytest.warns(DeprecationWarning, match="get_visualization_dt"):
+        assert first.get_rendering_dt() == 0.02
+    with pytest.warns(DeprecationWarning, match="get_visualization_dt"):
+        assert ctx.get_rendering_dt() == 0.02
+
+
 @pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
 def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
     import isaaclab_ov.app as ov_app
@@ -727,7 +752,9 @@ def test_only_visible_visualizers_enable_continuous_rendering(headless):
     """A window enables continuous rendering; a capture-only visualizer does not."""
     cfg = VisualizerCfg(backend=NewtonGLBackendCfg(), headless=headless)
     ctx = _make_context_with_settings({"/isaaclab/render/rtx_sensors": False}, visualizer_cfgs=[cfg])
-    assert ctx.is_rendering is not headless
+    assert ctx.needs_visualization_step is not headless
+    with pytest.warns(DeprecationWarning, match="needs_visualization_step"):
+        assert ctx.is_rendering is not headless
 
 
 def test_visualizer_init_keeps_requirements_published_before_reset(monkeypatch: pytest.MonkeyPatch):

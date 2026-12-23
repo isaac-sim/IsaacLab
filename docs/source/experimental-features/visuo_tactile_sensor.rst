@@ -48,10 +48,9 @@ Available command-line options include:
 
 .. note::
 
-   Since Isaac Lab 3.0, visualizers are selected independently from the simulation backend. Use the ``--viz``
-   argument to choose the visualizer backend, such as ``newton``. The TacSL example currently supports
-   only the PhysX simulation backend; running the tactile sensor simulation with the Newton backend is not
-   supported.
+   Visualizers are selected independently from the simulation backend. Use the ``--viz`` argument to choose
+   the visualizer backend, such as ``newton``. The tactile sensor runs on OVPhysX only; it raises on the Newton
+   backend.
 
 
 For a complete list of available options:
@@ -70,7 +69,13 @@ For a complete list of available options:
 .. figure:: ../_static/overview/sensors/tacsl_demo.jpg
     :align: center
     :figwidth: 100%
-    :alt: TacSL tactile sensor demo showing RGB tactile images and force field visualizations
+    :alt: A four-by-four grid of GelSight sensors, each with a yellow nut on its red pad
+
+    The Newton visualizer shows the 16 environments simulated by OVPhysX.
+    With ``--save_viz``, the example saves tactile RGB images and force field images
+    in separate directories under ``tactile_record/`` by default.
+    The force field arrows show shear. Their color runs from green at zero normal force
+    to red at a magnitude of 0.8 mN per sample. This scale only affects the saved images.
 
 The tactile sensor supports multiple data modalities that provide comprehensive information about contact interactions:
 
@@ -175,6 +180,8 @@ Output Tactile Data
 
 **Force Fields**
     Detailed contact force field and pressure distributions across the sensor surface, including normal and shear components.
+    The local +Z axis points into the pad, so compression is positive. Use the point orientations to
+    transform all three force components to the world frame.
 
 .. list-table::
    :widths: 50 50

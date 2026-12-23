@@ -3,6 +3,39 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.4 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed NaN in ``Isaac-Velocity-Rough-G1`` under MuJoCo Warp by raising the G1 hand joint armature from
+  0.001 to 0.02. MuJoCo Warp drops the implicit damping of saturated actuators, which made the light hand
+  joints unstable under the arm group's damping.
+
+
+4.0.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** :data:`~isaaclab_assets.robots.universal_robots.UR10_LONG_SUCTION_CFG` and
+  :data:`~isaaclab_assets.robots.universal_robots.UR10_SHORT_SUCTION_CFG` now compensate gravity on Newton.
+  Their ``spawn.rigid_props`` is a list. Apply overrides to the corresponding ``PhysxRigidBodyCfg`` or
+  ``MujocoRigidBodyCfg`` entry.
+
+
+4.0.2 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``GALBOT_ONE_CHARLIE_HIGH_PD_CFG`` for left-arm differential IK tracking.
+* Added ``GALBOT_ONE_CHARLIE_NEWTON_CFG`` with gravity compensation and finite gains for MuJoCo Warp.
+
+
 4.0.1 (2026-12-14)
 ~~~~~~~~~~~~~~~~~~
 

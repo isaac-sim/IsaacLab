@@ -3,6 +3,54 @@ Changelog
 
 .. towncrier release notes start
 
+6.0.2 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed redundant RTX captures when stepping the headless Newton viewer while simulation is paused.
+
+
+6.0.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated on-demand Newton visualization to use ``SimulationContext.needs_visualization_step``.
+
+
+6.0.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Restricted Viser and Rerun listeners to loopback. Remove wildcard or remote addresses
+  from viewer configurations and use secure port forwarding for remote access.
+
+Fixed
+^^^^^
+
+* Fixed Viser ground-plane rendering with Newton's shared array conversion helper, preserving grid caching and pose updates.
+* Fixed relocated Isaac Sim 6.3 sky texture paths in the Newton RTX appearance controls.
+
+
+5.0.3 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed the Newton visualizer's RTX view showing a frozen frame in scripts that never call
+  :meth:`~isaaclab.scene.InteractiveScene.update`. The window now renders its own OVRTX viewer camera for each
+  presented frame; scene sensors keep the scene's cadence.
+* Fixed scene-camera views freezing in loops that render without stepping physics, such as
+  ``examples/demos/microduck_warehouse.py``. The view cached its image by physics step, which such loops never
+  advance.
+
+
 5.0.2 (2026-12-13)
 ~~~~~~~~~~~~~~~~~~
 

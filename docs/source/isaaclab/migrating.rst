@@ -704,7 +704,6 @@ when no CLI override is given. Other fields are named presets selectable with
    @configclass
    class MyPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        default: PhysxCfg = PhysxCfg(...)  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
@@ -759,7 +758,6 @@ subclass that carries both a PhysX and a Newton variant.
    @configclass
    class ReachPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg(bounce_threshold_velocity=0.2)
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp:  NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(
                njmax=20, nconmax=20, ls_iterations=20,
@@ -833,7 +831,7 @@ We can provide a Newton-specific config such as:
    @configclass
    class EnvEventCfg(PresetCfg):
        default: EventCfg = EventCfg()
-       physx:   EventCfg = EventCfg()
+       ovphysx: EventCfg = EventCfg()
        newton_mjwarp:  _EnvNewtonEventCfg = _EnvNewtonEventCfg()
 
 Then change the ``events`` field in your env cfg from ``EventCfg`` to ``EnvEventCfg``:
@@ -3010,8 +3008,8 @@ form of ``viz``; ``newton_gl`` is an alias of ``newton``.
 The ``eye`` and ``lookat`` fields have been removed from ``VideoRecorderCfg``; position the
 camera via ``sim.visualizer_cfgs`` instead.
 
-The ``isaaclab.envs.utils.recording_hooks`` module has been removed.  Physics-backend recording
-hooks are now registered via :meth:`~isaaclab.sim.SimulationContext.add_render_callback`.
+The ``isaaclab.envs.utils.recording_hooks`` module has been removed.  To register a physics-backend recording
+hook after each visualization step, use :meth:`~isaaclab.sim.SimulationContext.add_post_visualization_callback`.
 
 
 Tools and Integrations
@@ -3638,6 +3636,22 @@ The Kit visualizer and the Kit GUI have been removed:
 * The ``manager_visualizers`` attribute of environments
 
 
+.. _migrating-rmpflow:
+
+Migrating RMPflow tasks to differential IK
+------------------------------------------
+
+The RMPflow controller could run without starting Kit, but it used the Lula library bundled with
+Isaac Sim. Some robot configurations also loaded motion policies from Isaac Sim extensions.
+Standalone Isaac Lab does not ship these dependencies.
+
+For pose control, replace ``RMPFlowActionCfg`` with ``DifferentialInverseKinematicsActionCfg`` and
+configure :class:`~isaaclab.controllers.DifferentialIKControllerCfg` for relative or absolute poses.
+Before replaying existing recordings, check the end-effector frame, pose representation, action
+limits and gripper commands. Changing the task ID alone does not convert recorded actions.
+Use Isaac Lab 3.1 with Isaac Sim for workflows that still require RMPflow.
+
+
 Getting Help
 ------------
 
@@ -3794,7 +3808,6 @@ has been validated for those solvers:
    @configclass
    class CartpolePhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       physx: OvPhysxCfg = ovphysx
        newton_mjwarp: NewtonCfg = NewtonCfg(
            solver_cfg=MJWarpSolverCfg(njmax=5, nconmax=3),
        )

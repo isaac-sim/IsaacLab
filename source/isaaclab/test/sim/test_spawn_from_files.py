@@ -4,14 +4,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import trimesh
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
+from PIL import Image
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
-import isaaclab
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
@@ -91,9 +94,7 @@ def test_spawn_urdf(sim):
     ground.func("/World/Ground", ground)
     # Spawn franka from the repository's URDF; the converter loads the importer itself
     cfg = sim_utils.UrdfFileCfg(
-        asset_path=os.path.join(
-            os.path.dirname(isaaclab.__file__), "controllers", "config", "data", "lula_franka_gen.urdf"
-        ),
+        asset_path=os.path.join(os.path.dirname(__file__), "urdfs", "franka.urdf"),
         force_usd_conversion=True,
         fix_base=True,
         joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
@@ -158,6 +159,87 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert mesh_prim.HasAPI(UsdPhysics.CollisionAPI)
     assert UsdPhysics.MeshCollisionAPI(mesh_prim).GetApproximationAttr().Get() == "convexHull"
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
+
+
+def test_spawn_mesh_from_file(sim, tmp_path):
+    """A textured GLB keeps its placement, collision and texture when other conversions share its directory."""
+    scene = trimesh.Scene()
+    red_box = trimesh.creation.box()
+    red_box.visual.vertex_colors = (255, 0, 0, 255)
+    scene.add_geometry(red_box)
+    # A detail away from the vertices must survive even when every vertex samples blue.
+    image = Image.new("RGB", (5, 5), (0, 0, 255))
+    image.putpixel((2, 2), (0, 255, 0))
+    blue_box = trimesh.creation.box()
+    blue_box.visual = trimesh.visual.TextureVisuals(uv=blue_box.vertices[:, :2] + 0.5, image=image)
+    scene.add_geometry(blue_box, transform=trimesh.transformations.translation_matrix((2.0, 0.0, 0.0)))
+    mesh_path = str(tmp_path / "model.glb")
+    scene.export(mesh_path)
+
+    cfg = sim_utils.MeshFileCfg(
+        mesh=mesh_path,
+        rigid_props=[sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True)],
+        mass_props=[sim_utils.MassCfg(mass=2.0)],
+        **_CONVEX_HULL_COLLIDER,
+    )
+    prim = cfg.func("/World/Object", cfg)
+    assert prim.HasAPI(UsdPhysics.RigidBodyAPI)
+    assert UsdPhysics.MassAPI(prim).GetMassAttr().Get() == pytest.approx(2.0)
+    (mesh_prim,) = (p for p in Usd.PrimRange(prim, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh))
+    assert mesh_prim.HasAPI(UsdPhysics.CollisionAPI)
+    assert UsdPhysics.MeshCollisionAPI(mesh_prim).GetApproximationAttr().Get() == "convexHull"
+
+    # The first two outputs share a prototype directory. The last two differ only in their extension.
+    (reference,) = prim.GetMetadata("references").GetAddedOrExplicitItems()
+    original = Path(reference.assetPath)
+    siblings = [("other.usd", True, 2.0, (0, 255, 0)), ("other.usda", False, 3.0, (255, 0, 0))]
+    for name, instanceable, width, rgb in siblings:
+        src = tmp_path / name / "model.glb"
+        src.parent.mkdir()
+        box = trimesh.creation.box(extents=(width, 1.0, 1.0))
+        box.visual = trimesh.visual.TextureVisuals(uv=box.vertices[:, :2] + 0.5, image=Image.new("RGB", (4, 4), rgb))
+        box.export(str(src))
+        sim_utils.MeshConverter(
+            sim_utils.MeshConverterCfg(
+                asset_path=str(src), usd_dir=str(original.parent), usd_file_name=name, make_instanceable=instanceable
+            )
+        )
+
+    # Reopen all outputs after the last write to catch overwritten prototypes and textures.
+    for name, _, width, rgb in siblings:
+        stage = Usd.Stage.Open(str(original.parent / name))
+        (box_prim,) = (p for p in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh))
+        points = np.asarray(UsdGeom.Mesh(box_prim).GetPointsAttr().Get())
+        np.testing.assert_allclose(np.ptp(points, axis=0), (width, 1.0, 1.0))
+        material, _ = UsdShade.MaterialBindingAPI(box_prim).ComputeBoundMaterial()
+        surface, _, _ = material.ComputeSurfaceSource()
+        sampler, _, _ = surface.GetInput("diffuseColor").GetConnectedSource()
+        with Image.open(sampler.GetInput("file").Get().resolvedPath) as texture:
+            assert texture.convert("RGB").getpixel((0, 0)) == rgb
+
+    stage = Usd.Stage.Open(str(original))
+    stage.Reload()
+    (mesh_prim,) = (p for p in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()) if p.IsA(UsdGeom.Mesh))
+    mesh = UsdGeom.Mesh(mesh_prim)
+    # The second box's placement is baked into the merged points.
+    assert len(mesh.GetPointsAttr().Get()) == 16
+    assert [list(corner) for corner in mesh.GetExtentAttr().Get()] == [[-0.5, -0.5, -0.5], [2.5, 0.5, 0.5]]
+    assert {tuple(color) for color in mesh.GetDisplayColorAttr().Get()} == {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}
+
+    (subset,) = UsdShade.MaterialBindingAPI(mesh).GetMaterialBindSubsets()
+    material, _ = UsdShade.MaterialBindingAPI(subset).ComputeBoundMaterial()
+    surface, _, _ = material.ComputeSurfaceSource()
+    assert surface.GetIdAttr().Get() == "UsdPreviewSurface"
+    sampler, _, _ = surface.GetInput("diffuseColor").GetConnectedSource()
+    reader, _, _ = sampler.GetInput("st").GetConnectedSource()
+    st = UsdGeom.PrimvarsAPI(mesh).GetPrimvar(reader.GetInput("varname").Get())
+    assert st.GetInterpolation() == UsdGeom.Tokens.vertex
+    # The textured subset must refer to the translated box in the merged mesh.
+    indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)[subset.GetIndicesAttr().Get()]
+    points = np.asarray(mesh.GetPointsAttr().Get())[indices]
+    np.testing.assert_allclose(np.asarray(st.Get())[indices], points[..., :2] - [1.5, -0.5])
+    with Image.open(sampler.GetInput("file").Get().resolvedPath) as texture:
+        np.testing.assert_array_equal(np.asarray(texture.convert("RGB")), np.asarray(image))
 
 
 @pytest.mark.isaacsim_ci

@@ -52,7 +52,7 @@ class KeyboardAssetCfg(PresetCfg):
 
     # PhysX: 18 articulation roots/env under ``parts/part_*`` (its ArticulationView flattens them).
     # (Octi) partitioned keyboard investigate if topologies can be harnessed to improve performance
-    default = ArticulationCfg(
+    ovphysx = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Keyboard",
         articulation_root_prim_path="/parts/part_.*",
         spawn=MultiAssetSpawnerCfg(assets_cfg=list(TYPING_KEYBOARD_POOL.spawners_partitioned), random_choice=False),
@@ -67,14 +67,11 @@ class KeyboardAssetCfg(PresetCfg):
     )
     # Newton: one 108-DOF articulation/env, root auto-resolved at ``prim_path`` (Newton's
     # ArticulationData reads only the first articulation per env, so separate parts would be invisible).
-    newton_mjwarp = replace(
-        default,
+    default = replace(
+        ovphysx,
         articulation_root_prim_path=None,
         spawn=MultiAssetSpawnerCfg(assets_cfg=list(TYPING_KEYBOARD_POOL.spawners_single), random_choice=False),
     )
-    newton_steel = newton_mjwarp  # Both solvers consume the Newton-compatible keyboard assets.
-    physx = default
-    default = newton_mjwarp
 
 
 @configclass
@@ -102,7 +99,7 @@ class SO101SceneCfg(InteractiveSceneCfg):
             variants={
                 "Robot": "robot",
                 "Sensor": "sensors",
-                "Physics": preset(default="physics", physx="physx", newton_mjwarp="physics"),
+                "Physics": preset(default="physics", ovphysx="physx"),
             },
         ),
     )
@@ -287,7 +284,7 @@ class PhysicsCfg(PresetCfg):
     # Octi: note
     # physx is usable but extremely slow for this task and is only for evaluation purposes
     # for training please only use newton_mjwarp.
-    physx = OvPhysxCfg(
+    ovphysx = OvPhysxCfg(
         bounce_threshold_velocity=0.01,
         gpu_max_rigid_patch_count=16 * 5 * 2**15,
         gpu_found_lost_pairs_capacity=2**27,

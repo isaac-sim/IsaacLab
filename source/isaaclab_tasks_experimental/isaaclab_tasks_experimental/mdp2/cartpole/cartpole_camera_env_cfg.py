@@ -12,19 +12,18 @@ from isaaclab_experimental.mdp2 import mdp
 from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode
 
 import isaaclab.sim as sim_utils
-from isaaclab.assets import AssetBaseCfg
-from isaaclab.sensors import CameraCfg, ExposureCfg
-from isaaclab.utils import configclass, replace
+from isaaclab.sensors import CameraCfg
+from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
-from .cartpole_env_cfg import TASK as STATE_TASK
-from .cartpole_env_cfg import CartpoleEnvCfg, CartpoleSceneCfg, pole, reset_joints
+from . import cartpole_env_cfg as shared
+from .cartpole_env_cfg import CartpoleEnvCfg, CartpoleSceneCfg, pole
 
 IMAGE_SIZE = 96
 FRAMES = 2
-MEAN = (0.018, 0.016, 0.011)
+MEAN = (0.019, 0.016, 0.011)
 
 camera = mdp2.Entity("camera")
 
@@ -32,12 +31,6 @@ camera = mdp2.Entity("camera")
 @configclass
 class CartpoleCameraSceneCfg(CartpoleSceneCfg):
     ground = None
-    # Neutral exposure renders linear radiance, so the light is far dimmer than for RTX's default exposure.
-    distant_light = AssetBaseCfg(
-        prim_path="/World/DistantLight",
-        init_state=AssetBaseCfg.InitialStateCfg(rot=(-0.1464466, -0.3535534, -0.3535534, 0.8535534)),
-        spawn=sim_utils.DistantLightCfg(intensity=1.5),
-    )
     camera: CameraCfg = CameraCfg(
         prim_path="{ENV_REGEX_NS}/Camera",
         offset=CameraCfg.OffsetCfg(pos=(-5.0, 0.0, 2.0), convention="world"),
@@ -46,7 +39,6 @@ class CartpoleCameraSceneCfg(CartpoleSceneCfg):
         width=IMAGE_SIZE,
         height=IMAGE_SIZE,
         background_color=(0.0, 0.0, 0.0),
-        exposure=ExposureCfg(mode="neutral"),
         render_settings={
             "omni:rtx:rendermode": ("Token", RtxRenderMode.MINIMAL.value),
             "omni:rtx:minimal:mode": ("Int", int(RtxMinimalShadingMode.FULL_MDL)),
@@ -55,33 +47,38 @@ class CartpoleCameraSceneCfg(CartpoleSceneCfg):
     )
 
 
-TASK = replace(
-    STATE_TASK,
-    observations={
-        "policy": mdp2.ObservationGroup(
-            terms={
-                "image": mdp2.Observation(
-                    mdp.image_rgb,
-                    inputs={"image": camera.rgb},
-                    params={"mean": MEAN},
-                    history_length=FRAMES,
-                )
-            },
-            shape=(3 * FRAMES, IMAGE_SIZE, IMAGE_SIZE),
-        ),
-        "critic": STATE_TASK.observations["policy"],
-    },
-    events={
-        **STATE_TASK.events,
-        "reset_pole_position": reset_joints(
-            pole, (-0.125 * math.pi, 0.125 * math.pi), (-0.25 * math.pi, 0.25 * math.pi)
-        ),
-    },
-)
+@configclass
+class PolicyCfg(mdp2.ObservationGroup):
+    image = mdp2.Observation(
+        mdp.image_rgb,
+        inputs={"image": camera.rgb},
+        params={"mean": MEAN},
+        history_length=FRAMES,
+    )
+    shape = (3 * FRAMES, IMAGE_SIZE, IMAGE_SIZE)
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+    critic: shared.ObservationsCfg.PolicyCfg = shared.ObservationsCfg.PolicyCfg()
+
+
+@configclass
+class EventsCfg(shared.EventsCfg):
+    reset_pole_position = mdp.reset_joints(
+        pole, offset=((-0.125 * math.pi, 0.125 * math.pi), (-0.25 * math.pi, 0.25 * math.pi))
+    )
+
+
+@configclass
+class CartpoleCameraTaskCfg(shared.CartpoleTaskCfg):
+    observations: ObservationsCfg = ObservationsCfg()
+    events: EventsCfg = EventsCfg()
 
 
 @configclass
 class CartpoleCameraEnvCfg(CartpoleEnvCfg):
     scene: CartpoleCameraSceneCfg = CartpoleCameraSceneCfg(num_envs=512, env_spacing=20.0)
-    task: mdp2.TaskCfg = TASK
+    task: CartpoleCameraTaskCfg = CartpoleCameraTaskCfg()
     images: dict[str, ImageViewCfg] = {"camera/rgb": ImageViewCfg(source="camera", envs=tuple(range(16)))}

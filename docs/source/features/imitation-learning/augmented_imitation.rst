@@ -387,10 +387,6 @@ Below is an explanation of the different settings used for evaluation:
       - Light color is varied, all other aspects remain the same.
     * - ``Light Texture (Background)``
       - Light texture/background is varied, all other aspects remain the same.
-    * - ``Table Texture``
-      - Table's visual texture is varied, all other aspects remain the same.
-    * - ``Robot Arm Texture``
-      - Robot arm's visual texture is varied, all other aspects remain the same.
 
 .. rubric:: Required Arguments
 

@@ -56,6 +56,7 @@ __all__ = [
     "Termination",
     "TimeLimit",
     "Tunable",
+    "TypedTerm",
     "TunedValue",
     "UniformNoise",
     "Transition",
@@ -88,6 +89,7 @@ __all__ = [
     "terminated",
     "time_out",
     "tunable",
+    "typed_term",
     "tune",
     "uniform",
     "mdp",
@@ -122,6 +124,7 @@ from .config import (
     Termination,
     TimeLimit,
     Tunable,
+    TypedTerm,
     UniformNoise,
     actions,
     choice,
@@ -141,6 +144,7 @@ from .config import (
     terminated,
     time_out,
     tunable,
+    typed_term,
 )
 from .external_term import ExternalWorker, external_workers
 from .eager import TermContext

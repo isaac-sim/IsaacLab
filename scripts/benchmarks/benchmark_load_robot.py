@@ -228,11 +228,6 @@ def main(
 
 
 if __name__ == "__main__":
-    # Use the full Kit experience in both headless and windowed modes for a consistent runtime.
-    # An explicit CLI override still takes precedence.
-    if not args_cli.experience:
-        args_cli.experience = "isaaclab.python.kit"
-
     # Build the scene configuration before measuring app startup so scene-config imports are measured separately.
     scene_cfg = RobotSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
     sim_cfg = sim_utils.SimulationCfg()

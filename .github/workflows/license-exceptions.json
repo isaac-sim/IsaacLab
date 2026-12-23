@@ -266,7 +266,7 @@
     ],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
-    "comment": "MPL-2.0; CA certificate bundle used by Python HTTPS clients; OSRB: https://nvbugspro.nvidia.com/bug/5303623"
+    "comment": "MPL-2.0 CA certificate bundle used by Python HTTPS clients."
   },
   {
       "package": "rl_games",
