@@ -487,6 +487,10 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         products[_single_render_product(camera).path] = types.SimpleNamespace(frames=[object()])
     paths = [f"/Render/Camera_{index}" for index in range(len(cameras))]
     renderer._camera_render_data = dict(zip(paths, cameras, strict=True))
+    unrequested_camera = _make_ovrtx_camera_render_data("UnrequestedCamera")
+    renderer._camera_render_data["/Render/IdleCamera"] = unrequested_camera
+    products[_single_render_product(unrequested_camera).path] = types.SimpleNamespace(frames=[object()])
+    renderer.backend.render_products.update(unrequested_camera.render_product_paths)
     other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=SimulationContext.instance())
     other.backend = renderer.backend
     other._camera_render_data = {
@@ -528,6 +532,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
     # Unrequested products are submitted too, and only the requested cameras are read back.
     assert submissions[0]["render_products"] == {
         *[path for camera in cameras for path in camera.render_product_paths],
+        *unrequested_camera.render_product_paths,
         "/Render/UnrequestedCamera",
     }
     if use_ovstage:
