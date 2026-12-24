@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Regression test for the replay loop stepping past the end of the recorded data.
+"""Regression tests for replay loop termination and state validation.
 
 ``replay_episodes_loop`` used to call ``env.step`` once more after every environment had exhausted
 its episodes, applying the untouched idle action. For a task-space (IK) task that idle action is
@@ -14,7 +14,7 @@ The loop runs against stub objects instead of a simulator.
 
 import pytest
 import torch
-from isaaclab_teleop.entrypoints.replay_demos import replay_episodes_loop
+from isaaclab_teleop.entrypoints.replay_demos import compare_states, replay_episodes_loop
 
 from isaaclab.utils.datasets import EpisodeData
 
@@ -92,11 +92,67 @@ def test_replay_loop_does_not_step_after_the_recorded_actions():
 
 def test_compare_states_accepts_batched_dataset_states():
     """Episode data returns each recorded state with its batch dimension, as the runtime state has per env."""
-    from isaaclab_teleop.entrypoints.replay_demos import compare_states
-
     runtime = {"articulation": {"robot": {"root_pose": torch.zeros(2, 7)}}, "rigid_object": {}}
     recorded = {"articulation": {"robot": {"root_pose": torch.zeros(1, 7)}}, "rigid_object": {}}
     assert compare_states(recorded, runtime, 1) == (True, "")
     recorded["articulation"]["robot"]["root_pose"][0, 2] = 1.0
     matched, log = compare_states(recorded, runtime, 1)
     assert not matched and '["root_pose"][2]' in log
+
+
+@pytest.mark.parametrize(
+    ("asset_type", "field", "width"),
+    [
+        ("cable_object", "segment_pose", 7),
+        ("deformable_object", "nodal_position", 3),
+        ("rigid_object_collection", "body_velocity", 6),
+    ],
+)
+def test_compare_states_detects_mismatch_in_second_row(asset_type: str, field: str, width: int) -> None:
+    """A changed segment, node or body must fail validation in the selected environment."""
+    episode = EpisodeData()
+    episode.data = {"states": {asset_type: {"object": {field: torch.zeros(1, 2, width)}}}}
+    recorded = episode.get_next_state()
+    values = torch.zeros(2, 2, width)
+    values[0] = 1.0
+    runtime = {"articulation": {}, "rigid_object": {}, asset_type: {"object": {field: values}}}
+
+    assert compare_states(recorded, runtime, 1) == (True, "")
+    values[1, 1, 2] = 0.1
+    matched, log = compare_states(recorded, runtime, 1)
+    assert not matched
+    assert f'["{asset_type}"]["object"]["{field}"][1][2]' in log
+
+
+@pytest.mark.parametrize("shape", [(1, 2, 1), (2, 2, 7)])
+def test_compare_states_rejects_incompatible_shapes(shape: tuple[int, ...]) -> None:
+    """Neither a broadcastable component nor an extra recorded sample is a valid match."""
+    runtime = {"articulation": {}, "rigid_object": {}, "cable_object": {"rope": {"segment_pose": torch.zeros(1, 2, 7)}}}
+    recorded = {"cable_object": {"rope": {"segment_pose": torch.zeros(shape)}}}
+    with pytest.raises(ValueError, match="segment_pose"):
+        compare_states(recorded, runtime, 0)
+
+
+def test_compare_states_checks_unbatched_values() -> None:
+    """A value at the tolerance is valid, but a non-finite value is not."""
+    runtime = {"articulation": {}, "rigid_object": {"block": {"root_velocity": torch.zeros(1, 6)}}}
+    velocity = torch.full((6,), 0.01)
+    recorded = {"rigid_object": {"block": {"root_velocity": velocity}}}
+    assert compare_states(recorded, runtime, 0) == (True, "")
+    velocity[3:] = torch.nan
+    matched, log = compare_states(recorded, runtime, 0)
+    assert not matched and '["root_velocity"][3]' in log
+    assert log.count('["root_velocity"]') == 1
+
+
+def test_compare_states_requires_recorded_fields() -> None:
+    """A missing velocity must not silently pass validation when the pose matches."""
+    pose = torch.zeros(1, 2, 7)
+    runtime = {
+        "articulation": {},
+        "rigid_object": {},
+        "cable_object": {"rope": {"segment_pose": pose, "segment_velocity": torch.zeros(1, 2, 6)}},
+    }
+    recorded = {"cable_object": {"rope": {"segment_pose": pose}}}
+    with pytest.raises(KeyError, match="segment_velocity"):
+        compare_states(recorded, runtime, 0)

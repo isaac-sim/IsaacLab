@@ -111,6 +111,7 @@ Guidelines for modifications:
 * Felipe Mohr
 * Felix Yu
 * Frank Lai
+* fshamsfakhr
 * Gary Lvov
 * Giulio Romualdi
 * Grzegorz Malczyk

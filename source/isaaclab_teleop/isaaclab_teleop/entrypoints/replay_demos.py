@@ -48,8 +48,8 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help=(
-            "Validate if the states, if available, match between loaded from datasets and replayed. Only valid if"
-            " --num_envs is 1."
+            "Compare recorded and replayed states for articulations, cables, deformable objects, rigid objects,"
+            " and rigid object collections. Requires --num_envs 1."
         ),
     )
     parser.add_argument(
@@ -108,8 +108,10 @@ def pause_cb():
     is_paused = True
 
 
-def compare_states(state_from_dataset, runtime_state, runtime_env_index) -> (bool, str):
-    """Compare states from dataset and runtime.
+def compare_states(state_from_dataset: dict, runtime_state: dict, runtime_env_index: int) -> tuple[bool, str]:
+    """Compare one recorded step with the state of a replay environment.
+
+    Each component must be finite and within an absolute tolerance of 0.01.
 
     Args:
         state_from_dataset: State from dataset.
@@ -117,28 +119,37 @@ def compare_states(state_from_dataset, runtime_state, runtime_env_index) -> (boo
         runtime_env_index: Index of the environment in the runtime states to be compared.
 
     Returns:
-        bool: True if states match, False otherwise.
-        str: Log message if states don't match.
+        Whether the states match and a log of the first mismatch in each field.
+
+    Raises:
+        KeyError: If a required asset or field is missing from the recording.
+        ValueError: If the recorded and runtime state shapes differ.
     """
-    states_matched = True
-    output_log = ""
-    for asset_type in ["articulation", "rigid_object"]:
-        for asset_name in runtime_state[asset_type].keys():
-            for state_name in runtime_state[asset_type][asset_name].keys():
-                runtime_asset_state = runtime_state[asset_type][asset_name][state_name][runtime_env_index]
-                dataset_asset_state = state_from_dataset[asset_type][asset_name][state_name]
-                if len(dataset_asset_state.shape) == len(runtime_asset_state.shape) + 1:
-                    # Episode states keep their batch dimension (one row per recorded step).
-                    dataset_asset_state = dataset_asset_state[0]
-                if len(dataset_asset_state) != len(runtime_asset_state):
-                    raise ValueError(f"State shape of {state_name} for asset {asset_name} don't match")
-                for i in range(len(dataset_asset_state)):
-                    if abs(dataset_asset_state[i] - runtime_asset_state[i]) > 0.01:
-                        states_matched = False
-                        output_log += f'\tState ["{asset_type}"]["{asset_name}"]["{state_name}"][{i}] don\'t match\r\n'
-                        output_log += f"\t  Dataset:\t{dataset_asset_state[i]}\r\n"
-                        output_log += f"\t  Runtime: \t{runtime_asset_state[i]}\r\n"
-    return states_matched, output_log
+    mismatches = []
+    for asset_type in ("articulation", "cable_object", "deformable_object", "rigid_object", "rigid_object_collection"):
+        for asset_name, fields in runtime_state.get(asset_type, {}).items():
+            for state_name, values in fields.items():
+                path = f'["{asset_type}"]["{asset_name}"]["{state_name}"]'
+                actual = values[runtime_env_index]
+                recorded = state_from_dataset[asset_type][asset_name][state_name]
+                # EpisodeData keeps a leading batch dimension for a single recorded step.
+                if recorded.shape == (1, *actual.shape):
+                    recorded = recorded[0]
+                if recorded.shape != actual.shape:
+                    raise ValueError(
+                        f"Shape mismatch for {path}: dataset {tuple(recorded.shape)}, runtime {tuple(actual.shape)}"
+                    )
+
+                matches = (recorded - actual).abs() <= 0.01
+                if matches.all():
+                    continue
+                # A deformable mesh can have thousands of mismatched nodes.
+                index = tuple(torch.nonzero_static(~matches, size=1)[0].tolist())
+                indices = "".join(f"[{i}]" for i in index)
+                mismatches.append(
+                    f"\tState {path}{indices} differs: dataset {recorded[index].item()}, runtime {actual[index].item()}"
+                )
+    return not mismatches, "\n".join(mismatches)
 
 
 def replay_episodes_loop(  # noqa: C901
