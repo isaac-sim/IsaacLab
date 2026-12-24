@@ -142,7 +142,7 @@ lidar hits. The robot starts a new pass when it reaches the loading bay.
 
 .. code-block:: bash
 
-   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1 --num_steps 1200 --viz newton --real-time
+   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1 --num_steps 900 --viz newton --real-time
 
 .. image:: /source/_static/environment-previews/warehouse_lidar.jpg
    :alt: Nova Carter passing a pallet, with red lidar hits on the racks and striped concrete barrier.
@@ -157,9 +157,10 @@ keep the scan from passing through gaps.
 
 Each control step produces one sensor-frame scan per environment. The ``policy`` tensor has
 shape ``(num_envs, 360)`` and holds distances in meters, one per degree of azimuth starting
-straight ahead. A miss stays invalid in the point cloud but gives the controller 8 m of free
-space, the sensor's maximum range. Keep ``instant_lidar=True`` and the full, ordered scan
-when overriding sensor settings.
+straight ahead. The controller receives 8 m, the sensor's maximum range, for an invalid
+return. This can mean either a miss or a surface closer than the WPM model's 0.3 m
+minimum range. Keep ``instant_lidar=True`` and the full, ordered scan when overriding
+sensor settings.
 
 ``GapFollower`` scores paths from the center of the drive axle. It slows
 near obstacles and can pivot toward the more open side. At 30 Hz, the drive converts
@@ -194,13 +195,40 @@ than a stop. The second output is the mean yaw rate in rad/s. During training, P
 around these means and the drive enforces the physical limits. The scripted controller still
 sends speed and yaw rate directly.
 
-PPO learns without demonstrations. The task rewards the drive axle's measured displacement
-along the aisle, so spinning the wheels without moving earns no progress. Stopping or
-spinning in place costs 0.2 reward per second. This cost decreases
-linearly to zero at 0.2 m/s of progress and does not apply on a termination.
-Collisions and aisle departures incur penalties even on the last allowed step. A timeout
-alone incurs no failure penalty. Reaching the 22 m bay earns a one-time **+10** bonus unless
-the robot also collides, leaves the aisle, or times out on that step.
+PPO learns without demonstrations. In training, evaluation and the scripted demo, Carter
+must cross the 22 m line before the 30-second timeout. The reward uses the scan the policy
+acted on and the resulting motion. Measured speed, heading and position are not policy inputs.
+
+* ``progress`` pays for signed displacement along the aisle in meters. Backtracking
+  subtracts displacement. ``elapsed`` charges 0.05 per second while the robot is active.
+* ``corridor`` checks paths wide enough for Carter every 5 degrees from 80 degrees
+  right to 80 degrees left. It scores clearance up to 4 m and favors smaller turns.
+  With an obstacle ahead, it penalizes heading error relative to a high-scoring opening.
+  If a close hit blocks every forward corridor, the preferred speed drops to zero and
+  the turn cost favors a pivot toward the more open side of the scan, if one exists.
+  Beyond 4 m of forward clearance, it instead favors straightening along the aisle so
+  Carter does not steer out past the racks. Both costs project the measured turn over
+  0.6 s. A pivot can reduce the error, but spinning in place never earns a bonus.
+
+  The speed cost reserves room for the tires, steering response and braking. A shorter
+  forward path or a sharper required turn lowers the speed at which the penalty starts.
+  When a path is available, the reward also penalizes moving slower than 75% of that
+  speed, capped at 0.8 m/s, to encourage Carter to accelerate again.
+  When Carter has room to drive or pivot but does neither, an additional penalty
+  starts after 0.5 s and reaches its full weight at 1 s. Moving or turning resets the timer.
+  These estimates shape training; they do not override wheel commands or guarantee safety.
+* ``outcome`` replaces progress and corridor shaping on the last step. Crossing the line
+  before timeout earns 3 only if Carter stays in the aisle and avoids contact. A collision
+  or aisle departure costs 3 once, even if both occur. A timeout alone earns no bonus.
+
+During training, half of the resets initially place Carter at varied positions and headings
+in the passage beside the last pallet. This lets PPO experience the turn into the bay early.
+The probability decreases linearly from control step 1,600 to zero at step 6,400.
+All subsequent resets start at the entrance. Early training arrival rates include short
+episodes. Standard ``play`` and the scripted controller always start at the entrance.
+
+To train without short starts, append ``env.curriculum.exit_practice.params.modify_params.initial_value=0.0``.
+To isolate the stall penalty, append ``env.rewards.corridor.params.stall_weight=0.0``.
 
 The default command trains headlessly with 1,024 environments, 32 control steps per rollout
 and 400 PPO updates. Omitting ``--seed`` uses the agent's default seed (42).
@@ -232,8 +260,6 @@ more than 100% and do not generally give a clean-arrival rate. Without ``--evalu
 scripted demo counts only clean finishes in ``Arrivals`` across all episodes in the rollout.
 Use ``--real-time`` only for rollouts.
 
-To compare returns using only progress and failure rewards, append
-``env.rewards.stall.weight=0.0 env.rewards.arrival.weight=0.0`` to both commands.
 The environments repeat the same warehouse layout, so this comparison does not test
 generalization to new courses.
 

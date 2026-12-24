@@ -21,7 +21,16 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs import mdp as base_mdp
-from isaaclab.managers import ActionTermCfg, ObservationGroupCfg, ObservationTermCfg, RewardTermCfg, TerminationTermCfg
+from isaaclab.envs.manager_based_env_cfg import DefaultEventManagerCfg
+from isaaclab.managers import (
+    ActionTermCfg,
+    CurriculumTermCfg,
+    EventTermCfg,
+    ObservationGroupCfg,
+    ObservationTermCfg,
+    RewardTermCfg,
+    TerminationTermCfg,
+)
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.utils import configclass
@@ -203,13 +212,46 @@ class ObservationsCfg:
 
 
 @configclass
+class EventsCfg(DefaultEventManagerCfg):
+    """Start some training episodes in the passage between the last pallet and the rack."""
+
+    practice_exit = EventTermCfg(
+        func=mdp.practice_exit,
+        mode="reset",
+        params={
+            "probability": 0.0,
+            # Keep the entire base inside the free strip -2.1 < y < -0.5, including when angled.
+            "pose_range": {"x": (19.1, 21.5), "y": (-1.55, -1.05), "yaw": (-0.5, 0.25)},
+        },
+    )
+
+
+@configclass
+class CurriculumCfg:
+    """Fade short starts out by the midpoint of the default 400-update run."""
+
+    exit_practice = CurriculumTermCfg(
+        func=base_mdp.modify_term_cfg,
+        params={
+            "address": "events.practice_exit.params.probability",
+            "modify_fn": base_mdp.set_value_linearly,
+            "modify_params": {"initial_value": 0.5, "final_value": 0.0, "start_step": 1600, "end_step": 6400},
+        },
+    )
+
+
+@configclass
 class RewardsCfg:
-    """Reward progress and clean arrivals, and penalize stalling, leaving the aisle or hitting an obstacle."""
+    """Reward timely, collision-free progress through openings seen in the lidar scan."""
 
     progress = RewardTermCfg(func=mdp.progress, weight=1.0)
-    stall = RewardTermCfg(func=mdp.stall, weight=-0.2)
-    failure = RewardTermCfg(func=mdp.failure_count, weight=-300.0)
-    arrival = RewardTermCfg(func=mdp.arrival_bonus, weight=10.0)
+    corridor = RewardTermCfg(
+        func=mdp.CorridorCost,
+        weight=-1.0,
+        params={"speed_weight": 3.0, "heading_weight": 1.5, "recovery_weight": 1.0, "stall_weight": 0.6},
+    )
+    elapsed = RewardTermCfg(func=base_mdp.is_alive, weight=-0.05)
+    outcome = RewardTermCfg(func=mdp.outcome, weight=3.0)
 
 
 @configclass
@@ -255,6 +297,8 @@ class NavigationLidarEnvCfg(ManagerBasedRLEnvCfg):
     episode_length_s: float = 30.0
     actions: ActionsCfg = ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
+    events: EventsCfg = EventsCfg()
+    curriculum: CurriculumCfg | None = CurriculumCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
 
@@ -267,6 +311,12 @@ class NavigationLidarEnvCfg(ManagerBasedRLEnvCfg):
         }
         self.scene.contact.history_length = self.decimation
         self.sim.render_interval = self.decimation
+
+    def play_mode(self) -> None:
+        """Always evaluate and demonstrate the full course from the entrance."""
+        super().play_mode()
+        self.curriculum = None
+        self.events.practice_exit = None
 
     def validate_config(self) -> None:
         """Require a complete scan and contact coverage over each control step."""
