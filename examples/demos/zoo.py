@@ -22,7 +22,8 @@ parser = argparse.ArgumentParser(description="Showcase several robot families in
 parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 parser.add_argument("--num_envs", type=int, default=1, help="Number of zoo environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-add_launcher_args(parser, demo=True)
+add_launcher_args(parser)
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")

@@ -47,7 +47,7 @@ class SimulationLauncher:
         """Stop the service."""
 
 
-def add_launcher_args(parser: argparse.ArgumentParser, *, demo: bool = False) -> None:
+def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     """Add the simulation-launcher options to *parser*.
 
     The device, logging, reproducibility and visualizer options are defined here.
@@ -62,7 +62,6 @@ def add_launcher_args(parser: argparse.ArgumentParser, *, demo: bool = False) ->
 
     Args:
         parser: Argument parser to extend.
-        demo: Open Newton by default for an interactive demo. Pass ``--viz none`` to run it headlessly.
     """
     arg_group = parser.add_argument_group(
         "launcher arguments",
@@ -81,7 +80,7 @@ def add_launcher_args(parser: argparse.ArgumentParser, *, demo: bool = False) ->
         "--visualizer",
         "--viz",
         type=lambda value: [] if value == "none" else value.split(","),
-        default=["newton"] if demo else [],
+        default=[],
         help="Open the selected viewers (comma-separated). Use none to disable viewers.",
     )
     arg_group.add_argument(

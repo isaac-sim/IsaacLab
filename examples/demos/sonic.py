@@ -67,7 +67,8 @@ def main() -> None:
     parser.add_argument("--max_steps", type=int, help="Stop after at most this many control steps")
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
-    add_launcher_args(parser, demo=True)
+    add_launcher_args(parser)
+    parser.set_defaults(visualizer=["newton"])
     args, overrides = setup_preset_cli(parser)
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
         parser.error("--seconds must be finite and positive")

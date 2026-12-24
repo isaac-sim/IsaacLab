@@ -146,7 +146,8 @@ parser.add_argument(
     default=DEFAULT_BOWL_USD,
     help="SimReady catch-bowl USD used for both visualization and fluid collisions.",
 )
-add_launcher_args(parser, demo=True)
+add_launcher_args(parser)
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.visualizer and args_cli.visualizer not in (["newton"], ["newton_gl"]):
     parser.error("Teapot fill supports only the Newton OpenGL viewer.")

@@ -259,7 +259,7 @@ def test_every_standalone_script_has_a_launch_contract_or_exemption():
     """Packaged programs must stop themselves; other scripts must be runnable or explicitly exempted."""
     for spec in SPECS:
         source = spec.path.read_text()
-        assert "set_defaults(visualizer=" not in source and "args_cli.visualizer = [" not in source, spec.path
+        assert "add_launcher_args(parser, demo=" not in source and "args_cli.visualizer = [" not in source, spec.path
     missing_step_limit = [spec.relative_path for spec in SPECS if spec.program is not None and not spec.has_step_limit]
     assert not missing_step_limit, f"packaged programs need a --max_steps option: {missing_step_limit}"
     missing = [
