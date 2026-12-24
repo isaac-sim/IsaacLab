@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+52.2.2 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the bundled Sharpa RJ45 and Rizon–Sharpa coffee demos pending an updated demo repository.
+  Pin a source checkout to a revision that includes them to reproduce earlier runs.
+
+
 52.2.1 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+2.2.4 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ctrl+C skipping cleanup in Mimic data generation, ``annotate_demos.py`` and ``consolidated_demo.py``.
+
+
 2.2.3 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

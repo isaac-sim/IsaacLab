@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+4.1.2 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :data:`~isaaclab_experimental.mdp2.mdp.bad_orientation` missing upside-down roots on the Torch backend
+  when rounding pushed the projected gravity outside the domain of ``acos``.
+
+
 4.1.1 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

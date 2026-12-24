@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+0.13.2 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ctrl+C skipping the replay summary and environment cleanup in ``replay_demos``.
+
+
 0.13.1 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 
