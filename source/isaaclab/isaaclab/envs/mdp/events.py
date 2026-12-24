@@ -1751,6 +1751,13 @@ def reset_scene_to_default(env: ManagerBasedEnv, env_ids: torch.Tensor | slice, 
         # set into the physics simulation
         rigid_object.write_root_pose_to_sim_index(root_pose=default_root_pose, env_ids=env_ids)
         rigid_object.write_root_velocity_to_sim_index(root_velocity=default_root_vel, env_ids=env_ids)
+    # rigid object collections
+    for rigid_object_collection in env.scene.rigid_object_collections.values():
+        default_body_pose = rigid_object_collection.data.default_body_pose.torch[env_ids].clone()
+        default_body_vel = rigid_object_collection.data.default_body_vel.torch[env_ids].clone()
+        default_body_pose[..., :3] += env.scene.env_origins[env_ids, None, :]
+        rigid_object_collection.write_body_pose_to_sim_index(body_poses=default_body_pose, env_ids=env_ids)
+        rigid_object_collection.write_body_velocity_to_sim_index(body_velocities=default_body_vel, env_ids=env_ids)
     # articulations
     for articulation_asset in env.scene.articulations.values():
         # obtain default joint positions

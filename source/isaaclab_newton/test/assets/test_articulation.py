@@ -754,6 +754,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             articulations={"robot": robot},
             env_origins=env_origins("cpu"),
             rigid_objects={},
+            rigid_object_collections={},
             cable_objects={},
             deformable_objects={},
         )
