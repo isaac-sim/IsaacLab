@@ -99,7 +99,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
     # We only want one visualization at a time. This visualizer will be used
     # to step through each frame so the user can verify that the correct frame
     # is being visualized as the frame names are printing to console
-    if sim.has_gui:
+    if sim.needs_visualization_step:
         cfg = replace(FRAME_MARKER_CFG, prim_path="/Visuals/FrameVisualizerFromScript")
         cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
         transform_visualizer = instantiate(cfg)
@@ -122,7 +122,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 
         # Change the frame that we are visualizing to ensure that frame names
         # are correctly associated with the frames
-        if sim.has_gui:
+        if sim.needs_visualization_step:
             if count % 50 == 0:
                 # get frame names
                 frame_names = frame_transformer.data.target_frame_names

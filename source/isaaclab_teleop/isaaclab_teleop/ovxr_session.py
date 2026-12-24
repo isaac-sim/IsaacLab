@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import builtins
 import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
@@ -15,15 +14,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import warp as wp
 
-from isaaclab.app import get_settings_manager
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sim import SimulationContext
+from isaaclab.utils.device import resolve_device
 
 from .ovxr_renderer import OvxrRenderer, OvxrRendererCfg, OvxrRenderLease
 
 logger = logging.getLogger(__name__)
 
-_TERMINAL_MODE_SENTINEL = "ISAAC_LAUNCHED_FROM_TERMINAL"
 
 _RETAINED_NATIVE_PAIRS: list[tuple[Any, ...]] = []
 """Native renderer and Stage resources whose retirement was never proved; they outlive every session."""
@@ -39,26 +37,6 @@ def validate_ovxr_session_preparation() -> None:
     """Reject ineligible preparation before the caller changes renderer globals."""
     if SimulationContext.instance() is not None:
         raise RuntimeError("OVXR bootstrap must create the SimulationContext immediately before the environment")
-    if hasattr(builtins, _TERMINAL_MODE_SENTINEL) and getattr(builtins, _TERMINAL_MODE_SENTINEL) is not True:
-        raise RuntimeError("OVXR bootstrap cannot reuse a context in extension mode")
-
-
-def _resolve_cuda_device(device: str) -> str:
-    """Resolve a bare ``"cuda"`` device to the GPU that the simulation selects for it.
-
-    :class:`~isaaclab.sim.SimulationContext` and :func:`~isaaclab.app.launch_simulation` read
-    the ``/physics/cudaDevice`` setting the same way.
-
-    Args:
-        device: Simulation device, for example ``"cpu"``, ``"cuda"`` or ``"cuda:1"``.
-
-    Returns:
-        ``"cuda:<index>"`` for a bare ``"cuda"``; any other device unchanged.
-    """
-    if device != "cuda":
-        return device
-    cuda_device = get_settings_manager().get("/physics/cudaDevice")
-    return f"cuda:{max(0, int(cuda_device) if cuda_device is not None else 0)}"
 
 
 class OvxrSessionBootstrap:
@@ -85,12 +63,7 @@ class OvxrSessionBootstrap:
         self._owner_transfer_capability: object | None = None
         self._bound = False
         self._closed = False
-        self._installed_terminal_mode_sentinel = False
         self._target_frame_readers: dict[str, tuple[Any, Any, Any]] = {}
-
-        if not hasattr(builtins, _TERMINAL_MODE_SENTINEL):
-            setattr(builtins, _TERMINAL_MODE_SENTINEL, True)
-            self._installed_terminal_mode_sentinel = True
 
         try:
             sim = SimulationContext(sim_cfg)
@@ -111,8 +84,6 @@ class OvxrSessionBootstrap:
                     sim.clear_instance()
             except BaseException as cleanup_error:
                 preparation_error.add_note(f"Cleanup after failed XR construction also failed: {cleanup_error!r}")
-            finally:
-                self._restore_terminal_mode_sentinel()
             raise
 
         self._sim = sim
@@ -180,7 +151,7 @@ class OvxrSessionBootstrap:
             )
         env_sim_cfg = unwrapped.cfg.sim
         for field, env_value, prepared_value in (
-            ("device", _resolve_cuda_device(env_sim_cfg.device), self._prepared_device),
+            ("device", resolve_device(env_sim_cfg.device), self._prepared_device),
             ("dt", env_sim_cfg.dt, self._prepared_dt),
         ):
             if env_value != prepared_value:
@@ -209,19 +180,16 @@ class OvxrSessionBootstrap:
         self._require_open()
         if self._bound:
             raise RuntimeError("OVXR bootstrap is already bound")
-        try:
-            self.validate_environment(env)
-            unwrapped = getattr(env, "unwrapped", env)
-            scene = unwrapped.scene
-            num_envs = unwrapped.num_envs
-            assert self._sim is not None and self._lease is not None
-            if not self._lease.materialize_deferred_stage(scene.stage, num_envs):
-                self._sim.render_context.ensure_prepare_stage(scene.stage, num_envs)
-            self._lease.validate_live()
-            self._bound = True
-            return self._lease
-        finally:
-            self._restore_terminal_mode_sentinel()
+        self.validate_environment(env)
+        unwrapped = getattr(env, "unwrapped", env)
+        scene = unwrapped.scene
+        num_envs = unwrapped.num_envs
+        assert self._sim is not None and self._lease is not None
+        if not self._lease.materialize_deferred_stage(scene.stage, num_envs):
+            self._sim.render_context.ensure_prepare_stage(scene.stage, num_envs)
+        self._lease.validate_live()
+        self._bound = True
+        return self._lease
 
     def configure_view_partitions(self, camera_paths: tuple[str, ...], ledger: Any) -> None:
         """Keep tracking markers in the eye views and task geometry/lights visible to every camera.
@@ -366,7 +334,6 @@ class OvxrSessionBootstrap:
                 self._owner_transfer_capability = None
             self._lease.release()
         self._target_frame_readers.clear()
-        self._restore_terminal_mode_sentinel()
         self._closed = True
 
     def abort(self) -> None:
@@ -411,9 +378,3 @@ class OvxrSessionBootstrap:
     def _require_open(self) -> None:
         if self._closed:
             raise RuntimeError("OVXR bootstrap is closed")
-
-    def _restore_terminal_mode_sentinel(self) -> None:
-        if self._installed_terminal_mode_sentinel:
-            if hasattr(builtins, _TERMINAL_MODE_SENTINEL):
-                delattr(builtins, _TERMINAL_MODE_SENTINEL)
-            self._installed_terminal_mode_sentinel = False

@@ -5,20 +5,16 @@
 
 """Tests for the device a launch runs on: the distributed rank's GPU and ``launch_simulation`` precedence.
 
-No actual GPUs required: ``torch.cuda.device_count``, the CUDA device-selection helper and the Kit launcher
-are mocked.
+No actual GPUs required: ``torch.cuda.device_count`` and the CUDA device-selection helper are mocked.
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
-import types
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.physics import PhysicsCfg
@@ -86,57 +82,35 @@ def test_launch_selects_distributed_device(monkeypatch, args, env, gpu_count, ex
         assert "device" not in args_dict
         set_cuda_device.assert_not_called()
     else:
-        # the Kit launcher reads the resolved device from the launcher args
+        # the launchers read the resolved device from the launcher args
         assert args_dict["device"] == expected
         set_cuda_device.assert_called_once_with(expected)
 
 
 @pytest.mark.parametrize(
-    "kit_device, cfg_device, args, env, expected, expected_kit_arg",
+    "cfg_device, args, env, expected",
     [
-        # a started Kit runtime refines the device
-        pytest.param("cuda:3", "cuda:0", argparse.Namespace(), {}, "cuda:3", "cuda:0", id="kit_refines_device"),
-        # without --device, Kit starts on the config's device, e.g. a CPU-only task
-        pytest.param(None, "cpu", argparse.Namespace(device=None), {}, "cpu", "cpu", id="kit_gets_config_device"),
         # every distributed rank runs on its own GPU, overriding the config
         *(
             pytest.param(
-                "kitless",
                 "cpu",
                 argparse.Namespace(distributed=True),
                 {"LOCAL_RANK": str(rank), "WORLD_SIZE": "2"},
                 f"cuda:{rank}",
-                None,
-                id=f"kitless_distributed_rank{rank}",
+                id=f"distributed_rank{rank}",
             )
             for rank in (0, 1)
         ),
-        pytest.param("kitless", "cuda:0", argparse.Namespace(device="cuda:1"), {}, "cuda:1", None, id="kitless_cuda1"),
+        pytest.param("cuda:0", argparse.Namespace(device="cuda:1"), {}, "cuda:1", id="cuda1"),
         # a bare ``cuda`` is pinned to the physics GPU index
-        pytest.param("kitless", "cuda:1", argparse.Namespace(device="cuda"), {}, "cuda:0", None, id="kitless_cuda"),
-        pytest.param("kitless", "cuda:0", argparse.Namespace(device="cpu"), {}, "cpu", None, id="kitless_cpu"),
+        pytest.param("cuda:1", argparse.Namespace(device="cuda"), {}, "cuda:0", id="cuda"),
+        pytest.param("cuda:0", argparse.Namespace(device="cpu"), {}, "cpu", id="cpu"),
     ],
 )
-def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env, expected, expected_kit_arg):
-    """The run's device is written to the config and the args, and the rank's GPU is selected in CUDA.
-
-    ``kit_device`` is the device the Kit launcher reports, or ``"kitless"`` for a launch without Kit.
-    """
+def test_launch_simulation_device(monkeypatch, cfg_device, args, env, expected):
+    """The run's device is written to the config and the args, and the rank's GPU is selected in CUDA."""
     _set_rank_env(monkeypatch, env)
-    kit_args = {}
-
-    class _FakeKitLauncher(sim_launcher.SimulationLauncher):
-        device = kit_device
-
-        def __init__(self, launcher_args):
-            kit_args["device"] = launcher_args["device"]
-
-        def close(self, exit_code=0):
-            pass
-
-    monkeypatch.setitem(sys.modules, "isaaclab_isaacsim.app", types.SimpleNamespace(KitLauncher=_FakeKitLauncher))
-    physics = PhysicsCfg() if kit_device == "kitless" else PhysxCfg()
-    env_cfg = SimpleNamespace(sim=SimulationCfg(device=cfg_device, physics=physics))
+    env_cfg = SimpleNamespace(sim=SimulationCfg(device=cfg_device, physics=PhysicsCfg()))
 
     with (
         patch("torch.cuda.device_count", return_value=2),
@@ -146,7 +120,6 @@ def test_launch_simulation_device(monkeypatch, kit_device, cfg_device, args, env
             assert env_cfg.sim.device == expected
             assert args.device == expected
 
-    assert kit_args.get("device") == expected_kit_arg
     if getattr(args, "distributed", False):
         set_cuda_device.assert_called_once_with(expected)
     else:

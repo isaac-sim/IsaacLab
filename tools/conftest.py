@@ -45,7 +45,7 @@ def pytest_ignore_collect(collection_path, config):
 COLD_CACHE_BUFFER = 700
 """Extra seconds granted to the first camera-enabled test for cold shader compilation.
 
-Only the first test using ``enable_cameras=True`` gets the extension; by the time
+Only the first renderer test gets the extension; by the time
 it finishes, the on-disk shader cache is populated and later tests are fast.
 """
 
@@ -1418,7 +1418,7 @@ def _starts_renderer(test_content: str) -> bool:
     The direct scene runner selects a renderer from its case matrix.
     """
     return (
-        "enable_cameras=True" in test_content
+        "pytest.mark.rendering" in test_content
         or "ovrtx" in test_content.lower()
         or "from rendering_runner import" in test_content
     )
