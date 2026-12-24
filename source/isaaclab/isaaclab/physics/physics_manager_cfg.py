@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 from ..utils import configclass
 
@@ -30,9 +30,6 @@ class PhysicsCfg:
 
     class_type: type[PhysicsManager] | Any = MISSING
     """The physics manager class to use. Must be set by subclasses."""
-
-    launcher_type: ClassVar[str | None] = None
-    """The launcher that starts the runtime this backend runs in, as ``"module:Class"``, or None if none is needed."""
 
     mesh_variant_source_root: str | None = None
     """USD source namespace for native mesh variants, when provided by the backend."""

@@ -24,16 +24,16 @@ import tempfile
 import threading
 import weakref
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Any, ClassVar, cast, final
+from typing import TYPE_CHECKING, Any, cast, final
 
 import numpy as np
 import ovstage
 import warp as wp
 from isaaclab_ov.cloner import ovstage_replicate
 from isaaclab_ov.ovstage_compat import usd_population
-from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg, OVRTXRuntimeCfg
 from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string
 from isaaclab_ov.stage import (
     OvstageBackendCfg,
@@ -976,7 +976,7 @@ class OvxrRendererCfg(RendererCfg):
     renderer_type: str = "ovxr"
     """Type identifier for the OVXR renderer."""
 
-    launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
+    runtime: OVRTXRuntimeCfg = field(default_factory=OVRTXRuntimeCfg)
     """The launcher that registers the OVRTX runtime before the stage is created."""
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvstageReplicateContext",)

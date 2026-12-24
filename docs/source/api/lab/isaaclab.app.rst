@@ -29,25 +29,33 @@ Simulation Launcher
 
 .. autofunction:: add_launcher_args
 
-A component requests a process runtime by declaring ``launcher_type`` on its configuration class.
-For example, a plugin can declare its own telemetry launcher in its configuration.
+Use :class:`~isaaclab.sim.RuntimeCfg` to request a resource before the simulation starts.
+Like simulation backends, runtimes use ``class_type`` and :func:`~isaaclab.utils.instantiate`.
 
 .. code-block:: python
 
-    from typing import ClassVar
-
+    from isaaclab.app import launch_simulation
+    from isaaclab.sim import RuntimeCfg, SimulationCfg
     from isaaclab.utils import configclass
 
 
     @configclass
-    class TelemetryCfg:
-        launcher_type: ClassVar[str] = "my_plugin.app:TelemetryLauncher"
+    class TelemetryCfg(RuntimeCfg):
+        class_type: str = "my_plugin.app:Telemetry"
         port: int = 8000
 
-:func:`validate_launch` collects each component once without importing its launcher. A runtime configuration
-is a leaf, so place independent runtime requests alongside it. :func:`launch_simulation` groups consumers
-by launcher path, passes the full configuration tuple to each launcher's
-:meth:`SimulationLauncher.resolve_configs`, then starts each launcher once. Launchers close in reverse order.
+
+    with launch_simulation([SimulationCfg(), TelemetryCfg()]):
+        ...  # The telemetry service is running.
+
+A backend can declare the same dependency in its ``runtime`` field. For example, OVRTX and OVXR
+request the same OVRTX runtime. Launch discovers only the selected backends, so inactive renderer
+settings do not start runtimes.
+
+:func:`validate_launch` collects requests without importing their implementations.
+:func:`launch_simulation` calls :meth:`SimulationLauncher.resolve_configs` once per implementation
+before any runtime starts. It constructs one instance per distinct configuration with
+``instantiate(cfg, launcher_args=launcher_args)`` and closes instances in reverse order on exit.
 
 .. autoclass:: SimulationLauncher
    :members:

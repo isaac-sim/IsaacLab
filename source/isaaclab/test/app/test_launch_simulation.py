@@ -8,12 +8,10 @@
 Runtimes are never actually started here: launchers named by configs are faked. No GPU required.
 """
 
-import argparse
 import contextlib
 import sys
 import types
 import warnings
-from typing import ClassVar
 
 import pytest
 from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
@@ -24,7 +22,7 @@ from isaaclab.app import SimulationLauncher, launch_simulation
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import RuntimeCfg, SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import VisualizerCfg
@@ -86,7 +84,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
         cfg.other = OVRTXRendererCfg(log_level="warn")
     elif companion == "other-consumer":
         cfg.other = RendererCfg()
-        cfg.other.launcher_type = OVRTXRendererCfg.launcher_type
+        cfg.other.runtime = camera.renderer_cfg.runtime
     settings = [dict(camera.render_settings) for camera in cameras]
     if minimal_only is None:
         with pytest.raises(ValueError, match="rgb_hdr"), launch_simulation(cfg):
@@ -141,37 +139,36 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
     """A config-selected launcher closes on success, interruption or failure."""
     events = []
 
+    @configclass
+    class PluginCfg(RuntimeCfg):
+        class_type: str = "fake_runtime:FakeLauncher"
+        port: int = 8000
+
     class FakeLauncher(SimulationLauncher):
         @staticmethod
         def resolve_configs(configs):
-            assert all(node is cfg_node for node, cfg_node in zip(configs, cfg.components, strict=True))
-            events.append("resolve")
+            assert [node.port for node in configs if isinstance(node, PluginCfg)] == [8000, 8001]
+            events.append("prepare")
 
-        def __init__(self, launcher_args):
-            events.append("start")
+        def __init__(self, cfg, *, launcher_args):
+            self.port = cfg.port
+            events.append(f"start {self.port}")
 
         def close(self):
-            events.append("close")
-
-    @configclass
-    class CustomComponentCfg:
-        launcher_type: ClassVar[str] = "fake_runtime:FakeLauncher"
+            events.append(f"close {self.port}")
 
     class FailingLauncher(SimulationLauncher):
-        def __init__(self, launcher_args):
+        def __init__(self, cfg, *, launcher_args):
             raise RuntimeError("startup failed")
-
-    class FailingRendererCfg(RendererCfg):
-        launcher_type = "fake_runtime:FailingLauncher"
 
     module = types.SimpleNamespace(FakeLauncher=FakeLauncher, FailingLauncher=FailingLauncher)
     monkeypatch.setitem(sys.modules, "fake_runtime", module)
-    cfg = argparse.Namespace(components=[CustomComponentCfg(), CustomComponentCfg()])
+    cfg = [PluginCfg(), PluginCfg(), PluginCfg(port=8001)]
     if outcome == "startup_error":
-        cfg.components.append(FailingRendererCfg())
+        cfg.append(RuntimeCfg(class_type="fake_runtime:FailingLauncher"))
         with pytest.raises(RuntimeError, match="startup failed"), launch_simulation(cfg):
             pytest.fail("User code must not run after startup failure")
-        assert events == ["resolve", "start", "close"]
+        assert events == ["prepare", "start 8000", "start 8001", "close 8001", "close 8000"]
         return
 
     error = {"interrupt": KeyboardInterrupt, "error": RuntimeError}.get(outcome)
@@ -180,7 +177,7 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
         if error:
             raise error()
 
-    assert events == ["resolve", "start", "user", "close"]
+    assert events == ["prepare", "start 8000", "start 8001", "user", "close 8001", "close 8000"]
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])

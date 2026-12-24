@@ -10,11 +10,12 @@ __all__ = [
     "OVRTXRenderer",
     "OVRTXRendererCfg",
     "OVRTXBackendCfg",
+    "OVRTXRuntimeCfg",
     "Renderer",
 ]
 
 from .ovrtx_lidar_cfg import OVRTXLidarCfg
 from .ovrtx_renderer import OVRTXRenderer
 from .ovrtx_renderer import OVRTXRenderer as Renderer
-from .ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
+from .ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, OVRTXRuntimeCfg
 from .ovrtx_renderer_cfg import RtxMinimalShadingMode, RtxRenderMode

@@ -11,10 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from isaaclab_ov.app.ovrtx_launcher import OvrtxLauncher
 from isaaclab_ov.ovstage_compat import usd_population
-from isaaclab_ov.renderers import ovrtx_compat
+from isaaclab_ov.renderers import OVRTXRuntimeCfg, ovrtx_compat
 from packaging.version import Version
+
+from isaaclab.utils import instantiate
 
 pytestmark = pytest.mark.ov
 
@@ -66,11 +67,11 @@ def test_launcher_validates_wheel_pairing(
     ovrtx_compat.validate_ovrtx_installation.cache_clear()
     try:
         if error is None:
-            OvrtxLauncher()
+            instantiate(OVRTXRuntimeCfg(), launcher_args={})
             register_schemas.assert_called_once_with()
         else:
             with pytest.raises(error, match=message):
-                OvrtxLauncher()
+                instantiate(OVRTXRuntimeCfg(), launcher_args={})
             register_schemas.assert_not_called()
     finally:
         usd_population.cache_clear()

@@ -21,13 +21,13 @@ from isaaclab_ov.physics import OvPhysxCfg
 
 from ..envs.utils.video_recorder_cfg import VideoRecorderCfg
 from ..physics.physics_manager_cfg import PhysicsCfg
+from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
-from ..sim.simulation_cfg import SimulationCfg
-from ..utils.configclass import map_config_children
+from ..sim.simulation_cfg import RuntimeCfg, SimulationCfg
+from ..utils.configclass import instantiate, map_config_children
 from ..utils.device import resolve_device, set_cuda_device
-from ..utils.string import string_to_callable
-from ..visualizers import VisualizerCfg
+from ..visualizers import VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
     VISUALIZER_ALIASES,
@@ -41,16 +41,17 @@ logger = logging.getLogger(__name__)
 class SimulationLauncher:
     """Starts the process runtime a resolved simulation config requires, and stops it.
 
-    A component configuration declares this launcher with a ``launcher_type`` class variable.
+    A :class:`~isaaclab.sim.RuntimeCfg` selects this implementation through ``class_type``.
     :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
     one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
     :func:`validate_launch`, does not import launchers.
     """
 
-    def __init__(self, launcher_args: argparse.Namespace | dict | None = None):
+    def __init__(self, cfg: RuntimeCfg, *, launcher_args: dict):
         """Start the runtime.
 
         Args:
+            cfg: Settings shared by the consumers of this runtime.
             launcher_args: Parsed launcher arguments.
         """
 
@@ -180,6 +181,7 @@ def validate_launch(  # noqa: C901
 
     configured = []
     configs = []
+    runtimes = []
     visited = {}
     selected_physics = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
 
@@ -191,16 +193,23 @@ def validate_launch(  # noqa: C901
         if id(node) in visited:
             return visited[id(node)]
         visited[id(node)] = node
-        # A launcher declaration marks a runtime leaf. Its implementation settings are private to the backend.
-        if hasattr(type(node), "launcher_type"):
+        if isinstance(node, RuntimeCfg):
+            if node not in runtimes:
+                runtimes.append(node)
+                configs.append(node)
+            return node
+        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
+            # Only explicit runtime dependencies of a backend are active, not its implementation settings.
+            if isinstance(runtime := getattr(node, "runtime", None), RuntimeCfg):
+                visit(runtime)
             return node
         if isinstance(node, SimulationCfg):
             if node.physics is None and physics is not None:
                 node.physics = physics
             if launcher_args.get("device"):
                 node.device = launcher_args["device"]
-            configured.extend(node.resolve_visualizers(selection))
+            configured.extend(node._select_visualizers(selection))
         if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
         if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
@@ -212,7 +221,7 @@ def validate_launch(  # noqa: C901
     simulations = [node for node in configs if isinstance(node, SimulationCfg)]
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
     for recorder in (node for node in configs if isinstance(node, VideoRecorderCfg)):
-        producer = recorder.resolve_producer(viewers, configured)
+        producer = recorder._recording_viewer(viewers, configured)
         if producer is not None and not any(viewer is producer for viewer in viewers):
             producer = producer.replace(headless=True)
             simulations[0].visualizer_cfgs.append(producer)
@@ -279,11 +288,10 @@ def launch_simulation(
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
-    launcher_types = (node.launcher_type for node in configs if hasattr(type(node), "launcher_type"))
-    launcher_classes = [string_to_callable(path) for path in dict.fromkeys(launcher_types) if path]
-    # Every runtime resolves its settings before the first one starts.
-    for launcher_class in launcher_classes:
-        launcher_class.resolve_configs(configs)
+    runtimes = [node for node in configs if isinstance(node, RuntimeCfg)]
+    # Process-wide settings depend on all consumers and must agree before any runtime starts.
+    for implementation in dict.fromkeys(runtime.class_type for runtime in runtimes):
+        implementation.resolve_configs(configs)
     device = launcher_args.get("device")
     if device is not None and device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
@@ -295,10 +303,9 @@ def launch_simulation(
 
     from ..sim.simulation_context import SimulationContext
 
-    with ExitStack() as runtimes:
-        for launcher_class in launcher_classes:
-            launcher = launcher_class(launcher_args)
-            runtimes.callback(launcher.close)
+    with ExitStack() as stack:
+        for runtime in runtimes:
+            stack.callback(instantiate(runtime, launcher_args=launcher_args).close)
         previous_context = SimulationContext.instance()
         try:
             yield physics_cfg

@@ -209,9 +209,6 @@ class VisualizerBackendCfg:
     cloning_contexts: ClassVar[tuple[type[ReplicateContext] | str, ...]] = ()
     """Clone contexts that build this visualizer's scene representation from the asset plan."""
 
-    launcher_type: ClassVar[str | None] = None
-    """Process runtime required by this visualizer, if any."""
-
     visualizer_type: str | None = None
     """Backend selector identifier, supplied by concrete backend configurations."""
 

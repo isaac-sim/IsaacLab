@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "RuntimeCfg",
     "SimulationCfg",
     "SimulationContext",
     "build_simulation_context",
@@ -315,7 +316,7 @@ from .schemas import (
     modify_rigid_body_properties,
     modify_spatial_tendon_properties,
 )
-from .simulation_cfg import BackendCfg, SimulationCfg
+from .simulation_cfg import BackendCfg, RuntimeCfg, SimulationCfg
 from .simulation_context import SimulationContext, build_simulation_context
 
 # Forwarded to isaaclab_newton.sim.schemas via __getattr__ shim

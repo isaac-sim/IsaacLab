@@ -16,7 +16,7 @@ from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 
 from ..renderers.ovrtx_compat import validate_ovrtx_installation
-from ..renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
+from ..renderers.ovrtx_renderer_cfg import OVRTXRendererCfg, OVRTXRuntimeCfg
 
 
 class OvrtxLauncher(SimulationLauncher):
@@ -25,7 +25,7 @@ class OvrtxLauncher(SimulationLauncher):
     USD discovers schema plugins once per process, so registration runs before the scene is built.
     """
 
-    def __init__(self, launcher_args=None):
+    def __init__(self, cfg: OVRTXRuntimeCfg, *, launcher_args: dict):
         validate_ovrtx_installation()
 
         import ovrtx
@@ -53,7 +53,7 @@ class OvrtxLauncher(SimulationLauncher):
         ovrtx_renderers = [
             cfg
             for cfg in configs
-            if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
+            if isinstance(cfg, RendererCfg) and isinstance(getattr(cfg, "runtime", None), OVRTXRuntimeCfg)
         ]
         camera_modes = {
             resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]

@@ -188,7 +188,7 @@ class VideoRecorderCfg:
                 "video_length and frame_stride must be positive; video_interval and step_offset must be non-negative."
             )
 
-    def resolve_producer(self, viewers: list[VisualizerCfg], configured: list[VisualizerCfg]) -> VisualizerCfg | None:
+    def _recording_viewer(self, viewers: list[VisualizerCfg], configured: list[VisualizerCfg]) -> VisualizerCfg | None:
         """Bind this recording to a displayed or configured producer. Scene sensors need no viewer."""
         if isinstance(self.source, ImageViewCfg):
             if isinstance(self.source.source, str):

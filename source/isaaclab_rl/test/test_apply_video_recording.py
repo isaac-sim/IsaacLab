@@ -11,9 +11,9 @@ import argparse
 import logging
 import os
 
+import isaaclab_ov.app as ov_app
 import pytest
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
@@ -79,19 +79,15 @@ def test_video_cli(argv, expected_video, expected_hydra):
 
 
 @pytest.fixture
-def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
+def launches(monkeypatch: pytest.MonkeyPatch) -> list:
     """Record the launcher args of each runtime a launch starts, without starting one."""
-    started = {}
+    started = []
 
-    def fake_launcher(launcher_type: str) -> type[SimulationLauncher]:
-        class FakeLauncher(SimulationLauncher):
-            def __init__(self, launcher_args: dict):
-                started[launcher_type] = launcher_args
+    class FakeLauncher(SimulationLauncher):
+        def __init__(self, cfg, *, launcher_args):
+            started.append(launcher_args)
 
-        return FakeLauncher
-
-    launcher_type = OVRTXRendererCfg.launcher_type
-    monkeypatch.setattr(launcher_type.replace(":", "."), fake_launcher(launcher_type))
+    monkeypatch.setattr(ov_app, "OvrtxLauncher", FakeLauncher)
     return started
 
 

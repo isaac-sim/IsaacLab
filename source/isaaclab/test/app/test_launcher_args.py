@@ -19,7 +19,7 @@ import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import RuntimeCfg, SimulationCfg
 
 
 def test_add_launcher_args_registers_every_launcher_option():
@@ -147,7 +147,7 @@ def test_selection_rejects_negative_max_visible_envs():
 def test_validation_does_not_import_runtime_launchers():
     """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
     renderer = RendererCfg()
-    renderer.launcher_type = "_isaaclab_missing_backend.app:Launcher"
+    renderer.runtime = RuntimeCfg(class_type="_isaaclab_missing_backend.app:Launcher")
     cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
 
     configs = sim_launcher.validate_launch(cfg, {})

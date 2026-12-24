@@ -2693,8 +2693,12 @@ Core launch does not resolve presets. A list of concrete backend configs activat
 ``backend=[]`` leaves the view inactive. Multiple shared declarations retain independent settings.
 
 Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive the complete
-``VisualizerCfg`` and read implementation options from ``cfg.backend``. ``launcher_type`` and
-``cloning_contexts`` are class-level framework requirements, rather than per-instance user options.
+``VisualizerCfg`` and read implementation options from ``cfg.backend``. Keep ``cloning_contexts`` on the class.
+
+For a backend that needs a process runtime, replace ``launcher_type = "my_plugin.app:Launcher"``
+with ``runtime: RuntimeCfg = RuntimeCfg(class_type="my_plugin.app:Launcher")`` from ``isaaclab.sim``.
+Update the launcher's constructor to accept ``(self, cfg, *, launcher_args)``. The first argument
+contains runtime settings. Launch passes command-line options separately and handles startup and shutdown.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.

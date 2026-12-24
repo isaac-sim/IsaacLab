@@ -127,7 +127,7 @@ def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypa
     launches, closed = [], []
 
     class OvrtxRuntime(SimulationLauncher):
-        def __init__(self, launcher_args):
+        def __init__(self, cfg, *, launcher_args):
             launches.append(launcher_args)
 
         def close(self):

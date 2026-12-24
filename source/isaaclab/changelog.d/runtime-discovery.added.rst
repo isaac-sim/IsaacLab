@@ -1,1 +1,1 @@
-* Custom configuration classes can now declare ``launcher_type`` to request a process launcher alongside physics and rendering backends.
+* Added ``RuntimeCfg`` for launch-scoped backends constructed with ``class_type`` and ``instantiate``.

@@ -164,7 +164,7 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        self.cfg.resolve_visualizers()
+        self.cfg._select_visualizers()
 
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()

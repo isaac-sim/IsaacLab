@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Callable
-from dataclasses import MISSING
+from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 import warp as wp
@@ -23,13 +23,20 @@ from isaaclab.renderers.rtx_renderer_cfg import (
     apply_minimal_shading_mode,
     apply_render_mode,
 )
-from isaaclab.sim import BackendCfg
+from isaaclab.sim import BackendCfg, RuntimeCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
     from isaaclab.sensors.camera import CameraCfg
 
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
+
+
+@configclass
+class OVRTXRuntimeCfg(RuntimeCfg):
+    """Register OVRTX schemas before opening a stage for any RTX or XR renderer."""
+
+    class_type: str = "isaaclab_ov.app:OvrtxLauncher"
 
 
 @configclass
@@ -75,7 +82,7 @@ class OVRTXRendererCfg(RendererCfg):
     renderer_type: str = "ovrtx"
     """Type identifier for OVRTX renderer."""
 
-    launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
+    runtime: OVRTXRuntimeCfg = field(default_factory=OVRTXRuntimeCfg)
     """The launcher that registers the OVRTX runtime before the stage is created."""
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)

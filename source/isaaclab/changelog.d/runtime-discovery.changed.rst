@@ -1,1 +1,3 @@
-* Reduced launch validation time by resolving physics and viewer selections during runtime discovery.
+* **Breaking:** Replaced backend ``launcher_type`` with ``runtime = RuntimeCfg(class_type=...)``.
+  Update custom launcher constructors to accept ``(self, cfg, *, launcher_args)``.
+* Reduced launch validation time by selecting physics and viewers during runtime discovery.
