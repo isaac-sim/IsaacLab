@@ -635,7 +635,12 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
             return False
 
         # check for instance methods
-        signature = inspect.signature(value)
+        # note: callables without a signature, such as C functions and USD schema classes, cannot be
+        #   methods defined in the class body, so they are kept as members
+        try:
+            signature = inspect.signature(value)
+        except (TypeError, ValueError):
+            return False
         if "self" in signature.parameters or "cls" in signature.parameters:
             return True
 
