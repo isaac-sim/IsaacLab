@@ -35,7 +35,7 @@ def collection_tree(tmp_path, monkeypatch):
     ],
 )
 def test_file_selection(collection_tree, include, exclude, expected):
-    selected = collection_tree._collect_test_files(["."], include, exclude, set(), False, False)
+    selected = collection_tree._collect_test_files(["."], include, exclude, set())
     paths = [Path(path).as_posix().removeprefix("./") for path in selected]
     assert set(paths) == expected
     assert len(paths) == len(expected), "overlapping include patterns must not duplicate files"
@@ -46,7 +46,7 @@ def test_combined_packages_are_partitioned_without_lost_or_duplicate_files(colle
     monkeypatch.setenv("TEST_SHARD_COUNT", "2")
     for index in range(2):
         monkeypatch.setenv("TEST_SHARD_INDEX", str(index))
-        selected = collection_tree._collect_test_files(["."], "alpha,beta", "", set(), False, False)
+        selected = collection_tree._collect_test_files(["."], "alpha,beta", "", set())
         shards.append({Path(path).as_posix().removeprefix("./") for path in selected})
 
     assert all(shards), "each shard should receive work when there are enough files"

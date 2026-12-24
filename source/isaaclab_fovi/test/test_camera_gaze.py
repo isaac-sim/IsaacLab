@@ -642,12 +642,12 @@ def _visualizer(kind: str) -> SimpleNamespace:
 def test_viewer_gaze_sliders_follow_and_set_the_gaze_in_newton_windows(monkeypatch) -> None:
     monkeypatch.setattr(ViewerGazeControls, "cmf_a_values", (0.1, 1.0, 10.0))
     camera = _SliderCamera(num_envs=3)
-    newton, kit = _visualizer("newton"), _visualizer("kit")
+    newton, rerun = _visualizer("newton"), _visualizer("rerun")
     controls = ViewerGazeControls(camera)
     # Each simulation reset attaches again; a window gets the sliders once, and only Newton windows get them.
-    controls.attach(SimpleNamespace(visualizers=[newton, kit]))
-    controls.attach(SimpleNamespace(visualizers=[newton, kit]))
-    assert len(newton.callbacks) == 1 and not kit.callbacks
+    controls.attach(SimpleNamespace(visualizers=[newton, rerun]))
+    controls.attach(SimpleNamespace(visualizers=[newton, rerun]))
+    assert len(newton.callbacks) == 1 and not rerun.callbacks
     # The window draws the sensor callbacks with its camera source; here, the camera.
     render = partial(newton.callbacks[0], sensor=camera)
 

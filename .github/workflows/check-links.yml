@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - main
-      - develop
       - 'release/**'
   # Allow manual trigger
   workflow_dispatch:

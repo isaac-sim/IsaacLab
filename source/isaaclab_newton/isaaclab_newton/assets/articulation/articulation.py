@@ -3552,7 +3552,6 @@ class Articulation(BaseArticulation):
         # create table for term information
         joint_table = PrettyTable()
         joint_table.title = f"Simulation Joint Information (Prim path: {self.cfg.prim_path})"
-        # build field names based on Isaac Sim version
         field_names = ["Index", "Name", "Stiffness", "Damping", "Armature"]
         field_names.extend(["Static Friction"])
         field_names.extend(["Position Limits", "Velocity Limits", "Effort Limits"])

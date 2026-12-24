@@ -143,8 +143,6 @@ def main():
     # Extract success checking function
     success_term = _prepare_success_term(env_cfg)
 
-    # Launch the runtime the task needs. Camera rendering is only enabled for tasks that declare Kit
-    # camera sensors, so policies trained on low-dimensional observations do not pay for the RTX renderer.
     with launch_simulation(env_cfg, args_cli):
         run_policy(env_cfg, success_term)
 

@@ -101,10 +101,10 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
     add_launcher_args(parser)
 
     args, hydra_args = parser.parse_known_args(
-        ["--visualizer", "kit,newton_gl,rerun,viser", "presets=newton_mjwarp", "env.episode_length=10"]
+        ["--visualizer", "newton_gl,rerun,viser", "presets=newton_mjwarp", "env.episode_length=10"]
     )
 
-    assert args.visualizer == ["kit", "newton_gl", "rerun", "viser"]
+    assert args.visualizer == ["newton_gl", "rerun", "viser"]
     assert hydra_args == ["presets=newton_mjwarp", "env.episode_length=10"]
 
 
