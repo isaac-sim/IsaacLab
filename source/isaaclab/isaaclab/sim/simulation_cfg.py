@@ -17,8 +17,8 @@ from typing import Any, Literal
 
 from ..physics import PhysicsCfg
 from ..utils import configclass
-from ..visualizers import VisualizerCfg
-from ..visualizers.visualizer_cfg import VISUALIZER_TYPES, migrate_visualizer_cfgs
+from ..visualizers import VisualizerBackendCfg, VisualizerCfg
+from ..visualizers.visualizer_cfg import migrate_visualizer_cfgs
 from .spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
 
 
@@ -153,7 +153,9 @@ class SimulationCfg:
     """Deprecated in Isaac Lab 3.2; translated once into :attr:`visualizer_cfgs` before launch."""
 
 
-def select_visualizers(sim: SimulationCfg, selection: dict[str, dict] | None = None) -> list[VisualizerCfg]:
+def select_visualizers(
+    sim: SimulationCfg, selection: dict[str, tuple[type[VisualizerBackendCfg], dict]] | None = None
+) -> list[VisualizerCfg]:
     """Select active viewers in place and return all declarations available for recording."""
     declarations = migrate_visualizer_cfgs(sim.visualizer_cfgs, sim.default_visualizer_cfg)
     sim.default_visualizer_cfg = None
@@ -162,7 +164,7 @@ def select_visualizers(sim: SimulationCfg, selection: dict[str, dict] | None = N
         if isinstance(viewer.backend, list) and viewer.backend:
             configured.extend(viewer.replace(backend=backend) for backend in viewer.backend)
         elif not viewer.backend and selection:
-            configured.extend(viewer.replace(backend=VISUALIZER_TYPES[name]()) for name in selection)
+            configured.extend(viewer.replace(backend=backend()) for backend, _ in selection.values())
         else:
             configured.append(viewer)
     if selection is None:
@@ -170,10 +172,10 @@ def select_visualizers(sim: SimulationCfg, selection: dict[str, dict] | None = N
         return configured
 
     sim.visualizer_cfgs = []
-    for name, options in selection.items():
+    for name, (backend, options) in selection.items():
         matches = [v for v in configured if v.backend and v.backend.visualizer_type == name]
         if not matches:
-            matches = [v.replace(backend=VISUALIZER_TYPES[name]()) for v in declarations or [VisualizerCfg()]]
+            matches = [v.replace(backend=backend()) for v in declarations or [VisualizerCfg()]]
         for viewer in matches:
             for option, value in options.items():
                 setattr(viewer.backend, option, value)

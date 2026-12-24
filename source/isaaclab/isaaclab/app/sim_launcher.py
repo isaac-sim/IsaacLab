@@ -18,6 +18,9 @@ from typing import Any
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_visualizers.newton import NewtonGLBackendCfg
+from isaaclab_visualizers.rerun import RerunBackendCfg
+from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
@@ -33,11 +36,12 @@ from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
     VISUALIZER_ALIASES,
-    VISUALIZER_TYPES,
 )
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
 
 logger = logging.getLogger(__name__)
+
+_VIEWER_BACKENDS = {"newton": NewtonGLBackendCfg, "rerun": RerunBackendCfg, "viser": ViserBackendCfg}
 
 
 class SimulationLauncher:
@@ -123,7 +127,7 @@ def _recording_viewer(
         producer = next((viewer for viewer in viewers if viewer.view is recorder.source), owners[0])
         if producer.backend:
             return producer
-        return producer.replace(backend=VISUALIZER_TYPES[CAPTURE_VISUALIZER_TYPES[0]]())
+        return producer.replace(backend=_VIEWER_BACKENDS[CAPTURE_VISUALIZER_TYPES[0]]())
 
     kind, name, channel = parse_video_source(recorder.source)
     if kind == "sensor":
@@ -143,7 +147,7 @@ def _recording_viewer(
             break
     else:
         template = configured[0] if configured else VisualizerCfg()
-        producer = template.replace(backend=VISUALIZER_TYPES[name]())
+        producer = template.replace(backend=_VIEWER_BACKENDS[name]())
     if channel == "streaming_view":
         producer.streaming_view = True
     return producer
@@ -151,8 +155,6 @@ def _recording_viewer(
 
 def _declare_viewer_camera(scene: InteractiveSceneCfg, index: int, viewer: VisualizerCfg) -> CameraCfg | None:
     """Declare the viewer's RTX camera when starting in RTX or offering the interactive switch."""
-    from isaaclab_visualizers.newton import NewtonGLBackendCfg
-
     backend = viewer.backend
     if not isinstance(backend, NewtonGLBackendCfg):
         return None
@@ -230,9 +232,10 @@ def validate_launch(  # noqa: C901
         selection = {}
         for name in names:
             backend = VISUALIZER_ALIASES.get(name, name)
-            if backend not in VISUALIZER_TYPES:
-                raise ValueError(f"Invalid visualizer selection: {names}. Expected one of {tuple(VISUALIZER_TYPES)}.")
-            selection.setdefault(backend, {}).update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
+            if backend not in _VIEWER_BACKENDS:
+                raise ValueError(f"Invalid visualizer selection: {names}. Expected one of {tuple(_VIEWER_BACKENDS)}.")
+            _, options = selection.setdefault(backend, (_VIEWER_BACKENDS[backend], {}))
+            options.update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
 
     configured = []
     configs = []

@@ -652,7 +652,8 @@ def collect_environment_doc_rows(
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            visualizer_names = tuple(sorted(VISUALIZER_TYPES.keys() & preset_map.get(PresetTarget.VISUALIZER, [])))
+            viewers = preset_map.get(PresetTarget.VISUALIZER, ())
+            visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
             combinations = list(itertools.product(*([None, *names] for names in options)))
             checked_runs = pool.map(
                 partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),

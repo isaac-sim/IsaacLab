@@ -16,19 +16,14 @@ from dataclasses import MISSING, fields
 from typing import TYPE_CHECKING, ClassVar
 
 from ..utils import configclass
-from ..utils.string import ResolvableString
 
 if TYPE_CHECKING:
     from ..cloner import ReplicateContext
     from .base_visualizer import BaseVisualizer
 
 
-VISUALIZER_TYPES = {
-    "newton": ResolvableString("isaaclab_visualizers.newton:NewtonGLBackendCfg"),
-    "rerun": ResolvableString("isaaclab_visualizers.rerun:RerunBackendCfg"),
-    "viser": ResolvableString("isaaclab_visualizers.viser:ViserBackendCfg"),
-}
-"""Built-in backend configurations shared by viewer selection and recording sources."""
+VISUALIZER_TYPES = ("newton", "rerun", "viser")
+"""Built-in visualizer identifiers accepted by viewer selection and recording sources."""
 
 VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
 """Alternative ``--visualizer`` names and the identifiers they select."""

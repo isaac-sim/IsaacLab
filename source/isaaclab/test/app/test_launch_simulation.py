@@ -28,6 +28,7 @@ from isaaclab.sim import RuntimeCfg, SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg, WindowCfg
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 
 @pytest.mark.parametrize(
@@ -184,6 +185,8 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
 
 def test_viewer_setup_stays_out_of_config_classes():
     """Launch owns the relationships between viewers, recorders and scene cameras."""
+    assert tuple(sim_launcher._VIEWER_BACKENDS) == VISUALIZER_TYPES
+    assert all(issubclass(cls, sim_launcher.VisualizerBackendCfg) for cls in sim_launcher._VIEWER_BACKENDS.values())
     assert not hasattr(SimulationCfg, "_select_visualizers")
     assert not hasattr(VideoRecorderCfg, "_recording_viewer")
     assert not hasattr(NewtonGLBackendCfg, "declare_camera")
