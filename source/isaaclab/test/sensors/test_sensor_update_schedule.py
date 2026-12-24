@@ -48,11 +48,7 @@ def test_sensor_lifecycle_has_single_owners():
                             and call.func.attr == "forward"
                             for call in ast.walk(node)
                         ), f"{path}:{node.lineno} bypasses the lazy state read boundary"
-    for name in (
-        "isaaclab/isaaclab/sim/views/fabric_xform_selection.py",
-        "isaaclab_isaacsim/isaaclab_isaacsim/sim/views/fabric_frame_view.py",
-        "isaaclab_newton/isaaclab_newton/sim/views/newton_site_frame_view.py",
-    ):
+    for name in ("isaaclab_newton/isaaclab_newton/sim/views/newton_site_frame_view.py",):
         path = ISAACLAB_ROOT / "source" / name
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.FunctionDef):

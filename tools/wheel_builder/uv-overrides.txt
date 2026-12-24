@@ -11,10 +11,4 @@ urdf-usd-converter==0.3.4
 mujoco-usd-converter==0.11.0
 torch==2.11.0
 torchvision==0.26.0
-fsspec>=2026.6.0
 packaging>=26.3,<27
-urllib3>=2.8.0
-scipy>=1.18.0
-pillow>=13.0.0
-aiohttp>=3.14.5
-yarl>=1.25.1
