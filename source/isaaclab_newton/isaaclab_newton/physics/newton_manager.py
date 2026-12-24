@@ -541,6 +541,7 @@ class NewtonManager(PhysicsManager):
         graph_changed = bool(ended_sensors)
         for hooks in (
             backend.solver_init_callbacks,
+            backend.forward_callbacks,
             backend.pre_actuator_callbacks,
             backend.post_actuator_callbacks,
             backend.state_force_callbacks,
@@ -606,6 +607,17 @@ class NewtonManager(PhysicsManager):
         """Remove a pending one-shot solver initialization hook, if still registered."""
         if self.backend is not None:
             self._unhook(self.backend.solver_init_callbacks, callback)
+
+    def register_forward_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
+        """Append a hook invoked after the forward kinematics of written articulations.
+
+        The hook sees the body state that the next physics step starts from, and
+        :attr:`~isaaclab_newton.physics.NewtonBackend.fk_mask` still flags the written articulations. It must be
+        graph-safe, since an enclosing capture records it. With an ``owner``, the hook ends with it; see
+        :class:`~isaaclab.physics.OwnedCallback`. Hard resets discard hooks; register them again when the new model is
+        ready.
+        """
+        self.backend.forward_callbacks.append(self._hook(callback, owner))
 
     def register_pre_actuator_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
         """Append a hook invoked before the Newton actuators of every physics step.

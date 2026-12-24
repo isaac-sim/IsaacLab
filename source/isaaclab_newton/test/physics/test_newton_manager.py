@@ -698,7 +698,8 @@ def test_dropped_scene_frees_its_entities_and_ends_their_registrations(device, u
             gc.enable()
         backend = manager.backend
         assert len(manager._callbacks) == callbacks
-        assert backend.post_actuator_callbacks == backend.post_step_callbacks == backend.imu_sensors == []
+        assert backend.forward_callbacks == backend.post_actuator_callbacks == backend.post_step_callbacks == []
+        assert backend.imu_sensors == []
         assert manager.get_solver_observables() is None
         del retained
 

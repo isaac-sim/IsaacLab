@@ -132,6 +132,20 @@ class RigidObjectData(BaseRigidObjectData):
         # since we do finite differencing.
         self.body_com_acc_w
 
+    def _restart_body_com_velocity_history(self) -> None:
+        """Restart the finite differencing of :attr:`body_com_acc_w` for the environments with written state."""
+        wp.launch(
+            shared_kernels.restart_body_com_velocity_history,
+            dim=self._previous_body_com_vel.shape,
+            inputs=[
+                self._backend_manager.backend.fk_mask,
+                self._root_view.articulation_ids,
+                self._sim_bind_body_com_vel_w,
+            ],
+            outputs=[self._previous_body_com_vel],
+            device=self.device,
+        )
+
     def _reset_pose(self) -> None:
         """Invalidate pose-dependent caches after an authoritative state write."""
         reset_timestamps(

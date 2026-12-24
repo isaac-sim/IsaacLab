@@ -1083,6 +1083,7 @@ class RigidObject(BaseRigidObject):
 
         # container for data access
         self._data = RigidObjectData(self.root_view, self.device, backend_manager=self._backend_manager)
+        self._backend_manager.register_forward_callback(self._data._restart_body_com_velocity_history, owner=self)
 
         # create buffers
         self._create_buffers()

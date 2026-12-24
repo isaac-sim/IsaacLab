@@ -462,6 +462,8 @@ class NewtonBackend:
         """Whether the environment's actions and asset writes run as pre-actuator callbacks of every physics step."""
         self.lab_actuators_active = False
         """Whether any articulation requires Lab actuator computation outside each backend step."""
+        self.forward_callbacks: list[Callable[[], None]] = []
+        """Run by :meth:`forward` after FK, while :attr:`fk_mask` still flags the written articulations."""
         self.pre_actuator_callbacks: list[Callable[[], None]] = []
         """Run before the Newton actuators of every physics step."""
         self.post_actuator_callbacks: list[Callable[[], None]] = []
@@ -509,7 +511,7 @@ class NewtonBackend:
             self.post_solver_substep_callbacks = []
             self.graphs = {}
             self.contact_sensors, self.imu_sensors = {}, []
-            self.pre_actuator_callbacks, self.post_actuator_callbacks = [], []
+            self.forward_callbacks, self.pre_actuator_callbacks, self.post_actuator_callbacks = [], [], []
             self.state_force_callbacks, self.post_step_callbacks, self.solver_init_callbacks = [], [], []
             self.world_mask = self.fk_mask = self._non_finite_worlds = None
 
@@ -640,6 +642,8 @@ class NewtonBackend:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
         ops.reset(state, self.world_mask)
         ops.eval_fk(state, self.world_mask, self.fk_mask)
+        for callback in self.forward_callbacks:
+            callback()
         self.fk_mask.zero_()
         self.world_mask.zero_()
         self.kinematics_dirty = False

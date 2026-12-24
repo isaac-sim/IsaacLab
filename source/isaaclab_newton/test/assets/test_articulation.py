@@ -2269,6 +2269,34 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
     scene.rest(articulation)
 
 
+def test_state_write_restarts_body_acceleration(scene: _Scene) -> None:
+    """Root and joint velocity writes restart the finite-differenced body acceleration of the written environment.
+
+    The floating island falls freely, and the pendulum turns about the vertical axis with its arm 1 m away. After
+    environment 1 is stopped, its next accelerations are gravity and zero, without the velocity jump of the write.
+    """
+    floating, pendulum = scene.articulations["floating"], scene.articulations["pendulum"]
+    env_ids = torch.tensor([1], device=scene.device)
+    spin = 2.0  # [rad/s]
+    pendulum.write_joint_velocity_to_sim_index(velocity=torch.full_like(pendulum.data.joint_vel.torch, spin))
+    with world_gravity(_GRAVITY):
+        scene.step("floating", "pendulum", num_steps=5)
+        floating.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=scene.device), env_ids=env_ids)
+        pendulum.write_joint_velocity_to_sim_index(velocity=torch.zeros(1, 1, device=scene.device), env_ids=env_ids)
+        scene.step("floating", "pendulum")
+
+    acceleration = floating.data.body_com_acc_w.torch
+    expected = torch.zeros_like(acceleration)
+    expected[..., 2] = _GRAVITY[2]
+    torch.testing.assert_close(acceleration, expected, atol=1e-4, rtol=1e-5)
+
+    arm_acceleration = pendulum.data.body_com_lin_acc_w.torch[:, pendulum.body_names.index("Arm")].norm(dim=-1)
+    centripetal = torch.tensor([spin**2, 0.0], device=scene.device)
+    torch.testing.assert_close(arm_acceleration, centripetal, atol=1e-3, rtol=1e-3)
+    scene.rest(floating)
+    scene.rest(pendulum)
+
+
 def test_body_q_consistent_after_root_write(scene: _Scene) -> None:
     """Test that body_q is fresh when collide() runs after a root pose write.
 
