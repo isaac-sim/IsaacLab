@@ -9,7 +9,6 @@ import inspect
 import logging
 import math
 import sys
-import warnings
 from abc import abstractmethod
 from collections.abc import Sequence
 from dataclasses import MISSING
@@ -166,7 +165,6 @@ class DirectRLEnv(gym.Env):
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
         logger.info("Starting the simulation. This may take a few seconds. Please wait...")
         with Timer("[INFO]: Time taken for simulation start", "simulation_start", activity="Starting physics"):
             # since the reset can trigger callbacks which use the stage,
@@ -200,13 +198,6 @@ class DirectRLEnv(gym.Env):
 
         # initialize data and constants
         self._sim_step_counter = 0
-        # -- controls camera/Kit rendering in step().
-        # When False, the Kit app loop (app.update()) and camera/RTX sensor updates are
-        # skipped, but standalone visualizers (Newton, Rerun, Viser) continue to update.
-        # This is because Kit bundles camera rendering with its app loop and the two
-        # cannot be separated.  Non-Kit visualizers have independent step() methods
-        # that do not trigger camera or GUI updates, so they remain active.
-        self.render_enabled: bool = True
         # -- counter for curriculum
         self.common_step_counter = 0
         # -- init buffers
@@ -238,21 +229,6 @@ class DirectRLEnv(gym.Env):
         # set the framerate of the gym video recorder wrapper so that the playback speed of the produced
         # video matches the simulation
         self.metadata["render_fps"] = 1 / self.step_dt
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
-        # show deprecation message for rerender_on_reset
-        if self.cfg.rerender_on_reset:
-            msg = (
-                "[DEPRECATION WARNING] DirectRLEnvCfg.rerender_on_reset is deprecated. Use"
-                " DirectRLEnvCfg.num_rerenders_on_reset instead."
-            )
-            warnings.warn(
-                msg,
-                FutureWarning,
-                stacklevel=2,
-            )
-            if self.cfg.num_rerenders_on_reset == 0:
-                self.cfg.num_rerenders_on_reset = 1
-
         logger.info("Completed setting up the environment...")
 
     def __del__(self, _sys=sys):
@@ -337,17 +313,6 @@ class DirectRLEnv(gym.Env):
         # update articulation kinematics
         self.sim.forward()
 
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
-
-        if self.cfg.wait_for_textures and self.has_rtx_sensors:
-            # Wait for assets to finish loading (PhysX-specific)
-            if hasattr(self.sim.backend_manager, "assets_loading"):
-                while self.sim.backend_manager.assets_loading():
-                    self.sim.step_visualization()
-
         # return observations
         # store the buffer like step() does, so consumers can read the latest observations
         self.obs_buf = self._compute_observations()
@@ -370,18 +335,6 @@ class DirectRLEnv(gym.Env):
         4. Reset environments that have terminated or reached the maximum episode length.
         5. Apply interval events if they are enabled.
         6. Compute observations.
-
-        Rendering can be controlled per-step via :attr:`render_enabled`.
-
-        When ``render_enabled`` is False:
-
-        - The Kit app loop (``app.update()``) is **skipped**, which also disables
-          camera/RTX sensor rendering and GUI viewport updates.  Kit bundles these
-          operations together, so they cannot be separated.
-        - Standalone visualizers (Newton, Rerun, Viser) **continue to update**
-          normally because their ``step()`` methods are independent of the Kit
-          app loop.
-        - Post-reset re-renders for RTX sensors are also skipped.
 
         Args:
             action: The actions to apply on the environment. Shape is (num_envs, action_dim).
@@ -410,9 +363,8 @@ class DirectRLEnv(gym.Env):
             self._apply_action()
             self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
-                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -439,20 +391,8 @@ class DirectRLEnv(gym.Env):
                 raise RuntimeError(
                     "Mask-native reset overrides must return reset indices when compute_final_obs is enabled."
                 )
-            if (
-                self.render_enabled
-                and needs_visualization_step
-                and self.has_rtx_sensors
-                and self.cfg.num_rerenders_on_reset > 0
-            ):
-                raise RuntimeError(
-                    "Mask-native reset overrides must return reset indices when RTX reset rerenders are enabled."
-                )
         elif len(reset_env_ids) > 0:
             self.sim.forward()
-            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
 
         # post-step: step interval event
         if self.cfg.events:
@@ -502,8 +442,7 @@ class DirectRLEnv(gym.Env):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again since step already rendered
-        if not self.has_rtx_sensors and not recompute:
+        if not recompute:
             self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
@@ -651,8 +590,7 @@ class DirectRLEnv(gym.Env):
         environments synchronize while determining the dynamic output size of
         ``torch.Tensor.nonzero``. Tasks with backend-native mask reset support may
         override this hook and return None to avoid that synchronization. Returning None
-        is only supported when terminal-observation capture and RTX reset rerenders are
-        disabled. Overrides must delegate to this implementation in those configurations.
+        is only supported when terminal-observation capture is disabled.
 
         Returns:
             Reset environment indices, or None when an override completed reset

@@ -3,10 +3,6 @@
 Installation
 ============
 
-.. image:: https://img.shields.io/badge/IsaacSim-6.2.0-silver.svg
-   :target: https://developer.nvidia.com/isaac-sim
-   :alt: Isaac Sim 6.2.0
-
 .. image:: https://img.shields.io/badge/python-3.12-blue.svg
    :target: https://www.python.org/downloads/release/python-3120/
    :alt: Python 3.12
@@ -19,8 +15,7 @@ Installation
    :target: https://www.microsoft.com/en-ca/windows/windows-11
    :alt: Windows 11
 
-**Isaac Lab installs Newton by default.** The standard installation runs without Isaac Sim;
-add Isaac Sim or other optional backends when your workflow needs them. Start with the automatic
+**Isaac Lab installs Newton by default.** Add other optional backends when your workflow needs them. Start with the automatic
 ``uv`` setup, or choose another installation method below.
 
 Choose an installation path
@@ -40,19 +35,13 @@ Choose an installation path
       :link: installation-method-python-env
       :link-type: ref
 
-      Prepare the environment explicitly with ``uv sync``, with optional Isaac Sim support.
+      Prepare the environment explicitly with ``uv sync``.
 
    .. grid-item-card:: **Isaac Lab Python package**
       :link: installation-method-wheel
       :link-type: ref
 
       Install the released Isaac Lab package as a dependency of your own project.
-
-   .. grid-item-card:: **Build Isaac Sim from source**
-      :link: installation-method-source
-      :link-type: ref
-
-      Build or modify Isaac Sim itself. This is an advanced workflow.
 
    .. grid-item-card:: **Docker containers**
       :link: installation-method-container
@@ -72,7 +61,7 @@ System requirements
 -------------------
 
 Isaac Lab installs Newton by default, using **NVIDIA Warp** for simulation. The requirements below
-cover the default Newton and PyTorch training environment; Isaac Sim is an optional addition.
+cover the default Newton and PyTorch training environment.
 
 .. list-table::
    :widths: 24 76
@@ -92,7 +81,6 @@ cover the default Newton and PyTorch training environment; Isaac Sim is an optio
        Use a current production driver for your GPU.
    * - Memory
      - RAM and VRAM needs depend on the task, number of parallel environments, and camera workload.
-       Isaac Sim's workstation memory requirements do not apply to a Newton-only installation.
 
 This release uses Warp 1.17. Its prebuilt wheels include the CUDA components needed by Warp,
 so a separate CUDA Toolkit installation is not needed for standard wheel-based use. See
@@ -162,7 +150,7 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
 
       .. code-block:: bash
 
-         # Newton backend without Isaac Sim
+         # Newton backend
          uv run isaaclab train --rl_library rsl_rl \
             --task Isaac-Cartpole-Direct physics=newton_mjwarp
 
@@ -195,11 +183,6 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
          # Play a policy
          uv run isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct --viz newton
 
-      .. note::
-
-         For direct Python commands that import Isaac Sim on aarch64, prefix the
-         command with ``LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1``.
-
    .. tab-item:: :icon:`fa-brands fa-windows` Windows
       :sync: windows
 
@@ -219,7 +202,7 @@ Install ``uv``, clone Isaac Lab, and start a workflow:
 
       .. code-block:: batch
 
-         :: Newton backend without Isaac Sim
+         :: Newton backend
          uv run isaaclab train --rl_library rsl_rl ^
             --task Isaac-Cartpole-Direct physics=newton_mjwarp
 
@@ -236,7 +219,7 @@ before ``isaaclab``; for example, ``--extra ov`` installs both ovphysx and ovrtx
 backends. Pass a comma-separated list or repeat ``--extra``. No extras conflict, so
 any combination resolves into one environment. The ``--extra all`` shortcut installs the
 curated ``ov``, ``rl-games``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``, and ``viser`` extras.
-It does not include Isaac Sim or the specialized ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``,
+It does not include the specialized ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``,
 ``tetrahedralization``, ``video``, and ``leapp`` extras; request them by name:
 
 .. code-block:: bash
@@ -341,7 +324,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
          uvx --index https://pypi.nvidia.com \
             --torch-backend cu130 \
-            --from "isaaclab==3.0.0" \
+            --from "isaaclab==3.1.0" \
             isaaclab demo zoo
 
       This resolves the published wheel from the package index into an isolated environment. It does
@@ -360,7 +343,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
          uv add \
             --index-strategy unsafe-best-match \
             --index nvidia=https://pypi.nvidia.com \
-            isaaclab==3.0.0
+            isaaclab==3.1.0
 
    .. tab-item:: Standalone uv environment
 
@@ -374,7 +357,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
                uv venv --python 3.12 env_isaaclab
                source env_isaaclab/bin/activate
-               uv pip install isaaclab==3.0.0 \
+               uv pip install isaaclab==3.1.0 \
                   --index https://pypi.nvidia.com \
                   --torch-backend cu130
 
@@ -385,7 +368,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
                uv venv --python 3.12 env_isaaclab
                env_isaaclab\Scripts\activate
-               uv pip install isaaclab==3.0.0 ^
+               uv pip install isaaclab==3.1.0 ^
                   --index https://pypi.nvidia.com ^
                   --torch-backend cu130
 
@@ -396,7 +379,7 @@ with the base ``isaaclab`` package; add optional capabilities only when your pro
 
                uv venv --python 3.12 env_isaaclab
                source env_isaaclab/bin/activate
-               uv pip install isaaclab==3.0.0 \
+               uv pip install isaaclab==3.1.0 \
                   --index https://pypi.nvidia.com \
                   --torch-backend cu130
 
@@ -450,14 +433,14 @@ below.
    * - ``leapp``
      - LEAP model export support.
    * - ``importers``
-     - Standalone URDF and MJCF conversion without Isaac Sim.
+     - Standalone URDF and MJCF conversion.
    * - ``all``
      - The curated ``ov``, ``sb3``, ``skrl``, ``rsl-rl``, ``rerun``, and ``viser``
-       extras. Isaac Sim is not included.
+       extras.
    * - ``test``
      - Developer test tooling.
 
-Use ``all`` for the curated list above. Isaac Sim, standalone importers, specialized extras
+Use ``all`` for the curated list above. Standalone importers, specialized extras
 (``optix``, ``skrl-jax``, ``rlinf``, ``mimic``, ``teleop``, ``fovi``, ``tetrahedralization``,
 ``video``, ``leapp``, ``newton-neural``, ``wandb``), and the developer ``test`` tooling remain opt-in.
 
@@ -476,7 +459,7 @@ Use ``all`` for the curated list above. Isaac Sim, standalone importers, special
 Installing the ``importers`` extra
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Install this extra to convert URDF and MJCF files without Isaac Sim.
+Install this extra to convert URDF and MJCF files.
 
 .. warning::
 
@@ -528,17 +511,6 @@ activate that environment and use the command for your platform:
 
       .. isaaclab-torch-install:: cu130
 
-      .. note::
-
-         If Isaac Sim reports OpenMP preload warnings, use the system GNU OpenMP library:
-
-         .. code-block:: bash
-
-            unset LD_PRELOAD
-            export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1
-
-Run a project script with ``python my_script.py``.
-
 Generate VS Code or Cursor settings for the current workspace with:
 
 .. code-block:: bash
@@ -550,40 +522,6 @@ Generate VS Code or Cursor settings for the current workspace with:
    This command generates ``.vscode/settings.json`` and ``pyrightconfig.json`` in the workspace.
    The Pyright configuration inherits an existing ``[tool.pyright]`` table and adds paths discovered
    from the active Python environment.
-
-.. _installation-method-source:
-.. _isaaclab-source-installation:
-
-Build Isaac Sim from source
----------------------------
-
-Build Isaac Sim from source only when you need to modify it or test a nightly revision. Building
-requires Ubuntu 22.04 or newer on Linux. For driver requirements, see the `technical requirements
-<https://docs.omniverse.nvidia.com/materials-and-rendering/latest/common/technical-requirements.html>`__.
-On Windows, enable `long-path support
-<https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=registry#enable-long-paths-in-windows-10-version-1607-and-later>`__
-before building.
-
-Clone Isaac Sim next to the Isaac Lab checkout. From the Isaac Lab root, run the source-build
-command. It incrementally builds Isaac Sim and links the live release tree as ``_isaac_sim``:
-
-.. code-block:: text
-
-   git clone https://github.com/isaac-sim/IsaacSim.git ../IsaacSim
-   uv run isaaclab --isaacsim_source ../IsaacSim
-
-Isaac Lab runs the active ``uv`` environment through Isaac Sim's generated Python launcher.
-This loads Kit and extensions directly from the source build without creating wheels or
-changing ``pyproject.toml`` and ``uv.lock``. Run Isaac Lab against the source build with:
-
-.. code-block:: text
-
-   uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct
-
-After changing Isaac Sim source, run the same ``--isaacsim_source`` command again. The native
-build is incremental, and the link continues to expose the updated build immediately; no
-wheel packaging or dependency resolution step is required.
-
 
 .. _installation-method-container:
 .. _workflows:
@@ -658,9 +596,13 @@ one set of environment files, and one image name:
      - nothing -- standalone, no Isaac Sim
 
 Every command below takes the profile as its first positional argument and defaults to ``base``.
+The profile can also be passed with ``-p``/``--profile`` before the command, so that stepping a
+container through its lifecycle only changes the last word: ``./docker/container.py -p kitless build``,
+then ``./docker/container.py -p kitless start``.
 Only one profile applies at a time, and the resulting image and container are both named
-``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want several variants of
-the same profile side by side. Do not use ``--suffix`` with cluster deployments, whose export
+``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want to keep several images
+of the same profile. Only one container per profile runs at a time, so stop it before starting the
+profile under another suffix. Do not use ``--suffix`` with cluster deployments, whose export
 commands expect the unsuffixed image name.
 
 For what each image actually contains and how to choose between them, see :ref:`docker-images`.
@@ -738,7 +680,7 @@ Run ``./docker/container.py --help`` to list commands and
    * - ``start``
      - Build the image and start the container in the background.
    * - ``enter``
-     - Open a Bash shell in the running container.
+     - Open a Bash shell in the container, starting it first if it is not running.
    * - ``config``
      - Print the merged Compose configuration. Use ``--output-yaml <path>`` to write it to a file instead.
    * - ``copy``
@@ -995,7 +937,7 @@ registry repository, distinguished by a ``-kitless`` tag suffix:
 
 .. code:: bash
 
-    docker pull nvcr.io/nvidia/isaac-lab:3.0.0-kitless
+    docker pull nvcr.io/nvidia/isaac-lab:3.1.0-kitless
 
 Running it directly, outside the Compose workflow, is a convenient way to verify the image and your
 NVIDIA Container Toolkit setup. ``--interactive`` and ``--tty`` keep the container's shell alive so
@@ -1007,7 +949,7 @@ after the container is removed:
     docker run --name isaac-lab-kitless --detach --interactive --tty --gpus all --network host \
         -e NVIDIA_DRIVER_CAPABILITIES=all \
         -v isaac-lab-kitless-logs:/workspace/isaaclab/logs \
-        nvcr.io/nvidia/isaac-lab:3.0.0-kitless
+        nvcr.io/nvidia/isaac-lab:3.1.0-kitless
 
     docker exec isaac-lab-kitless \
         isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct \
@@ -1041,7 +983,7 @@ you need, and configure graphics access separately when rendering.
 .. note::
 
   Use an explicit published version tag for reproducible runs. The examples below use
-  ``3.0.0``; the corresponding kit-less image uses ``3.0.0-kitless``.
+  ``3.1.0``; the corresponding kit-less image uses ``3.1.0-kitless``.
 
 .. attention::
 
@@ -1071,7 +1013,7 @@ otherwise every start recompiles shaders:
      -v ~/docker/isaac-sim/logs:/root/.nvidia-omniverse/logs:rw \
      -v ~/docker/isaac-sim/data:/root/.local/share/ov/data:rw \
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
-     nvcr.io/nvidia/isaac-lab:3.0.0
+     nvcr.io/nvidia/isaac-lab:3.1.0
 
 The command above opens no windows: without a display, ``--viz newton`` runs
 headless. The ``viser`` and ``rerun`` visualizers serve a web page instead
@@ -1094,7 +1036,7 @@ server and pass the display into the container:
      -v ~/docker/isaac-sim/logs:/root/.nvidia-omniverse/logs:rw \
      -v ~/docker/isaac-sim/data:/root/.local/share/ov/data:rw \
      -v ~/docker/isaac-sim/documents:/root/Documents:rw \
-     nvcr.io/nvidia/isaac-lab:3.0.0
+     nvcr.io/nvidia/isaac-lab:3.1.0
 
 ``xhost +local:`` lets every local client use your display, not only the container; run
 ``xhost -local:`` on the host to revoke it when you are done.

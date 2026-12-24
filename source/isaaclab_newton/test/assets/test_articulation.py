@@ -1553,11 +1553,9 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
     """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
 
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
-    with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
-    the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
-    resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
-    workflow documented in
+    The live backend is Newton (depth-first, so its native view is the MJWarp order), and the request is
+    ``physx``/``body_ordering="physx"``. Cross-backend discovery must resolve the breadth-first PhysX order
+    and reorder the public joint/body axes to it. This is the headline workflow documented in
     ``docs/source/overview/core-concepts/physical-backends/joint_and_body_ordering.rst``.
 
     The same articulation also checks the MJWarp-order emulation used for cross-backend discovery and that
@@ -1984,7 +1982,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
       trigger before ``eval_jacobian``, ``eval_mass_matrix`` and the RNEA pass);
     * the link-origin Jacobian contract: ``J · q_dot`` must encode the link-origin twist
       ``v_origin = v_com - omega x (R · body_com_pos_b)``, which the IsaacLab task-space
-      controllers (IK / OSC / RMPFlow) rely on. Newton's ``eval_jacobian`` natively produces
+      controllers (IK / OSC) rely on. Newton's ``eval_jacobian`` natively produces
       COM-referenced rows, so the ground truth reads Newton's per-body twist directly from the
       ArticulationView state. The fixed island's links carry center-of-mass offsets.
     """

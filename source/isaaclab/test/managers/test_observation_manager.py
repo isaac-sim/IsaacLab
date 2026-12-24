@@ -12,6 +12,7 @@ from __future__ import annotations
 # pyright: reportPrivateUsage=none
 from collections import namedtuple
 from contextlib import nullcontext
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -23,6 +24,7 @@ from isaaclab.managers import (
     ObservationManager,
     ObservationTermCfg,
     RewardTermCfg,
+    SceneEntityCfg,
 )
 from isaaclab.utils import DelayBuffer, configclass, noise, tensor_processors, to_dict, update_from_dict, validate
 
@@ -266,6 +268,26 @@ def test_config_terms(setup_env):
 
     with pytest.raises(RuntimeError):
         ObservationManager(cfg, env)
+
+
+def test_disabled_noise_cannot_hide_a_later_joint_selection(setup_env, monkeypatch):
+    """A discarded noise config's ID can be reused by a later term's default scene entity."""
+    robot = SimpleNamespace(num_joints=3, find_joints=lambda *args, **kwargs: ([2, 0], ["c", "a"]))
+    env = SimpleNamespace(**setup_env._asdict(), scene={"robot": robot})
+
+    def joints(env, asset_cfg=SceneEntityCfg("robot", joint_names=["c", "a"])):
+        return torch.arange(3).expand(env.num_envs, -1)[:, asset_cfg.joint_ids]
+
+    # Model allocator reuse deterministically, without depending on Python's free list.
+    def recycled_id(value: object) -> int:
+        return -1 if isinstance(value, (noise.ConstantNoiseCfg, SceneEntityCfg)) else id(value)
+
+    monkeypatch.setattr("isaaclab.utils.configclass.id", recycled_id, raising=False)
+    group = ObservationGroupCfg(enable_corruption=False, concatenate_terms=False)
+    group.first = ObservationTermCfg(func=grilled_chicken, noise=noise.ConstantNoiseCfg())
+    group.selected = ObservationTermCfg(func=joints)
+    manager = ObservationManager({"policy": group}, env)
+    torch.testing.assert_close(manager.compute()["policy"]["selected"], torch.tensor([2, 0]).expand(env.num_envs, -1))
 
 
 def test_compute(setup_env):

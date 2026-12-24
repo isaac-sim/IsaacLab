@@ -3,6 +3,44 @@ Changelog
 
 .. towncrier release notes start
 
+16.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``OVRTXRenderer.update_lidar``. Use ``update_sensor_pose`` with the same lidar path,
+  positions, and orientations. For keyword calls, rename ``data_path=`` to ``render_data=``.
+
+
+15.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Removed the extra renderer step before the first camera or lidar capture when using legacy OVRTX with GPU transforms.
+
+
+15.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``OVRTXRenderer.update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+* Updated the OVRTX renderer to use ``SimulationContext.get_visualization_dt()``.
+
+Fixed
+^^^^^
+
+* Advanced OVRTX camera sensor clocks and temporal effects using elapsed physics simulation time.
+  Camera renderers sharing an engine now measure the first interval from engine creation and subsequent
+  intervals from the previous camera submission, independently of visualization.
+
+
 14.0.2 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~~
 

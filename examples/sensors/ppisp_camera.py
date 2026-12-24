@@ -60,7 +60,6 @@ parser.add_argument(
     default=None,
     help="Output image height. Defaults to preserving the selected USD RenderProduct aspect ratio.",
 )
-parser.add_argument("--disable_fabric", action="store_true", help="Disable Fabric API and use USD instead.")
 parser.add_argument(
     "--renderer",
     type=str,
@@ -166,7 +165,6 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
         dt=0.005,
         # The cameras are created after the scene is cloned, so request the visual-only shapes (the Gaussians).
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
-        use_fabric=not args_cli.disable_fabric,
     )
 
 

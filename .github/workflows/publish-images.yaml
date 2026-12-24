@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to build and publish (e.g. main, release/3.0.0)'
+        description: 'Branch to build and publish (e.g. main, release/3.1.0)'
         required: true
         type: string
 
@@ -123,8 +123,10 @@ jobs:
         docker_config=$(mktemp -d "$RUNNER_TEMP/docker.XXXXXXXX")
         echo "DOCKER_CONFIG=$docker_config" >> "$GITHUB_ENV"
         echo "BUILDX_CONFIG=$docker_config/buildx" >> "$GITHUB_ENV"
-        if [[ "${{ matrix.image.key }}" == "kitless" ]]; then
-          # Scope Buildx credentials to the output repository so the Ubuntu pull stays anonymous.
+        if [[ "${{ matrix.image.key }}" == "kitless" || "$isaacsim_image_name" == "nvcr.io/nvidia/isaac-sim" ]]; then
+          # Public Ubuntu and Isaac Sim pulls must stay anonymous: NGC can reject
+          # an organization-scoped push credential for a public repository.
+          # Private Isaac Sim bases still need the registry-wide login below.
           [[ "$isaaclab_image_name" =~ ^nvcr\.io/([a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*$ ]] || exit 1
           docker_config="$docker_config/buildx/config/$isaaclab_image_name"
         fi

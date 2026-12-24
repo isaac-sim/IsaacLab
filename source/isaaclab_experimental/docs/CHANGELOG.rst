@@ -3,6 +3,34 @@ Changelog
 
 .. towncrier release notes start
 
+5.2.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Replaced the ``isaaclab_experimental.mdp2.uses`` constructors with typed terms: terms defined with
+  :func:`~isaaclab_experimental.mdp2.typed_term`, such as ``mdp2.mdp.joint_pos_rel``, are called to construct their
+  uses, and ``mdp2.mdp.reset_joints`` takes the term's ``offset`` and ``scale`` ranges.
+
+
+5.2.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added config class roles and observation groups to :class:`~isaaclab_experimental.mdp2.TaskCfg`, converted by
+  :meth:`~isaaclab_experimental.mdp2.TaskCfg.to_task_cfg`, and use constructors in
+  :mod:`~isaaclab_experimental.mdp2.uses`.
+
+Fixed
+^^^^^
+
+* Fixed :data:`~isaaclab_experimental.mdp2.mdp.bad_orientation` missing upside-down roots on the Torch backend
+  when rounding pushed the projected gravity outside the domain of ``acos``.
+
+
 5.1.3 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~
 

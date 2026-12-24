@@ -3,6 +3,78 @@ Changelog
 
 .. towncrier release notes start
 
+40.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper``
+  for relative wrist commands and absolute finger positions on OVPhysX.
+
+Changed
+^^^^^^^
+
+* Moved ``GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg`` from ``stack_rmp_rel_env_cfg``
+  to ``stack_visuomotor_env_cfg``. The old import still works with a deprecation warning.
+* **Breaking:** Unset ``USE_RELATIVE_MODE`` for joint-position policies. XR wrist poses are not
+  joint targets. For keyboard or SpaceMouse control, use
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel``.
+* **Breaking:** G1 InspireFTP now runs on OVPhysX at 240 Hz with 12 physics steps per command,
+  preserving the 20 Hz control rate. Update physics-step callbacks that assumed 120 Hz.
+  Pink IK loads the packaged ``G1_inspire_kinematics.urdf`` for hand kinematics.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow``,
+  ``IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow``, ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow``,
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow``,
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor`` and
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow``.
+  Use the matching ``-IK-Rel`` tasks for new commands. Keep Isaac Lab 3.1 for RMPflow recordings.
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position`` stays.
+* **Breaking:** Removed ``SURFACE_GRIPPER_PHYSX_CFG``, the ``raise_if_surface_gripper_on_newton`` and ``raise_if_surface_gripper_on_gpu``
+  helpers, and the ``randomize_visual_texture_material`` stack event.
+
+
+39.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the contact sensors of the velocity tasks (ANYmal-B/C/D, A1, Asimov-1, Cassie, Digit, G1, Go2,
+  H1, H2, MicroDuck and Spot) and of the G1 and MicroDuck motion-tracking tasks to sense only the robot bodies with
+  colliders. The other bodies never reported a contact. Terms that read sensor bodies by name are unchanged; code that
+  indexes these sensors' buffers by position must look the bodies up by name with
+  :meth:`~isaaclab.sensors.ContactSensor.find_sensors`. The G1 motion-tracking self-collision force matrix also drops
+  the filter columns of the bodies without colliders, which were always zero.
+* **Breaking:** Removed ANYmal-D's ``undesired_contacts`` reward, and with it the ``Episode_Reward/undesired_contacts``
+  log entry, and Digit's rods from its ``undesired_contacts`` reward, which keeps penalizing the tarsus. The minimal
+  colliders of ANYmal-D leave its thighs without colliders, and Digit's rods have none, so these terms were always
+  zero.
+* Removed the explicit ``bilateral_solver_type="LLTBRCM"`` from the Kamino presets of the Ant, Cartpole, Four-bar Pole,
+  DR Legs and velocity tasks, since LLTBRCM is now the Kamino SCC default.
+* Changed the Kamino preset of ``Isaac-Pendulum-MARL-Direct`` from LLTB to LLTBRCM, the new Kamino SCC default.
+* Switched the H2 Sharpa apple pick-and-place and AGX Orin packing tasks to OVPhysX and
+  their three fisheye cameras to OVRTX. The front and wrist cameras follow their
+  mounting links throughout each rollout. Both tasks render the room scan as native
+  USD Gaussians so the background appears in every environment.
+
+Removed
+^^^^^^^
+
+* Removed the bundled Sharpa RJ45 and Rizon–Sharpa coffee demos pending an updated demo repository.
+  Pin a source checkout to a revision that includes them to reproduce earlier runs.
+
+Fixed
+^^^^^
+
+* Fixed the H2 Sharpa Pack AGX box floor and seating check so a device resting on the
+  table below the box no longer counts as packed.
+
+
 38.0.0 (2026-12-18)
 ~~~~~~~~~~~~~~~~~~~
 

@@ -23,9 +23,6 @@ from isaaclab_experimental.deprecated.utils.warp.kernels import compute_reset_sc
 
 from .manager_base import ManagerBase, ManagerTermBase
 
-# import omni.kit.app
-
-
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 

@@ -86,9 +86,6 @@ RUN uv venv --seed "${VIRTUAL_ENV}" \
       assert 'rerun-sdk' in names" \
  && test ! -e "${ISAACLAB_PATH}/_isaac_sim"
 
-# isaaclab.utils.assets parses apps/isaaclab.python.kit at import time to
-# resolve the Nucleus asset root, so apps/ is required even without Kit.
-COPY apps/ apps/
 COPY scripts/ scripts/
 COPY tools/ tools/
 COPY docs/licenses/ docs/licenses/

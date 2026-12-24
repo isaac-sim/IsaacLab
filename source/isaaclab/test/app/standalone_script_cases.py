@@ -194,7 +194,7 @@ class SmokeResult:
     fatal_patterns: tuple[str, ...] = ()
 
 
-# newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
+# newton ships the NVIDIA Ant model, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
 _CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 
@@ -227,11 +227,6 @@ OVERRIDES = {
     "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
     "examples/demos/nist.py": ScriptOverride(
         startup_timeout=600.0,
-        visualizers=(None, "newton"),
-    ),
-    "examples/sharpa_rj45.py": ScriptOverride(
-        startup_timeout=600.0,
-        fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton"),
     ),
     "examples/haply_teleoperation.py": ScriptOverride(
@@ -270,10 +265,6 @@ OVERRIDES = {
         fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton"),
         required_modules=("isaaclab_contrib",),
-    ),
-    "examples/demos/rizon_sharpa_coffee.py": ScriptOverride(
-        fixed_physics_backend="newton_coupler",
-        visualizers=(None, "newton"),
     ),
     "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
         args=("--viz", "none"),

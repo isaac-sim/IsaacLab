@@ -86,7 +86,6 @@ def _capture_at_heights(physics_cfg, heights_m: tuple[float, ...]) -> list[tuple
     sim_cfg = SimulationCfg(physics=physics_cfg, device=device)
     captures = []
     with build_simulation_context(device=device, sim_cfg=sim_cfg, add_ground_plane=True, add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
         InteractiveScene(_SceneCfg(num_envs=1, env_spacing=2.0), sim)
         camera = Camera(camera_cfg, sim)
         sim.reset()
@@ -104,6 +103,12 @@ def _capture_at_heights(physics_cfg, heights_m: tuple[float, ...]) -> list[tuple
             assert visible.numel() > 0, "No valid depth pixels; the camera sees no geometry."
             captures.append((camera.data.pos_w.torch.detach().float().cpu().clone(), visible.mean().item()))
 
+        # Read the new episode immediately. A queued frame from the last pose would still show the far plane.
+        camera.reset()
+        positions[:, 2] = heights_m[0]
+        camera.set_world_poses(positions, orientations, convention="opengl")
+        depth = camera.data.output["distance_to_camera"].torch
+        assert depth[torch.isfinite(depth)].float().mean().item() == pytest.approx(captures[0][1], rel=0.05)
         del camera
 
     return captures
@@ -137,7 +142,6 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
     """A Warp-rendered camera follows native OvPhysX transforms without requiring RTX rendering."""
     sim_cfg = SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=device, sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _SceneCfg(num_envs=1, env_spacing=2.0)
         scene_cfg.terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane")
         scene_cfg.cube.init_state.pos = (0.0, 0.0, CLOSE_M)
@@ -153,7 +157,6 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
         )
         scene = InteractiveScene(scene_cfg, sim)
         camera = scene["camera"]
-        sim.set_setting("/physics/fabricUpdateTransformations", False)
         sim.reset()
         camera.reset()
         cube = scene["cube"]
@@ -173,7 +176,7 @@ def test_physx_mounted_warp_camera_tracks_motion_and_state_writes(device):
             )
 
         # Match reset-event ordering: clear sensor state, then teleport the body, then read without a step.
-        camera.reset()
+        scene.reset()
         pose = torch.tensor([[0.0, 0.0, FAR_M, 0.0, 0.0, 0.0, 1.0]], device=device)
         cube.write_root_pose_to_sim_index(root_pose=pose)
         data = camera.data

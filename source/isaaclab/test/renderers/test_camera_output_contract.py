@@ -462,13 +462,13 @@ def test_newton_warp_wraps_requested_rgb_hdr_output():
     pytest.importorskip("isaaclab_newton")
     pytest.importorskip("newton")
     wp.init()
-    from isaaclab_newton.renderers.newton_warp_renderer import RenderData
+    from isaaclab_newton.renderers.newton_warp_renderer import NewtonCameraRenderData
 
     from isaaclab.utils.warp.proxy_array import ProxyArray
 
     fake_model = SimpleNamespace(world_count=2, device="cpu")
     camera_cfg = CameraCfg(width=4, height=3, prim_path="/World/Camera", spawn=_SPAWN)
-    render_data = RenderData(fake_model, SimpleNamespace(cfg=camera_cfg))
+    render_data = NewtonCameraRenderData(fake_model, SimpleNamespace(cfg=camera_cfg))
     hdr_proxy = ProxyArray(wp.zeros((2, 3, 4, 3), dtype=wp.float32, device="cpu"))
 
     render_data.set_outputs({str(RenderBufferKind.RGB_HDR): hdr_proxy})

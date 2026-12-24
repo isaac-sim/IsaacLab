@@ -15,6 +15,7 @@ import torch
 from prettytable import PrettyTable
 
 from ..utils import index_fill_
+from ..utils.configclass import config_items
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import EventTermCfg
 
@@ -200,7 +201,7 @@ class EventManager(ManagerBase):
         # the timeline PLAY callback may not have fired yet, so we resolve synchronously
         # note: skip for "prestartup" mode as those terms are handled in _prepare_terms
         # and scene entities don't exist yet
-        if mode != "prestartup" and not self._is_scene_entities_resolved:
+        if mode != "prestartup" and self._pending_terms is not None:
             self._resolve_terms_callback(None)
 
         if mode == "interval" and dt is None:
@@ -340,13 +341,7 @@ class EventManager(ManagerBase):
         self._reset_term_last_triggered_step_id: list[torch.Tensor] = list()
         self._reset_term_last_triggered_once: list[torch.Tensor] = list()
 
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-        # iterate over all the terms
-        for term_name, term_cfg in cfg_items:
+        for term_name, term_cfg in config_items(self.cfg):
             # check for non config
             if term_cfg is None:
                 continue

@@ -10,10 +10,13 @@ import inspect
 import re
 import sys
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import MISSING, Field, dataclass, field
+from enum import Enum
 from typing import Any, ClassVar, TypeVar, dataclass_transform
+
+import warp as wp
 
 from .dict import to_dict, update_from_dict
 from .string import ResolvableString
@@ -161,6 +164,104 @@ def clone(cfg: _ConfigT) -> _ConfigT:
         A new configuration of the same type, equivalent to ``cfg.copy()``.
     """
     return dataclasses.replace(cfg)
+
+
+_SCALARS = (str, int, float, bool, bytes, type(None), type(MISSING))
+
+
+def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
+    """Yield config children by field name, mapping key or sequence index.
+
+    Python and Warp routines are implementation references. Callable instances
+    can carry configuration just like other data objects.
+
+    Args:
+        cfg: A mapping, sequence, configuration object or leaf.
+
+    Returns:
+        An iterable of key-value pairs. Leaves have no children.
+    """
+    if type(cfg) in _SCALARS:
+        return ()
+    if isinstance(cfg, (list, tuple)):
+        return enumerate(cfg)
+    if isinstance(cfg, Mapping):
+        return cfg.items()
+    if not hasattr(cfg, "__dict__"):
+        if dataclasses.is_dataclass(cfg) and not isinstance(cfg, type):
+            return ((f.name, getattr(cfg, f.name)) for f in dataclasses.fields(cfg))
+        return ()
+    if isinstance(cfg, (type, types.ModuleType, Enum, wp.Function, wp.Kernel)) or (
+        callable(cfg) and inspect.isroutine(cfg)
+    ):
+        return ()
+    declared = getattr(type(cfg), "__dataclass_fields__", ())
+    return ((k, v) for k, v in vars(cfg).items() if not k.startswith("_") or k in declared)
+
+
+def walk_config(
+    cfg: Any,
+    path: str = "",
+    *,
+    children: Callable[[Any], Iterable[tuple[Any, Any]]] = config_items,
+    every_path: bool = False,
+) -> Iterable[tuple[str, Any]]:
+    """Yield (path, value) pairs children first, skipping references back to ancestors.
+
+    Args:
+        cfg: Root configuration.
+        path: Path of the root.
+        children: Select the fields owned by the caller.
+        every_path: Follow every path to shared objects. By default each object is visited once.
+
+    Returns:
+        An iterable of paths and values, including scalar leaves at each occurrence.
+    """
+    visited = set()
+
+    def visit(node: Any, path: str) -> Iterable[tuple[str, Any]]:
+        key = id(node)
+        if key in visited:
+            return
+        visited.add(key)
+        sequence = isinstance(node, (list, tuple))
+        for name, child in children(node):
+            if sequence:
+                child_path = f"{path}[{name}]"
+            else:
+                child_path = f"{path}.{name}" if path else str(name)
+            if type(child) in _SCALARS:
+                yield child_path, child
+            else:
+                yield from visit(child, child_path)
+        if every_path:
+            visited.remove(key)
+        yield path, node
+
+    return visit(cfg, path)
+
+
+def map_config_children(cfg: Any, transform: Callable[[Any, Any], Any]) -> Any:
+    """Replace changed children in place, rebuilding tuples only on change.
+
+    Args:
+        cfg: Configuration or container to update.
+        transform: Function accepting a child value and its key.
+
+    Returns:
+        The updated object or a replacement tuple.
+    """
+    if isinstance(cfg, tuple):
+        values = tuple(transform(value, i) for i, value in enumerate(cfg))
+        return cfg if all(a is b for a, b in zip(cfg, values)) else values
+    for name, value in config_items(cfg):
+        replacement = transform(value, name)
+        if replacement is not value:
+            if isinstance(cfg, (Mapping, list)):
+                cfg[name] = replacement
+            else:
+                setattr(cfg, name, replacement)
+    return cfg
 
 
 def validate(cfg: Any) -> Any:
@@ -339,100 +440,37 @@ def _add_annotation_types(cls):
     cls.__annotations__ = hints
 
 
-def _validate(
-    obj: object,
-    prefix: str = "",
-    _custom_validators: list[Callable[[], None]] | None = None,
-    _visited: set[int] | None = None,
-) -> list[str]:
-    """Check the validity of configclass object.
+def _validate(obj: object, prefix: str = "") -> list[str]:
+    """Report the first path to each incomplete object before running hooks children first.
 
-    This function checks if the object is a valid configclass object. A valid configclass object contains no MISSING
-    entries. Additionally, ``validate_config`` hooks are called on the root object and every nested configclass to
-    perform domain-specific validation.
-
-    Subclasses can define ``validate_config(self)`` to add custom checks::
-
-        @configclass
-        class MyEnvCfg(ManagerBasedEnvCfg):
-            def validate_config(self):
-                if self.some_field == "bad":
-                    raise ValueError("some_field cannot be 'bad'.")
-
-    Args:
-        obj: The object to check.
-        prefix: The prefix to add to the missing fields. Defaults to ''.
-        _custom_validators: Internal post-order accumulator for custom validation hooks.
-        _visited: Internal ids of the objects already traversed, so that objects that refer back to themselves,
-            such as the module of a Warp function held by a config, are entered once.
-
-    Returns:
-        A list of missing fields.
-
-    Raises:
-        TypeError: When the object is not a valid configuration object.
+    A nonempty prefix requests a list of qualified missing paths without running hooks.
     """
-    missing_fields = []
-    is_root = _custom_validators is None and prefix == ""
-    if _custom_validators is None:
-        _custom_validators = []
-    if _visited is None:
-        _visited = set()
 
-    if type(obj).__name__ == "MeshConverterCfg":
-        return missing_fields
+    def children(node: Any) -> Iterable[tuple[Any, Any]]:
+        if isinstance(node, type):
+            return ((name, value) for name, value in vars(node).items() if not name.startswith("__"))
+        return config_items(node)
 
-    if type(obj) is type(MISSING):
-        missing_fields.append(prefix)
-        return missing_fields
-    elif isinstance(obj, (list, tuple)):
-        for index, item in enumerate(obj):
-            current_path = f"{prefix}[{index}]"
-            missing_fields.extend(
-                _validate(item, prefix=current_path, _custom_validators=_custom_validators, _visited=_visited)
-            )
-        return missing_fields
-    elif isinstance(obj, dict):
-        # Convert any non-string keys to strings to allow validation of dict with non-string keys
-        if any(not isinstance(key, str) for key in obj.keys()):
-            obj_dict = {str(key): value for key, value in obj.items()}
-        else:
-            obj_dict = obj
-    elif hasattr(obj, "__dict__"):
-        if id(obj) in _visited:
-            return missing_fields
-        _visited.add(id(obj))
-        obj_dict = obj.__dict__
-    else:
-        return missing_fields
+    missing = []
+    validators = []
+    for path, node in walk_config(obj, prefix, children=children):
+        if type(node) is type(MISSING):
+            missing.append(path)
+        elif getattr(type(node), "validate", None) is _validate:
+            hook = getattr(node, "validate_config", None)
+            if callable(hook):
+                validators.append(hook)
 
-    for key, value in obj_dict.items():
-        # disregard builtin attributes
-        if key.startswith("__"):
-            continue
-        current_path = f"{prefix}.{key}" if prefix else key
-        missing_fields.extend(
-            _validate(value, prefix=current_path, _custom_validators=_custom_validators, _visited=_visited)
+    if prefix:
+        return missing
+    if missing:
+        paths = "\n".join(f"  - {path}" for path in missing)
+        raise TypeError(
+            f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
         )
-
-    # Collect hooks in post-order so nested configs validate before their owners.
-    # Arbitrary nested objects are traversed for missing fields but do not participate in this protocol.
-    if is_root or getattr(type(obj), "validate", None) is _validate:
-        custom_validate = getattr(obj, "validate_config", None)
-        if callable(custom_validate):
-            _custom_validators.append(custom_validate)
-
-    # raise an error only once at the top-level call
-    if is_root:
-        if missing_fields:
-            formatted_message = "\n".join(f"  - {field}" for field in missing_fields)
-            raise TypeError(
-                f"Missing values detected in object {obj.__class__.__name__} for the following"
-                f" fields:\n{formatted_message}\n"
-            )
-        for custom_validate in _custom_validators:
-            custom_validate()
-    return missing_fields
+    for hook in validators:
+        hook()
+    return []
 
 
 def _process_mutable_types(cls):
@@ -587,7 +625,7 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
     if hints is not None and key in hints:
         return True
     # skip functions bounded to class
-    if callable(value):
+    if inspect.isroutine(value) or isinstance(value, type):
         # FIXME: This doesn't yet work for static methods because they are essentially seen as function types.
         # check for class methods
         if isinstance(value, types.MethodType):

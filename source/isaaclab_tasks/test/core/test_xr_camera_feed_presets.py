@@ -74,7 +74,6 @@ def test_fixed_base_g1_wrist_cameras_and_policy_images_are_opt_in(selection):
         assert (getattr(cfg.scene, name) is not None) is rgb
     for name in ("robot_pov_cam", "left_wrist_cam", "right_wrist_cam"):
         assert hasattr(cfg.observations.policy, name) is rgb
-    assert cfg.num_rerenders_on_reset == (3 if rgb else 0)
     assert cfg.scene.robot.spawn.fix_root_link is True
     assert [feed.camera_name for feed in cfg.isaac_teleop.xr_camera_feeds] == cameras
     assert [feed.max_update_hz for feed in cfg.isaac_teleop.xr_camera_feeds] == [20.0, 10.0, 10.0][: len(cameras)]

@@ -330,12 +330,6 @@ class SensorBase(ABC):
         # sensor is freed.
         physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10, owner=self)
         physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10, owner=self)
-        # Optional: prim deletion (only supported by the Kit PhysX backend; OVPhysX does not expose
-        # ``IsaacEvents``).
-        if physics_mgr.backend_name == "physx":
-            from isaaclab_isaacsim.physics import IsaacEvents  # noqa: PLC0415
-
-            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION, owner=self)
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.
@@ -353,19 +347,6 @@ class SensorBase(ABC):
         """Invalidates the scene elements."""
         self._is_initialized = False
         self._clear_debug_vis_callback()
-
-    def _on_prim_deletion(self, event) -> None:
-        """Invalidates and deletes the callbacks when the prim is deleted.
-
-        Args:
-            event: The prim deletion event containing the prim path in payload.
-
-        Note:
-            This function is called when the prim is deleted.
-        """
-        prim_path = event.payload["prim_path"]
-        if prim_path == "/" or sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path):
-            self._clear_callbacks()
 
     def _clear_callbacks(self) -> None:
         """Ends every registration of this sensor."""
