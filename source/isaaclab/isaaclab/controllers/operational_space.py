@@ -383,8 +383,9 @@ class OperationalSpaceController:
                 (``num_envs``, 7), which contains the position and quaternion ``(x, y, z, w)``. Defaults to ``None``.
             current_ee_vel_b: The current end-effector velocity in root frame. It is a tensor of shape
                 (``num_envs``, 6), which contains the linear and angular velocities. Defaults to None.
-            current_ee_force_b: The current external force on the end-effector in root frame. It is a tensor of
-                shape (``num_envs``, 3), which contains the linear force. Defaults to ``None``.
+            current_ee_force_b: The contact force [N] that the end-effector exerts on its surroundings, expressed in
+                root frame. This is the force that the wrench command sets; a contact sensor on the end-effector body
+                reports the opposite force. It is a tensor of shape (``num_envs``, 3). Defaults to ``None``.
             mass_matrix: The joint-space mass/inertia matrix. It is a tensor of shape (``num_envs``, ``num_DoF``,
                 ``num_DoF``). Defaults to ``None``.
             gravity: The joint-space gravity vector. It is a tensor of shape (``num_envs``, ``num_DoF``). Defaults

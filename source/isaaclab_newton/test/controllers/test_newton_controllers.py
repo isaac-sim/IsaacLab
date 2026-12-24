@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Newton model-free controllers and the task-space Jacobian supplied to them."""
+"""Newton model-free controllers and the task-space Jacobian and contact force supplied to them."""
 
 from __future__ import annotations
 
@@ -20,7 +20,12 @@ from isaaclab_newton.controllers import (
     NewtonOperationalSpaceController,
     NewtonOperationalSpaceControllerCfg,
 )
-from isaaclab_newton.envs.mdp.actions.newton_task_space_actions import _NewtonTaskSpaceAction
+from isaaclab_newton.envs.mdp.actions import newton_task_space_actions
+from isaaclab_newton.envs.mdp.actions.newton_task_space_actions import (
+    NewtonOperationalSpaceControllerAction,
+    _NewtonTaskSpaceAction,
+)
+from isaaclab_newton.envs.mdp.actions.newton_task_space_actions_cfg import NewtonOperationalSpaceControllerActionCfg
 
 from isaaclab.utils import math as math_utils
 
@@ -170,3 +175,57 @@ def test_operational_space_matches_pd_law():
     wrench = torch.tensor(kp) * error - torch.tensor(kd) * vel
     expected = (jacobian.mT @ wrench.unsqueeze(-1)).squeeze(-1) + gravity
     torch.testing.assert_close(efforts, expected, rtol=1e-4, atol=1e-3)
+
+
+def test_operational_space_action_force_feedback_uses_exerted_force(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The contact sensor reports the force on the end-effector, opposite to the force that the command sets."""
+    torch.manual_seed(0)
+    # The root is yawed by 90 degrees and the joints translate along the world axes, so the efforts are world forces.
+    root_quat_w = torch.tensor([[0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)]]).repeat(_NUM_ENVS, 1)
+    force_b = 10.0 * _rand(_NUM_ENVS, 3)
+    force_w = math_utils.quat_apply(root_quat_w, force_b)
+    # The end-effector exerts half of the commanded force.
+    reading = SimpleNamespace(net_normal_forces_w=SimpleNamespace(torch=-0.5 * force_w[:, None]))
+    sensor = SimpleNamespace(is_initialized=True, update=lambda _dt: None, data=reading)
+    monkeypatch.setattr(newton_task_space_actions, "ContactSensor", lambda _cfg, _sim: sensor)
+    data = dict(
+        root_pos_w=torch.zeros(_NUM_ENVS, 3),
+        root_quat_w=root_quat_w,
+        root_link_vel_w=torch.zeros(_NUM_ENVS, 6),
+        body_pos_w=torch.zeros(_NUM_ENVS, 2, 3),
+        body_quat_w=torch.tensor([0.0, 0.0, 0.0, 1.0]).repeat(_NUM_ENVS, 2, 1),
+        body_link_vel_w=torch.zeros(_NUM_ENVS, 2, 6),
+        body_link_jacobian_w=torch.eye(6, 3).repeat(_NUM_ENVS, 1, 1, 1),
+    )
+    written = {}
+    robot = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Robot"),
+        data=SimpleNamespace(**{name: SimpleNamespace(torch=value) for name, value in data.items()}),
+        num_joints=3,
+        num_base_dofs=0,
+        is_fixed_base=True,
+        find_joints=lambda _names: ([0, 1, 2], ["x", "y", "z"]),
+        find_bodies=lambda _name: ([1], ["tool"]),
+        set_joint_effort_target_index=lambda target, joint_ids: written.update(target=target),
+    )
+    env = SimpleNamespace(num_envs=_NUM_ENVS, device=_DEVICE, physics_dt=0.01, scene={"robot": robot}, sim=None)
+    controller_cfg = NewtonOperationalSpaceControllerCfg(
+        motion_stiffness=0.0,
+        motion_damping=0.0,
+        use_inertia_decoupling=False,
+        use_gravity_compensation=False,
+        use_wrench_feedforward=True,
+        use_wrench_feedback=True,
+        wrench_selection_axes=(1.0,) * 6,
+        wrench_stiffness=0.5,
+    )
+    cfg = NewtonOperationalSpaceControllerActionCfg(
+        asset_name="robot", joint_names=[".*"], body_name="tool", controller=controller_cfg
+    )
+    action = NewtonOperationalSpaceControllerAction(cfg, env)
+
+    action.process_actions(torch.cat((_pose(torch.zeros(_NUM_ENVS, 3)), force_b, torch.zeros(_NUM_ENVS, 3)), dim=-1))
+    action.apply_actions()
+
+    # F + 0.5 * (F - F / 2)
+    torch.testing.assert_close(written["target"], 1.25 * force_w)

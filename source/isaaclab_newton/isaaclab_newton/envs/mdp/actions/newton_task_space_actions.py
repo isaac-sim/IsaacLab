@@ -318,7 +318,8 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         ee_wrench = None
         if self._contact_sensor is not None:
             self._contact_sensor.update(self._physics_dt)
-            force_w = self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]
+            # The sensor reports the force acting on the body; the controller expects the force that the body exerts.
+            force_w = -self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]
             self._ee_wrench_b[:, :3] = math_utils.quat_apply_inverse(data.root_quat_w.torch, force_w)
             self._ee_wrench_b[:, 3:] = ee_wrench_des[:, 3:]
             ee_wrench = self._ee_wrench_b
