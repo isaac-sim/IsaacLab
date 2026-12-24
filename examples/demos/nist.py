@@ -585,7 +585,7 @@ def main() -> None:
     parser.add_argument(
         "--physics", default="newton_mjwarp", choices=["newton_mjwarp", "newton_steel"], help="Physics backend."
     )
-    add_launcher_args(parser, visualizer_choices=["newton", "newton_gl", "newton_rtx"])
+    add_launcher_args(parser)
     args = parser.parse_args()
     if args.num_envs < 1:
         parser.error("num_envs must be positive.")

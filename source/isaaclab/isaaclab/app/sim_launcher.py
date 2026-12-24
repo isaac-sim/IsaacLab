@@ -50,7 +50,7 @@ class SimulationLauncher:
         """Stop the service."""
 
 
-def add_launcher_args(parser: argparse.ArgumentParser, *, visualizer_choices: list[str] | None = None) -> None:
+def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     """Add the simulation-launcher options to *parser*.
 
     The device, logging, reproducibility and visualizer options are defined here.
@@ -65,7 +65,6 @@ def add_launcher_args(parser: argparse.ArgumentParser, *, visualizer_choices: li
 
     Args:
         parser: Argument parser to extend.
-        visualizer_choices: Restrict the script to one of these viewers. Omit to allow comma-separated viewers.
     """
     arg_group = parser.add_argument_group(
         "launcher arguments",
@@ -83,11 +82,9 @@ def add_launcher_args(parser: argparse.ArgumentParser, *, visualizer_choices: li
     arg_group.add_argument(
         "--visualizer",
         "--viz",
-        choices=visualizer_choices,
-        nargs=1 if visualizer_choices is not None else None,
-        type=str if visualizer_choices is not None else lambda value: value.split(","),
+        type=lambda value: value.split(","),
         default=[],
-        help="Select a viewer. Omit to run without a GUI.",
+        help="Select viewers (comma-separated). Omit to run without a GUI.",
     )
     arg_group.add_argument(
         "--verbose",

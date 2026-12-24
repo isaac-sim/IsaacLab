@@ -15,9 +15,12 @@ import math
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
-parser = argparse.ArgumentParser(description="Newton block-and-tackle viewer dragging demo.")
+parser = argparse.ArgumentParser(
+    conflict_handler="resolve", description="Newton block-and-tackle viewer dragging demo."
+)
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-add_launcher_args(parser, visualizer_choices=["newton", "newton_gl", "newton_rtx"])
+add_launcher_args(parser)
+parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl", "newton_rtx"], nargs=1, default=[])
 args_cli = parser.parse_args()
 
 import newton

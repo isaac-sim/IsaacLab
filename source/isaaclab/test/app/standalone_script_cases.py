@@ -225,7 +225,7 @@ OVERRIDES = {
     ),
     # Cold Newton/MJWarp compilation can consume most of the default five-minute budget.
     "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
-    "examples/demos/nist.py": ScriptOverride(startup_timeout=600.0),
+    "examples/demos/nist.py": ScriptOverride(startup_timeout=600.0, visualizers=(None, "newton")),
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
@@ -672,16 +672,12 @@ def _has_main_guard(tree: ast.AST) -> bool:
 
 
 def _literal_cli_options(tree: ast.AST) -> dict[str, tuple[str, ...]]:
-    """Collect literal parser options and launcher viewer choices from an AST."""
+    """Collect literal ``argparse.add_argument`` options and choices from an AST."""
     options = {}
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
-        if isinstance(node.func, ast.Name) and node.func.id == "add_launcher_args":
-            for keyword in node.keywords:
-                if keyword.arg == "visualizer_choices":
-                    options["--visualizer"] = tuple(ast.literal_eval(keyword.value))
-        if not isinstance(node.func, ast.Attribute) or node.func.attr != "add_argument" or not node.args:
+        if node.func.attr != "add_argument" or not node.args:
             continue
         option = node.args[0]
         if (
