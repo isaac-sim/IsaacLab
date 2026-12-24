@@ -572,10 +572,6 @@ class InteractiveScene:
                 all environment instances are reset.
             is_relative: If set to True, the state is considered relative to the environment origins.
                 Defaults to False.
-
-        .. note::
-            Rigid object collections that are not part of the state, such as in datasets recorded before
-            :meth:`get_state` returned them, are left unchanged.
         """
         # resolve env_ids
         if env_ids is None:
@@ -627,11 +623,8 @@ class InteractiveScene:
             rigid_object.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
             rigid_object.write_root_velocity_to_sim_index(root_velocity=root_velocity, env_ids=env_ids)
         # rigid object collections
-        collection_states = state.get("rigid_object_collection", {})
         for asset_name, rigid_object_collection in self._rigid_object_collections.items():
-            if asset_name not in collection_states:
-                continue
-            asset_state = collection_states[asset_name]
+            asset_state = state["rigid_object_collection"][asset_name]
             body_pose = asset_state["body_pose"].clone().to(self.device)
             if is_relative:
                 body_pose[..., :3] += self.env_origins[env_ids, None, :]

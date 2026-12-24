@@ -332,11 +332,6 @@ def test_scene_state_restores_collection(device: str) -> None:
             scene.update(sim.cfg.dt)
         moved_pose, moved_velocity = data.body_pose_w.torch.clone(), data.body_vel_w.torch.clone()
 
-        # A state recorded without collections leaves them alone.
-        older_state = {name: assets for name, assets in state.items() if name != "rigid_object_collection"}
-        scene.reset_to(older_state, is_relative=True)
-        torch.testing.assert_close(data.body_pose_w.torch, moved_pose)
-
         # Environment 1 takes over the state recorded in environment 0.
         collection_state = {name: value[:1] for name, value in state["rigid_object_collection"]["collection"].items()}
         env_ids = torch.tensor([1], device=device)
