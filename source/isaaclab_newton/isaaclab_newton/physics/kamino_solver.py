@@ -37,10 +37,12 @@ class KaminoSolver(NewtonSolver):
         )
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverKamino:
-        """Construct Kamino, capping contacts per world; the FK solver requires one articulation per environment.
+        """Construct Kamino; the FK solver requires one articulation per environment.
 
         Unless :attr:`~_KaminoSolverCfgBase.use_fk_solver` chose explicitly, the FK solver is enabled for
-        loop-closing articulations.
+        loop-closing articulations. An integer :attr:`~_KaminoSolverCfgBase.max_contacts_per_world` also sizes
+        the collision pipeline: ``model.rigid_contact_max`` must hold the capacities of all worlds, and is set to
+        their sum when unset.
         """
         cfg = self.cfg
         if cfg.use_fk_solver is None:
@@ -49,19 +51,26 @@ class KaminoSolver(NewtonSolver):
             # Loop-closing joints are stored after an articulation's tree joints.
             loop_closing = loop_closing and bool((start.numpy()[1:] > end.numpy()).any())
             cfg = cfg.replace(use_fk_solver=loop_closing)
-        if cfg.max_contacts_per_world is not None:
-            contact_max = int(cfg.max_contacts_per_world) * model.world_count
-            if model.rigid_contact_max is not None and model.rigid_contact_max != contact_max:
+        # Validate the config before sizing the model, so that a rejected config leaves the model unchanged.
+        solver_config = cfg.to_solver_config()
+
+        # Size the pipeline for an explicit capacity; Kamino reads its per-world capacity from the config.
+        capacity = cfg.max_contacts_per_world
+        if capacity is not None and not isinstance(capacity, str):
+            contact_max = int(capacity) * model.world_count
+            if model.rigid_contact_max is None:
+                model.rigid_contact_max = contact_max
+            elif model.rigid_contact_max < contact_max:
                 raise ValueError(
-                    f"Kamino max_contacts_per_world requests {contact_max} contacts, but the model already"
-                    f" requests {model.rigid_contact_max}. Set one consistent contact capacity."
+                    f"Kamino max_contacts_per_world requests {contact_max} contacts, but the collision pipeline"
+                    f" only holds {model.rigid_contact_max}. Raise the pipeline capacity or lower"
+                    " max_contacts_per_world."
                 )
-            model.rigid_contact_max = contact_max
             logger.info(
-                "[KAMINO] Capping rigid_contact_max to %d (%d/world * %d worlds)",
-                model.rigid_contact_max,
-                cfg.max_contacts_per_world,
+                "[KAMINO] max_contacts_per_world=%d over %d worlds, rigid_contact_max=%d",
+                capacity,
                 model.world_count,
+                model.rigid_contact_max,
             )
         if cfg.use_fk_solver and model.articulation_count != model.world_count:
             raise RuntimeError(
@@ -71,7 +80,7 @@ class KaminoSolver(NewtonSolver):
             )
         # Moreau detects contacts at the mid-point of every step, so Kamino owns and drives the pipeline.
         pipeline = CollisionPipeline(model, **self.collision_args) if cfg.integrator == "moreau" else None
-        return self.solver_class(model, cfg.to_solver_config(), collision_pipeline=pipeline)
+        return self.solver_class(model, solver_config, collision_pipeline=pipeline)
 
     def init_state(self, state: State) -> None:
         """Initialize the output state's persistent Kamino buffers; FK initializes the input state."""

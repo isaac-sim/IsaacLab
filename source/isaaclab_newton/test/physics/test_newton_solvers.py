@@ -395,7 +395,15 @@ def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
     assert newton_cfg.dynamics_solver == "padmm"
     _assert_forwarded(newton_cfg.padmm, _KAMINO_PADMM_FIELD_VALUES)
     _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[1:])
-    assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type", "max_contacts_per_world"))
+    assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type"))
+    assert newton_cfg.max_contacts_per_world == 32
+
+
+@pytest.mark.parametrize("capacity", [None, 0, "upper_bound"])
+def test_kamino_cfg_forwards_max_contacts_per_world(capacity: int | str | None) -> None:
+    """An explicit contact capacity reaches Newton; ``None`` keeps Newton's per-world estimate."""
+    newton_cfg = KaminoSCCSolverCfg(max_contacts_per_world=capacity).to_solver_config()
+    assert newton_cfg.max_contacts_per_world == ("estimate" if capacity is None else capacity)
 
 
 def test_kamino_scc_cfg_forwards_its_fields():
