@@ -215,6 +215,7 @@ Guidelines for modifications:
 * Richard Schmitt
 * RinZ27
 * Ritvik Singh
+* Rohith
 * Rosario Scalise
 * Ruben D'Sa
 * Ruben Grandia

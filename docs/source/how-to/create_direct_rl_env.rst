@@ -307,6 +307,76 @@ to specify an additive Gaussian distribution that adds the sampled noise to the 
     action_noise_model: GaussianNoiseCfg = GaussianNoiseCfg(mean=0.0, std=0.05, operation="add")
 
 
+Evaluating a Policy with Observation Faults
+-------------------------------------------
+
+How much return does a cartpole policy lose if the pole angle reading freezes for half a second?
+Run the same deterministic, feedforward ``policy`` with the same seed twice. The nominal run uses an
+empty fault list. The second run holds the pole angle (column 1) at its step 60 reading for 30 policy
+steps. Cartpole runs at 60 policy steps per second and the reset observation is step 0.
+
+.. code-block:: python
+
+   import gymnasium as gym
+   import torch
+   from isaaclab.app import launch_simulation
+   from isaaclab.utils import clone
+   from isaaclab.utils.faults import FaultModelCfg, FaultSpecCfg
+   from isaaclab_tasks.utils import resolve_task_config
+
+   task = "Isaac-Cartpole-Direct"
+   cfg, _ = resolve_task_config(task, "", play_mode=True, overrides=[])
+   cfg.seed = 42
+   freeze = FaultSpecCfg(kind="freeze", index_range=(1, 2), onset=60, duration=30)
+   first_returns = {}
+   with launch_simulation(cfg):
+       for name, faults in [("nominal", []), ("frozen", [freeze])]:
+           run_cfg = clone(cfg)
+           run_cfg.observation_fault_model = FaultModelCfg(faults=faults)
+           run_cfg.log_dir = f"logs/{name}"
+           with gym.make(task, cfg=run_cfg) as env, torch.inference_mode():
+               obs, _ = env.reset(seed=cfg.seed)
+               returns = torch.zeros(env.unwrapped.num_envs, device=env.unwrapped.device)
+               alive = torch.ones_like(returns, dtype=torch.bool)
+               exposure = torch.zeros_like(returns, dtype=torch.int32)
+               for _ in range(env.unwrapped.max_episode_length):
+                   if faults:
+                       exposure += alive & env.unwrapped.observation_fault_model.active[:, 0]
+                   obs, reward, terminated, truncated, _ = env.step(policy(obs["policy"]))
+                   returns += reward * alive
+                   alive &= ~(terminated | truncated)
+               first_returns[name] = returns
+               print(name, returns.mean().item())
+               if faults:
+                   none = (exposure == 0).sum().item()
+                   full = (exposure == freeze.duration).sum().item()
+                   print("No, partial, full exposure", none, exposure.numel() - none - full, full)
+   print("Mean paired change", (first_returns["frozen"] - first_returns["nominal"]).mean().item())
+
+The mask counts only the first episode in each environment, including its final reward.
+Count exposure just before calling the policy. After a reset, ``active`` describes the next
+episode. Report how many first episodes saw zero, 1–29 or all 30 frozen readings. Keep every
+pair in the mean, including episodes that ended before step 60.
+
+Faults apply in list order after noise to the floating-point ``policy`` tensor, including the
+terminal observation in ``extras["final_obs"]`` when enabled. Critic observations stay unchanged.
+Terminal capture reuses frozen readings without starting a freeze in a continuing environment.
+Inspect ``env.unwrapped.observation_fault_model.active`` during the rollout to see which faults are
+active in each environment without passing that information to the policy. The model's
+``episode_count``, ``onset`` and ``duration`` properties return independent snapshots.
+
+For ``bias_drift``, the bias grows linearly by a fixed, signed ``magnitude`` per control step.
+For example, a magnitude of 0.1 adds 0.1 at onset, then 0.2 and 0.3 on the next two steps.
+Only the timing can be random. A persistent drift continues to grow until reset.
+
+For intermittent faults, use inclusive ranges such as ``onset=(30, 90)`` and ``duration=(10, 30)``.
+The seed, environment ID and episode number determine each draw, so resetting other environments
+does not change it. Setting ``log_dir`` writes the specification and one record per nonempty reset
+batch to ``observation_faults.jsonl``. In the nominal run, each reset record lists the environments
+that reset, their episode numbers and empty timing lists. Recording copies data to the host at reset.
+Each record's ``restart`` count starts at zero for a new model and increases on every explicit
+``env.reset(seed=...)``. Reusing the same seed reproduces the schedules with a distinct restart
+number. Ordinary resets leave that number unchanged.
 
 
 In this tutorial, we learnt how to create a direct workflow task environment for reinforcement learning. We declared
