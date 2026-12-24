@@ -11,16 +11,13 @@ import argparse
 import logging
 import os
 import sys
-import traceback
-import warnings
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import Any
 
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -34,7 +31,7 @@ from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.configclass import map_config_children
-from ..utils.device import set_cuda_device
+from ..utils.device import resolve_device, set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
@@ -44,12 +41,8 @@ from ..visualizers.visualizer_cfg import (
     migrate_visualizer_cfgs,
 )
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
-from .settings_manager import get_settings_manager
 
 logger = logging.getLogger(__name__)
-
-_KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
-"""Launcher for Kit needs that no config names, e.g. ``require_kit``."""
 
 
 class SimulationLauncher:
@@ -61,9 +54,6 @@ class SimulationLauncher:
     :func:`validate_launch`, does not import launchers.
     """
 
-    device: str | None = None
-    """Simulation device chosen by the runtime, or None to keep the config's device."""
-
     def __init__(self, launcher_args: argparse.Namespace | dict | None = None):
         """Start the runtime.
 
@@ -71,12 +61,8 @@ class SimulationLauncher:
             launcher_args: Parsed launcher arguments.
         """
 
-    def close(self, exit_code: int = 0) -> None:
-        """Stop the runtime.
-
-        Args:
-            exit_code: Exit status of the simulation, for runtimes that end the process.
-        """
+    def close(self) -> None:
+        """Stop the runtime."""
 
     @staticmethod
     def resolve_configs(configs: tuple[Any, ...]) -> None:
@@ -95,8 +81,7 @@ class SimulationLauncher:
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     """Add the simulation-launcher options to *parser*.
 
-    The device, logging, reproducibility and visualizer options are defined here. The Kit launcher adds its own
-    options, such as ``--kit_args``.
+    The device, logging, reproducibility and visualizer options are defined here.
 
     * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
     * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
@@ -151,35 +136,6 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         default=argparse.SUPPRESS,
         help="Caps how many environments the visualizers show.",
     )
-    string_to_callable(_KIT_LAUNCHER).add_launcher_args(parser)
-
-
-def fuse_kit_args(argv: list[str]) -> list[str]:
-    """Fuse ``["--kit_args", "<option-like value>"]`` pairs into single ``--kit_args=<value>`` tokens.
-
-    Argparse rejects a value token that itself looks like an option (starts with ``-`` and contains
-    no space) with "expected one argument", and Kit arguments always start with ``--``. Fusing the
-    pair into the ``=``-attached form before parsing makes the documented space-separated form work
-    for a single Kit argument. All other forms pass through unchanged.
-
-    Args:
-        argv: Command-line tokens, excluding the program name.
-
-    Returns:
-        Tokens with any affected pair replaced by one fused token.
-    """
-    fused: list[str] = []
-    index = 0
-    while index < len(argv):
-        token = argv[index]
-        next_token = argv[index + 1] if index + 1 < len(argv) else None
-        if token == "--kit_args" and next_token is not None and next_token.startswith("-") and " " not in next_token:
-            fused.append(f"--kit_args={next_token}")
-            index += 2
-        else:
-            fused.append(token)
-            index += 1
-    return fused
 
 
 def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:
@@ -222,17 +178,9 @@ def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     return bool(backend.rtx_camera)
 
 
-def _declare_viewer_camera(
-    scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg
-) -> tuple[str, VisualizerCfg, tuple[int, int], bool]:
-    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene.
-
-    Returns:
-        The camera name, the visualizer, and the window size and ``streaming_view`` it declared, which a Kit run
-        restores when it drops the camera.
-    """
+def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
+    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene."""
     name = f"viewer_camera_{viewer_index}_rtx"
-    declared = (visualizer.window.size, visualizer.streaming_view)
     # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
     visualizer.window.size = visualizer.window.fit_to_display()
     width, height = visualizer.window.size
@@ -252,12 +200,11 @@ def _declare_viewer_camera(
     )  # fmt: skip
     visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     visualizer.backend.rtx_camera_path = f"/World/{name}"
-    return name, visualizer, *declared
 
 
 def validate_launch(  # noqa: C901
     cfg, launcher_args: argparse.Namespace | dict | None = None
-) -> tuple[tuple[Any, ...], tuple[str, ...]]:
+) -> tuple[Any, ...]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
     Applies launcher selections to the configurations in place.
@@ -268,7 +215,7 @@ def validate_launch(  # noqa: C901
         launcher_args: Parsed launcher arguments; derived runtime options are written back.
 
     Returns:
-        Resolved runtime configurations and the components requiring Isaac Sim / Kit.
+        Resolved runtime configurations.
 
     Raises:
         ValueError: If selections are invalid or configured runtimes cannot share one process.
@@ -392,10 +339,9 @@ def validate_launch(  # noqa: C901
     # Declare RTX perspective cameras before scene construction; runtime viewers only borrow their output.
     scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
     # A Newton window can switch its main view to an OVRTX camera, which must already exist in the scene.
-    implicit_viewer_cameras: list[tuple[str, VisualizerCfg, tuple[int, int], bool]] = []
     for viewer_index, visualizer in enumerate(viewers):
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
-            implicit_viewer_cameras.append(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
+            _declare_viewer_camera(scene_cfg, viewer_index, visualizer)
     configs = _walk_runtime_configs(cfg)
     # A config already of the selected backend and solver keeps the caller's settings.
     selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
@@ -406,47 +352,11 @@ def validate_launch(  # noqa: C901
         and selected
         and (type(node), type(getattr(node, "solver_cfg", None))) != selected
     }
-    configs = tuple(replacements.get(id(node), node) for node in configs)
-    # Decide whether the process needs Isaac Sim / Kit.
-    kit_sources = []
-    launcher_args.setdefault("enable_cameras", False)
-    for node in configs:
-        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type == _KIT_LAUNCHER:
-            kit_sources.append(type(node).__name__)
-    for enabled, source in (
-        (launcher_args.get("experience"), "an explicit Kit experience"),
-        (launcher_args.get("require_kit"), "the caller's explicit Kit requirement"),
-    ):
-        if enabled:
-            kit_sources.append(source)
-    kit_sources = tuple(dict.fromkeys(kit_sources))
     for node in configs:
         if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
 
-    configs = _walk_runtime_configs(cfg, replacements)
-    if kit_sources and implicit_viewer_cameras:
-        # The OVRTX runtime cannot share a process with Kit, so a Kit run keeps the OpenGL view only.
-        for name, visualizer, window_size, streaming_view in implicit_viewer_cameras:
-            vars(scene_cfg).pop(name, None)
-            visualizer.window.size, visualizer.streaming_view = window_size, streaming_view
-            visualizer.backend.rtx_camera_path = None
-        configs = _walk_runtime_configs(cfg, replacements)
-    if kit_sources:
-        for node in configs:
-            if isinstance(node, OvPhysxCfg):
-                conflict = "OvPhysX physics (OvPhysxCfg)"
-            elif isinstance(node, OVRTXRendererCfg) or (
-                isinstance(node, NewtonGLBackendCfg) and node.initial_renderer == "rtx"
-            ):
-                conflict = "the OVRTX runtime (OVRTXRendererCfg or the newton visualizer's initial_renderer='rtx')"
-            else:
-                continue
-            raise ValueError(
-                f"Invalid backend combination: {conflict} cannot be used together with Isaac Sim / Kit "
-                f"({', '.join(kit_sources)}). Remove the Kit requirements and use a kitless renderer/visualizer."
-            )
-    return configs, kit_sources
+    return _walk_runtime_configs(cfg, replacements) if replacements else configs
 
 
 @contextmanager
@@ -476,14 +386,10 @@ def launch_simulation(
             * ``physics``: Backend selector applied to every physics config in *cfg*. A config
               already of that backend (and, for Newton, that solver) keeps the values the caller
               set. A different backend is replaced.
-            * ``require_kit``: Whether the caller needs Kit for a reason *cfg* cannot express, e.g.
-              a tool that reaches a Kit-only extension API. This is additive -- it can only turn a
-              kitless launch into a Kit one, never the reverse, so a config that already needs Kit
-              still launches it when the key is absent or ``False``.
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    configs, kit_sources = validate_launch(cfg, launcher_args)
+    configs = validate_launch(cfg, launcher_args)
     sim_cfg = next((node for node in configs if isinstance(node, SimulationCfg)), None)
     physics_cfg = next((node for node in configs if isinstance(node, PhysicsCfg)), None)
 
@@ -505,15 +411,7 @@ def launch_simulation(
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
-    if kit_sources:
-        warnings.warn(
-            f"Running on Isaac Sim (Kit) is deprecated in 3.1 and will be removed in 3.2 ({', '.join(kit_sources)}). "
-            "Use Newton or OvPhysX physics, the OVRTX or Newton Warp renderer, and the Newton GL visualizer.",
-            FutureWarning,
-            stacklevel=3,
-        )
-    launcher_types = [_KIT_LAUNCHER] if kit_sources else []
-    launcher_types += [
+    launcher_types = [
         node.launcher_type
         for node in configs
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)) and node.launcher_type
@@ -522,42 +420,25 @@ def launch_simulation(
     # Every runtime resolves its settings before the first one starts.
     for launcher_class in launcher_classes:
         launcher_class.resolve_configs(configs)
-    launchers = [launcher_class(launcher_args) for launcher_class in launcher_classes]
-    # after the launchers, so a started Kit already backs the settings
     device = launcher_args.get("device")
-    for launcher in launchers:
-        device = launcher.device or device
     if device is not None and device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
-    if device == "cuda":
-        cuda_device = get_settings_manager().get("/physics/cudaDevice")
-        device = f"cuda:{max(0, int(cuda_device) if cuda_device is not None else 0)}"
     if device is not None:
+        device = resolve_device(device)
         launcher_args["device"] = device
         if sim_cfg is not None:
             sim_cfg.device = device
 
     from ..sim.simulation_context import SimulationContext
 
-    previous_context = SimulationContext.instance()
-    exit_code = 0
-    try:
-        yield physics_cfg
-    except KeyboardInterrupt:
-        exit_code = 130
-        raise
-    except SystemExit as exc:
-        # keep the status of ``sys.exit(n)`` in the block; Kit would otherwise exit with 0
-        exit_code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
-        raise
-    except Exception:
-        exit_code = 1
-        traceback.print_exc()
-        raise
-    finally:
-        # Release runtime consumers before a launcher can terminate the process.
-        context = SimulationContext.instance()
-        if context is not None and context is not previous_context:
-            SimulationContext.clear_instance()
-        for launcher in reversed(launchers):
-            launcher.close(exit_code)
+    with ExitStack() as runtimes:
+        for launcher_class in launcher_classes:
+            launcher = launcher_class(launcher_args)
+            runtimes.callback(launcher.close)
+        previous_context = SimulationContext.instance()
+        try:
+            yield physics_cfg
+        finally:
+            context = SimulationContext.instance()
+            if context is not None and context is not previous_context:
+                SimulationContext.clear_instance()

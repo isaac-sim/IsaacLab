@@ -1917,11 +1917,6 @@ def get_backend_events(sim: SimulationContext) -> ModuleType:
         from isaaclab_ov.physics import OvPhysxCfg
 
         expected_cfg_type = OvPhysxCfg
-    elif "isaaclab_isaacsim" in physics_cfg_modules:
-        from isaaclab_isaacsim.envs.mdp import events
-        from isaaclab_isaacsim.physics import PhysxCfg
-
-        expected_cfg_type = PhysxCfg
     else:
         raise NotImplementedError(f"Physics randomization is unsupported for {type(physics_cfg).__name__}.")
     if not isinstance(physics_cfg, expected_cfg_type):
