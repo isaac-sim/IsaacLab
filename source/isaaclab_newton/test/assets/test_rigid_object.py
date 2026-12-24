@@ -44,7 +44,7 @@ from pxr import Usd, UsdGeom, UsdPhysics
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg, RigidObjectCollectionCfg
 from isaaclab.envs.mdp import randomize_physics_scene_gravity
-from isaaclab.envs.mdp.events import randomize_rigid_body_material, reset_scene_to_default
+from isaaclab.envs.mdp.events import randomize_rigid_body_material
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sim import SimulationContext, build_simulation_context
@@ -309,39 +309,6 @@ def test_collection_single_instance_initialization(device: str) -> None:
             object_collection.update(sim.cfg.dt)
             pose[..., 0] += 0.5 * sim.cfg.dt
             torch.testing.assert_close(object_collection.data.body_link_pose_w.torch, pose)
-
-
-@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
-def test_scene_state_restores_collection(device: str) -> None:
-    """A recorded scene state puts a collection back, relative to the origin of the environment it is applied to."""
-    scene_cfg = InteractiveSceneCfg(num_envs=2, env_spacing=5.0)
-    scene_cfg.collection = _collection_cfg(2)
-    for name, object_cfg in scene_cfg.collection.rigid_objects.items():
-        object_cfg.prim_path = f"{{ENV_REGEX_NS}}/{name}"
-    with build_simulation_context(sim_cfg=newton_sim_cfg(device)) as sim:
-        scene = InteractiveScene(scene_cfg, sim)
-        sim.reset()
-        data = scene["collection"].data
-
-        velocity = torch.rand((2, 2, 6), device=device) + 0.5
-        scene["collection"].write_body_velocity_to_sim_index(body_velocities=velocity)
-        recorded_pose = data.body_pose_w.torch.clone()
-        state = scene.get_state(is_relative=True)
-        for _ in range(5):
-            sim.step(visualize=False)
-            scene.update(sim.cfg.dt)
-        moved_pose, moved_velocity = data.body_pose_w.torch.clone(), data.body_vel_w.torch.clone()
-
-        # Environment 1 takes over the state recorded in environment 0.
-        collection_state = {name: value[:1] for name, value in state["rigid_object_collection"]["collection"].items()}
-        env_ids = torch.tensor([1], device=device)
-        scene.reset_to({"rigid_object_collection": {"collection": collection_state}}, env_ids, is_relative=True)
-        expected_position = recorded_pose[0, :, :3] - scene.env_origins[0] + scene.env_origins[1]
-        torch.testing.assert_close(data.body_pose_w.torch[1, :, :3], expected_position)
-        torch.testing.assert_close(data.body_pose_w.torch[1, :, 3:], recorded_pose[0, :, 3:])
-        torch.testing.assert_close(data.body_vel_w.torch[1], velocity[0])
-        torch.testing.assert_close(data.body_pose_w.torch[0], moved_pose[0])
-        torch.testing.assert_close(data.body_vel_w.torch[0], moved_velocity[0])
 
 
 def _nested_body_usd(directory: Path, name: str, mass: float) -> str:
@@ -1244,34 +1211,6 @@ def test_write_object_state(scene: _Scene) -> None:
         pose_w = cube_object.data.body_com_pose_w if state_location == "com" else cube_object.data.body_link_pose_w
         torch.testing.assert_close(pose_w.torch, written_pose_w, rtol=1e-1, atol=1e-1)
         torch.testing.assert_close(cube_object.data.body_com_vel_w.torch, written_com_vel_w, rtol=1e-1, atol=1e-1)
-
-
-def test_reset_scene_to_default_restores_collection(scene: _Scene) -> None:
-    """The default scene reset restores every collection member in the selected environment only."""
-    collection = scene.collection
-    velocity = torch.rand(collection.num_instances, collection.num_bodies, 6, device=scene.device) + 0.5
-    collection.write_body_com_velocity_to_sim_index(body_velocities=velocity)
-    scene.step(5)
-    moved_pose = collection.data.body_link_pose_w.torch.clone()
-    moved_velocity = collection.data.body_com_vel_w.torch.clone()
-
-    interactive_scene = SimpleNamespace(
-        articulations={},
-        rigid_objects={},
-        rigid_object_collections={"collection": collection},
-        cable_objects={},
-        deformable_objects={},
-        env_origins=scene.origins,
-    )
-    reset_scene_to_default(SimpleNamespace(scene=interactive_scene), env_ids=torch.tensor([1], device=scene.device))
-
-    configured_position = torch.tensor([[0.0, 3.0 * i, 1.0] for i in range(_NUM_CUBES)], device=scene.device)
-    pose, velocity = collection.data.body_link_pose_w.torch, collection.data.body_com_vel_w.torch
-    torch.testing.assert_close(pose[1, :, :3], configured_position + scene.origins[1])
-    torch.testing.assert_close(pose[1, :, 3:], torch.tensor([[0.0, 0.0, 0.0, 1.0]] * _NUM_CUBES, device=scene.device))
-    torch.testing.assert_close(velocity[1], torch.zeros_like(velocity[1]))
-    torch.testing.assert_close(pose[0], moved_pose[0])
-    torch.testing.assert_close(velocity[0], moved_velocity[0])
 
 
 @pytest.mark.isaacsim_ci

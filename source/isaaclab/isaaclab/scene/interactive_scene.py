@@ -649,11 +649,7 @@ class InteractiveScene:
         * For a cable object, the state comprises of the segment pose and velocity.
         * For a deformable object, the state comprises of the nodal position and velocity.
         * For a rigid object, the state comprises of the root pose and root velocity.
-        * For a rigid object collection, the state comprises of the pose and velocity of each body. The pose has
-          shape (num_envs, num_bodies, 7) and contains the position [m] and the orientation as a quaternion
-          (x, y, z, w) of the body's link frame. The velocity has shape (num_envs, num_bodies, 6) and contains the
-          linear [m/s] and angular [rad/s] velocity of the body's center of mass. Both are in the simulation world
-          frame. If :attr:`is_relative` is True, the positions are relative to the environment origins instead.
+        * For a rigid object collection, the state comprises of the pose and velocity of each body.
 
         The returned state is a dictionary with the following format:
 
