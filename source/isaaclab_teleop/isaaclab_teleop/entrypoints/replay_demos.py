@@ -9,8 +9,10 @@ import contextlib
 import logging
 import os
 import sys
+from collections.abc import Mapping
 
 import gymnasium as gym
+import numpy as np
 import torch
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -23,6 +25,8 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 logger = logging.getLogger(__name__)
+
+_State = Mapping[str, Mapping[str, Mapping[str, torch.Tensor | np.ndarray]]]
 
 args_cli: argparse.Namespace
 """Parsed command line, set by :func:`_parse_args`."""
@@ -108,26 +112,35 @@ def pause_cb():
     is_paused = True
 
 
-def compare_states(state_from_dataset: dict, runtime_state: dict, runtime_env_index: int) -> tuple[bool, str]:
+def compare_states(state_from_dataset: _State, runtime_state: _State, runtime_env_index: int) -> tuple[bool, str]:
     """Compare one recorded step with the state of a replay environment.
 
-    Each component must be finite and within an absolute tolerance of 0.01.
+    Both states are keyed by asset type, asset name, then field name. Each component must be finite
+    and within an absolute tolerance of 0.01.
 
     Args:
-        state_from_dataset: State from dataset.
-        runtime_state: State from runtime.
-        runtime_env_index: Index of the environment in the runtime states to be compared.
+        state_from_dataset: One recorded step. Each field has shape ``[*field_shape]`` or
+            ``[1, *field_shape]`` when the leading step dimension is retained.
+        runtime_state: Live state with the environment dimension first, ``[num_envs, *field_shape]``.
+        runtime_env_index: Index of the live environment to compare with the recorded step.
 
     Returns:
-        Whether the states match and a log of the first mismatch in each field.
+        Whether the states match and a log of the first mismatch in each field. A missing cable,
+        deformable object or rigid object collection category fails validation without skipping
+        the remaining categories.
 
     Raises:
-        KeyError: If a required asset or field is missing from the recording.
+        KeyError: If an articulation or rigid object category is required but missing, or if a
+            recorded category lacks a required asset or field.
         ValueError: If the recorded and runtime state shapes differ.
     """
     mismatches = []
     for asset_type in ("articulation", "cable_object", "deformable_object", "rigid_object", "rigid_object_collection"):
-        for asset_name, fields in runtime_state.get(asset_type, {}).items():
+        assets = runtime_state.get(asset_type, {})
+        if assets and asset_type not in state_from_dataset and asset_type not in ("articulation", "rigid_object"):
+            mismatches.append(f'\tCannot validate "{asset_type}": missing from the recorded step.')
+            continue
+        for asset_name, fields in assets.items():
             for state_name, values in fields.items():
                 path = f'["{asset_type}"]["{asset_name}"]["{state_name}"]'
                 actual = values[runtime_env_index]
@@ -140,6 +153,10 @@ def compare_states(state_from_dataset: dict, runtime_state: dict, runtime_env_in
                         f"Shape mismatch for {path}: dataset {tuple(recorded.shape)}, runtime {tuple(actual.shape)}"
                     )
 
+                if isinstance(actual, np.ndarray):
+                    actual = torch.as_tensor(np.ascontiguousarray(actual), device=recorded.device)
+                if isinstance(recorded, np.ndarray):
+                    recorded = torch.as_tensor(np.ascontiguousarray(recorded), device=actual.device)
                 matches = (recorded - actual).abs() <= 0.01
                 if matches.all():
                     continue
