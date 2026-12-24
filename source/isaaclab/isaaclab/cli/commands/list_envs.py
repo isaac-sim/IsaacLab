@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,7 @@ def command_list_envs(args: list[str] | None = None) -> None:
     if parsed_args.show_presets:
         from isaaclab_tasks.utils.hydra import resolve_task_runs, task_run_overrides
 
+    preset_runs = {}
     for index, spec in enumerate(task_specs, start=1):
         libraries = [
             library
@@ -78,7 +80,15 @@ def command_list_envs(args: list[str] | None = None) -> None:
         ]
         row = [index, spec.id, spec.entry_point, spec.kwargs["env_cfg_entry_point"], ", ".join(libraries) or "(none)"]
         if parsed_args.show_presets:
-            runs = resolve_task_runs(spec.id)
+            print(f"[{index}/{len(task_specs)}] Resolving presets: {spec.id}", file=sys.stderr, flush=True)
+            entry_point = spec.kwargs["env_cfg_entry_point"]
+            # String entry points construct the same config for training-library aliases of a task.
+            if isinstance(entry_point, str) and entry_point in preset_runs:
+                runs = preset_runs[entry_point]
+            else:
+                runs = resolve_task_runs(spec.id)
+                if isinstance(entry_point, str):
+                    preset_runs[entry_point] = runs
             if runs is None:
                 row.append("(unavailable)")
             else:
