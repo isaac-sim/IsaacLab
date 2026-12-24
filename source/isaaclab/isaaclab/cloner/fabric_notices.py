@@ -9,9 +9,8 @@ Acquires the ``omni::fabric::IFabricUsd`` carb interface directly from the Carbo
 framework so cloning can suspend Fabric's USD notice listener without depending on
 ``isaacsim.core.simulation_manager``.
 
-This is a temporary shim for a base-Kit Carbonite interface that has no Python
-binding yet. When Kit exposes this from Python, replace this module with a
-one-line import.
+USD cloning uses this binding only when the host exposes the Fabric interface.
+When it is unavailable, cloning proceeds without suspending notifications.
 """
 
 from __future__ import annotations

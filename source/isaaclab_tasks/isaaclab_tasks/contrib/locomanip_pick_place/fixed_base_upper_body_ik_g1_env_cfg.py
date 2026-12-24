@@ -468,8 +468,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
         # simulation settings
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 2
-        # Only the image observations of ``presets=rgb`` need fresh renders after a reset.
-        self.num_rerenders_on_reset = preset(default=0, rgb=3)
 
         # The scene always contains hand contact sensors, so their target bodies must have the
         # contact reporter API even when the optional teleop package is unavailable.

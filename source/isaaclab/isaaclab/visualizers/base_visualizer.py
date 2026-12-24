@@ -253,7 +253,7 @@ class BaseVisualizer(ABC):
 
     @property
     def physics_backend(self) -> str | None:
-        """Return the active physics backend name (e.g. ``'newton'``, ``'physx'``, ``'ovphysx'``).
+        """Return the active physics backend name (e.g. ``'newton'``, ``'ovphysx'``).
 
         Returns:
             Backend name string, or ``None`` when no simulation context is active yet.
@@ -356,14 +356,6 @@ class BaseVisualizer(ABC):
 
         Returns:
             ``True`` when forward kinematics should run before stepping.
-        """
-        return False
-
-    def pumps_app_update(self) -> bool:
-        """Whether this visualizer calls omni.kit.app.get_app().update() in step().
-
-        :meth:`~isaaclab.sim.SimulationContext.step_visualization` uses this flag to skip
-        these visualizers when app pumping is disabled.
         """
         return False
 

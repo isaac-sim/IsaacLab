@@ -22,10 +22,9 @@ Choose a suite and backend
 --------------------------
 
 Run commands from the repository root through ``uv run isaaclab``. The active
-Python environment must contain the backend being measured. The
-``physics=physx`` selector supports only asset benchmarks, which use mock views.
-For live sensor benchmarks, select Newton MJWarp, Newton Kamino or OVPhysX.
-OVPhysX requires its optional ``ovphysx`` runtime wheel. Use
+Python environment must contain the backend being measured. Newton
+asset benchmarks run kitless with mock views. Newton sensor benchmarks run kitless with the installed Newton
+runtime. OVPhysX runs kitless with its optional ``ovphysx`` runtime wheel. Use
 CUDA for representative GPU numbers. CPU execution is useful for correctness or
 profiling, but it is a different workload. Do not mix CPU and CUDA results.
 
@@ -40,18 +39,18 @@ profiling, but it is a different workload. Do not mix CPU and CUDA results.
    * - How fast is one asset method or data property?
      - ``articulation``
      - Backend-specific mock view with no physics
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one asset method or data property?
      - ``rigid_object``
      - Backend-specific mock view with no physics
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one asset method or data property?
      - ``rigid_object_collection``
      - Backend-specific mock view with no physics
-     - ``physics=physx``, ``physics=newton_mjwarp``,
-       ``physics=newton_kamino``, ``physics=ovphysx``
+     - ``physics=newton_mjwarp``, ``physics=newton_kamino``,
+       ``physics=ovphysx``
    * - How fast is one production sensor update?
      - ``contact_sensor``
      - Live scene with an untimed physics step
@@ -100,38 +99,33 @@ timed asset calls, then its previous state is restored.
 
 Equivalent sets exist under:
 
-* ``source/isaaclab_isaacsim/benchmark/assets/``
 * ``source/isaaclab_newton/benchmark/assets/``
 * ``source/isaaclab_ov/benchmark/assets/``
 
 .. list-table::
    :header-rows: 1
-   :widths: 34 22 22 22
+   :widths: 34 33 33
 
    * - Benchmark file
-     - PhysX
      - Newton
      - OVPhysX
    * - ``benchmark_articulation.py``
      - Method + data
      - Method + data
-     - Method + data
    * - ``benchmark_rigid_object.py``
-     - Method + data
      - Method + data
      - Method + data
    * - ``benchmark_rigid_object_collection.py``
      - Method + data
      - Method + data
-     - Method + data
 
 Use the same file, dimensions, and mode when comparing backends or commits.
 
-For example, run the complete PhysX articulation workload:
+For example, run the complete OVPhysX articulation workload:
 
 .. code-block:: bash
 
-   uv run isaaclab microbenchmark --component articulation physics=physx \
+   uv run isaaclab microbenchmark --component articulation physics=ovphysx \
        --num_instances 4096 \
        --num_bodies 12 \
        --num_joints 11 \
@@ -139,7 +133,7 @@ For example, run the complete PhysX articulation workload:
        --num_iterations 1000 \
        --mode all \
        --backend json \
-       --output_dir results/physx_articulation
+       --output_dir results/ovphysx_articulation
 
 Use ``rigid_object`` or ``rigid_object_collection`` for the other asset
 components. Other backends use these commands:
@@ -154,11 +148,6 @@ components. Other backends use these commands:
    .. code-block:: bash
 
       uv run isaaclab microbenchmark --component articulation physics=newton_kamino \
-          --num_instances 4096 --warmup_steps 10 --num_iterations 1000
-
-   .. code-block:: bash
-
-      uv run isaaclab microbenchmark --component articulation physics=ovphysx \
           --num_instances 4096 --warmup_steps 10 --num_iterations 1000
 
 Run a sensor benchmark
@@ -267,7 +256,7 @@ To isolate one selector representation, name its exact mode:
 
 .. code-block:: bash
 
-   uv run isaaclab microbenchmark --component articulation physics=physx \
+   uv run isaaclab microbenchmark --component articulation physics=ovphysx \
        --mode torch_tensor_int64
 
 Methods indexed only by ``env_ids`` support five selector modes:

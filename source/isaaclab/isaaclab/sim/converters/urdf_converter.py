@@ -10,7 +10,6 @@ import os
 import pathlib
 import warnings
 
-from ...utils.version import has_kit
 from .asset_converter_base import AssetConverterBase
 from .urdf_converter_cfg import UrdfConverterCfg
 
@@ -21,9 +20,8 @@ class UrdfConverter(AssetConverterBase):
     """Converter for a URDF description file to a USD file.
 
     This class wraps around the `isaacsim.asset.importer.urdf`_ API to provide a lazy
-    implementation for URDF to USD conversion. When the full Isaac Sim runtime is available,
-    the Isaac Sim URDF importer extension is enabled and used; otherwise, the API is loaded
-    from the standalone ``isaacsim-asset-isolated`` package.
+    implementation for URDF to USD conversion. The API is loaded from the standalone
+    ``isaacsim-asset-isolated`` package.
 
     The heavy lifting (URDF parsing, fixed-joint merging, fix-base insertion, joint-drive
     configuration, density override, asset transformer profile) is delegated to Isaac Sim's
@@ -35,10 +33,6 @@ class UrdfConverter(AssetConverterBase):
         The current lazy conversion implementation does not automatically trigger USD generation if
         only the mesh files used by the URDF are modified. To force generation, either set
         :obj:`AssetConverterBaseCfg.force_usd_conversion` to True or delete the output directory.
-
-    .. note::
-        From Isaac Sim 4.5 onwards, the extension name changed from ``omni.importer.urdf`` to
-        ``isaacsim.asset.importer.urdf``.
 
     .. note::
         In the URDF importer 3.0, the conversion pipeline uses the ``urdf-usd-converter`` library
@@ -78,12 +72,6 @@ class UrdfConverter(AssetConverterBase):
         Args:
             cfg: The URDF conversion configuration.
         """
-        # Inside Kit the importer ships as an extension and must be enabled before it can be
-        # imported; kitlessly the same module resolves from the standalone importer wheel.
-        if has_kit():
-            from ..utils import enable_extension  # noqa: PLC0415
-
-            enable_extension("isaacsim.asset.importer.urdf")
         from isaacsim.asset.importer.urdf import URDFImporter, URDFImporterConfig  # noqa: PLC0415
 
         # log warnings for features no longer supported by the URDF importer 3.0

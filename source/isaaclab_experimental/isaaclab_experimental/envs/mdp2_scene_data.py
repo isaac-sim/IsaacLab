@@ -296,16 +296,14 @@ class InteractiveSceneData:
             self._views[name] = views
 
         # Scene-wide fields.
-        self._views["scene"] = {
-            "env_origins": ProxyArray(wp.from_torch(scene.env_origins.contiguous(), dtype=wp.vec3f))
-        }
+        self._views["scene"] = {"env_origins": ProxyArray.from_torch(scene.env_origins.contiguous(), dtype=wp.vec3f)}
         scene_fields = {"env_origins": FieldSchema((), wp.vec3f, writable=True)}
         scene_names = {}
         terrain = scene.terrain
         if terrain is not None and terrain.terrain_origins is not None:
             # The origin at each level of the world's terrain type, which terrain curricula move the world between.
             levels = terrain.terrain_origins[:, terrain.terrain_types].transpose(0, 1).contiguous()
-            self._views["scene"]["level_origins"] = ProxyArray(wp.from_torch(levels, dtype=wp.vec3f))
+            self._views["scene"]["level_origins"] = ProxyArray.from_torch(levels, dtype=wp.vec3f)
             scene_fields["level_origins"] = FieldSchema(("terrain_levels",), wp.vec3f)
             scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:

@@ -427,7 +427,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
 
         fields = ("root_link_pose_w", "root_com_vel_w", "joint_pos", "joint_vel")
         before = {name: env.scene_data.data("robot", name).torch.clone() for name in fields}
-        mdp2.reset(model, state, ProxyArray(wp.from_torch(mask)))
+        mdp2.reset(model, state, ProxyArray.from_torch(mask))
         results[backend] = {name: env.scene_data.data("robot", name).torch.clone() for name in fields}
 
         for name, value in before.items():

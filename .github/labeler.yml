@@ -33,12 +33,6 @@ asset:
     - any-glob-to-any-file:
       - source/isaaclab_assets/**
 
-# Isaac Sim team related changes.
-isaac-sim:
-  - changed-files:
-    - any-glob-to-any-file:
-      - apps/**
-
 # Isaac Mimic team related changes.
 isaac-mimic:
   - changed-files:
