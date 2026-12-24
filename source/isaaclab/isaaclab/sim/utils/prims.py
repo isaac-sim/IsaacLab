@@ -499,8 +499,8 @@ def change_prim_property(
 ) -> bool:
     """Change or create a property value on a USD prim.
 
-    This is a simplified property setter that works with the current edit target. If you need
-    complex layer management, use :class:`omni.kit.commands.ChangePropertyCommand` instead.
+    This is a simplified property setter that works with the current edit target. For explicit
+    layer targeting, author attributes inside a :class:`pxr.Usd.EditContext`.
 
     By default, this function changes the value of the property when it exists. If the property
     doesn't exist, :attr:`type_to_create_if_not_exist` must be provided to create it.

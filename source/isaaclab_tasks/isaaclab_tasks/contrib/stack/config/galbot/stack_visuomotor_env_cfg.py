@@ -156,9 +156,6 @@ class GalbotLeftArmCubeStackVisuomotorEnvCfg(stack_joint_pos_env_cfg.GalbotLeftA
             ],
         )
 
-        # Set settings for camera rendering
-        self.num_rerenders_on_reset = 3
-
         # List of image observations in policy observations
         self.image_obs_list = ["ego_cam", "left_wrist_cam", "right_wrist_cam"]
 

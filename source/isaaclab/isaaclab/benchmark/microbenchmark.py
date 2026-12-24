@@ -34,29 +34,18 @@ class MicrobenchmarkCommand:
     args: list[str]
 
 
-@dataclass(frozen=True)
-class _PhysicsDescriptor:
-    """Lightweight workload descriptor for one exact physics variant."""
-
-    package: str
-    variant: str
-    components: frozenset[str]
-
-
 class MicrobenchmarkFactory:
     """Resolve exact physics variants and components to benchmark entrypoints."""
 
-    _ASSET_COMPONENTS = frozenset({"articulation", "rigid_object", "rigid_object_collection"})
-    _SENSOR_COMPONENTS = frozenset({"contact_sensor", "frame_transformer", "imu", "pva", "joint_wrench", "ray_caster"})
-    _ALL_COMPONENTS = _ASSET_COMPONENTS | _SENSOR_COMPONENTS
     _PHYSICS = MappingProxyType(
         {
-            "physx": _PhysicsDescriptor("isaaclab_isaacsim", "physx", _ASSET_COMPONENTS),
-            "ovphysx": _PhysicsDescriptor("isaaclab_ov", "ovphysx", _ALL_COMPONENTS),
-            "newton_mjwarp": _PhysicsDescriptor("isaaclab_newton", "newton_mjwarp", _ALL_COMPONENTS),
-            "newton_kamino": _PhysicsDescriptor("isaaclab_newton", "newton_kamino", _ALL_COMPONENTS),
+            "ovphysx": "isaaclab_ov",
+            "newton_mjwarp": "isaaclab_newton",
+            "newton_kamino": "isaaclab_newton",
         }
     )
+    _ASSET_COMPONENTS = frozenset({"articulation", "rigid_object", "rigid_object_collection"})
+    _SENSOR_COMPONENTS = frozenset({"contact_sensor", "frame_transformer", "imu", "pva", "joint_wrench", "ray_caster"})
 
     @classmethod
     def repository_root(cls) -> Path:
@@ -83,7 +72,7 @@ class MicrobenchmarkFactory:
         Returns:
             Sorted component names accepted by :meth:`build_command`.
         """
-        return tuple(sorted(cls._ALL_COMPONENTS))
+        return tuple(sorted(cls._ASSET_COMPONENTS | cls._SENSOR_COMPONENTS))
 
     def build_command(self, physics: str, component: str, passthrough_args: list[str]) -> MicrobenchmarkCommand:
         """Resolve one exact physics/component selection.
@@ -97,58 +86,40 @@ class MicrobenchmarkFactory:
             Child command for the selected workload.
 
         Raises:
-            ValueError: If the physics variant or component is unknown, the pair is unsupported, or
+            ValueError: If the physics variant or component is unknown, or if
                 :paramref:`passthrough_args` overrides the selected variant.
         """
         if any(arg == "--physics_variant" or arg.startswith("--physics_variant=") for arg in passthrough_args):
             raise ValueError("--physics_variant is reserved; select the variant with physics=<variant>.")
 
         try:
-            descriptor = self._PHYSICS[physics]
+            package = self._PHYSICS[physics]
         except KeyError as exc:
-            available = ", ".join(self.physics_variants())
+            available = ", ".join(f"physics={name}" for name in self.physics_variants())
             raise ValueError(f"Unknown physics variant '{physics}'. Available variants: {available}.") from exc
 
-        if component not in self._ALL_COMPONENTS:
+        if component not in self._ASSET_COMPONENTS | self._SENSOR_COMPONENTS:
             available = ", ".join(self.components())
             raise ValueError(f"Unknown component '{component}'. Available components: {available}.")
 
-        if component not in descriptor.components:
-            alternatives = " or ".join(
-                f"physics={name}" for name, desc in self._PHYSICS.items() if component in desc.components
-            )
-            raise ValueError(f"physics={physics} does not support {component}. Use {alternatives}.")
-
         group = "assets" if component in self._ASSET_COMPONENTS else "sensors"
         script_component = "imu_pva" if component in {"imu", "pva"} else component
-        script = (
-            self.repository_root()
-            / "source"
-            / descriptor.package
-            / "benchmark"
-            / group
-            / f"benchmark_{script_component}.py"
-        )
-        child_args = ["--physics_variant", descriptor.variant]
+        script = self.repository_root() / "source" / package / "benchmark" / group / f"benchmark_{script_component}.py"
+        child_args = ["--physics_variant", physics]
         if component in {"imu", "pva"}:
             child_args.extend(["--sensor", component])
         child_args.extend(passthrough_args)
-        return MicrobenchmarkCommand(descriptor.variant, component, script, child_args)
+        return MicrobenchmarkCommand(physics, component, script, child_args)
 
 
 def _create_parser(factory: MicrobenchmarkFactory, *, add_help: bool = True) -> argparse.ArgumentParser:
     """Create the top-level micro-benchmark parser."""
     variants = ", ".join(factory.physics_variants())
-    restrictions = "\n".join(
-        f"physics={name} supports only {', '.join(sorted(desc.components))}."
-        for name, desc in factory._PHYSICS.items()
-        if desc.components != factory._ALL_COMPONENTS
-    )
     components = ", ".join(factory.components())
     return argparse.ArgumentParser(
         prog="isaaclab microbenchmark",
         description="Run one component micro-benchmark with an exact physics variant.",
-        epilog=(f"physics variants: {variants}\ncomponents: {components}\n{restrictions}"),
+        epilog=f"physics variants: {variants}\ncomponents: {components}",
         formatter_class=argparse.RawTextHelpFormatter,
         add_help=add_help,
     )
