@@ -935,7 +935,7 @@ def test_update_functions_config_with_functions():
     assert cfg.func_in_dict["func"]() == 2
 
 
-def test_callable_defaults_without_signature():
+def test_callable_defaults_without_signature() -> None:
     """Tests that callables without a signature, such as C functions and builtin classes, become fields."""
 
     @configclass
@@ -944,9 +944,11 @@ def test_callable_defaults_without_signature():
         kind: type = int
 
     assert [f.name for f in fields(CallableDefaultsCfg)] == ["transform", "kind"]
+    cfg = CallableDefaultsCfg()
+    assert cfg.transform is torch.sin
+    assert cfg.kind is int
     cfg = CallableDefaultsCfg(transform=torch.cos)
     assert cfg.transform is torch.cos
-    assert cfg.kind is int
 
 
 def test_missing_type_in_config():

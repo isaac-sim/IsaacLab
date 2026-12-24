@@ -631,6 +631,9 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
         if isinstance(value, types.MethodType):
             return True
 
+        if "CollisionAPI" in value.__name__:
+            return False
+
         # check for instance methods
         # note: callables without a signature, such as C functions and USD schema classes, cannot be
         #   methods defined in the class body, so they are kept as members
