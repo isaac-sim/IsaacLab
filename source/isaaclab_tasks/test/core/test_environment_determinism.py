@@ -131,8 +131,6 @@ def _obtain_transition_tuples(
                 e.obj.close()
         pytest.fail(f"Failed to set-up the environment for task {task_name}. Error: {e}")
 
-    env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
-
     obs, _ = env.reset()
     with torch.inference_mode():
         for _ in range(num_steps):

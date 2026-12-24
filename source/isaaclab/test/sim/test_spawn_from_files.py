@@ -161,6 +161,12 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
 
 
+def test_mesh_converter_requires_an_asset_path():
+    """Report an incomplete mesh config before the converter attempts file access."""
+    with pytest.raises(TypeError, match="asset_path"):
+        sim_utils.MeshConverterCfg().validate()
+
+
 def test_spawn_mesh_from_file(sim, tmp_path):
     """A textured GLB keeps its placement, collision and texture when other conversions share its directory."""
     scene = trimesh.Scene()

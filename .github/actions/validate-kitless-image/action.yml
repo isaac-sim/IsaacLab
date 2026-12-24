@@ -29,7 +29,6 @@ runs:
       mount_args=(
         -v "${GITHUB_WORKSPACE}/source:/workspace/isaaclab/source:ro"
         -v "${GITHUB_WORKSPACE}/scripts:/workspace/isaaclab/scripts:ro"
-        -v "${GITHUB_WORKSPACE}/apps:/workspace/isaaclab/apps:ro"
         -v "${GITHUB_WORKSPACE}/.github/actions/_lib/with-python-package-retries.sh:/with-python-package-retries.sh:ro"
       )
 
