@@ -138,31 +138,6 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) -> tuple[Any, ...]:
-    """Collect runtime configs once per object, preserving aliases when applying launcher selections."""
-    replacements = {} if replacements is None else replacements
-    visited = {}
-    configs = []
-
-    def visit(node: Any, key: Any = None) -> Any:
-        if id(node) in visited:
-            return visited[id(node)]
-        if id(node) in replacements and replacements[id(node)] is not node:
-            visited[id(node)] = visit(replacements[id(node)])
-            return visited[id(node)]
-        visited[id(node)] = node
-        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
-            configs.append(node)
-            return node
-        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
-            configs.append(node)
-        visited[id(node)] = map_config_children(node, visit)
-        return visited[id(node)]
-
-    visit(cfg)
-    return tuple(configs)
-
-
 def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     """Return whether a Newton GL window should get an OVRTX viewer camera in its scene."""
     backend = visualizer.backend
@@ -178,16 +153,19 @@ def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
     return bool(backend.rtx_camera)
 
 
-def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
+def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> CameraCfg:
     """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene."""
     name = f"viewer_camera_{viewer_index}_rtx"
+    # Preflight and launch may prepare the same window twice.
+    if visualizer.backend.rtx_camera_path == f"/World/{name}" and name in vars(scene_cfg):
+        return vars(scene_cfg)[name]
     # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
     visualizer.window.size = visualizer.window.fit_to_display()
     width, height = visualizer.window.size
     rotation = quat_from_matrix(create_rotation_matrix_from_view(
         torch.tensor([visualizer.eye]), torch.tensor([visualizer.lookat]), "Z", device="cpu"
     ))[0].tolist()  # fmt: skip
-    vars(scene_cfg)[name] = CameraCfg(
+    camera = CameraCfg(
         prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
         spawn=PinholeCameraCfg(
             focal_length=visualizer.focal_length, vertical_aperture=15.2908,
@@ -199,7 +177,9 @@ def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, vi
         render_settings={"omni:rtx:quality": ("Int", 0), **visualizer.backend.rtx_render_settings},
     )  # fmt: skip
     visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
-    visualizer.backend.rtx_camera_path = f"/World/{name}"
+    visualizer.backend.rtx_camera_path = camera.prim_path
+    vars(scene_cfg)[name] = camera
+    return camera
 
 
 def validate_launch(  # noqa: C901
@@ -253,46 +233,63 @@ def validate_launch(  # noqa: C901
         if any(name not in visualizer_types for name in selection):
             raise ValueError(f"Invalid visualizer selection: {selection}. Expected one of {tuple(visualizer_types)}.")
 
-    configs = _walk_runtime_configs(cfg)
     configured = []
-    simulations = [node for node in configs if isinstance(node, SimulationCfg)]
-    for node in simulations:
+
+    def prepare_sim(node: SimulationCfg) -> None:
         if node.physics is None and physics is not None:
             node.physics = physics
         if launcher_args.get("device"):
             node.device = launcher_args["device"]
-        node.visualizer_cfgs = migrate_visualizer_cfgs(node.visualizer_cfgs, node.default_visualizer_cfg)
+        declarations = migrate_visualizer_cfgs(node.visualizer_cfgs, node.default_visualizer_cfg)
         node.default_visualizer_cfg = None
-        declarations = node.visualizer_cfgs or [VisualizerCfg()]
         viewers = []
-        for viewer in node.visualizer_cfgs:
+        for viewer in declarations:
             if isinstance(viewer.backend, list) and viewer.backend:
                 viewers.extend(viewer.replace(backend=backend) for backend in viewer.backend)
             elif not viewer.backend and selection:
                 viewers.extend(viewer.replace(backend=visualizer_types[name]()) for name in selection)
             else:
                 viewers.append(viewer)
-        node.visualizer_cfgs = viewers
-        configured.extend(node.visualizer_cfgs)
+        configured.extend(viewers)
         if selection is not None:
-            viewers = []
+            templates = declarations or [VisualizerCfg()]
+            selected = []
             for name in selection:
-                viewers.extend(
-                    [
-                        viewer
-                        for viewer in node.visualizer_cfgs
-                        if viewer.backend and viewer.backend.visualizer_type == name
-                    ]
-                    or [viewer.replace(backend=visualizer_types[name]()) for viewer in declarations]
-                )
-            node.visualizer_cfgs = viewers
-            if alias_options:  # a name that also chose how the window starts, such as newton_rtx
-                for viewer in node.visualizer_cfgs:
-                    if isinstance(viewer.backend, NewtonGLBackendCfg):
-                        for option, value in alias_options.items():
-                            setattr(viewer.backend, option, value)
-        node.visualizer_cfgs = [viewer for viewer in node.visualizer_cfgs if viewer.backend]
+                matches = [v for v in viewers if v.backend and v.backend.visualizer_type == name]
+                selected.extend(matches or [v.replace(backend=visualizer_types[name]()) for v in templates])
+            viewers = selected
+            for viewer in selected:
+                if isinstance(viewer.backend, NewtonGLBackendCfg):
+                    for option, value in alias_options.items():
+                        setattr(viewer.backend, option, value)
+        node.visualizer_cfgs = [viewer for viewer in viewers if viewer.backend]
 
+    configs = []
+    visited = {}
+    selected_physics = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
+
+    def visit(node: Any, key: Any = None) -> Any:
+        # Keep settings on matching backends and share one replacement across all other aliases.
+        if selected_physics and isinstance(node, PhysicsCfg):
+            if (type(node), type(getattr(node, "solver_cfg", None))) != selected_physics:
+                node = physics
+        if id(node) in visited:
+            return visited[id(node)]
+        visited[id(node)] = node
+        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
+            configs.append(node)
+            return node
+        if isinstance(node, SimulationCfg):
+            prepare_sim(node)
+        if isinstance(node, VisualizerCfg) and max_visible is not None:
+            node.max_visible_envs = max_visible
+        if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
+            configs.append(node)
+        visited[id(node)] = map_config_children(node, visit)
+        return visited[id(node)]
+
+    visit(cfg)
+    simulations = [node for node in configs if isinstance(node, SimulationCfg)]
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
     for recorder in (node for node in configs if isinstance(node, VideoRecorderCfg)):
         if isinstance(recorder.source, ImageViewCfg):
@@ -335,28 +332,14 @@ def validate_launch(  # noqa: C901
             producer = producer.replace(headless=True)
             simulations[0].visualizer_cfgs.append(producer)
             viewers.append(producer)
+            visit(producer)
 
-    # Declare RTX perspective cameras before scene construction; runtime viewers only borrow their output.
     scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
     # A Newton window can switch its main view to an OVRTX camera, which must already exist in the scene.
     for viewer_index, visualizer in enumerate(viewers):
         if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
-            _declare_viewer_camera(scene_cfg, viewer_index, visualizer)
-    configs = _walk_runtime_configs(cfg)
-    # A config already of the selected backend and solver keeps the caller's settings.
-    selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
-    replacements = {
-        id(node): physics
-        for node in configs
-        if isinstance(node, PhysicsCfg)
-        and selected
-        and (type(node), type(getattr(node, "solver_cfg", None))) != selected
-    }
-    for node in configs:
-        if isinstance(node, VisualizerCfg) and max_visible is not None:
-            node.max_visible_envs = max_visible
-
-    return _walk_runtime_configs(cfg, replacements) if replacements else configs
+            visit(_declare_viewer_camera(scene_cfg, viewer_index, visualizer))
+    return tuple(configs)
 
 
 @contextmanager

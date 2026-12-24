@@ -97,11 +97,16 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection, declare
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
     )
 
-    sim_launcher.validate_launch(cfg, {"visualizer": [selection]})
+    configs = sim_launcher.validate_launch(cfg, {"visualizer": [selection]})
 
     cameras = [entity for entity in vars(cfg.scene).values() if isinstance(entity, CameraCfg)]
     if declared:
         (camera,) = cameras
+        assert any(node is camera.renderer_cfg for node in configs)
+        # A preflight check followed by launch must expose only the current scene camera.
+        configs = sim_launcher.validate_launch(cfg)
+        (active,) = [node for node in configs if isinstance(node, CameraCfg)]
+        assert active is cfg.scene.viewer_camera_0_rtx
         assert camera.render_on_demand
         assert cfg.sim.visualizer_cfgs[0].backend.rtx_camera_path == camera.prim_path
     else:

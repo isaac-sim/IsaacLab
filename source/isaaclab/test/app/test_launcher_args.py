@@ -116,6 +116,12 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
     assert isinstance(physics_cfg, NewtonCfg)
     assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
 
+    class Inputs(dict):
+        def items(self):
+            assert not getattr(self, "visited", False), "Launch rediscovered the task graph"
+            self.visited = True
+            return super().items()
+
     for physics, selector, replacement in (
         (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
         (NewtonCfg(num_substeps=4), "newton_mjwarp", None),
@@ -125,7 +131,11 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
     ):
         cfg = SimulationCfg(physics=physics, device="cpu")
         expected = (physics if replacement is None else replacement).to_dict()
-        sim_launcher.validate_launch(cfg, {"physics": selector})
+        inputs = Inputs(sim=cfg, aliases=(cfg.physics, cfg.physics))
+        configs = sim_launcher.validate_launch(inputs, {"physics": selector})
+        assert inputs["aliases"][0] is inputs["aliases"][1] is cfg.physics
+        (resolved,) = [node for node in configs if isinstance(node, PhysicsCfg)]
+        assert resolved is cfg.physics
         assert cfg.physics.to_dict() == expected
 
 
