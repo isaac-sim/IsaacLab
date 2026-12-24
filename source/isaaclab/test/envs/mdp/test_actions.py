@@ -5,12 +5,14 @@
 
 """Unit tests for MDP action terms."""
 
+import math
 from types import SimpleNamespace
 
 import pytest
 import torch
 
 from isaaclab.controllers import DifferentialIKControllerCfg, OperationalSpaceControllerCfg
+from isaaclab.envs.mdp.actions import task_space_actions
 from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
@@ -260,6 +262,45 @@ def test_osc_controller_limits_bound_clip() -> None:
     action._preprocess_actions(raw)
 
     torch.testing.assert_close(action.processed_actions[:, 6:12], torch.full((NUM_ENVS, 6), 500.0))
+
+
+def test_osc_force_feedback_uses_exerted_force(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The contact sensor reports the force on the end-effector, opposite to the force that the command sets."""
+    # The root is yawed by 90 degrees and the joints translate along the world axes, so the efforts are world forces.
+    root_quat_w = torch.tensor([[0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)]]).repeat(NUM_ENVS, 1)
+    wrench_b = torch.tensor([[3.0, -2.0, 5.0, 0.0, 0.0, 0.0], [-1.0, 4.0, 2.0, 0.0, 0.0, 0.0]])
+    force_w = torch.tensor([[2.0, 3.0, 5.0], [-4.0, -1.0, 2.0]])
+    # The end-effector exerts half of the commanded force.
+    reading = SimpleNamespace(net_normal_forces_w=SimpleNamespace(torch=-0.5 * force_w[:, None]))
+    sensor = SimpleNamespace(is_initialized=True, update=lambda _dt: None, data=reading)
+    monkeypatch.setattr(task_space_actions, "ContactSensor", lambda _cfg, _sim: sensor)
+    data = dict(
+        root_pos_w=torch.zeros(NUM_ENVS, 3),
+        root_quat_w=root_quat_w,
+        root_link_vel_w=torch.zeros(NUM_ENVS, 6),
+        body_pos_w=torch.zeros(NUM_ENVS, 4, 3),
+        body_quat_w=torch.tensor([0.0, 0.0, 0.0, 1.0]).repeat(NUM_ENVS, 4, 1),
+        body_link_vel_w=torch.zeros(NUM_ENVS, 4, 6),
+        body_link_jacobian_w=torch.eye(6, 3).repeat(NUM_ENVS, 3, 1, 1),
+        joint_pos=torch.zeros(NUM_ENVS, 3),
+        joint_vel=torch.zeros(NUM_ENVS, 3),
+    )
+    written = {}
+    env = _make_env(["x", "y", "z"])
+    robot = env.scene["robot"]
+    robot.cfg = SimpleNamespace(prim_path="/Robot")
+    robot.data = SimpleNamespace(**{name: SimpleNamespace(torch=value) for name, value in data.items()})
+    robot.set_joint_effort_target_index = lambda target, joint_ids: written.update(target=target)
+    cfg = _osc_cfg(("wrench_abs",), "fixed")
+    cfg.controller_cfg.contact_wrench_control_axes_task = (1, 1, 1, 0, 0, 0)
+    cfg.controller_cfg.contact_wrench_stiffness_task = 0.5
+    action = OperationalSpaceControllerAction(cfg, env)
+
+    action.process_actions(wrench_b)
+    action.apply_actions()
+
+    # F + 0.5 * (F - F / 2)
+    torch.testing.assert_close(written["target"], 1.25 * force_w)
 
 
 @pytest.mark.parametrize(

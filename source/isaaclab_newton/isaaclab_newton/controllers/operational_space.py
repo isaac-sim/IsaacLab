@@ -113,8 +113,10 @@ class NewtonOperationalSpaceController:
             mass_matrix: Joint-space mass matrix, shape (num_envs, num_joints, num_joints).
             gravity: Gravity generalized forces [N or N·m, depending on joint type], shape (num_envs, num_joints).
             operational_frame_pose: Operational frame pose [m, unitless], shape (num_envs, 7).
-            ee_wrench_des: Desired end-effector wrench ``(force, moment)`` [N, N·m], shape (num_envs, 6).
-            ee_wrench: Measured end-effector wrench ``(force, moment)`` [N, N·m], shape (num_envs, 6).
+            ee_wrench_des: Desired wrench ``(force, moment)`` that the end-effector exerts on its surroundings
+                [N, N·m], shape (num_envs, 6).
+            ee_wrench: Measured wrench with the same sign convention as ``ee_wrench_des`` [N, N·m],
+                shape (num_envs, 6).
             joint_pos: Current joint positions [m or rad, depending on joint type], shape (num_envs, num_joints).
             joint_vel: Current joint velocities [m/s or rad/s, depending on joint type],
                 shape (num_envs, num_joints).

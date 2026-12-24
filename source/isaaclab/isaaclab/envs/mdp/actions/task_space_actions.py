@@ -794,11 +794,12 @@ class OperationalSpaceControllerAction(ActionTerm):
             # Angular velocity is not affected by the offset
 
     def _compute_ee_force(self):
-        """Computes the contact forces on the ee frame in root frame."""
+        """Computes the normal contact force that the ee exerts on its surroundings in root frame."""
         # Obtain contact forces only if the contact sensor is available
         if self._contact_sensor is not None:
             self._contact_sensor.update(self._sim_dt)
-            self._ee_force_w[:] = self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]  # type: ignore
+            # The sensor reports the force acting on the ee body; the controller expects the force that the ee exerts.
+            self._ee_force_w[:] = -self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]  # type: ignore
             # Rotate forces and torques into root frame
             self._ee_force_b[:] = math_utils.quat_apply_inverse(self._asset.data.root_quat_w.torch, self._ee_force_w)
 
