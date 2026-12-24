@@ -377,6 +377,9 @@ class _DummyViserSceneDataProvider:
     def get_interactive_scene(self):
         return None
 
+    def get_camera_sensors(self):
+        return {}
+
     def get_transforms(self, output, **kwargs):
         output.transforms = wp.zeros(1, dtype=wp.transform, device="cpu")
         return True
