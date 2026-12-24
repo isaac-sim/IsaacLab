@@ -193,9 +193,9 @@ for value in ('newton_rtx', 'kit', 'newton_gl,rerun'):
         assert error.code == 2
     else:
         raise AssertionError(f'Teapot accepted unsupported visualizer: {value}')
-sys.argv = [script]
+sys.argv = [script, '--viz', 'none']
 assert not runpy.run_path(script)['SHOW_FLUID_SURFACE']
-sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
+sys.argv = [script, '--fluid_render_mode', 'both']
 namespace = runpy.run_path(script)
 namespace['main']()
 raise AssertionError('The demo did not reach launch_simulation')
@@ -327,75 +327,39 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
 
 
 @pytest.mark.parametrize(
-    ("extra_args", "expected_visualizers", "expected_overrides", "expected_video_source", "expected_renderers"),
+    ("extra_args", "expected_viewers"),
     [
-        ((), ["newton"], ["presets=granular"], "viz:newton", ["rtx"]),
-        (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None, ["opengl"]),
-        (("--viz", "none"), ["newton"], ["presets=granular"], "viz:newton", ["rtx"]),
-        (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz", [None]),
+        ((), [("newton", False)]),
+        (("--viz", "none"), []),
+        (("--viz", "none", "--video"), [("newton", True)]),
+        (("--viz", "rerun", "--video"), [("rerun", False), ("newton", True)]),
+        (("visualizer=viser",), [("viser", False)]),
     ],
-    ids=(
-        "newton-default",
-        "explicit-gl",
-        "explicit-none",
-        "streaming-viz-video",
-    ),
 )
-def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizers(
-    monkeypatch, extra_args, expected_visualizers, expected_overrides, expected_video_source, expected_renderers
-):
-    """Newton records RTX offscreen by default; explicit viewers keep recording opt-in."""
-    script = script_cases.ROOT / "examples" / "demos" / "sonic.py"
-    namespace = runpy.run_path(str(script))
-    main = namespace["main"]
-    resolve_config = main.__globals__["resolve_task_config"]
-    captured = {}
+def test_sonic_viewer_and_recording_selection(monkeypatch, extra_args, expected_viewers):
+    """SONIC opens Newton by default and records only when requested."""
+    from isaaclab.app import validate_launch
 
-    def resolve_task_config(_task, _agent, *, overrides):
-        captured["overrides"] = overrides
-        return resolve_config(_task, _agent, overrides=overrides)
+    main = runpy.run_path(str(script_cases.ROOT / "examples/demos/sonic.py"))["main"]
 
     class LaunchReached(Exception):
         pass
 
-    @contextmanager
-    def launch_simulation(_cfg, launcher_args):
-        captured["visualizers"] = [
-            backend.visualizer_type
-            for viewer in _cfg.sim.visualizer_cfgs
-            for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
-        ]
-        captured["launch_physics"] = getattr(launcher_args, "physics", None)
-        captured["video_sources"] = [recorder.source for recorder in _cfg.video_recorders]
-        captured["renderers"] = [
-            getattr(backend, "initial_renderer", None)
-            for viewer in _cfg.sim.visualizer_cfgs
-            for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
-        ]
-        if expected_video_source == "viz:newton":
-            assert all(viewer.headless for viewer in _cfg.sim.visualizer_cfgs)
+    def launch_simulation(cfg, launcher_args):
+        validate_launch(cfg, launcher_args)
+        assert [(v.backend.visualizer_type, v.headless) for v in cfg.sim.visualizer_cfgs] == expected_viewers
+        assert bool(cfg.video_recorders) == ("--video" in extra_args)
         raise LaunchReached
-        yield
 
     huggingface_hub = ModuleType("huggingface_hub")
     huggingface_hub.snapshot_download = lambda **_kwargs: "models"
     monkeypatch.setitem(sys.modules, "huggingface_hub", huggingface_hub)
-    monkeypatch.setitem(main.__globals__, "resolve_task_config", resolve_task_config)
     monkeypatch.setitem(main.__globals__, "launch_simulation", launch_simulation)
     monkeypatch.setattr(main.__globals__["torch"], "set_num_threads", lambda _count: None)
-    monkeypatch.setattr(sys, "argv", [str(script), *extra_args])
+    monkeypatch.setattr(sys, "argv", ["sonic", *extra_args])
 
     with pytest.raises(LaunchReached):
         main()
-
-    expected_video_sources = [] if expected_video_source is None else [expected_video_source]
-    assert captured == {
-        "overrides": expected_overrides,
-        "visualizers": expected_visualizers,
-        "launch_physics": None,
-        "video_sources": expected_video_sources,
-        "renderers": expected_renderers,
-    }
 
 
 def test_demo_browser_documents_options_for_each_demo():

@@ -47,13 +47,13 @@ class SimulationLauncher:
         """Stop the service."""
 
 
-def add_launcher_args(parser: argparse.ArgumentParser) -> None:
+def add_launcher_args(parser: argparse.ArgumentParser, *, demo: bool = False) -> None:
     """Add the simulation-launcher options to *parser*.
 
     The device, logging, reproducibility and visualizer options are defined here.
 
     * ``device`` (str): The device to run the simulation on: ``cpu``, ``cuda`` (device ID ``0``) or ``cuda:N``.
-    * ``visualizer`` (list[str]): Visualizer backends to run; omit it to run none. A visualizer configured in
+    * ``visualizer`` (list[str]): Visualizer backends to run. A visualizer configured in
       :attr:`~isaaclab.sim.SimulationCfg.visualizer_cfgs` supplies the settings of its type when selected.
       Valid options are ``rerun``, ``newton`` (``newton_gl`` is an alias) and ``viser``; several can be given
       as a comma-delimited list, for example ``--viz rerun,newton,viser``.
@@ -62,6 +62,7 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
 
     Args:
         parser: Argument parser to extend.
+        demo: Open Newton by default for an interactive demo. Pass ``--viz none`` to run it headlessly.
     """
     arg_group = parser.add_argument_group(
         "launcher arguments",
@@ -80,8 +81,8 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
         "--visualizer",
         "--viz",
         type=lambda value: [] if value == "none" else value.split(","),
-        default=[],
-        help="Open the selected viewers (comma-separated). Defaults to no GUI.",
+        default=["newton"] if demo else [],
+        help="Open the selected viewers (comma-separated). Use none to disable viewers.",
     )
     arg_group.add_argument(
         "--verbose",

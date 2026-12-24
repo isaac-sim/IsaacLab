@@ -22,12 +22,15 @@ from isaaclab.renderers import RendererCfg
 from isaaclab.sim import BackendCfg, RuntimeCfg, SimulationCfg
 
 
-def test_add_launcher_args_registers_every_launcher_option():
+@pytest.mark.parametrize(("demo", "default"), [(False, []), (True, ["newton"])])
+def test_add_launcher_args_registers_every_launcher_option(demo, default):
     """Every launcher option is a command-line option."""
     parser = argparse.ArgumentParser()
-    add_launcher_args(parser)
+    add_launcher_args(parser, demo=demo)
 
-    assert parser.parse_args([]).visualizer == parser.parse_args(["--viz", "none"]).visualizer == []
+    assert parser.parse_args([]).visualizer == default
+    assert parser.parse_args(["--viz", "none"]).visualizer == []
+    assert parser.parse_args(["--viz", "viser"]).visualizer == ["viser"]
     names = ("device", "visualizer", "deterministic", "max_visible_envs", "verbose", "info")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]

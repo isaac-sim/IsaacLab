@@ -30,7 +30,7 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument(
     "--max_steps", type=int, default=-1, help="Number of render frames; -1 runs until the viewer closes."
 )
-add_launcher_args(parser)
+add_launcher_args(parser, demo=True)
 args_cli, overrides = setup_preset_cli(parser)
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
@@ -120,9 +120,9 @@ def main() -> None:
         "semantic_segmentation": "segmentation",
         "instance_segmentation": "segmentation",
     }.get(output, output)
-    for viewer in cfg.sim.visualizer_cfgs:
-        viewer.streaming_gt_types = (channel,)
     with launch_simulation(cfg, args_cli):
+        for viewer in cfg.sim.visualizer_cfgs:
+            viewer.streaming_gt_types = (channel,)
         from pxr import UsdGeom
 
         stage = sim_utils.create_new_stage()

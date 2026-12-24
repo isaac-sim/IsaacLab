@@ -13,6 +13,8 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
+Demos open the Newton viewer by default. Pass ``--viz none`` to run without a window.
+
 .. note::
 
    The bundled Sharpa coffee and RJ45 demos have been removed. The robot
@@ -193,7 +195,7 @@ SONIC on gravel and sand
 ------------------------
 
 The SONIC demo runs a G1 robot over gravel and sand with Newton MJWarp and MPM.
-It requires an NVIDIA GPU and records with Newton RTX by default.
+It requires an NVIDIA GPU. Use ``--video`` to record the run.
 
 From the repository root, install the simulator, recording dependencies, and the
 additional packages used to download and run the released ONNX models:
@@ -207,21 +209,20 @@ The demo downloads the planner and tracker from
 `nvidia/GEAR-SONIC <https://huggingface.co/nvidia/GEAR-SONIC>`_ at a pinned revision.
 The robot USD is downloaded from the public Isaac asset server.
 
-Run it:
+To record without opening a window:
 
 .. code-block:: bash
 
    uv run --extra ov --extra video isaaclab demo sonic \
-     --physics newton_mjwarp --output logs/sonic_newton
+     --viz none --video --output logs/sonic_newton
 
-Without ``--viz``, Newton records its viewport offscreen and opens no simulation window. The command above saves
+The command saves
 ``sonic_0000.mp4`` in the selected output directory (``logs/sonic`` when ``--output`` is omitted).
 The terminal reports simulation progress. Recording advances
 in simulation time, so the full MPM scene can take substantially longer than the video
 duration. Pass ``--seconds`` to change the simulation duration.
 
-With Newton physics, pass ``--viz newton_rtx`` to choose an interactive RTX visualizer instead.
-With an explicit ``--viz`` selection, recording is opt-in via ``--video``.
+Pass ``--viz newton_rtx`` in place of ``--viz none`` to watch the recording in an RTX window.
 
 Append ``env.sim.device=cuda:1`` to select a different CUDA device for physics and SONIC
 inference.

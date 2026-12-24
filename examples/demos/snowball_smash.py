@@ -63,7 +63,7 @@ parser.add_argument("--crate_mass", type=float, default=20.0, help="Mass of each
 parser.add_argument("--mpm_iterations", type=int, default=100, help="Maximum MPM rheology iterations.")
 parser.add_argument("--rigid_substeps", type=int, default=4, help="MuJoCo-Warp substeps per coupled step.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable CUDA graph capture for debugging.")
-add_launcher_args(parser)
+add_launcher_args(parser, demo=True)
 args_cli = parser.parse_args()
 
 

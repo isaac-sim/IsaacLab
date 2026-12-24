@@ -124,7 +124,8 @@ alias.
 
 .. note::
 
-   Commands, tutorials, and examples run without a GUI by default. Pass ``--viz newton`` to open a window.
+   Demos open Newton by default. Pass ``--viz none`` to disable the window.
+   Tutorials, examples, and task commands run headlessly unless you select a viewer, e.g. ``--viz newton``.
    A recording can still use a headless viewer.
 
 For combining visualizers, running headless, and other common use cases, see `Usage`_ below.
