@@ -266,7 +266,8 @@ differ from ``physx``. To replay it, record ``joint_names`` and ``body_names`` f
 without an ordering, using the same asset and Isaac Sim version, and set them as explicit
 ``joint_ordering`` and ``body_ordering`` lists. The lists must match the target backend's names
 exactly, so assets whose backends name joints or bodies differently, such as Humanoid-AMP's
-multi-axis joints, or that repeat a body name on Newton, cannot be replayed this way.
+multi-axis joints, cannot be replayed using those short names alone. For repeated body names,
+record and replay ``body_paths`` instead.
 
 
 Validated transfer examples
@@ -410,7 +411,7 @@ Once initialized, the articulation and its
 
     * - Surface
       - Ordering contract
-    * - ``joint_names`` and ``body_names``
+    * - ``joint_names``, ``body_names``, and ``body_paths``
       - Public order
     * - :class:`~isaaclab.assets.ArticulationData` joint and body properties
       - Public order
@@ -436,6 +437,27 @@ a non-``None`` ordering map always denotes an actual permutation.
     :attr:`~isaaclab.assets.Articulation.backend_joint_names` (and ``body_names``
     with ``backend_body_names``). Cross-backend conventions are resolved by
     emulation, so spot-check the result against the order your checkpoint expects.
+
+Repeated body names
+^^^^^^^^^^^^^^^^^^^
+
+An arm and a gripper can both have a body named ``base_link``. Use ``body_paths`` for
+identity across cloned environments. The paths are relative to the configured asset prim.
+The ``./`` prefix distinguishes a direct child from a short name.
+
+.. code-block:: python
+
+    # All matches, in public body order.
+    indices, names = robot.find_bodies("base_link")
+
+    # Exactly one body. An ambiguous short name raises with the matching paths.
+    arm = robot.find_body("./base_link")
+    gripper = robot.find_body("./ee_link/Robotiq_2F_85/base_link")
+
+Use these paths in an explicit ``body_ordering`` for repeated names. Unique short names
+still work. Avoid storing generated backend suffixes such as ``base_link_0``.
+OVPhysX exposes link names only, so resolving duplicates uses the PhysX tree emulation
+described above and requires its order to agree with the live view.
 
 High-level MDP terms
 ^^^^^^^^^^^^^^^^^^^^

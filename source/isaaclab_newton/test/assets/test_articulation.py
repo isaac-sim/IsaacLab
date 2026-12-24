@@ -1563,6 +1563,7 @@ def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) 
     selected inertial-property writes keep Newton's inverse arrays current under the body ordering.
     """
     articulation = scene.articulations["branching"]
+    assert articulation.body_paths == [f"./{name}" for name in BRANCHING_PHYSX_BODY_NAMES]
     device = scene.device
 
     # Newton's native traversal is depth-first, so the live backend view already reflects MJWarp order.

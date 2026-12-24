@@ -20,11 +20,12 @@ import warp as wp
 from ...sim import SimulationContext
 from ...utils.buffers import TimestampedBuffer
 from ...utils.leapp.leapp_semantics import Kind, joint_axes_resolver, leapp_tensor_semantics
+from ...utils.string import resolve_matching_names
 from ...utils.warp import ProxyArray
 from ..asset_base import AssetBase
 from . import ordering_kernels
 from .ordering import ArticulationNameMap, ArticulationOrderingConvention, build_articulation_name_map
-from .ordering_resolvers import _resolve_articulation_ordering_names
+from .ordering_resolvers import _ArticulationElementKind, _resolve_articulation_ordering_names
 
 if TYPE_CHECKING:
     from ...actuators import ActuatorCollection
@@ -217,12 +218,22 @@ class BaseArticulation(AssetBase):
         """Ordered names of spatial tendons in articulation."""
         raise NotImplementedError()
 
+    _body_ordering_keys: tuple[str, ...] | None = None
+
+    @property
+    def body_paths(self) -> list[str]:
+        """Exact asset-relative paths in public body order. The prefix ``./`` distinguishes paths from leaf names."""
+        paths = self._backend_body_paths
+        ordering = self.data.body_ordering
+        return [paths[i] for i in ordering.user_to_backend_indices] if ordering else list(paths)
+
     @property
     def body_names(self) -> list[str]:
-        """Body names in public API order.
+        """Short body names in public API order. Repeated leaf names are allowed. See :attr:`body_paths`.
 
         The order follows :attr:`ArticulationCfg.body_ordering` when configured
-        and otherwise matches :attr:`backend_body_names`. Once the articulation
+        and otherwise follows backend order. Generated backend suffixes are
+        available through :attr:`backend_body_names`. Once the articulation
         installs its resolved names on :attr:`data`, those are returned directly;
         before that, the property falls back to :attr:`backend_body_names`.
         """
@@ -404,7 +415,7 @@ class BaseArticulation(AssetBase):
                     f"{requested_index}. Put '{root_body_name}' first; all remaining bodies may be reordered "
                     "freely."
                 )
-        self.data.body_names = body_names
+        self.data.body_names = [key.rsplit("/", 1)[-1] for key in body_names]
         self.data.body_ordering = body_ordering
 
         self.data._apply_ordering_maps_after_resolve()
@@ -419,17 +430,8 @@ class BaseArticulation(AssetBase):
             The public names for the axis and its permutation map, where ``None``
             means public order equals backend order (no ordering configured, or a
             configured ordering that resolved to the backend's native order).
-
-        Raises:
-            ValueError: If the backend reports the same name for several bodies.
         """
-        backend_names = tuple(self.backend_joint_names if kind == "joint" else self.backend_body_names)
-        if kind == "body" and len(set(backend_names)) != len(backend_names):
-            repeated = sorted({name for name in backend_names if backend_names.count(name) > 1})
-            raise ValueError(
-                f"Articulation '{self.cfg.prim_path}' has several bodies named {repeated}, so a body name cannot"
-                " select one body. Rename them in the asset so that every body name is unique."
-            )
+        backend_names = _ArticulationElementKind.resolve(kind).get_backend_names(self)
         cfg_ordering = self.cfg.joint_ordering if kind == "joint" else self.cfg.body_ordering
         if cfg_ordering is None:
             return list(backend_names), None
@@ -441,6 +443,9 @@ class BaseArticulation(AssetBase):
             active_backend_name=self.__backend_name__,
             articulation=self,
         )
+        if kind == "body" and isinstance(cfg_ordering, (list, tuple)) and any(k.startswith(".") for k in user_names):
+            paths = dict(zip(self._backend_body_paths, backend_names, strict=True))
+            user_names = tuple(paths.get(name, name) for name in user_names)
         ordering = build_articulation_name_map(
             kind=kind, backend_names=backend_names, user_names=user_names, device=self.device
         )
@@ -536,7 +541,20 @@ class BaseArticulation(AssetBase):
     Operations - Finders.
     """
 
-    @abstractmethod
+    def find_body(self, name: str) -> int:
+        """Return one body index by exact relative path or unique short name."""
+        if "/" in name and not name.startswith("./"):
+            name = "./" + name
+        names = self.body_paths if name.startswith("./") or name == "." else self.body_names
+        matches = [i for i, candidate in enumerate(names) if candidate == name]
+        if not matches:
+            raise ValueError(f"No body matches {name!r} in {self.cfg.prim_path!r}")
+        if len(matches) > 1:
+            paths = self.body_paths
+            candidates = [paths[i] for i in matches]
+            raise ValueError(f"Expected one body for {name!r}, found {len(matches)}. Matching paths: {candidates}")
+        return matches[0]
+
     def find_bodies(
         self,
         name_keys: str | Sequence[str],
@@ -550,7 +568,8 @@ class BaseArticulation(AssetBase):
         information on the name matching.
 
         Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
+            name_keys: Regular expressions on short names, or exact asset-relative paths prefixed with ``./``.
+                A short name can select several bodies. Use :meth:`find_body` to require one match.
             preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
             as_proxy: Whether to return cached, immutable :class:`ProxyArray` indices. Use ``.warp`` or
                 ``.torch`` and reacquire after invalidation. Defaults to False.
@@ -558,7 +577,24 @@ class BaseArticulation(AssetBase):
         Returns:
             Matched body indices and names. Indices are a list by default or a cached proxy when requested.
         """
-        raise NotImplementedError()
+        keys = [name_keys] if isinstance(name_keys, str) else name_keys
+        names = self.body_names
+        if any(key.startswith("./") for key in keys):
+            body_ids = []
+            for key in keys:
+                if key.startswith("./"):
+                    body_ids.append(self.find_body(key))
+                else:
+                    body_ids.extend(resolve_matching_names(key, names)[0])
+            if len(set(body_ids)) != len(body_ids):
+                raise ValueError(f"Overlapping body selectors: {keys}")
+            if not preserve_order:
+                body_ids.sort()
+            body_names = [names[i] for i in body_ids]
+        else:
+            body_ids, body_names = resolve_matching_names(keys, names, preserve_order)
+        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
+        return resolved_ids, body_names
 
     @abstractmethod
     def find_joints(

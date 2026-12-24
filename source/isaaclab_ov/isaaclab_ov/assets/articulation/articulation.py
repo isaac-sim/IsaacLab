@@ -18,7 +18,7 @@ import numpy as np
 import torch
 import warp as wp
 
-from pxr import UsdPhysics
+from pxr import Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab import cloner
@@ -26,6 +26,10 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
+from isaaclab.assets.articulation.ordering_resolvers import (
+    _body_ordering_keys,
+    _get_physx_names_from_newton_usd_builder,
+)
 from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
@@ -155,6 +159,36 @@ class Articulation(BaseArticulation):
     def backend_joint_names(self) -> list[str]:
         """Ordered names of joints as exposed by the active backend."""
         return self._joint_names
+
+    @property
+    def _backend_body_paths(self) -> tuple[str, ...]:
+        """Match the OVPhysX view to rigid bodies in the source asset."""
+        if self._body_paths is not None:
+            return self._body_paths
+        root = sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path, expected_num_matches=1)[0][0]
+        prefix = root.GetPath().pathString
+        paths = [
+            "." + prim.GetPath().pathString.removeprefix(prefix)
+            for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies())
+            if prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        ]
+        by_name = dict(zip(_body_ordering_keys(paths), paths))
+        if "." in by_name:
+            by_name[root.GetName()] = by_name.pop(".")
+        keys = self._body_names
+        if not all(name in by_name for name in keys):
+            # The tensor view omits paths. Use the existing PhysX tree walk to identify repeated
+            # links, and require its entire order to agree with the native view before using it.
+            order = _get_physx_names_from_newton_usd_builder(self)
+            if order is None:
+                raise ValueError(f"Cannot resolve body paths for {prefix}")
+            keys = order["body"]
+            for key, name in zip(keys, self._body_names, strict=True):
+                leaf = key.rsplit("/", 1)[-1]
+                if name != leaf and not (key.startswith("./") and re.fullmatch(re.escape(leaf) + r"_\d+", name)):
+                    raise ValueError(f"Body path {key} does not match OVPhysX link {name}")
+        self._body_paths = tuple(by_name[key] for key in keys)
+        return self._body_paths
 
     @property
     def backend_body_names(self) -> list[str]:
@@ -297,30 +331,6 @@ class Articulation(BaseArticulation):
     """
     Operations - Finders.
     """
-
-    def find_bodies(
-        self,
-        name_keys: str | Sequence[str],
-        preserve_order: bool = False,
-        *,
-        as_proxy: bool = False,
-    ) -> tuple[list[int] | ProxyArray, list[str]]:
-        """Find bodies in the articulation based on the name keys.
-
-        Please check the :func:`isaaclab.utils.string.resolve_matching_names` function for more
-        information on the name matching.
-
-        Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
-            preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
-            as_proxy: Whether to return cached proxy indices. Defaults to False.
-
-        Returns:
-            Matched body indices and names.
-        """
-        body_ids, body_names = resolve_matching_names(name_keys, self.body_names, preserve_order)
-        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
-        return resolved_ids, body_names
 
     def find_joints(
         self,
@@ -3986,6 +3996,13 @@ class Articulation(BaseArticulation):
         self._is_fixed_base = self._root_view.is_fixed_base
         self._joint_names = list(self._root_view.dof_names)
         self._body_names = list(self._root_view.body_names)
+
+        self._body_ordering_keys = None
+        self._body_paths = None
+        # OVPhysX may suffix repeated link names. Confirm against the asset before interpreting such names.
+        names = set(self._body_names)
+        if any(name.rpartition("_")[2].isdigit() and name.rpartition("_")[0] in names for name in names):
+            self._body_ordering_keys = _body_ordering_keys(self._backend_body_paths)
 
         # tendon counts/names must be resolved before buffer allocation
         self._process_tendons()

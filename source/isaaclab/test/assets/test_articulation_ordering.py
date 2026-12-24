@@ -835,6 +835,14 @@ def test_physx_ordering_helper_builds_bfs_newton_view_from_usd_source(monkeypatc
     assert calls["views"] == [("/World/envs/env_0/Robot/base", {"verbose": False, "exclude_joint_types": [0, 1]})]
 
 
+def test_physx_ordering_preserves_distinct_paths_for_repeated_body_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve both bases by their authored paths even when the builder lists the gripper first."""
+    joints = (("world", -1, 1, 1), ("mount", 1, 0, 1))
+    articulation, _ = _install_newton_model_case(monkeypatch, ("gripper/base", "base"), joints)
+    articulation._body_ordering_keys = ("./gripper/base", "./base")
+    assert get_articulation_name_ordering(articulation, "physx", kind="body") == ("./base", "./gripper/base")
+
+
 def test_physx_ordering_helper_roots_at_the_root_api_body_before_world_joints(monkeypatch: pytest.MonkeyPatch) -> None:
     """Root the "physx" order at the ArticulationRootAPI body even when another body is jointed to the world."""
     joints = (("a_world", -1, 0, 1), ("ab", 0, 1, 2))
@@ -1193,6 +1201,20 @@ def test_fixed_base_body_ordering_rejects_root_relocation(ordering, monkeypatch:
     assert articulation.data.body_ordering is None
 
 
+def test_explicit_body_paths_permute_duplicate_names_without_losing_short_names() -> None:
+    """Allow a complete path list recorded from another traversal to select each body once."""
+    articulation = _make_ordering_resolution_articulation(
+        body_ordering=("./base", "./gripper/base", "./arm"),
+        backend_body_names=("base", "arm", "base"),
+        is_fixed_base=True,
+    )
+    articulation._backend_body_paths = ("./base", "./arm", "./gripper/base")
+    articulation._body_ordering_keys = ordering_resolvers._body_ordering_keys(articulation._backend_body_paths)
+    BaseArticulation._resolve_and_install_ordering_maps(articulation)
+    assert articulation.data.body_names == ["base", "base", "arm"]
+    assert articulation.data.body_ordering.user_to_backend_indices == (0, 2, 1)
+
+
 def test_floating_base_body_ordering_accepts_root_relocation() -> None:
     """Allow a complete body permutation to move the root for floating-base articulations."""
     articulation = _make_ordering_resolution_articulation(
@@ -1242,16 +1264,6 @@ def test_build_articulation_name_map_rejects_duplicate_requested_names() -> None
             user_names=("base", "base"),
             device="cpu",
         )
-
-
-def test_repeated_backend_body_names_are_rejected_without_an_ordering() -> None:
-    """Reject repeated body names even when no ordering is configured, as a name would select several bodies."""
-    articulation = _make_ordering_resolution_articulation(
-        body_ordering=None, backend_body_names=("base", "foot", "base"), is_fixed_base=False
-    )
-
-    with pytest.raises(ValueError, match=r"'/World/Robot' has several bodies named \['base'\]"):
-        BaseArticulation._resolve_and_install_ordering_maps(articulation)
 
 
 def test_build_articulation_name_map_rejects_incomplete_permutation() -> None:

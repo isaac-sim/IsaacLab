@@ -1,3 +1,4 @@
-* **Breaking:** Changed :class:`~isaaclab.assets.BaseArticulation` to raise a :class:`ValueError` at initialization
-  when the physics backend reports the same name for several bodies, as Newton does for bodies that share a prim name.
-  Rename the bodies in the asset so that every name is unique.
+* **Breaking:** Allowed repeated articulation body names and exposed their asset-relative paths through
+  ``body_paths``. Replaced generated OVPhysX suffixes in public selectors with authored names. Use
+  ``find_body("./gripper/base_link")`` for one link or ``find_bodies("base_link")`` for all matches.
+  Use paths for ambiguous entries in ``body_ordering``.

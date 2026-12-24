@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, Literal
@@ -24,6 +26,23 @@ if TYPE_CHECKING:
     from .base_articulation import BaseArticulation
 
 logger = logging.getLogger(__name__)
+
+
+def _relative_body_paths(asset_expr: str, labels: Sequence[str]) -> tuple[str, ...]:
+    """Resolve one concrete asset prefix for all links of the view's first instance."""
+    root = labels[0]
+    while root and not re.fullmatch(asset_expr, root):
+        root = root.rpartition("/")[0]
+    if not root or any(label != root and not label.startswith(root + "/") for label in labels):
+        raise ValueError(f"Body labels {labels} do not share an asset root matching {asset_expr!r}")
+    return tuple("." + label[len(root) :] for label in labels)
+
+
+def _body_ordering_keys(paths: Sequence[str]) -> tuple[str, ...]:
+    """Use a path wherever a leaf alone cannot identify a body."""
+    leaves = [path.rsplit("/", 1)[-1] for path in paths]
+    counts = Counter(leaves)
+    return tuple(path if counts[name] > 1 else name for path, name in zip(paths, leaves))
 
 
 @dataclass(frozen=True)
@@ -62,6 +81,8 @@ class _ArticulationElementKind:
 
     def get_backend_names(self, articulation: BaseArticulation) -> tuple[str, ...]:
         """Return active backend names from an articulation."""
+        if self.label == "body" and (keys := getattr(articulation, "_body_ordering_keys", None)) is not None:
+            return keys
         return _validate_articulation_names(
             getattr(articulation, self.backend_names_attr),
             parameter_name=f"Articulation {self.backend_names_attr}",
@@ -180,6 +201,7 @@ def _collect_robot_schema_relationship_names(
     kind: _ArticulationElementKind,
     visited_paths: set[str],
     unresolved_targets: list[str] | None = None,
+    body_keys: dict[str, str] | None = None,
 ) -> tuple[str, ...]:
     """Collect names from robot schema relationships, expanding nested robot targets.
 
@@ -198,6 +220,7 @@ def _collect_robot_schema_relationship_names(
             expansion, used to detect duplicate targets.
         unresolved_targets: Optional list collecting unresolvable target path
             strings, for diagnostics when the caller reports a failure.
+        body_keys: Exact USD targets for ambiguous short body names.
 
     Returns:
         Names collected from the relationship, in authored order.
@@ -237,9 +260,11 @@ def _collect_robot_schema_relationship_names(
         if _get_relationship_targets(target_prim, relationship_name):
             names.extend(
                 _collect_robot_schema_relationship_names(
-                    target_prim, kind, visited_paths, unresolved_targets=unresolved_targets
+                    target_prim, kind, visited_paths, unresolved_targets=unresolved_targets, body_keys=body_keys
                 )
             )
+        elif body_keys and target_prim_path in body_keys:
+            names.append(body_keys[target_prim_path])
         else:
             names.append(kind.resolve_target_name(target_prim))
     return tuple(names)
@@ -398,9 +423,11 @@ def _get_robot_schema_names(
 
     unresolved_targets: list[str] = []
     best_relationship_names: tuple[str, ...] = ()
+    root = _get_prim_path_string(candidate_prims[0])
+    body_keys = {root + key[1:]: key for key in backend_names if key.startswith("./")}
     for candidate_prim in candidate_prims:
         relationship_names = _collect_robot_schema_relationship_names(
-            candidate_prim, kind, set(), unresolved_targets=unresolved_targets
+            candidate_prim, kind, set(), unresolved_targets=unresolved_targets, body_keys=body_keys
         )
         if len(relationship_names) > len(best_relationship_names):
             best_relationship_names = relationship_names
@@ -492,7 +519,10 @@ def _get_names_from_newton_usd_builder(
         exclude_joint_types=[JointType.FREE, JointType.FIXED],
     )
     if not physx_tree_order:
-        return {"joint": tuple(view.joint_dof_names), "body": tuple(view.link_names)}
+        bodies = tuple(view.link_names)
+        if len(set(bodies)) != len(bodies):
+            bodies = _body_ordering_keys(_relative_body_paths(source_asset_path, view.link_labels))
+        return {"joint": tuple(view.joint_dof_names), "body": bodies}
 
     # Newton's "bfs" starts at the joint-direction root and visits child links by joint prim path. PhysX roots the
     # tree at the root-API body, else at the body jointed to the world, else at the graph center, and visits the
@@ -548,14 +578,14 @@ def _get_names_from_newton_usd_builder(
         root = centers[0]
     visits = breadth_first(root)
     joint_rank = {model.joint_label[j].rsplit("/", 1)[-1]: i for i, (_, _, j) in enumerate(visits) if j is not None}
-    body_rank = {model.body_label[body].rsplit("/", 1)[-1]: i for i, (body, _, _) in enumerate(visits)}
-    # Sort the active backend's own names: PhysX numbers a multi-axis joint's DoFs by axis, Newton in sequence.
-    joint_names, body_names = articulation.backend_joint_names, articulation.backend_body_names
-    if {name.split(":")[0] for name in joint_names} - joint_rank.keys() or set(body_names) - body_rank.keys():
+    labels = [model.body_label[body] for body, _, _ in visits]
+    joint_names = articulation.backend_joint_names
+    missing_joints = {name.split(":")[0] for name in joint_names} - joint_rank.keys()
+    if missing_joints or len(labels) != len(articulation.backend_body_names):
         raise unsupported("some of its joints or bodies are not reached from its root")
     return {
         "joint": tuple(sorted(joint_names, key=lambda name: joint_rank[name.split(":")[0]])),
-        "body": tuple(sorted(body_names, key=body_rank.__getitem__)),
+        "body": _body_ordering_keys(_relative_body_paths(source_asset_path, labels)),
     }
 
 
