@@ -12,7 +12,7 @@ Use ``--fluid_render_mode both`` to view the surface and its source particles.
 .. code-block:: bash
 
     uv run python scripts/tutorials/08_mpm/surface_reconstruction.py \
-      --surface_preset coarse_grid
+      --surface_preset coarse_grid --viz newton
 
     uv run --extra ovrtx python scripts/tutorials/08_mpm/surface_reconstruction.py \
       --visualizer newton --initial_renderer rtx
@@ -175,15 +175,14 @@ parser.add_argument(
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable CUDA graph capture for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 if not 0.0 <= args_cli.surface_opacity <= 1.0:
     parser.error("--surface_opacity must be in [0, 1].")
 if not 0.0 <= args_cli.particle_jitter_fraction <= 0.5:
     parser.error("--particle_jitter_fraction must be in [0, 0.5].")
-if args_cli.fluid_render_mode != "particles":
-    if "newton" not in {VISUALIZER_ALIASES.get(name, name) for name in args_cli.visualizer or []}:
+if args_cli.visualizer and args_cli.fluid_render_mode != "particles":
+    if "newton" not in {VISUALIZER_ALIASES.get(name, name) for name in args_cli.visualizer}:
         parser.error("Surface reconstruction requires the Newton visualizer.")
 
 _preset = SURFACE_PRESETS[args_cli.surface_preset]
@@ -205,7 +204,7 @@ SURFACE_CFG = SurfacePreset(
     ),
 )
 SHOW_PARTICLES = args_cli.fluid_render_mode in ("particles", "both")
-SHOW_SURFACE = args_cli.fluid_render_mode in ("surface", "both")
+SHOW_SURFACE = bool(args_cli.visualizer) and args_cli.fluid_render_mode in ("surface", "both")
 
 
 def create_fluid_points() -> tuple[np.ndarray, np.ndarray, int]:

@@ -49,6 +49,7 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         ),
     )
     validations = []
+    monkeypatch.setattr("isaaclab.app.validate_launch", lambda *args: validations.append(args) or ())
     from isaaclab_teleop.entrypoints import teleop_se3_agent as agent
 
     namespace = {
@@ -63,7 +64,6 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         "sys": sys,
         "ManagerBasedRLEnvCfg": SimpleNamespace,
         "resolve_task_config": lambda *_args, **_kwargs: (config, None),
-        "validate_launch": lambda *_args: (validations.append(_args) or ()),
         "args_cli": SimpleNamespace(
             task="Test",
             device="cpu",
@@ -1142,13 +1142,18 @@ def test_ovxr_presentation_closes_only_after_input_drain(drained, shutdown_fails
 
 def test_ovxr_rejects_local_visualizers():
     """Live and replay share one rejection for components that compete with the OVXR frame loop."""
-    from isaaclab_teleop.entrypoints._ovxr_launch import reject_ovxr_runtime_conflicts
+    import argparse
 
-    from isaaclab.visualizers import VisualizerBackendCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
-    reject_ovxr_runtime_conflicts((object(),))
+    from isaaclab.sim import SimulationCfg
+
+    cfg = SimpleNamespace(scene=SimpleNamespace(num_envs=1), sim=SimulationCfg())
+    args = argparse.Namespace(ovxr_camera_feed=None, visualizer=["newton"])
     with pytest.raises(ValueError, match="not currently supported"):
-        reject_ovxr_runtime_conflicts((VisualizerBackendCfg(visualizer_type="visualizer"),))
+        prepare_teleop_launch(cfg, args, ovxr=True)
+    args.visualizer = ["none"]
+    assert prepare_teleop_launch(cfg, args, ovxr=True) == ()
 
 
 @pytest.mark.parametrize(
@@ -1370,7 +1375,6 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     monkeypatch.setattr(module, "ManagerBasedRLEnvCfg", SimpleNamespace)
     resolver_owner = teleop_se3_agent if entrypoint == "live" else parse_cfg
     monkeypatch.setattr(resolver_owner, "resolve_task_config", lambda *_args, **_kwargs: (config, None))
-    monkeypatch.setattr(module, "validate_launch", lambda *_args: ())
     monkeypatch.setattr(module, "launch_simulation", launch)
     monkeypatch.setattr(_ovxr_launch, "remove_camera_configs", remove_camera_configs)
     # The Kit Capture release has no OVXR session; layout rejection never reaches the session.
@@ -1386,6 +1390,13 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     with suppress(SessionReached):
         module.main()
     return config, prepared
+
+
+def test_ovxr_replay_filters_cameras_once(monkeypatch):
+    pytest.importorskip("isaaccapture.ovxr_session_manager")
+    calls = []
+    _run_ovxr_camera_feed_workflow(monkeypatch, "replay", None, ["--disable_external_cameras"], calls, pip_camera=False)
+    assert calls == [("keep", ()), "launch", "prepare"]
 
 
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
@@ -1519,17 +1530,12 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
         calls.append("launch")
         yield
 
-    def validate_launch(selected_cfg, _args):
-        assert selected_cfg is config
-        return ()
-
     module = teleop_se3_agent if entrypoint == "live" else teleop_replay_agent
     monkeypatch.setattr(sys, "argv", ["teleop-test"])
     monkeypatch.setattr(module, "args_cli", None, raising=False)
     monkeypatch.setattr(module, "ManagerBasedRLEnvCfg", SimpleNamespace)
     resolver_owner = teleop_se3_agent if entrypoint == "live" else parse_cfg
     monkeypatch.setattr(resolver_owner, "resolve_task_config", lambda *_args, **_kwargs: (config, None))
-    monkeypatch.setattr(module, "validate_launch", validate_launch)
     monkeypatch.setattr(module, "launch_simulation", launch)
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     monkeypatch.setattr(ovxr_session, "SimulationContext", ContextAllocation)

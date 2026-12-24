@@ -124,8 +124,8 @@ alias.
 
 .. note::
 
-   ``train`` and ``play`` run without a visualizer unless ``--viz`` is passed, while packaged demos and
-   examples open their own default visualizer. ``--viz none`` turns it off.
+   Commands, tutorials, and examples run without a GUI by default. Pass ``--viz newton`` to open a window.
+   A recording can still use a headless viewer.
 
 For combining visualizers, running headless, and other common use cases, see `Usage`_ below.
 

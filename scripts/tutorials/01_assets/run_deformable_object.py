@@ -8,16 +8,17 @@ This script demonstrates how to work with the deformable object and interact wit
 
 .. code-block:: bash
 
-    # Usage with default OvPhysX physics and default Newton RTX visualizer.
-    uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py
-
-    # Usage with Newton VBD physics and default Newton RTX visualizer.
+    # Usage with default OvPhysX physics and the Newton RTX visualizer.
     uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
-        --backend newton_vbd
+        --viz newton_rtx
+
+    # Usage with Newton VBD physics and the Newton RTX visualizer.
+    uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
+        --backend newton_vbd --viz newton_rtx
 
     # Usage with OvPhysX physics without a visualizer.
     uv run --extra ovphysx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
-        --backend ovphysx --viz none
+        --backend ovphysx
 
 """
 
@@ -36,8 +37,6 @@ parser.add_argument(
 )
 # append simulation launcher CLI arguments
 add_launcher_args(parser)
-backend_args, _ = parser.parse_known_args()
-parser.set_defaults(visualizer=["newton_gl" if backend_args.backend == "physx" else "newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 args_cli.physics = args_cli.backend

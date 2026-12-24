@@ -43,7 +43,8 @@ def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwar
         cfg, _ = resolve_task_config("Isaac-Cartpole-Camera-Direct", "", overrides=remaining)
         physics, renderer = cfg.sim.physics, cfg.scene.tiled_camera.renderer_cfg
         expected = [] if selection == "none" else [name.replace("newton_gl", "newton") for name in selection.split(",")]
-        assert not {"physics", "renderer", "visualizer"}.intersection(vars(args))
+        assert not {"physics", "renderer"}.intersection(vars(args))
+        assert not vars(args).get("visualizer")
         assert not [w for w in recwarn if issubclass(w.category, FutureWarning) and "newton_gl" in str(w.message)]
         with sim_launcher.launch_simulation(cfg, args):
             assert [viewer.backend.visualizer_type for viewer in cfg.sim.visualizer_cfgs] == expected
@@ -120,6 +121,16 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
         selected = resolved.sim.visualizer_cfgs
         selected = selected if isinstance(selected, list) else [selected]
         assert selected == expected
+
+
+def test_omitting_viz_keeps_configured_viewers_inactive():
+    parser = argparse.ArgumentParser()
+    sim_launcher.add_launcher_args(parser)
+    args, overrides = setup_preset_cli(parser, [])
+    assert not overrides
+    cfg = SimulationCfg(visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")))
+    sim_launcher.validate_launch(cfg, args)
+    assert cfg.visualizer_cfgs == []
 
 
 def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypatch):

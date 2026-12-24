@@ -35,8 +35,6 @@ parser.add_argument(
 )
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:

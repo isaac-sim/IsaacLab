@@ -205,7 +205,7 @@ def test_ovxr_recording_keeps_task_cameras_except_ovrtx_ones_it_cannot_render(
     import logging
 
     from isaaclab_newton.renderers import NewtonWarpRendererCfg
-    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_ovxr_launch
+    from isaaclab_teleop.entrypoints._ovxr_launch import _filter_cameras
 
     import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils import parse_env_cfg
@@ -218,7 +218,7 @@ def test_ovxr_recording_keeps_task_cameras_except_ovrtx_ones_it_cannot_render(
     # The task's cameras render with OVRTX; this one renders on a CPU device as well.
     cfg.scene.right_wrist_cam.renderer_cfg = NewtonWarpRendererCfg()
     with caplog.at_level(logging.WARNING):
-        prepare_ovxr_launch(cfg, 1, keep=("robot_pov_cam",), recording_device=device, active_cuda_gpus=active_cuda_gpus)
+        _filter_cameras(cfg, ("robot_pov_cam",), device, active_cuda_gpus)
 
     assert hasattr(cfg.scene, "robot_pov_cam") and not hasattr(cfg.observations.policy, "robot_pov_cam")
     assert hasattr(cfg.scene, "right_wrist_cam") and hasattr(cfg.observations.policy, "right_wrist_cam")

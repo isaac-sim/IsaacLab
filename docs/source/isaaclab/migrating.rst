@@ -2699,6 +2699,7 @@ For a backend that needs a process runtime, replace ``launcher_type = "my_plugin
 with ``runtime: RuntimeCfg = RuntimeCfg(class_type="my_plugin.app:Launcher")`` from ``isaaclab.sim``.
 Update the launcher's constructor to accept ``(self, cfg, *, launcher_args)``. The first argument
 contains runtime settings. Launch passes command-line options separately and handles startup and shutdown.
+If your launcher overrides ``resolve_configs``, remove calls to the former empty ``super().resolve_configs(...)``.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.
@@ -2706,8 +2707,8 @@ with or without a visible ``--viz newton`` window.
 **Breaking change — ``--headless`` is removed.**
 
 In Isaac Lab 2.x, passing ``--headless`` disabled all visualizers regardless of ``--viz``.
-In Isaac Lab 3.0 the flag is removed: a run opens windows for the visualizers selected by CLI or config,
-with no visualizers selected by default. On a machine without a display, ``--viz newton`` renders
+Tutorials, examples, and task commands now run without a GUI by default. Pass ``--viz newton`` or
+``--viz newton_rtx`` to open a window. On a machine without a display, ``--viz newton`` renders
 through pyglet's EGL backend.
 
 .. list-table:: Headless visualizer requirements

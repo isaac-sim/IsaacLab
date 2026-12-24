@@ -6,7 +6,7 @@
 """Run a ten-part NIST assembly policy.
 
     uv run --extra ovrtx isaaclab demo nist
-    uv run isaaclab demo nist --physics newton_steel --visualizer none --num_envs 4096
+    uv run isaaclab demo nist --physics newton_steel --num_envs 4096
 
 The pretrained TorchScript policy is downloaded automatically.
 The exported policy includes normalization and takes robot history [N, 195] and
@@ -20,7 +20,7 @@ Use --num_envs to run independent boards in parallel, each resetting on completi
 Physics remains at 100 Hz and control at 25 Hz.
 All finite colliders use Newton's SDF collision path. MJWarp is the default solver;
 Steel applies robot gravity compensation explicitly and reserves larger contact-constraint buffers.
-Use --visualizer none --max_steps 1 for a headless smoke test.
+Use --max_steps 1 for a headless smoke test.
 """
 
 from __future__ import annotations
@@ -586,7 +586,6 @@ def main() -> None:
         "--physics", default="newton_mjwarp", choices=["newton_mjwarp", "newton_steel"], help="Physics backend."
     )
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=["newton"])
     args = parser.parse_args()
     if args.num_envs < 1:
         parser.error("num_envs must be positive.")

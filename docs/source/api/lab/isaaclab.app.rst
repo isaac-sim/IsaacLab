@@ -53,8 +53,8 @@ request the same OVRTX runtime. Launch discovers only the selected backends, so 
 settings do not start runtimes.
 
 :func:`validate_launch` collects requests without importing their implementations.
-:func:`launch_simulation` calls :meth:`SimulationLauncher.resolve_configs` once per implementation
-before any runtime starts. It constructs one instance per distinct configuration with
+:func:`launch_simulation` calls the optional static method ``resolve_configs(configs)`` once per
+implementation before any runtime starts. It constructs one instance per distinct configuration with
 ``instantiate(cfg, launcher_args=launcher_args)`` and closes instances in reverse order on exit.
 
 .. autoclass:: SimulationLauncher

@@ -21,10 +21,9 @@ from isaaclab_ov.physics import OvPhysxCfg
 
 from ..envs.utils.video_recorder_cfg import VideoRecorderCfg
 from ..physics.physics_manager_cfg import PhysicsCfg
-from ..renderers.renderer_cfg import RendererCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
-from ..sim.simulation_cfg import RuntimeCfg, SimulationCfg
+from ..sim.simulation_cfg import BackendCfg, RuntimeCfg, SimulationCfg
 from ..utils.configclass import instantiate, map_config_children
 from ..utils.device import resolve_device, set_cuda_device
 from ..visualizers import VisualizerBackendCfg, VisualizerCfg
@@ -39,37 +38,13 @@ logger = logging.getLogger(__name__)
 
 
 class SimulationLauncher:
-    """Starts the process runtime a resolved simulation config requires, and stops it.
-
-    A :class:`~isaaclab.sim.RuntimeCfg` selects this implementation through ``class_type``.
-    :func:`launch_simulation` calls :meth:`resolve_configs` on every required launcher, then constructs each
-    one, which starts its runtime, and calls :meth:`close` when the simulation ends. Validation alone, such as
-    :func:`validate_launch`, does not import launchers.
-    """
+    """Optional base for launch services that require no teardown."""
 
     def __init__(self, cfg: RuntimeCfg, *, launcher_args: dict):
-        """Start the runtime.
-
-        Args:
-            cfg: Settings shared by the consumers of this runtime.
-            launcher_args: Parsed launcher arguments.
-        """
+        """Start the service with its declared settings and parsed launcher arguments."""
 
     def close(self) -> None:
-        """Stop the runtime."""
-
-    @staticmethod
-    def resolve_configs(configs: tuple[Any, ...]) -> None:
-        """Derive this runtime's settings from every consumer the launch declares.
-
-        :func:`launch_simulation` calls this once per required runtime, after :func:`validate_launch` declares
-        every consumer, including implicit viewer cameras, and before any runtime starts. The default leaves the
-        configurations unchanged.
-
-        Args:
-            configs: Configurations collected from the launch, such as physics, renderer, visualizer, and
-                sensor configurations, including nested ones.
-        """
+        """Stop the service."""
 
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
@@ -104,9 +79,9 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     arg_group.add_argument(
         "--visualizer",
         "--viz",
-        type=lambda value: value.split(","),
-        default=None,
-        help="Alias for visualizer=NAME (comma-separated names enable multiple viewers).",
+        type=lambda value: [] if value == "none" else value.split(","),
+        default=[],
+        help="Open the selected viewers (comma-separated). Defaults to no GUI.",
     )
     arg_group.add_argument(
         "--verbose",
@@ -198,7 +173,7 @@ def validate_launch(  # noqa: C901
                 runtimes.append(node)
                 configs.append(node)
             return node
-        if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
+        if isinstance(node, (BackendCfg, PhysicsCfg, VisualizerBackendCfg)):
             configs.append(node)
             # Only explicit runtime dependencies of a backend are active, not its implementation settings.
             if isinstance(runtime := getattr(node, "runtime", None), RuntimeCfg):
@@ -291,7 +266,8 @@ def launch_simulation(
     runtimes = [node for node in configs if isinstance(node, RuntimeCfg)]
     # Process-wide settings depend on all consumers and must agree before any runtime starts.
     for implementation in dict.fromkeys(runtime.class_type for runtime in runtimes):
-        implementation.resolve_configs(configs)
+        if prepare := getattr(implementation, "resolve_configs", None):
+            prepare(configs)
     device = launcher_args.get("device")
     if device is not None and device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")

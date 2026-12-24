@@ -231,7 +231,6 @@ parser.add_argument(
     " with the camera's own added.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")

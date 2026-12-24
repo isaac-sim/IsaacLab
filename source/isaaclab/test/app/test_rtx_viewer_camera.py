@@ -5,6 +5,7 @@
 
 """Launch-time decisions for the OVRTX viewer camera that a Newton GL window can switch to."""
 
+import argparse
 import sys
 import types
 
@@ -12,7 +13,7 @@ import pytest
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
-from isaaclab.app import validate_launch
+from isaaclab.app import add_launcher_args, validate_launch
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
@@ -70,17 +71,22 @@ def test_viewer_camera_is_declared_only_when_requested(backend, headless, view, 
     assert any(isinstance(node, CameraCfg) for node in configs) is expected
 
 
-@pytest.mark.parametrize(("selection", "declared"), [("newton", False), ("newton_gl", False), ("newton_rtx", True)])
-def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection, declared) -> None:
+@pytest.mark.parametrize("selection", [None, "none", "newton", "newton_gl", "newton_rtx"])
+def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection) -> None:
     cfg = types.SimpleNamespace(
         sim=SimulationCfg(physics=NewtonCfg()),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
     )
 
-    configs = validate_launch(cfg, {"visualizer": [selection]})
+    parser = argparse.ArgumentParser()
+    add_launcher_args(parser)
+    if selection in (None, "none"):
+        cfg.sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
+    configs = validate_launch(cfg, parser.parse_args(["--viz", selection] if selection else []))
+    assert bool(cfg.sim.visualizer_cfgs) == (selection not in (None, "none"))
 
     cameras = [entity for entity in vars(cfg.scene).values() if isinstance(entity, CameraCfg)]
-    if declared:
+    if selection == "newton_rtx":
         (camera,) = cameras
         assert any(node is camera.renderer_cfg for node in configs)
         # A preflight check followed by launch must expose only the current scene camera.

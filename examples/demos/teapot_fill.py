@@ -10,7 +10,7 @@ The teapot is a hollow, double-walled shell, so the fluid is seeded in its enclo
 
 .. code-block:: bash
 
-    # Fast Newton visualizer (the default):
+    # Fast Newton visualizer:
     uvx isaaclab demo teapot-fill --device cuda:0 --visualizer newton_gl
     # Display both the raw particles and reconstructed surface:
     uvx isaaclab demo teapot-fill --visualizer newton_gl --fluid_render_mode both
@@ -71,7 +71,7 @@ def _unit_interval_float(value: str) -> float:
     return resolved
 
 
-parser = argparse.ArgumentParser(description="Newton implicit MPM teapot-fill demo.", conflict_handler="resolve")
+parser = argparse.ArgumentParser(description="Newton implicit MPM teapot-fill demo.")
 parser.add_argument("--robot", choices=["none", "rizon_sharpa"], default="none", help="Use the fixed physical grasp.")
 parser.add_argument(
     "--max_steps",
@@ -147,10 +147,9 @@ parser.add_argument(
     help="SimReady catch-bowl USD used for both visualization and fluid collisions.",
 )
 add_launcher_args(parser)
-parser.add_argument(
-    "--visualizer", "--viz", choices=["newton", "newton_gl"], default="newton", help="Visualizer backend."
-)
 args_cli = parser.parse_args()
+if args_cli.visualizer and args_cli.visualizer not in (["newton"], ["newton_gl"]):
+    parser.error("Teapot fill supports only the Newton OpenGL viewer.")
 ROBOT_ENABLED = args_cli.robot == "rizon_sharpa"
 
 
@@ -164,7 +163,7 @@ FILL_SPACING = (
 FILL_LEVEL = args_cli.fill_level
 MIN_RAY_HITS = args_cli.min_ray_hits
 SHOW_FLUID_PARTICLES = args_cli.fluid_render_mode in ("particles", "both")
-SHOW_FLUID_SURFACE = args_cli.fluid_render_mode in ("surface", "both")
+SHOW_FLUID_SURFACE = bool(args_cli.visualizer) and args_cli.fluid_render_mode in ("surface", "both")
 
 # Sparse grids reserve capture-stable storage; fixed grids need padding for the full pour trajectory.
 GRID_TYPE = args_cli.grid_type

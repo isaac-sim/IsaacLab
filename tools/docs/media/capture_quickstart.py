@@ -106,7 +106,6 @@ def main():
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--video-length", type=int, default=360)
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=["newton"])
     args, hydra_args = setup_preset_cli(parser)
     sys.argv = [sys.argv[0], *hydra_args]
 

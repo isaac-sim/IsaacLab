@@ -157,7 +157,7 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
         def close(self):
             events.append(f"close {self.port}")
 
-    class FailingLauncher(SimulationLauncher):
+    class FailingLauncher:
         def __init__(self, cfg, *, launcher_args):
             raise RuntimeError("startup failed")
 

@@ -63,8 +63,6 @@ parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="P
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 

@@ -39,7 +39,7 @@ class RuntimeCfg(BackendCfg):
 
     Declare a runtime directly in the configuration tree or as a backend's ``runtime``.
     Equal declarations start once. The implementation receives this configuration and the
-    launcher arguments and must implement :class:`~isaaclab.app.SimulationLauncher`.
+    launcher arguments and must provide ``close()``.
     """
 
 

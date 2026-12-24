@@ -42,7 +42,7 @@ def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _args(**kwargs: object) -> argparse.Namespace:
-    defaults = dict(video="viz", video_length=None, video_interval=None, visualizer=None)
+    defaults = dict(video="viz", video_length=None, video_interval=None, visualizer=[])
     return argparse.Namespace(**{**defaults, **kwargs})
 
 
@@ -138,8 +138,6 @@ def test_video_source_resolves_against_the_visualizer_selection(launches, cli, e
     env_cfg.sim.device = "cpu"
     env_cfg.sim.visualizer_cfgs = view_cfg
     args = _args(**cli)
-    if args.visualizer is None:
-        args.visualizer = []
     if isinstance(expected, str):
         with pytest.raises(ValueError, match=expected):
             pre_launch_video_config(env_cfg, args)

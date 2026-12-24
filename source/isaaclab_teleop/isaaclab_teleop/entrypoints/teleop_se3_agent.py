@@ -26,7 +26,7 @@ from collections.abc import Callable
 import gymnasium as gym
 import torch
 
-from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
@@ -54,9 +54,7 @@ from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
     ovxr_renderer_cfg,
-    prepare_ovxr_launch,
-    reject_ovxr_runtime_conflicts,
-    resolve_ovxr_camera_feeds,
+    prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
@@ -264,19 +262,9 @@ def _resolve_env_cfg() -> tuple[
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
     if args_cli.using_ovxr and not use_isaac_teleop:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
-    selected_cameras = ()
-    if args_cli.using_ovxr:
-        if args_cli.ovxr_camera_feed is not None:
-            # Resolve the panels before launch preparation removes the other cameras, so that an
-            # invalid selection or task layout fails before launch.
-            selected_cameras = resolve_ovxr_camera_feeds(
-                env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
-            )
-        env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs = validate_launch(env_cfg, vars(args_cli).copy())
-    if args_cli.using_ovxr:
-        reject_ovxr_runtime_conflicts(configs)
+    selected_cameras = prepare_teleop_launch(
+        env_cfg, args_cli, ovxr=args_cli.using_ovxr, active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus
+    )
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras

@@ -860,13 +860,13 @@ def setup_preset_cli(
 
     for key in ("physics", "renderer", "visualizer"):
         selected = {token[len(key) + 1 :] for token in overrides if token.startswith(f"{key}=")}
+        # An empty selection suppresses configured windows at launch without overriding task presets.
+        if not selected and vars(args).get(key) == []:
+            continue
         value = vars(args).pop(key, None)
-        explicit = vars(args).pop(f"{key}_explicit", False)
-        if value is not None or explicit:
-            value = (",".join(value) if isinstance(value, list) else value) or "none"
-            if (explicit or not selected) and value not in selected:
-                overrides.append(f"{key}={value}")
-                selected.add(value)
+        if value and not selected:
+            value = ",".join(value) if isinstance(value, list) else value
+            overrides.append(f"{key}={value}")
         if len(selected) > 1:
             parser.error(f"Conflicting {key} selections: {', '.join(sorted(selected))}.")
     return args, overrides

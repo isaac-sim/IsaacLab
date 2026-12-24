@@ -185,20 +185,18 @@ def check_launch(cfg, args):
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
-namespace = runpy.run_path(script)
-parser = namespace['parser']
-for option, value in (
-    ('--visualizer', 'newton_rtx'), ('--viz', 'kit'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
-):
+for value in ('newton_rtx', 'kit', 'newton_gl,rerun'):
+    sys.argv = [script, '--viz', value]
     try:
-        parser.parse_args([option, value])
+        runpy.run_path(script)
     except SystemExit as error:
         assert error.code == 2
     else:
         raise AssertionError(f'Teapot accepted unsupported visualizer: {value}')
-assert parser.parse_args([]).visualizer == 'newton'
-assert parser.parse_args(['--viz', 'newton']).visualizer == 'newton'
+sys.argv = [script]
+assert not runpy.run_path(script)['SHOW_FLUID_SURFACE']
+sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
+namespace = runpy.run_path(script)
 namespace['main']()
 raise AssertionError('The demo did not reach launch_simulation')
 """
@@ -208,8 +206,8 @@ raise AssertionError('The demo did not reach launch_simulation')
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_mpm_surface_reconstruction_defaults_to_newton():
-    """The surface example must launch with base Newton dependencies by default."""
+def test_mpm_surface_reconstruction_without_a_viewer():
+    """Surface extraction needs a viewer and must stay off in a headless simulation."""
     script = script_cases.ROOT / "scripts" / "tutorials" / "08_mpm" / "surface_reconstruction.py"
     code = """
 import runpy
@@ -218,7 +216,8 @@ import sys
 script = sys.argv[1]
 sys.argv = [script]
 namespace = runpy.run_path(script)
-assert namespace['args_cli'].visualizer == ['newton']
+assert namespace['args_cli'].visualizer == []
+assert not namespace['SHOW_SURFACE']
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False
@@ -258,6 +257,9 @@ assert config.physics.solver_cfg.project_outside_colliders is False
 
 def test_every_standalone_script_has_a_launch_contract_or_exemption():
     """Packaged programs must stop themselves; other scripts must be runnable or explicitly exempted."""
+    for spec in SPECS:
+        source = spec.path.read_text()
+        assert "set_defaults(visualizer=" not in source and "args_cli.visualizer = [" not in source, spec.path
     missing_step_limit = [spec.relative_path for spec in SPECS if spec.program is not None and not spec.has_step_limit]
     assert not missing_step_limit, f"packaged programs need a --max_steps option: {missing_step_limit}"
     missing = [
@@ -283,13 +285,13 @@ def test_every_packaged_script_is_registered_for_cli_launch():
 @pytest.mark.parametrize(
     ("extra_args", "expected_visualizers", "expected_overrides"),
     [
-        ((), ["newton"], ["presets=platforms"]),
-        (("--viz", "none"), [], ["presets=platforms", "visualizer=none"]),
+        ((), [], ["presets=platforms"]),
+        (("--viz", "newton"), ["newton"], ["presets=platforms", "visualizer=newton"]),
     ],
-    ids=("newton-default", "explicit-none"),
+    ids=("headless", "newton"),
 )
 def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expected_visualizers, expected_overrides):
-    """The G1 example must choose its backend default without overriding explicit visualizer intent."""
+    """The G1 example opens only the requested viewer."""
     script = script_cases.ROOT / "examples" / "g1_terrain.py"
     namespace = runpy.run_path(str(script))
     main = namespace["main"]
@@ -329,7 +331,7 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
     [
         ((), ["newton"], ["presets=granular"], "viz:newton", ["rtx"]),
         (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None, ["opengl"]),
-        (("--viz", "none"), [], ["presets=granular", "visualizer=none"], None, []),
+        (("--viz", "none"), ["newton"], ["presets=granular"], "viz:newton", ["rtx"]),
         (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz", [None]),
     ],
     ids=(
@@ -370,7 +372,7 @@ def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizer
             for viewer in _cfg.sim.visualizer_cfgs
             for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
         ]
-        if not extra_args:
+        if expected_video_source == "viz:newton":
             assert all(viewer.headless for viewer in _cfg.sim.visualizer_cfgs)
         raise LaunchReached
         yield

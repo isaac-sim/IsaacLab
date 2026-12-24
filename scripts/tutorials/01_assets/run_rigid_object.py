@@ -29,7 +29,6 @@ from isaaclab.utils import instantiate
 parser = argparse.ArgumentParser(description="Tutorial on spawning and interacting with a rigid object.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 

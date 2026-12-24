@@ -29,8 +29,11 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
     names = ["left", "right"]
     config = SimpleNamespace(
-        scene=SimpleNamespace(**{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}),
+        scene=SimpleNamespace(
+            num_envs=1, **{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}
+        ),
         sim=object(),
+        observations=None,
         isaac_teleop=IsaacTeleopCfg(
             xr_camera_feeds=[XrCameraFeedCfg(camera_name=name, panel_width_m=0.4) for name in names],
             xr_camera_feed_layout=(
@@ -48,8 +51,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
     original_layout = config.isaac_teleop.xr_camera_feed_layout
     original_layout_fields = original_layout.to_dict() if original_layout is not None else None
     original_feeds = [feed.to_dict() for feed in config.isaac_teleop.xr_camera_feeds]
-    from isaaclab_teleop.entrypoints._ovxr_launch import resolve_ovxr_camera_feeds
-    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
     args = SimpleNamespace(
         ovxr_camera_feed=names,
@@ -62,7 +64,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
         ovxr_desktop_mirror_fps=20.0,
     )
     # Environment preparation resolves the panels that the presentation receives.
-    cameras = resolve_ovxr_camera_feeds(config, args, OvxrRendererCfg())
+    cameras = prepare_teleop_launch(config, args, ovxr=True)
     prepare = Mock()
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     from isaaclab_teleop.entrypoints._ovxr_presentation import OvxrPresentation

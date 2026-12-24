@@ -42,7 +42,6 @@ parser.add_argument(
 parser.add_argument("--log_interval", type=int, default=100, help="Steps between compact sensor summaries.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")

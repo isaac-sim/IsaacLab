@@ -16,8 +16,7 @@ The released planner and tracker are downloaded from nvidia/GEAR-SONIC on Huggin
 Face under their upstream model license. The robot USD is downloaded from the
 public Isaac asset server. Newton runs offscreen and records its RTX viewport by default,
 saving logs/sonic/sonic_0000.mp4. The full MPM scene can run much slower than real time.
-Pass ``--viz`` to select a visualizer; recording then requires ``--video``. PhysX opens
-the Newton visualizer by default and also requires ``--video`` to record.
+Pass ``--viz`` to select a visualizer; recording then requires ``--video``.
 """
 
 from __future__ import annotations
@@ -73,7 +72,6 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     add_launcher_args(parser)
-    parser.set_defaults(device=None, visualizer=None)
     args, overrides = setup_preset_cli(parser)
     use_default_visualizer = not any(
         arg.partition("=")[0] in ("visualizer", "env.sim.visualizer_cfgs", "env.sim.visualizer_cfgs.backend")

@@ -81,12 +81,7 @@ def test_g1_wheel_remains_supported_on_ovphysx_cpu(cfg_type, task, prepare) -> N
     prepare(env_cfg)
 
     env = None
-    launcher_args = {
-        "physics": None,
-        "device": "cpu",
-        "visualizer": None,
-        "visualizer_explicit": True,
-    }
+    launcher_args = {"device": "cpu", "visualizer": []}
     try:
         with launch_simulation(env_cfg, launcher_args):
             env = gym.make(task, cfg=env_cfg).unwrapped

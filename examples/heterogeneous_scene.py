@@ -54,8 +54,6 @@ parser.add_argument(
 parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="Physics backend.")
 add_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")
 if args_cli.env_spacing <= 0.0:

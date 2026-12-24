@@ -35,7 +35,6 @@ parser = argparse.ArgumentParser(description="Tutorial on adding sensors on a ro
 parser.add_argument("--num_envs", type=int, default=2, help="Number of environments to spawn.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 

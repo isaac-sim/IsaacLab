@@ -31,7 +31,7 @@ import gymnasium as gym
 import tomllib
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXRuntimeCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
@@ -579,7 +579,7 @@ def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[st
     for node in configs:
         for config_type, extra in (
             (OvPhysxCfg, "ovphysx"),
-            (OVRTXRendererCfg, "ovrtx"),
+            (OVRTXRuntimeCfg, "ovrtx"),
             (NewtonOptixRendererCfg, "optix"),
         ):
             if isinstance(node, config_type):

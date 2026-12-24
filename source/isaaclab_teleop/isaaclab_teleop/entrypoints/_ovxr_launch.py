@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import logging
 import math
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..xr_cfg import remove_camera_configs
@@ -22,52 +21,44 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def prepare_ovxr_launch(
+def prepare_teleop_launch(
     env_cfg: Any,
-    num_envs: int,
+    args: argparse.Namespace,
     *,
-    keep: tuple[str, ...] = (),
+    ovxr: bool,
     recording_device: str | None = None,
     active_cuda_gpus: str | None = None,
-) -> Any:
-    """Check an OVXR launch before runtime startup and remove the camera sensors the session does not use.
+) -> tuple[OvLibrariesXrCameraFeedCfg, ...]:
+    """Validate the selected backends before task preparation. OVXR panels must be selected before camera filtering."""
+    from isaaclab.app import validate_launch
+    from isaaclab.visualizers import VisualizerBackendCfg
 
-    Live teleoperation and MCAP replay need no camera observations, so every task camera other than
-    ``keep`` is removed. A recording launch keeps the task's cameras and their observation terms, so
-    the recorded demonstrations include camera data, except cameras that render with OVRTX when the
-    simulation device is not a CUDA device, or when the OVXR session renders on GPUs other than the
-    simulation GPU, which OVRTX cameras cannot share. Those are removed with a warning. Cameras in
-    ``keep`` render as OVXR panels and never feed observations.
+    panels = ()
+    if ovxr:
+        if env_cfg.scene.num_envs != 1:
+            raise ValueError("--ovxr currently requires --num_envs 1")
+        if args.ovxr_camera_feed is not None:
+            from ..camera_feed import resolve_ovxr_camera_configs, select_ovxr_camera_feeds
+            from ..isaac_teleop_cfg import XrCameraFeedLayoutCfg
 
-    Args:
-        env_cfg: Resolved environment configuration.
-        num_envs: Requested number of environments.
-        keep: Camera sensor names to retain for the OVXR camera panels.
-        recording_device: Simulation device of a recording launch, such as ``"cuda:0"``. Defaults to
-            None, which removes every camera other than ``keep``.
-        active_cuda_gpus: GPUs the OVXR session renders on (``--ovrtx_active_cuda_gpus``). Defaults to
-            None, which renders on the simulation GPU.
+            selected = select_ovxr_camera_feeds(env_cfg, args.ovxr_camera_feed, ovxr_renderer_cfg(active_cuda_gpus))
+            layout = env_cfg.isaac_teleop.xr_camera_feed_layout or XrCameraFeedLayoutCfg()
+            panels = resolve_ovxr_camera_configs(selected, layout, max_fps=args.ovxr_camera_feed_fps)
 
-    Returns:
-        The configuration without the removed camera sensors.
+        _filter_cameras(env_cfg, tuple(args.ovxr_camera_feed or ()), recording_device, active_cuda_gpus)
+    configs = validate_launch(env_cfg, vars(args))
+    if ovxr and any(isinstance(cfg, VisualizerBackendCfg) for cfg in configs):
+        raise ValueError("Local visualizers are not currently supported with --ovxr; remove the --viz selection")
+    return panels
 
-    Raises:
-        ValueError: If ``num_envs`` is not 1.
-    """
-    if num_envs != 1:
-        raise ValueError("--ovxr currently requires --num_envs 1")
-    viewers = env_cfg.sim.visualizer_cfgs
-    if not isinstance(viewers, list):
-        viewers = [viewers]
-    backends = [
-        backend
-        for viewer in viewers
-        if viewer is not None
-        for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
-    ]
-    reject_ovxr_runtime_conflicts(backends)
+
+def _filter_cameras(
+    env_cfg: Any, keep: tuple[str, ...], recording_device: str | None, active_cuda_gpus: str | None
+) -> None:
+    """Keep panel cameras and, for recordings, task cameras that can share the simulation GPU."""
     if recording_device is None:
-        return remove_camera_configs(env_cfg, keep=keep)
+        remove_camera_configs(env_cfg, keep=keep)
+        return
 
     from isaaclab.sensors import CameraCfg
 
@@ -103,7 +94,7 @@ def prepare_ovxr_launch(
             recording_device,
             ", ".join(unsupported),
         )
-    return remove_camera_configs(env_cfg, keep=keep, cameras=(*unsupported, *keep))
+    remove_camera_configs(env_cfg, keep=keep, cameras=(*unsupported, *keep))
 
 
 def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:
@@ -184,54 +175,3 @@ def validate_ovxr_presentation_args(
         parser.error("--ovxr_camera_feed_fps must be finite and positive")
     if not math.isfinite(args.ovxr_desktop_mirror_fps) or args.ovxr_desktop_mirror_fps <= 0:
         parser.error("--ovxr_desktop_mirror_fps must be finite and positive")
-
-
-def resolve_ovxr_camera_feeds(
-    env_cfg: Any, args: argparse.Namespace, renderer_cfg: Any
-) -> tuple[OvLibrariesXrCameraFeedCfg, ...]:
-    """Select the requested camera feeds and resolve their OVXR panels before launch.
-
-    Selection assigns ``renderer_cfg`` to each selected camera, so the OVXR session and its panels
-    share one OVXR renderer configuration. Resolution creates no native resources, so an invalid selection or
-    task layout fails before the simulation launches.
-
-    OVXR shows camera feeds head-locked. The task's ``xr_camera_feed_layout`` supplies the panel
-    packing, gap and distance.
-
-    Args:
-        env_cfg: Resolved environment configuration.
-        args: Parsed namespace with the shared OVXR presentation options.
-        renderer_cfg: OVXR renderer configuration shared by the OVXR session and its camera feeds.
-
-    Returns:
-        The resolved panels in selection order, or an empty tuple without ``--ovxr_camera_feed``.
-
-    Raises:
-        ValueError: If a selected camera or its feed is invalid, or if the task's
-            ``xr_camera_feed_layout`` cannot be placed head-locked.
-    """
-    if args.ovxr_camera_feed is None:
-        return ()
-
-    from ..camera_feed import resolve_ovxr_camera_configs, select_ovxr_camera_feeds
-    from ..isaac_teleop_cfg import XrCameraFeedLayoutCfg
-
-    selected = select_ovxr_camera_feeds(env_cfg, args.ovxr_camera_feed, renderer_cfg)
-    layout = env_cfg.isaac_teleop.xr_camera_feed_layout or XrCameraFeedLayoutCfg()
-    return resolve_ovxr_camera_configs(selected, layout, max_fps=args.ovxr_camera_feed_fps)
-
-
-def reject_ovxr_runtime_conflicts(configs: Sequence[Any]) -> None:
-    """Reject validated launch components that conflict with an OVXR-owned frame loop.
-
-    Args:
-        configs: Runtime configurations returned by :func:`~isaaclab.app.validate_launch`.
-
-    Raises:
-        ValueError: If a local visualizer is configured.
-    """
-    from isaaclab.visualizers import VisualizerBackendCfg
-
-    visualizers = [cfg for cfg in configs if isinstance(cfg, VisualizerBackendCfg)]
-    if visualizers:
-        raise ValueError("Local visualizers are not currently supported with --ovxr; remove the --viz selection")

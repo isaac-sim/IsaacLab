@@ -267,7 +267,6 @@ OVERRIDES = {
         required_modules=("isaaclab_contrib",),
     ),
     "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
-        args=("--viz", "none"),
         run_to_completion=True,
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None,),

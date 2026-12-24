@@ -19,7 +19,7 @@ import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
-from isaaclab.sim import RuntimeCfg, SimulationCfg
+from isaaclab.sim import BackendCfg, RuntimeCfg, SimulationCfg
 
 
 def test_add_launcher_args_registers_every_launcher_option():
@@ -27,6 +27,7 @@ def test_add_launcher_args_registers_every_launcher_option():
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
+    assert parser.parse_args([]).visualizer == parser.parse_args(["--viz", "none"]).visualizer == []
     names = ("device", "visualizer", "deterministic", "max_visible_envs", "verbose", "info")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]
@@ -144,14 +145,15 @@ def test_selection_rejects_negative_max_visible_envs():
         sim_launcher.validate_launch(PhysicsCfg(), {"visualizer": ["viser"], "max_visible_envs": -5})
 
 
-def test_validation_does_not_import_runtime_launchers():
+@pytest.mark.parametrize("backend", [BackendCfg(), RendererCfg()])
+def test_validation_does_not_import_runtime_launchers(backend):
     """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
-    renderer = RendererCfg()
-    renderer.runtime = RuntimeCfg(class_type="_isaaclab_missing_backend.app:Launcher")
-    cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
+    backend.inactive = RuntimeCfg(class_type="unused:Launcher")
+    backend.runtime = RuntimeCfg(class_type="_isaaclab_missing_backend.app:Launcher")
+    cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), backend=backend)
 
     configs = sim_launcher.validate_launch(cfg, {})
-    assert any(node is renderer for node in configs)
+    assert [node for node in configs if isinstance(node, RuntimeCfg)] == [backend.runtime]
     with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
         pytest.fail("A launch whose launcher is not installed reached user code")
     assert error.value.name == "_isaaclab_missing_backend"
