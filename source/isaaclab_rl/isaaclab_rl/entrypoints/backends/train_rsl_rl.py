@@ -32,7 +32,6 @@ from ..common import (
     close_env,
     create_isaaclab_env,
     dump_train_configs,
-    enable_cameras_for_video,
     pre_launch_video_config,
     scoped_torch_backend_flags,
     set_hydra_args,
@@ -74,7 +73,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     args_cli, remaining_args = setup_preset_cli(parser, argv)
     if remaining_args_env_registration is not None:
         _, remaining_args_env_registration = setup_preset_cli(parser, remaining_args_env_registration)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(list_intersection(remaining_args, remaining_args_env_registration))
     return args_cli
 

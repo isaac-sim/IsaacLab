@@ -18,7 +18,6 @@ from __future__ import annotations
 import contextlib
 import importlib
 import logging
-import warnings
 from collections.abc import Sequence
 from copy import deepcopy
 from typing import Any
@@ -107,10 +106,6 @@ class ManagerBasedEnvWarp:
             # since it gets confused with Isaac Sim's SimulationContext class
             self.sim: SimulationContext = SimulationContext(self.cfg.sim)
         else:
-            # simulation context should only be created before the environment
-            # when in extension mode
-            # if not builtins.ISAAC_LAUNCHED_FROM_TERMINAL:
-            #     raise RuntimeError("Simulation context already exists. Cannot create a new one.")
             self.sim: SimulationContext = SimulationContext.instance()
 
         # make sure torch is running on the correct device
@@ -180,8 +175,6 @@ class ManagerBasedEnvWarp:
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
-        # if builtins.ISAAC_LAUNCHED_FROM_TERMINAL is False:
         logger.info("Starting the simulation. This may take a few seconds. Please wait...")
         with Timer("[INFO]: Time taken for simulation start", "simulation_start"):
             # since the reset can trigger callbacks which use the stage,
@@ -199,7 +192,6 @@ class ManagerBasedEnvWarp:
         if (not self.event_manager._is_scene_entities_resolved) and self.sim.is_playing():
             self.event_manager._resolve_terms_callback(None)
 
-        # add timeline event to load managers
         self.load_managers()
 
         # Wire live plots into all active visualizers.
@@ -211,20 +203,6 @@ class ManagerBasedEnvWarp:
         # export IO descriptors if requested
         if self.cfg.export_io_descriptors:
             self.export_IO_descriptors()
-
-        # show deprecation message for rerender_on_reset
-        if self.cfg.rerender_on_reset:
-            msg = (
-                "[DEPRECATION WARNING] ManagerBasedEnvCfg.rerender_on_reset is deprecated. Use"
-                " ManagerBasedEnvCfg.num_rerenders_on_reset instead."
-            )
-            warnings.warn(
-                msg,
-                FutureWarning,
-                stacklevel=2,
-            )
-            if self.cfg.num_rerenders_on_reset == 0:
-                self.cfg.num_rerenders_on_reset = 1
 
     def __del__(self):
         """Cleanup for the environment."""
@@ -356,14 +334,6 @@ class ManagerBasedEnvWarp:
         events, etc.) for the environment. Since the managers require access to physics handles,
         they can only be created after the simulator is reset (i.e. played for the first time).
 
-        .. note::
-            In case of standalone application (when running simulator from Python), the function is called
-            automatically when the class is initialized.
-
-            However, in case of extension mode, the user must call this function manually after the simulator
-            is reset. This is because the simulator is only reset when the user calls
-            :meth:`SimulationContext.reset_async` and it isn't possible to call async functions in the constructor.
-
         """
         # prepare the managers
         # -- event manager (we print it here to make the logging consistent)
@@ -446,10 +416,6 @@ class ManagerBasedEnvWarp:
         # update articulation kinematics
         self.scene.write_data_to_sim()
         self.sim.forward()
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.sim.settings.get("/isaaclab/render/rtx_sensors") and self.cfg.num_rerenders_on_reset > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -503,11 +469,6 @@ class ManagerBasedEnvWarp:
         # update articulation kinematics
         self.sim.forward()
 
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.sim.settings.get("/isaaclab/render/rtx_sensors") and self.cfg.num_rerenders_on_reset > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.render()
-
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
 
@@ -543,9 +504,8 @@ class ManagerBasedEnvWarp:
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: hoisted out of the decimation loop; is_rendering does live settings lookups
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping
         for _ in range(self.cfg.decimation):
@@ -555,12 +515,12 @@ class ManagerBasedEnvWarp:
             # set actions into simulator
             self.scene.write_data_to_sim()
             # simulate
-            self.sim.step(render=False)
+            self.sim.step(visualize=False)
             # render between steps only if the GUI or an RTX sensor needs it
             # note: we assume the render interval to be the shortest accepted rendering interval.
             #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             # update buffers at sim dt
             self.scene.update(dt=self.physics_dt)
 

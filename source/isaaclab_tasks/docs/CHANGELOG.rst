@@ -3,6 +3,148 @@ Changelog
 
 .. towncrier release notes start
 
+40.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper``
+  for relative wrist commands and absolute finger positions on OVPhysX.
+
+Changed
+^^^^^^^
+
+* Moved ``GalbotLeftArmJointPositionCubeStackVisuomotorEnvCfg`` from ``stack_rmp_rel_env_cfg``
+  to ``stack_visuomotor_env_cfg``. The old import still works with a deprecation warning.
+* **Breaking:** Unset ``USE_RELATIVE_MODE`` for joint-position policies. XR wrist poses are not
+  joint targets. For keyboard or SpaceMouse control, use
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel``.
+* **Breaking:** G1 InspireFTP now runs on OVPhysX at 240 Hz with 12 physics steps per command,
+  preserving the 20 Hz control rate. Update physics-step callbacks that assumed 120 Hz.
+  Pink IK loads the packaged ``G1_inspire_kinematics.urdf`` for hand kinematics.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow``,
+  ``IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow``, ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow``,
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow``,
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor`` and
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow``.
+  Use the matching ``-IK-Rel`` tasks for new commands. Keep Isaac Lab 3.1 for RMPflow recordings.
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position`` stays.
+* **Breaking:** Removed ``SURFACE_GRIPPER_PHYSX_CFG``, the ``raise_if_surface_gripper_on_newton`` and ``raise_if_surface_gripper_on_gpu``
+  helpers, and the ``randomize_visual_texture_material`` stack event.
+
+
+39.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Changed the contact sensors of the velocity tasks (ANYmal-B/C/D, A1, Asimov-1, Cassie, Digit, G1, Go2,
+  H1, H2, MicroDuck and Spot) and of the G1 and MicroDuck motion-tracking tasks to sense only the robot bodies with
+  colliders. The other bodies never reported a contact. Terms that read sensor bodies by name are unchanged; code that
+  indexes these sensors' buffers by position must look the bodies up by name with
+  :meth:`~isaaclab.sensors.ContactSensor.find_sensors`. The G1 motion-tracking self-collision force matrix also drops
+  the filter columns of the bodies without colliders, which were always zero.
+* **Breaking:** Removed ANYmal-D's ``undesired_contacts`` reward, and with it the ``Episode_Reward/undesired_contacts``
+  log entry, and Digit's rods from its ``undesired_contacts`` reward, which keeps penalizing the tarsus. The minimal
+  colliders of ANYmal-D leave its thighs without colliders, and Digit's rods have none, so these terms were always
+  zero.
+* Removed the explicit ``bilateral_solver_type="LLTBRCM"`` from the Kamino presets of the Ant, Cartpole, Four-bar Pole,
+  DR Legs and velocity tasks, since LLTBRCM is now the Kamino SCC default.
+* Changed the Kamino preset of ``Isaac-Pendulum-MARL-Direct`` from LLTB to LLTBRCM, the new Kamino SCC default.
+* Switched the H2 Sharpa apple pick-and-place and AGX Orin packing tasks to OVPhysX and
+  their three fisheye cameras to OVRTX. The front and wrist cameras follow their
+  mounting links throughout each rollout. Both tasks render the room scan as native
+  USD Gaussians so the background appears in every environment.
+
+Removed
+^^^^^^^
+
+* Removed the bundled Sharpa RJ45 and Rizon–Sharpa coffee demos pending an updated demo repository.
+  Pin a source checkout to a revision that includes them to reproduce earlier runs.
+
+Fixed
+^^^^^
+
+* Fixed the H2 Sharpa Pack AGX box floor and seating check so a device resting on the
+  table below the box no longer counts as packed.
+
+
+38.0.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel`` for upright mug placement with left-arm relative differential IK on OVPhysX.
+* Added ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel`` for relative differential IK control of the AgiBot right arm on OVPhysX.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Moved the AgiBot mug scene, observation, event and termination configurations from
+  ``place_upright_mug_rmp_rel_env_cfg`` to ``place_upright_mug_env_cfg``. Import ``ActionsCfg`` from
+  ``place_toy2box_env_cfg``.
+* **Breaking:** Moved the shared AgiBot toy placement scene configs from ``place_toy2box_rmp_rel_env_cfg``
+  to ``place_toy2box_env_cfg``. Import them from the new module.
+* Updated task visualization calls to use ``SimulationContext.step_visualization()``.
+* Changed the cartpole, ANYmal, G1 and MicroDuck symmetry augmentation to reflections compiled from the data patterns
+  of their terms, declared in their agents' :class:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg`. The environments are
+  unchanged. The velocity agents share the term patterns and per-robot mirror-name rules in
+  :mod:`isaaclab_tasks.core.velocity.config.symmetry_cfg`. The G1 depth student's mirror distillation has its own
+  algorithm configuration, which requires the reflection of its paired depth cameras for the RSL-RL runner to compile.
+* Changed the ``physx`` preset name to select a preset's ``ovphysx`` field when the preset declares no ``physx`` field,
+  so :class:`~isaaclab_tasks.utils.hydra.PresetCfg` subclasses declare only ``ovphysx`` instead of a
+  ``physx = ovphysx`` alias. Selecting ``physx`` emits no warning.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``compute_symmetric_states`` from ``isaaclab_tasks.core.cartpole.mdp.symmetry``,
+  ``isaaclab_tasks.core.velocity.mdp.symmetry.anymal``, ``isaaclab_tasks.core.velocity.mdp.symmetry.g1`` and
+  ``isaaclab_tasks.contrib.microduck.mdp.symmetry``. Use ``CARTPOLE_SYMMETRY_CFG``, ``ANYMAL_SYMMETRY_CFG``,
+  ``G1_SYMMETRY_CFG`` or ``MICRODUCK_SYMMETRY_CFG`` as the agent's symmetry configuration instead.
+
+Fixed
+^^^^^
+
+* Fixed the AgiBot mug grasp signal for RMPFlow and Mimic by monitoring both left finger pads instead of the right hand.
+* Fixed the left/right symmetry augmentation of the velocity G1 elbow roll joints, which kept their sign instead of
+  negating it like the other roll joints.
+* Fixed the G1 terrain and DR Legs tasks rejecting ``presets=ovphysx``. Their OvPhysX presets were declared only
+  under the ``physx`` name.
+* Fixed placement checks to use the current pose of a movable G1 destination table.
+* Cleared the previous G1 locomotion policy outputs when resetting an episode.
+
+
+37.1.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed the Franka Pour task and the Rizon-Sharpa coffee demo to declare which colliders touch the MPM media with
+  scene :attr:`~isaaclab.scene.InteractiveSceneCfg.collision_filter` groups, and to author their MPM margins and
+  friction with :class:`~isaaclab_newton.sim.schemas.MPMCollisionCfg` on the scene spawns, instead of rewriting shape
+  flags, margins and friction in Newton builder hooks.
+* Added ``CoffeeDemoEnvCfg.container_margin_voxels`` for the coffee demo's container margin, which was fixed at
+  0.3 voxels.
+
+Fixed
+^^^^^
+
+* Fixed Isaac Sim 6.3 SimReady object, sky, and material paths used by manipulation tasks,
+  and replaced an unavailable air-filter prop with a single-body beverage can within the existing
+  size and mass limits.
+* Fixed ``IsaacContrib-Keyboard-SO101`` so ``presets=ovphysx`` selects the same OvPhysX solver,
+  partitioned keyboard, and robot USD variant as ``presets=physx``.
+
+
 37.1.1 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~~
 

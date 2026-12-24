@@ -130,23 +130,6 @@ The following modules are available in the ``isaaclab_teleop`` extension:
 
    lab_teleop/isaaclab_teleop
 
-isaaclab_isaacsim extension
----------------------------
-
-The following modules are available in the ``isaaclab_isaacsim`` extension:
-
-.. currentmodule:: isaaclab_isaacsim
-
-.. autosummary::
-   :toctree: lab_isaacsim
-
-   app
-   assets
-   cloner
-   physics
-   renderers
-   sensors
-
 isaaclab_newton extension
 -------------------------
 
@@ -279,6 +262,4 @@ The following public modules provide additional specialized APIs:
    lab_ov/isaaclab_ov.envs.mdp
    lab_ov/isaaclab_ov.sensors
    lab_ov/isaaclab_ov.sensors.ray_caster
-   lab_isaacsim/isaaclab_isaacsim.envs.mdp
-   lab_isaacsim/isaaclab_isaacsim.sim.views
    lab_ppisp/isaaclab_ppisp

@@ -78,7 +78,7 @@ Read hit positions from ``data.ray_hits_w`` during simulation:
 
     -------------------------------
     Ray-caster @ '/World/envs/env_.*/Robot/base/lidar_cage':
-            view type            : <class 'isaacsim.core.experimental.prims.xform_prim.XformPrim'>
+            view type            : <class 'isaaclab_ov.sim.views.ovphysx_frame_view.OvPhysxFrameView'>
             update period (s)    : 0.016666666666666666
             number of meshes     : 1
             number of sensors    : 1

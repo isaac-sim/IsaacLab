@@ -34,7 +34,7 @@ from isaaclab.assets import AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import Timer, instantiate
-from isaaclab.utils.assets import check_file_path, retrieve_file_path
+from isaaclab.utils.assets import retrieve_file_path
 
 
 def main() -> None:
@@ -46,28 +46,19 @@ def main() -> None:
     add_launcher_args(parser)
     args_cli = parser.parse_args()
 
-    if not check_file_path(args_cli.input):
-        raise ValueError(f"Invalid file path: {args_cli.input}")
-
-    num_clones = args_cli.num_clones
     sim_cfg = SimulationCfg(dt=0.01, physics=OvPhysxCfg())
-    scene_cfg = InteractiveSceneCfg(num_envs=num_clones, env_spacing=args_cli.spacing)
+    scene_cfg = InteractiveSceneCfg(num_envs=args_cli.num_clones, env_spacing=args_cli.spacing)
     scene_cfg.light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
     # Viewers such as newton_rtx need the scene at launch to add their cameras.
     with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = SimulationContext(sim_cfg)
-        # Resolve through retrieve_file_path so Nucleus/HTTPS inputs are downloaded first; applying
-        # os.path.abspath() to a URL would prepend the working directory and corrupt it.
-        scene_cfg.asset = AssetBaseCfg(
-            prim_path="{ENV_REGEX_NS}/Asset", spawn=sim_utils.UsdFileCfg(usd_path=retrieve_file_path(args_cli.input))
-        )
+        # Downloads Nucleus/HTTPS inputs and raises for a missing file.
+        usd_path = retrieve_file_path(args_cli.input)
+        scene_cfg.asset = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Asset", spawn=sim_utils.UsdFileCfg(usd_path=usd_path))
 
-        # Create a timer to measure the cloning time
-        with Timer(f"[#clones: {num_clones}] Asset: {args_cli.input}"):
-            # Clone the scene
+        with Timer(f"[#clones: {args_cli.num_clones}] Asset: {args_cli.input}"):
             with Timer(">>> Cloning time (scene creation)"):
                 _scene = instantiate(scene_cfg, sim)
-            # Play the simulator
             with Timer(">>> Setup time (sim.reset)"):
                 sim.reset()
 
@@ -79,13 +70,10 @@ def main() -> None:
         )
 
         # Keep stepping while a visualizer is open.
-        if sim.visualizers:
-            with contextlib.suppress(KeyboardInterrupt):
-                while sim.is_running():
-                    # perform step
-                    sim.step()
+        with contextlib.suppress(KeyboardInterrupt):
+            while sim.visualizers and sim.is_running():
+                sim.step()
 
 
 if __name__ == "__main__":
-    # run the main function
     main()

@@ -339,7 +339,7 @@ class OVRTXLidar(SensorBase):
             return
 
         self._write_world_poses()
-        self._renderer.update_lidar(self._data_path, self._pos_w, self._quat_w)
+        self._renderer.update_sensor_pose(self._data_path, self._pos_w, self._quat_w)
 
     def _read_authored_mounts(self, authored_paths: list[str]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""

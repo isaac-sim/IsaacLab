@@ -3340,7 +3340,6 @@ class Articulation(BaseArticulation):
         self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
 
         # asset named data
-        self._check_unique_body_names()
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator

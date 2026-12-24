@@ -14,6 +14,7 @@ DOCS_DEFAULT_REF ?= main
 multi-docs:
 	@sphinx-multiversion "$(SOURCEDIR)" "$(BUILDDIR)" --jobs=auto $(SPHINXOPTS)
 	@$(PYTHON) ../tools/docs/pin_historical_versions.py "$(BUILDDIR)"
+	@$(PYTHON) ../tools/docs/write_version_redirects.py "$(BUILDDIR)" release/3.1.0 v3.1.0
 	@test -f "$(BUILDDIR)/$(DOCS_DEFAULT_REF)/index.html" || \
 		(echo "Default docs ref '$(DOCS_DEFAULT_REF)' was not built" && exit 1)
 	@sed 's|__DOCS_DEFAULT_REF__|$(DOCS_DEFAULT_REF)|g' _redirect/index.html > $(BUILDDIR)/index.html

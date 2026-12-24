@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 import warp as wp
+from newton import ModelFlags
 
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
 from isaaclab.utils.warp import ProxyArray
@@ -21,13 +22,12 @@ from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
 
 from ..deformable_object.kernels import (
     gather_particle_state,
-    scatter_particles_state_vec6f_index,
-    scatter_particles_state_vec6f_mask,
-    scatter_particles_vec3f_index,
-    scatter_particles_vec3f_mask,
+    scatter_particle_state,
+    scatter_particles,
     vec6f,
 )
-from .mpm_object_data import MPMObjectData
+from .kernels import scatter_density
+from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
@@ -91,14 +91,9 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        self._scatter_to_sim_index(
-            nodal_state,
-            env_ids,
-            full_data,
-            vec6f,
-            scatter_particles_state_vec6f_index,
-            ("particle_q", "particle_qd"),
-            "nodal_state",
+        ids = self._resolve_env_ids(env_ids)
+        self._scatter_to_sim(
+            nodal_state, ids, full_data, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
         )
         self._invalidate_caches(pos=True, vel=True)
 
@@ -108,9 +103,8 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        self._scatter_to_sim_index(
-            nodal_pos, env_ids, full_data, wp.vec3f, scatter_particles_vec3f_index, ("particle_q",), "nodal_pos"
-        )
+        ids = self._resolve_env_ids(env_ids)
+        self._scatter_to_sim(nodal_pos, ids, full_data, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
         self._invalidate_caches(pos=True)
 
     def write_nodal_velocity_to_sim_index(
@@ -119,9 +113,8 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        self._scatter_to_sim_index(
-            nodal_vel, env_ids, full_data, wp.vec3f, scatter_particles_vec3f_index, ("particle_qd",), "nodal_vel"
-        )
+        ids = self._resolve_env_ids(env_ids)
+        self._scatter_to_sim(nodal_vel, ids, full_data, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
         self._invalidate_caches(vel=True)
 
     def write_nodal_kinematic_target_to_sim_index(
@@ -137,13 +130,9 @@ class MPMObject(BaseDeformableObject):
         nodal_state: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        self._scatter_to_sim_mask(
-            nodal_state,
-            env_mask,
-            vec6f,
-            scatter_particles_state_vec6f_mask,
-            ("particle_q", "particle_qd"),
-            "nodal_state",
+        mask = self._resolve_mask(env_mask)
+        self._scatter_to_sim(
+            nodal_state, mask, True, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
         )
         self._invalidate_caches(pos=True, vel=True)
 
@@ -152,9 +141,8 @@ class MPMObject(BaseDeformableObject):
         nodal_pos: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        self._scatter_to_sim_mask(
-            nodal_pos, env_mask, wp.vec3f, scatter_particles_vec3f_mask, ("particle_q",), "nodal_pos"
-        )
+        mask = self._resolve_mask(env_mask)
+        self._scatter_to_sim(nodal_pos, mask, True, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
         self._invalidate_caches(pos=True)
 
     def write_nodal_velocity_to_sim_mask(
@@ -162,9 +150,8 @@ class MPMObject(BaseDeformableObject):
         nodal_vel: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        self._scatter_to_sim_mask(
-            nodal_vel, env_mask, wp.vec3f, scatter_particles_vec3f_mask, ("particle_qd",), "nodal_vel"
-        )
+        mask = self._resolve_mask(env_mask)
+        self._scatter_to_sim(nodal_vel, mask, True, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
         self._invalidate_caches(vel=True)
 
     def write_nodal_kinematic_target_to_sim_mask(
@@ -174,6 +161,40 @@ class MPMObject(BaseDeformableObject):
     ) -> None:
         raise NotImplementedError("MPMObject does not support deformable kinematic targets.")
 
+    def set_material_index(
+        self,
+        *,
+        material: dict[str, torch.Tensor | wp.array | ProxyArray],
+        env_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
+    ) -> None:
+        """Set particle material properties using compact rows in environment index order.
+
+        Args:
+            material: Fields of :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg` with shape
+                (num_selected, particles_per_object) or (num_selected, 1) to broadcast within each environment.
+                Density [kg/m³] updates mass and inverse mass at fixed radius. Kinematic particles and
+                nonpositive or nonfinite density entries keep their masses.
+            env_ids: Environment indices. Defaults to all environments.
+
+        Raises:
+            ValueError: A field name is unknown or its array is on the wrong device. No fields are written.
+        """
+        self._set_material(material, self._resolve_env_ids(env_ids))
+
+    def set_material_mask(
+        self,
+        *,
+        material: dict[str, torch.Tensor | wp.array | ProxyArray],
+        env_mask: wp.array | torch.Tensor | None = None,
+    ) -> None:
+        """Set particle material properties using full rows and a graph-capturable environment mask.
+
+        Args:
+            material: As in :meth:`set_material_index`, with one row for every environment.
+            env_mask: Boolean mask selecting the environments to update. Defaults to all environments.
+        """
+        self._set_material(material, self._resolve_mask(env_mask))
+
     write_particle_state_to_sim_index = write_nodal_state_to_sim_index
     write_particle_pos_to_sim_index = write_nodal_pos_to_sim_index
     write_particle_velocity_to_sim_index = write_nodal_velocity_to_sim_index
@@ -181,32 +202,43 @@ class MPMObject(BaseDeformableObject):
     write_particle_pos_to_sim_mask = write_nodal_pos_to_sim_mask
     write_particle_velocity_to_sim_mask = write_nodal_velocity_to_sim_mask
 
-    def _scatter_to_sim_index(self, data, env_ids, full_data: bool, dtype, kernel, targets, name: str) -> None:
+    def _scatter_to_sim(self, data, selection, full_data: bool, dtype, kernel, targets, name: str) -> None:
         """Scatter per-environment particle data into the Newton state arrays in ``targets``."""
-        env_ids = self._resolve_env_ids(env_ids)
-        num_rows = self.num_instances if full_data else env_ids.shape[0]
+        num_rows = self.num_instances if full_data else selection.shape[0]
         data = self._as_warp(data, dtype, (num_rows, self._particles_per_object), name)
         for state in self._iter_particle_states():
             wp.launch(
                 kernel,
-                dim=(env_ids.shape[0], self._particles_per_object),
-                inputs=[data, env_ids, self._particle_offsets, full_data],
+                dim=(selection.shape[0], self._particles_per_object),
+                inputs=[data, selection, self._particle_offsets, full_data],
                 outputs=[getattr(state, target) for target in targets],
                 device=self.device,
             )
 
-    def _scatter_to_sim_mask(self, data, env_mask, dtype, kernel, targets, name: str) -> None:
-        """Scatter masked per-environment particle data into the Newton state arrays in ``targets``."""
-        env_mask = self._resolve_mask(env_mask)
-        data = self._as_warp(data, dtype, (env_mask.shape[0], self._particles_per_object), name)
-        for state in self._iter_particle_states():
+    def _set_material(self, material: dict[str, torch.Tensor | wp.array | ProxyArray], selection: wp.array) -> None:
+        # Validate the whole request before writing any field.
+        rows = selection.shape[0]
+        arrays = {}
+        for name, values in material.items():
+            if name not in MATERIAL_PARAMETERS:
+                raise ValueError(f"Unknown MPM material parameter {name!r}; expected one of {MATERIAL_PARAMETERS}.")
+            columns = 1 if values.shape[-1] == 1 else self._particles_per_object
+            arrays[name] = self._as_warp(values, wp.float32, (rows, columns), name)
+            if arrays[name].device != self._particle_offsets.device:
+                raise ValueError(f"MPM material {name!r} must be on device {self.device}.")
+
+        model = self._backend_manager.backend.model
+        for name, values in arrays.items():
+            if name == "density":
+                kernel, outputs = scatter_density, [model.particle_mass, model.particle_inv_mass]
+                inputs = [values, selection, self._particle_offsets, model.particle_radius]
+            else:
+                kernel, outputs = scatter_particles, [getattr(model.mpm, name)]
+                inputs = [values, selection, self._particle_offsets, False]
             wp.launch(
-                kernel,
-                dim=(env_mask.shape[0], self._particles_per_object),
-                inputs=[data, env_mask, self._particle_offsets],
-                outputs=[getattr(state, target) for target in targets],
-                device=self.device,
+                kernel, dim=(rows, self._particles_per_object), inputs=inputs, outputs=outputs, device=self.device
             )
+        self._backend_manager.add_model_change(ModelFlags.PARTICLE_PROPERTIES)
 
     def _as_warp(self, data, dtype, shape: tuple[int, int], name: str) -> wp.array:
         """Validate user data and return it as a Warp array of ``dtype``."""
@@ -214,7 +246,8 @@ class MPMObject(BaseDeformableObject):
             data = data.warp
         self.assert_shape_and_dtype(data, shape, dtype, name)
         if isinstance(data, torch.Tensor):
-            data = wp.from_torch(data.contiguous(), dtype=dtype)
+            # Scalar material columns may be strided. Only vector components need adjacent storage.
+            data = wp.from_torch(data if dtype == wp.float32 else data.contiguous(), dtype=dtype)
         return data
 
     def _initialize_impl(self):

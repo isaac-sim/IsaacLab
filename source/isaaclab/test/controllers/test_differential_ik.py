@@ -432,8 +432,6 @@ def sim():
     # Load physics helper
     sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
-    # TODO: Remove this once we have a better way to handle this.
-    sim._app_control_on_stop_handle = None
 
     # Create a ground plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -605,6 +603,6 @@ def _run_ik_controller(
         robot.set_joint_position_target(joint_pos_des, arm_joint_ids)
         robot.write_data_to_sim()
         # perform step
-        sim.step(render=False)
+        sim.step(visualize=False)
         # update buffers
         robot.update(sim_dt)

@@ -5,10 +5,7 @@
 
 """Backend-agnostic application of the Python logging level.
 
-The logging intent expressed by the ``--verbose`` / ``--info`` CLI arguments must be
-honored by every simulation backend, not just the Kit-based one. Keeping the application
-here (rather than inside :class:`~isaaclab_isaacsim.app.KitLauncher`) lets the kitless launch path
-apply the same level without constructing Kit.
+Apply the same ``--verbose`` and ``--info`` levels across simulation backends.
 """
 
 from __future__ import annotations
@@ -56,6 +53,12 @@ def apply_python_logging_level(level: int) -> None:
     for handler in root_logger.handlers:
         handler.setLevel(level)
 
+    # Keep launcher verbosity from flooding the console with third-party diagnostics.
+    for name in ("websockets", "matplotlib", "h5py"):
+        logger = logging.getLogger(name)
+        if logger.level == logging.NOTSET:
+            logger.setLevel(logging.WARNING)
+
 
 def resolve_python_logging_level(args: dict | None = None) -> int:
     """Return the level requested with ``--verbose`` / ``--info``, also read from ``sys.argv``.
@@ -84,7 +87,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     libraries. Redirected output stays plain, and the ``NO_COLOR`` environment variable turns the colors off.
 
     Lowers the root logger to INFO so that Isaac Lab INFO records are created. Pass ``fallback=False`` once
-    another handler prints warnings, such as Kit's log bridge. Safe to call repeatedly.
+    another handler prints warnings. Safe to call repeatedly.
 
     Args:
         level: The requested Python logging level, e.g. from :func:`resolve_python_logging_level`.

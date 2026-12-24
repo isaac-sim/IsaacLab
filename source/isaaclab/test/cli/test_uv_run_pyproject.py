@@ -45,14 +45,14 @@ def test_published_wheel_docs_cover_one_off_and_managed_uv_workflows(source_chec
     windows_docs = published_docs.split("Windows (x86_64)", maxsplit=1)[1].split("Linux (aarch64)", maxsplit=1)[0]
 
     assert "uvx --index https://pypi.nvidia.com" in published_docs
-    assert '--from "isaaclab==3.0.0"' in published_docs
+    assert '--from "isaaclab==3.1.0"' in published_docs
     assert "--torch-backend cu130" in published_docs
     assert "uv init --python 3.12 my_isaaclab_project" in project_docs
     assert project_docs.count("--index-strategy unsafe-best-match") == 2
     assert "--index pytorch-cu130=https://download.pytorch.org/whl/cu130" in project_docs
     assert "torch==2.11.0 torchvision==0.26.0" in project_docs
     assert "--index nvidia=https://pypi.nvidia.com" in project_docs
-    assert "isaaclab==3.0.0" in {line.strip() for line in project_docs.splitlines()}
+    assert "isaaclab==3.1.0" in {line.strip() for line in project_docs.splitlines()}
     assert "git+" not in published_docs
     assert "[tool.uv.sources]" not in published_docs
     assert "--torch-backend cu130" in windows_docs
@@ -227,20 +227,14 @@ def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
 def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     """No extra is forked: every combination resolves into a single environment.
 
-    ``[tool.uv].conflicts`` used to fork ``isaacsim`` / ``teleop`` away from the OV runtimes,
-    and briefly away from the standalone importers. The remaining dependency overrides reconcile
-    packages whose Isaac Sim pins lag the standalone stack. The importers install beside Isaac Sim
-    without displacing it: the two distributions share no files, and Kit serves ``isaacsim.asset``
-    from its extension roots either way.
+    ``[tool.uv].conflicts`` used to fork ``teleop`` away from the OV runtimes, and briefly away
+    from the standalone importers.
     """
     tool_uv = _root_pyproject(source_checkout_root)["tool"]["uv"]
 
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
-    assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
     assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
-    assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
-    assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
 
 def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):

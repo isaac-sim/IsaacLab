@@ -11,7 +11,7 @@ from collections import UserList
 import numpy as np
 import pytest
 
-from pxr import Sdf, Usd, UsdPhysics
+from pxr import Sdf, Usd
 
 import isaaclab.assets.articulation.ordering_resolvers as ordering_resolvers
 from isaaclab.assets.articulation.ordering import (
@@ -1244,34 +1244,14 @@ def test_build_articulation_name_map_rejects_duplicate_requested_names() -> None
         )
 
 
-@pytest.mark.parametrize("gripper_base_is_rigid_body", [True, False])
-def test_check_unique_body_names_rejects_repeated_rigid_body_names(
-    monkeypatch: pytest.MonkeyPatch, gripper_base_is_rigid_body: bool
-) -> None:
-    """Reject two rigid bodies with one prim name, as when a gripper with its own base_link is mounted on an arm.
+def test_repeated_backend_body_names_are_rejected_without_an_ordering() -> None:
+    """Reject repeated body names even when no ordering is configured, as a name would select several bodies."""
+    articulation = _make_ordering_resolution_articulation(
+        body_ordering=None, backend_body_names=("base", "foot", "base"), is_fixed_base=False
+    )
 
-    A prim without a rigid body, such as a visual, may repeat a body name.
-    """
-    stage = Usd.Stage.CreateInMemory()
-    robot_prim = stage.DefinePrim(_ROBOT_SCHEMA_PRIM_PATH, "Xform")
-    for path, is_rigid_body in (
-        ("base_link", True),
-        ("ee_link", True),
-        ("ee_link/gripper/base_link", gripper_base_is_rigid_body),
-    ):
-        prim = stage.DefinePrim(f"{_ROBOT_SCHEMA_PRIM_PATH}/{path}", "Xform")
-        if is_rigid_body:
-            UsdPhysics.RigidBodyAPI.Apply(prim)
-    _install_robot_schema_source_asset(monkeypatch, robot_prim)
-    articulation = types.SimpleNamespace(cfg=types.SimpleNamespace(prim_path=_ROBOT_SCHEMA_SOURCE_EXPR))
-
-    if not gripper_base_is_rigid_body:
-        BaseArticulation._check_unique_body_names(articulation)
-    else:
-        with pytest.raises(ValueError) as exc_info:
-            BaseArticulation._check_unique_body_names(articulation)
-        root = _ROBOT_SCHEMA_PRIM_PATH
-        assert f"'base_link' at ['{root}/base_link', '{root}/ee_link/gripper/base_link']" in str(exc_info.value)
+    with pytest.raises(ValueError, match=r"'/World/Robot' has several bodies named \['base'\]"):
+        BaseArticulation._resolve_and_install_ordering_maps(articulation)
 
 
 def test_build_articulation_name_map_rejects_incomplete_permutation() -> None:

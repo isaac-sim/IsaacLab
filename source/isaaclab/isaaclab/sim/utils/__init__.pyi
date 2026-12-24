@@ -42,6 +42,7 @@ __all__ = [
     "resolve_matching_prims_from_source",
     "find_matching_prim_paths",
     "find_global_fixed_joint_prim",
+    "get_body_colliders",
     "has_deformable_body_api",
     "has_deformable_curve_api",
     "add_labels",
@@ -63,12 +64,7 @@ __all__ = [
     "resolve_prim_pose",
     "resolve_prim_scale",
     "convert_world_pose_to_local",
-    "disable_extension",
-    "enable_extension",
-    "get_extension_path",
 ]
-
-from .extensions import disable_extension, enable_extension, get_extension_path
 
 from .legacy import (
     add_reference_to_stage,
@@ -113,6 +109,7 @@ from .queries import (
     resolve_matching_prims_from_source,
     find_matching_prim_paths,
     find_global_fixed_joint_prim,
+    get_body_colliders,
     has_deformable_body_api,
     has_deformable_curve_api,
 )

@@ -15,10 +15,13 @@ import posixpath
 import sys
 from collections.abc import Sequence
 
+import gymnasium as gym
+
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, NUCLEUS_ASSET_ROOT_DIR, retrieve_file_path
+from isaaclab.utils.configclass import config_items, walk_config
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry  # noqa: F401
@@ -212,6 +215,29 @@ def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[s
     )
 
 
+def get_pretrained_checkpoint_task(task_name: str) -> str:
+    """Return the task whose published checkpoints a task plays.
+
+    An MDP2 task, registered as ``<task>-MDP2``, plays the checkpoints of ``<task>``, the task it migrates, when that
+    task is registered; no checkpoint is published under an MDP2 task's own name, so that name is not looked up.
+    Every other task plays its own. A registration overrides this with its ``pretrained_checkpoint_task`` keyword,
+    set to its own name when the migrated task's checkpoints do not fit it.
+
+    Args:
+        task_name: Registered task name.
+
+    Returns:
+        The task name to look published checkpoints up with.
+    """
+    spec = gym.registry.get(task_name)
+    if spec is not None and "pretrained_checkpoint_task" in spec.kwargs:
+        return spec.kwargs["pretrained_checkpoint_task"]
+    migrated_task_name = task_name.removesuffix("-MDP2")
+    if migrated_task_name != task_name and migrated_task_name in gym.registry:
+        return migrated_task_name
+    return task_name
+
+
 def get_pretrained_checkpoint_backend_names(
     env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg,
 ) -> tuple[str, str]:
@@ -232,8 +258,20 @@ def get_pretrained_checkpoint_backend_names(
     physics_cfg = getattr(sim_cfg, "physics", None)
     physics_backend = _get_physics_backend_name(physics_cfg)
 
-    renderer_types = {cfg.renderer_type for cfg in _find_renderer_cfgs(env_cfg)}
-    render_backends = {_normalize_render_backend_name(name) for name in renderer_types}
+    def children(node):
+        # Streaming-camera renderers do not produce policy observations.
+        if isinstance(node, (VisualizerCfg, RendererCfg)):
+            return ()
+        # Launchers can attach viewer cameras to the scene after the task is configured.
+        if dataclasses.is_dataclass(node) and not isinstance(node, type):
+            return ((f.name, getattr(node, f.name)) for f in dataclasses.fields(node))
+        return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
+
+    render_backends = {
+        _normalize_render_backend_name(node.renderer_type)
+        for _, node in walk_config(env_cfg, children=children)
+        if isinstance(node, RendererCfg)
+    }
     if not render_backends:
         render_backend = "none"
     elif len(render_backends) == 1:
@@ -543,38 +581,6 @@ def _normalize_render_backend_name(renderer_type: str) -> str:
     if renderer_type in {"default", "ovrtx", "rtx"}:
         return "rtx"
     raise ValueError(f"Unable to identify render backend from renderer type {renderer_type!r}")
-
-
-def _find_renderer_cfgs(value, visited: set[int] | None = None) -> list[RendererCfg]:
-    """Find renderer configs nested in a resolved environment config."""
-    if visited is None:
-        visited = set()
-    value_id = id(value)
-    if value_id in visited:
-        return []
-    visited.add(value_id)
-
-    if isinstance(value, RendererCfg):
-        return [value]
-    # a visualizer's streaming-camera renderer does not produce policy observations
-    if isinstance(value, VisualizerCfg):
-        return []
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        configs = []
-        for field in dataclasses.fields(value):
-            configs.extend(_find_renderer_cfgs(getattr(value, field.name), visited))
-        return configs
-    if isinstance(value, dict):
-        configs = []
-        for item in value.values():
-            configs.extend(_find_renderer_cfgs(item, visited))
-        return configs
-    if isinstance(value, (list, tuple)):
-        configs = []
-        for item in value:
-            configs.extend(_find_renderer_cfgs(item, visited))
-        return configs
-    return []
 
 
 def _get_pretrained_checkpoint_stem(

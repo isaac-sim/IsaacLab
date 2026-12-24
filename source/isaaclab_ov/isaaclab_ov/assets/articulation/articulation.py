@@ -1973,8 +1973,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_friction_coefficient_to_sim_index`:
-        Coulomb (static & dynamic) friction with an optional viscous term.  Any of the three
+        Writes Coulomb (static & dynamic) friction with an optional viscous term.  Any of the three
         components can be left unset by passing ``None``; the corresponding slot in the
         combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)`` binding is preserved.
 
@@ -2099,8 +2098,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint dynamic friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_dynamic_friction_coefficient_to_sim_index`:
-        updates only the dynamic (Coulomb) slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
+        Updates only the dynamic (Coulomb) slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
         binding; the static and viscous components are preserved.
 
         ``DOF_FRICTION_PROPERTIES`` is a CPU-only OVPhysX binding, so the
@@ -2210,8 +2208,7 @@ class Articulation(BaseArticulation):
     ) -> None:
         r"""Write joint viscous friction coefficients over selected env / joint indices into the simulation.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation.write_joint_viscous_friction_coefficient_to_sim_index`:
-        updates only the viscous slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
+        Updates only the viscous slot of the combined ``DOF_FRICTION_PROPERTIES`` ``(N, J, 3)``
         binding; the static and dynamic components are preserved.
 
         ``DOF_FRICTION_PROPERTIES`` is a CPU-only OVPhysX binding, so the
@@ -4016,7 +4013,6 @@ class Articulation(BaseArticulation):
 
         # construct the data container; counts come from the view's bindings
         self._data = ArticulationData(self._root_view, self._device, backend_manager=self._backend_manager)
-        self._check_unique_body_names()
         self._resolve_and_install_ordering_maps()
         self._data.fixed_tendon_names = self._fixed_tendon_names
         self._data.spatial_tendon_names = self._spatial_tendon_names
@@ -4305,13 +4301,10 @@ class Articulation(BaseArticulation):
     def _validate_cfg(self) -> None:
         """Validate the configuration after processing.
 
-        Mirrors :meth:`isaaclab_isaacsim.assets.Articulation._validate_cfg` (raises
-        ``ValueError`` with a per-joint message when any default joint position
+        Raises ``ValueError`` with a per-joint message when any default joint position
         is outside ``[lower, upper]`` or any default joint velocity exceeds the
-        per-joint max velocity).  Reads come from :attr:`ArticulationData`
-        accessors instead of PhysX's ``root_view.get_dof_limits`` /
-        ``get_dof_max_velocities`` because OVPhysX's ``root_view`` is the
-        per-tensor-type bindings dict.
+        per-joint max velocity.  Reads come from :attr:`ArticulationData`
+        accessors because OVPhysX's ``root_view`` is the per-tensor-type bindings dict.
 
         .. note::
             Must be called only after :meth:`_create_buffers` /
