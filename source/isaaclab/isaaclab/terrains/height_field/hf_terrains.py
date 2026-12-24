@@ -251,7 +251,7 @@ def discrete_obstacles_terrain(
     # -- center of the terrain
     platform_width = to_discrete_units(cfg.platform_width, cfg.horizontal_scale)
 
-    # create discrete ranges for the obstacle positions
+    # obstacle positions stay on a four-pixel grid, independent of the sampled widths
     obs_x_range = np.arange(0, width_pixels, 4)
     obs_y_range = np.arange(0, length_pixels, 4)
 
