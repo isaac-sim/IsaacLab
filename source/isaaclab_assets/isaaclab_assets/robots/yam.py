@@ -29,7 +29,7 @@ FRICTION = {"joint1": 0.567, "joint2": 1.26, "joint3": 1.07, "joint4": 0.1, "joi
 
 YAM_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/I2RT/YAM/yam.usda",
+        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Yam/yam.usda",
         variants={"Physics": "mujoco"},
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(max_depenetration_velocity=5.0),
