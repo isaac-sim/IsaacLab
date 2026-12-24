@@ -526,12 +526,10 @@ class FoveatedCamera(Camera):
         device."""
         count, device = self._view.count, str(self._device)
         self._gaze_angles = ProxyArray(wp.zeros(count, dtype=wp.vec2f, device=device))
-        self._gaze_rotation = ProxyArray(
-            wp.from_torch(torch.eye(3, device=device).repeat(count, 1, 1), dtype=wp.mat33f)
-        )
+        self._gaze_rotation = ProxyArray.from_torch(torch.eye(3, device=device).repeat(count, 1, 1), dtype=wp.mat33f)
         # No gaze has turned the pose yet, so the current orientation is the mount.
         mount = self._data.quat_w_ros.torch.clone()
-        self._mount_quat_ros = ProxyArray(wp.from_torch(mount, dtype=wp.quatf))
+        self._mount_quat_ros = ProxyArray.from_torch(mount, dtype=wp.quatf)
         self._gaze_angles_key = None
         self._gaze_pose_launches: dict[str, tuple[wp.Launch, tuple]] = {}
         self._gaze_no_mask = wp.zeros(1, dtype=wp.bool, device=device)
