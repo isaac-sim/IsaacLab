@@ -29,6 +29,26 @@ Simulation Launcher
 
 .. autofunction:: add_launcher_args
 
+A component requests a process runtime by declaring ``launcher_type`` on its configuration class.
+For example, a plugin can declare its own telemetry launcher in its configuration.
+
+.. code-block:: python
+
+    from typing import ClassVar
+
+    from isaaclab.utils import configclass
+
+
+    @configclass
+    class TelemetryCfg:
+        launcher_type: ClassVar[str] = "my_plugin.app:TelemetryLauncher"
+        port: int = 8000
+
+:func:`validate_launch` collects each component once without importing its launcher. A runtime configuration
+is a leaf, so place independent runtime requests alongside it. :func:`launch_simulation` groups consumers
+by launcher path, passes the full configuration tuple to each launcher's
+:meth:`SimulationLauncher.resolve_configs`, then starts each launcher once. Launchers close in reverse order.
+
 .. autoclass:: SimulationLauncher
    :members:
 

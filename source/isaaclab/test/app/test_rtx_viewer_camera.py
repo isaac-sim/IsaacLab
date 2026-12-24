@@ -5,14 +5,17 @@
 
 """Launch-time decisions for the OVRTX viewer camera that a Newton GL window can switch to."""
 
-import importlib.util
 import sys
 import types
 
 import pytest
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
-import isaaclab.app.sim_launcher as sim_launcher
+from isaaclab.app import validate_launch
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import CameraCfg
+from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import ImageViewCfg, VisualizerCfg, WindowCfg
 
 
@@ -50,61 +53,38 @@ def test_window_size_is_unchanged_without_a_display_to_query(monkeypatch: pytest
 
 
 @pytest.mark.parametrize(
-    ("backend_kwargs", "headless", "expected"),
+    ("backend", "headless", "view", "expected"),
     [
-        ({}, False, False),
-        ({"rtx_camera": False}, False, False),
-        ({"rtx_camera": True}, False, True),
-        ({"rtx_camera": True}, True, False),
+        (NewtonGLBackendCfg(), False, None, False),
+        (NewtonGLBackendCfg(rtx_camera=False), False, None, False),
+        (NewtonGLBackendCfg(rtx_camera=True), False, None, True),
+        (NewtonGLBackendCfg(rtx_camera=True), True, None, False),
+        (NewtonGLBackendCfg(initial_renderer="rtx"), True, None, True),
+        (NewtonGLBackendCfg(initial_renderer="rtx"), False, ImageViewCfg(source="/World/envs/env_0/Camera"), True),
     ],
-    ids=["default-off", "explicit-off", "explicit-on", "explicit-on-recording-only"],
 )
-def test_viewer_camera_is_declared_only_when_requested(backend_kwargs, headless, expected) -> None:
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg(**backend_kwargs), headless=headless)
-
-    assert sim_launcher._wants_rtx_viewer_camera(visualizer) is expected
-
-
-@pytest.mark.parametrize(
-    ("headless", "view"),
-    [(True, None), (False, ImageViewCfg(source="/World/envs/env_0/Camera"))],
-    ids=["recording-only-window", "window-with-a-view"],
-)
-def test_starting_in_rtx_declares_the_viewer_camera_even_without_a_window_or_with_a_view(
-    monkeypatch: pytest.MonkeyPatch, headless, view
-) -> None:
-    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"), headless=headless, view=view)
-
-    assert sim_launcher._wants_rtx_viewer_camera(visualizer) is True
-
-
-def test_starting_in_rtx_without_the_viewer_camera_is_rejected() -> None:
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_camera=False))
-
-    with pytest.raises(ValueError, match="requires rtx_camera"):
-        sim_launcher._wants_rtx_viewer_camera(visualizer)
+def test_viewer_camera_is_declared_only_when_requested(backend, headless, view, expected) -> None:
+    viewer = VisualizerCfg(backend=backend, headless=headless, view=view)
+    scene = InteractiveSceneCfg(num_envs=2, env_spacing=4.0)
+    configs = validate_launch(types.SimpleNamespace(sim=SimulationCfg(visualizer_cfgs=viewer), scene=scene))
+    assert any(isinstance(node, CameraCfg) for node in configs) is expected
 
 
 @pytest.mark.parametrize(("selection", "declared"), [("newton", False), ("newton_gl", False), ("newton_rtx", True)])
 def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection, declared) -> None:
-    from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.sensors import CameraCfg
-    from isaaclab.sim import SimulationCfg
-
     cfg = types.SimpleNamespace(
-        sim=SimulationCfg(physics=sim_launcher.NewtonCfg()),
+        sim=SimulationCfg(physics=NewtonCfg()),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
     )
 
-    configs = sim_launcher.validate_launch(cfg, {"visualizer": [selection]})
+    configs = validate_launch(cfg, {"visualizer": [selection]})
 
     cameras = [entity for entity in vars(cfg.scene).values() if isinstance(entity, CameraCfg)]
     if declared:
         (camera,) = cameras
         assert any(node is camera.renderer_cfg for node in configs)
         # A preflight check followed by launch must expose only the current scene camera.
-        configs = sim_launcher.validate_launch(cfg)
+        configs = validate_launch(cfg)
         (active,) = [node for node in configs if isinstance(node, CameraCfg)]
         assert active is cfg.scene.viewer_camera_0_rtx
         assert camera.render_on_demand

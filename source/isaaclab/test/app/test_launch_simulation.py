@@ -13,6 +13,7 @@ import contextlib
 import sys
 import types
 import warnings
+from typing import ClassVar
 
 import pytest
 from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
@@ -24,6 +25,7 @@ from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
+from isaaclab.utils import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import VisualizerCfg
 
@@ -140,14 +142,20 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
     events = []
 
     class FakeLauncher(SimulationLauncher):
+        @staticmethod
+        def resolve_configs(configs):
+            assert all(node is cfg_node for node, cfg_node in zip(configs, cfg.components, strict=True))
+            events.append("resolve")
+
         def __init__(self, launcher_args):
             events.append("start")
 
         def close(self):
             events.append("close")
 
-    class CustomRendererCfg(RendererCfg):
-        launcher_type = "fake_runtime:FakeLauncher"
+    @configclass
+    class CustomComponentCfg:
+        launcher_type: ClassVar[str] = "fake_runtime:FakeLauncher"
 
     class FailingLauncher(SimulationLauncher):
         def __init__(self, launcher_args):
@@ -158,12 +166,12 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
 
     module = types.SimpleNamespace(FakeLauncher=FakeLauncher, FailingLauncher=FailingLauncher)
     monkeypatch.setitem(sys.modules, "fake_runtime", module)
-    cfg = argparse.Namespace(renderers=[CustomRendererCfg(), CustomRendererCfg()])
+    cfg = argparse.Namespace(components=[CustomComponentCfg(), CustomComponentCfg()])
     if outcome == "startup_error":
-        cfg.renderers.append(FailingRendererCfg())
+        cfg.components.append(FailingRendererCfg())
         with pytest.raises(RuntimeError, match="startup failed"), launch_simulation(cfg):
             pytest.fail("User code must not run after startup failure")
-        assert events == ["start", "close"]
+        assert events == ["resolve", "start", "close"]
         return
 
     error = {"interrupt": KeyboardInterrupt, "error": RuntimeError}.get(outcome)
@@ -172,7 +180,7 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
         if error:
             raise error()
 
-    assert events == ["start", "user", "close"]
+    assert events == ["resolve", "start", "user", "close"]
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])

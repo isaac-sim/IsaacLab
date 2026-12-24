@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from ...utils import configclass
-from ...visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES, ImageViewCfg
+from ...visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES, ImageViewCfg, VisualizerCfg
 
 CAPTURE_VISUALIZER_TYPES = ("newton",)
 """Visualizer types a video can be recorded from; the streaming ``rerun`` and ``viser`` cannot."""
@@ -187,3 +187,39 @@ class VideoRecorderCfg:
                 f"video_interval={self.video_interval}, step_offset={self.step_offset}. "
                 "video_length and frame_stride must be positive; video_interval and step_offset must be non-negative."
             )
+
+    def resolve_producer(self, viewers: list[VisualizerCfg], configured: list[VisualizerCfg]) -> VisualizerCfg | None:
+        """Bind this recording to a displayed or configured producer. Scene sensors need no viewer."""
+        if isinstance(self.source, ImageViewCfg):
+            if isinstance(self.source.source, str):
+                return None
+            owners = [viewer for viewer in configured if viewer.view is self.source]
+            if len(owners) != 1:
+                raise ValueError("A recorded perspective view requires exactly one configured visualizer.")
+            producer = next((viewer for viewer in viewers if viewer.view is self.source), owners[0])
+            if producer.backend:
+                return producer
+            return producer.replace(backend=VISUALIZER_TYPES[CAPTURE_VISUALIZER_TYPES[0]]())
+
+        kind, name, channel = parse_video_source(self.source)
+        if kind == "sensor":
+            return None
+        name = name or next(
+            (v.backend.visualizer_type for v in viewers if v.backend.visualizer_type in CAPTURE_VISUALIZER_TYPES),
+            CAPTURE_VISUALIZER_TYPES[0],
+        )
+        if name not in CAPTURE_VISUALIZER_TYPES:
+            raise ValueError(
+                f"Cannot record video source {self.source!r}: the {name!r} visualizer streams to a viewer and"
+                " has no frame capture. Use 'viz:newton' or 'sensor:<name>'."
+            )
+        self.source = f"viz:{name}:{channel}" if channel else f"viz:{name}"
+        for producer in viewers + configured:
+            if producer.backend and producer.backend.visualizer_type == name:
+                break
+        else:
+            template = configured[0] if configured else VisualizerCfg()
+            producer = template.replace(backend=VISUALIZER_TYPES[name]())
+        if channel == "streaming_view":
+            producer.streaming_view = True
+        return producer

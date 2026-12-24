@@ -18,6 +18,7 @@ from typing import Any, Literal
 from ..physics import PhysicsCfg
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
+from ..visualizers.visualizer_cfg import VISUALIZER_TYPES, migrate_visualizer_cfgs
 from .spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
 
 
@@ -140,3 +141,37 @@ class SimulationCfg:
 
     default_visualizer_cfg: VisualizerCfg | None = None
     """Deprecated in Isaac Lab 3.2; translated once into :attr:`visualizer_cfgs` before launch."""
+
+    def resolve_visualizers(self, selection: dict[str, dict] | None = None) -> list[VisualizerCfg]:
+        """Expand viewer declarations and select the displays to start.
+
+        Args:
+            selection: Backend names and option overrides. None keeps configured displays, an empty mapping hides them.
+
+        Returns:
+            All configured producers, including those available only to a recorder.
+        """
+        declarations = migrate_visualizer_cfgs(self.visualizer_cfgs, self.default_visualizer_cfg)
+        self.default_visualizer_cfg = None
+        configured = []
+        for viewer in declarations:
+            if isinstance(viewer.backend, list) and viewer.backend:
+                configured.extend(viewer.replace(backend=backend) for backend in viewer.backend)
+            elif not viewer.backend and selection:
+                configured.extend(viewer.replace(backend=VISUALIZER_TYPES[name]()) for name in selection)
+            else:
+                configured.append(viewer)
+        if selection is None:
+            self.visualizer_cfgs = [viewer for viewer in configured if viewer.backend]
+            return configured
+
+        self.visualizer_cfgs = []
+        for name, options in selection.items():
+            matches = [v for v in configured if v.backend and v.backend.visualizer_type == name]
+            if not matches:
+                matches = [v.replace(backend=VISUALIZER_TYPES[name]()) for v in declarations or [VisualizerCfg()]]
+            for viewer in matches:
+                for option, value in options.items():
+                    setattr(viewer.backend, option, value)
+            self.visualizer_cfgs.extend(matches)
+        return configured
