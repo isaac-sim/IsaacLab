@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+16.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``OVRTXRenderer.update_lidar``. Use ``update_sensor_pose`` with the same lidar path,
+  positions, and orientations. For keyword calls, rename ``data_path=`` to ``render_data=``.
+
+
 15.0.1 (2026-12-22)
 ~~~~~~~~~~~~~~~~~~~
 

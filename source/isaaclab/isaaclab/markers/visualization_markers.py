@@ -14,16 +14,12 @@ translations, orientations, and scales.
 
 from __future__ import annotations
 
-import logging
-
 import numpy as np
 import torch
 
 from .. import sim as sim_utils
 from ..utils import to_dict
 from .visualization_markers_cfg import VisualizationMarkersCfg
-
-logger = logging.getLogger(__name__)
 
 
 class VisualizationMarkers:
@@ -35,8 +31,7 @@ class VisualizationMarkers:
     sphere marker prototype can be used to create many sphere marker instances
     at different locations.
 
-    The class parses the configuration to create the marker prototypes in each
-    active backend. The marker prototype name comes from the key in the
+    The active viewers share one marker group. Each prototype takes its name from the key in the
     :attr:`VisualizationMarkersCfg.markers` dictionary, and prototype indices
     are based on the dictionary order. For example, if the dictionary has two
     markers, ``"marker1"`` and ``"marker2"``, their prototype indices are 0
@@ -47,7 +42,7 @@ class VisualizationMarkers:
     :meth:`visualize` with the corresponding prototype indices. The marker
     transforms are updated only for the arguments that are provided; omitted
     translations, orientations, scales, or marker indices are left unchanged
-    when supported by the active backend.
+    when the instance count stays the same.
 
     Usage:
         The following snippet creates 24 sphere markers at random translations.
@@ -92,11 +87,11 @@ class VisualizationMarkers:
 
     The public API intentionally remains the historical marker API:
     :meth:`set_visibility`, :meth:`is_visible`, and :meth:`visualize`. Backend
-    details are delegated to Kit and Newton marker implementations.
+    details are delegated to the Newton marker implementation.
     """
 
     def __init__(self, cfg: VisualizationMarkersCfg):
-        """Initialize visualization marker backends from the active simulation context.
+        """Initialize the marker group when the simulation has a consumer.
 
         Args:
             cfg: The configuration for the markers.
@@ -109,12 +104,9 @@ class VisualizationMarkers:
 
         self.cfg = cfg
         self.prim_path = cfg.prim_path
-        self._count: int | None = None
         self._is_visible = True
-        sim = sim_utils.SimulationContext.instance()
-        self._device = torch.device(sim.device if sim is not None else "cpu")
-        self._backends: list[object] = []
-        self._ensure_backends_initialized()
+        self._backend = None
+        self._ensure_backend()
 
     def __str__(self) -> str:
         """Return a string representation of the marker group."""
@@ -134,20 +126,18 @@ class VisualizationMarkers:
     @property
     def count(self) -> int:
         """The total number of marker instances."""
-        return self.num_prototypes if self._count is None else self._count
+        return self.num_prototypes if self._backend is None else self._backend.count
 
     def set_visibility(self, visible: bool):
-        """Set marker visibility for all initialized backends."""
-        self._is_visible = visible
-        self._ensure_backends_initialized()
-        for backend in self._backends:
-            backend.set_visibility(visible)
+        """Set visibility even if a viewer attaches later."""
+        if self._backend is None:
+            self._is_visible = visible
+        else:
+            self._backend.set_visibility(visible)
 
     def is_visible(self) -> bool:
         """Return whether the marker group is visible."""
-        if self._backends:
-            return any(backend.is_visible() for backend in self._backends)
-        return self._is_visible
+        return self._is_visible if self._backend is None else self._backend.is_visible()
 
     def visualize(
         self,
@@ -157,7 +147,7 @@ class VisualizationMarkers:
         marker_indices: list[int] | np.ndarray | torch.Tensor | None = None,
         environment_ids: list[int] | np.ndarray | torch.Tensor | None = None,
     ):
-        """Update markers in all initialized visualizer backends.
+        """Update the shared marker group.
 
         .. note::
             If the markers are hidden or no marker backend has been initialized, the function
@@ -179,8 +169,7 @@ class VisualizationMarkers:
         indices ``[0, 1, 0, 1]``, the first and third markers use the first
         prototype and the second and fourth markers use the second prototype.
 
-        Inputs are normalized to tensors on the simulation's configured device. Standalone Kit
-        markers without a simulation context use CPU tensors.
+        Inputs are normalized to tensors on the simulation's configured device.
 
         .. caution::
             This function updates all markers instanced from the prototypes. If
@@ -200,103 +189,62 @@ class VisualizationMarkers:
                 that the total number of markers is the same as the previous
                 call. If the number of markers is different, the function will
                 update the number of markers.
-            environment_ids: Environment index for each marker instance. Shape
-                is (M). Scene-partition-aware backends assign each instance to
-                the corresponding ``env_<index>`` partition. Defaults to None,
-                which means left unchanged when the marker count is unchanged.
+            environment_ids: Optional per-instance indices of shape (M). Retained for callers that pass
+                explicit IDs. Viewers currently infer environments from the batch layout.
 
         Raises:
             ValueError: When input arrays do not follow the expected shapes.
             ValueError: When the function is called with all None arguments.
         """
-        self._ensure_backends_initialized()
+        self._ensure_backend()
         # If no backend consumes markers (e.g. headless) or markers are hidden, do not spend
         # time normalizing or dispatching marker state.
-        if not self._backends or not self.is_visible():
+        if self._backend is None or not self._backend.is_visible():
             return
 
         norm_translations = self._to_tensor(translations, expected_width=3, name="translations")
         norm_orientations = self._to_tensor(orientations, expected_width=4, name="orientations")
         norm_scales = self._to_tensor(scales, expected_width=3, name="scales")
-        norm_marker_indices = self._to_index_tensor(marker_indices, name="marker_indices")
-        norm_environment_ids = self._to_index_tensor(environment_ids, name="environment_ids")
+        norm_marker_indices = None
+        if marker_indices is not None:
+            norm_marker_indices = torch.as_tensor(marker_indices, dtype=torch.int32, device=self._device).detach()
+            if norm_marker_indices.ndim != 1:
+                raise ValueError(f"Expected marker_indices of shape (M,), got {norm_marker_indices.shape}.")
         marker_values = (norm_translations, norm_orientations, norm_scales, norm_marker_indices)
         marker_counts = {value.shape[0] for value in marker_values if value is not None}
         if len(marker_counts) > 1:
             raise ValueError(f"Expected all marker inputs to have the same length. Received: {sorted(marker_counts)}.")
         num_markers = next(iter(marker_counts), 0)
 
-        if norm_marker_indices is None and num_markers != 0 and num_markers != self._count:
+        needs_indices = self._backend.marker_indices is None or num_markers != self.count
+        if norm_marker_indices is None and num_markers and needs_indices:
             norm_marker_indices = torch.zeros(num_markers, dtype=torch.int32, device=self._device)
-        elif norm_marker_indices is None and num_markers == 0:
-            if all(value is None for value in marker_values):
-                if norm_environment_ids is None:
-                    raise ValueError("Number of markers cannot be zero! Hint: The function was called with no inputs?")
-            num_markers = self.count
+        if not marker_counts and environment_ids is None:
+            raise ValueError("Number of markers cannot be zero! Hint: The function was called with no inputs?")
+        if environment_ids is not None:
+            shape = np.shape(environment_ids) if isinstance(environment_ids, list) else environment_ids.shape
+            if tuple(shape) != (num_markers or self.count,):
+                raise ValueError("Expected `environment_ids` to contain one index per marker.")
 
-        if norm_environment_ids is not None and norm_environment_ids.shape[0] != num_markers:
-            raise ValueError(
-                "Expected `environment_ids` to contain one index per marker. "
-                f"Received {norm_environment_ids.shape[0]} indices for {num_markers} markers."
-            )
-
-        for backend in self._backends:
-            backend.visualize(
-                norm_translations, norm_orientations, norm_scales, norm_marker_indices, norm_environment_ids
-            )
-
-        if num_markers != 0:
-            self._count = num_markers
+        self._backend.visualize(norm_translations, norm_orientations, norm_scales, norm_marker_indices)
 
     def __del__(self):
-        for backend in getattr(self, "_backends", []):
-            if hasattr(backend, "close"):
-                backend.close()
+        if getattr(self, "_backend", None) is not None:
+            self._backend.close()
 
-    def _ensure_backends_initialized(self) -> None:
-        sim = sim_utils.SimulationContext.instance()
-        if sim is None:
-            self._ensure_kit_backend()
+    def _ensure_backend(self) -> None:
+        if self._backend is not None:
             return
-
-        # Markers need the Kit (USD) backend to appear in any rendered frame: a native GUI window,
-        # RTX sensor rendering, headless offscreen video capture (``has_offscreen_render``), or
-        # a Kit visualizer. Note that this deliberately does NOT use ``sim.needs_visualization_step``,
-        # which is also true for non-Kit visualizers (e.g. ``newton``) that never pump Kit's
-        # ``app.update()``. Standing up the Kit backend for such a visualizer leaves its raw USD
-        # marker writes undigested by Fabric, which desyncs the point-instancer prototype table
-        # (``FabricManager::initializePointInstancer mismatched prototypes``) and can crash the next
-        # PhysX GPU step.
-        needs_kit_backend = (
-            sim.has_gui
-            or bool(sim.get_setting("/isaaclab/render/rtx_sensors"))
-            or getattr(sim, "has_offscreen_render", False)
-            or any(
-                viz.supports_markers() and viz.cfg.backend.visualizer_type == "kit" and viz.cfg.enable_markers
-                for viz in sim.visualizers
-            )
-        )
-        if needs_kit_backend:
-            self._ensure_kit_backend(sim)
-        if sim.vis_marker_registry.has_consumers or any(
-            viz.supports_markers() and viz.cfg.backend.visualizer_type != "kit" and viz.cfg.enable_markers
-            for viz in sim.visualizers
+        sim = sim_utils.SimulationContext.instance()
+        if sim is None or not (
+            sim.vis_marker_registry.has_consumers
+            or any(viz.supports_markers() and viz.cfg.enable_markers for viz in sim.visualizers)
         ):
-            self._ensure_newton_backend()
-
-    def _ensure_kit_backend(self, sim: sim_utils.SimulationContext | None = None) -> None:
-        """Create the Kit marker backend if it is not already active."""
-        from isaaclab_visualizers.kit.kit_visualization_markers import KitVisualizationMarkers
-
-        if not any(isinstance(backend, KitVisualizationMarkers) for backend in self._backends):
-            self._backends.append(KitVisualizationMarkers(self.cfg, visible=self._is_visible, sim=sim))
-
-    def _ensure_newton_backend(self) -> None:
-        """Create the Newton-family marker backend if it is not already active."""
+            return
         from isaaclab_visualizers.newton.newton_visualization_markers import NewtonVisualizationMarkers
 
-        if not any(isinstance(backend, NewtonVisualizationMarkers) for backend in self._backends):
-            self._backends.append(NewtonVisualizationMarkers(self.cfg, visible=self._is_visible))
+        self._device = torch.device(sim.device)
+        self._backend = NewtonVisualizationMarkers(self.cfg, registry=sim.vis_marker_registry, visible=self._is_visible)
 
     def _to_tensor(
         self,
@@ -309,12 +257,4 @@ class VisualizationMarkers:
         tensor = torch.as_tensor(value, dtype=torch.float32, device=self._device).detach()
         if tensor.ndim != 2 or tensor.shape[1] != expected_width:
             raise ValueError(f"Expected `{name}` to have shape (M, {expected_width}). Received: {tuple(tensor.shape)}.")
-        return tensor
-
-    def _to_index_tensor(self, value: list[int] | np.ndarray | torch.Tensor | None, name: str) -> torch.Tensor | None:
-        if value is None:
-            return None
-        tensor = torch.as_tensor(value, dtype=torch.int32, device=self._device).detach()
-        if tensor.ndim != 1:
-            raise ValueError(f"Expected `{name}` to have shape (M,). Received: {tuple(tensor.shape)}.")
         return tensor

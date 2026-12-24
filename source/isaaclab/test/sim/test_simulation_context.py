@@ -72,8 +72,6 @@ def test_init(device, monkeypatch):
     assert sim.stage is not None
     # verify device property
     assert sim.device == device
-    # verify no RTX sensors are available
-    assert not sim.get_setting("/isaaclab/render/rtx_sensors")
 
     # obtain physics scene from USD (string-based schema: physxScene:*)
     from pxr import UsdPhysics
@@ -126,23 +124,10 @@ Property Tests.
 
 
 @pytest.mark.isaacsim_ci
-def test_carb_setting():
-    """Test setting carb settings."""
-    sim = SimulationContext()
-    # known carb setting
-    sim.set_setting("/physics/physxDispatcher", False)
-    assert sim.get_setting("/physics/physxDispatcher") is False
-    # unknown carb setting
-    sim.set_setting("/myExt/test_value", 42)
-    assert sim.get_setting("/myExt/test_value") == 42
-
-
-@pytest.mark.isaacsim_ci
 def test_headless_mode():
-    """Test that render mode is headless since we are running in headless mode."""
+    """The default simulation has no viewer or frame capture."""
     sim = SimulationContext()
-    # check default render mode (no GUI and no offscreen rendering)
-    assert not sim.has_gui and not sim.has_offscreen_render
+    assert not sim.needs_visualization_step and not sim.can_render_rgb_array()
 
 
 """
@@ -196,7 +181,7 @@ def test_reset(monkeypatch):
     sim.forward()
     physics_forward.assert_called_once()
 
-    sim.set_setting("/isaaclab/render/rtx_sensors", True)
+    monkeypatch.setattr(SimulationContext, "needs_visualization_step", property(lambda self: True))
     visualize_step = Mock(wraps=sim.step_visualization)
     monkeypatch.setattr(sim, "step_visualization", visualize_step)
     with warnings.catch_warnings():
@@ -382,7 +367,7 @@ def test_multiple_physics_event_callbacks():
 
 def test_post_visualization_callback_is_invoked_on_visualization_step():
     """Both visualization entry points invoke post-visualization callbacks."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -391,10 +376,9 @@ def test_post_visualization_callback_is_invoked_on_visualization_step():
     cb = MagicMock()
     sim.add_post_visualization_callback("test_cb", cb)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.step_visualization()
-        with pytest.warns(DeprecationWarning, match="step_visualization"):
-            sim.render(mode=0)
+    sim.step_visualization()
+    with pytest.warns(DeprecationWarning, match="step_visualization"):
+        sim.render(mode=0)
 
     assert cb.call_count == 2
     cb.assert_called_with(None)
@@ -404,7 +388,6 @@ def test_post_visualization_callback_is_invoked_on_visualization_step():
 
 def test_post_visualization_callback_ordering():
     """Callbacks fire in ascending order value; lower order fires first."""
-    from unittest.mock import patch
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -416,8 +399,7 @@ def test_post_visualization_callback_ordering():
     sim.add_post_visualization_callback("first", lambda _: call_log.append("first"), order=0)
     sim.add_post_visualization_callback("third", lambda _: call_log.append("third"), order=20)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.step_visualization()
+    sim.step_visualization()
 
     assert call_log == ["first", "second", "third"]
 
@@ -426,7 +408,7 @@ def test_post_visualization_callback_ordering():
 
 def test_post_visualization_callback_replace_on_same_name():
     """Re-registering with the same name silently replaces the old callback."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -437,8 +419,7 @@ def test_post_visualization_callback_replace_on_same_name():
     sim.add_post_visualization_callback("cb", old_cb)
     sim.add_post_visualization_callback("cb", new_cb)
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.step_visualization()
+    sim.step_visualization()
 
     old_cb.assert_not_called()
     new_cb.assert_called_once_with(None)
@@ -448,7 +429,7 @@ def test_post_visualization_callback_replace_on_same_name():
 
 def test_remove_post_visualization_callback_stops_invocation():
     """remove_post_visualization_callback prevents a registered callback from firing."""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     cfg = SimulationCfg(dt=0.01)
     sim = SimulationContext(cfg)
@@ -461,8 +442,7 @@ def test_remove_post_visualization_callback_stops_invocation():
     # removing an unknown name is a no-op
     sim.remove_post_visualization_callback("nonexistent")
 
-    with patch("isaaclab.utils.version.has_kit", return_value=False):
-        sim.step_visualization()
+    sim.step_visualization()
 
     cb.assert_not_called()
 

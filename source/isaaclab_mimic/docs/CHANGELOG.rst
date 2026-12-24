@@ -3,6 +3,38 @@ Changelog
 
 .. towncrier release notes start
 
+4.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``Isaac-Place-Mug-Agibot-Left-Arm-IK-Rel-Mimic-v0`` for upright mug placement with
+  relative differential IK on OVPhysX.
+* Added ``Isaac-Place-Toy2Box-Agibot-Right-Arm-IK-Rel-Mimic-v0`` for placing a toy truck in a box with
+  relative differential IK on OVPhysX.
+* Added ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0`` and
+  ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Abs-Mimic-v0`` for left-arm cube stacking with differential IK.
+  Record and annotate with the relative task. Use the absolute task only for generation.
+
+Changed
+^^^^^^^
+
+* Relative IK Mimic tasks now apply action scale, offset and clipping when annotating wrist poses.
+  Regenerate annotations from raw actions for recordings made with non-unit scales or offsets.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the RmpFlow Mimic tasks: ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow-Rel-Mimic-v0``,
+  ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow-Abs-Mimic-v0``,
+  ``Isaac-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow-Rel-Mimic-v0``,
+  ``Isaac-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow-Abs-Mimic-v0``,
+  ``Isaac-Place-Mug-Agibot-Left-Arm-RmpFlow-Rel-Mimic-v0`` and ``Isaac-Place-Toy2Box-Agibot-Right-Arm-RmpFlow-Rel-Mimic-v0``.
+  Use the corresponding relative IK tasks for new recordings. Keep Isaac Lab 3.1 for RMPflow
+  replay until you have converted and verified the actions. Changing the task ID alone is insufficient.
+
+
 3.0.1 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~
 

@@ -184,7 +184,6 @@ class LeappDeploymentEnv:
         with use_stage(self.sim.stage):
             self.sim.reset()
         self.scene.update(dt=self.physics_dt)
-        self.has_rtx_sensors = bool(self.sim.get_setting("/isaaclab/render/rtx_sensors"))
 
         # ── EventManager (optional, for resets) ───────────────────
         self.event_manager: EventManager | None = None
@@ -363,17 +362,6 @@ class LeappDeploymentEnv:
         self.scene.write_data_to_sim()
         self.sim.forward()
         self.scene.update(dt=self.physics_dt)
-
-        # If RTX sensors are present, rerender after reset to refresh their outputs.
-        if self.has_rtx_sensors and getattr(self.cfg, "num_rerenders_on_reset", 0) > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
-
-        if getattr(self.cfg, "wait_for_textures", False) and self.has_rtx_sensors:
-            assets_loading = getattr(self.sim.backend_manager, "assets_loading", None)
-            if callable(assets_loading):
-                while assets_loading():
-                    self.sim.step_visualization()
 
         self.inference.reset()
 

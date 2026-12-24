@@ -45,7 +45,7 @@ RUN_MANIFEST_FILENAME = "run.json"
 RUN_MANIFEST_VERSION = 1
 CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
-_PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
+_PHYSICS_BACKEND_NAMES = {"OvPhysxCfg": "ovphysx"}
 _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
 
@@ -290,9 +290,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
         agent_help: Help text for the ``--agent`` argument.
     """
     add_video_args(parser, action="play")
-    parser.add_argument(
-        "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-    )
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
@@ -305,18 +302,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
         default=False,
         help="Play with the training environment configuration as-is, skipping play-mode overrides.",
     )
-
-
-def enable_cameras_for_video(args_cli: argparse.Namespace) -> None:
-    """Enable camera rendering when sensor capture is requested.
-
-    Video recording needs no flag: :func:`~isaaclab.app.launch_simulation` enables the rendering its source needs.
-
-    Args:
-        args_cli: Parsed command-line arguments.
-    """
-    if getattr(args_cli, "capture_env_sensors", 0) > 0:
-        args_cli.enable_cameras = True
 
 
 def set_hydra_args(hydra_args: list[str]) -> None:
@@ -354,9 +339,8 @@ Environment configuration.
 def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """Apply the common environment overrides from the command line.
 
-    ``--disable_fabric`` (play parsers only) and ``--export_io_descriptors`` (train parsers only) are read
-    with a default, since each parser defines only one of them. The ``--device`` override is applied by
-    :func:`~isaaclab.app.launch_simulation`.
+    The training parser also accepts ``--export_io_descriptors``.
+    :func:`~isaaclab.app.launch_simulation` applies the ``--device`` override.
 
     Args:
         args_cli: Parsed command-line arguments.
@@ -364,15 +348,13 @@ def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """
     if args_cli.num_envs is not None:
         env_cfg.scene.num_envs = args_cli.num_envs
-    if getattr(args_cli, "disable_fabric", False):
-        env_cfg.sim.use_fabric = False
     if getattr(args_cli, "export_io_descriptors", False):
         if isinstance(env_cfg, ManagerBasedRLEnvCfg):
             env_cfg.export_io_descriptors = True
         else:
             logger.warning("IO descriptors are only supported for manager-based RL environments; none are exported.")
-    # --deterministic is a Kit launcher flag, so it only reaches carb settings on its own. Record the
-    # request on the resolved physics config; each backend translates and validates it at startup.
+    # Record the --deterministic request on the resolved physics config; each backend translates and
+    # validates it at startup.
     request_determinism(args_cli, env_cfg)
 
 
