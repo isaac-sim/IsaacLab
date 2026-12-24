@@ -30,11 +30,11 @@ logger = logging.getLogger(__name__)
 def _relative_body_paths(asset_expr: str, labels: Sequence[str]) -> tuple[str, ...]:
     """Resolve one concrete asset prefix for all links of the view's first instance."""
     root = labels[0]
-    while root and not re.fullmatch(asset_expr, root):
+    while root:
+        if re.fullmatch(asset_expr, root) and all(label == root or label.startswith(root + "/") for label in labels):
+            return tuple("." + label[len(root) :] for label in labels)
         root = root.rpartition("/")[0]
-    if not root or any(label != root and not label.startswith(root + "/") for label in labels):
-        raise ValueError(f"Body labels {labels} do not share an asset root matching {asset_expr!r}")
-    return tuple("." + label[len(root) :] for label in labels)
+    raise ValueError(f"Body labels {labels} do not share an asset root matching {asset_expr!r}")
 
 
 def _body_ordering_keys(paths: Sequence[str], native: Sequence[str] | None = None) -> tuple[str, ...]:

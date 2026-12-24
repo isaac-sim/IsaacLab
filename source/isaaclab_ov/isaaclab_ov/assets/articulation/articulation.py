@@ -158,6 +158,13 @@ class Articulation(BaseArticulation):
         """Ordered names of joints as exposed by the active backend."""
         return self._joint_names
 
+    @property
+    def backend_body_paths(self) -> tuple[str, ...]:
+        """Resolve paths lazily when the tensor view exposes unambiguous names."""
+        if self._body_paths is None:
+            self._body_paths = self._resolve_body_paths()
+        return self._body_paths
+
     def _resolve_body_paths(self) -> tuple[str, ...]:
         """Match the OVPhysX view to rigid bodies in the source asset."""
         root = sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path, expected_num_matches=1)[0][0]

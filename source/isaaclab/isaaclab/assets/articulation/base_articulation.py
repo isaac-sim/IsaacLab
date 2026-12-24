@@ -222,12 +222,8 @@ class BaseArticulation(AssetBase):
     def backend_body_paths(self) -> tuple[str, ...]:
         """Asset-relative body paths in solver order."""
         if self._body_paths is None:
-            self._body_paths = self._resolve_body_paths()
+            raise NotImplementedError(f"{type(self).__name__} does not expose body paths.")
         return self._body_paths
-
-    def _resolve_body_paths(self) -> tuple[str, ...]:
-        """Resolve the first instance's paths from the backend view."""
-        raise NotImplementedError(f"{type(self).__name__} does not expose body paths.")
 
     @property
     def body_paths(self) -> list[str]:

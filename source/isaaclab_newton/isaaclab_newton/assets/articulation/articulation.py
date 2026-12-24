@@ -332,9 +332,6 @@ class Articulation(BaseArticulation):
         """Ordered names of joints as exposed by the active backend."""
         return self.root_view.joint_dof_names
 
-    def _resolve_body_paths(self) -> tuple[str, ...]:
-        return _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
-
     @property
     def backend_body_names(self) -> list[str]:
         """Ordered names of bodies as exposed by the active backend."""
@@ -3320,8 +3317,7 @@ class Articulation(BaseArticulation):
         self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
 
         # asset named data
-        names = self.backend_body_names
-        self._body_paths = self._resolve_body_paths() if len(set(names)) != len(names) else None
+        self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator
