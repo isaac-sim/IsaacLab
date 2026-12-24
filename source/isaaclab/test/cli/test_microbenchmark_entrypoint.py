@@ -17,12 +17,6 @@ from isaaclab.benchmark.microbenchmark import MicrobenchmarkFactory, run_microbe
     ("physics", "component", "relative_script", "prefix_args"),
     [
         (
-            "physx",
-            "articulation",
-            "source/isaaclab_isaacsim/benchmark/assets/benchmark_articulation.py",
-            ["--physics_variant", "physx"],
-        ),
-        (
             "ovphysx",
             "ray_caster",
             "source/isaaclab_ov/benchmark/sensors/benchmark_ray_caster.py",
@@ -58,14 +52,10 @@ def test_factory_resolves_exact_physics_variant(
 
 
 def test_microbenchmark_backend_support() -> None:
-    """Only assets support legacy PhysX. All supported pairs must resolve to packaged scripts."""
+    """All advertised backend and component pairs must resolve to packaged scripts."""
     factory = MicrobenchmarkFactory()
     for physics in MicrobenchmarkFactory.physics_variants():
         for component in MicrobenchmarkFactory.components():
-            if component not in factory._PHYSICS[physics].components:
-                with pytest.raises(ValueError, match="physics=ovphysx"):
-                    factory.build_command(physics, component, [])
-                continue
             script = factory.build_command(physics, component, []).script
             assert script.is_file(), f"{physics}/{component}: missing {script}"
 
@@ -79,7 +69,7 @@ def test_factory_rejects_unknown_variant_without_substitution() -> None:
 def test_factory_rejects_unknown_component_with_available_choices() -> None:
     """An invalid component should report the discoverable component names."""
     with pytest.raises(ValueError, match="rigid_object"):
-        MicrobenchmarkFactory().build_command("physx", "unknown", [])
+        MicrobenchmarkFactory().build_command("ovphysx", "unknown", [])
 
 
 @pytest.mark.parametrize("override", [["--physics_variant", "newton_mjwarp"], ["--physics_variant=newton_mjwarp"]])

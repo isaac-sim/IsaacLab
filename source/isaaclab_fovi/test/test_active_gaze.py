@@ -131,7 +131,7 @@ class _Camera:
 
     def __init__(self, mount: torch.Tensor):
         self.gaze_angles = ProxyArray(wp.zeros(1, dtype=wp.vec2f, device="cpu"))
-        self.mount = ProxyArray(wp.from_torch(mount.contiguous(), dtype=wp.quatf))
+        self.mount = ProxyArray.from_torch(mount.contiguous(), dtype=wp.quatf)
         self.gaze_writes = 0
         self.mount_pos_w = ProxyArray(wp.zeros(1, dtype=wp.vec3f, device="cpu"))
         self.image_frame = wp.mat33f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
@@ -155,9 +155,9 @@ def rig_term(mode: str, joint_pos=(0.0, 0.0, 0.0), mount: torch.Tensor | None = 
     rig = SimpleNamespace(
         find_joints=lambda names, preserve_order: (list(JOINTS), list(names)),
         data=SimpleNamespace(
-            joint_pos=ProxyArray(wp.from_torch(joint_pos)),
-            default_joint_pos=ProxyArray(wp.from_torch(torch.zeros(1, 3))),
-            soft_joint_pos_limits=ProxyArray(wp.from_torch(torch.tensor([[[-1.0, 1.0]] * 3]), dtype=wp.vec2f)),
+            joint_pos=ProxyArray.from_torch(joint_pos),
+            default_joint_pos=ProxyArray.from_torch(torch.zeros(1, 3)),
+            soft_joint_pos_limits=ProxyArray.from_torch(torch.tensor([[[-1.0, 1.0]] * 3]), dtype=wp.vec2f),
         ),
     )
     term = object.__new__(GazeAction)
@@ -332,19 +332,19 @@ def test_teacher_labels_and_diagnostics_match_the_torch_reference(device, body_i
     target = SceneEntityCfg("target")
     with torch_stream(device):
         if body_id is None:
-            asset_data = SimpleNamespace(root_pose_w=ProxyArray(wp.from_torch(poses, dtype=wp.transformf)))
+            asset_data = SimpleNamespace(root_pose_w=ProxyArray.from_torch(poses, dtype=wp.transformf))
         else:
             target.body_names, target.body_ids = ["pole"], [body_id]
             bodies = torch.stack((torch.zeros_like(poses), poses), dim=1)
-            asset_data = SimpleNamespace(body_pose_w=ProxyArray(wp.from_torch(bodies, dtype=wp.transformf)))
-        mounts = ProxyArray(wp.from_torch(mount.to(device), dtype=wp.quatf))
+            asset_data = SimpleNamespace(body_pose_w=ProxyArray.from_torch(bodies, dtype=wp.transformf))
+        mounts = ProxyArray.from_torch(mount.to(device), dtype=wp.quatf)
         # Software gaze labels the retina from its stored angles, so the head and the fixation go unused.
         heads = ProxyArray(wp.zeros(count, dtype=wp.vec4f, device=device))
         empty_held = ProxyArray(wp.zeros(0, dtype=wp.vec3f, device=device))
         empty_valid = ProxyArray(wp.zeros(0, dtype=wp.int32, device=device))
         sensor = SimpleNamespace(
-            mount_pos_w=ProxyArray(wp.from_torch(positions.to(device), dtype=wp.vec3f)),
-            gaze_angles=ProxyArray(wp.from_torch((gaze * field_radius).to(device), dtype=wp.vec2f)),
+            mount_pos_w=ProxyArray.from_torch(positions.to(device), dtype=wp.vec3f),
+            gaze_angles=ProxyArray.from_torch((gaze * field_radius).to(device), dtype=wp.vec2f),
             image_frame=wp.mat33f(*frame.flatten().tolist()),
             projection_params=camera_params(camera),
         )
@@ -574,14 +574,14 @@ def test_hybrid_gaze_starts_a_new_fixation_when_the_camera_gaze_is_set_directly(
     term.process_actions(torch.tensor([[0.0, 1.0]]))  # pan the retina left a full step
     first = camera.gaze_angles.torch.clone()
     # The head turns left 1 degree before the next step, which aims the retina back by as much.
-    camera.mount = ProxyArray(wp.from_torch(yaw_left(1.0).contiguous(), dtype=wp.quatf))
+    camera.mount = ProxyArray.from_torch(yaw_left(1.0).contiguous(), dtype=wp.quatf)
     term.process_actions(torch.zeros(1, 2))
     torch.testing.assert_close(camera.gaze_angles.torch, first - torch.tensor([[0.0, 1.0]]), atol=1e-4, rtol=0)
     # Setting the gaze through the camera, even to the angles it holds, starts a new fixation there: the head turns
     # again, and the retina stays where it was set rather than being aimed back at the old fixation.
     held = camera.gaze_angles.torch.clone()
     camera.set_gaze_angles(held.clone())
-    camera.mount = ProxyArray(wp.from_torch(yaw_left(2.0).contiguous(), dtype=wp.quatf))
+    camera.mount = ProxyArray.from_torch(yaw_left(2.0).contiguous(), dtype=wp.quatf)
     term.process_actions(torch.zeros(1, 2))
     torch.testing.assert_close(camera.gaze_angles.torch, held, atol=1e-5, rtol=0)
 
@@ -612,7 +612,7 @@ def test_physical_teacher_labels_only_the_head_turn_not_yet_commanded():
     # A point 22 degrees up and 7 left of the rig's zero pose.
     point = quat_apply(turn(22.0, 7.0), torch.tensor([[0.0, 0.0, 1.0]]))
     pose = torch.cat((point, torch.tensor([[0.0, 0.0, 0.0, 1.0]])), dim=-1)
-    target = SimpleNamespace(data=SimpleNamespace(root_pose_w=ProxyArray(wp.from_torch(pose, dtype=wp.transformf))))
+    target = SimpleNamespace(data=SimpleNamespace(root_pose_w=ProxyArray.from_torch(pose, dtype=wp.transformf)))
     env = SimpleNamespace(
         device="cpu",
         num_envs=1,
@@ -634,9 +634,9 @@ def test_hybrid_teacher_labels_from_the_gaze_the_next_step_starts_at():
     term.process_actions(torch.tensor([[0.0, 1.0]]))  # the retina pans left a full step onto a fixation
     fixation = quat_apply(yaw_left(0.0), angles_to_direction(camera.gaze_angles.torch))
     # The head turns left 3 degrees after the step; the fixation, and a target on it, stay where they are.
-    camera.mount = ProxyArray(wp.from_torch(yaw_left(3.0).contiguous(), dtype=wp.quatf))
+    camera.mount = ProxyArray.from_torch(yaw_left(3.0).contiguous(), dtype=wp.quatf)
     pose = torch.cat((2.0 * fixation, torch.tensor([[0.0, 0.0, 0.0, 1.0]])), dim=-1)
-    target = SimpleNamespace(data=SimpleNamespace(root_pose_w=ProxyArray(wp.from_torch(pose, dtype=wp.transformf))))
+    target = SimpleNamespace(data=SimpleNamespace(root_pose_w=ProxyArray.from_torch(pose, dtype=wp.transformf)))
     env = SimpleNamespace(
         device="cpu",
         num_envs=1,
@@ -669,7 +669,7 @@ def test_teacher_labels_world_points_as_it_labels_an_asset_there():
     term = rig_term("physical", joint_pos=(0.0, 0.0, 0.0), mount=turn(0.0, 0.0))
     points = quat_apply(turn(10.0, -6.0), torch.tensor([[0.0, 0.0, 1.0]]))
     pose = torch.cat((points, torch.tensor([[0.0, 0.0, 0.7071068, 0.7071068]])), dim=-1)
-    asset = SimpleNamespace(data=SimpleNamespace(root_pose_w=ProxyArray(wp.from_torch(pose, dtype=wp.transformf))))
+    asset = SimpleNamespace(data=SimpleNamespace(root_pose_w=ProxyArray.from_torch(pose, dtype=wp.transformf)))
     env = SimpleNamespace(
         device="cpu",
         num_envs=1,

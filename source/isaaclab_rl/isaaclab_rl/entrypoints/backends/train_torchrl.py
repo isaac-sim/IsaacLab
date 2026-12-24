@@ -28,7 +28,6 @@ from ..common import (
     close_env,
     create_isaaclab_env,
     dump_train_configs,
-    enable_cameras_for_video,
     pre_launch_video_config,
     resolve_seed,
     set_hydra_args,
@@ -57,7 +56,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--run_name", type=str, default=None, help="Run name suffix to the log directory.")
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(hydra_args)
     return args_cli
 

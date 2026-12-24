@@ -1,0 +1,1 @@
+* Fixed :class:`~isaaclab_tasks.core.lift.mdp.commands.pose_commands.ObjectUniformPoseCommand` initializing its pose command buffers with an XYZW 180-degree X rotation instead of the identity quaternion.

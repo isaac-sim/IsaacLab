@@ -1309,45 +1309,26 @@ def test_resolve_presets_errors_on_chained_no_default():
         resolve_presets(EnvCfg())
 
 
-def test_resolve_presets_errors_on_cyclic_preset():
-    """Cyclic PresetCfg chain (A.default -> B, B.default -> A) must raise
-    ValueError instead of looping forever."""
+def test_preset_traversal_preserves_alias_paths_and_ignores_back_edges(monkeypatch):
+    """Both paths to a shared config are selectable even if the config also refers to itself."""
+    shared = {"mode": preset(default=1, fast=2)}
+    shared["back"] = shared
+    cfg = {"left": shared, "right": shared}
+    assert set(collect_presets(cfg)) == {"left.mode", "right.mode"}
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: cfg)
+    resolved, _, _ = hydra_mod.register_task("test", None, overrides=["presets=fast"])
+    assert resolved["right"]["back"] is resolved["left"]
+    assert resolved["left"]["mode"] == 2
 
-    @configclass
-    class CyclicB(PresetCfg):
-        pass
 
-    @configclass
-    class CyclicA(PresetCfg):
-        default: CyclicB = CyclicB()
-
-    CyclicA.default = CyclicB()
-    CyclicB.default = CyclicA()
-
-    @configclass
-    class EnvCfg:
-        mode: CyclicA = CyclicA()
-
+@pytest.mark.parametrize("root", [True, False])
+def test_resolve_presets_errors_on_cyclic_preset(root):
+    """A loop in the selection itself has no concrete value."""
+    first, second = preset(default=None), preset(default=None)
+    type(first).default = second
+    type(second).default = first
     with pytest.raises(ValueError, match="[Cc]ycl"):
-        resolve_presets(EnvCfg())
-
-
-def test_resolve_presets_errors_on_cyclic_preset_at_root():
-    """Cyclic PresetCfg at root level must raise ValueError, not RecursionError."""
-
-    @configclass
-    class RootCyclicB(PresetCfg):
-        pass
-
-    @configclass
-    class RootCyclicA(PresetCfg):
-        default: RootCyclicB = RootCyclicB()
-
-    RootCyclicA.default = RootCyclicB()
-    RootCyclicB.default = RootCyclicA()
-
-    with pytest.raises(ValueError, match="[Cc]ycl"):
-        resolve_presets(RootCyclicA())
+        resolve_presets(first if root else {"mode": first})
 
 
 # =============================================================================

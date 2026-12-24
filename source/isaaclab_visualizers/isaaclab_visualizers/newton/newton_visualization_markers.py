@@ -18,7 +18,7 @@ import warp as wp
 from newton import Axis, Mesh
 from newton.viewer import ViewerBase, ViewerRerun
 
-import isaaclab.sim as sim_utils
+from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.utils.math import quat_apply
 
@@ -61,7 +61,9 @@ def render_newton_visualization_markers(
 class NewtonVisualizationMarkers:
     """Newton-family backend for visualization markers."""
 
-    def __init__(self, cfg: VisualizationMarkersCfg, visible: bool = True):
+    def __init__(
+        self, cfg: VisualizationMarkersCfg, visible: bool = True, *, registry: VisMarkerRegistry | None = None
+    ):
         self.cfg = cfg
         self.group_id = f"{cfg.prim_path}_{id(self)}"
         self.visible = visible
@@ -98,8 +100,7 @@ class NewtonVisualizationMarkers:
         self._prototype_batches = torch.tensor(prototype_batches, dtype=torch.int32)
         self._prototype_styles = torch.tensor(prototype_styles, dtype=torch.float32).reshape(-1, 6)
 
-        sim = sim_utils.SimulationContext.instance()
-        self._registry = sim.vis_marker_registry if sim is not None else None
+        self._registry = registry
         if self._registry is not None:
             self._registry.set_group(self.group_id, self)
 
@@ -126,10 +127,8 @@ class NewtonVisualizationMarkers:
         orientations: torch.Tensor | None,
         scales: torch.Tensor | None,
         marker_indices: torch.Tensor | None,
-        environment_ids: torch.Tensor | None = None,
     ) -> None:
         """Update marker state consumed by Newton-family visualizers."""
-        del environment_ids
         if translations is not None:
             self.translations = translations.detach()
             self.count = translations.shape[0]

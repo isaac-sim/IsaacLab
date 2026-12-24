@@ -136,7 +136,7 @@ def build(
 
 
 def reset(task_mdp, state, mask) -> None:
-    mdp2.reset(task_mdp, state, ProxyArray(wp.from_torch(torch.tensor(mask, device=DEVICE))))
+    mdp2.reset(task_mdp, state, ProxyArray.from_torch(torch.tensor(mask, device=DEVICE)))
 
 
 def joint_pos(scene: Scene) -> torch.Tensor:

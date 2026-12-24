@@ -21,13 +21,11 @@ from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.lidar.lidar_cfg import LidarCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..utils.string import string_to_callable
-from ..utils.version import has_kit
 from .clone_plan import ClonePlan, grid_transforms, make_clone_plan
 from .clone_plan import path as cloner_path
 from .cloner_cfg import DEFAULT_ENV_TEMPLATE, CloneCfg, expand_env_regex_ns
 from .cloner_strategies import sequential
 from .replicate_context import ReplicateContext
-from .usd import UsdReplicateContext
 
 
 def num_spawn_variants(spawn_cfg: Any) -> int:
@@ -67,8 +65,6 @@ def replicate(
     }
     # Spawners need rendering representations, but physics participation remains an asset choice.
     spawn_contexts = render_contexts - {physics_context}
-    if has_kit():
-        spawn_contexts.add(UsdReplicateContext)
 
     # Include shared world -1 and sampled compositions, not unused prototype definitions.
     topology = plan.topology
