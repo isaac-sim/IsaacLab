@@ -153,10 +153,7 @@ Troubleshoot editor imports
 If an import is still unresolved:
 
 1. Confirm the selected editor interpreter matches ``python`` in the setup command.
-2. Rerun setup with ``uv run isaaclab --editor`` if the missing import is from
-   ``pxr``.
+2. Confirm the package is installed in that environment, then rerun setup with
+   ``uv run isaaclab --editor`` if the environment changed.
 3. Reload the editor window.
 4. Inspect the generated ``extraPaths`` in the root ``pyrightconfig.json``.
-
-Remove simulator extension directories that the project does not use if
-language-server indexing consumes too much memory.
