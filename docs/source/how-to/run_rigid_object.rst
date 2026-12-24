@@ -33,7 +33,7 @@ The tutorial corresponds to the ``run_rigid_object.py`` script in the ``scripts/
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
       :language: python
-      :emphasize-lines: 55-74, 76-78, 98-110, 113-114, 120-121, 141-143, 149-150
+      :emphasize-lines: 59-78, 80-82, 107-119, 122-123, 129-132, 152-154, 160-161
       :linenos:
 
 
@@ -136,11 +136,12 @@ Updating the state
 
 After stepping the simulation, we update the internal buffers of the rigid object prims to reflect their new state
 inside the :class:`assets.RigidObject.data` attribute. This is done using the :meth:`assets.RigidObject.update` method.
+We also call :meth:`scene.InteractiveScene.update`, which updates the assets and sensors held by the scene.
 
 .. literalinclude:: ../../../scripts/tutorials/01_assets/run_rigid_object.py
    :language: python
    :start-at: # update buffers
-   :end-at: cone_object.update(sim_dt)
+   :end-at: scene.update(sim_dt)
 
 
 The Code Execution

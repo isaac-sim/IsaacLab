@@ -167,8 +167,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         # update sim-time
         sim_time += sim_dt
         count += 1
-        # update buffers
-        cube_object.update(sim_dt)
+        # update buffers of the scene entities, including the deformable object and the viewer's RTX camera
+        scene.update(sim_dt)
 
         # Read both means together once per simulated second.
         if count % int(1.0 / sim_dt) == 0:

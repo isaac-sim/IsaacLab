@@ -110,16 +110,20 @@ def main():
         sim.set_camera_view([2.0, 0.0, 2.5], [-0.5, 0.0, 0.5])
         # Design scene
         design_scene()
-        _scene = instantiate(scene_cfg, sim)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")
 
+        # Define simulation stepping
+        sim_dt = sim.get_physics_dt()
         # Simulate physics
         while sim.is_running():
             # perform step
             sim.step()
+            # update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
+            scene.update(sim_dt)
 
 
 if __name__ == "__main__":

@@ -55,16 +55,20 @@ def main():
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
 
-        _scene = instantiate(scene_cfg, sim)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")
 
+        # Define simulation stepping
+        sim_dt = sim.get_physics_dt()
         # Simulate physics
         while sim.is_running():
             # perform step
             sim.step()
+            # update the scene
+            scene.update(sim_dt)
 
 
 if __name__ == "__main__":
