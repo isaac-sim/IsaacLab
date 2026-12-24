@@ -541,7 +541,6 @@ class NewtonManager(PhysicsManager):
         graph_changed = bool(ended_sensors)
         for hooks in (
             backend.solver_init_callbacks,
-            backend.forward_callbacks,
             backend.pre_actuator_callbacks,
             backend.post_actuator_callbacks,
             backend.state_force_callbacks,
@@ -552,6 +551,10 @@ class NewtonManager(PhysicsManager):
             if len(kept) != len(hooks):
                 hooks[:] = kept
                 graph_changed = True
+        # Forward hooks run outside the captured step, so ending one keeps its graph.
+        backend.forward_callbacks[:] = [
+            hook for hook in backend.forward_callbacks if hook.owner_ref is None or not ends(hook.owner_ref)
+        ]
         if requests_ended:
             self._select_solver_observables()
         if graph_changed:

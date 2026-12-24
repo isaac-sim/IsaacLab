@@ -730,6 +730,36 @@ def test_freeing_an_owner_without_step_hooks_keeps_the_captured_step():
         del scene
 
 
+@pytest.mark.parametrize(
+    ("hooks", "keeps_graph"), [("forward", True), ("post_step", False)], ids=["forward_hook", "step_hook"]
+)
+def test_ending_a_hook_captures_the_step_again_only_if_the_step_runs_it(hooks, keeps_graph):
+    """Forward hooks run before the captured step, so the end of one must not cost a new capture."""
+    sim_cfg = SimulationCfg(device="cpu", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
+        sim.reset()
+        manager = sim.backend_manager
+        callbacks = getattr(manager.backend, f"{hooks}_callbacks")
+        registered = len(callbacks)
+
+        class Owner:
+            def hook(self):
+                pass
+
+        owner = Owner()
+        getattr(manager, f"register_{hooks}_callback")(owner.hook, owner=owner)
+        assert len(callbacks) == registered + 1
+        manager.backend.graphs = {"simulate": object()}  # the CPU step is not captured
+        del owner
+        manager.end_freed_owners()
+
+        assert len(callbacks) == registered
+        assert bool(manager.backend.graphs) is keeps_graph
+        manager.backend.graphs = {}
+        del scene
+
+
 # ----- Solver initialization and contacts ----------------------------------------------------
 
 

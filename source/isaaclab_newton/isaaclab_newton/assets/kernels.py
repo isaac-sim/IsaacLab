@@ -1054,8 +1054,10 @@ def restart_body_com_velocity_history(
         fk_mask: Mask of the written articulations. Shape is (num_model_articulations,).
         articulation_ids: Model articulation of each environment, with one column for all bodies or one per body.
             Shape is (num_envs, 1) or (num_envs, num_bodies).
-        body_com_vel: Input array of body COM velocities. Shape is (num_envs, num_bodies).
-        prev_body_com_vel: Output array of previous body COM velocities. Shape is (num_envs, num_bodies).
+        body_com_vel: Input array of body COM linear and angular velocities in world frame [m/s, rad/s].
+            Shape is (num_envs, num_bodies).
+        prev_body_com_vel: Output array of previous body COM linear and angular velocities in world frame
+            [m/s, rad/s]. Shape is (num_envs, num_bodies).
     """
     i, j = wp.tid()
     if fk_mask[articulation_ids[i, j % articulation_ids.shape[1]]]:
