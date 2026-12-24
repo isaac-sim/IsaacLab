@@ -12,7 +12,7 @@ GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 ``ISAACLAB_STANDALONE_SOAK_TIME`` and ``ISAACLAB_STANDALONE_STARTUP_TIMEOUT``
 may be used to tune the default five-second soak and five-minute time limit.
 Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, ``default`` for the
-launches without ``--viz``, or ``none`` for the launches that pass ``--viz none``.
+launches without ``--viz``.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -50,7 +50,7 @@ CASES = build_cases(SELECTED_SPECS)
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
-    if selected_visualizer not in (*script_cases.VISUALIZERS, "none"):
+    if selected_visualizer not in script_cases.VISUALIZERS:
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
 PPISP_CASES = [case for case in CASES if case.spec.relative_path == "examples/sensors/ppisp_camera.py"]
@@ -91,7 +91,7 @@ import sys
 from isaaclab.assets import ArticulationCfg
 
 script = sys.argv[1]
-sys.argv = [script, '--physics', 'newton_mjwarp', '--visualizer', 'none']
+sys.argv = [script, '--physics', 'newton_mjwarp']
 namespace = runpy.run_path(script)
 scene_cfg = namespace['FrankaHaplySceneCfg'](num_envs=1, env_spacing=2.0)
 assert isinstance(scene_cfg.robot, ArticulationCfg)
@@ -185,7 +185,7 @@ def check_launch(cfg, args):
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-for value in ('newton_rtx', 'kit', 'newton_gl,rerun'):
+for value in ('rtx', 'newton_rtx', 'kit', 'newton_gl,rerun'):
     sys.argv = [script, '--viz', value]
     try:
         runpy.run_path(script)
@@ -193,9 +193,9 @@ for value in ('newton_rtx', 'kit', 'newton_gl,rerun'):
         assert error.code == 2
     else:
         raise AssertionError(f'Teapot accepted unsupported visualizer: {value}')
-sys.argv = [script, '--viz', 'none']
+sys.argv = [script]
 assert not runpy.run_path(script)['SHOW_FLUID_SURFACE']
-sys.argv = [script, '--fluid_render_mode', 'both']
+sys.argv = [script, '--viz', 'newton', '--fluid_render_mode', 'both']
 namespace = runpy.run_path(script)
 namespace['main']()
 raise AssertionError('The demo did not reach launch_simulation')
@@ -242,7 +242,7 @@ import runpy
 import sys
 
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'none']
+sys.argv = [script]
 if script.endswith('surface_reconstruction.py'):
     sys.argv.extend(['--fluid_render_mode', 'particles'])
 namespace = runpy.run_path(script)
@@ -259,7 +259,7 @@ def test_every_standalone_script_has_a_launch_contract_or_exemption():
     """Packaged programs must stop themselves; other scripts must be runnable or explicitly exempted."""
     for spec in SPECS:
         source = spec.path.read_text()
-        assert "add_launcher_args(parser, demo=" not in source and "args_cli.visualizer = [" not in source, spec.path
+        assert "set_defaults(visualizer=" not in source and "args_cli.visualizer = [" not in source, spec.path
     missing_step_limit = [spec.relative_path for spec in SPECS if spec.program is not None and not spec.has_step_limit]
     assert not missing_step_limit, f"packaged programs need a --max_steps option: {missing_step_limit}"
     missing = [
@@ -329,15 +329,15 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
 @pytest.mark.parametrize(
     ("extra_args", "expected_viewers"),
     [
-        ((), [("newton", False)]),
-        (("--viz", "none"), []),
-        (("--viz", "none", "--video"), [("newton", True)]),
+        ((), []),
+        (("--viz", "newton"), [("newton", False)]),
+        (("--video",), [("newton", True)]),
         (("--viz", "rerun", "--video"), [("rerun", False), ("newton", True)]),
         (("visualizer=viser",), [("viser", False)]),
     ],
 )
 def test_sonic_viewer_and_recording_selection(monkeypatch, extra_args, expected_viewers):
-    """SONIC opens Newton by default and records only when requested."""
+    """SONIC selects windows and recording independently."""
     from isaaclab.app import validate_launch
 
     main = runpy.run_path(str(script_cases.ROOT / "examples/demos/sonic.py"))["main"]

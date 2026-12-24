@@ -8,7 +8,7 @@
 .. code-block:: bash
 
     # Usage
-    uvx --from 'isaaclab[ovrtx]' isaaclab demo h1-locomotion
+    uvx --from 'isaaclab[ovrtx]' isaaclab demo h1-locomotion --viz newton
 
 """
 
@@ -28,7 +28,6 @@ parser.add_argument("--num_envs", type=int, default=9, help="Number of H1 robots
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 parser.add_argument("--physics", default="newton_mjwarp", choices=["newton_mjwarp"], help="Physics backend.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")

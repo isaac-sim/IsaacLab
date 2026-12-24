@@ -124,8 +124,7 @@ alias.
 
 .. note::
 
-   Demos open Newton by default. Pass ``--viz none`` to disable the window.
-   Tutorials, examples, and task commands run headlessly unless you select a viewer, e.g. ``--viz newton``.
+   Demos, tutorials, examples, and task commands run headlessly unless you select a viewer, e.g. ``--viz newton``.
    A recording can still use a headless viewer.
 
 For combining visualizers, running headless, and other common use cases, see `Usage`_ below.
@@ -135,7 +134,7 @@ Visualizer presets
 
 Task commands accept ``visualizer=newton`` or
 ``visualizer=viser,newton``. ``--viz`` and ``--visualizer`` are aliases for the same
-selection. ``visualizer=none`` disables viewers. Selection happens during configuration
+selection. Selection happens during configuration
 composition, before choosing process runtimes or creating the scene.
 
 Registered tasks already supply the built-in backend choices. Declare only common settings for
@@ -209,7 +208,7 @@ Task entry points perform this selection through ``resolve_task_config``:
 Viewer implementations are imported only when constructed.
 
 For ``--video`` without a selected capture-capable viewer, launch selects a headless Newton
-producer. ``visualizer=none`` disables windows; recording still runs its producer on demand.
+producer.
 Use ``--video sensor:<name>`` to record a scene camera without a visualizer producer.
 
 

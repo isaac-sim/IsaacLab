@@ -15,7 +15,7 @@ The teapot is a hollow, double-walled shell, so the fluid is seeded in its enclo
     # Display both the raw particles and reconstructed surface:
     uvx isaaclab demo teapot-fill --visualizer newton_gl --fluid_render_mode both
     # Fuller / coarser (faster) fill:
-    uvx isaaclab demo teapot-fill --fill_level 1.0 --fill_spacing 0.003
+    uvx isaaclab demo teapot-fill --viz newton --fill_level 1.0 --fill_spacing 0.003
 """
 
 from __future__ import annotations
@@ -146,11 +146,8 @@ parser.add_argument(
     default=DEFAULT_BOWL_USD,
     help="SimReady catch-bowl USD used for both visualization and fluid collisions.",
 )
-add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
+add_launcher_args(parser, visualizer_choices=["newton", "newton_gl"])
 args_cli = parser.parse_args()
-if args_cli.visualizer and args_cli.visualizer not in (["newton"], ["newton_gl"]):
-    parser.error("Teapot fill supports only the Newton OpenGL viewer.")
 ROBOT_ENABLED = args_cli.robot == "rizon_sharpa"
 
 

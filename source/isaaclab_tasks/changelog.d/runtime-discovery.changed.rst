@@ -1,1 +1,1 @@
-* Omitted and empty viewer selections no longer add a visualizer override to task presets.
+* **Breaking:** Omit the visualizer selector for headless runs. The ``visualizer=none`` preset was removed.

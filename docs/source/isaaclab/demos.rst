@@ -13,7 +13,7 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
-Demos open the Newton viewer by default. Pass ``--viz none`` to run without a window.
+Demos run without a window by default. Pass ``--viz newton`` to open the Newton viewer.
 
 .. note::
 
@@ -183,8 +183,8 @@ View the static MicroDuck Warehouse through selectable renderers and saved camer
 
 .. code-block:: bash
 
-   uv run --extra ovrtx isaaclab demo microduck-warehouse
-   uv run isaaclab demo microduck-warehouse renderer=newton_warp presets=aisle,depth
+   uv run --extra ovrtx isaaclab demo microduck-warehouse --viz newton
+   uv run isaaclab demo microduck-warehouse --viz newton renderer=newton_warp presets=aisle,depth
 
 Use ``presets=aisle`` for the alternate camera and output presets such as ``depth`` or ``normals``.
 
@@ -214,7 +214,7 @@ To record without opening a window:
 .. code-block:: bash
 
    uv run --extra ov --extra video isaaclab demo sonic \
-     --viz none --video --output logs/sonic_newton
+     --video --output logs/sonic_newton
 
 The command saves
 ``sonic_0000.mp4`` in the selected output directory (``logs/sonic`` when ``--output`` is omitted).
@@ -222,7 +222,7 @@ The terminal reports simulation progress. Recording advances
 in simulation time, so the full MPM scene can take substantially longer than the video
 duration. Pass ``--seconds`` to change the simulation duration.
 
-Pass ``--viz newton_rtx`` in place of ``--viz none`` to watch the recording in an RTX window.
+Add ``--viz newton_rtx`` to watch the recording in an RTX window.
 
 Append ``env.sim.device=cuda:1`` to select a different CUDA device for physics and SONIC
 inference.

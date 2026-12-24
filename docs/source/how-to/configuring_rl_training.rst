@@ -185,7 +185,7 @@ which they share with the G1 PPO teacher.
 
    uv run isaaclab train --rl_library rsl_rl \
       --task Isaac-Velocity-Flat-G1 --agent rsl_rl_sac_cfg_entry_point \
-      physics=newton_mjwarp visualizer=none
+      physics=newton_mjwarp
 
 The rough ANYmal-D and G1 agents were tuned with ``--num_envs 1024``.
 

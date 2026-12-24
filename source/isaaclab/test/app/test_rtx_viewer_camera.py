@@ -71,7 +71,7 @@ def test_viewer_camera_is_declared_only_when_requested(backend, headless, view, 
     assert any(isinstance(node, CameraCfg) for node in configs) is expected
 
 
-@pytest.mark.parametrize("selection", [None, "none", "newton", "newton_gl", "newton_rtx"])
+@pytest.mark.parametrize("selection", [None, "newton", "newton_gl", "newton_rtx"])
 def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection) -> None:
     cfg = types.SimpleNamespace(
         sim=SimulationCfg(physics=NewtonCfg()),
@@ -80,10 +80,10 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection) -> None
 
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
-    if selection in (None, "none"):
+    if selection is None:
         cfg.sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
     configs = validate_launch(cfg, parser.parse_args(["--viz", selection] if selection else []))
-    assert bool(cfg.sim.visualizer_cfgs) == (selection not in (None, "none"))
+    assert bool(cfg.sim.visualizer_cfgs) == (selection is not None)
 
     cameras = [entity for entity in vars(cfg.scene).values() if isinstance(entity, CameraCfg)]
     if selection == "newton_rtx":

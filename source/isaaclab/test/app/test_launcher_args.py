@@ -28,9 +28,6 @@ def test_add_launcher_args_registers_every_launcher_option():
     add_launcher_args(parser)
 
     assert parser.parse_args([]).visualizer == []
-    parser.set_defaults(visualizer=["newton"])
-    assert parser.parse_args([]).visualizer == ["newton"]
-    assert parser.parse_args(["--viz", "none"]).visualizer == []
     assert parser.parse_args(["--viz", "viser"]).visualizer == ["viser"]
     names = ("device", "visualizer", "deterministic", "max_visible_envs", "verbose", "info")
     for name in names:
@@ -163,16 +160,7 @@ def test_validation_does_not_import_runtime_launchers(backend):
     assert error.value.name == "_isaaclab_missing_backend"
 
 
-@pytest.mark.parametrize(
-    "value, expected",
-    [("none", []), ("viser, newton_gl", ValueError), ("none,viser", ValueError)],
-    ids=["none-is-no-selection", "spaces", "none-with-others"],
-)
-def test_visualizer_selection_validates_names(value: str, expected):
-    cfg = SimulationCfg(physics=PhysicsCfg(), device="cpu")
-    if expected is ValueError:
-        with pytest.raises(ValueError, match="Invalid visualizer selection"):
-            sim_launcher.validate_launch(cfg, {"visualizer": value})
-    else:
-        sim_launcher.validate_launch(cfg, {"visualizer": value})
-        assert cfg.visualizer_cfgs == expected
+@pytest.mark.parametrize("value", ["none", "viser, newton_gl", "none,viser"])
+def test_visualizer_selection_rejects_unknown_names(value):
+    with pytest.raises(ValueError, match="Invalid visualizer selection"):
+        sim_launcher.validate_launch(SimulationCfg(device="cpu"), {"visualizer": value})

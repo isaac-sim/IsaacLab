@@ -10,7 +10,7 @@ across all rows.
 
 .. code-block:: bash
 
-    uvx isaaclab example newton-dominoes
+    uvx isaaclab example newton-dominoes --viz newton
 """
 
 import argparse
@@ -20,7 +20,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="NVIDIA-logo domino dragging example (XPBD).")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-add_launcher_args(parser)
+add_launcher_args(parser, visualizer_choices=["newton", "newton_gl", "newton_rtx"])
 args_cli = parser.parse_args()
 
 import torch

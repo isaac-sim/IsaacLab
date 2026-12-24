@@ -8,14 +8,14 @@
 Usage:
     uv sync --extra ov --extra video
     uv pip install "huggingface-hub>=0.34" "onnxruntime-gpu>=1.22"
-    uv run --extra ov isaaclab demo sonic
-    uv run --extra ov --extra video isaaclab demo sonic --viz none --video
+    uv run --extra ov isaaclab demo sonic --viz newton
+    uv run --extra ov --extra video isaaclab demo sonic --video
     uv run --extra video isaaclab demo sonic --viz newton --video
 
 The released planner and tracker are downloaded from nvidia/GEAR-SONIC on Hugging
 Face under their upstream model license. The robot USD is downloaded from the
 public Isaac asset server. The MPM scene can run much slower than real time.
-Use ``--video`` to record the demo and ``--viz none`` to run without a window.
+Pass ``--video`` to record and ``--viz newton`` to open a window.
 """
 
 from __future__ import annotations
@@ -68,7 +68,6 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=["newton"])
     args, overrides = setup_preset_cli(parser)
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
         parser.error("--seconds must be finite and positive")

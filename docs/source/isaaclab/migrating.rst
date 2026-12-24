@@ -2707,8 +2707,8 @@ with or without a visible ``--viz newton`` window.
 **Breaking change — ``--headless`` is removed.**
 
 In Isaac Lab 2.x, passing ``--headless`` disabled all visualizers regardless of ``--viz``.
-Demos open Newton by default. Use ``--viz none`` to run them headlessly.
-Tutorials, examples, and task commands run without a GUI by default. Pass ``--viz newton`` or
+Demos, tutorials, examples, and task commands run without a GUI by default.
+Remove ``--viz none`` and ``visualizer=none`` from existing commands. Pass ``--viz newton`` or
 ``--viz newton_rtx`` to open a window. On a machine without a display, ``--viz newton`` renders
 through pyglet's EGL backend.
 

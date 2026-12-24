@@ -50,7 +50,7 @@ class SimulationLauncher:
         """Stop the service."""
 
 
-def add_launcher_args(parser: argparse.ArgumentParser) -> None:
+def add_launcher_args(parser: argparse.ArgumentParser, *, visualizer_choices: list[str] | None = None) -> None:
     """Add the simulation-launcher options to *parser*.
 
     The device, logging, reproducibility and visualizer options are defined here.
@@ -65,6 +65,7 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
 
     Args:
         parser: Argument parser to extend.
+        visualizer_choices: Restrict the script to one of these viewers. Omit to allow comma-separated viewers.
     """
     arg_group = parser.add_argument_group(
         "launcher arguments",
@@ -82,9 +83,11 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     arg_group.add_argument(
         "--visualizer",
         "--viz",
-        type=lambda value: [] if value == "none" else value.split(","),
+        choices=visualizer_choices,
+        nargs=1 if visualizer_choices is not None else None,
+        type=str if visualizer_choices is not None else lambda value: value.split(","),
         default=[],
-        help="Open the selected viewers (comma-separated). Use none to disable viewers.",
+        help="Select a viewer. Omit to run without a GUI.",
     )
     arg_group.add_argument(
         "--verbose",
@@ -228,8 +231,6 @@ def validate_launch(  # noqa: C901
         if isinstance(names, str):
             names = names.split(",")
         selection = {}
-        if names == ["none"]:
-            names = []
         for name in names:
             backend = VISUALIZER_ALIASES.get(name, name)
             if backend not in VISUALIZER_TYPES:

@@ -27,7 +27,7 @@ from isaaclab_tasks.utils.hydra import register_task
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 
-@pytest.mark.parametrize("selection", ["newton", "newton_gl", "rerun", "viser", "none", "rerun,newton_gl"])
+@pytest.mark.parametrize("selection", ["newton", "newton_gl", "rerun", "viser", "rerun,newton_gl"])
 def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwarn):
     """All selector spellings compose cameras and viewers before runtime selection, without a deprecation warning."""
     monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
@@ -42,7 +42,7 @@ def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwar
         args, remaining = setup_preset_cli(parser, option)
         cfg, _ = resolve_task_config("Isaac-Cartpole-Camera-Direct", "", overrides=remaining)
         physics, renderer = cfg.sim.physics, cfg.scene.tiled_camera.renderer_cfg
-        expected = [] if selection == "none" else [name.replace("newton_gl", "newton") for name in selection.split(",")]
+        expected = [name.replace("newton_gl", "newton") for name in selection.split(",")]
         assert not {"physics", "renderer"}.intersection(vars(args))
         assert not vars(args).get("visualizer")
         assert not [w for w in recwarn if issubclass(w.category, FutureWarning) and "newton_gl" in str(w.message)]
@@ -80,7 +80,7 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
         assert viewer.max_visible_envs == 3
     assert args.visualizer == "newton"
 
-    for selection in ("default", "none", []):
+    for selection in ("default", []):
         cfg.visualizer_cfgs = VisualizerCfg(backend=MultiBackendVisualizerCfg())
         cfg = resolve_presets(cfg, overrides={"visualizer_cfgs.backend": selection})
         with sim_launcher.launch_simulation(cfg):

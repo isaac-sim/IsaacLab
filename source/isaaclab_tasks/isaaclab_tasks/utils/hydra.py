@@ -587,7 +587,7 @@ def register_task(
         elif token == PresetTarget.VISUALIZER.value:
             names = [name.strip() for name in val.split(",") if name.strip()]
             if not names:
-                raise ValueError("visualizer= requires a preset name; use visualizer=none to disable viewers.")
+                raise ValueError("visualizer= requires a preset name.")
             selectors[PresetTarget.VISUALIZER.matches] = names if len(names) > 1 else names[0]
         elif token in typed_labels:
             for name in (v.strip() for v in val.split(",") if v.strip()):

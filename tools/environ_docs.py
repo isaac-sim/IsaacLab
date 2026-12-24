@@ -35,7 +35,7 @@ from isaaclab_ov.renderers import OVRTXRuntimeCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
-from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
 from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
@@ -652,11 +652,7 @@ def collect_environment_doc_rows(
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            visualizer_names = tuple(
-                name
-                for name in sorted(preset_map.get(PresetTarget.VISUALIZER, []))
-                if (name in VISUALIZER_TYPES or name == "none") and name not in VISUALIZER_ALIASES
-            )
+            visualizer_names = tuple(sorted(VISUALIZER_TYPES.keys() & preset_map.get(PresetTarget.VISUALIZER, [])))
             combinations = list(itertools.product(*([None, *names] for names in options)))
             checked_runs = pool.map(
                 partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),

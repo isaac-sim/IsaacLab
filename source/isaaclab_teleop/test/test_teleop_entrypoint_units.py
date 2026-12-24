@@ -1152,7 +1152,7 @@ def test_ovxr_rejects_local_visualizers():
     args = argparse.Namespace(ovxr_camera_feed=None, visualizer=["newton"])
     with pytest.raises(ValueError, match="not currently supported"):
         prepare_teleop_launch(cfg, args, ovxr=True)
-    args.visualizer = ["none"]
+    args.visualizer = []
     assert prepare_teleop_launch(cfg, args, ovxr=True) == ()
 
 
@@ -1553,21 +1553,16 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
 
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     """The shortened ``--ovxr`` command keeps the documented CloudXR profile, launch policy and visualizers."""
-    from isaaclab.app.sim_launcher import validate_launch
-    from isaaclab.sim import SimulationCfg
 
     def parse(*arguments):
         return _load_teleop_agent(monkeypatch, *arguments).args_cli
 
     implicit = parse("--ovxr")
-    explicit = parse("--ovxr", "--viz", "none", "--auto_launch_cloudxr", "--cloudxr_env", "cloudxrjs")
+    explicit = parse("--ovxr", "--auto_launch_cloudxr", "--cloudxr_env", "cloudxrjs")
     assert implicit.auto_launch_cloudxr is explicit.auto_launch_cloudxr is True
     assert implicit.cloudxr_env == explicit.cloudxr_env
     assert implicit.cloudxr_env.endswith(".env")
-    left_cfg, right_cfg = SimulationCfg(), SimulationCfg()
-    validate_launch(left_cfg, vars(implicit).copy())
-    validate_launch(right_cfg, vars(explicit).copy())
-    assert left_cfg.visualizer_cfgs == right_cfg.visualizer_cfgs == []
+    assert implicit.visualizer == explicit.visualizer == []
     assert parse("--ovxr", "--no-auto_launch_cloudxr").auto_launch_cloudxr is False
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
 
