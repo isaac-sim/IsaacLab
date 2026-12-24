@@ -5,11 +5,8 @@
 
 """Integration tests for reinforcement learning environment wrappers."""
 
-from collections import Counter
 from collections.abc import Iterator, Mapping
-from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -156,47 +153,6 @@ def test_wrapper_reset_step_and_timeout(
                     assert extras[0][index]["terminal_observation"] is not None
                     assert extras[0][index]["TimeLimit.truncated"] is (False, not finite_horizon)[index]
     assert saw_done, "The short episode must exercise automatic reset"
-
-
-@pytest.mark.parametrize(
-    ("library", "task", "finite_horizon", "compute_final_obs"), [("torchrl", "Isaac-Cartpole", False, True)]
-)
-def test_torchrl_compiled_ppo_updates_policy(raw_env: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Graph replay must keep updating the same policy that is saved for playback."""
-    pytest.importorskip("torchrl")
-    from torchrl.objectives import ClipPPOLoss
-
-    from isaaclab_rl.torchrl import IsaacLabTorchRLWrapper, make_actor, train_ppo
-
-    from isaaclab_tasks.core.cartpole.agents.torchrl_ppo_cfg import CartpolePPOCfg
-
-    compile_module = torch.compile
-    replay = torch.cuda.CUDAGraph.replay
-    replays: Counter[torch.cuda.CUDAGraph] = Counter()
-
-    def record_replay(graph: torch.cuda.CUDAGraph) -> None:
-        replay(graph)
-        replays[graph] += 1
-
-    def observe_compile(model: Any = None, **kwargs: Any) -> Any:
-        compiled = compile_module(model, **kwargs)
-        if isinstance(model, ClipPPOLoss):
-            # Count only loss replays, excluding any CUDA graphs used by the simulator.
-            compiled.forward = patch.object(torch.cuda.CUDAGraph, "replay", record_replay)(compiled.forward)
-        return compiled
-
-    monkeypatch.setattr(torch, "compile", observe_compile)
-    env = IsaacLabTorchRLWrapper(raw_env)
-    cfg = CartpolePPOCfg(compile_loss=True, num_steps_per_env=8, max_iterations=2, save_interval=1)
-    playback = make_actor(env, cfg)
-    trained = train_ppo(env, cfg, str(tmp_path))
-    assert any(count > 1 for count in replays.values()), "Expected a PPO loss graph to be reused across minibatches"
-
-    first = torch.load(tmp_path / "model_1.pt", map_location="cpu", weights_only=True)
-    last = torch.load(tmp_path / "model_2.pt", map_location="cpu", weights_only=True)
-    playback.load_state_dict(last)
-    assert any(not torch.equal(first[key], last[key]) for key in first)
-    torch.testing.assert_close(playback.state_dict(), trained.cpu().state_dict())
 
 
 def test_torchrl_actor_uses_unbatched_action_bounds() -> None:

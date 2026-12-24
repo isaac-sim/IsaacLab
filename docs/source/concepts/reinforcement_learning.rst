@@ -121,11 +121,8 @@ Install optional dependencies by selecting the corresponding ``uv`` extra when r
    uv run --extra torchrl isaaclab play --rl_library torchrl --task Isaac-Cartpole --checkpoint latest
 
 
-For longer TorchRL runs on CUDA, append ``agent.compile_loss=true`` to the training command.
-This compiles the PPO loss with the PyTorch CUDA graphs backend. The first updates take longer
-to compile, so leave this option off for short smoke tests. Only the minibatch loss is compiled.
-The simulator, optimizer and adaptive learning-rate schedule stay in eager mode. CPU training
-always runs in eager mode.
+For longer TorchRL runs on CUDA, append ``agent.compile_loss=true`` to compile the PPO loss into CUDA graphs.
+The first updates take a few seconds longer.
 
 
 Typical training workflow
