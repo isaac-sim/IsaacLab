@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
     from ..cloner.clone_plan import ClonePlan
 
-from .simulation_cfg import BackendCfg, SimulationCfg
+from .simulation_cfg import BackendCfg, SimulationCfg, select_visualizers
 from .spawners import DomeLightCfg, GroundPlaneCfg
 
 logger = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        self.cfg._select_visualizers()
+        select_visualizers(self.cfg)
 
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()

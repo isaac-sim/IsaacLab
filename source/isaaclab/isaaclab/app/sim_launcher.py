@@ -19,14 +19,17 @@ import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
-from ..envs.utils.video_recorder_cfg import VideoRecorderCfg
+from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
+from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
-from ..sim.simulation_cfg import BackendCfg, RuntimeCfg, SimulationCfg
+from ..sim.simulation_cfg import BackendCfg, RuntimeCfg, SimulationCfg, select_visualizers
+from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.configclass import instantiate, map_config_children
 from ..utils.device import resolve_device, set_cuda_device
-from ..visualizers import VisualizerBackendCfg, VisualizerCfg
+from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
+from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
     VISUALIZER_ALIASES,
@@ -107,6 +110,85 @@ def add_launcher_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _recording_viewer(
+    recorder: VideoRecorderCfg, viewers: list[VisualizerCfg], configured: list[VisualizerCfg]
+) -> VisualizerCfg | None:
+    """Bind this recording to a displayed or configured producer. Scene sensors need no viewer."""
+    if isinstance(recorder.source, ImageViewCfg):
+        if isinstance(recorder.source.source, str):
+            return None
+        owners = [viewer for viewer in configured if viewer.view is recorder.source]
+        if len(owners) != 1:
+            raise ValueError("A recorded perspective view requires exactly one configured visualizer.")
+        producer = next((viewer for viewer in viewers if viewer.view is recorder.source), owners[0])
+        if producer.backend:
+            return producer
+        return producer.replace(backend=VISUALIZER_TYPES[CAPTURE_VISUALIZER_TYPES[0]]())
+
+    kind, name, channel = parse_video_source(recorder.source)
+    if kind == "sensor":
+        return None
+    name = name or next(
+        (v.backend.visualizer_type for v in viewers if v.backend.visualizer_type in CAPTURE_VISUALIZER_TYPES),
+        CAPTURE_VISUALIZER_TYPES[0],
+    )
+    if name not in CAPTURE_VISUALIZER_TYPES:
+        raise ValueError(
+            f"Cannot record video source {recorder.source!r}: the {name!r} visualizer streams to a viewer and"
+            " has no frame capture. Use 'viz:newton' or 'sensor:<name>'."
+        )
+    recorder.source = f"viz:{name}:{channel}" if channel else f"viz:{name}"
+    for producer in viewers + configured:
+        if producer.backend and producer.backend.visualizer_type == name:
+            break
+    else:
+        template = configured[0] if configured else VisualizerCfg()
+        producer = template.replace(backend=VISUALIZER_TYPES[name]())
+    if channel == "streaming_view":
+        producer.streaming_view = True
+    return producer
+
+
+def _declare_viewer_camera(scene: InteractiveSceneCfg, index: int, viewer: VisualizerCfg) -> CameraCfg | None:
+    """Declare the viewer's RTX camera when starting in RTX or offering the interactive switch."""
+    from isaaclab_visualizers.newton import NewtonGLBackendCfg
+
+    backend = viewer.backend
+    if not isinstance(backend, NewtonGLBackendCfg):
+        return None
+    if backend.initial_renderer == "rtx":
+        if backend.rtx_camera is False:
+            raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
+    elif not backend.rtx_camera or viewer.headless or viewer.view is not None:
+        return None
+
+    name = f"viewer_camera_{index}_rtx"
+    # Preflight and launch may prepare the same window twice.
+    if backend.rtx_camera_path == f"/World/{name}" and name in vars(scene):
+        return vars(scene)[name]
+    # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
+    viewer.window.size = viewer.window.fit_to_display()
+    width, height = viewer.window.size
+    rotation = quat_from_matrix(create_rotation_matrix_from_view(
+        torch.tensor([viewer.eye]), torch.tensor([viewer.lookat]), "Z", device="cpu"
+    ))[0].tolist()  # fmt: skip
+    camera = CameraCfg(
+        prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
+        spawn=PinholeCameraCfg(
+            focal_length=viewer.focal_length, vertical_aperture=15.2908,
+            horizontal_aperture=15.2908 * width / height,
+        ),
+        offset=CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl"),
+        renderer_cfg=backend.rtx_renderer_cfg, background_color=viewer.background_color,
+        render_on_demand=True,
+        render_settings={"omni:rtx:quality": ("Int", 0), **backend.rtx_render_settings},
+    )  # fmt: skip
+    viewer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
+    backend.rtx_camera_path = camera.prim_path
+    vars(scene)[name] = camera
+    return camera
+
+
 def validate_launch(  # noqa: C901
     cfg, launcher_args: argparse.Namespace | dict | None = None
 ) -> tuple[Any, ...]:
@@ -184,7 +266,7 @@ def validate_launch(  # noqa: C901
                 node.physics = physics
             if launcher_args.get("device"):
                 node.device = launcher_args["device"]
-            configured.extend(node._select_visualizers(selection))
+            configured.extend(select_visualizers(node, selection))
         if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
         if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
@@ -196,7 +278,7 @@ def validate_launch(  # noqa: C901
     simulations = [node for node in configs if isinstance(node, SimulationCfg)]
     viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
     for recorder in (node for node in configs if isinstance(node, VideoRecorderCfg)):
-        producer = recorder._recording_viewer(viewers, configured)
+        producer = _recording_viewer(recorder, viewers, configured)
         if producer is not None and not any(viewer is producer for viewer in viewers):
             producer = producer.replace(headless=True)
             simulations[0].visualizer_cfgs.append(producer)
@@ -206,8 +288,8 @@ def validate_launch(  # noqa: C901
     scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
     if scene_cfg is not None:
         for index, viewer in enumerate(viewers):
-            if declare_camera := getattr(viewer.backend, "declare_camera", None):
-                visit(declare_camera(scene_cfg, index, viewer))
+            if camera := _declare_viewer_camera(scene_cfg, index, viewer):
+                visit(camera)
     return tuple(configs)
 
 

@@ -14,18 +14,20 @@ import types
 import warnings
 
 import pytest
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import SimulationLauncher, launch_simulation
+from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import RuntimeCfg, SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
-from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers import ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg, WindowCfg
 
 
 @pytest.mark.parametrize(
@@ -52,7 +54,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
     )
     cfg = types.SimpleNamespace(
         sim=SimulationCfg(
-            physics=sim_launcher.NewtonCfg(),
+            physics=NewtonCfg(),
             device="cpu",
             visualizer_cfgs=VisualizerCfg(
                 backend=NewtonGLBackendCfg(initial_renderer="rtx" if companion == "viewer" else "opengl")
@@ -101,7 +103,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
 
 
 def test_newton_rtx_selection_launches_newton_in_rtx_without_a_warning():
-    cfg = SimulationCfg(physics=sim_launcher.NewtonCfg())
+    cfg = SimulationCfg(physics=NewtonCfg())
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         sim_launcher.validate_launch(cfg, {"visualizer": ["newton_rtx"]})
@@ -111,7 +113,7 @@ def test_newton_rtx_selection_launches_newton_in_rtx_without_a_warning():
 
 def test_newton_gl_alias_selects_newton_without_a_warning():
     cfg = SimulationCfg(
-        physics=sim_launcher.NewtonCfg(),
+        physics=NewtonCfg(),
         visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")),
     )
     with warnings.catch_warnings():
@@ -125,7 +127,7 @@ def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
     assert NewtonGLBackendCfg().initial_renderer == "opengl"
     cfg = types.SimpleNamespace(
         sim=SimulationCfg(
-            physics=sim_launcher.NewtonCfg(),
+            physics=NewtonCfg(),
             visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_camera=False)),
         ),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
@@ -180,18 +182,16 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
     assert events == ["prepare", "start 8000", "start 8001", "user", "close 8001", "close 8000"]
 
 
+def test_viewer_setup_stays_out_of_config_classes():
+    """Launch owns the relationships between viewers, recorders and scene cameras."""
+    assert not hasattr(SimulationCfg, "_select_visualizers")
+    assert not hasattr(VideoRecorderCfg, "_recording_viewer")
+    assert not hasattr(NewtonGLBackendCfg, "declare_camera")
+
+
 @pytest.mark.parametrize("producer_count", [0, 1, 2])
 def test_shared_view_recording_selects_its_producer_without_a_window(producer_count):
     """Share each perspective producer across recorders, independently of other same-backend viewers."""
-    from types import SimpleNamespace
-
-    from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_visualizers.newton import NewtonGLBackendCfg
-
-    from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-    from isaaclab.sim import SimulationCfg
-    from isaaclab.visualizers import ImageViewCfg, PerspectiveCameraCfg, WindowCfg
-
     views = [ImageViewCfg(source=PerspectiveCameraCfg()) for _ in range(producer_count)]
     visualizers = [
         VisualizerCfg(view=view, window=WindowCfg(size=(128, 96)), backend=NewtonGLBackendCfg()) for view in views
@@ -203,7 +203,7 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
         visualizers.insert(
             0, VisualizerCfg(backend=NewtonGLBackendCfg())
         )  # An unrelated viewer of the same backend must stay inactive.
-    cfg = SimpleNamespace(
+    cfg = types.SimpleNamespace(
         sim=SimulationCfg(device="cpu", physics=NewtonCfg(), visualizer_cfgs=visualizers),
         video_recorders=[
             VideoRecorderCfg(source=view) for view in views or [ImageViewCfg(source="front")] for _ in range(2)
@@ -220,13 +220,8 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
 @pytest.mark.parametrize("visualizers", [[], ["newton"]])
 def test_legacy_recording_reuses_the_display_producer(visualizers):
     """Display and multiple legacy recorders create one producer when none was configured."""
-    from types import SimpleNamespace
-
-    from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-    from isaaclab.sim import SimulationCfg
-
-    cfg = SimpleNamespace(
-        sim=SimulationCfg(device="cpu", physics=sim_launcher.NewtonCfg()),
+    cfg = types.SimpleNamespace(
+        sim=SimulationCfg(device="cpu", physics=NewtonCfg()),
         video_recorders=[VideoRecorderCfg(source="viz:newton"), VideoRecorderCfg(source="viz:newton")],
     )
     args = {"visualizer": visualizers}

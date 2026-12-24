@@ -9,18 +9,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-import torch
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
-from isaaclab.sensors.camera.camera_cfg import CameraCfg
-from isaaclab.sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from isaaclab.utils import configclass
-from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from isaaclab.visualizers.visualizer_cfg import VisualizerBackendCfg, VisualizerCfg
 
 if TYPE_CHECKING:
-    from isaaclab.scene import InteractiveSceneCfg
-
     from .newton_visualizer import NewtonGLVisualizer
 
 
@@ -119,40 +113,6 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
 
     rtx_render_settings: dict[str, Any] = dict()
     """Additional RTX render settings of the OVRTX viewer camera."""
-
-    def declare_camera(self, scene: InteractiveSceneCfg, index: int, viewer: VisualizerCfg) -> CameraCfg | None:
-        """Declare the viewer's RTX camera when starting in RTX or offering the interactive switch."""
-        if self.initial_renderer == "rtx":
-            if self.rtx_camera is False:
-                raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
-        elif not self.rtx_camera or viewer.headless or viewer.view is not None:
-            return None
-
-        name = f"viewer_camera_{index}_rtx"
-        # Preflight and launch may prepare the same window twice.
-        if self.rtx_camera_path == f"/World/{name}" and name in vars(scene):
-            return vars(scene)[name]
-        # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
-        viewer.window.size = viewer.window.fit_to_display()
-        width, height = viewer.window.size
-        rotation = quat_from_matrix(create_rotation_matrix_from_view(
-            torch.tensor([viewer.eye]), torch.tensor([viewer.lookat]), "Z", device="cpu"
-        ))[0].tolist()  # fmt: skip
-        camera = CameraCfg(
-            prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
-            spawn=PinholeCameraCfg(
-                focal_length=viewer.focal_length, vertical_aperture=15.2908,
-                horizontal_aperture=15.2908 * width / height,
-            ),
-            offset=CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl"),
-            renderer_cfg=self.rtx_renderer_cfg, background_color=viewer.background_color,
-            render_on_demand=True,
-            render_settings={"omni:rtx:quality": ("Int", 0), **self.rtx_render_settings},
-        )  # fmt: skip
-        viewer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
-        self.rtx_camera_path = camera.prim_path
-        vars(scene)[name] = camera
-        return camera
 
 
 @configclass
