@@ -234,7 +234,7 @@ class FactoryEnv(DirectRLEnv):
         pos_actions = self.actions[:, 0:3] * self.pos_threshold
 
         # Interpret actions as target rot (axis-angle) displacements
-        rot_actions = self.actions[:, 3:6]
+        rot_actions = self.actions[:, 3:6].clone()
         if self.cfg_task.unidirectional_rot:
             rot_actions[:, 2] = -(rot_actions[:, 2] + 1.0) * 0.5  # [-1, 0]
         rot_actions = rot_actions * self.rot_threshold
