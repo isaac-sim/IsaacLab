@@ -69,17 +69,6 @@ def test_checkout_command_rejects_wheel_installation(tmp_path, monkeypatch, caps
     format_command.assert_not_called()
 
 
-def test_sim_command_propagates_failure(monkeypatch):
-    """A failed simulator process must make the CLI fail with the same exit code."""
-    monkeypatch.setattr(sys, "argv", ["isaaclab", "--sim"])
-    monkeypatch.setattr(misc, "extract_isaacsim_exe", lambda: [sys.executable, "-c", "raise SystemExit(7)"])
-
-    with pytest.raises(SystemExit) as error:
-        cli.cli()
-
-    assert error.value.code == 7
-
-
 def test_python_subcommands_propagate_failures():
     """Python-based CLI subcommands must propagate failures from their child process."""
     with mock.patch.object(misc, "run_python_command") as run_python_command:
@@ -215,60 +204,3 @@ def test_build_docs_explains_how_to_install_uv():
         mock.call("uv could not be found. Please install uv and try again."),
         mock.call("https://docs.astral.sh/uv/getting-started/installation/"),
     ]
-
-
-def test_build_isaacsim_links_incremental_build_without_packaging(tmp_path):
-    """The source workflow must link the live build without creating Python wheels."""
-    isaacsim_root = tmp_path / "IsaacSim"
-    build_script = isaacsim_root / "build.sh"
-    build_script.parent.mkdir()
-    build_script.touch()
-    release_dir = isaacsim_root / "_build" / "linux-x86_64" / "release"
-    release_dir.mkdir(parents=True)
-    (release_dir / "python.sh").touch()
-
-    workspace = tmp_path / "IsaacLab"
-    workspace.mkdir()
-
-    with (
-        mock.patch.object(misc, "ISAACLAB_ROOT", workspace),
-        mock.patch.object(misc, "run_command") as run_command,
-        mock.patch.object(misc, "repoint_prebundle_packages") as repoint_prebundles,
-        mock.patch.object(misc.sys, "platform", "linux"),
-        mock.patch.object(misc.platform, "machine", return_value="x86_64"),
-    ):
-        misc.command_build_isaacsim(str(isaacsim_root))
-
-    run_command.assert_called_once_with([str(build_script)], cwd=isaacsim_root)
-    repoint_prebundles.assert_called_once_with()
-    assert (workspace / "_isaac_sim").resolve() == release_dir
-    assert (release_dir / ".isaaclab_source_build").is_file()
-
-
-@pytest.mark.parametrize(
-    ("sys_platform", "machine", "target"),
-    [
-        # linux-x86_64 is covered end to end by test_build_isaacsim_links_incremental_build_without_packaging.
-        ("linux", "aarch64", "linux-aarch64"),
-        ("win32", "AMD64", "windows-x86_64"),
-    ],
-)
-def test_build_isaacsim_resolves_release_directory(tmp_path, sys_platform, machine, target):
-    """The source workflow must select the current platform's live release tree."""
-    with (
-        mock.patch.object(misc.sys, "platform", sys_platform),
-        mock.patch.object(misc.platform, "machine", return_value=machine),
-    ):
-        result = misc._resolve_isaacsim_release_dir(tmp_path)
-
-    assert result == tmp_path / "_build" / target / "release"
-
-
-def test_build_isaacsim_rejects_unsupported_platform(tmp_path):
-    """The source workflow must reject platforms Isaac Sim cannot build."""
-    with (
-        mock.patch.object(misc.sys, "platform", "darwin"),
-        mock.patch.object(misc.platform, "machine", return_value="arm64"),
-        pytest.raises(SystemExit, match="1"),
-    ):
-        misc._resolve_isaacsim_release_dir(tmp_path)

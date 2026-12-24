@@ -8,7 +8,7 @@
             "name": "Python: Current File",
             "type": "debugpy",
             "request": "launch",
-            // Use the interpreter recorded by `isaaclab --editor`; VS Code skips wrapper scripts such as python.sh
+            // Use the interpreter recorded by `isaaclab --editor`
             "python": "${config:python.defaultInterpreterPath}",
             "program": "${file}",
             "console": "integratedTerminal"
