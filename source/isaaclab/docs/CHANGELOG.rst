@@ -3,6 +3,63 @@ Changelog
 
 .. towncrier release notes start
 
+60.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``DifferentialInverseKinematicsAction.compute_command()`` to apply the controller's scale,
+  offset and clipping to recorded actions without updating the controller target.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the RMPflow controller: :class:`~isaaclab.controllers.rmp_flow.RmpFlowController`,
+  :class:`~isaaclab.controllers.rmp_flow_cfg.RmpFlowControllerCfg`, the ``isaaclab.controllers.config.rmp_flow``
+  configs (``FRANKA_RMPFLOW_CFG``, ``GALBOT_LEFT_ARM_RMPFLOW_CFG``, ``GALBOT_RIGHT_ARM_RMPFLOW_CFG``,
+  ``AGIBOT_LEFT_ARM_RMPFLOW_CFG``, ``AGIBOT_RIGHT_ARM_RMPFLOW_CFG``, ``ISAACLAB_NUCLEUS_RMPFLOW_DIR``),
+  :class:`~isaaclab.envs.mdp.actions.rmpflow_actions_cfg.RMPFlowActionCfg`,
+  :class:`~isaaclab.envs.mdp.actions.rmpflow_task_space_actions.RMPFlowAction` and the ``resolve_rmpflow_path``,
+  ``find_lula_prebundle_dir`` and ``import_lula`` helpers of :mod:`isaaclab.controllers.utils`.
+  Use differential IK for new tasks. Run existing RMPflow workflows on Isaac Lab 3.1.
+* **Breaking:** Removed USD-to-URDF conversion for the Pink IK controller: ``convert_usd_to_urdf`` and the
+  ``usd_path`` and ``urdf_output_dir`` fields of :class:`~isaaclab.controllers.pink_ik.PinkIKControllerCfg`.
+  Export a matching URDF before launch and set ``urdf_path``. Regenerate it after changing the USD kinematics.
+* **Breaking:** Removed the Replicator events :class:`~isaaclab.envs.mdp.events.randomize_visual_texture_material` and
+  :class:`~isaaclab.envs.mdp.events.randomize_visual_color`. Keep Isaac Lab 3.1 for Replicator
+  color and texture workflows. Visual material randomization has different semantics.
+* **Breaking:** Removed the Kit fallback for URDF conversion in ``scripts/tools/convert_instanceable.py``.
+  Install the ``importers`` extra for URDFs. Mesh conversion continues to use trimesh.
+
+
+59.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a ``-p``/``--profile`` option to ``./docker/container.py``, accepted before or after the
+  command, so stepping a container through ``build``, ``start``, ``enter``, and ``stop`` only changes
+  the last argument (``./docker/container.py -p kitless start``). The positional
+  ``<command> <profile>`` form is unchanged.
+
+Changed
+^^^^^^^
+
+* Changed ``./docker/container.py enter`` to start the container when it is not already running,
+  instead of failing with ``The container '<name>' is not running.``. This also resolves the
+  ``X11 forwarding is enabled but the temporary .xauth file does not exist`` error that followed a
+  ``stop``, since the file is recreated as part of starting.
+
+Fixed
+^^^^^
+
+* Fixed ``./docker/container.py start`` (and ``enter``, which starts a stopped container) replacing a
+  running container of the same profile started with another ``--suffix``. It now stops with an error
+  naming that container; stop it before starting the profile under a new suffix.
+
+
 59.0.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~~
 

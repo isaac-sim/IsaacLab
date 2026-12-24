@@ -92,7 +92,6 @@ def setup_scene(request):
     """Create simulation context with the specified device."""
     device = request.getfixturevalue("device")
     with build_simulation_context(device=device, auto_add_lighting=True, add_ground_plane=True) as sim:
-        sim._app_control_on_stop_handle = None
 
         def make_scene(num_envs: int, env_spacing: float = 1.0):
             scene_cfg = MySceneCfg(num_envs=num_envs, env_spacing=env_spacing)
@@ -211,7 +210,6 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(replicate_session_module, "replicate", fake_replicate)
 
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
-        sim._app_control_on_stop_handle = None
         InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0), sim)
 
     assert len(captured) == 1
@@ -261,7 +259,6 @@ def test_scene_constructs_plan_owned_markers():
 def test_empty_scene_leaves_clone_lifecycle_to_caller():
     """An empty scene authors one prototype and leaves its replication to the direct task."""
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
-        sim._app_control_on_stop_handle = None
         scene = InteractiveScene(InteractiveSceneCfg(num_envs=4, env_spacing=1.0), sim)
 
         assert sim.get_clone_plan() is None
@@ -439,7 +436,6 @@ def test_collision_filter_changes_contacts(tmp_path, physics):
     }
     sim_cfg = SimulationCfg(physics=physics_cfg, device="cuda:0", dt=1.0 / 120.0)
     with build_simulation_context(device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False) as sim:
-        sim._app_control_on_stop_handle = None
         cfg = CollisionFilterSceneCfg(num_envs=2, env_spacing=3.0, collision_filter=groups)
         cfg.tool.spawn.usd_path = _write_two_collider_body(tmp_path / "tool.usda")
         scene = InteractiveScene(cfg, sim)

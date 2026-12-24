@@ -239,18 +239,7 @@ def reset_bank(generators: dict[str, mdp2.TaskCfg], *, num_states: int = STATES_
     )
 
 
-ARM_RESET = mdp2.Event(
-    mdp.reset_joints,
-    inputs={
-        "default_joint_pos": robot.default_joint_pos,
-        "default_joint_vel": robot.default_joint_vel,
-        "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-        "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-        "joint_ids": arm,
-    },
-    outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-    params={"offset": ((-0.4, 0.4), (0.0, 0.0))},
-)
+ARM_RESET = mdp.reset_joints(arm, offset=((-0.4, 0.4), (0.0, 0.0)))
 
 
 def open_fingers(opening: tuple[float, float] = (GRIPPER_OPEN, GRIPPER_OPEN)) -> mdp2.Event:
@@ -404,101 +393,128 @@ GENERATORS = {
 }
 """Generators of the start states of each stage of the stack, from cubes on the table to releasing the third."""
 
-TASK = mdp2.TaskCfg(
-    actions={
-        "arm": mdp2.DirectAction(
-            robot.joint_pos_target, subset=arm, scale=0.05, offset=robot.joint_pos, rate=mdp2.ActionRate.CONTROL
-        ),
-        "gripper": mdp2.Action(
-            stack.latched_gripper,
-            inputs={"joint_pos": robot.joint_pos, "joint_ids": gripper},
-            outputs={"joint_pos_target": robot.joint_pos_target},
-            params={"open_position": GRIPPER_OPEN, "close_position": 0.0, "band": 0.6},
-        ),
-    },
-    quantities={
-        "tower": mdp2.Quantity(
-            stack.tower,
-            inputs={**POSES, **VELOCITIES, "joint_pos": robot.joint_pos, "joint_ids": fingers},
-            params={
-                "size": CUBE_SIZE,
-                "xy_tolerance": 0.02,
-                "z_tolerance": 0.01,
-                "max_speed": 0.05,
-                "min_opening": CUBE_SIZE / 2 + 0.003,
-            },
-        ),
-        "placed": mdp2.Quantity(
-            stack.placed,
-            inputs=POSES,
-            params={"size": CUBE_SIZE, "xy_tolerance": 0.02, "z_tolerance": 0.01},
-            record="Metrics/placed",
-        ),
-        "abnormal_robot": mdp2.Quantity(
-            lift.abnormal_robot,
-            inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.joint_vel_limits, "joint_ids": arm},
-            params={"factor": 2.0},
-        ),
-    },
-    observations={
-        "policy": {
-            "joint_pos": mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos, "joint_ids": arm}),
-            "joint_vel": mdp2.Observation(mdp.joint_vel, inputs={"joint_vel": robot.joint_vel, "joint_ids": arm}),
-            "gripper": mdp2.Observation(
-                mdp.joint_pos_normalized,
-                inputs={"joint_pos": robot.joint_pos, "joint_ids": gripper},
-                params={"zero": GRIPPER_OPEN, "one": 0.0},
-            ),
-            "hand_pose_b": mdp2.Observation(
-                lift.body_state_b,
-                inputs={
-                    "body_link_pose_w": robot.body_link_pose_w,
-                    "root_link_pose_w": robot.root_link_pose_w,
-                    "body_ids": hand,
-                },
-            ),
-            **{
-                f"{role}_pose_b": mdp2.Observation(
-                    stack.cube_pose_b,
-                    inputs={"root_link_pose_w": robot.root_link_pose_w, **STACK},
-                    params={"role": index},
-                )
-                for role, index in ROLES.items()
-            },
-            "tool_to_next": mdp2.Observation(
-                stack.tool_to_cube,
-                inputs={"body_link_pose_w": robot.body_link_pose_w, **STACK, "body_ids": hand},
-                params={"tool_offset": TOOL_OFFSET, "role": ROLES["next"]},
-            ),
-            "next_to_base": mdp2.Observation(
-                stack.cube_offset, inputs=STACK, params={"role": ROLES["next"], "base_role": ROLES["base"]}
-            ),
-            "actions": mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action}),
+
+def cube_pose(role: str) -> mdp2.Observation:
+    """Observe a cube in the robot frame by its current stacking role."""
+    return mdp2.Observation(
+        stack.cube_pose_b, inputs={"root_link_pose_w": robot.root_link_pose_w, **STACK}, params={"role": ROLES[role]}
+    )
+
+
+@configclass
+class ActionsCfg:
+    arm = mdp2.DirectAction(
+        robot.joint_pos_target, subset=arm, scale=0.05, offset=robot.joint_pos, rate=mdp2.ActionRate.CONTROL
+    )
+    gripper = mdp2.Action(
+        stack.latched_gripper,
+        inputs={"joint_pos": robot.joint_pos, "joint_ids": gripper},
+        outputs={"joint_pos_target": robot.joint_pos_target},
+        params={"open_position": GRIPPER_OPEN, "close_position": 0.0, "band": 0.6},
+    )
+
+
+@configclass
+class QuantitiesCfg:
+    tower = mdp2.Quantity(
+        stack.tower,
+        inputs={**POSES, **VELOCITIES, "joint_pos": robot.joint_pos, "joint_ids": fingers},
+        params={
+            "size": CUBE_SIZE,
+            "xy_tolerance": 0.02,
+            "z_tolerance": 0.01,
+            "max_speed": 0.05,
+            "min_opening": CUBE_SIZE / 2 + 0.003,
         },
-    },
-    rewards={
-        "success": mdp2.Reward(mdp.is_terminated, inputs={"terminated": mdp2.progress.done}, weight=100.0),
-        "action": mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-1e-2),
-        "action_rate": mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1e-2),
-        "joint_vel": mdp2.Reward(
-            mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": arm}, weight=-1e-3
-        ),
-    },
-    terminations={
-        "time_out": mdp2.TimeLimit(episode_length_s=10.0),
-        "success": mdp2.Termination(mdp.is_true, inputs={"value": mdp2.progress.done}),
-        "cube_out_of_workspace": mdp2.Termination(
-            stack.out_of_workspace,
-            inputs={**POSES, "env_origins": scene.env_origins},
-            params={"workspace": ((0.1, 0.9), (-0.5, 0.5), (-0.05, 0.6))},
-            time_out=True,
-        ),
-        "abnormal_robot": mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot}),
-    },
-    events={"reset": reset_bank(GENERATORS)},
-    done=mdp2.quantities.tower,
-    hold=5,
-)
+    )
+    placed = mdp2.Quantity(
+        stack.placed,
+        inputs=POSES,
+        params={"size": CUBE_SIZE, "xy_tolerance": 0.02, "z_tolerance": 0.01},
+        record="Metrics/placed",
+    )
+    abnormal_robot = mdp2.Quantity(
+        lift.abnormal_robot,
+        inputs={"joint_vel": robot.joint_vel, "joint_vel_limits": robot.joint_vel_limits, "joint_ids": arm},
+        params={"factor": 2.0},
+    )
+
+
+@configclass
+class PolicyCfg:
+    joint_pos = mdp2.Observation(mdp.joint_pos, inputs={"joint_pos": robot.joint_pos, "joint_ids": arm})
+    joint_vel = mdp2.Observation(mdp.joint_vel, inputs={"joint_vel": robot.joint_vel, "joint_ids": arm})
+    gripper = mdp2.Observation(
+        mdp.joint_pos_normalized,
+        inputs={"joint_pos": robot.joint_pos, "joint_ids": gripper},
+        params={"zero": GRIPPER_OPEN, "one": 0.0},
+    )
+    hand_pose_b = mdp2.Observation(
+        lift.body_state_b,
+        inputs={
+            "body_link_pose_w": robot.body_link_pose_w,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "body_ids": hand,
+        },
+    )
+    base_pose_b = cube_pose("base")
+    next_pose_b = cube_pose("next")
+    spare_pose_b = cube_pose("spare")
+    tool_to_next = mdp2.Observation(
+        stack.tool_to_cube,
+        inputs={"body_link_pose_w": robot.body_link_pose_w, **STACK, "body_ids": hand},
+        params={"tool_offset": TOOL_OFFSET, "role": ROLES["next"]},
+    )
+    next_to_base = mdp2.Observation(
+        stack.cube_offset, inputs=STACK, params={"role": ROLES["next"], "base_role": ROLES["base"]}
+    )
+    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RewardsCfg:
+    success = mdp2.Reward(mdp.is_terminated, inputs={"terminated": mdp2.progress.done}, weight=100.0)
+    action = mdp2.Reward(mdp.action_l2, inputs={"actions": mdp2.last_action}, weight=-1e-2)
+    action_rate = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-1e-2)
+    joint_vel = mdp2.Reward(mdp.joint_vel_l2, inputs={"joint_vel": robot.joint_vel, "joint_ids": arm}, weight=-1e-3)
+
+
+@configclass
+class TerminationsCfg:
+    time_out = mdp2.TimeLimit(episode_length_s=10.0)
+    success = mdp2.Termination(mdp.is_true, inputs={"value": mdp2.progress.done})
+    cube_out_of_workspace = mdp2.Termination(
+        stack.out_of_workspace,
+        inputs={**POSES, "env_origins": scene.env_origins},
+        params={"workspace": ((0.1, 0.9), (-0.5, 0.5), (-0.05, 0.6))},
+        time_out=True,
+    )
+    abnormal_robot = mdp2.Termination(mdp.is_positive, inputs={"value": mdp2.quantities.abnormal_robot})
+
+
+@configclass
+class EventsCfg:
+    reset = reset_bank(GENERATORS)
+
+
+@configclass
+class FrankaStackTaskCfg(mdp2.TaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
+    done = mdp2.quantities.tower
+    hold = 5
+
+
+TASK = FrankaStackTaskCfg()
 
 
 @configclass
@@ -506,7 +522,7 @@ class FrankaStackEnvCfg(MDP2RLEnvCfg):
     """Stack three cubes from state observations with success-guided resets."""
 
     scene: FrankaStackSceneCfg = FrankaStackSceneCfg(num_envs=4096, env_spacing=2.5)
-    task: mdp2.TaskCfg = TASK
+    task: FrankaStackTaskCfg = TASK
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         dt=SIM_DT, render_interval=DECIMATION, physics=StackPhysicsCfg()
     )
@@ -516,4 +532,4 @@ class FrankaStackEnvCfg(MDP2RLEnvCfg):
         super().play_mode()
         self.scene.num_envs = 16
         table = mdp.FromTask(GENERATORS["table"], num_states=32, steps=SETTLE_STEPS, max_rolls=20000)
-        self.task = replace(self.task, events={**self.task.events, "reset": reset_to(table)})
+        self.task.events.reset = reset_to(table)

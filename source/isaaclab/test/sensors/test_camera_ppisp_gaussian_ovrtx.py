@@ -28,15 +28,7 @@ which would have to absorb renderer-internal HDR-magnitude calibration drift
 between renderers.
 
 Notes:
-  * Runs **kit-less**: this test does not call
-    :class:`~isaaclab_isaacsim.app.KitLauncher`. ``ovrtx`` and Isaac Sim Kit ship the
-    same RTX hydra libraries (``librtx.hydra.so``, ``liblegacy.hydra.so``)
-    under conflicting USD namespaces; loading both into the same process
-    causes a dynamic-linker crash. See
-    :func:`isaaclab.app.sim_launcher.launch_simulation` for the
-    documented incompatibility.
-  * Uses Newton physics because ``ovrtx`` is incompatible with Kit/Isaac Sim
-    and the PhysX backend requires Kit (``carb``) to bootstrap.
+  * Uses Newton physics.
   * Requests ``"rgb_hdr"`` in ``data_types`` because the test asserts the raw
     HDR source with :func:`assert_ppisp_lifts_exposure`. The camera also
     requests the PPISP processor's HDR input itself, so ``"rgb_hdr"`` is not

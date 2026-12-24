@@ -156,13 +156,12 @@ def test_physics_presets_resolve_to_expected_backend(presets, expected_type, exp
 
 @pytest.mark.parametrize("physics_preset", ["ovphysx", "physx"])
 def test_ovphysx_presets_resolve_with_ovrtx(physics_preset):
-    """Both PhysX presets select OvPhysX and support rendering without Kit."""
+    """Both PhysX presets select OvPhysX and render with OVRTX."""
     cfg = resolve_presets(_load_cfg(), selected=(physics_preset, "ovrtx"))
-    _, kit_sources = validate_launch(cfg)
+    validate_launch(cfg)
 
     assert isinstance(cfg.sim.physics, OvPhysxCfg)
     assert isinstance(cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
-    assert not kit_sources
 
 
 @pytest.fixture(scope="module")

@@ -3,6 +3,27 @@ Changelog
 
 .. towncrier release notes start
 
+2.0.2 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added the ``IsaacBenchmark-Aloha-Clutter`` MDP2 environment, a contact-rich tabletop scene with camera observations for
+  benchmarking physics and rendering throughput.
+
+
+2.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Converted MDP2 environments to named task config groups. Use attribute access such as
+  ``cfg.task.rewards.alive`` or call ``cfg.task.to_task_cfg()`` for the dictionary representation.
+* Simplified MDP2 joint resets with ``mdp.reset_joints`` and defined single-use task defaults directly on environments.
+
+
 2.0.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~
 

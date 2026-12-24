@@ -3,6 +3,25 @@ Changelog
 
 .. towncrier release notes start
 
+27.1.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :class:`~isaaclab_newton.envs.mdp.randomize_mpm_material`, an event term that draws material parameters of an
+  :class:`~isaaclab_newton.assets.MPMObject` once per environment, uniformly or log-uniformly between given bounds.
+
+
+27.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Restored graph color balancing for standalone and coupled Newton VBD solvers.
+
+
 27.0.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~~
 
