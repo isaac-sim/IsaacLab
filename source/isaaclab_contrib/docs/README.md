@@ -307,9 +307,9 @@ The extension includes comprehensive unit tests for all contributed components:
 
 ```bash
 # Test trail terrains
-python -m pytest source/isaaclab_contrib/test/terrains/test_trail_terrains.py
+uv run --extra test python -m pytest source/isaaclab_contrib/test/terrains/test_trail_terrains.py
 # Run all contrib tests
-python -m pytest source/isaaclab_contrib/test/
+uv run --extra test python -m pytest source/isaaclab_contrib/test/
 ```
 
 ## Contributing

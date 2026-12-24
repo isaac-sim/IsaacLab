@@ -511,7 +511,7 @@ def resolve_task_config(
 ):
     """Resolve env and agent configs with Hydra overrides, presets, scalars, and interpolations applied.
 
-    Safe to call before Kit is launched -- callable config values are stored as
+    Safe to call before launching a runtime -- callable config values are stored as
     :class:`~isaaclab.utils.string.ResolvableString` and resolved lazily on
     first use, so no implementation modules are imported eagerly.
 
@@ -914,7 +914,7 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
 
     Uses the same walker hydra's resolver runs so help and resolve see one
     view of the cfg tree. The env_cfg load is safe before the simulation runtime starts
-    because ``test_env_cfg_no_forbidden_imports`` blocks Kit-only imports at
+    because ``test_env_cfg_no_forbidden_imports`` blocks heavyweight imports at
     the top level of cfg modules. Exceptions from the loader propagate
     verbatim -- they surface as the natural error, not a buried help string.
     """
@@ -953,10 +953,7 @@ def task_run_overrides(run: tuple[str | None, str | None, str | None]) -> list[s
 def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str | None]):
     """Return the resolved and launch-scanned env config of *run*, or ``None`` if it is rejected."""
     try:
-        with warnings.catch_warnings():
-            # Enumerating every backend is not a user selecting the deprecated ones.
-            warnings.filterwarnings("ignore", message="Selecting '.*' runs on Isaac Sim")
-            env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+        env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
         validate_launch(env_cfg)
     except ValueError:

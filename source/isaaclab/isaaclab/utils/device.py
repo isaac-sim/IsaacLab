@@ -15,6 +15,11 @@ _GRAPH_MEMORY_RESERVED_DEVICES: set[str] = set()
 """Aliases of CUDA devices whose graph memory :func:`reserve_cuda_graph_memory` has already reserved."""
 
 
+def resolve_device(device: str) -> str:
+    """Resolve the bare CUDA selector consistently for launch, simulation and XR."""
+    return "cuda:0" if device == "cuda" else device
+
+
 def set_cuda_device(device: str | int) -> None:
     """Set the process-wide CUDA device for both PyTorch and Warp.
 

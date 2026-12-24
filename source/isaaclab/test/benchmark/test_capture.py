@@ -8,7 +8,6 @@
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     KaminoPADMMSolverCfg,
@@ -108,6 +107,12 @@ def test_capture_versions_renames_and_defaults():
     assert v.cuda_bindings == "12.9.4"
     assert v.usd_core == "25.11"
     assert v.isaaclab_release == "3.0.0"
+
+
+def test_capture_versions_reads_legacy_isaacsim_metadata() -> None:
+    md = [StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0")]
+    bm = _Bm({"VersionInfo": _Rec(MeasurementData(measurements=[], metadata=md, artefacts=[]))})
+    assert capture_versions(bm).isaaclab_physx == "2.1.0"
 
 
 def test_capture_resources_peaks():
@@ -243,9 +248,8 @@ def test_synth_run_id():
 @pytest.mark.parametrize(
     "physics_cfg, expected_backend, expected_solvers, expected_coupling",
     [
-        (None, "physx", ["physx"], None),
+        (None, "newton_mjwarp", ["newton_mjwarp"], None),
         (NewtonCfg(), "newton_mjwarp", ["newton_mjwarp"], None),
-        (PhysxCfg(), "physx", ["physx"], None),
         (OvPhysxCfg(), "ovphysx", ["ovphysx"], None),
         (NewtonCfg(solver_cfg=FeatherstoneSolverCfg()), "newton_featherstone", ["newton_featherstone"], None),
         (NewtonCfg(solver_cfg=SteelSolverCfg()), "newton_steel", ["newton_steel"], None),
@@ -298,7 +302,7 @@ def test_run_config_uses_concrete_backend_configuration(
     if physics_cfg is not None:
         # Runtime-class resolution and incidental configuration nodes do not define solver identity.
         physics_cfg.class_type = "unrelated.module:RenamedManager"
-        physics_cfg.inactive_alternative = PhysxCfg()
+        physics_cfg.inactive_alternative = OvPhysxCfg()
         assert run_config_from_env_cfg(env_cfg) == cfg
 
 
@@ -414,12 +418,3 @@ def test_capture_resources_peak_clamped_to_mean_when_peak_row_absent():
     r = capture_resources(_Bm({"GPUInfo": gpu, "CPUInfo": cpu, "MemoryInfo": mem}))
     assert r.gpu_mem_gb.peak == pytest.approx(10.0)
     assert r.ram_gb.peak == pytest.approx(10.0)
-
-
-def test_capture_versions_reads_the_renamed_package_into_the_unchanged_record_field():
-    md = [
-        StringMetadata(name="isaaclab_version", data="4.6.8"),
-        StringMetadata(name="isaaclab_isaacsim_version", data="2.1.0"),
-    ]
-    bm = _Bm({"VersionInfo": _Rec(MeasurementData(measurements=[], metadata=md, artefacts=[]))})
-    assert capture_versions(bm).isaaclab_physx == "2.1.0"
