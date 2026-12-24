@@ -32,8 +32,6 @@ import enum
 import sys
 import warnings
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import is_dataclass
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
@@ -53,6 +51,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
+from isaaclab.utils.configclass import config_items, map_config_children, walk_config
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -287,24 +286,6 @@ def _preset_fields(preset_obj) -> dict:
     return d
 
 
-def _iter_cfg_items(cfg):
-    """Iterate declared config fields and container entries without inspecting properties."""
-    if is_dataclass(cfg) and not isinstance(cfg, type) or isinstance(cfg, (argparse.Namespace, SimpleNamespace)):
-        return ((name, value) for name, value in vars(cfg).items() if not name.startswith("_"))
-    if isinstance(cfg, Mapping):
-        return cfg.items()
-    if isinstance(cfg, (list, tuple)):
-        return enumerate(cfg)
-    return ()
-
-
-def _has_interpolations(cfg: object) -> bool:
-    """Check whether the active configuration contains OmegaConf interpolations."""
-    if isinstance(cfg, str):
-        return "${" in cfg
-    return any(_has_interpolations(value) for _, value in _iter_cfg_items(cfg))
-
-
 def collect_presets(cfg, path: str = "") -> dict:
     """Discover preset alternatives, including those inside inactive branches.
 
@@ -316,13 +297,22 @@ def collect_presets(cfg, path: str = "") -> dict:
         A mapping from config paths to named alternatives.
     """
     result = {}
-    if isinstance(cfg, PresetCfg):
-        result[path] = _preset_fields(cfg)
-        for alternative in result[path].values():
-            result.update(collect_presets(alternative, path))
-    else:
-        for key, value in _iter_cfg_items(cfg):
-            result.update(collect_presets(value, f"{path}.{key}" if path else str(key)))
+    active = set()
+
+    def visit(node, path):
+        if id(node) in active:
+            return
+        active.add(id(node))
+        if isinstance(node, PresetCfg):
+            result[path] = _preset_fields(node)
+            for alternative in result[path].values():
+                visit(alternative, path)
+        else:
+            for key, child in config_items(node):
+                visit(child, f"{path}.{key}" if path else str(key))
+        active.remove(id(node))
+
+    visit(cfg, path)
     return result
 
 
@@ -431,6 +421,8 @@ def _resolve_active_presets(
     consumed_explicit = consumed_explicit if consumed_explicit is not None else set()
     consumed_selectors = consumed_selectors if consumed_selectors is not None else set()
 
+    active = set()
+
     def resolve(value, path):
         seen = set()
         while isinstance(value, PresetCfg):
@@ -448,19 +440,12 @@ def _resolve_active_presets(
                         choice = names
                     consumed_selectors.add(matches)
             value = _pick_alternative(value, selected, path or "<root>", choice, consumed_selected, on_selected)
-        if isinstance(value, tuple):
-            children = tuple(resolve(child, f"{path}.{key}" if path else str(key)) for key, child in enumerate(value))
-            # Keep the tuple when nothing in it changed, so that frozen parents are not reassigned.
-            return value if all(new is old for new, old in zip(children, value)) else children
-        for key, child in _iter_cfg_items(value):
-            resolved = resolve(child, f"{path}.{key}" if path else str(key))
-            if resolved is child:
-                continue
-            if isinstance(value, (dict, list)):
-                value[key] = resolved
-            else:
-                setattr(value, key, resolved)
-        return value
+        if id(value) in active:
+            return value
+        active.add(id(value))
+        resolved = map_config_children(value, lambda v, k: resolve(v, f"{path}.{k}" if path else str(k)))
+        active.remove(id(value))
+        return resolved
 
     cfg = resolve(cfg, "")
     missing = sorted(set(explicit) - consumed_explicit)
@@ -724,7 +709,7 @@ def register_task(
         else:
             hydra_args.append(arg)
 
-    if not hydra_args and not _has_interpolations(cfgs):
+    if not hydra_args and not any(isinstance(v, str) and "${" in v for _, v in walk_config(cfgs)):
         return env_cfg, agent_cfg, hydra_args
 
     # Convert to dict for Hydra (handle gym spaces and slices)

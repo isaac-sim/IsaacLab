@@ -11,10 +11,8 @@ import argparse
 import logging
 import os
 import sys
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
-from dataclasses import is_dataclass
-from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -32,6 +30,7 @@ from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
+from ..utils.configclass import map_config_children
 from ..utils.device import resolve_device, set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
@@ -145,38 +144,20 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
     visited = {}
     configs = []
 
-    def visit(node):
+    def visit(node: Any, key: Any = None) -> Any:
         if id(node) in visited:
             return visited[id(node)]
         if id(node) in replacements and replacements[id(node)] is not node:
             visited[id(node)] = visit(replacements[id(node)])
             return visited[id(node)]
         visited[id(node)] = node
-        if callable(node):
-            return node
         if isinstance(node, (PhysicsCfg, RendererCfg, VisualizerBackendCfg)):
             configs.append(node)
             return node
         if isinstance(node, (SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)):
             configs.append(node)
-        if isinstance(node, tuple):
-            children = tuple(visit(child) for child in node)
-            if any(old is not new for old, new in zip(node, children, strict=True)):
-                visited[id(node)] = children
-            return visited[id(node)]
-        if is_dataclass(node) or isinstance(node, (argparse.Namespace, SimpleNamespace)):
-            children = vars(node)
-            items = ((name, value) for name, value in children.items() if not name.startswith("_"))
-        elif isinstance(node, (Mapping, list)):
-            children = node
-            items = enumerate(node) if isinstance(node, list) else node.items()
-        else:
-            return node
-        for name, child in items:
-            replacement = visit(child)
-            if replacement is not child:
-                children[name] = replacement
-        return node
+        visited[id(node)] = map_config_children(node, visit)
+        return visited[id(node)]
 
     visit(cfg)
     return tuple(configs)

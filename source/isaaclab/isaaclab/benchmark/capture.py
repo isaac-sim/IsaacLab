@@ -19,10 +19,11 @@ are never imported here.
 from __future__ import annotations
 
 import socket
-from collections.abc import Iterator
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
+from .. import renderers
 from .schema import (
     CameraResolution,
     CameraResolutionValidation,
@@ -34,6 +35,9 @@ from .schema import (
     RunConfig,
     Versions,
 )
+
+# Benchmark labels are persisted in reports independently of CLI preset aliases.
+_RENDERER_NAMES = {"ovrtx": "ovrtx", "newton_warp": "newton", "newton_optix": "newton_optix"}
 
 
 def _find_value(measurements: Any, name: str, default: float = 0.0) -> float:
@@ -231,32 +235,6 @@ def capture_hardware(bm: Any) -> Hardware:
     )
 
 
-def _iter_config_nodes(root: object) -> Iterator[object]:
-    """Yield non-scalar nodes from a concrete configuration tree."""
-    stack = [root]
-    visited: set[int] = set()
-    while stack:
-        node = stack.pop()
-        if id(node) in visited:
-            continue
-        visited.add(id(node))
-        yield node
-        if isinstance(node, dict):
-            children = node.values()
-        elif isinstance(node, (list, tuple)):
-            children = node
-        else:
-            try:
-                children = vars(node).values()
-            except TypeError:
-                continue
-        stack.extend(
-            child
-            for child in children
-            if child is not None and not isinstance(child, (str, bytes, int, float, bool, type))
-        )
-
-
 def _camera_resolution(cfg: object) -> CameraResolution | None:
     """Ray-cast cameras store their image dimensions on the projection pattern."""
     source = getattr(cfg, "pattern_cfg", cfg)
@@ -267,7 +245,8 @@ def _camera_resolution(cfg: object) -> CameraResolution | None:
     return None
 
 
-def _is_camera_cfg(node: object) -> bool:
+@lru_cache
+def _is_camera_cfg(cfg_type: type) -> bool:
     """Identify camera configs without importing optional sensor or simulator dependencies."""
     return any(
         f"{cls.__module__}.{cls.__name__}"
@@ -275,39 +254,15 @@ def _is_camera_cfg(node: object) -> bool:
             "isaaclab.sensors.camera.camera_cfg.CameraCfg",
             "isaaclab.sensors.ray_caster.ray_caster_camera_cfg.RayCasterCameraCfg",
         )
-        for cls in type(node).__mro__
+        for cls in cfg_type.__mro__
     )
 
 
-def _camera_configs_from_env_cfg(env_cfg: object) -> dict[str, object]:
-    """Collect camera configurations by path without following configuration cycles."""
-    cameras: dict[str, object] = {}
-    stack: list[tuple[str, object, frozenset[int]]] = [("env", env_cfg, frozenset())]
+def _camera_configs(env_cfg: object) -> dict[str, object]:
+    """Keep each camera path, even when two fields reference the same camera."""
+    from ..utils.configclass import walk_config
 
-    while stack:
-        path, node, ancestors = stack.pop()
-        if node is None or isinstance(node, (str, bytes, int, float, bool, type)):
-            continue
-
-        if _is_camera_cfg(node):
-            cameras[path] = node
-            continue
-
-        if id(node) in ancestors:
-            continue
-        child_ancestors = ancestors | {id(node)}
-
-        if isinstance(node, dict):
-            children = [(f"{path}.{key}", value) for key, value in node.items()]
-        elif isinstance(node, (list, tuple)):
-            children = [(f"{path}[{index}]", value) for index, value in enumerate(node)]
-        else:
-            try:
-                children = [(f"{path}.{name}", value) for name, value in vars(node).items() if not name.startswith("_")]
-            except TypeError:
-                continue
-        stack.extend((child_path, child, child_ancestors) for child_path, child in reversed(children))
-
+    cameras = {path: node for path, node in walk_config(env_cfg, "env", every_path=True) if _is_camera_cfg(type(node))}
     return dict(sorted(cameras.items()))
 
 
@@ -322,9 +277,7 @@ def camera_resolutions_from_env_cfg(env_cfg: object) -> dict[str, CameraResoluti
         describe configuration, not observed image output sizes.
     """
     return {
-        path: size
-        for path, cfg in _camera_configs_from_env_cfg(env_cfg).items()
-        if (size := _camera_resolution(cfg)) is not None
+        path: size for path, cfg in _camera_configs(env_cfg).items() if (size := _camera_resolution(cfg)) is not None
     }
 
 
@@ -350,11 +303,11 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
     from ..cloner.cloner_cfg import expand_env_regex_ns
 
     env = env.unwrapped
-    configs = _camera_configs_from_env_cfg(env.cfg)
+    configs = _camera_configs(env.cfg)
     # Multiple ray cameras can share a mount. Prefer the scene key over the prim path.
     scene_cameras = {}
     for name, sensor in env.scene.sensors.items():
-        if _is_camera_cfg(getattr(sensor, "cfg", None)):
+        if _is_camera_cfg(type(getattr(sensor, "cfg", None))):
             scene_cameras[f"env.scene.{name}"] = sensor
         elif (camera := getattr(sensor, "_camera_sensor", None)) is not None:
             # VisuoTactileSensor owns the camera configured under camera_cfg.
@@ -364,7 +317,7 @@ def validate_camera_outputs(env: Any, expected: dict[str, CameraResolution]) -> 
     sensors = {
         id(sensor): sensor
         for sensor in (*scene_cameras.values(), *vars(env).values())
-        if _is_camera_cfg(getattr(sensor, "cfg", None))
+        if _is_camera_cfg(type(getattr(sensor, "cfg", None)))
     }
     outputs: dict[str, dict[str, CameraResolution]] = {}
     errors: list[str] = []
@@ -416,6 +369,8 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
     Raises:
         ValueError: If the config does not contain a supported concrete physics backend.
     """
+    from ..utils.configclass import walk_config
+
     # Config identities keep this lookup independent of optional simulator imports.
     # Ordering preserves the existing Kamino-before-MJWarp primary backend label.
     physics_names = {
@@ -467,19 +422,13 @@ def run_config_from_env_cfg(env_cfg: object) -> RunConfig:
         raise ValueError(f"Unsupported concrete physics config: {type(physics_cfg).__name__}.")
     physics = next(name for name in physics_names.values() if name in solvers)
 
-    renderer_names = {
-        "ovrtx": "ovrtx",
-        "newton_warp": "newton",
-        "newton_optix": "newton_optix",
-    }
-    rendering = None
-    for node in _iter_config_nodes(env_cfg):
-        rendering = renderer_names.get(getattr(node, "renderer_type", None))
-        if rendering is not None:
-            break
+    rendering = "none"
+    for _, node in walk_config(env_cfg):
+        if isinstance(node, renderers.RendererCfg):
+            rendering = _RENDERER_NAMES.get(node.renderer_type, rendering)
     return RunConfig(
         physics_backend=physics,
-        rendering_backend=rendering or "none",
+        rendering_backend=rendering,
         physics_solvers=sorted(solvers),
         physics_coupling=coupling,
         camera_resolutions=camera_resolutions_from_env_cfg(env_cfg),
