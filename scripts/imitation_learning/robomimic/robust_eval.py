@@ -228,8 +228,6 @@ def main() -> None:
     # Set evaluation settings
     env_cfg.eval_mode = True
 
-    # Launch the runtime the task needs. Camera rendering is only enabled for tasks that declare Kit
-    # camera sensors, so policies trained on low-dimensional observations do not pay for the RTX renderer.
     with launch_simulation(env_cfg, args_cli):
         evaluate_models(env_cfg, success_term)
 

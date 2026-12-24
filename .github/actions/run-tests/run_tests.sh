@@ -19,25 +19,23 @@ run_tests() {
   local pytest_options="$6"
   local filter_pattern="$7"
   local exclude_pattern="$8"
-  local curobo_only="$9"
-  local include_files="${10}"
-  local quarantined_only="${11}"
-  local shard_index="${12}"
-  local shard_count="${13}"
-  local volume_mount_source="${14}"
-  local extra_pip_packages="${15}"
-  local test_node_ids_file="${16}"
-  local test_node_ids_key="${17}"
-  local wheelhouse_host_dir="${18}"
-  local wheelhouse_packages="${19}"
-  local test_k_expr="${20}"
-  local ci_marker="${21}"
-  local standalone_script_scope="${22}"
-  local standalone_script_visualizer="${23}"
-  local warp_cache_host_dir="${24}"
-  local extra_uv_packages="${25}"
-  local ovrtx_shader_cache_host_dir="${26}"
-  local test_jobs="${27}"
+  local include_files="$9"
+  local shard_index="${10}"
+  local shard_count="${11}"
+  local volume_mount_source="${12}"
+  local extra_pip_packages="${13}"
+  local test_node_ids_file="${14}"
+  local test_node_ids_key="${15}"
+  local wheelhouse_host_dir="${16}"
+  local wheelhouse_packages="${17}"
+  local test_k_expr="${18}"
+  local ci_marker="${19}"
+  local standalone_script_scope="${20}"
+  local standalone_script_visualizer="${21}"
+  local warp_cache_host_dir="${22}"
+  local extra_uv_packages="${23}"
+  local ovrtx_shader_cache_host_dir="${24}"
+  local test_jobs="${25}"
   local logs_pid=""
   local wait_pid=""
   local docker_wait_file="/tmp/.docker_exit_${container_name}"
@@ -79,9 +77,6 @@ run_tests() {
   if [ -n "$exclude_pattern" ]; then
     echo "With exclude pattern: $exclude_pattern"
   fi
-  if [ "$curobo_only" = "true" ]; then
-    echo "cuRobo-only mode enabled: running only cuRobo and SkillGen tests"
-  fi
   if [ -n "$include_files" ]; then
     echo "Include files: $include_files"
   fi
@@ -117,16 +112,6 @@ run_tests() {
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
   )
-
-  if [ "$curobo_only" = "true" ]; then
-    docker_env_args+=(-e "TEST_CUROBO_ONLY=true")
-    echo "Setting TEST_CUROBO_ONLY=true"
-  fi
-
-  if [ "$quarantined_only" = "true" ]; then
-    docker_env_args+=(-e "TEST_QUARANTINED_ONLY=true")
-    echo "Setting TEST_QUARANTINED_ONLY=true"
-  fi
 
   if [ -n "$include_files" ]; then
     # conftest.py splits on commas and strips whitespace, so compact form works fine.

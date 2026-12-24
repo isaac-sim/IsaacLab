@@ -6,7 +6,7 @@
 """Sub-module containing utilities for creating prims in Omniverse.
 
 Spawners are used to create prims into Omniverse simulator. At their core, they are calling the
-USD Python API or Omniverse Kit Commands to create prims. However, they also provide a convenient
+USD Python API to create prims. However, they also provide a convenient
 interface for creating prims from their respective config classes.
 
 There are two main ways of using the spawners:

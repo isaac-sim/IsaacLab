@@ -79,7 +79,7 @@ use case.
 .. dropdown:: Newton Warp renderer
 
    - **Runtime and physics:** A lightweight, kit-less Warp ray tracer included in the base install.
-     Pairs with Newton, OvPhysX, or Isaac Sim PhysX.
+     Pairs with Newton or OvPhysX.
    - **Output coverage:** Produces RGB, albedo, depth, normals, semantic segmentation, and instance
      segmentation with direct lighting. It does not produce motion vectors or RTX material transport.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`

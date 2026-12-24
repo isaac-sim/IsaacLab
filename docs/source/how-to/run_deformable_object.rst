@@ -69,7 +69,7 @@ when the simulation is played.
     Deformable objects require a mesh spawned with a ``volume_deformable_props`` slot
     (``surface_deformable_props`` for cloth) and a matching deformable physics material.
     An empty slot uses backend defaults.
-    Use ``--backend physx`` for the PhysX implementation or ``--backend newton_vbd`` for the experimental Newton
+    Use ``--backend ovphysx`` for the PhysX implementation or ``--backend newton_vbd`` for the experimental Newton
     implementation.
 
 

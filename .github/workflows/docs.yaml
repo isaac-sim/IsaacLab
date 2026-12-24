@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - main
-      - develop
       - 'release/**'
   pull_request:
     # we're skipping the branches and paths filter to allow docs to be built on any PR because heredoc is used

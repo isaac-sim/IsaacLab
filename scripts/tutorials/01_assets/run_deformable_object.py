@@ -21,7 +21,7 @@ This script demonstrates how to work with the deformable object and interact wit
 
 """
 
-"""Parse CLI first so we can decide whether to launch Isaac Sim Kit."""
+"""Parse CLI first so we can select the physics backend."""
 
 import argparse
 from types import SimpleNamespace
@@ -32,12 +32,11 @@ from isaaclab.app import add_launcher_args, launch_simulation
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Tutorial on interacting with a deformable object.")
 parser.add_argument(
-    "--backend", type=str, default="ovphysx", choices=["physx", "newton_vbd", "ovphysx"], help="Physics backend."
+    "--backend", type=str, default="ovphysx", choices=["newton_vbd", "ovphysx"], help="Physics backend."
 )
 # append simulation launcher CLI arguments
 add_launcher_args(parser)
-backend_args, _ = parser.parse_known_args()
-parser.set_defaults(visualizer=["newton_gl" if backend_args.backend == "physx" else "newton_rtx"])
+parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 args_cli.physics = args_cli.backend
@@ -95,8 +94,6 @@ class DeformableSceneCfg(InteractiveSceneCfg):
     # 3D Deformable Object
     cube_object = DeformableObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
-        # PhysX deformables must be parsed from USD while other assets retain native replication.
-        cloning_contexts=("isaaclab.cloner:UsdReplicateContext",) if args_cli.backend == "physx" else None,
         spawn=sim_utils.MeshCuboidCfg(
             size=(0.2, 0.2, 0.2),
             volume_deformable_props=[],
