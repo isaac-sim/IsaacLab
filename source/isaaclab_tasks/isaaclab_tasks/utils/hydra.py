@@ -294,7 +294,7 @@ def _has_interpolations(cfg: object) -> bool:
     return any(isinstance(value, str) and "${" in value for _, value in walk_config(cfg))
 
 
-class _PresetTree:
+class PresetTree:
     """Index a fully constructed config once, after legacy post-init overrides have run."""
 
     def __init__(self, cfg, path=""):
@@ -316,7 +316,7 @@ class _PresetTree:
 
     def select(self, run):
         """Resolve active choices without constructing a candidate environment."""
-        selection = _PresetSelection([name for name in run if name is not None])
+        selection = PresetSelection([name for name in run if name is not None])
         choices, seen, signature = {}, {}, []
 
         def visit(value, path):
@@ -428,7 +428,7 @@ class _PresetTree:
 
 def collect_presets(cfg, path: str = "") -> dict:
     """Map dotted config paths to preset alternatives, including inactive branches."""
-    return _PresetTree(cfg, path).presets
+    return PresetTree(cfg, path).presets
 
 
 # ============================================================================
@@ -436,7 +436,7 @@ def collect_presets(cfg, path: str = "") -> dict:
 # ============================================================================
 
 
-class _PresetSelection:
+class PresetSelection:
     """Apply the same name, alias and target rules during enumeration and CLI composition."""
 
     def __init__(self, names, overrides=None, visualizer=None):
@@ -549,7 +549,7 @@ def resolve_presets(
         The resolved ``cfg`` (possibly a different object if the root itself
         was a PresetCfg).
     """
-    selection = _PresetSelection(selected, overrides)
+    selection = PresetSelection(selected, overrides)
     cfg = selection.resolve(cfg)
     missing = sorted(selection.overrides.keys() - selection.used)
     if missing:
@@ -665,7 +665,7 @@ def register_task(
 
     # Literal values replace the resolved value after presets and play-mode overrides.
     explicit = {key: val for key, val, _arg in override_items if isinstance(val, str)}
-    selection = _PresetSelection(global_presets, explicit, visualizer)
+    selection = PresetSelection(global_presets, explicit, visualizer)
     cfgs = selection.resolve({"env": env_cfg, "agent": agent_cfg})
     env_cfg, agent_cfg = cfgs["env"], cfgs["agent"]
 
@@ -921,11 +921,11 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
         return None
 
 
-def _task_presets(task_name: str) -> tuple[_PresetTree, dict[PresetTarget, list[str]]]:
+def _task_presets(task_name: str) -> tuple[PresetTree, dict[PresetTarget, list[str]]]:
     """Index the registered template and group its alternatives, including inactive branches."""
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
-    tree = _PresetTree(load_cfg_from_registry(task_name, "env_cfg_entry_point"))
+    tree = PresetTree(load_cfg_from_registry(task_name, "env_cfg_entry_point"))
     typed_targets = [t for t in PresetTarget if t.base_classes]
     result: dict[PresetTarget, set[str]] = {target: set() for target in PresetTarget}
     for path_dict in tree.presets.values():
