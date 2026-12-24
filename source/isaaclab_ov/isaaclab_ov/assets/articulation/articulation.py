@@ -26,10 +26,8 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
-from isaaclab.assets.articulation.ordering_resolvers import (
-    _body_ordering_keys,
-    _get_physx_names_from_newton_usd_builder,
-)
+from isaaclab.assets.articulation.ordering import ArticulationOrderingConvention
+from isaaclab.assets.articulation.ordering_resolvers import _usd_ordering
 from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.string import resolve_matching_names
 from isaaclab.utils.warp import ProxyArray, memory
@@ -160,35 +158,27 @@ class Articulation(BaseArticulation):
         """Ordered names of joints as exposed by the active backend."""
         return self._joint_names
 
-    @property
-    def _backend_body_paths(self) -> tuple[str, ...]:
+    def _resolve_body_paths(self) -> tuple[str, ...]:
         """Match the OVPhysX view to rigid bodies in the source asset."""
-        if self._body_paths is not None:
-            return self._body_paths
         root = sim_utils.resolve_matching_prims_from_source(self.cfg.prim_path, expected_num_matches=1)[0][0]
         prefix = root.GetPath().pathString
-        paths = [
-            "." + prim.GetPath().pathString.removeprefix(prefix)
-            for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies())
-            if prim.HasAPI(UsdPhysics.RigidBodyAPI)
-        ]
-        by_name = dict(zip(_body_ordering_keys(paths), paths))
-        if "." in by_name:
-            by_name[root.GetName()] = by_name.pop(".")
-        keys = self._body_names
-        if not all(name in by_name for name in keys):
-            # The tensor view omits paths. Use the existing PhysX tree walk to identify repeated
-            # links, and require its entire order to agree with the native view before using it.
-            order = _get_physx_names_from_newton_usd_builder(self)
-            if order is None:
-                raise ValueError(f"Cannot resolve body paths for {prefix}")
-            keys = order["body"]
-            for key, name in zip(keys, self._body_names, strict=True):
-                leaf = key.rsplit("/", 1)[-1]
-                if name != leaf and not (key.startswith("./") and re.fullmatch(re.escape(leaf) + r"_\d+", name)):
-                    raise ValueError(f"Body path {key} does not match OVPhysX link {name}")
-        self._body_paths = tuple(by_name[key] for key in keys)
-        return self._body_paths
+        by_name = {}
+        for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
+            if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                name = prim.GetName()
+                by_name[name] = None if name in by_name else "." + str(prim.GetPath())[len(prefix) :]
+        if all(by_name.get(name) for name in self._body_names):
+            return tuple(by_name[name] for name in self._body_names)
+
+        # The tensor API exposes names only. Verify the emulated traversal against every native slot.
+        paths = _usd_ordering(self, ArticulationOrderingConvention.PHYSX)["body"]
+        for path, name in zip(paths, self._body_names, strict=True):
+            leaf = path.rsplit("/", 1)[-1]
+            if name != leaf and not (
+                leaf in by_name and by_name[leaf] is None and re.fullmatch(re.escape(leaf) + r"_\d+", name)
+            ):
+                raise ValueError(f"Body path {path} does not match OVPhysX link {name}")
+        return paths
 
     @property
     def backend_body_names(self) -> list[str]:
@@ -3997,12 +3987,11 @@ class Articulation(BaseArticulation):
         self._joint_names = list(self._root_view.dof_names)
         self._body_names = list(self._root_view.body_names)
 
-        self._body_ordering_keys = None
-        self._body_paths = None
         # OVPhysX may suffix repeated link names. Confirm against the asset before interpreting such names.
         names = set(self._body_names)
-        if any(name.rpartition("_")[2].isdigit() and name.rpartition("_")[0] in names for name in names):
-            self._body_ordering_keys = _body_ordering_keys(self._backend_body_paths)
+        parts = (name.rpartition("_") for name in names)
+        suffixed = any(stem in names and suffix.isdigit() for stem, _, suffix in parts)
+        self._body_paths = self._resolve_body_paths() if suffixed else None
 
         # tendon counts/names must be resolved before buffer allocation
         self._process_tendons()

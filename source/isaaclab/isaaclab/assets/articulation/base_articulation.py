@@ -24,8 +24,13 @@ from ...utils.string import resolve_matching_names
 from ...utils.warp import ProxyArray
 from ..asset_base import AssetBase
 from . import ordering_kernels
-from .ordering import ArticulationNameMap, ArticulationOrderingConvention, build_articulation_name_map
-from .ordering_resolvers import _ArticulationElementKind, _resolve_articulation_ordering_names
+from .ordering import (
+    ArticulationNameMap,
+    ArticulationOrderingConvention,
+    _validate_articulation_names,
+    build_articulation_name_map,
+)
+from .ordering_resolvers import _backend_names, get_articulation_name_ordering
 
 if TYPE_CHECKING:
     from ...actuators import ActuatorCollection
@@ -140,13 +145,6 @@ class BaseArticulation(AssetBase):
         # pushed it: carrying tendons alone schedules no write, and a property buffered
         # through the offset setter keeps its explicit-write contract.
         self._fixed_tendon_target_dirty = False
-        # Per-articulation cache of resolved cross-backend convention name orderings,
-        # populated lazily while ordering maps are resolved. A single resolution may
-        # query the same convention for both joints and bodies, so results are keyed
-        # by ``(convention, kind)``.
-        self._ordering_convention_name_cache: dict[
-            tuple[ArticulationOrderingConvention, Literal["joint", "body"]], tuple[str, ...]
-        ] = {}
 
     """
     Properties
@@ -218,12 +216,23 @@ class BaseArticulation(AssetBase):
         """Ordered names of spatial tendons in articulation."""
         raise NotImplementedError()
 
-    _body_ordering_keys: tuple[str, ...] | None = None
+    _body_paths: tuple[str, ...] | None = None
+
+    @property
+    def backend_body_paths(self) -> tuple[str, ...]:
+        """Asset-relative body paths in solver order."""
+        if self._body_paths is None:
+            self._body_paths = self._resolve_body_paths()
+        return self._body_paths
+
+    def _resolve_body_paths(self) -> tuple[str, ...]:
+        """Resolve the first instance's paths from the backend view."""
+        raise NotImplementedError(f"{type(self).__name__} does not expose body paths.")
 
     @property
     def body_paths(self) -> list[str]:
         """Exact asset-relative paths in public body order. The prefix ``./`` distinguishes paths from leaf names."""
-        paths = self._backend_body_paths
+        paths = self.backend_body_paths
         ordering = self.data.body_ordering
         return [paths[i] for i in ordering.user_to_backend_indices] if ordering else list(paths)
 
@@ -400,6 +409,9 @@ class BaseArticulation(AssetBase):
         permutation and ``is not None`` checks alone decide whether reordering is
         active.
         """
+        self._ordering_convention_name_cache: dict[
+            tuple[ArticulationOrderingConvention, Literal["joint", "body"]], tuple[str, ...]
+        ] = {}
         joint_names, joint_ordering = self._resolve_axis_ordering("joint")
         self.data.joint_names = joint_names
         self.data.joint_ordering = joint_ordering
@@ -421,31 +433,18 @@ class BaseArticulation(AssetBase):
         self.data._apply_ordering_maps_after_resolve()
 
     def _resolve_axis_ordering(self, kind: Literal["joint", "body"]) -> tuple[list[str], ArticulationNameMap | None]:
-        """Resolve one axis's public names and permutation from the configuration.
-
-        Args:
-            kind: Articulation element kind to resolve.
-
-        Returns:
-            The public names for the axis and its permutation map, where ``None``
-            means public order equals backend order (no ordering configured, or a
-            configured ordering that resolved to the backend's native order).
-        """
-        backend_names = _ArticulationElementKind.resolve(kind).get_backend_names(self)
-        cfg_ordering = self.cfg.joint_ordering if kind == "joint" else self.cfg.body_ordering
-        if cfg_ordering is None:
+        """Build the public permutation once for the configured axis."""
+        backend_names = _backend_names(self, kind)
+        requested = self.cfg.joint_ordering if kind == "joint" else self.cfg.body_ordering
+        if requested is None:
             return list(backend_names), None
-
-        user_names = _resolve_articulation_ordering_names(
-            kind=kind,
-            backend_names=backend_names,
-            ordering=cfg_ordering,
-            active_backend_name=self.__backend_name__,
-            articulation=self,
-        )
-        if kind == "body" and isinstance(cfg_ordering, (list, tuple)) and any(k.startswith(".") for k in user_names):
-            paths = dict(zip(self._backend_body_paths, backend_names, strict=True))
-            user_names = tuple(paths.get(name, name) for name in user_names)
+        if isinstance(requested, str):
+            user_names = get_articulation_name_ordering(self, requested, kind)
+        else:
+            user_names = _validate_articulation_names(requested, parameter_name=f"{kind}_ordering")
+            if kind == "body" and any(key.startswith(".") for key in user_names):
+                paths = dict(zip(self.backend_body_paths, backend_names, strict=True))
+                user_names = tuple(paths.get(name, name) for name in user_names)
         ordering = build_articulation_name_map(
             kind=kind, backend_names=backend_names, user_names=user_names, device=self.device
         )

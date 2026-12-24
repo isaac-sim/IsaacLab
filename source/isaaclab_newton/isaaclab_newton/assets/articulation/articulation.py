@@ -29,7 +29,7 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
-from isaaclab.assets.articulation.ordering_resolvers import _body_ordering_keys, _relative_body_paths
+from isaaclab.assets.articulation.ordering_resolvers import _relative_body_paths
 from isaaclab.physics import PhysicsEvent
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
@@ -332,9 +332,7 @@ class Articulation(BaseArticulation):
         """Ordered names of joints as exposed by the active backend."""
         return self.root_view.joint_dof_names
 
-    @property
-    def _backend_body_paths(self) -> tuple[str, ...]:
-        """Strip the concrete asset prefix from the first instance's link labels."""
+    def _resolve_body_paths(self) -> tuple[str, ...]:
         return _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
 
     @property
@@ -3323,9 +3321,7 @@ class Articulation(BaseArticulation):
 
         # asset named data
         names = self.backend_body_names
-        self._body_ordering_keys = (
-            _body_ordering_keys(self._backend_body_paths) if len(set(names)) < len(names) else None
-        )
+        self._body_paths = self._resolve_body_paths() if len(set(names)) != len(names) else None
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator
