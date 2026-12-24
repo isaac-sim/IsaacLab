@@ -170,8 +170,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
-        # if builtins.ISAAC_LAUNCHED_FROM_TERMINAL is False:
         #     print("[INFO]: Starting the simulation. This may take a few seconds. Please wait...")
         with Timer("[INFO]: Time taken for simulation start", "simulation_start"):
             # since the reset can trigger callbacks which use the stage,
@@ -335,14 +333,6 @@ class DirectRLEnvWarp(DirectRLEnv):
         # update articulation kinematics
         self.scene.write_data_to_sim()
 
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
-            self.sim.step_visualization()
-
-        # if self.cfg.wait_for_textures and self.sim.has_rtx_sensors():
-        #     while SimulationManager.assets_loading():
-        #         self.sim.step_visualization()
-
         # return observations
         self._get_observations()
         # store the returned buffer so RslRlVecEnvWrapper.get_observations() can read env.obs_buf
@@ -472,9 +462,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
     def _step_warp_end_post(self) -> None:
         """Capturable portion after write_data_to_sim (pure warp kernels)."""
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        # if self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
-        #    self.sim.step_visualization()
 
         # TODO We could split it out.
         # post-step: step interval event
@@ -525,8 +512,7 @@ class DirectRLEnvWarp(DirectRLEnv):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again sim
-        if not (hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors()) and not recompute:
+        if not recompute:
             self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":

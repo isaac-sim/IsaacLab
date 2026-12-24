@@ -482,9 +482,9 @@ class MDP:
                 arrays[selector] = scene_data.data(selector.entity, selector.field)
 
         # Random streams and reward weights.
-        arrays["rng"] = ProxyArray(wp.from_torch(rng.streams(seed, self.streams, self.num_worlds, self.device)))
+        arrays["rng"] = ProxyArray.from_torch(rng.streams(seed, self.streams, self.num_worlds, self.device))
         if self.episode_streams:
-            arrays["rng_keys"] = ProxyArray(wp.from_torch(rng.keys(seed, self.streams, self.device)))
+            arrays["rng_keys"] = ProxyArray.from_torch(rng.keys(seed, self.streams, self.device))
             arrays["episode_number"] = ProxyArray(wp.full(self.num_worlds, -1, dtype=wp.int32, device=self.device))
             arrays["next_episode_number"] = self._zeros(1, dtype=wp.int32)
             arrays["reset_count"] = self._zeros(self.num_worlds, dtype=wp.int32)

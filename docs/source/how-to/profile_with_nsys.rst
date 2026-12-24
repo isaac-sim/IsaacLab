@@ -33,7 +33,9 @@ Prerequisites
 
   .. code-block:: bash
 
-     python -m pip install nvtx
+     uv pip install nvtx
+
+  ``uv sync`` removes packages installed this way, while ``uv run`` keeps them.
 
 
 Running a Profile
@@ -96,7 +98,7 @@ After editing the JSON, run the sync test to confirm every entry resolves:
 
 .. code-block:: bash
 
-   python -m pytest scripts/benchmarks/test/test_nsys_trace.py
+   uv run --extra test python -m pytest scripts/benchmarks/test/test_nsys_trace.py
 
 
 Troubleshooting
@@ -104,7 +106,7 @@ Troubleshooting
 
 - **An expected domain doesn't appear in the timeline:**
 
-  - Confirm ``nvtx`` is installed in your Isaac Lab environment (``python -m pip show nvtx``).
+  - Confirm ``nvtx`` is installed in your Isaac Lab environment (``uv pip show nvtx``).
   - Make sure the function is actually called during the profiled run.
   - Verify the JSON entry by running the sync test (above).
 

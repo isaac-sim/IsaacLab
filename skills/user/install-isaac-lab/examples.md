@@ -20,7 +20,7 @@ User: "Install Isaac Lab with uv, environment directory lab3."
 Suggested agent response:
 
 1. Run preflight as usual. Even if uv is present, the stated preference wins: uv with `UV_PROJECT_ENVIRONMENT=lab3`, no re-asking.
-2. Follow the uv workflow of the "Python environment with Isaac Sim" section (`installation-method-python-env`) verbatim.
+2. Follow the uv workflow of the "Manage a uv environment explicitly" section (`installation-method-python-env`) verbatim.
 3. Single go/no-go, unattended execution, docs verification, handover.
 
 ## Example 4: Preflight Finds A Blocker
@@ -39,7 +39,7 @@ User: "Install Isaac Lab on Windows 11."
 Suggested agent response:
 
 1. The platform is Windows, so use the guided per-tab flow instead of unattended express mode.
-2. Follow the Windows tab in `docs/source/isaaclab/installation.rst` — "Automatic setup with uv" (`installation-method-uv`) for the docs-Recommended path, or "Python environment with Isaac Sim" (`installation-method-python-env`) if the user manages their own env — interactively: confirm driver, Python 3.12, long-path support, then prescribe the Windows commands verbatim.
+2. Follow the Windows tab in `docs/source/isaaclab/installation.rst` — "Automatic setup with uv" (`installation-method-uv`) for the docs-Recommended path, or "Manage a uv environment explicitly" (`installation-method-python-env`) if the user manages their own env — interactively: confirm driver, Python 3.12, long-path support, then prescribe the Windows commands verbatim.
 3. Keep questions minimal; verify with the docs-defined command.
 
 ## Example 6: Install With China Asset Access
