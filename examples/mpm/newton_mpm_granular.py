@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from types import SimpleNamespace
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -203,13 +204,14 @@ def run_simulator(sim, scene) -> None:
 def main() -> None:
     """Launch and run the Isaac Lab MPM granular example."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = create_scene_cfg()
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
-        scene = InteractiveScene(create_scene_cfg(), sim)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         print(
             f"[INFO]: Isaac Lab Newton granular MPM example ready. Spawned {particle_count(scene)} particles.",

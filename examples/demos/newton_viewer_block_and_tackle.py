@@ -20,7 +20,7 @@ parser = argparse.ArgumentParser(
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl", "newton_rtx"], nargs=1, default=[])
+parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl"], default=[])
 args_cli = parser.parse_args()
 
 import newton

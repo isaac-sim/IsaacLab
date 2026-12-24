@@ -17,6 +17,7 @@ Prerequisites:
 
 import argparse
 import math
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import torch
@@ -332,13 +333,13 @@ def run_simulator(
 def main() -> None:
     """Set up and run the Haply teleoperation example."""
     sim_cfg = sim_utils.SimulationCfg(dt=1 / 200)
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = FrankaHaplySceneCfg(num_envs=1, env_spacing=2.0)
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
         # set the simulation view
         sim.set_camera_view([1.6, 1.0, 1.70], [0.4, 0.0, 1.0])
 
-        scene_cfg = FrankaHaplySceneCfg(num_envs=1, env_spacing=2.0)
         scene: InteractiveScene = instantiate(scene_cfg, sim)
 
         # Create Haply device

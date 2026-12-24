@@ -393,7 +393,6 @@ OVERRIDES = {
     ),
     "scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py": ScriptOverride(
         readiness_pattern=r"Gym action space",
-        visualizers=("newton",),
     ),
 }
 

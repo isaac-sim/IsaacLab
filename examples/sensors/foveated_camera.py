@@ -28,13 +28,13 @@ eyes' cmf_a through --cmf_a_values. The camera menu also shows each eye.
 
 .. code-block:: bash
 
-    uv run --extra fovi isaaclab example foveated-camera
-    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana
+    uv run --extra fovi isaaclab example foveated-camera --viz newton
+    uv run --extra fovi isaaclab example foveated-camera --stereo --target banana --viz newton
     uv run --extra fovi --extra ovrtx isaaclab example foveated-camera renderer=ovrtx --viz newton
     # A large CMF constant gives the matched non-foveated retina, for comparison:
-    uv run --extra fovi isaaclab example foveated-camera env.scene.eye.cmf_a_deg=1000
+    uv run --extra fovi isaaclab example foveated-camera env.scene.eye.cmf_a_deg=1000 --viz newton
     # Other stops for the foveation slider, with the camera's own cmf_a added:
-    uv run --extra fovi isaaclab example foveated-camera --cmf_a_values 0.2,2,20
+    uv run --extra fovi isaaclab example foveated-camera --cmf_a_values 0.2,2,20 --viz newton
 """
 
 from __future__ import annotations

@@ -130,6 +130,7 @@ import runpy
 import sys
 
 import isaaclab.app
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_tasks.utils.hydra import collect_presets
@@ -147,11 +148,13 @@ def check_launch(cfg, args):
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
     assert viewers[0].backend.show_particles
+    camera_path = viewers[0].backend.rtx_camera_path
+    assert camera_path and any(isinstance(node, CameraCfg) and node.prim_path == camera_path for node in configs)
     raise SystemExit(0)
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton_gl,rerun']
+sys.argv = [script, '--visualizer', 'newton_rtx,rerun']
 if script.endswith('surface_reconstruction.py'):
     sys.argv.extend(['--fluid_render_mode', 'both', '--rtx_quality', '2'])
 else:

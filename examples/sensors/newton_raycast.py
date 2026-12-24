@@ -10,13 +10,14 @@ tracks falling boxes and a kinematic bar while Newton refits its BVH.
 
 .. code-block:: bash
 
-    uvx isaaclab example newton-raycast --scene moving-geometry
+    uvx isaaclab example newton-raycast --scene moving-geometry --viz newton
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+from types import SimpleNamespace
 from typing import Any
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -261,13 +262,13 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, sce
 def main() -> None:
     """Launch the selected Newton ray-cast scene."""
     sim_cfg = sim_utils.SimulationCfg(dt=1 / 100, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
-    with launch_simulation(sim_cfg, args_cli):
+    scene_type = HeightfieldSceneCfg if args_cli.scene == "heightfield" else MovingGeometrySceneCfg
+    scene_cfg = scene_type(num_envs=1, env_spacing=1.0)
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         if args_cli.scene == "heightfield":
-            scene_cfg = HeightfieldSceneCfg(num_envs=1, env_spacing=1.0)
             sim.set_camera_view(eye=[7.0, 7.0, 5.0], target=[0.0, 0.0, 0.0])
         else:
-            scene_cfg = MovingGeometrySceneCfg(num_envs=1, env_spacing=1.0)
             sim.set_camera_view(eye=[6.0, 6.0, 4.5], target=[0.0, 0.0, 1.0])
         scene = InteractiveScene(scene_cfg, sim)
         sim.reset()

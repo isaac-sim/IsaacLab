@@ -147,7 +147,7 @@ parser.add_argument(
     help="SimReady catch-bowl USD used for both visualization and fluid collisions.",
 )
 add_launcher_args(parser)
-parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl"], nargs=1, default=[])
+parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl"], default=[])
 args_cli = parser.parse_args()
 ROBOT_ENABLED = args_cli.robot == "rizon_sharpa"
 

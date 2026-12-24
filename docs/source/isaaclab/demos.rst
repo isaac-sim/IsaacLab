@@ -76,8 +76,8 @@ Demos run without a window by default. Pass ``--viz newton`` to open the Newton 
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
                data-demo-physics="newton_mjwarp"
-               data-demo-visualizers="newton,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
+               data-demo-visualizers="newton"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton"
                data-demo-extras="ovrtx"
                data-demo-description="Select H1 robots and control a trained rough-terrain policy with the keyboard and follow camera.">
          <img src="../../_static/demos/h1_locomotion.jpg" alt="H1 locomotion in Isaac Lab" loading="lazy">

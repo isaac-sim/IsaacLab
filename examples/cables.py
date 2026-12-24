@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import math
 import random
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -128,7 +129,7 @@ def main() -> None:
     """Launch and run the cable pile example."""
     sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = CablesSceneCfg(num_envs=1, env_spacing=0.0)
-    with launch_simulation(sim_cfg, args_cli) as physics_cfg:
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
         physics_cfg.solver_cfg.iterations = 20
         physics_cfg.num_substeps = 8
         sim = sim_utils.SimulationContext(sim_cfg)

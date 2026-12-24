@@ -26,6 +26,7 @@ tactile sensing with the GelSight finger setup.
 import argparse
 import math
 import os
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -366,31 +367,22 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 def main() -> None:
     """Run the tactile-sensor example."""
     sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
-    with launch_simulation(sim_cfg, args_cli) as physics_cfg:
+    scene_types = {"cube": CubeTactileSceneCfg, "nut": NutTactileSceneCfg, "none": TactileSensorsSceneCfg}
+    scene_cfg = scene_types[args_cli.contact_object_type](num_envs=args_cli.num_envs, env_spacing=0.2)
+    if args_cli.contact_object_type == "cube":
+        # Shape prims cannot provide the SDF collision mesh required by the force field.
+        scene_cfg.tactile_sensor.enable_force_field = False
+    elif args_cli.contact_object_type == "none":
+        scene_cfg.tactile_sensor.contact_object_prim_path_expr = None
+        scene_cfg.tactile_sensor.debug_vis = True
+
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
         # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
         physics_cfg.gpu_collision_stack_size = 2**30
         sim = sim_utils.SimulationContext(sim_cfg)
 
         # Set main camera
         sim.set_camera_view(eye=(0.5, 0.6, 1.0), target=(-0.1, 0.1, 0.5))
-
-        # Create scene based on contact object type
-        if args_cli.contact_object_type == "cube":
-            scene_cfg = CubeTactileSceneCfg(num_envs=args_cli.num_envs, env_spacing=0.2)
-            # disabled force field for cube contact object because a SDF collision mesh cannot
-            # be created for the Shape Prims
-            scene_cfg.tactile_sensor.enable_force_field = False
-        elif args_cli.contact_object_type == "nut":
-            scene_cfg = NutTactileSceneCfg(num_envs=args_cli.num_envs, env_spacing=0.2)
-        elif args_cli.contact_object_type == "none":
-            scene_cfg = TactileSensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=0.2)
-            scene_cfg.tactile_sensor.contact_object_prim_path_expr = None
-            # this flag is to visualize the tactile sensor points
-            scene_cfg.tactile_sensor.debug_vis = True
-        else:
-            raise ValueError(
-                f"Invalid contact object type: '{args_cli.contact_object_type}'. Must be 'none', 'cube', or 'nut'."
-            )
 
         scene = instantiate(scene_cfg, sim)
 

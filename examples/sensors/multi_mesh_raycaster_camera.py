@@ -24,6 +24,7 @@
 
 import argparse
 import random
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import torch
@@ -269,12 +270,11 @@ def main() -> None:
     """Run the multi-mesh ray-caster camera example."""
 
     sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = RaycasterSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
-        # design scene
-        scene_cfg = RaycasterSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
         scene = instantiate(scene_cfg, sim)
 
         if args_cli.asset_type == "objects":

@@ -22,7 +22,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl", "newton_rtx"], nargs=1, default=[])
+parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl", "newton_rtx"], default=[])
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")

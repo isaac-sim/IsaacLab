@@ -11,7 +11,7 @@ impulses back into the rigid-body solver.
 
 .. code-block:: bash
 
-    uvx isaaclab example mpm-two-way-coupling
+    uvx isaaclab example mpm-two-way-coupling --viz newton
 
 The spheres roll through three V-shaped chutes into the bath. Right-click and
 drag any sphere to apply an interactive force.
@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
@@ -306,12 +307,13 @@ def run_simulator(sim, scene) -> None:
 def main() -> None:
     """Launch the two-way rigid-MPM coupling example."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = create_scene_cfg()
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
-        scene = InteractiveScene(create_scene_cfg(), sim)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         sand = scene["sand"]
         particle_count = sand.num_instances * sand.particles_per_object
@@ -319,7 +321,6 @@ def main() -> None:
             f"[INFO]: Isaac Lab Newton two-way MPM example ready. Spawned {particle_count} particles.",
             flush=True,
         )
-        print("[INFO]: Right-click and drag any sphere in the Newton viewer.", flush=True)
         run_simulator(sim, scene)
 
 

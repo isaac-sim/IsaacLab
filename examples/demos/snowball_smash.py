@@ -19,6 +19,7 @@ Use ``--grid_type fixed`` to compare against the larger fixed-grid fallback.
 from __future__ import annotations
 
 import argparse
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -338,12 +339,13 @@ def run_simulator(sim, scene) -> None:
 def main() -> None:
     """Set up and run the Newton MPM snowball-smash demo."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = create_scene_cfg()
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg(), sim)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
 

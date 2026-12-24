@@ -7,6 +7,7 @@
 
 import argparse
 from contextlib import closing
+from types import SimpleNamespace
 
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -82,7 +83,7 @@ def step_scene(sim: sim_utils.SimulationContext, scene: InteractiveScene, steps:
         scene.update(dt)
 
 
-def run_example(sim: sim_utils.SimulationContext) -> None:
+def run_example(sim: sim_utils.SimulationContext, scene_cfg: ConveyorSceneCfg) -> None:
     """Convey, pick up, and release the parcel."""
     cfg = ConveyorCfg(
         surface_specs=(ConveyorSurfaceCfg("{ENV_REGEX_NS}/Belt", velocity=0.20),),
@@ -90,7 +91,7 @@ def run_example(sim: sim_utils.SimulationContext) -> None:
         body_count_per_env=1,
         startup_duration_s=0.25,
     )
-    with closing(InteractiveScene(ConveyorSceneCfg(num_envs=1, env_spacing=1.0), sim)) as scene:
+    with closing(InteractiveScene(scene_cfg, sim)) as scene:
         with closing(Conveyor(cfg, num_envs=scene.num_envs, sim=sim)) as conveyor:
             sim.reset()
             parcel, tool, suction = scene["parcel"], scene["tool"], scene["suction"]
@@ -145,9 +146,13 @@ def main() -> None:
             use_cuda_graph=False,
         ),
     )
-    with launch_simulation(cfg, args), sim_utils.build_simulation_context(sim_cfg=cfg) as sim:
+    scene_cfg = ConveyorSceneCfg(num_envs=1, env_spacing=1.0)
+    with (
+        launch_simulation(SimpleNamespace(sim=cfg, scene=scene_cfg), args),
+        sim_utils.build_simulation_context(sim_cfg=cfg) as sim,
+    ):
         sim.set_camera_view(eye=(1.1, -0.9, 0.65), target=(0.0, 0.0, 0.06))
-        run_example(sim)
+        run_example(sim, scene_cfg)
 
 
 if __name__ == "__main__":
