@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import socket
+import time
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,9 +26,11 @@ from newton.viewer import ViewerViser
 
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sim import SimulationContext
+from isaaclab.utils.images import resolve_display_channels
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
-from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg
+from isaaclab.visualizers.image_view import ImageView
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg, PerspectiveCameraCfg
 
 from isaaclab_visualizers.lidar_points import sync_lidar_hits
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
@@ -74,6 +77,9 @@ _BACKEND_DISPLAY_NAMES = {
     "ovphysx": "OVPhysX",
     "newton": "Newton MJWarp",
 }
+
+_CAMERA_PANEL_PERIOD = 0.1
+"""Minimum wall-clock time between camera panel updates [s]."""
 
 
 class NewtonViewerViser(ViewerViser):
@@ -289,6 +295,9 @@ class ViserVisualizer(BaseVisualizer):
         self._pending_camera_pose: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
         self._warned_marker_render_failure = False
         self._logged_lidar_names: list[str] = []
+        self._camera_views: dict[str, ImageView] = {}
+        self._camera_env_idx = 0
+        self._camera_panel_time = -math.inf
         self._paused_rendering = False
         self._paused_simulation = False
 
@@ -339,8 +348,10 @@ class ViserVisualizer(BaseVisualizer):
         self._geometry_change_version = self.backend.geometry_change_version
         self._viewer.show_particles = self.cfg.backend.show_particles
         self._viewer.show_lidar_hits = self.cfg.backend.show_lidar_hits
+        self._create_camera_views()
         # set_model() clears model-dependent GUI elements; build the sidebar afterwards.
         self._setup_isaaclab_sidebar(self._viewer._server)
+        self._setup_camera_panel()
         self._viewer.set_visible_worlds(self._env_ids)
         # Preserve simulation world positions rather than adding viewer-side offsets.
         self._viewer.set_world_offsets((0.0, 0.0, 0.0))
@@ -410,6 +421,7 @@ class ViserVisualizer(BaseVisualizer):
                 if self.cfg.enable_markers:
                     self._render_markers(self.backend.model.num_envs)
                 self._log_lidar_hits()
+                self._update_camera_panel()
             self._render_live_plots()
             self._push_streaming_frame()
         finally:
@@ -427,6 +439,59 @@ class ViserVisualizer(BaseVisualizer):
         # Letterbox to 16:9 so the composite isn't stretched when Viser fills
         # the browser canvas.  Black bars are added on whichever axis needs it.
         self._viewer._server.scene.set_background_image(_letterbox_16_9(composite), format="jpeg")
+
+    # ------------------------------------------------------------------
+    # Camera panel
+    # ------------------------------------------------------------------
+
+    def _create_camera_views(self) -> None:
+        """Bind an image view to each scene camera the sidebar can show next to the 3D scene."""
+        if self.cfg.streaming_view:  # the streaming composite already fills the window
+            return
+        self._camera_env_idx = self._env_ids[0] if self._env_ids else 0
+        for name, camera in self._sim.get_scene_data_provider().get_camera_sensors().items():
+            channels = resolve_display_channels(self.cfg.streaming_gt_types, camera.cfg.data_types)
+            if channels:
+                view_cfg = ImageViewCfg(
+                    source=camera.cfg.prim_path,
+                    channels=channels,
+                    depth_range=(self.cfg.streaming_depth_min, self.cfg.streaming_depth_max),
+                )
+                self._camera_views[name] = ImageView(view_cfg, camera=camera)
+
+    def _setup_camera_panel(self) -> None:
+        """List the scene cameras in Newton's image panel, with an environment selector.
+
+        Relies on private ViewerViser attributes (_qualify, _register_image_name, _image_folder,
+        _selected_image_name) so that only the selected camera is read.
+        """
+        if not self._camera_views:
+            return
+        for name in self._camera_views:
+            self._viewer._register_image_name(self._viewer._qualify(name))
+        self._viewer._image_folder.order = 0.0  # above the display options, so the image is visible without scrolling
+        num_envs = max(view.camera.num_instances for view in self._camera_views.values())
+        if num_envs > 1:
+            with self._viewer._image_folder:
+                env_input = self._viewer._server.gui.add_number(
+                    "Environment", initial_value=self._camera_env_idx, min=0, max=num_envs - 1, step=1
+                )
+
+            @env_input.on_update
+            def _(event):
+                self._camera_env_idx = int(event.target.value)
+
+    def _update_camera_panel(self) -> None:
+        """Push the selected camera's image to the sidebar, leaving the other cameras unread."""
+        now = time.monotonic()
+        if now - self._camera_panel_time < _CAMERA_PANEL_PERIOD:
+            return
+        for name, view in self._camera_views.items():
+            if self._viewer._qualify(name) == self._viewer._selected_image_name:
+                self._camera_panel_time = now
+                view.cfg.envs = (min(self._camera_env_idx, view.camera.num_instances - 1),)
+                self._viewer.log_image(name, view.read_rgb(self._sim.get_physics_step_count()))
+                return
 
     def _log_lidar_hits(self) -> None:
         """Log lidar hits into the Viser scene when the overlay is enabled."""
@@ -460,6 +525,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer.set_model(backend.model)
         self._geometry_change_version = backend.geometry_change_version
         self._setup_isaaclab_sidebar(self._viewer._server)
+        self._setup_camera_panel()
         self._viewer.set_visible_worlds(self._env_ids)
         self._viewer.set_world_offsets((0.0, 0.0, 0.0))
 
@@ -483,6 +549,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer = None
         self._is_initialized = False
         self.backend = self._transform_mapping = None
+        self._camera_views.clear()
         super().close()
         self._pending_camera_pose = None
 

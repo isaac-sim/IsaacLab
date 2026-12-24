@@ -238,7 +238,7 @@ class VisualizerCfg:
     frames an environment or follows an asset, and SceneCameraCfg refers to an existing scene sensor.
     Newton GL and RTX display the first source and offer a dropdown for switching sources. Newton GL adds a free
     view in front of a leading TrackingCameraCfg and shows that one first.
-    Rerun and Viser display the first scene source in their camera panel.
+    Rerun and Viser display the first scene source in place of the 3D scene.
     None uses eye/lookat/focal_length and the streaming settings below.
     Every explicit scene source must provide all requested streaming_gt_types channels.
     """

@@ -21,6 +21,8 @@ from isaaclab_visualizers.viser.viser_visualizer import NewtonViewerViser
 from newton.viewer import ViewerRerun
 
 from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers.image_view import ImageView
+from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 
 def test_viser_missing_dependency_propagates_import_error(monkeypatch):
@@ -142,3 +144,45 @@ def test_viser_visualizer_set_camera_view():
     for client in clients.values():
         assert client.camera.position == (7.0, 8.0, 9.0)
         assert client.camera.look_at == (1.0, 2.0, 3.0)
+
+
+def test_viser_camera_panel_shows_selected_camera_and_environment():
+    """The sidebar reads only the selected camera, and survives a model reload."""
+    pytest.importorskip("viser")
+    cfg = VisualizerCfg(backend=ViserBackendCfg())
+    visualizer = cfg.backend.class_type(cfg)
+    visualizer._sim = SimpleNamespace(get_physics_step_count=lambda: 1)
+    for index, name in enumerate(("front", "wrist")):
+        # Each environment has its own gray level.
+        pixels = np.full((2, 4, 6, 3), 100 * index, dtype=np.uint8)
+        pixels[1] += 50
+        camera = SimpleNamespace(
+            cfg=SimpleNamespace(data_types=["rgb"]),
+            num_instances=2,
+            data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=wp.array(pixels, device="cpu"))}),
+        )
+        visualizer._camera_views[name] = ImageView(ImageViewCfg(source=name), camera=camera)
+    viewer = visualizer._viewer = NewtonViewerViser(port=0, verbose=False)
+    try:
+        for _ in range(2):  # clearing the model removes the panel, which is then set up again
+            viewer.clear_model()
+            visualizer._setup_camera_panel()
+            names = viewer._image_selector.options
+            assert len(names) == 2
+
+            visualizer._camera_env_idx = 0
+            visualizer._camera_panel_time = -np.inf
+            visualizer._update_camera_panel()
+            assert (viewer._image_handle.image == 0).all()
+
+            viewer._selected_image_name = names[1]
+            visualizer._camera_env_idx = 1
+            visualizer._camera_views["front"].camera.data = None  # an unselected camera is not read
+            visualizer._camera_panel_time = -np.inf
+            visualizer._update_camera_panel()
+            assert (viewer._image_handle.image == 150).all()
+            visualizer._camera_views["front"].camera.data = SimpleNamespace(
+                output={"rgb": SimpleNamespace(warp=wp.zeros((2, 4, 6, 3), dtype=wp.uint8, device="cpu"))}
+            )
+    finally:
+        viewer.close()
