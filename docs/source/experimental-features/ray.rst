@@ -113,7 +113,7 @@ Then, run the following steps to start a tuning run.
 
       .. code-block:: bash
 
-        # Build the base image, but we don't need to run it
+        # Build the Isaac Lab image, but we don't need to run it
         python3 docker/container.py start && python3 docker/container.py stop
         # Build the tuning image with extra deps
         docker build -t isaacray -f scripts/reinforcement_learning/ray/cluster_configs/Dockerfile .
@@ -249,7 +249,7 @@ Google Cloud is currently the only platform tested, although
 any cloud provider should work if one configures the following.
 
 - An container registry (NGC, GCS artifact registry, AWS ECR, etc) with
-  an Isaac Lab image configured to support Ray. See ``cluster_configs/Dockerfile`` to see how to modify the ``isaac-lab-base``
+  an Isaac Lab image configured to support Ray. See ``cluster_configs/Dockerfile`` to see how to modify the ``isaac-lab-kitless``
   container for Ray compatibility. Ray uses the image's uv environment, and ``nvidia-smi``
   should work within the container. Be careful with the setup here as
   paths need to be configured correctly for everything to work. It's likely that

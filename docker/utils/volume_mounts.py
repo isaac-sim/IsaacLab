@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -30,17 +29,7 @@ import yaml
 DEFAULT_COMPOSE = Path(__file__).resolve().parents[1] / "docker-compose.yaml"
 
 # Top-level Compose extension field holding the default shared volume list.
-_DEFAULT_VOLUMES_KEY = "x-default-isaac-lab-volumes"
-_COMPOSE_DEFAULT_VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}")
-
-
-def _expand_compose_variables(value: str) -> str:
-    """Expand environment variables, including Compose ``${VAR:-default}`` expressions."""
-
-    def replace_default(match: re.Match[str]) -> str:
-        return os.environ.get(match.group(1)) or match.group(2)
-
-    return os.path.expandvars(_COMPOSE_DEFAULT_VARIABLE_PATTERN.sub(replace_default, value))
+_DEFAULT_VOLUMES_KEY = "x-kitless-isaac-lab-volumes"
 
 
 def named_volume_targets(
@@ -63,8 +52,8 @@ def named_volume_targets(
 def resolved_targets(
     compose_path: str | os.PathLike[str] = DEFAULT_COMPOSE, volumes_key: str = _DEFAULT_VOLUMES_KEY
 ) -> list[str]:
-    """Like :func:`named_volume_targets` but with Compose variables expanded from the environment."""
-    return [_expand_compose_variables(t).rstrip("/") for t in named_volume_targets(compose_path, volumes_key)]
+    """Like :func:`named_volume_targets` but with variables expanded from the environment."""
+    return [os.path.expandvars(t).rstrip("/") for t in named_volume_targets(compose_path, volumes_key)]
 
 
 def main() -> int:

@@ -9,9 +9,9 @@ ECR is also used as the BuildKit layer cache.
 - uses: ./.github/actions/ecr-build-push-pull
   with:
     image-tag: ${{ env.DOCKER_IMAGE_TAG }}
-    isaacsim-base-image: nvcr.io/nvidia/isaac-sim
-    isaacsim-version: 6.3.0
-    dockerfile-path: docker/Dockerfile.base
+    isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
+    isaacsim-version: 24.04
+    dockerfile-path: docker/Dockerfile.kitless
     cache-tag: cache-base
     ecr-url: (optional, complete url for ECR storage)
 ```

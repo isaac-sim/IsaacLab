@@ -16,8 +16,7 @@ inputs:
   isaacsim-base-image:
     description: >
       Base image repository. Dockerfile.kitless and Dockerfile.curobo use the repository
-      and tag together as BASE_IMAGE_ARG. Dockerfile.base uses ISAACSIM_BASE_IMAGE_ARG
-      and ISAACSIM_VERSION_ARG separately.
+      and tag together as BASE_IMAGE_ARG.
     default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:

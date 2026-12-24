@@ -46,7 +46,7 @@ status-check rules that reference them.
 - `test-contrib-environments` (`continue-on-error: true`) runs contributed-environment smoke tests (`test_contrib_environments_kitless.py`), Newton video recording (`test_video_recording.py`) and G1 LeRobot H.264 conversion (`test_convert_dataset.py`), `warm-warp-cache` includes `test_environment_determinism.py`, and `isaaclab_visualizers` runs rendering-architecture and golden-image helper tests alongside the standalone visualizer suite.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
 - The `*_kitless*` test files and internal `kitless` job, container, test-subset, and cache names remain until follow-up cleanup changes.
-- `Build Base Docker Image` retains its required check name but builds `kitless`. The license workflow still validates `Dockerfile.base` and its image invariants separately.
+- `Build Base Docker Image` retains its required check name but builds `kitless`.
 - `main` publishes only the `kitless` image. Release branches publish both `kitless` and `base`.
 
 Temporary minimal `if: false` stubs remain only for retired checks still listed in repository ruleset `16056339`:

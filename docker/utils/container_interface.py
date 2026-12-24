@@ -20,7 +20,7 @@ class ContainerInterface:
     def __init__(
         self,
         context_dir: Path,
-        profile: str = "base",
+        profile: str = "kitless",
         yamls: list[str] | None = None,
         envs: list[str] | None = None,
         statefile: StateFile | None = None,
@@ -32,7 +32,7 @@ class ContainerInterface:
             context_dir:
                 The context directory for Docker operations.
             profile:
-                The profile name for the container. Defaults to "base".
+                The profile name for the container. Defaults to "kitless".
             yamls:
                 A list of yaml files to extend ``docker-compose.yaml`` settings. These are extended in the order
                 they are provided. Defaults to None, in which case no additional yaml files are added.
@@ -47,8 +47,9 @@ class ContainerInterface:
             suffix:
                 Optional docker image and container name suffix.  Defaults to None, in which case, the docker name
                 suffix is set to the empty string. A hyphen is inserted in between the profile and the suffix if
-                the suffix is a nonempty string.  For example, if "base" is passed to profile, and "custom" is
-                passed to suffix, then the produced docker image and container will be named ``isaac-lab-base-custom``.
+                the suffix is a nonempty string.  For example, if "kitless" is passed to profile, and "custom" is
+                passed to suffix, then the produced docker image and container will be named
+                ``isaac-lab-kitless-custom``.
         """
         # set the context directory
         self.context_dir = context_dir
@@ -63,9 +64,9 @@ class ContainerInterface:
         # set the profile and container name
         self.profile = profile
         if self.profile == "isaaclab":
-            # Silently correct from isaaclab to base, because isaaclab is a commonly passed arg
+            # Silently correct from isaaclab to kitless, because isaaclab is a commonly passed arg
             # but not a real profile
-            self.profile = "base"
+            self.profile = "kitless"
 
         # set the docker image and container name suffix
         if suffix is None or suffix == "":
@@ -76,7 +77,6 @@ class ContainerInterface:
             self.suffix = f"-{suffix}"
 
         # set names for easier reference
-        self.base_service_name = "isaac-lab-base"
         self.service_name = f"isaac-lab-{self.profile}"
         self.container_name = f"{self.service_name}{self.suffix}"
         self.image_name = f"{self.service_name}{self.suffix}:latest"
@@ -90,11 +90,6 @@ class ContainerInterface:
         self._resolve_image_extension(yamls, envs)
         # load the environment variables from the .env files
         self._parse_dot_vars()
-
-    @property
-    def requires_base_image(self) -> bool:
-        """Whether the selected profile extends the Isaac Sim-based base image."""
-        return self.profile not in {"base", "kitless"}
 
     def print_info(self):
         """Print the container interface information."""
@@ -172,36 +167,18 @@ class ContainerInterface:
         Args:
             pull: Whether to pull updated parent images before building. Defaults to False.
         """
-        # Base-derived profiles must build their parent image first. Standalone
-        # profiles, such as kitless, build only their selected service.
-        if self.profile == "base" or self.requires_base_image:
-            print("[INFO] Building the docker image for the profile 'base'...\n")
-            cmd = (
-                ["docker", "compose"]
-                + ["--file", "docker-compose.yaml"]
-                + ["--profile", "base"]
-                + ["--env-file", ".env.base"]
-                + ["build"]
-                + (["--pull"] if pull else [])
-                + [self.base_service_name]
-            )
-            self._run_docker_command(cmd, "build the docker image for the profile 'base'")
-            print("[INFO] Finished building the docker image for the profile 'base'.\n")
-
-        # build the image for the profile
-        if self.profile != "base":
-            print(f"[INFO] Building the docker image for the profile '{self.profile}'...\n")
-            cmd = (
-                ["docker", "compose"]
-                + self.add_yamls
-                + self.add_profiles
-                + self.add_env_files
-                + ["build"]
-                + (["--pull"] if pull else [])
-                + [self.service_name]
-            )
-            self._run_docker_command(cmd, f"build the docker image for the profile '{self.profile}'")
-            print(f"[INFO] Finished building the docker image for the profile '{self.profile}'.\n")
+        print(f"[INFO] Building the docker image for the profile '{self.profile}'...\n")
+        cmd = (
+            ["docker", "compose"]
+            + self.add_yamls
+            + self.add_profiles
+            + self.add_env_files
+            + ["build"]
+            + (["--pull"] if pull else [])
+            + [self.service_name]
+        )
+        self._run_docker_command(cmd, f"build the docker image for the profile '{self.profile}'")
+        print(f"[INFO] Finished building the docker image for the profile '{self.profile}'.\n")
 
     def start(self):
         """Build and start the Docker container using the Docker compose command.
@@ -243,18 +220,6 @@ class ContainerInterface:
         if not container_history_file.exists():
             # Create the file with sticky bit on the group
             container_history_file.touch(mode=0o2644, exist_ok=True)
-
-        # Build the parent image before starting a base-derived profile. Compose
-        # builds base and standalone profiles directly during ``up --build``.
-        if self.requires_base_image:
-            cmd = (
-                ["docker", "compose"]
-                + ["--file", "docker-compose.yaml"]
-                + ["--profile", "base"]
-                + ["--env-file", ".env.base"]
-                + ["build", self.base_service_name]
-            )
-            self._run_docker_command(cmd, "build the docker image for the profile 'base'")
 
         # start the container and build the image if not available
         cmd = (
@@ -419,14 +384,7 @@ class ContainerInterface:
         self.add_yamls = ["--file", "docker-compose.yaml"]
         self.add_profiles = ["--profile", f"{self.profile}"]
 
-        # Base-derived profiles inherit the base environment. Standalone
-        # profiles must not load Isaac Sim-specific base settings.
-        if self.profile == "kitless":
-            self.add_env_files = ["--env-file", ".env.kitless"]
-        else:
-            self.add_env_files = ["--env-file", ".env.base"]
-            if self.profile != "base":
-                self.add_env_files += ["--env-file", f".env.{self.profile}"]
+        self.add_env_files = ["--env-file", f".env.{self.profile}"]
 
         # extend the env file based on the passed envs
         if envs is not None:

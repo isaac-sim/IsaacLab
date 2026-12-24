@@ -19,7 +19,7 @@ pytestmark = pytest.mark.kitless
     "argv, expected",
     [
         # positional profile, unchanged from before the option existed
-        ("start", ("start", "base", None)),
+        ("start", ("start", "kitless", None)),
         ("start kitless --suffix custom", ("start", "kitless", "custom")),
         # option before the command, so only the command changes between calls
         ("-p kitless build", ("build", "kitless", None)),
@@ -38,8 +38,8 @@ def test_profile_is_accepted_positionally_or_as_an_option(argv: str, expected, m
 @pytest.mark.parametrize(
     "argv",
     [
-        "-p kitless start base",  # option and positional disagree
-        "-p kitless start -p base",  # option before and after the command disagree
+        "-p kitless start other",  # option and positional disagree
+        "-p kitless start -p other",  # option before and after the command disagree
     ],
 )
 def test_conflicting_profiles_are_rejected(argv: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture):
@@ -50,6 +50,15 @@ def test_conflicting_profiles_are_rejected(argv: str, monkeypatch: pytest.Monkey
 
     assert exc_info.value.code == 2
     assert "conflicting profiles" in capsys.readouterr().err
+
+
+def test_removed_base_profile_points_to_kitless(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture):
+    monkeypatch.setattr("sys.argv", ["container.py", "start", "base"])
+
+    with pytest.raises(SystemExit):
+        container_cli.parse_cli_args()
+
+    assert "use 'kitless'" in capsys.readouterr().err
 
 
 X11_OVERLAY = (["x11.yaml"], {"DISPLAY": ":1"})

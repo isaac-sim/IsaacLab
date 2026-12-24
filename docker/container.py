@@ -36,7 +36,7 @@ def parse_cli_args() -> argparse.Namespace:
         "--profile",
         dest="profile_before",
         default=None,
-        help="Container profile, as an alternative to the positional argument. Examples: 'base' or 'kitless'.",
+        help="Container profile, as an alternative to the positional argument. Example: 'kitless'.",
     )
 
     # We have to create separate parent parsers for common options to our subparsers
@@ -45,7 +45,7 @@ def parse_cli_args() -> argparse.Namespace:
         "profile",
         nargs="?",
         default=None,
-        help="Optional container profile specification. Defaults to 'base'. Examples: 'base' or 'kitless'.",
+        help="Optional container profile specification. Defaults to 'kitless'. Example: 'kitless'.",
     )
     parent_parser.add_argument(
         "-p",
@@ -79,8 +79,9 @@ def parse_cli_args() -> argparse.Namespace:
         help=(
             "Optional docker image and container name suffix.  Defaults to None, in which case, the docker name"
             " suffix is set to the empty string. A hyphen is inserted in between the profile and the suffix if"
-            ' the suffix is a nonempty string.  For example, if "base" is passed to profile, and "custom" is'
-            " passed to suffix, then the produced docker image and container will be named ``isaac-lab-base-custom``."
+            ' the suffix is a nonempty string.  For example, if "kitless" is passed to profile, and "custom" is'
+            " passed to suffix, then the produced docker image and container will be named"
+            " ``isaac-lab-kitless-custom``."
         ),
     )
     parent_parser.add_argument(
@@ -133,7 +134,12 @@ def parse_cli_args() -> argparse.Namespace:
     given = {p for p in (args.profile, args.profile_before, args.profile_after) if p is not None}
     if len(given) > 1:
         parser.error(f"conflicting profiles: {', '.join(sorted(given))}")
-    args.profile = given.pop() if given else "base"
+    args.profile = given.pop() if given else "kitless"
+    if args.profile == "base":
+        parser.error(
+            "the 'base' profile was removed together with Isaac Sim; use 'kitless'."
+            " Remove an existing container with 'docker rm --force isaac-lab-base'."
+        )
 
     return args
 

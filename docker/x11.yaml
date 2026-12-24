@@ -24,10 +24,6 @@ x-x11-forwarding: &x11-forwarding
     read_only: true
 
 services:
-  isaac-lab-base:
-    <<: *x11-forwarding
-
-  # Kit-less has no Kit, but it ships Newton's interactive viewer, so `--viz
-  # newton` needs a display here too.
+  # The image ships Newton's interactive viewer, so `--viz newton` needs a display.
   isaac-lab-kitless:
     <<: *x11-forwarding

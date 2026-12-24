@@ -32,7 +32,7 @@ services:
               count: all
               capabilities: [ gpu ]
 
-  isaac-lab-base:
+  isaac-lab-kitless:
     environment:
       - XDG_RUNTIME_DIR=/openxr/run
       - XR_RUNTIME_JSON=/openxr/share/openxr/1/openxr_cloudxr.json

@@ -121,7 +121,6 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
 
 
 NONROOT_VOLUME_DOCKERFILES = {
-    "Dockerfile.base": "x-default-isaac-lab-volumes",
     "Dockerfile.curobo": "x-kitless-isaac-lab-volumes",
     "Dockerfile.kitless": "x-kitless-isaac-lab-volumes",
 }
@@ -137,22 +136,20 @@ def test_compose_volume_targets_parse(monkeypatch):
 
     assert targets, "no named-volume targets parsed from docker-compose.yaml"
     for required in (
-        "${DOCKER_ISAACSIM_ROOT_PATH:-/isaac-sim}/kit/cache",
         "${DOCKER_ISAACLAB_PATH}/logs",
         "${DOCKER_ISAACLAB_PATH}/data_storage",
         "${DOCKER_ISAACLAB_PATH}/docs/_build",
     ):
         assert required in targets, f"{required} missing from parsed volume targets: {targets}"
 
-    monkeypatch.setenv("DOCKER_ISAACSIM_ROOT_PATH", "/isaac-sim")
     monkeypatch.setenv("DOCKER_ISAACLAB_PATH", "/workspace/isaaclab")
-    monkeypatch.setenv("DOCKER_USER_HOME", "/root")
+    monkeypatch.setenv("DOCKER_USER_HOME", "/home/isaaclab")
 
     resolved = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml")
 
     assert resolved, "no resolved targets"
     assert all(p.startswith("/") and "$" not in p for p in resolved), resolved
-    assert "/isaac-sim/kit/cache" in resolved
+    assert "/home/isaaclab/.cache/warp" in resolved
     assert "/workspace/isaaclab/logs" in resolved
 
 
@@ -169,15 +166,4 @@ def test_dockerfile_prepares_volume_mounts_from_compose(dockerfile_name: str, vo
     assert "set -o pipefail" in text
     assert "docker/utils/volume_mounts.py" in text
     assert "chown -R isaaclab:isaaclab ${dirs}" in text
-    if volumes_key != "x-default-isaac-lab-volumes":
-        assert f"--volumes_key {volumes_key}" in text
-
-
-def test_base_dockerfile_configures_writable_omnihub():
-    """OmniHub can start and write its cache as the Isaac Sim base image's runtime user."""
-    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
-
-    chown_block = re.search(r"chown -R isaaclab:isaaclab((?:\s*\\\s*\S+)+)", dockerfile_text)
-    assert chown_block, "Dockerfile.base has no 'chown -R isaaclab:isaaclab' block"
-    assert "/var/cache/hub" in chown_block.group(1)
-    assert re.search(r"^ENV HUB__ARGS__DETECT_ONLY=false$", dockerfile_text, re.MULTILINE)
+    assert f"--volumes_key {volumes_key}" in text

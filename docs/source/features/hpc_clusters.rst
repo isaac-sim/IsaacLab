@@ -57,21 +57,22 @@ documented inline in the file:
 A few constraints are worth calling out:
 
 * ``CLUSTER_ISAAC_SIM_CACHE_DIR`` must end in ``docker-isaac-sim``. It is copied to the compute node
-  and mounted into the singularity container, which speeds up simulation startup.
+  and its ``home`` directory becomes the home of the singularity container, so the rendering and Warp
+  caches persist between jobs.
 * ``CLUSTER_ISAACLAB_DIR`` must end in ``isaaclab``. On submission, the latest local changes are
   copied to ``${CLUSTER_ISAACLAB_DIR}_${datetime}``, so several jobs can run different code versions
   at once. Logs are written back to the permanent ``CLUSTER_ISAACLAB_DIR``.
 * ``REMOVE_CODE_COPY_AFTER_JOB`` deletes only that code copy, never the logs. Enable it to save disk
   space on the cluster.
 
-When a ``job`` is submitted, it will also use variables defined in ``docker/.env.base``, though these
+When a ``job`` is submitted, it will also use variables defined in ``docker/.env.kitless``, though these
 should be correct by default.
 
 Exporting the Apptainer image
 -----------------------------
 
 Export and upload the image before your first job, then repeat this step whenever
-the Docker image changes, such as after an Isaac Sim or dependency update.
+the Docker image changes, such as after a dependency update.
 
 To export to a singularity image, execute the following command:
 
@@ -84,7 +85,7 @@ upload it to the defined location on the cluster. It requires that you have prev
 built the image with the ``container.py`` interface. Be aware that creating the singularity
 image can take a while.
 ``[profile]`` is an optional argument that specifies the container profile to be used. If no profile is
-specified, the default profile ``base`` will be used.
+specified, the default profile ``kitless`` will be used.
 
 .. note::
   By default, the singularity image is created without root access by providing the ``--fakeroot`` flag to
@@ -154,7 +155,7 @@ your Python executable's output is stored under ``isaaclab/logs`` as this direct
 node and ``CLUSTER_ISAACLAB_DIR``.
 
 ``[profile]`` is an optional argument that specifies which singularity image corresponding to the  container profile
-will be used. If no profile is specified, the default profile ``base`` will be used. The profile has be defined
+will be used. If no profile is specified, the default profile ``kitless`` will be used. The profile has be defined
 directly after the ``job`` command. All other arguments are passed to the Python executable. If no profile is
 defined, all arguments are passed to the Python executable.
 

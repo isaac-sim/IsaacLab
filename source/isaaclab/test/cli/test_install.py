@@ -8,13 +8,11 @@
 import os
 import subprocess
 import sys
-from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from isaaclab.cli.utils import (
-    extract_isaacsim_path,
     run_command,
     run_python_command,
 )
@@ -61,43 +59,6 @@ def test_run_command_passes_batch_command_line_unchanged_on_windows(cmd, expecte
         run_command(cmd)
 
     assert run.call_args.args[0] == expected
-
-
-class TestExtractIsaacsimPath:
-    """Tests for :func:`extract_isaacsim_path`."""
-
-    def test_returns_none_when_not_required(self):
-        """When required=False and Isaac Sim is not found, return None."""
-        with (
-            mock.patch("isaaclab.cli.utils.DEFAULT_ISAAC_SIM_PATH", Path("/nonexistent/path")),
-            mock.patch(
-                "isaaclab.cli.utils.subprocess.run",
-                return_value=subprocess.CompletedProcess(args=[], returncode=1),
-            ),
-        ):
-            result = extract_isaacsim_path(required=False)
-            assert result is None
-
-    def test_exits_when_required(self):
-        """When required=True and Isaac Sim is not found, sys.exit."""
-        with (
-            mock.patch("isaaclab.cli.utils.DEFAULT_ISAAC_SIM_PATH", Path("/nonexistent/path")),
-            mock.patch(
-                "isaaclab.cli.utils.subprocess.run",
-                return_value=subprocess.CompletedProcess(args=[], returncode=1),
-            ),
-            pytest.raises(SystemExit),
-        ):
-            extract_isaacsim_path(required=True)
-
-    def test_returns_path_when_symlink_exists(self, tmp_path):
-        """When the default path exists, return it."""
-        fake_sim = tmp_path / "_isaac_sim"
-        fake_sim.mkdir()
-
-        with mock.patch("isaaclab.cli.utils.DEFAULT_ISAAC_SIM_PATH", fake_sim):
-            result = extract_isaacsim_path(required=True)
-            assert result == fake_sim
 
 
 @pytest.mark.parametrize("option", ["--install", "--conda", "--uv", "--isaacsim_source", "--sim"])

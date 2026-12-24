@@ -53,8 +53,8 @@ def start_stop_docker(profile, suffix):
 @pytest.mark.parametrize(
     "profile,suffix",
     [
-        ("base", ""),
-        ("base", "test"),
+        ("kitless", ""),
+        ("kitless", "test"),
     ],
 )
 def test_docker_profiles(profile, suffix):

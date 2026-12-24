@@ -22,18 +22,6 @@ REPO_ROOT = DOCKER_DIR.parent
 @pytest.fixture
 def container_context(tmp_path: Path) -> Path:
     """Create the profile environment files needed by the container interface."""
-    (tmp_path / ".env.base").write_text(
-        "\n".join(
-            (
-                "ISAACSIM_BASE_IMAGE=nvcr.io/nvidia/isaac-sim",
-                "ISAACSIM_VERSION=6.3.0",
-                "DOCKER_ISAACSIM_ROOT_PATH=/isaac-sim",
-                "DOCKER_ISAACLAB_PATH=/workspace/isaaclab",
-                "DOCKER_USER_HOME=/root",
-            )
-        ),
-        encoding="utf-8",
-    )
     (tmp_path / ".env.kitless").write_text(
         "\n".join(
             (
@@ -58,36 +46,33 @@ def make_interface(container_context: Path) -> Callable[[str], ContainerInterfac
     return _make
 
 
-@pytest.mark.parametrize(("profile", "pull"), [("base", False), ("kitless", True)])
-def test_build_uses_profile_dependency_chain(
+@pytest.mark.parametrize("pull", [False, True])
+def test_build_uses_profile_environment(
     make_interface: Callable[[str], ContainerInterface],
     monkeypatch: pytest.MonkeyPatch,
-    profile: str,
     pull: bool,
 ):
-    """Build the selected profile with its environment and optional parent refresh."""
+    """Build the profile with its environment and optional parent refresh."""
     run = MagicMock(return_value=Namespace(returncode=0))
     monkeypatch.setattr("docker.utils.container_interface.subprocess.run", run)
-    interface = make_interface(profile)
+    interface = make_interface("kitless")
 
     interface.build(pull=pull)
 
-    expected_env_files = ["--env-file", f".env.{profile}"]
+    expected_env_files = ["--env-file", ".env.kitless"]
     assert interface.add_env_files == expected_env_files
     assert [call.args[0] for call in run.call_args_list] == [
-        ["docker", "compose", "--file", "docker-compose.yaml", "--profile", profile]
+        ["docker", "compose", "--file", "docker-compose.yaml", "--profile", "kitless"]
         + expected_env_files
         + ["build"]
         + (["--pull"] if pull else [])
-        + [f"isaac-lab-{profile}"]
+        + ["isaac-lab-kitless"]
     ]
-    if profile == "kitless":
-        assert "ISAACSIM_BASE_IMAGE" not in interface.dot_vars
-        assert interface.dot_vars["DOCKER_USER_HOME"] == "/home/isaaclab"
+    assert interface.dot_vars["DOCKER_USER_HOME"] == "/home/isaaclab"
 
 
 @pytest.mark.parametrize("running", [[], ["isaac-lab-kitless"], ["isaac-lab-kitless-custom"]])
-def test_kitless_start_does_not_build_base_or_replace_another_suffix(
+def test_kitless_start_does_not_replace_another_suffix(
     make_interface: Callable[[str], ContainerInterface], monkeypatch: pytest.MonkeyPatch, running: list[str]
 ):
     """Starting kit-less invokes only its standalone Compose profile, and refuses while a container of the
@@ -158,7 +143,7 @@ def test_kitless_enter_and_stop_target_profile_container(
 
 @pytest.mark.parametrize(
     "containers",
-    [[], ["isaac-lab-kitless"], ["isaac-lab-kitless", "isaac-lab-base"], ["isaac-lab-base"]],
+    [[], ["isaac-lab-kitless"], ["isaac-lab-kitless", "isaac-lab-other"], ["isaac-lab-other"]],
 )
 def test_volume_cleanup_requires_exclusive_project_container(make_interface, monkeypatch, containers):
     """An absent profile cannot delete another profile's stopped data; shared containers block cleanup."""
@@ -181,7 +166,7 @@ def test_x11_overlay_covers_every_profile():
     """Compose merges the X11 override by service name, so each profile needs an entry."""
     overlay = yaml.safe_load((DOCKER_DIR / "x11.yaml").read_text(encoding="utf-8"))
 
-    assert set(overlay["services"]) == {"isaac-lab-base", "isaac-lab-kitless"}
+    assert set(overlay["services"]) == {"isaac-lab-kitless"}
     for name, service in overlay["services"].items():
         assert "DISPLAY" in service["environment"], name
         assert any("X11-unix" in mount["source"] for mount in service["volumes"]), name
@@ -190,7 +175,7 @@ def test_x11_overlay_covers_every_profile():
 def test_cli_merges_x11_overlay_before_start(monkeypatch: pytest.MonkeyPatch):
     """The CLI merges the X11 overlay before starting a container."""
     interface = MagicMock()
-    interface.profile = "base"
+    interface.profile = "kitless"
     interface.add_yamls = ["--file", "docker-compose.yaml"]
     interface.environ = {}
     monkeypatch.setattr(container_cli, "ContainerInterface", MagicMock(return_value=interface))
@@ -202,7 +187,7 @@ def test_cli_merges_x11_overlay_before_start(monkeypatch: pytest.MonkeyPatch):
     )
     args = Namespace(
         command="start",
-        profile="base",
+        profile="kitless",
         files=None,
         env_files=None,
         suffix=None,
@@ -232,7 +217,6 @@ def test_kitless_compose_service_has_no_isaac_sim_mounts():
 
     forbidden_sources = {"isaac-cache-kit", "isaac-data-kit", "isaac-carb-logs"}
     assert forbidden_sources.isdisjoint(mount.get("source") for mount in mounts)
-    assert all("DOCKER_ISAACSIM" not in mount["target"] for mount in mounts)
     assert all("/kit/" not in mount["target"].lower() for mount in mounts)
 
 

@@ -18,7 +18,7 @@ inputs:
     required: true
   dockerfile-path:
     description: 'Path to Dockerfile'
-    default: 'docker/Dockerfile.base'
+    default: 'docker/Dockerfile.kitless'
     required: false
   context-path:
     description: 'Build context path'
@@ -150,15 +150,11 @@ runs:
         steps.local-deps.outputs.hit != 'true'
       shell: bash
       run: |
-        # Dockerfile.kitless and Dockerfile.curobo use BASE_IMAGE_ARG. Dockerfile.base
-        # uses ISAACSIM_BASE_IMAGE_ARG and ISAACSIM_VERSION_ARG separately.
         BUILD_ARGS=(
           --progress=plain
           --platform "${{ inputs.platform }}"
           -f "${{ inputs.dockerfile-path }}"
           --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}"
-          --build-arg "ISAACSIM_BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}"
-          --build-arg "ISAACSIM_VERSION_ARG=${{ inputs.isaacsim-version }}"
           -t "${{ inputs.image-tag }}"
         )
         if [ -n "${{ inputs.cache-from }}" ]; then

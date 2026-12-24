@@ -59,7 +59,6 @@ tools/wheel_builder/build/
 **/.env.*
 **/*.env
 # Keep the distributed Compose, cluster, template and CloudXR configuration.
-!docker/.env.base
 !docker/.env.cloudxr-runtime
 !docker/.env.kitless
 !docker/cluster/.env.cluster
