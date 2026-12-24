@@ -43,7 +43,7 @@ The tutorial corresponds to the ``run_deformable_object.py`` script in the ``scr
 
    .. literalinclude:: ../../../scripts/tutorials/01_assets/run_deformable_object.py
       :language: python
-      :emphasize-lines: 85-109, 132-148, 153-161, 170-176, 190
+      :emphasize-lines: 84-106, 129-145, 150-158, 167-173, 187
       :linenos:
 
 
