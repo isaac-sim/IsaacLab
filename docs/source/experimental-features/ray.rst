@@ -249,7 +249,7 @@ Google Cloud is currently the only platform tested, although
 any cloud provider should work if one configures the following.
 
 - An container registry (NGC, GCS artifact registry, AWS ECR, etc) with
-  an Isaac Lab image configured to support Ray. See ``cluster_configs/Dockerfile`` to see how to modify the ``isaac-lab-kitless``
+  an Isaac Lab image configured to support Ray. See ``cluster_configs/Dockerfile`` to see how to modify the ``isaac-lab-base``
   container for Ray compatibility. Ray uses the image's uv environment, and ``nvidia-smi``
   should work within the container. Be careful with the setup here as
   paths need to be configured correctly for everything to work. It's likely that

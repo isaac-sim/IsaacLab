@@ -20,7 +20,7 @@ class ContainerInterface:
     def __init__(
         self,
         context_dir: Path,
-        profile: str = "kitless",
+        profile: str = "base",
         yamls: list[str] | None = None,
         envs: list[str] | None = None,
         statefile: StateFile | None = None,
@@ -32,7 +32,7 @@ class ContainerInterface:
             context_dir:
                 The context directory for Docker operations.
             profile:
-                The profile name for the container. Defaults to "kitless".
+                The profile name for the container. Defaults to "base".
             yamls:
                 A list of yaml files to extend ``docker-compose.yaml`` settings. These are extended in the order
                 they are provided. Defaults to None, in which case no additional yaml files are added.
@@ -47,9 +47,9 @@ class ContainerInterface:
             suffix:
                 Optional docker image and container name suffix.  Defaults to None, in which case, the docker name
                 suffix is set to the empty string. A hyphen is inserted in between the profile and the suffix if
-                the suffix is a nonempty string.  For example, if "kitless" is passed to profile, and "custom" is
+                the suffix is a nonempty string.  For example, if "base" is passed to profile, and "custom" is
                 passed to suffix, then the produced docker image and container will be named
-                ``isaac-lab-kitless-custom``.
+                ``isaac-lab-base-custom``.
         """
         # set the context directory
         self.context_dir = context_dir
@@ -64,9 +64,9 @@ class ContainerInterface:
         # set the profile and container name
         self.profile = profile
         if self.profile == "isaaclab":
-            # Silently correct from isaaclab to kitless, because isaaclab is a commonly passed arg
+            # Silently correct from isaaclab to base, because isaaclab is a commonly passed arg
             # but not a real profile
-            self.profile = "kitless"
+            self.profile = "base"
 
         # set the docker image and container name suffix
         if suffix is None or suffix == "":

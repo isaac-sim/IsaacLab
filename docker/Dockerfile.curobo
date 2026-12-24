@@ -104,7 +104,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY tools/ tools/
 
-# Keep the venv layout, runtime UID/GID and Compose mounts in sync with Dockerfile.kitless.
+# Keep the venv layout, runtime UID/GID and Compose mounts in sync with Dockerfile.base.
 FROM base AS runtime
 
 ARG DOCKER_USER_HOME_ARG=/home/isaaclab
@@ -140,7 +140,7 @@ WORKDIR ${ISAACLAB_PATH}
 # A fresh named volume inherits ownership from the image directory at its mount path.
 RUN set -o pipefail \
  && export DOCKER_ISAACLAB_PATH="${ISAACLAB_PATH}" \
- && dirs="$(python docker/utils/volume_mounts.py --volumes_key x-kitless-isaac-lab-volumes | grep '^/')" \
+ && dirs="$(python docker/utils/volume_mounts.py --volumes_key x-default-isaac-lab-volumes | grep '^/')" \
  && mkdir -p ${dirs} \
  && chown -R isaaclab:isaaclab ${dirs}
 

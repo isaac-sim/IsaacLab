@@ -1,4 +1,4 @@
-FROM isaac-lab-kitless:latest
+FROM isaac-lab-base:latest
 
 USER root
 

@@ -105,7 +105,7 @@ help() {
     echo -e "  push [<profile>]              Push the docker image to the cluster."
     echo -e "  job [<profile>] [<job_args>]  Submit a job to the cluster."
     echo -e "\nwhere:"
-    echo -e "  <profile>  is the optional container profile specification. Defaults to 'kitless'."
+    echo -e "  <profile>  is the optional container profile specification. Defaults to 'base'."
     echo -e "  <job_args> are optional arguments specific to the job command."
     echo -e "\n" >&2
 }
@@ -135,7 +135,7 @@ fi
 
 command=$1
 shift
-profile="kitless"
+profile="base"
 
 case $command in
     push)
@@ -198,7 +198,7 @@ case $command in
         # Sync Isaac Lab code. rsync ignores the "!" exceptions in .dockerignore, so include the environment files
         # that run_singularity.sh reads.
         echo "[INFO] Syncing Isaac Lab code..."
-        rsync -rh  --exclude="*.git*" --include=".env.cluster" --include=".env.kitless" --filter=':- .dockerignore'  /$SCRIPT_DIR/../.. $CLUSTER_LOGIN:$CLUSTER_ISAACLAB_DIR
+        rsync -rh  --exclude="*.git*" --include=".env.cluster" --include=".env.base" --filter=':- .dockerignore'  /$SCRIPT_DIR/../.. $CLUSTER_LOGIN:$CLUSTER_ISAACLAB_DIR
         # execute job script
         echo "[INFO] Executing job script..."
         # check whether the second argument is a profile or a job argument

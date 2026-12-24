@@ -60,7 +60,7 @@ jobs:
   # Shared change-detection gate. The trigger is unfiltered (see header) so the
   # arm-ci check is always creatable; this decides whether the expensive jobs
   # actually run. Lists arm-ci's real inputs — including the root files
-  # Dockerfile.kitless copies (pyproject.toml and uv.lock) that a
+  # Dockerfile.base copies (pyproject.toml and uv.lock) that a
   # path filter would otherwise miss.
   changes:
     name: Detect Changes
@@ -129,13 +129,13 @@ jobs:
         echo "ci_image_tag=$ci_image_tag" >> "$GITHUB_OUTPUT"
         echo "CI image tag: $ci_image_tag"
 
-    - name: Build kit-less image (linux/arm64)
+    - name: Build base image (linux/arm64)
       uses: ./.github/actions/docker-build
       with:
         image-tag: ${{ steps.image_tag.outputs.ci_image_tag }}
         isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: "24.04"
-        dockerfile-path: docker/Dockerfile.kitless
+        dockerfile-path: docker/Dockerfile.base
         platform: linux/arm64
         # The Spark runner is long-lived self-hosted with no ECR, so its local
         # deps-cache tags accumulate; evict ones older than 14 days each run.

@@ -72,7 +72,7 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
     assert not re.search(r"^\s+(?:libcudnn|libcusparselt|libnccl|libnvjitlink)\S*\s", text, re.MULTILINE)
 
 
-@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.kitless", "Dockerfile.curobo"])
+@pytest.mark.parametrize("dockerfile_name", ["Dockerfile.base", "Dockerfile.curobo"])
 def test_standalone_images_use_system_python_outside_checkout(dockerfile_name: str) -> None:
     """Both images build the venv with system Python and keep it outside the checkout mount."""
     dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
@@ -88,9 +88,9 @@ def test_standalone_images_use_system_python_outside_checkout(dockerfile_name: s
     assert "ENV UV_PYTHON_PREFERENCE=only-system" in dockerfile_text
 
 
-def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
-    """The kit-less image installs its runtime features and importers without the full Isaac Sim runtime."""
-    dockerfile_text = (DOCKER_DIR / "Dockerfile.kitless").read_text(encoding="utf-8")
+def test_base_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim():
+    """The base image installs its runtime features and importers without the full Isaac Sim runtime."""
+    dockerfile_text = (DOCKER_DIR / "Dockerfile.base").read_text(encoding="utf-8")
     with (REPO_ROOT / "pyproject.toml").open("rb") as file:
         extras = tomllib.load(file)["project"]["optional-dependencies"]
 
@@ -102,7 +102,7 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
 
     assert "uv sync --frozen --inexact --extra all --extra importers" in dockerfile_text
     assert "importers" in extras
-    # ``all`` must not drag in the Isaac Sim runtime, or the kit-less image means nothing.
+    # ``all`` must not drag in the Isaac Sim runtime, which the base image does not ship.
     assert "isaacsim" not in "".join(extras["all"])
     assert "'isaacsim' not in names" in dockerfile_text
     assert "'isaacsim-asset-isolated' in names" in dockerfile_text
@@ -116,13 +116,13 @@ def test_kitless_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_
     # either named individually or via a whole-tree copy.
     for required in ("docker/docker-compose.yaml", "docker/utils/volume_mounts.py"):
         assert f"COPY {required} {required}" in dockerfile_text or "COPY . ." in dockerfile_text, (
-            f"{required} must be copied into the kit-less image"
+            f"{required} must be copied into the base image"
         )
 
 
 NONROOT_VOLUME_DOCKERFILES = {
-    "Dockerfile.curobo": "x-kitless-isaac-lab-volumes",
-    "Dockerfile.kitless": "x-kitless-isaac-lab-volumes",
+    "Dockerfile.curobo": "x-default-isaac-lab-volumes",
+    "Dockerfile.base": "x-default-isaac-lab-volumes",
 }
 
 

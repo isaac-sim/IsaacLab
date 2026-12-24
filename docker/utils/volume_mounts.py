@@ -29,7 +29,7 @@ import yaml
 DEFAULT_COMPOSE = Path(__file__).resolve().parents[1] / "docker-compose.yaml"
 
 # Top-level Compose extension field holding the default shared volume list.
-_DEFAULT_VOLUMES_KEY = "x-kitless-isaac-lab-volumes"
+_DEFAULT_VOLUMES_KEY = "x-default-isaac-lab-volumes"
 
 
 def named_volume_targets(

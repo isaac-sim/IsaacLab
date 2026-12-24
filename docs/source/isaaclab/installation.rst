@@ -575,16 +575,16 @@ one set of environment files, and one image name:
      - Dockerfile
      - Environment files
      - Built on top of
-   * - ``kitless``
-     - ``isaac-lab-kitless``
-     - ``Dockerfile.kitless``
-     - ``.env.kitless``
+   * - ``base``
+     - ``isaac-lab-base``
+     - ``Dockerfile.base``
+     - ``.env.base``
      - the Ubuntu 24.04 image
 
-Every command below takes the profile as its first positional argument and defaults to ``kitless``.
+Every command below takes the profile as its first positional argument and defaults to ``base``.
 The profile can also be passed with ``-p``/``--profile`` before the command, so that stepping a
-container through its lifecycle only changes the last word: ``./docker/container.py -p kitless build``,
-then ``./docker/container.py -p kitless start``.
+container through its lifecycle only changes the last word: ``./docker/container.py -p base build``,
+then ``./docker/container.py -p base start``.
 Only one profile applies at a time, and the resulting image and container are both named
 ``isaac-lab-<profile>``. Pass ``--suffix`` to append a name suffix when you want to keep several images
 of the same profile. Only one container per profile runs at a time, so stop it before starting the
@@ -600,7 +600,7 @@ For what each image actually contains and how to choose between them, see :ref:`
 Start, run, and retrieve results
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-From the repository root on the host, build and start the default ``kitless`` container,
+From the repository root on the host, build and start the default ``base`` container,
 then open a shell in it:
 
 .. code-block:: bash
@@ -632,7 +632,7 @@ refuses to run while other project containers remain (including stopped ones). C
 and remove those containers without volume cleanup first (``docker rm <name>`` for stopped
 containers). See :ref:`docker-images` for the
 one-time migration from root-owned volumes. The image remains. To remove
-it after stopping, run ``docker image rm isaac-lab-kitless``; the next ``start`` rebuilds it. See
+it after stopping, run ``docker image rm isaac-lab-base``; the next ``start`` rebuilds it. See
 `Docker pruning <https://docs.docker.com/engine/manage-resources/pruning/>`__ for other cleanup options.
 
 .. dropdown:: Code for log_time.py
@@ -684,7 +684,7 @@ Every command accepts the following arguments:
    * - Argument
      - Description
    * - ``profile``
-     - Optional profile name; defaults to ``kitless``.
+     - Optional profile name; defaults to ``base``.
    * - ``--files [FILE ...]``
      - Merge additional Compose YAML files after ``docker-compose.yaml``, in the supplied order.
    * - ``--env-files [FILE ...]``
@@ -702,7 +702,7 @@ Extending the Compose configuration
 ``--files`` and ``--env-files`` merge extra Compose and environment files into the generated
 configuration, which is how optional components are layered on without editing the checked-in files.
 Streaming to XR devices is the worked example -- it adds the CloudXR Runtime service alongside
-``kitless``. The environment file accepts the CloudXR Runtime EULA with ``ACCEPT_EULA=Y``:
+``base``. The environment file accepts the CloudXR Runtime EULA with ``ACCEPT_EULA=Y``:
 
 .. code:: bash
 
@@ -722,7 +722,7 @@ on the host.
 
 ``container.py copy`` extracts the three volumes you are most likely to want on the host --
 ``logs``, ``data_storage``, and ``docs/_build`` -- into ``docker/artifacts``. For anything else, use
-``docker cp``, for example ``docker cp isaac-lab-kitless:/workspace/isaaclab/logs .``.
+``docker cp``, for example ``docker cp isaac-lab-base:/workspace/isaaclab/logs .``.
 
 For volumes inherited from an image that ran as ``root``, follow the one-time cleanup
 and ownership migration in :ref:`docker-images` before reusing them.
@@ -785,7 +785,7 @@ Available images
    * - Profile
      - Contains
      - Use it when
-   * - ``kitless``
+   * - ``base``
      - Ubuntu 24.04, Python 3.12, Newton and OVPhysX physics, OVRTX rendering, four RL libraries, and
        the ``fovi``, ``mimic``, ``newton-neural``, ``teleop``, and ``tetrahedralization`` extras
      - You want to train, render, or develop with Isaac Lab in a container
@@ -794,18 +794,18 @@ Building an image
 ~~~~~~~~~~~~~~~~~
 
 Every image builds with the same command; only the profile name changes. From the repository root,
-build the image for a profile from the table above, for example ``kitless``:
+build the image for a profile from the table above, for example ``base``:
 
 .. code:: bash
 
-    ./docker/container.py build kitless
+    ./docker/container.py build base
 
-``./docker/container.py start kitless`` also builds the image before starting the container. Without
+``./docker/container.py start base`` also builds the image before starting the container. Without
 Compose, build the profile's Dockerfile directly; it uses the same default paths:
 
 .. code:: bash
 
-    docker build --pull --file docker/Dockerfile.kitless --tag isaac-lab-kitless .
+    docker build --pull --file docker/Dockerfile.base --tag isaac-lab-base .
 
 Release images are also published pre-built, so building is optional; see :ref:`docker-ngc-images`.
 
@@ -823,7 +823,7 @@ container after pulling repository changes, rebuild it and recreate the service:
 
 Stopping preserves named volumes, and rebuilding does not change their ownership. For a one-time
 upgrade from an image that ran as ``root``, copy any results you need, remove the containers of other
-profiles (``docker rm --force isaac-lab-base`` for the removed ``base`` profile), then run
+profiles (``docker rm --force isaac-lab-kitless`` for the former ``kitless`` profile), then run
 ``./docker/container.py stop --remove-volumes`` before rebuilding. This deletes the project's caches,
 logs, and data so new volumes inherit uid/gid 1000 ownership. Cleanup requires the selected container
 to still exist and refuses to run while another container remains in the Compose project.
@@ -831,10 +831,10 @@ to still exist and refuses to run while another container remains in the Compose
 If the selected container was already removed, start it again before requesting cleanup.
 For custom host bind-mounted caches, fix ownership on the host to uid/gid 1000 instead.
 
-Kit-less image
-~~~~~~~~~~~~~~
+Base image
+~~~~~~~~~~
 
-The kit-less image contains neither Isaac Sim nor Kit and builds on Ubuntu 24.04 with Python 3.12. It carries
+The base image contains neither Isaac Sim nor Kit and builds on Ubuntu 24.04 with Python 3.12. It carries
 Newton physics, OVPhysX physics, OVRTX rendering, and the four core RL frameworks: RL Games, RSL-RL,
 Stable-Baselines3, and SKRL. The ``newton``, ``viser``, and ``rerun`` visualizers are
 included, as are the ``teleop``, ``mimic``, ``fovi``, ``newton-neural``, and ``tetrahedralization``
@@ -859,8 +859,8 @@ training runs headless unless you ask for one.
 The Compose service bind-mounts ``source``, ``scripts``, ``tools``, and ``docs`` and mounts the uv and
 Warp cache volumes.
 
-You do not have to build it locally. It is published alongside each Isaac Lab release in the same
-registry repository, distinguished by a ``-kitless`` tag suffix:
+You do not have to build it locally. Pull a released image instead. Up to Isaac Lab 3.1, its tag has a
+``-kitless`` suffix:
 
 .. code:: bash
 
@@ -868,17 +868,17 @@ registry repository, distinguished by a ``-kitless`` tag suffix:
 
 Running it directly, outside the Compose workflow, is a convenient way to verify the image and your
 NVIDIA Container Toolkit setup. ``--interactive`` and ``--tty`` keep the container's shell alive so
-that several commands can share it. The ``isaac-lab-kitless-logs`` named volume keeps checkpoints
+that several commands can share it. The ``isaac-lab-base-logs`` named volume keeps checkpoints
 after the container is removed:
 
 .. code:: bash
 
-    docker run --name isaac-lab-kitless --detach --interactive --tty --gpus all --network host \
+    docker run --name isaac-lab-base --detach --interactive --tty --gpus all --network host \
         -e NVIDIA_DRIVER_CAPABILITIES=all \
-        -v isaac-lab-kitless-logs:/workspace/isaaclab/logs \
+        -v isaac-lab-base-logs:/workspace/isaaclab/logs \
         nvcr.io/nvidia/isaac-lab:3.1.0-kitless
 
-    docker exec isaac-lab-kitless \
+    docker exec isaac-lab-base \
         isaaclab train --rl_library rsl_rl --task Isaac-Cartpole-Direct \
         --num_envs 16 presets=newton_mjwarp --max_iterations 5
 
@@ -886,13 +886,13 @@ Replay in a browser with:
 
 .. code:: bash
 
-    docker exec --interactive --tty isaac-lab-kitless \
+    docker exec --interactive --tty isaac-lab-base \
         isaaclab play --rl_library rsl_rl --task Isaac-Cartpole-Direct \
         --num_envs 16 presets=newton_mjwarp --checkpoint latest --viz viser
 
 Viser is reachable through the host network without forwarding a desktop display. Stop playback
 with ``Ctrl+C`` without stopping the container. Copy the logs to the host with
-``docker cp isaac-lab-kitless:/workspace/isaaclab/logs ./logs``.
+``docker cp isaac-lab-base:/workspace/isaaclab/logs ./logs``.
 
 Check which architectures a tag publishes with ``docker buildx imagetools inspect <image:tag>``
 before choosing a host.
@@ -903,18 +903,18 @@ Pre-built image from NGC
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 Released images have Isaac Lab already built in, under ``/workspace/isaaclab``. Use an explicit
-version tag with the ``-kitless`` suffix, for example ``3.1.0-kitless``. Tags without the suffix are
-based on Isaac Sim, which this version of Isaac Lab no longer supports; see the documentation of the
-matching release to run them.
+version tag. For Isaac Lab 3.0 and 3.1, choose the tag with the ``-kitless`` suffix, for example
+``3.1.0-kitless``: their tags without the suffix are based on Isaac Sim, which this version of
+Isaac Lab no longer supports. See the documentation of the matching release to run those.
 
-The command in `Kit-less image`_ runs the image without a forwarded desktop display: ``--viz newton``
+The command in `Base image`_ runs the image without a forwarded desktop display: ``--viz newton``
 then runs headless, while the ``viser`` and ``rerun`` visualizers serve a web page. To open a window
 through X11 forwarding, let local clients use the host X server and pass the display into the container:
 
 .. code:: bash
 
   xhost +local:
-  docker run --name isaac-lab-kitless --interactive --tty --rm --gpus all --network host \
+  docker run --name isaac-lab-base --interactive --tty --rm --gpus all --network host \
      -e NVIDIA_DRIVER_CAPABILITIES=all \
      -e DISPLAY \
      -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
@@ -927,7 +927,7 @@ forwarding for you; see :ref:`deployment-docker`.
 Runtime user
 ~~~~~~~~~~~~
 
-The cuRobo and kit-less images run as a non-root user with uid/gid 1000. When running
+The base and cuRobo images run as a non-root user with uid/gid 1000. When running
 one of these images directly with ``docker run``, keep that default user instead of passing ``--user``,
 so that the runtime home and cache directories stay writable. Named volumes inherit the image's
 ownership; make host bind mounts writable with ``sudo chown -R 1000:1000 <directory>``.

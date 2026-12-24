@@ -25,5 +25,5 @@ x-x11-forwarding: &x11-forwarding
 
 services:
   # The image ships Newton's interactive viewer, so `--viz newton` needs a display.
-  isaac-lab-kitless:
+  isaac-lab-base:
     <<: *x11-forwarding

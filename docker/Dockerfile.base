@@ -5,7 +5,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Kit-less image for GPU-accelerated training without Isaac Sim or Kit:
+# Base image for GPU-accelerated training:
 # Newton physics, OVRTX rendering, every core RL framework, and the feature extras.
 ARG BASE_IMAGE_ARG=nvcr.io/nvidia/base/ubuntu:24.04
 
@@ -128,7 +128,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 # for the Newton GL viewer: pyglet's xlib backend resolves libXrender.so.1 via
 # ctypes at import time and nothing else in this list pulls it in transitively.
 # torch.compile builds its Triton and C++ kernels at run time, so it needs a compiler and the
-# Python headers, which the base image also provides.
+# Python headers.
 # Own the cache parent before creating volume directories below: OVRTX 0.6 creates
 # its runtime caches in HOME/.cache/ovrtx, alongside the uv and Warp volumes.
 RUN apt-get update \
@@ -173,7 +173,7 @@ RUN set -o pipefail \
  && export DOCKER_ISAACLAB_PATH="${ISAACLAB_PATH}" \
            DOCKER_USER_HOME="${HOME}" \
  && dirs="$(python ${ISAACLAB_PATH}/docker/utils/volume_mounts.py \
-      --volumes_key x-kitless-isaac-lab-volumes | grep '^/')" \
+      --volumes_key x-default-isaac-lab-volumes | grep '^/')" \
  && mkdir -p ${dirs} \
  && chown -R isaaclab:isaaclab ${dirs}
 
