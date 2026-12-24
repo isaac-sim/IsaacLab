@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from isaaclab.sim import SimulationCfg, SimulationContext
 
-    from .ovxr_renderer import OvxrRendererCfg
+    from .ovxr_cfg import OvxrRendererCfg
 
 __all__ = ["OvLibrariesXrCameraFeedCfg", "OvLibrariesXrCfg", "OvLibrariesXrDesktopMirrorCfg", "OvLibrariesXrSession"]
 

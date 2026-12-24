@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from isaaclab.utils import configclass
+
+if TYPE_CHECKING:
+    from .ovxr_cfg import OvxrRendererCfg
 
 
 class XrAnchorRotationMode(enum.Enum):
@@ -99,8 +103,8 @@ class XrCfg:
     transforms must not be matched.
     """
 
-
-from typing import Any
+    renderer_cfg: OvxrRendererCfg | None = None
+    """Renderer shared by the selected XR session and its camera panels."""
 
 
 def remove_camera_configs(env_cfg: Any, *, keep: tuple[str, ...] = (), cameras: Sequence[str] | None = None) -> Any:

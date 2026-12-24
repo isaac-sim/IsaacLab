@@ -940,7 +940,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
     try:
         env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg)
+        validate_launch(env_cfg, {"visualizer": []})
     except ValueError:
         return None
     return env_cfg

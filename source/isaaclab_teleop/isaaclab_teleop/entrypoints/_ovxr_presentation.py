@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from ..ov_libraries_xr import OvLibrariesXrSession
     from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg
-    from ..ovxr_renderer import OvxrRendererCfg
 
 
 class OvxrPresentation:
@@ -45,7 +44,6 @@ class OvxrPresentation:
         *,
         application_name: str,
         camera_feeds: tuple[OvLibrariesXrCameraFeedCfg, ...] = (),
-        renderer_cfg: OvxrRendererCfg | None = None,
     ) -> OvxrPresentation:
         """Prepare the OVXR session before the environment is constructed.
 
@@ -56,29 +54,14 @@ class OvxrPresentation:
                 and the shared OVXR presentation options (see
                 :func:`~isaaclab_teleop.entrypoints._ovxr_launch.add_ovxr_presentation_args`).
             application_name: OpenXR application name.
-            camera_feeds: Resolved camera feeds. The session renders with their shared OVXR renderer
-                configuration.
-            renderer_cfg: OVXR renderer configuration without camera panels. Defaults to
-                :class:`~isaaclab_teleop.OvxrRendererCfg`.
+            camera_feeds: Camera feeds selected for the session.
 
         Returns:
             The prepared presentation.
-
-        Raises:
-            ValueError: If both ``camera_feeds`` and ``renderer_cfg`` are given.
         """
         from .. import OvLibrariesXrCfg, OvLibrariesXrDesktopMirrorCfg, OvLibrariesXrSession
-        from ..ovxr_renderer import OvxrRendererCfg
 
-        if camera_feeds:
-            if renderer_cfg is not None:
-                raise ValueError(
-                    "Camera panels carry the session's OVXR renderer configuration; do not also pass renderer_cfg"
-                )
-            # Camera selection assigned one OVXR renderer configuration to every panel; the session shares it.
-            renderer_cfg = camera_feeds[0].camera_cfg.renderer_cfg
-        elif renderer_cfg is None:
-            renderer_cfg = OvxrRendererCfg()
+        xr_cfg = env_cfg.isaac_teleop.xr_cfg
         session = OvLibrariesXrSession.prepare(
             env_cfg.sim,
             OvLibrariesXrCfg(
@@ -93,9 +76,9 @@ class OvxrPresentation:
                 ),
                 camera_feeds=camera_feeds,
             ),
-            renderer_cfg=renderer_cfg,
+            renderer_cfg=xr_cfg.renderer_cfg,
         )
-        return cls(session, excluded_visual_meshes=env_cfg.isaac_teleop.xr_cfg.excluded_visual_meshes)
+        return cls(session, excluded_visual_meshes=xr_cfg.excluded_visual_meshes)
 
     def start(self, env: Any, *, timeout_s: float, required_openxr_extensions: Iterable[str] = ()) -> bool:
         """Start the render worker for :attr:`input_device`, or adopt its anchor once started.

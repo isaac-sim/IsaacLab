@@ -53,7 +53,6 @@ from ._instruction_display import log_teleop_controls
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
-    ovxr_renderer_cfg,
     prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
@@ -318,8 +317,6 @@ def run_teleoperation(  # noqa: C901
                 args_cli,
                 application_name=f"isaaclab-ovxr-teleop-{args_cli.task}",
                 camera_feeds=selected_cameras,
-                # Selected panels already carry this configuration from launch resolution.
-                renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
             )
 
         try:

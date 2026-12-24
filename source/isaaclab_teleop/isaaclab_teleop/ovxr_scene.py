@@ -45,7 +45,7 @@ from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.sim import BackendCfg, create_new_stage, use_stage
 from isaaclab.utils import configclass
 
-from .ovxr_gpu_publication import parse_active_cuda_gpus
+from .ovxr_cfg import parse_active_cuda_gpus
 
 if TYPE_CHECKING:
     from isaaclab_ov.stage import OvstageBackend

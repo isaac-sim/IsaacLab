@@ -7,9 +7,9 @@
 """Preset composition selects concrete viewers before any process runtime starts."""
 
 import argparse
+import sys
 from types import SimpleNamespace
 
-import isaaclab_ov.app as ov_app
 import pytest
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
@@ -17,7 +17,6 @@ from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
-from isaaclab.app import SimulationLauncher
 from isaaclab.sim import SimulationCfg
 from isaaclab.visualizers import VisualizerCfg, WindowCfg
 
@@ -30,7 +29,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 @pytest.mark.parametrize("selection", ["newton", "newton_gl", "rerun", "viser", "rerun,newton_gl"])
 def test_visualizer_aliases_compose_the_same_task(selection, monkeypatch, recwarn):
     """All selector spellings compose cameras and viewers before runtime selection, without a deprecation warning."""
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
+    monkeypatch.setitem(sys.modules, "ovrtx", SimpleNamespace(register_schema_paths=lambda: None))
     options = (
         ["physics=newton_mjwarp", "renderer=newton_warp", f"visualizer={selection}"],
         ["--physics", "newton_mjwarp", "--renderer", "newton_warp", "--viz", selection],
@@ -133,18 +132,10 @@ def test_omitting_viz_keeps_configured_viewers_inactive():
     assert cfg.visualizer_cfgs == []
 
 
-def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypatch):
-    """Runtime metadata belongs to the selected cfg, not settings or a caller-supplied intent dictionary."""
-    launches, closed = [], []
-
-    class OvrtxRuntime(SimulationLauncher):
-        def __init__(self, cfg, *, launcher_args):
-            launches.append(launcher_args)
-
-        def close(self):
-            closed.append(self)
-
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", OvrtxRuntime)
+def test_launch_simulation_uses_configured_viewers(monkeypatch):
+    """Only the launch that includes the renderer registers OVRTX schemas."""
+    launches = []
+    monkeypatch.setitem(sys.modules, "ovrtx", SimpleNamespace(register_schema_paths=lambda: launches.append("ovrtx")))
     sim_cfg = SimulationCfg(
         physics=NewtonCfg(),
         visualizer_cfgs=[VisualizerCfg(backend=RerunBackendCfg()), VisualizerCfg(backend=NewtonGLBackendCfg())],
@@ -152,9 +143,8 @@ def test_launch_simulation_uses_configured_viewers_and_releases_runtime(monkeypa
     cfg = SimpleNamespace(sim=sim_cfg, renderer=OVRTXRendererCfg())
     args = argparse.Namespace(max_visible_envs=3)
     with sim_launcher.launch_simulation(cfg, args):
-        assert launches == [vars(args)]
+        assert launches == ["ovrtx"]
         assert all(viewer.max_visible_envs == 3 for viewer in sim_cfg.visualizer_cfgs)
-    assert len(closed) == 1
 
     monkeypatch.setattr(sim_launcher, "resolve_python_logging_level", lambda _: 42)
     levels = []

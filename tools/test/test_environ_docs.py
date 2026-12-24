@@ -325,13 +325,13 @@ def test_collect_environment_doc_rows_includes_required_extras(task_name: str, e
 def test_install_extras_follow_the_requested_runtime():
     """A backend can require OVRTX without declaring an OVRTX camera."""
     from environ_docs import _launch_extras
-    from isaaclab_ov.renderers import OVRTXRuntimeCfg
+    from isaaclab_ov.renderers import prepare_ovrtx
 
     from isaaclab.app import validate_launch
     from isaaclab.sim import BackendCfg
 
     backend = BackendCfg()
-    backend.runtime = OVRTXRuntimeCfg()
+    backend.prepare_launch = prepare_ovrtx
     assert _launch_extras("Test", validate_launch(backend), frozenset()) == ("ovrtx",)
 
 

@@ -19,12 +19,12 @@ from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
-from isaaclab.app import SimulationLauncher, launch_simulation
+from isaaclab.app import launch_simulation
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
-from isaaclab.sim import RuntimeCfg, SimulationCfg
+from isaaclab.sim import BackendCfg, SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg, WindowCfg
@@ -87,9 +87,11 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
         cfg.other = OVRTXRendererCfg(log_level="warn")
     elif companion == "other-consumer":
         cfg.other = RendererCfg()
-        cfg.other.runtime = camera.renderer_cfg.runtime
+        cfg.other.prepare_launch = camera.renderer_cfg.prepare_launch
     settings = [dict(camera.render_settings) for camera in cameras]
     if minimal_only is None:
+        with pytest.raises(ValueError, match="rgb_hdr"):
+            sim_launcher.validate_launch(cfg)
         with pytest.raises(ValueError, match="rgb_hdr"), launch_simulation(cfg):
             pytest.fail("Invalid configuration reached user code")
         assert calls == []
@@ -138,40 +140,43 @@ def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
 
 
 @pytest.mark.parametrize("outcome", ["ok", "interrupt", "error", "startup_error"])
-def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome):
-    """A config-selected launcher closes on success, interruption or failure."""
+def test_launch_contexts_close_in_reverse_order(outcome):
+    """Prepare all dependencies before startup, including when a later context fails to enter."""
     events = []
 
+    @contextlib.contextmanager
+    def connect(port):
+        if port == 8002:
+            raise RuntimeError("startup failed")
+        events.append(f"start {port}")
+        try:
+            yield
+        finally:
+            events.append(f"close {port}")
+
     @configclass
-    class PluginCfg(RuntimeCfg):
-        class_type: str = "fake_runtime:FakeLauncher"
+    class PluginCfg(BackendCfg):
         port: int = 8000
 
-    class FakeLauncher(SimulationLauncher):
         @staticmethod
-        def resolve_configs(configs):
-            assert [node.port for node in configs if isinstance(node, PluginCfg)] == [8000, 8001]
+        def prepare_launch(consumers, configs):
             events.append("prepare")
+            return connect(consumers[0].port)
 
-        def __init__(self, cfg, *, launcher_args):
-            self.port = cfg.port
-            events.append(f"start {self.port}")
+    @configclass
+    class OtherCfg(BackendCfg):
+        port: int = 8001
 
-        def close(self):
-            events.append(f"close {self.port}")
+        @staticmethod
+        def prepare_launch(consumers, configs):
+            events.append("prepare other")
+            return connect(consumers[0].port)
 
-    class FailingLauncher:
-        def __init__(self, cfg, *, launcher_args):
-            raise RuntimeError("startup failed")
-
-    module = types.SimpleNamespace(FakeLauncher=FakeLauncher, FailingLauncher=FailingLauncher)
-    monkeypatch.setitem(sys.modules, "fake_runtime", module)
-    cfg = [PluginCfg(), PluginCfg(), PluginCfg(port=8001)]
+    cfg = [PluginCfg(), PluginCfg(), OtherCfg(port=8002 if outcome == "startup_error" else 8001)]
     if outcome == "startup_error":
-        cfg.append(RuntimeCfg(class_type="fake_runtime:FailingLauncher"))
         with pytest.raises(RuntimeError, match="startup failed"), launch_simulation(cfg):
             pytest.fail("User code must not run after startup failure")
-        assert events == ["prepare", "start 8000", "start 8001", "close 8001", "close 8000"]
+        assert events == ["prepare", "prepare other", "start 8000", "close 8000"]
         return
 
     error = {"interrupt": KeyboardInterrupt, "error": RuntimeError}.get(outcome)
@@ -180,7 +185,7 @@ def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch
         if error:
             raise error()
 
-    assert events == ["prepare", "start 8000", "start 8001", "user", "close 8001", "close 8000"]
+    assert events == ["prepare", "prepare other", "start 8000", "start 8001", "user", "close 8001", "close 8000"]
 
 
 def test_viewer_setup_stays_out_of_config_classes():

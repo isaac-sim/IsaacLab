@@ -24,23 +24,13 @@ from .spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
 
 @configclass
 class BackendCfg:
-    """Declarative settings and value identity for a resource owned by a launch or simulation.
+    """Declarative settings and value identity for a simulation-owned resource.
 
     Finalize all fields before registration and treat them as read-only afterward.
     """
 
     class_type: Callable[[BackendCfg], Any] = MISSING
     """Constructor called through ``instantiate(cfg)``; the returned resource must implement ``close()``."""
-
-
-@configclass
-class RuntimeCfg(BackendCfg):
-    """A backend shared for the duration of a launch, before any simulation is constructed.
-
-    Declare a runtime directly in the configuration tree or as a backend's ``runtime``.
-    Equal declarations start once. The implementation receives this configuration and the
-    launcher arguments and must provide ``close()``.
-    """
 
 
 @configclass

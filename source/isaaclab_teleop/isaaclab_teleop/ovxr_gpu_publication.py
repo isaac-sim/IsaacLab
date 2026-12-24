@@ -20,25 +20,7 @@ import torch
 import warp as wp
 from isaaclab_ov.stage import points_tensor_from_warp, xform_tensor_from_warp
 
-
-def parse_active_cuda_gpus(value: str) -> tuple[int, ...]:
-    """Parse an ``active_cuda_gpus`` selection such as ``"0"`` or ``"0,1"``.
-
-    Args:
-        value: Comma-separated CUDA device indices.
-
-    Returns:
-        The CUDA device indices in the given order.
-
-    Raises:
-        ValueError: If the value is not a comma-separated list of unique non-negative CUDA indices.
-    """
-    if re.fullmatch(r"(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*", value) is None:
-        raise ValueError(f"active_cuda_gpus must list CUDA indices such as '0' or '0,1'; got {value!r}")
-    indices = tuple(int(index) for index in value.split(","))
-    if len(set(indices)) != len(indices):
-        raise ValueError(f"active_cuda_gpus lists a CUDA index more than once: {value!r}")
-    return indices
+from .ovxr_cfg import parse_active_cuda_gpus
 
 
 def _parse_cuda_device_index(value: str) -> int:

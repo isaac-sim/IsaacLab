@@ -31,7 +31,7 @@ import gymnasium as gym
 import tomllib
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRuntimeCfg
+from isaaclab_ov.renderers import prepare_ovrtx
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
@@ -574,16 +574,15 @@ def _task_sort_key(row) -> tuple:
 
 
 def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
-    """Return installation extras for the runtime configs returned by :func:`~isaaclab.app.validate_launch`."""
+    """Collect installation extras from active backends."""
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
     for node in configs:
-        for config_type, extra in (
-            (OvPhysxCfg, "ovphysx"),
-            (OVRTXRuntimeCfg, "ovrtx"),
-            (NewtonOptixRendererCfg, "optix"),
-        ):
-            if isinstance(node, config_type):
-                extras.add(extra)
+        if isinstance(node, OvPhysxCfg):
+            extras.add("ovphysx")
+        if isinstance(node, NewtonOptixRendererCfg):
+            extras.add("optix")
+        if getattr(node, "prepare_launch", None) is prepare_ovrtx:
+            extras.add("ovrtx")
         if (visualizer_type := getattr(node, "visualizer_type", None)) in optional_extras:
             extras.add(visualizer_type)
     return tuple(sorted(extras))
@@ -599,7 +598,8 @@ def _task_run_extras(
     try:
         cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(cfg)
-        extras = _launch_extras(task_name, validate_launch(copy.deepcopy(cfg)), optional_extras)
+        launch = validate_launch(copy.deepcopy(cfg), {"visualizer": []})
+        extras = _launch_extras(task_name, launch, optional_extras)
     except ValueError:
         return None
     visualizers = {}

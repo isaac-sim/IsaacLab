@@ -18,7 +18,8 @@ from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.device import resolve_device
 
-from .ovxr_renderer import OvxrRenderer, OvxrRendererCfg, OvxrRenderLease
+from .ovxr_cfg import OvxrRendererCfg
+from .ovxr_renderer import OvxrRenderer, OvxrRenderLease
 
 logger = logging.getLogger(__name__)
 

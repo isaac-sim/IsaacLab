@@ -72,7 +72,6 @@ from ._instruction_display import InstructionDisplay, log_teleop_controls, show_
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
-    ovxr_renderer_cfg,
     prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
@@ -925,8 +924,6 @@ def _record_ovxr_demos(
             args_cli,
             application_name=f"isaaclab-ovxr-record-{args_cli.task}",
             camera_feeds=selected_cameras,
-            # Selected panels already carry this configuration from launch resolution.
-            renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
         )
         try:
             env = gym.make(args_cli.task, cfg=env_cfg, sim=presentation.session.simulation_context).unwrapped

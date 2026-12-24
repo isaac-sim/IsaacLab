@@ -19,7 +19,7 @@ import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
-from isaaclab.sim import BackendCfg, RuntimeCfg, SimulationCfg
+from isaaclab.sim import BackendCfg, SimulationCfg
 
 
 def test_add_launcher_args_registers_every_launcher_option():
@@ -147,17 +147,15 @@ def test_selection_rejects_negative_max_visible_envs():
 
 
 @pytest.mark.parametrize("backend", [BackendCfg(), RendererCfg()])
-def test_validation_does_not_import_runtime_launchers(backend):
-    """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
-    backend.inactive = RuntimeCfg(class_type="unused:Launcher")
-    backend.runtime = RuntimeCfg(class_type="_isaaclab_missing_backend.app:Launcher")
-    cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), backend=backend)
+def test_launch_skips_inactive_backend_settings(backend):
+    """A backend's nested implementation settings do not request a separate launch."""
+    from isaaclab_ov.renderers import OVRTXRendererCfg
 
-    configs = sim_launcher.validate_launch(cfg, {})
-    assert [node for node in configs if isinstance(node, RuntimeCfg)] == [backend.runtime]
-    with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
-        pytest.fail("A launch whose launcher is not installed reached user code")
-    assert error.value.name == "_isaaclab_missing_backend"
+    backend.inactive = OVRTXRendererCfg()
+    backend.class_type = "_isaaclab_missing_backend.app:Backend"
+    assert sim_launcher.validate_launch(backend) == (backend,)
+    with sim_launcher.launch_simulation(backend):
+        pass
 
 
 @pytest.mark.parametrize("value", ["none", "viser, newton_gl", "none,viser"])

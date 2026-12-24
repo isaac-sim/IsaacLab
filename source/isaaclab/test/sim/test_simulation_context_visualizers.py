@@ -22,7 +22,7 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import (
 from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
 from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
 
-from isaaclab.app import SimulationLauncher, launch_simulation, validate_launch
+from isaaclab.app import launch_simulation, validate_launch
 from isaaclab.cloner import ReplicateContext
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.physics import PhysicsCfg
@@ -690,10 +690,7 @@ def test_visualization_dt_uses_first_positive_override_or_configured_interval():
 
 
 @pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
-def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
-    import isaaclab_ov.app as ov_app
-
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
+def test_common_visualizer_settings_survive_backend_selection(backend):
     common = VisualizerCfg(
         max_visible_envs=16,
         background_color=(0.1, 0.2, 0.3),

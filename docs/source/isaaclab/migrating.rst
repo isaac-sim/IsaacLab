@@ -2695,11 +2695,11 @@ Core launch does not resolve presets. A list of concrete backend configs activat
 Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive the complete
 ``VisualizerCfg`` and read implementation options from ``cfg.backend``. Keep ``cloning_contexts`` on the class.
 
-For a backend that needs a process runtime, replace ``launcher_type = "my_plugin.app:Launcher"``
-with ``runtime: RuntimeCfg = RuntimeCfg(class_type="my_plugin.app:Launcher")`` from ``isaaclab.sim``.
-Update the launcher's constructor to accept ``(self, cfg, *, launcher_args)``. The first argument
-contains runtime settings. Launch passes command-line options separately and handles startup and shutdown.
-If your launcher overrides ``resolve_configs``, remove calls to the former empty ``super().resolve_configs(...)``.
+Replace a backend's ``launcher_type`` and ``SimulationLauncher`` subclass with a static
+``prepare_launch(consumers, configs)`` function on the backend configuration. Move shared
+compatibility checks into this function and return a context manager for startup and cleanup.
+See :mod:`isaaclab.app` for an example. OVRTX and OVXR share
+:func:`~isaaclab_ov.renderers.prepare_ovrtx` in place of ``isaaclab_ov.app.OvrtxLauncher``.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.

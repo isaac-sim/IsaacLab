@@ -19,7 +19,6 @@ isaaclab.sim
     SimulationContext
     SimulationCfg
     BackendCfg
-    RuntimeCfg
 
   .. rubric:: Functions
 
@@ -44,11 +43,6 @@ Simulation Configuration
 
 .. autoclass:: BackendCfg
   :members:
-  :exclude-members: __init__
-
-.. autoclass:: RuntimeCfg
-  :members:
-  :show-inheritance:
   :exclude-members: __init__
 
 Simulation Context Builder

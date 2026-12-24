@@ -8,7 +8,6 @@
    .. autosummary::
 
       LoadingScreen
-      SimulationLauncher
 
    .. rubric:: Functions
 
@@ -29,36 +28,47 @@ Simulation Launcher
 
 .. autofunction:: add_launcher_args
 
-Use :class:`~isaaclab.sim.RuntimeCfg` to request a resource before the simulation starts.
-Like simulation backends, runtimes use ``class_type`` and :func:`~isaaclab.utils.instantiate`.
+Preparing a backend before stage creation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A physics, renderer, or visualizer configuration can declare a static ``prepare_launch`` function.
+Each distinct function receives the active configurations that requested it and the complete
+tuple of selected configurations, including cameras required by viewers. Check shared requirements
+here and return a context manager for startup and cleanup.
 
 .. code-block:: python
 
-    from isaaclab.app import launch_simulation
-    from isaaclab.sim import RuntimeCfg, SimulationCfg
+    from contextlib import contextmanager
+
+    from isaaclab.renderers import RendererCfg
     from isaaclab.utils import configclass
 
 
+    @contextmanager
+    def connect(endpoint):
+        from my_plugin import Client
+
+        with Client(endpoint):
+            yield
+
+
     @configclass
-    class TelemetryCfg(RuntimeCfg):
-        class_type: str = "my_plugin.app:Telemetry"
-        port: int = 8000
+    class RemoteRendererCfg(RendererCfg):
+        class_type: str = "my_plugin:RemoteRenderer"
+        endpoint: str = "localhost"
+
+        @staticmethod
+        def prepare_launch(renderers, configs):
+            endpoints = {renderer.endpoint for renderer in renderers}
+            if len(endpoints) != 1:
+                raise ValueError("All remote renderers must share an endpoint.")
+            return connect(endpoints.pop())
 
 
-    with launch_simulation([SimulationCfg(), TelemetryCfg()]):
-        ...  # The telemetry service is running.
-
-A backend can declare the same dependency in its ``runtime`` field. For example, OVRTX and OVXR
-request the same OVRTX runtime. Launch discovers only the selected backends, so inactive renderer
-settings do not start runtimes.
-
-:func:`validate_launch` collects requests without importing their implementations.
-:func:`launch_simulation` calls the optional static method ``resolve_configs(configs)`` once per
-implementation before any runtime starts. It constructs one instance per distinct configuration with
-``instantiate(cfg, launcher_args=launcher_args)`` and closes instances in reverse order on exit.
-
-.. autoclass:: SimulationLauncher
-   :members:
+Both :func:`validate_launch` and :func:`launch_simulation` run the checks. Only launch enters
+the contexts, after all checks pass and before the stage opens. Keep imports of native libraries
+and other side effects inside the context manager. Contexts exit in reverse order after simulation
+teardown, including when another context fails to start.
 
 
 Seasonal loading greetings

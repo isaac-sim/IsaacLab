@@ -1144,16 +1144,21 @@ def test_ovxr_rejects_local_visualizers():
     """Live and replay share one rejection for components that compete with the OVXR frame loop."""
     import argparse
 
+    from isaaclab_teleop import IsaacTeleopCfg, OvxrRendererCfg
     from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
+    from isaaclab.app import validate_launch
     from isaaclab.sim import SimulationCfg
 
-    cfg = SimpleNamespace(scene=SimpleNamespace(num_envs=1), sim=SimulationCfg())
+    cfg = SimpleNamespace(scene=SimpleNamespace(num_envs=1), sim=SimulationCfg(), isaac_teleop=IsaacTeleopCfg())
     args = argparse.Namespace(ovxr_camera_feed=None, visualizer=["newton"])
     with pytest.raises(ValueError, match="not currently supported"):
         prepare_teleop_launch(cfg, args, ovxr=True)
     args.visualizer = []
+    renderer = OvxrRendererCfg(log_level="warn")
+    cfg.isaac_teleop.xr_cfg.renderer_cfg = renderer
     assert prepare_teleop_launch(cfg, args, ovxr=True) == ()
+    assert any(node is renderer for node in validate_launch(cfg, args))
 
 
 @pytest.mark.parametrize(
@@ -1426,25 +1431,6 @@ def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoi
     assert isinstance(renderer_cfg, OvxrRendererCfg) and renderer_cfg == config.scene.head_cam.renderer_cfg
 
 
-def test_ovxr_presentation_takes_one_renderer_configuration_source(monkeypatch):
-    """Camera panels carry the session renderer; an additional explicit one is rejected before preparation."""
-    pytest.importorskip("isaaccapture.ovxr_session_manager")
-    import isaaclab_teleop
-    from isaaclab_teleop.entrypoints._ovxr_presentation import OvxrPresentation
-    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
-
-    monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", lambda *_a, **_k: pytest.fail("prepared"))
-    camera = SimpleNamespace(camera_cfg=SimpleNamespace(renderer_cfg=OvxrRendererCfg()))
-    with pytest.raises(ValueError, match="do not also pass renderer_cfg"):
-        OvxrPresentation.prepare(
-            SimpleNamespace(),
-            SimpleNamespace(),
-            application_name="test",
-            camera_feeds=(camera,),
-            renderer_cfg=OvxrRendererCfg(),
-        )
-
-
 @pytest.mark.parametrize("pip_camera", [False, True])
 def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camera):
     """The GPU options reach the one renderer configuration of the stereo session and its PiP camera."""
@@ -1458,6 +1444,7 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
 
     [(xr_cfg, renderer_cfg)] = prepared
     assert renderer_cfg.active_cuda_gpus == "1"
+    assert renderer_cfg is config.isaac_teleop.xr_cfg.renderer_cfg
     # Configclasses copy their fields, so each panel holds a copy of the scene sensor configuration.
     assert [camera.camera_cfg.prim_path for camera in xr_cfg.camera_feeds] == (
         [config.scene.head_cam.prim_path] if pip_camera else []

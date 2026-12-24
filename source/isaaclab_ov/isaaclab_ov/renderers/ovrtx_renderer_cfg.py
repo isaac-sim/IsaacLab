@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable
-from dataclasses import MISSING, field
-from typing import TYPE_CHECKING, ClassVar, Literal
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import MISSING
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import warp as wp
 
@@ -22,21 +23,53 @@ from isaaclab.renderers.rtx_renderer_cfg import (
     RtxRenderMode,
     apply_minimal_shading_mode,
     apply_render_mode,
+    resolve_rtx_render_mode,
 )
-from isaaclab.sim import BackendCfg, RuntimeCfg
+from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
+from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
+from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
-    from isaaclab.sensors.camera import CameraCfg
-
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
 
 
-@configclass
-class OVRTXRuntimeCfg(RuntimeCfg):
-    """Register OVRTX schemas before opening a stage for any RTX or XR renderer."""
+def prepare_ovrtx(renderers: Sequence[RendererCfg], configs: tuple[Any, ...]) -> AbstractContextManager:
+    """Check all RTX consumers before deciding which modes the shared engine needs.
 
-    class_type: str = "isaaclab_ov.app:OvrtxLauncher"
+    A lidar, an XR session, an unbound renderer or a non-Minimal camera requires all modes.
+    Schema registration runs only when launch enters the returned context, before stage creation.
+    """
+    sensors = [
+        node
+        for node in configs
+        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
+    ]
+    camera_modes = {
+        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
+        for sensor in sensors
+        if isinstance(sensor, CameraCfg)
+    }
+    minimal_only = (
+        camera_modes == {RtxRenderMode.MINIMAL}
+        and all(isinstance(sensor, CameraCfg) for sensor in sensors)
+        and all(any(sensor.renderer_cfg == renderer for sensor in sensors) for renderer in renderers)
+    )
+    for renderer in renderers:
+        if isinstance(renderer, OVRTXRendererCfg):
+            renderer._minimal_only = minimal_only
+    return _register_schemas()
+
+
+@contextmanager
+def _register_schemas() -> Iterator[None]:
+    from .ovrtx_compat import validate_ovrtx_installation
+
+    validate_ovrtx_installation()
+    import ovrtx
+
+    ovrtx.register_schema_paths()
+    yield
 
 
 @configclass
@@ -82,8 +115,7 @@ class OVRTXRendererCfg(RendererCfg):
     renderer_type: str = "ovrtx"
     """Type identifier for OVRTX renderer."""
 
-    runtime: OVRTXRuntimeCfg = field(default_factory=OVRTXRuntimeCfg)
-    """The launcher that registers the OVRTX runtime before the stage is created."""
+    prepare_launch: ClassVar[Callable] = staticmethod(prepare_ovrtx)
 
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""

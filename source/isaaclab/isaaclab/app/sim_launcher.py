@@ -27,9 +27,9 @@ from ..physics.physics_manager_cfg import PhysicsCfg
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
-from ..sim.simulation_cfg import BackendCfg, RuntimeCfg, SimulationCfg, select_visualizers
+from ..sim.simulation_cfg import BackendCfg, SimulationCfg, select_visualizers
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.configclass import instantiate, map_config_children
+from ..utils.configclass import map_config_children
 from ..utils.device import resolve_device, set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
@@ -42,16 +42,6 @@ from .logging_utils import apply_python_logging_level, ensure_console_handlers, 
 logger = logging.getLogger(__name__)
 
 _VIEWER_BACKENDS = {"newton": NewtonGLBackendCfg, "rerun": RerunBackendCfg, "viser": ViserBackendCfg}
-
-
-class SimulationLauncher:
-    """Optional base for launch services that require no teardown."""
-
-    def __init__(self, cfg: RuntimeCfg, *, launcher_args: dict):
-        """Start the service with its declared settings and parsed launcher arguments."""
-
-    def close(self) -> None:
-        """Stop the service."""
 
 
 def add_launcher_args(parser: argparse.ArgumentParser) -> None:
@@ -191,9 +181,7 @@ def _declare_viewer_camera(scene: InteractiveSceneCfg, index: int, viewer: Visua
     return camera
 
 
-def validate_launch(  # noqa: C901
-    cfg, launcher_args: argparse.Namespace | dict | None = None
-) -> tuple[Any, ...]:
+def validate_launch(cfg, launcher_args: argparse.Namespace | dict | None = None) -> tuple[Any, ...]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
     Applies launcher selections to the configurations in place.
@@ -204,13 +192,19 @@ def validate_launch(  # noqa: C901
         launcher_args: Parsed launcher arguments; derived runtime options are written back.
 
     Returns:
-        Resolved runtime configurations.
+        Selected configurations, including cameras required by viewers.
 
     Raises:
         ValueError: If selections are invalid or configured runtimes cannot share one process.
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
+    configs, _ = _prepare_launch(cfg, launcher_args)
+    return configs
+
+
+def _prepare_launch(cfg, launcher_args: dict):  # noqa: C901
+    """Collect active consumers and prepare their contexts without entering them."""
     max_visible = launcher_args.get("max_visible_envs")
     if max_visible is not None and max_visible < 0:
         raise ValueError("--max_visible_envs must be non-negative.")
@@ -239,7 +233,7 @@ def validate_launch(  # noqa: C901
 
     configured = []
     configs = []
-    runtimes = []
+    dependencies = {}
     visited = {}
     selected_physics = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))
 
@@ -251,16 +245,10 @@ def validate_launch(  # noqa: C901
         if id(node) in visited:
             return visited[id(node)]
         visited[id(node)] = node
-        if isinstance(node, RuntimeCfg):
-            if node not in runtimes:
-                runtimes.append(node)
-                configs.append(node)
-            return node
         if isinstance(node, (BackendCfg, PhysicsCfg, VisualizerBackendCfg)):
             configs.append(node)
-            # Only explicit runtime dependencies of a backend are active, not its implementation settings.
-            if isinstance(runtime := getattr(node, "runtime", None), RuntimeCfg):
-                visit(runtime)
+            if prepare := getattr(node, "prepare_launch", None):
+                dependencies.setdefault(prepare, []).append(node)
             return node
         if isinstance(node, SimulationCfg):
             if node.physics is None and physics is not None:
@@ -291,7 +279,9 @@ def validate_launch(  # noqa: C901
         for index, viewer in enumerate(viewers):
             if camera := _declare_viewer_camera(scene_cfg, index, viewer):
                 visit(camera)
-    return tuple(configs)
+    configs = tuple(configs)
+    contexts = [prepare(consumers, configs) for prepare, consumers in dependencies.items()]
+    return configs, contexts
 
 
 @contextmanager
@@ -324,7 +314,7 @@ def launch_simulation(
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    configs = validate_launch(cfg, launcher_args)
+    configs, contexts = _prepare_launch(cfg, launcher_args)
     sim_cfg = next((node for node in configs if isinstance(node, SimulationCfg)), None)
     physics_cfg = next((node for node in configs if isinstance(node, PhysicsCfg)), None)
 
@@ -346,11 +336,6 @@ def launch_simulation(
     if sim_cfg is not None:
         launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
 
-    runtimes = [node for node in configs if isinstance(node, RuntimeCfg)]
-    # Process-wide settings depend on all consumers and must agree before any runtime starts.
-    for implementation in dict.fromkeys(runtime.class_type for runtime in runtimes):
-        if prepare := getattr(implementation, "resolve_configs", None):
-            prepare(configs)
     device = launcher_args.get("device")
     if device is not None and device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
@@ -363,8 +348,8 @@ def launch_simulation(
     from ..sim.simulation_context import SimulationContext
 
     with ExitStack() as stack:
-        for runtime in runtimes:
-            stack.callback(instantiate(runtime, launcher_args=launcher_args).close)
+        for context in contexts:
+            stack.enter_context(context)
         previous_context = SimulationContext.instance()
         try:
             yield physics_cfg

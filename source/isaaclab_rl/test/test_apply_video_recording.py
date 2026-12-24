@@ -10,14 +10,14 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 
-import isaaclab_ov.app as ov_app
 import pytest
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
-from isaaclab.app import SimulationLauncher, add_launcher_args
+from isaaclab.app import add_launcher_args
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.video_recorder import VIDEO_EXTRA_MESSAGE
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
@@ -78,19 +78,6 @@ def test_video_cli(argv, expected_video, expected_hydra):
     assert (args.video, hydra_args) == (expected_video, expected_hydra)
 
 
-@pytest.fixture
-def launches(monkeypatch: pytest.MonkeyPatch) -> list:
-    """Record the launcher args of each runtime a launch starts, without starting one."""
-    started = []
-
-    class FakeLauncher(SimulationLauncher):
-        def __init__(self, cfg, *, launcher_args):
-            started.append(launcher_args)
-
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", FakeLauncher)
-    return started
-
-
 @pytest.mark.parametrize(
     ("cli", "expected"),
     [
@@ -130,8 +117,9 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> list:
         "warp-frontend-rejected",
     ],
 )
-def test_video_source_resolves_against_the_visualizer_selection(launches, cli, expected):
+def test_video_source_resolves_against_the_visualizer_selection(monkeypatch, cli, expected):
     """The launch resolves the ``--video`` source and runs a visualizer ``--viz`` did not select headless."""
+    monkeypatch.setitem(sys.modules, "ovrtx", None)
     view_cfg = VisualizerCfg(eye=(1.0, 2.0, 3.0), backend=[ViserBackendCfg()])
     env_cfg = ManagerBasedRLEnvCfg()
     env_cfg.sim.physics = NewtonCfg()
@@ -157,8 +145,6 @@ def test_video_source_resolves_against_the_visualizer_selection(launches, cli, e
     # configured visualizer stays as configured for a later launch
     assert all(cfg.eye == view_cfg.eye for cfg in env_cfg.sim.visualizer_cfgs)
     assert not view_cfg.headless
-    # recording from a visualizer starts no OVRTX runtime
-    assert not launches
     # a launch with a SimulationCfg leaves no selection behind for configs built afterwards
     assert type(env_cfg.sim)(physics=NewtonCfg()).visualizer_cfgs.backend == []
 

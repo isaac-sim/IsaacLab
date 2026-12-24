@@ -10,13 +10,10 @@ from __future__ import annotations
 import argparse
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvxrRendererCfg, parse_active_cuda_gpus
 from ..xr_cfg import remove_camera_configs
-
-if TYPE_CHECKING:
-    from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg
-    from ..ovxr_renderer import OvxrRendererCfg
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +34,20 @@ def prepare_teleop_launch(
     if ovxr:
         if env_cfg.scene.num_envs != 1:
             raise ValueError("--ovxr currently requires --num_envs 1")
+        xr = env_cfg.isaac_teleop.xr_cfg
+        if xr.renderer_cfg is None:
+            xr.renderer_cfg = OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus)
+        elif active_cuda_gpus is not None:
+            xr.renderer_cfg = xr.renderer_cfg.replace(active_cuda_gpus=active_cuda_gpus)
         if args.ovxr_camera_feed is not None:
             from ..camera_feed import resolve_ovxr_camera_configs, select_ovxr_camera_feeds
             from ..isaac_teleop_cfg import XrCameraFeedLayoutCfg
 
-            selected = select_ovxr_camera_feeds(env_cfg, args.ovxr_camera_feed, ovxr_renderer_cfg(active_cuda_gpus))
+            selected = select_ovxr_camera_feeds(env_cfg, args.ovxr_camera_feed, xr.renderer_cfg)
             layout = env_cfg.isaac_teleop.xr_camera_feed_layout or XrCameraFeedLayoutCfg()
             panels = resolve_ovxr_camera_configs(selected, layout, max_fps=args.ovxr_camera_feed_fps)
 
-        _filter_cameras(env_cfg, tuple(args.ovxr_camera_feed or ()), recording_device, active_cuda_gpus)
+        _filter_cameras(env_cfg, tuple(args.ovxr_camera_feed or ()), recording_device, xr.renderer_cfg.active_cuda_gpus)
     configs = validate_launch(env_cfg, vars(args))
     if ovxr and any(isinstance(cfg, VisualizerBackendCfg) for cfg in configs):
         raise ValueError("Local visualizers are not currently supported with --ovxr; remove the --viz selection")
@@ -65,8 +67,6 @@ def _filter_cameras(
     on_cuda = recording_device.startswith("cuda")
     split_gpus = False
     if on_cuda and active_cuda_gpus is not None:
-        from ..ovxr_gpu_publication import parse_active_cuda_gpus
-
         # The OVXR renderer rejects ordinary OVRTX cameras when it renders on other GPUs than the simulation.
         split_gpus = parse_active_cuda_gpus(active_cuda_gpus) != (int(recording_device.partition(":")[2] or 0),)
     unsupported = []
@@ -131,20 +131,11 @@ def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:
 
 def cuda_index_list(value: str) -> str:
     """Validate ``--ovrtx_active_cuda_gpus`` at parse time."""
-    from ..ovxr_gpu_publication import parse_active_cuda_gpus
-
     try:
         parse_active_cuda_gpus(value)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
     return value
-
-
-def ovxr_renderer_cfg(active_cuda_gpus: str | None) -> OvxrRendererCfg:
-    """Build the OVXR renderer configuration shared by the OVXR session and its camera panels."""
-    from ..ovxr_renderer import OvxrRendererCfg
-
-    return OvxrRendererCfg(active_cuda_gpus=active_cuda_gpus)
 
 
 def validate_ovxr_presentation_args(
