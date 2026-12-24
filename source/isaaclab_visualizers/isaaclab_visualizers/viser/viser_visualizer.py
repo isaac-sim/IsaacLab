@@ -296,7 +296,6 @@ class ViserVisualizer(BaseVisualizer):
         self._warned_marker_render_failure = False
         self._logged_lidar_names: list[str] = []
         self._camera_views: dict[str, ImageView] = {}
-        self._camera_env_idx = 0
         self._camera_panel_time = -math.inf
         self._paused_rendering = False
         self._paused_simulation = False
@@ -348,7 +347,6 @@ class ViserVisualizer(BaseVisualizer):
         self._geometry_change_version = self.backend.geometry_change_version
         self._viewer.show_particles = self.cfg.backend.show_particles
         self._viewer.show_lidar_hits = self.cfg.backend.show_lidar_hits
-        self._create_camera_views()
         # set_model() clears model-dependent GUI elements; build the sidebar afterwards.
         self._setup_isaaclab_sidebar(self._viewer._server)
         self._setup_camera_panel()
@@ -444,54 +442,40 @@ class ViserVisualizer(BaseVisualizer):
     # Camera panel
     # ------------------------------------------------------------------
 
-    def _create_camera_views(self) -> None:
-        """Bind an image view to each scene camera the sidebar can show next to the 3D scene."""
-        if self.cfg.streaming_view:  # the streaming composite already fills the window
+    def _setup_camera_panel(self) -> None:
+        """List the scene cameras in Newton's image panel, with a slider for the environment."""
+        self._camera_views.clear()
+        if self.cfg.streaming_view:  # the camera already replaces the 3D scene
             return
-        self._camera_env_idx = self._env_ids[0] if self._env_ids else 0
         for name, camera in self._sim.get_scene_data_provider().get_camera_sensors().items():
             channels = resolve_display_channels(self.cfg.streaming_gt_types, camera.cfg.data_types)
             if channels:
-                view_cfg = ImageViewCfg(
-                    source=camera.cfg.prim_path,
-                    channels=channels,
-                    depth_range=(self.cfg.streaming_depth_min, self.cfg.streaming_depth_max),
-                )
+                depth_range = (self.cfg.streaming_depth_min, self.cfg.streaming_depth_max)
+                view_cfg = ImageViewCfg(source=camera.cfg.prim_path, channels=channels, depth_range=depth_range)
                 self._camera_views[name] = ImageView(view_cfg, camera=camera)
-
-    def _setup_camera_panel(self) -> None:
-        """List the scene cameras in Newton's image panel, with an environment selector.
-
-        Relies on private ViewerViser attributes (_qualify, _register_image_name, _image_folder,
-        _selected_image_name) so that only the selected camera is read.
-        """
+                self._viewer._register_image_name(name)
         if not self._camera_views:
             return
-        for name in self._camera_views:
-            self._viewer._register_image_name(self._viewer._qualify(name))
-        self._viewer._image_folder.order = 0.0  # above the display options, so the image is visible without scrolling
-        num_envs = max(view.camera.num_instances for view in self._camera_views.values())
-        if num_envs > 1:
-            with self._viewer._image_folder:
-                env_input = self._viewer._server.gui.add_number(
-                    "Environment", initial_value=self._camera_env_idx, min=0, max=num_envs - 1, step=1
-                )
+        folder = self._viewer._image_folder
+        folder.order = 0.0  # above the display options, so the image is visible without scrolling
+        last_env = max(view.camera.num_instances for view in self._camera_views.values()) - 1
+        if last_env > 0:
+            with folder:
+                slider = self._viewer._server.gui.add_slider("Environment", 0, last_env, step=1, initial_value=0)
 
-            @env_input.on_update
-            def _(event):
-                self._camera_env_idx = int(event.target.value)
+            @slider.on_update
+            def _(_):
+                for view in self._camera_views.values():
+                    view.cfg.envs = (min(slider.value, view.camera.num_instances - 1),)
 
     def _update_camera_panel(self) -> None:
-        """Push the selected camera's image to the sidebar, leaving the other cameras unread."""
+        """Push the selected camera's image to the sidebar; the other cameras are not read."""
         now = time.monotonic()
-        if now - self._camera_panel_time < _CAMERA_PANEL_PERIOD:
+        if not self._camera_views or now - self._camera_panel_time < _CAMERA_PANEL_PERIOD:
             return
-        for name, view in self._camera_views.items():
-            if self._viewer._qualify(name) == self._viewer._selected_image_name:
-                self._camera_panel_time = now
-                view.cfg.envs = (min(self._camera_env_idx, view.camera.num_instances - 1),)
-                self._viewer.log_image(name, view.read_rgb(self._sim.get_physics_step_count()))
-                return
+        self._camera_panel_time = now
+        name = self._viewer._selected_image_name
+        self._viewer.log_image(name, self._camera_views[name].read_rgb(self._sim.get_physics_step_count()))
 
     def _log_lidar_hits(self) -> None:
         """Log lidar hits into the Viser scene when the overlay is enabled."""
