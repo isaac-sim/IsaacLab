@@ -77,8 +77,7 @@ class SceneEntityCfg:
     body_names: str | list[str] | None = None
     """The names of the bodies from the asset required by the term. Defaults to None.
 
-    Short names and regular expressions can match several bodies. Use an exact asset-relative path
-    starting with ``./`` to select a particular articulation link.
+    Regular expressions can match body names or asset-relative articulation paths.
 
     These are converted to body indices on initialization of the manager and passed to the term
     function as body indices under :attr:`body_ids`.

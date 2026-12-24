@@ -665,11 +665,11 @@ def test_repeated_body_names_follow_paths_across_orderings(tmp_path: Path) -> No
         )
         sim.reset()
         assert robot.find_bodies("base") == ([0, 2], ["base", "base"])
-        assert robot.find_body("./base") == 0
-        assert robot.find_body("./gripper/base") == 2
-        assert robot.find_bodies(["./gripper/base", "left_upper"], preserve_order=True)[0] == [2, 1]
-        with pytest.raises(ValueError, match=r"Matching paths: .*\./base.*\./gripper/base"):
-            robot.find_body("base")
+        assert robot.find_bodies("./base")[0] == [0]
+        assert robot.find_bodies(".*/base")[0] == [0, 2]
+        assert robot.find_bodies([".*/grip.*/base", "left_upper"], preserve_order=True)[0] == [2, 1]
+        with pytest.raises(ValueError, match="Multiple matches"):
+            robot.find_bodies(["base", "./gripper/base"])
         selection = SceneEntityCfg("robot", body_names=["./gripper/base"], body_ids=[2])
         selection.resolve({"robot": robot})
         assert robot.data.body_mass.torch[0, [0, 2]].tolist() == [1.0, 2.0]

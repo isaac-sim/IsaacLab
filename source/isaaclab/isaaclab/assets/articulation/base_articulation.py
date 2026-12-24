@@ -541,20 +541,6 @@ class BaseArticulation(AssetBase):
     Operations - Finders.
     """
 
-    def find_body(self, name: str) -> int:
-        """Return one body index by exact relative path or unique short name."""
-        if "/" in name and not name.startswith("./"):
-            name = "./" + name
-        names = self.body_paths if name.startswith("./") or name == "." else self.body_names
-        matches = [i for i, candidate in enumerate(names) if candidate == name]
-        if not matches:
-            raise ValueError(f"No body matches {name!r} in {self.cfg.prim_path!r}")
-        if len(matches) > 1:
-            paths = self.body_paths
-            candidates = [paths[i] for i in matches]
-            raise ValueError(f"Expected one body for {name!r}, found {len(matches)}. Matching paths: {candidates}")
-        return matches[0]
-
     def find_bodies(
         self,
         name_keys: str | Sequence[str],
@@ -568,8 +554,8 @@ class BaseArticulation(AssetBase):
         information on the name matching.
 
         Args:
-            name_keys: Regular expressions on short names, or exact asset-relative paths prefixed with ``./``.
-                A short name can select several bodies. Use :meth:`find_body` to require one match.
+            name_keys: Regular expressions on short names. Patterns containing ``/`` also match
+                asset-relative paths, e.g. ``./base_link`` or ``.*/gripper/base_link``.
             preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
             as_proxy: Whether to return cached, immutable :class:`ProxyArray` indices. Use ``.warp`` or
                 ``.torch`` and reacquire after invalidation. Defaults to False.
@@ -577,22 +563,9 @@ class BaseArticulation(AssetBase):
         Returns:
             Matched body indices and names. Indices are a list by default or a cached proxy when requested.
         """
-        keys = [name_keys] if isinstance(name_keys, str) else name_keys
-        names = self.body_names
-        if any(key.startswith("./") for key in keys):
-            body_ids = []
-            for key in keys:
-                if key.startswith("./"):
-                    body_ids.append(self.find_body(key))
-                else:
-                    body_ids.extend(resolve_matching_names(key, names)[0])
-            if len(set(body_ids)) != len(body_ids):
-                raise ValueError(f"Overlapping body selectors: {keys}")
-            if not preserve_order:
-                body_ids.sort()
-            body_names = [names[i] for i in body_ids]
-        else:
-            body_ids, body_names = resolve_matching_names(keys, names, preserve_order)
+        keys = (name_keys,) if isinstance(name_keys, str) else name_keys
+        paths = self.body_paths if any("/" in key for key in keys) else None
+        body_ids, body_names = resolve_matching_names(keys, self.body_names, preserve_order, paths=paths)
         resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
         return resolved_ids, body_names
 

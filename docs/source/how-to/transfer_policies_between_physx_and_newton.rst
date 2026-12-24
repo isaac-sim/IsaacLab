@@ -438,27 +438,6 @@ a non-``None`` ordering map always denotes an actual permutation.
     with ``backend_body_names``). Cross-backend conventions are resolved by
     emulation, so spot-check the result against the order your checkpoint expects.
 
-Repeated body names
-^^^^^^^^^^^^^^^^^^^
-
-An arm and a gripper can both have a body named ``base_link``. Use ``body_paths`` for
-identity across cloned environments. The paths are relative to the configured asset prim.
-The ``./`` prefix distinguishes a direct child from a short name.
-
-.. code-block:: python
-
-    # All matches, in public body order.
-    indices, names = robot.find_bodies("base_link")
-
-    # Exactly one body. An ambiguous short name raises with the matching paths.
-    arm = robot.find_body("./base_link")
-    gripper = robot.find_body("./ee_link/Robotiq_2F_85/base_link")
-
-Use these paths in an explicit ``body_ordering`` for repeated names. Unique short names
-still work. Avoid storing generated backend suffixes such as ``base_link_0``.
-OVPhysX exposes link names only, so resolving duplicates uses the PhysX tree emulation
-described above and requires its order to agree with the live view.
-
 High-level MDP terms
 ^^^^^^^^^^^^^^^^^^^^
 

@@ -101,7 +101,7 @@ class PinkInverseKinematicsAction(ActionTerm):
 
         # Cache base link index to avoid string lookup every time
         articulation = self._env.scene[self.cfg.controller.articulation_name]
-        self._base_link_idx = articulation.find_body(self.cfg.controller.base_link_name)
+        (self._base_link_idx,), _ = articulation.find_bodies(self.cfg.controller.base_link_name)
 
         # Pre-allocate working tensors
         # Count only FrameTask instances in variable_input_tasks (not all tasks)
