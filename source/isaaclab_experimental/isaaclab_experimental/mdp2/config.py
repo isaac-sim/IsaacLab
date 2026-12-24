@@ -132,6 +132,12 @@ last_action = FieldSelector("mdp", "last_action", scene=False)
 episode_length = FieldSelector("mdp", "episode_length", scene=False)
 """Control steps since the last reset, ``int32`` of shape ``(num_worlds,)``."""
 
+episode_number = FieldSelector("mdp", "episode_number", scene=False)
+"""Current episode number per world with ``episode_streams=True``, ``int32`` of shape ``(num_worlds,)``.
+
+Each world starts at -1. Reset events read the number of the episode starting in each reset world.
+"""
+
 steps = FieldSelector("mdp", "steps", scene=False)
 """Control steps since the MDP started, which resets keep, ``int32`` of shape ``(num_worlds,)``."""
 

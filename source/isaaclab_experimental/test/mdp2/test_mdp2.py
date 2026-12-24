@@ -859,6 +859,49 @@ def test_episode_streams_follow_episodes_at_any_number_of_worlds():
     assert all(same(few[k], many[k]) for k in range(4)) and not any(same(few[k], many[k]) for k in range(4, 12))
 
 
+def test_reset_events_read_the_new_episode_numbers():
+    """A capturable Python hook sees the episodes being started, including on partial resets."""
+
+    def set_position(mask, number, joint_pos):
+        joint_pos[:, 0] = torch.where(mask, number, joint_pos[:, 0])
+
+    scene = PointMassScene(num_worlds=3, device=DEVICE)
+    builder = mdp2.MDPBuilder(scene.schema)
+    event = mdp2.Event(
+        mdp2.Term(torch=set_position), inputs={"number": mdp2.episode_number}, outputs={"joint_pos": robot.joint_pos}
+    )
+    builder.add_event("set_position", event)
+    number = mdp2.Observation(episode_length, inputs={"episode_length": mdp2.episode_number})
+    builder.add_observation("policy", "number", number)
+    with pytest.raises(ValueError, match="episode_number.*episode_streams=True"):
+        builder.finalize()
+
+    for backend in ("torch", "warp"):
+        mdp = builder.finalize(device=DEVICE, backend=backend, episode_streams=True)
+        state, transition = mdp.state(scene), mdp.transition()
+        state.next_episode_number.torch.fill_(7)
+        mask = transition.done
+        mask.torch.fill_(True)
+        mdp2.reset(mdp, state, mask)
+        positions = scene.data("robot", "joint_pos").torch[:, 0]
+        assert positions.tolist() == [7, 8, 9]
+
+        captured = mdp2.CapturedMDP(mdp, state, transition, state.actions, mask)
+        mask.torch[1] = False
+        captured.reset()
+        assert positions.tolist() == [10, 8, 11]
+        mask.torch.logical_not_()
+        captured.reset()
+        captured.observe()
+        assert positions.tolist() == [10, 12, 11]
+        assert transition.observations["policy"].torch[:, 0].tolist() == [10, 12, 11]
+
+    writer = mdp2.Event(mdp2.Term(torch=lambda mask, number: number.zero_()), outputs={"number": mdp2.episode_number})
+    builder.add_event("overwrite_number", writer)
+    with pytest.raises(ValueError, match="episode_number.*read-only"):
+        builder.validate(episode_streams=True)
+
+
 def test_fusion_cuts_kernels_where_threads_would_race():
     """A world statement reading elements that other threads write starts a new kernel."""
     code = Fusion("racing", 2, DEVICE)
