@@ -32,6 +32,7 @@ from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_device
 launch_test_simulation(SimulationCfg(physics=NewtonCfg()))
 
 import logging
+import math
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -668,8 +669,8 @@ def test_invalid_articulation_cfg_fails_initialization(device: str, invalid_fiel
             sim.reset()
 
 
-def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
-    """Author a two-link robot with an offset child-side world joint."""
+def _author_world_jointed_robot(usd_path: str, root_joint_type: type[UsdPhysics.Joint], axis: str = "X") -> None:
+    """Author a two-link robot with an offset child-side world joint of the given type, moving along ``axis``."""
     stage = Usd.Stage.CreateNew(usd_path)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
     for name in ("base", "link"):
@@ -681,11 +682,9 @@ def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
         if name == "base":
             mass.CreateCenterOfMassAttr(Gf.Vec3f(0.0, 0.0, 0.05))
     # body0 targets the asset prim, neither a rigid body nor a collider, so the joint attaches the base to the world
-    if moving:
-        root_joint = UsdPhysics.PrismaticJoint.Define(stage, "/Robot/root_joint")
-        root_joint.CreateAxisAttr("X")
-    else:
-        root_joint = UsdPhysics.FixedJoint.Define(stage, "/Robot/root_joint")
+    root_joint = root_joint_type.Define(stage, "/Robot/root_joint")
+    if root_joint_type is not UsdPhysics.FixedJoint:
+        root_joint.CreateAxisAttr(axis)
     root_joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.1))
     root_joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.1))
     root_joint.CreateBody0Rel().SetTargets(["/Robot"])
@@ -699,9 +698,9 @@ def _author_world_jointed_robot(usd_path: str, moving: bool) -> None:
 
 @pytest.mark.parametrize("moving", [False, True], ids=["fixed", "prismatic"])
 def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
-    """Read and relocate the physical root link of a world-jointed articulation."""
+    """Read and write the root of a world-jointed articulation as its base with the root joint at zero."""
     usd_path = str(tmp_path / "world_jointed.usda")
-    _author_world_jointed_robot(usd_path, moving)
+    _author_world_jointed_robot(usd_path, UsdPhysics.PrismaticJoint if moving else UsdPhysics.FixedJoint)
     articulation_cfg = ArticulationCfg(
         prim_path="/World/Env_[^/]*/Robot",
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path, fix_root_link=None if moving else True),
@@ -715,25 +714,23 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         root = robot.body_names.index("base")
         data = robot.data
         original_pose = data.body_link_pose_w.torch[:, root].clone()
-        if moving:
-            slider = robot.joint_names.index("root_joint")
-            robot.write_joint_position_to_sim_index(position=torch.tensor([[0.25]]), joint_ids=[slider], env_ids=[1])
-            robot.write_joint_velocity_to_sim_index(velocity=torch.tensor([[0.5]]), joint_ids=[slider], env_ids=[1])
-            original_pose[1, 0] += 0.25
-
-        # Read the root first so an FK refresh from a body getter cannot hide stale data.
+        # The joint frames sit 0.1 above the base on both sides: the root is the base, not the world mount.
         torch.testing.assert_close(data.root_link_pose_w.torch, original_pose)
-        expected_velocity = torch.zeros((2, 6))
-        if moving:
-            expected_velocity[1, 0] = 0.5
-        torch.testing.assert_close(data.root_link_vel_w.torch, expected_velocity)
 
         if moving:
-            target = data.root_link_pose_w.torch.clone()
-            target[1, :3] += torch.tensor([0.7, 0.1, 0.2])
+            # Env 0 writes the root before the slider and env 1 after it; both land the base at the same pose.
+            slider = robot.joint_names.index("root_joint")
+            target = original_pose.clone()
+            target[:, :3] += torch.tensor([0.7, 0.1, 0.2])
+            robot.write_root_link_pose_to_sim_index(root_pose=target[:1], env_ids=torch.tensor([0], dtype=torch.int64))
+            robot.write_joint_position_to_sim_index(position=torch.full((2, 1), 0.25), joint_ids=[slider])
+            robot.write_joint_velocity_to_sim_index(velocity=torch.full((2, 1), 0.5), joint_ids=[slider])
             robot.write_root_link_pose_to_sim_index(root_pose=target[1:], env_ids=torch.tensor([1], dtype=torch.int64))
+            # The slider moves the base, not the root.
+            torch.testing.assert_close(data.root_link_pose_w.torch, target)
+            target[:, 0] += 0.25
             torch.testing.assert_close(data.body_link_pose_w.torch[:, root], target)
-            torch.testing.assert_close(data.joint_pos.torch[1, slider], torch.tensor(0.25))
+            torch.testing.assert_close(data.joint_pos.torch[:, slider], torch.full((2,), 0.25))
         else:
             target = original_pose.clone()
             target[:, 2] += 0.05
@@ -745,7 +742,9 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             robot.update(sim.cfg.dt)
             torch.testing.assert_close(data.body_com_pose_w.torch[:, root], target)
 
-        # The root velocity follows the joint velocities, so a root velocity write leaves it unchanged.
+        # The root does not move with the joints, so it reads zero velocity and root velocity writes leave it so.
+        expected_velocity = torch.zeros((2, 6))
+        torch.testing.assert_close(data.root_link_vel_w.torch, expected_velocity)
         robot.write_root_com_velocity_to_sim_index(root_velocity=torch.ones_like(expected_velocity))
         robot.write_root_link_velocity_to_sim_mask(root_velocity=torch.ones_like(expected_velocity))
         torch.testing.assert_close(data.root_com_vel_w.torch, expected_velocity)
@@ -763,8 +762,33 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
         robot.update(sim.cfg.dt)
         expected_reset_pose = data.default_root_pose.torch.clone()
         expected_reset_pose[:, :3] += scene.env_origins
-        torch.testing.assert_close(data.body_link_pose_w.torch[:, root], expected_reset_pose)
+        torch.testing.assert_close(data.body_link_pose_w.torch[1, root], expected_reset_pose[1])
         torch.testing.assert_close(data.joint_pos.torch[1], data.default_joint_pos.torch[1])
+
+
+@pytest.mark.parametrize(
+    ("axis", "getter", "expected"),
+    [("X", "projected_gravity_b", (0.0, -math.sin(1.0), -math.cos(1.0))), ("Z", "heading_w", 1.0)],
+)
+def test_world_jointed_base_frame(tmp_path, axis: str, getter: str, expected: float | tuple[float, ...]) -> None:
+    """Gravity and heading follow the base that a revolute root joint turns, not the root."""
+    usd_path = str(tmp_path / "world_jointed.usda")
+    _author_world_jointed_robot(usd_path, UsdPhysics.RevoluteJoint, axis)
+    articulation_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Robot",
+        spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
+        actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=0.0, damping=0.0)},
+    )
+    with build_simulation_context(sim_cfg=newton_sim_cfg(gravity=_GRAVITY)) as sim:
+        robot = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
+        sim.reset()
+        n = robot.num_instances
+        hinge = robot.joint_names.index("root_joint")
+        robot.write_joint_position_to_sim_index(position=torch.ones((n, 1)), joint_ids=[hinge])
+        # The hinge turned the base 1 rad and left the root. Read only this getter: any earlier read would refresh the
+        # kinematics for it.
+        actual = getattr(robot.data, getter).torch
+        torch.testing.assert_close(actual, torch.tensor(expected).expand_as(actual))
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))

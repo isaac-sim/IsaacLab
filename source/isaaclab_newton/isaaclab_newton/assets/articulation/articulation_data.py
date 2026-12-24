@@ -620,10 +620,10 @@ class ArticulationData(BaseArticulationData):
         Shape is (num_instances,), dtype = wp.transformf. In torch this resolves to (num_instances, 7).
 
         This quantity is the pose of the articulation root's actor frame relative to the world.
-        The orientation is provided in (x, y, z, w) format.
+        The orientation is provided in (x, y, z, w) format. Under a root joint with degrees of freedom, the root
+        is the base, the root joint's child, with that joint at zero; read the moving base from
+        :attr:`body_link_pose_w`.
         """
-        if not self._root_view.is_floating_base:
-            self._backend_manager.forward()
         return self._root_link_pose_w_ta
 
     @property
@@ -633,7 +633,7 @@ class ArticulationData(BaseArticulationData):
         Shape is (num_instances,), dtype = wp.spatial_vectorf. In torch this resolves to (num_instances, 6).
 
         This quantity contains the linear and angular velocities of the articulation root's actor frame
-        relative to the world.
+        relative to the world. It is zero unless the root joint is free.
         """
         if self._root_link_vel_w.data is None:
             self._root_link_vel_w.data = ProxyArray(wp.empty(self._num_instances, wp.spatial_vectorf, self.device))
@@ -683,8 +683,6 @@ class ArticulationData(BaseArticulationData):
         This quantity contains the linear and angular velocities of the articulation root's center of mass frame
         relative to the world.
         """
-        if not self._root_view.is_floating_base:
-            self._backend_manager.forward()
         return self._root_com_vel_w_ta
 
     """
@@ -1153,12 +1151,14 @@ class ArticulationData(BaseArticulationData):
         if self._projected_gravity_b.data is None:
             self._projected_gravity_b.data = ProxyArray(wp.empty(self._num_instances, wp.vec3f, self.device))
         if self._projected_gravity_b.timestamp < self._timestamp:
+            if not self._root_view.is_floating_base:
+                self._backend_manager.forward()
             self._read_launch_cache.launch(
                 "projected_gravity_b",
                 wp.launch,
                 shared_kernels.projected_gravity_b_kernel,
                 dim=self._num_instances,
-                inputs=[self.GRAVITY_VEC_W, self.root_link_quat_w],
+                inputs=[self.GRAVITY_VEC_W, self._base_link_quat_w],
                 outputs=[self._projected_gravity_b.data],
             )
             self._projected_gravity_b.timestamp = self._timestamp
@@ -1177,12 +1177,14 @@ class ArticulationData(BaseArticulationData):
         if self._heading_w.data is None:
             self._heading_w.data = ProxyArray(wp.empty(self._num_instances, wp.float32, self.device))
         if self._heading_w.timestamp < self._timestamp:
+            if not self._root_view.is_floating_base:
+                self._backend_manager.forward()
             self._read_launch_cache.launch(
                 "heading_w",
                 wp.launch,
                 warp_math.heading[1],
                 dim=self._num_instances,
-                inputs=[self.FORWARD_VEC_B, self.root_link_quat_w],
+                inputs=[self.FORWARD_VEC_B, self._base_link_quat_w],
                 outputs=[self._heading_w.data],
             )
             self._heading_w.timestamp = self._timestamp
@@ -1578,13 +1580,27 @@ class ArticulationData(BaseArticulationData):
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
-        # A free root joint holds the root state; any other root follows its joints, so the root link holds it.
+        # A free root joint holds the root state. Any other root is the base with its root joint at zero, which only
+        # root pose writes move, so it is kept here; it reads zero velocity, and velocity writes land in a scratch.
         if self._root_view.is_floating_base:
             self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]
             self._sim_bind_root_com_vel_w = self._root_view.get_root_velocities(state)[:, 0]
+            self._root_com_vel_w_read = self._sim_bind_root_com_vel_w
+            base_pose_w = self._sim_bind_root_link_pose_w
         else:
-            self._sim_bind_root_link_pose_w = self._sim_bind_body_link_pose_w[:, 0]
-            self._sim_bind_root_com_vel_w = self._sim_bind_body_com_vel_w[:, 0]
+            self._sim_bind_root_link_pose_w = wp.empty(self._num_instances, dtype=wp.transformf, device=self.device)
+            wp.launch(
+                articulation_kernels.get_root_pose_from_world_joint_anchor,
+                dim=self._num_instances,
+                inputs=[self._root_view.articulation_ids, model.articulation_start, model.joint_X_p, model.joint_X_c],
+                outputs=[self._sim_bind_root_link_pose_w],
+                device=self.device,
+            )
+            self._sim_bind_root_com_vel_w = wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
+            self._root_com_vel_w_read = wp.zeros(self._num_instances, dtype=wp.spatial_vectorf, device=self.device)
+            # Gravity and heading read the base, which a root joint with degrees of freedom moves away from the root.
+            base_pose_w = self._sim_bind_body_link_pose_w[:, 0]
+        self._base_link_quat_w = self._get_quat_from_transform(base_pose_w)
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]
@@ -2217,7 +2233,7 @@ class ArticulationData(BaseArticulationData):
         )
 
         self._root_link_pose_w_ta = ProxyArray(self._sim_bind_root_link_pose_w)
-        self._root_com_vel_w_ta = ProxyArray(self._sim_bind_root_com_vel_w)
+        self._root_com_vel_w_ta = ProxyArray(self._root_com_vel_w_read)
         body_link_pose_w = self._body_link_pose_w_user if self.has_body_ordering else self._sim_bind_body_link_pose_w
         body_com_vel_w = self._body_com_vel_w_user if self.has_body_ordering else self._sim_bind_body_com_vel_w
         joint_pos = self._joint_pos_user if self.has_joint_ordering else self._sim_bind_joint_pos
