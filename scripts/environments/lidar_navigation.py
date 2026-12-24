@@ -42,6 +42,10 @@ def main() -> None:
 
     try:
         cfg = parse_env_cfg(args.task, num_envs=args.num_envs, device=args.device, overrides=overrides)
+        # Use the same entrance-only resets as PPO playback without capping the scripted batch at 50.
+        num_envs = cfg.scene.num_envs
+        cfg.play_mode()
+        cfg.scene.num_envs = num_envs
         validate(cfg)
     except ValueError as exc:
         parser.error(str(exc))

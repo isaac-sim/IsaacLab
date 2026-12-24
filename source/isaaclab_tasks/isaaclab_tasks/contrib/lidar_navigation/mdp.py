@@ -12,8 +12,11 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import ActionTerm, ManagerTermBase, ObservationTermCfg
+from isaaclab.managers import ActionTerm, ManagerTermBase, ObservationTermCfg, RewardTermCfg
 from isaaclab.utils import index_fill_
+from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, sample_uniform_from_ranges, wrap_to_pi
+
+from .policy import STOP_RANGE, ForwardCorridors, escape_pivot
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -28,33 +31,118 @@ MAX_YAW_RATE = 2.4
 """Maximum absolute yaw rate of the mobile base [rad/s]."""
 
 
+def practice_exit(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor | slice,
+    probability: float,
+    pose_range: dict[str, tuple[float, float]],
+) -> None:
+    """Mix last-pallet starts into training resets after the default joint and velocity reset."""
+    if probability == 0.0:
+        return
+    robot = env.scene["robot"]
+    default = robot.data.default_root_pose.torch[env_ids]
+    offsets = sample_uniform_from_ranges(pose_range, ("x", "y", "yaw"), len(default), device=env.device)
+    # Keep the reset batch on device, including the rows that start at the entrance.
+    offsets.masked_fill_(torch.rand((len(default), 1), device=env.device) >= probability, 0.0)
+    positions = default[:, :3] + env.scene.env_origins[env_ids]
+    positions[:, :2] += offsets[:, :2]
+    zeros = torch.zeros_like(offsets[:, 2])
+    orientations = quat_mul(default[:, 3:7], quat_from_euler_xyz(zeros, zeros, offsets[:, 2]))
+    robot.write_root_pose_to_sim_index(root_pose=torch.cat((positions, orientations), dim=1), env_ids=env_ids)
+
+
 def progress(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Mean measured speed along the aisle over the whole control step, including slip [m/s]."""
+    """Signed aisle displacement per second [m/s], leaving terminal steps to the outcome reward."""
     x = env.scene["robot"].data.root_link_pos_w.torch[:, 0]
-    return (x - env.action_manager.get_term("drive").start_x) / env.step_dt
+    speed = (x - env.action_manager.get_term("drive").start_x) / env.step_dt
+    return speed.masked_fill_(env.termination_manager.dones, 0.0)
 
 
-def stall(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Fraction of the stall cost, tapering from one at rest to zero at 0.2 m/s along the aisle."""
-    cost = (1.0 - progress(env) / 0.2).clamp_(0.0, 1.0)
-    return cost.masked_fill_(env.termination_manager.terminated, 0.0)
+class CorridorCost(ManagerTermBase):
+    """Charge for approaching too fast, missing a passable opening or failing to resume motion."""
 
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv) -> None:
+        super().__init__(cfg, env)
+        self._corridors = ForwardCorridors(self.device)
+        self._turn_angles = self._corridors.headings.abs()
+        self._idle_time = torch.zeros(self.num_envs, device=self.device)
 
-def failure_count(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Count collisions and aisle departures even when the time limit expires on the same step."""
-    endings = env.termination_manager
-    return endings.get_term("collision").float() + endings.get_term("left_aisle")
+    def reset(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        index_fill_(self._idle_time, env_ids, 0.0)
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        speed_weight: float,
+        heading_weight: float,
+        recovery_weight: float,
+        stall_weight: float,
+    ) -> torch.Tensor:
+        # Rewards precede the next observation. Use the scan Carter acted on, without another RTX capture.
+        scan = env.obs_buf["policy"]
+        clearance, _ = self._corridors.measure(scan)
+        front = clearance[:, self._corridors.headings.numel() // 2]
+        # Prefer a shallower turn to looking farther than the next opening. Allow either side of a tie.
+        lookahead = 4.0
+        score = clearance.clamp_max(lookahead) - self._turn_angles
+        worse = score < score.amax(dim=1, keepdim=True)
+        angle = self._turn_angles.masked_fill(worse, torch.inf).amin(dim=1)
+
+        # Extrapolate the measured turn over 0.6 s. A pivot can reduce the error without advancing;
+        # turning past the opening increases it again.
+        robot = env.scene["robot"].data
+        drive = env.action_manager.get_term("drive")
+        turn = wrap_to_pi(robot.heading_w.torch - drive.start_heading)
+        horizon = 0.6
+        projected_turn = turn * (horizon / env.step_dt)
+        error = (self._corridors.headings - projected_turn[:, None]).abs()
+        best_error = error.masked_fill_(worse, torch.inf).amin(dim=1)
+        risk = ((lookahead - front) / 1.5).clamp_(0.0, 1.0)
+        # Beyond the racks, open space can also lead out of the aisle. Straighten along the
+        # progress axis only when the forward corridor extends beyond the lookahead.
+        open_path = (front / lookahead - 1.0).clamp_(0.0, 1.0)
+        aisle_error = wrap_to_pi(drive.start_heading + projected_turn).abs()
+        steering = risk * best_error.clamp_max_(1.5) + open_path * aisle_error.clamp_max_(1.5)
+        # A single near hit can block all 33 forward paths even with a clear side. In that case
+        # score a measured pivot instead of requiring the robot to move toward the obstruction.
+        blocked = clearance.amax(dim=1) <= STOP_RANGE
+        pivot, side_open = escape_pivot(scan)
+        pivot_error = (pivot * horizon - projected_turn).abs().clamp_max_(1.5)
+        steering = torch.where(blocked, pivot_error.masked_fill_(~side_open, 0.0), steering)
+
+        # Solve v*t + v²/(2*a) <= distance. In wheel rollouts Carter braked at about 5 m/s²,
+        # traveling up to 7 cm farther while turning. STOP_RANGE already includes braking.
+        distance = (front - drive.cfg.wheel_radius - 0.07).clamp_min_(0.0)
+        # Allow a control tick, yaw response lag and time to turn at a conservative 0.55 rad/s.
+        reaction = env.step_dt + 0.4 + angle / 0.55
+        deceleration = 5.0
+        limit = torch.sqrt((deceleration * reaction).square() + 2 * deceleration * distance) - deceleration * reaction
+        limit.masked_fill_(blocked, 0.0)
+        speed = robot.root_link_lin_vel_b.torch[:, 0]
+        overspeed = (speed - limit).clamp_min_(0.0)
+        # Keep a proportional reserve so even a narrow opening favors a slow restart over waiting.
+        minimum = (0.75 * limit).clamp_max_(0.8)
+        slow = (minimum - speed).clamp_min_(0.0)
+
+        # Allow 0.5 s for the wheels to brake and yaw before charging for an avoidable standstill.
+        idle = (speed.abs() < 0.05) & (turn.abs() < 0.1 * env.step_dt) & (~blocked | side_open)
+        self._idle_time.add_(env.step_dt).masked_fill_(~idle, 0.0)
+        stall = ((self._idle_time - 0.5) / 0.5).clamp_(0.0, 1.0)
+        cost = speed_weight * overspeed + heading_weight * steering + recovery_weight * slow + stall_weight * stall
+        return cost.masked_fill_(env.termination_manager.dones, 0.0)
 
 
 def clean_arrival(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Identify robots that reached the bay without a simultaneous failure or timeout."""
-    endings = env.termination_manager
-    return endings.get_term("reached_bay") & ~endings.time_outs & (failure_count(env) == 0)
+    return _outcome_masks(env)[0]
 
 
-def arrival_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Return clean arrivals as an event rate [1/s] so the reward weight is paid once per success."""
-    return clean_arrival(env).float() / env.step_dt
+def outcome(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Pay once for a clean arrival or charge once for a collision or aisle departure."""
+    success, failure = _outcome_masks(env)
+    # RewardManager integrates rates over the control step; these are discrete events.
+    return (success.float() - failure.float()) / env.step_dt
 
 
 def obstacle_contact(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
@@ -90,6 +178,7 @@ class DifferentialDrive(ActionTerm):
         self._raw = torch.zeros(self.num_envs, self.action_dim, device=self.device)
         self._targets = torch.zeros_like(self._raw)
         self.start_x = torch.zeros(self.num_envs, device=self.device)
+        self.start_heading = torch.zeros_like(self.start_x)
 
     @property
     def action_dim(self) -> int:
@@ -110,6 +199,7 @@ class DifferentialDrive(ActionTerm):
         index_fill_(self._raw, env_ids, 0.0)
         index_fill_(self._targets, env_ids, 0.0)
         self.start_x[env_ids] = self._asset.data.root_link_pos_w.torch[env_ids, 0]
+        self.start_heading[env_ids] = self._asset.data.heading_w.torch[env_ids]
         self._asset.actuators.target_command.set_velocity_index(
             value=self._targets[env_ids], joint_ids=self._wheel_ids, env_ids=env_ids
         )
@@ -117,6 +207,7 @@ class DifferentialDrive(ActionTerm):
     def process_actions(self, actions: torch.Tensor) -> None:
         # Snapshot once, before the first physics substep. Rewards are computed before any reset.
         self.start_x.copy_(self._asset.data.root_link_pos_w.torch[:, 0])
+        self.start_heading.copy_(self._asset.data.heading_w.torch)
         self._raw.copy_(actions)
         speed = actions[:, 0].clamp(0.0, MAX_SPEED)
         delta = actions[:, 1].clamp(-MAX_YAW_RATE, MAX_YAW_RATE) * (self.cfg.wheel_track / 2)
@@ -148,3 +239,9 @@ class ScanRanges(ManagerTermBase):
         data = self._lidar.data
         ranges = torch.linalg.vector_norm(data.points.torch, dim=-1, out=out)
         return ranges.masked_fill_(~data.valid.torch, self._lidar.cfg.far_range_m)
+
+
+def _outcome_masks(env: ManagerBasedRLEnv) -> tuple[torch.Tensor, torch.Tensor]:
+    endings = env.termination_manager
+    failed = endings.get_term("collision") | endings.get_term("left_aisle")
+    return endings.get_term("reached_bay") & ~failed & ~endings.time_outs, failed
