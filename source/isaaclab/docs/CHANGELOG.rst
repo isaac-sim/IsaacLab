@@ -3,6 +3,66 @@ Changelog
 
 .. towncrier release notes start
 
+61.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`isaaclab.utils.warp.ProxyArray.from_torch` to wrap a tensor that ``.torch`` then returns itself, so
+  that autograd follows the values that Torch code writes through one and reads through the other.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Kit backend and the remaining Kit experience. The ``isaaclab_isaacsim`` package
+  remains an empty stub. Use ``isaaclab_ov`` for OVPhysX.
+  Asset downloads use the US endpoint by default. Set ``ISAACSIM_ASSET_ROOT`` to use a local mirror.
+* **Breaking:** Removed :class:`~isaaclab.app.AppLauncher`, :func:`~isaaclab.app.sim_launcher.fuse_kit_args` and the Kit launcher
+  arguments ``--experience``, ``--kit_args`` and ``--enable_cameras``. ``require_kit`` is no longer accepted by
+  :func:`~isaaclab.app.launch_simulation`, and :func:`~isaaclab.app.validate_launch` now returns only the configs.
+* **Breaking:** Removed the ``physx`` (``isaaclab_isaacsim``) backend from the asset, sensor and frame-view factories and from the
+  benchmark physics and asset-suite choices. Use ``newton`` or ``ovphysx``.
+* **Breaking:** Removed the Kit extension helpers :func:`~isaaclab.sim.utils.enable_extension`,
+  :func:`~isaaclab.sim.utils.disable_extension` and :func:`~isaaclab.sim.utils.get_extension_path`, and
+  :func:`~isaaclab.utils.version.get_isaac_sim_version`, ``isaaclab.bootstrap_kernel`` and
+  ``SettingsManager``. Select GPUs with ``SimulationCfg.device`` or ``--device``. Bare ``cuda`` selects GPU 0.
+* **Breaking:** Removed the simulation settings accessors, ``has_gui``, ``has_offscreen_render``, and
+  ``ViewerCfg.cam_prim_path``. Use ``needs_visualization_step`` for periodic viewer updates and
+  ``can_render_rgb_array()`` for capture availability. Backend launchers now implement ``close()`` without an exit code.
+* **Breaking:** Removed ``skip_app_pumping``, ``pumps_app_update()``, ``render_enabled``, ``has_rtx_sensors``,
+  ``rerender_on_reset``, ``num_rerenders_on_reset`` and ``wait_for_textures``. Camera sensors refresh on demand
+  after reset. Omit these options from environment configurations.
+* **Breaking:** Removed the Kit marker backend of :class:`~isaaclab.markers.VisualizationMarkers`, the Kit prim-deletion callback of
+  assets and sensors, and the Kit stage backend of :class:`~isaaclab.sim.SimulationContext`.
+* **Breaking:** Removed the ``frametime_recorders`` argument of :class:`~isaaclab.benchmark.BaseIsaacLabBenchmark`, the
+  ``enable_cameras``, ``experience`` and ``kit_args`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`
+  and the Kit and Isaac Sim entries of the benchmark version metadata. Pass the ``backend_type`` alias
+  by keyword so a positional frametime flag cannot be mistaken for a formatter.
+* **Breaking:** Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
+  :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
+  on the USD stage.
+* **Breaking:** Removed ``SimulationCfg.use_fabric``. Omit this setting when creating the simulation
+  configuration.
+
+Fixed
+^^^^^
+
+* Fixed required-field validation for callable objects, mesh converters and declared private fields.
+  Validation now skips runtime function state and reports missing fields at the first path to each shared object.
+* Fixed repeated resolution of shared scene entities and prevented discarded term settings from hiding later
+  scene selections. Managers now finalize selections after all class terms are constructed.
+* Fixed :func:`~isaaclab.envs.mdp.reset_scene_to_default` leaving every
+  :class:`~isaaclab.assets.RigidObjectCollection` where the last episode ended. The event now restores the default
+  poses and velocities of the collection's objects, as it does for the other assets.
+* Fixed :meth:`~isaaclab.scene.InteractiveScene.get_state` and :meth:`~isaaclab.scene.InteractiveScene.reset_to`
+  ignoring every :class:`~isaaclab.assets.RigidObjectCollection`, so recorded episodes lost the poses and velocities
+  of its objects and could not be replayed from them. The state now holds them under ``rigid_object_collection``.
+  Restoring a state recorded without this entry into a scene with a collection raises a ``KeyError``, so datasets of
+  such scenes must be recorded again.
+* Fixed :class:`~isaaclab.envs.mdp.UniformPoseCommand` initializing its pose command buffers with an XYZW 180-degree X rotation instead of the identity quaternion.
+
+
 60.0.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~~
 
