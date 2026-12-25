@@ -3,6 +3,211 @@ Changelog
 
 .. towncrier release notes start
 
+62.0.0 (2026-12-25)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Replaced generated OVPhysX suffixes in public body names with authored names.
+  Use ``find_bodies("./gripper/base_link")`` to select one link or ``find_bodies("base_link")``
+  for all matches. Use ``body_paths`` to disambiguate repeated names in ``body_ordering``.
+
+
+61.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`isaaclab.utils.warp.ProxyArray.from_torch` to wrap a tensor that ``.torch`` then returns itself, so
+  that autograd follows the values that Torch code writes through one and reads through the other.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Kit backend and the remaining Kit experience. The ``isaaclab_isaacsim`` package
+  remains an empty stub. Use ``isaaclab_ov`` for OVPhysX.
+  Asset downloads use the US endpoint by default. Set ``ISAACSIM_ASSET_ROOT`` to use a local mirror.
+* **Breaking:** Removed :class:`~isaaclab.app.AppLauncher`, :func:`~isaaclab.app.sim_launcher.fuse_kit_args` and the Kit launcher
+  arguments ``--experience``, ``--kit_args`` and ``--enable_cameras``. ``require_kit`` is no longer accepted by
+  :func:`~isaaclab.app.launch_simulation`, and :func:`~isaaclab.app.validate_launch` now returns only the configs.
+* **Breaking:** Removed the ``physx`` (``isaaclab_isaacsim``) backend from the asset, sensor and frame-view factories and from the
+  benchmark physics and asset-suite choices. Use ``newton`` or ``ovphysx``.
+* **Breaking:** Removed the Kit extension helpers :func:`~isaaclab.sim.utils.enable_extension`,
+  :func:`~isaaclab.sim.utils.disable_extension` and :func:`~isaaclab.sim.utils.get_extension_path`, and
+  :func:`~isaaclab.utils.version.get_isaac_sim_version`, ``isaaclab.bootstrap_kernel`` and
+  ``SettingsManager``. Select GPUs with ``SimulationCfg.device`` or ``--device``. Bare ``cuda`` selects GPU 0.
+* **Breaking:** Removed the simulation settings accessors, ``has_gui``, ``has_offscreen_render``, and
+  ``ViewerCfg.cam_prim_path``. Use ``needs_visualization_step`` for periodic viewer updates and
+  ``can_render_rgb_array()`` for capture availability. Backend launchers now implement ``close()`` without an exit code.
+* **Breaking:** Removed ``skip_app_pumping``, ``pumps_app_update()``, ``render_enabled``, ``has_rtx_sensors``,
+  ``rerender_on_reset``, ``num_rerenders_on_reset`` and ``wait_for_textures``. Camera sensors refresh on demand
+  after reset. Omit these options from environment configurations.
+* **Breaking:** Removed the Kit marker backend of :class:`~isaaclab.markers.VisualizationMarkers`, the Kit prim-deletion callback of
+  assets and sensors, and the Kit stage backend of :class:`~isaaclab.sim.SimulationContext`.
+* **Breaking:** Removed the ``frametime_recorders`` argument of :class:`~isaaclab.benchmark.BaseIsaacLabBenchmark`, the
+  ``enable_cameras``, ``experience`` and ``kit_args`` fields of :class:`~isaaclab.benchmark.BenchmarkLauncherConfig`
+  and the Kit and Isaac Sim entries of the benchmark version metadata. Pass the ``backend_type`` alias
+  by keyword so a positional frametime flag cannot be mistaken for a formatter.
+* **Breaking:** Removed :func:`~isaaclab.utils.has_kit`. Replication no longer adds
+  :class:`~isaaclab.cloner.UsdReplicateContext` on its own; list it in ``cloning_contexts`` to replicate spawned prims
+  on the USD stage.
+* **Breaking:** Removed ``SimulationCfg.use_fabric``. Omit this setting when creating the simulation
+  configuration.
+
+Fixed
+^^^^^
+
+* Fixed required-field validation for callable objects, mesh converters and declared private fields.
+  Validation now skips runtime function state and reports missing fields at the first path to each shared object.
+* Fixed repeated resolution of shared scene entities and prevented discarded term settings from hiding later
+  scene selections. Managers now finalize selections after all class terms are constructed.
+* Fixed :func:`~isaaclab.envs.mdp.reset_scene_to_default` leaving every
+  :class:`~isaaclab.assets.RigidObjectCollection` where the last episode ended. The event now restores the default
+  poses and velocities of the collection's objects, as it does for the other assets.
+* Fixed :meth:`~isaaclab.scene.InteractiveScene.get_state` and :meth:`~isaaclab.scene.InteractiveScene.reset_to`
+  ignoring every :class:`~isaaclab.assets.RigidObjectCollection`, so recorded episodes lost the poses and velocities
+  of its objects and could not be replayed from them. The state now holds them under ``rigid_object_collection``.
+  Restoring a state recorded without this entry into a scene with a collection raises a ``KeyError``, so datasets of
+  such scenes must be recorded again.
+* Fixed :class:`~isaaclab.envs.mdp.UniformPoseCommand` initializing its pose command buffers with an XYZW 180-degree X rotation instead of the identity quaternion.
+
+
+60.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``DifferentialInverseKinematicsAction.compute_command()`` to apply the controller's scale,
+  offset and clipping to recorded actions without updating the controller target.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the RMPflow controller: :class:`~isaaclab.controllers.rmp_flow.RmpFlowController`,
+  :class:`~isaaclab.controllers.rmp_flow_cfg.RmpFlowControllerCfg`, the ``isaaclab.controllers.config.rmp_flow``
+  configs (``FRANKA_RMPFLOW_CFG``, ``GALBOT_LEFT_ARM_RMPFLOW_CFG``, ``GALBOT_RIGHT_ARM_RMPFLOW_CFG``,
+  ``AGIBOT_LEFT_ARM_RMPFLOW_CFG``, ``AGIBOT_RIGHT_ARM_RMPFLOW_CFG``, ``ISAACLAB_NUCLEUS_RMPFLOW_DIR``),
+  :class:`~isaaclab.envs.mdp.actions.rmpflow_actions_cfg.RMPFlowActionCfg`,
+  :class:`~isaaclab.envs.mdp.actions.rmpflow_task_space_actions.RMPFlowAction` and the ``resolve_rmpflow_path``,
+  ``find_lula_prebundle_dir`` and ``import_lula`` helpers of :mod:`isaaclab.controllers.utils`.
+  Use differential IK for new tasks. Run existing RMPflow workflows on Isaac Lab 3.1.
+* **Breaking:** Removed USD-to-URDF conversion for the Pink IK controller: ``convert_usd_to_urdf`` and the
+  ``usd_path`` and ``urdf_output_dir`` fields of :class:`~isaaclab.controllers.pink_ik.PinkIKControllerCfg`.
+  Export a matching URDF before launch and set ``urdf_path``. Regenerate it after changing the USD kinematics.
+* **Breaking:** Removed the Replicator events :class:`~isaaclab.envs.mdp.events.randomize_visual_texture_material` and
+  :class:`~isaaclab.envs.mdp.events.randomize_visual_color`. Keep Isaac Lab 3.1 for Replicator
+  color and texture workflows. Visual material randomization has different semantics.
+* **Breaking:** Removed the Kit fallback for URDF conversion in ``scripts/tools/convert_instanceable.py``.
+  Install the ``importers`` extra for URDFs. Mesh conversion continues to use trimesh.
+
+
+59.0.1 (2026-12-22)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a ``-p``/``--profile`` option to ``./docker/container.py``, accepted before or after the
+  command, so stepping a container through ``build``, ``start``, ``enter``, and ``stop`` only changes
+  the last argument (``./docker/container.py -p kitless start``). The positional
+  ``<command> <profile>`` form is unchanged.
+
+Changed
+^^^^^^^
+
+* Changed ``./docker/container.py enter`` to start the container when it is not already running,
+  instead of failing with ``The container '<name>' is not running.``. This also resolves the
+  ``X11 forwarding is enabled but the temporary .xauth file does not exist`` error that followed a
+  ``stop``, since the file is recreated as part of starting.
+
+Fixed
+^^^^^
+
+* Fixed ``./docker/container.py start`` (and ``enter``, which starts a stopped container) replacing a
+  running container of the same profile started with another ``--suffix``. It now stops with an error
+  naming that container; stop it before starting the profile under a new suffix.
+
+
+59.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added a warning when a contact sensor senses rigid bodies without an enabled collider. These bodies can never report a
+  contact, yet the sensor updates their buffers each time it updates.
+* Added :func:`~isaaclab.sim.utils.get_body_colliders` to get the colliders a rigid body owns.
+* Add ``BaseDeformableObjectData.get_root_pos_vel_w()`` to read world-frame mean position and velocity together.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+  Custom :class:`~isaaclab.renderers.BaseRenderer` subclasses must implement ``update_sensor_pose``
+  before they can be instantiated. Subclasses that support runtime calibration should access
+  each calibration array through its ``.warp`` or ``.torch`` view in ``update_sensor_intrinsics``.
+* **Breaking:** Renamed the time step hook on ``SimulationContext`` and ``BaseVisualizer`` to
+  ``get_visualization_dt()``. Rename any ``get_rendering_dt()`` overrides and corresponding
+  ``super()`` calls so visualization steps use the custom time step.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated the bundled ``rizon-sharpa-coffee`` demo, the ``sharpa-rj45`` and
+  ``rizon-sharpa-teapot`` examples, and the ``rizon_sharpa`` robot variant of
+  ``teapot-fill``. Pin Isaac Lab to a revision that still includes these demos
+  to reproduce a bundled run. Continue to use ``isaaclab demo teapot-fill``
+  for the kinematic MPM example.
+* Deprecated ``get_rendering_dt()`` on ``SimulationContext`` and ``BaseVisualizer``. Existing
+  calls forward to ``get_visualization_dt()``.
+
+Removed
+^^^^^^^
+
+* Removed the bundled Sharpa RJ45 and Rizon–Sharpa coffee demos pending an updated demo repository.
+  Pin a source checkout to a revision that includes them to reproduce earlier runs.
+
+
+58.2.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``SimulationContext.step_visualization()`` to advance visualizers and invoke post-visualization callbacks.
+* Added ``SimulationContext.needs_visualization_step`` to indicate when visualization should advance periodically.
+* Added ``add_post_visualization_callback()`` and ``remove_post_visualization_callback()`` to ``SimulationContext``.
+* Added the keyword-only ``visualize`` argument to ``SimulationContext.step()`` to control visualization after physics.
+
+Changed
+^^^^^^^
+
+* Changed ``isaaclab microbenchmark`` to reject ``physics=physx`` for sensors before launching a child process.
+  Use ``physics=ovphysx``, ``physics=newton_mjwarp`` or ``physics=newton_kamino`` for sensors.
+  The ``physics=physx`` selector still works for asset benchmarks.
+* **Breaking:** Removed the unused ``add_device`` and ``env_spacing`` benchmark helper arguments.
+  Omit both arguments. Sensor benchmarks always accept ``--device`` and contact scenes use 2 m spacing.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``SimulationContext.render()`` in favor of ``SimulationContext.step_visualization()``.
+* Deprecated ``SimulationContext.is_rendering`` in favor of the ``SimulationContext.needs_visualization_step`` property.
+* Deprecated ``add_render_callback()`` and ``remove_render_callback()`` in favor of
+  ``add_post_visualization_callback()`` and ``remove_post_visualization_callback()``, respectively.
+* Deprecated the positional and keyword ``render`` argument to ``SimulationContext.step()``. Use ``visualize=`` instead.
+
+Fixed
+^^^^^
+
+* Fixed task discovery in the bundled wheel so replay can load Mimic and steering-wheel recordings.
+
+
 58.1.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~~
 

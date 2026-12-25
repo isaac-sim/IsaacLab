@@ -140,10 +140,8 @@ class MPMParticleSpawnerCfg(SpawnerCfg):
     :class:`~isaaclab_newton.assets.MPMObject` has to be part of an :class:`~isaaclab.scene.InteractiveScene`
     that is registered with :meth:`~isaaclab.sim.SimulationContext.register_interactive_scene`, as the
     environments do for their scene.
-    Each MPM material of a scene has its own surface, with its own settings. Set this on every
-    MPM material of a scene or on none: these visualizers show or hide all particles together, so a material
-    without a surface is not drawn when another has one. A material that is not :attr:`visible` has no surface
-    either.
+    Each material can have its own surface settings. The Newton visualizers control particle visibility
+    globally, so they require this setting on all visible MPM materials or on none.
     """
 
 

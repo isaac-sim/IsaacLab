@@ -83,5 +83,4 @@ class G1MPMRoughEnvCfg(ManagerBasedRLEnvCfg):
         self.events.scale_actuator_gains = None
         self.events.push_robot = None
         self.events.mpm_material = None
-        self.events.mpm_material_log = None
         self.curriculum.command_vel = None

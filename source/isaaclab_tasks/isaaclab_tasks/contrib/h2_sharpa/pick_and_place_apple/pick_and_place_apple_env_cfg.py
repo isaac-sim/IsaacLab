@@ -3,12 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""H2 + Sharpa Wave env for the pick-and-place apple task (PhysX, rigid apple)."""
+"""H2 + Sharpa Wave env for the pick-and-place apple task (OVPhysX, rigid apple)."""
 
 import math
 import os
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as mdp
 import isaaclab.sim as sim_utils
@@ -25,14 +25,12 @@ from isaaclab.utils.tensor_processors import TensorProcessorCfg
 
 from isaaclab_tasks.contrib.h2_sharpa.mdp import apply_camera_response, phase_reward
 from isaaclab_tasks.contrib.h2_sharpa.tabletop_env_cfg import (
-    LEFT_WRIST_CAMERA_CFG,
-    RIGHT_WRIST_CAMERA_CFG,
+    USD_ONLY_CLONING,
     ActionsCfg,
     H2TabletopSceneCfg,
     PolicyStateCfg,
+    spawn_kinematic_table,
 )
-
-from isaaclab_assets.sensors import H2_HEAD_CAMERA_CFG
 
 from .mdp import task_success
 
@@ -56,6 +54,7 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
         prim_path="{ENV_REGEX_NS}/Table",
         spawn=sim_utils.UsdFileCfg(
             usd_path=TABLE_USD,
+            func=spawn_kinematic_table,
             scale=(1.0, 1.0, 1.20),
             rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(kinematic_enabled=True),
         ),
@@ -103,6 +102,7 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
     # dome or distant light would be blocked by the ceiling, and a copy per env
     # would light every other env as well.
     overhead_strip = AssetBaseCfg(
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/overhead_strip",
         spawn=sim_utils.CylinderLightCfg(
             color=(1.0, 0.96, 0.90),
@@ -118,6 +118,7 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
     )
 
     table_bounce = AssetBaseCfg(
+        cloning_contexts=USD_ONLY_CLONING,
         prim_path="{ENV_REGEX_NS}/table_bounce",
         spawn=sim_utils.DiskLightCfg(
             color=(1.0, 0.96, 0.92),
@@ -129,10 +130,6 @@ class PickAndPlaceAppleSceneCfg(H2TabletopSceneCfg):
             rot=(0.0, 1.0, 0.0, 0.0),
         ),
     )
-
-    front_camera = H2_HEAD_CAMERA_CFG.replace(height=240, width=320)
-    left_wrist_camera = LEFT_WRIST_CAMERA_CFG.replace(height=240, width=320)
-    right_wrist_camera = RIGHT_WRIST_CAMERA_CFG.replace(height=240, width=320)
 
 
 @configclass
@@ -232,20 +229,17 @@ class RewardsCfg:
 
 @configclass
 class PickAndPlaceAppleEnvCfg(ManagerBasedRLEnvCfg):
-    """Unitree H2 + Sharpa Wave pick-and-place apple env (PhysX)."""
+    """Unitree H2 + Sharpa Wave pick-and-place apple env (OVPhysX)."""
 
     scene: PickAndPlaceAppleSceneCfg = PickAndPlaceAppleSceneCfg(
         num_envs=1,
         # Prevent replicated background rooms from intersecting.
         env_spacing=10.0,
-        # Envs carry per-env assets, so clone prims rather than replicate physics.
-        replicate_physics=False,
     )
 
     viewer: ViewerCfg = ViewerCfg(
         eye=(0.6, -0.2, 2.4),
         lookat=(-0.45, 0.0, 1.22),
-        cam_prim_path="/OmniverseKit_Persp",
     )
 
     observations: ObservationsCfg = ObservationsCfg()
@@ -256,8 +250,6 @@ class PickAndPlaceAppleEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     curriculum = None
 
-    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=PhysxCfg(gpu_max_num_partitions=32))
+    sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=OvPhysxCfg(gpu_max_num_partitions=32))
     decimation = 4
     episode_length_s = 20.0
-    # Return camera observations from the reset episode, not the previous one.
-    num_rerenders_on_reset = 2

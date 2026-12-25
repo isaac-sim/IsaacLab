@@ -3,102 +3,74 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels that read and write the material parameters of MPM particles."""
+"""Warp kernels for MPM particle properties and resets."""
+
+from typing import Any
 
 import warp as wp
 
-
-@wp.kernel
-def gather_particles_float(
-    src: wp.array(dtype=wp.float32),
-    offsets: wp.array(dtype=wp.int32),
-    dst: wp.array2d(dtype=wp.float32),
-):
-    """Read a per-particle value of each instance's particles."""
-    i, j = wp.tid()
-    dst[i, j] = src[offsets[i] + j]
+from ..deformable_object.kernels import particle_env
 
 
 @wp.kernel
-def gather_particles_density(
-    mass: wp.array(dtype=wp.float32),
-    radius: wp.array(dtype=wp.float32),
+def select_worlds(
+    selection: wp.array(dtype=Any),
     offsets: wp.array(dtype=wp.int32),
-    dst: wp.array2d(dtype=wp.float32),
+    particle_world: wp.array(dtype=wp.int32),
+    density: wp.array2d(dtype=float),
+    worlds: wp.array(dtype=wp.bool),
+    pool_density: wp.array(dtype=float),
 ):
-    """Read the density [kg/m^3] of each instance's particles: mass over the cube of twice the radius."""
-    i, j = wp.tid()
-    particle = offsets[i] + j
-    r = radius[particle]
-    dst[i, j] = mass[particle] / (8.0 * r * r * r)
+    """Map selected particle ranges to Newton worlds for resets and optional pool density changes."""
+    row = wp.tid()
+    env = particle_env(selection, row)
+    if env >= 0:
+        world = particle_world[offsets[env]]
+        worlds[world if world >= 0 else worlds.shape[0] - 1] = True
+        if pool_density:
+            # A standalone pool maps unscoped particles (world -1) to its only window.
+            world = wp.max(world, 0)
+            worlds[world] = True
+            if density:
+                pool_density[world] = density[row, 0]
+
+
+@wp.func
+def particle_volume(radius: float) -> float:
+    """Newton implicit MPM uses the cube of the particle diameter as its reference volume."""
+    return 8.0 * radius * radius * radius
 
 
 @wp.kernel
-def scatter_particles_float_index(
-    src: wp.array2d(dtype=wp.float32),
-    env_ids: wp.array(dtype=wp.int32),
-    offsets: wp.array(dtype=wp.int32),
-    dst: wp.array(dtype=wp.float32),
+def gather_density(
+    mass: wp.array(dtype=float),
+    radius: wp.array(dtype=float),
+    offsets: wp.array(dtype=int),
+    dst: wp.array2d(dtype=float),
 ):
-    """Write a per-particle value for the selected instances; a single column applies to all their particles."""
-    i, j = wp.tid()
-    dst[offsets[env_ids[i]] + j] = src[i, wp.min(j, src.shape[1] - 1)]
-
-
-@wp.kernel
-def scatter_particles_float_mask(
-    src: wp.array2d(dtype=wp.float32),
-    env_mask: wp.array(dtype=wp.bool),
-    offsets: wp.array(dtype=wp.int32),
-    dst: wp.array(dtype=wp.float32),
-):
-    """Write a per-particle value for the masked instances; a single column applies to all their particles."""
-    i, j = wp.tid()
-    if env_mask[i]:
-        dst[offsets[i] + j] = src[i, wp.min(j, src.shape[1] - 1)]
-
-
-@wp.kernel
-def scatter_particles_density_index(
-    src: wp.array2d(dtype=wp.float32),
-    env_ids: wp.array(dtype=wp.int32),
-    offsets: wp.array(dtype=wp.int32),
-    radius: wp.array(dtype=wp.float32),
-    mass: wp.array(dtype=wp.float32),
-    inv_mass: wp.array(dtype=wp.float32),
-):
-    """Write the mass [kg] and inverse mass of the selected instances' particles from a density [kg/m^3].
-
-    Particles without mass are kinematic and stay so. A density that is not positive and finite is not written.
-    """
-    i, j = wp.tid()
-    particle = offsets[env_ids[i]] + j
-    density = src[i, wp.min(j, src.shape[1] - 1)]
-    if mass[particle] > 0.0 and density > 0.0 and wp.isfinite(density):
-        r = radius[particle]
-        m = density * 8.0 * r * r * r
-        mass[particle] = m
-        inv_mass[particle] = 1.0 / m
-
-
-@wp.kernel
-def scatter_particles_density_mask(
-    src: wp.array2d(dtype=wp.float32),
-    env_mask: wp.array(dtype=wp.bool),
-    offsets: wp.array(dtype=wp.int32),
-    radius: wp.array(dtype=wp.float32),
-    mass: wp.array(dtype=wp.float32),
-    inv_mass: wp.array(dtype=wp.float32),
-):
-    """Write the mass [kg] and inverse mass of the masked instances' particles from a density [kg/m^3].
-
-    Particles without mass are kinematic and stay so. A density that is not positive and finite is not written.
-    """
     i, j = wp.tid()
     particle = offsets[i] + j
+    dst[i, j] = mass[particle] / particle_volume(radius[particle])
+
+
+@wp.kernel
+def scatter_density(
+    src: wp.array2d(dtype=float),
+    selection: wp.array(dtype=Any),
+    offsets: wp.array(dtype=int),
+    radius: wp.array(dtype=float),
+    mass: wp.array(dtype=float),
+    inv_mass: wp.array(dtype=float),
+):
+    i, j = wp.tid()
+    env = particle_env(selection, i)
+    if env < 0:
+        return
+    particle = offsets[env] + j
     density = src[i, wp.min(j, src.shape[1] - 1)]
-    if env_mask[i] and mass[particle] > 0.0 and density > 0.0 and wp.isfinite(density):
-        r = radius[particle]
-        m = density * 8.0 * r * r * r
-        mass[particle] = m
-        inv_mass[particle] = 1.0 / m
+    value = density * particle_volume(radius[particle])
+    if mass[particle] > 0.0 and value > 0.0 and wp.isfinite(value):
+        inverse = 1.0 / value
+        if wp.isfinite(inverse):
+            mass[particle] = value
+            inv_mass[particle] = inverse

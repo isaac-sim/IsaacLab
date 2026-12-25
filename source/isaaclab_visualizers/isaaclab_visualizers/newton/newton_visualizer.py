@@ -153,7 +153,7 @@ def term_summary(manager, term: str) -> str:
 DEFAULT_TILED_ENVS = 16
 """Environments a multi-environment scene camera tiles when it is first shown."""
 
-_BACKEND_DISPLAY_NAMES = {"physx": "PhysX", "ovphysx": "OVPhysX", "newton": "Newton MJWarp"}
+_BACKEND_DISPLAY_NAMES = {"ovphysx": "OVPhysX", "newton": "Newton MJWarp"}
 
 
 def _imgui_optional_checkbox(imgui, label: str, value: bool, available: bool, tip: str, hint: str = "") -> bool:
@@ -1803,8 +1803,9 @@ class NewtonVisualizerBase(BaseVisualizer):
             return
         self._sim_time += dt
         if self._runtime_headless:
-            self.current_image_view.invalidate()
-            self._last_render_step = -1
+            if not (self.rtx_rendering and self.is_training_paused()):
+                self.current_image_view.invalidate()
+                self._last_render_step = -1
             return
         now = time.monotonic()
         if now - self._last_present_time < 1.0 / self.cfg.window.fps:
@@ -1898,7 +1899,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         if self._last_render_step != self._sim.get_physics_step_count() or (
             self.current_image_view.camera is not None and self.current_image_view.frame.timestamp < 0
         ):
-            if not self._sim.is_rendering:
+            if not self._sim.needs_visualization_step:
                 self._sim.forward()
                 if self.supports_markers():
                     self._sim.vis_marker_registry.dispatch_callbacks()
@@ -2129,6 +2130,14 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         for name, asset in scene.deformable_objects.items():
             if isinstance(asset, MPMObject) and asset.cfg.spawn.visible and asset.cfg.spawn.visual_surface is not None:
                 if name not in self._particle_surfaces:
+                    # Particle visibility is global in Newton. Check before hiding the first point cloud.
+                    if not self._particle_surfaces and any(
+                        isinstance(other, MPMObject)
+                        and other.cfg.spawn.visible
+                        and other.cfg.spawn.visual_surface is None
+                        for other in scene.deformable_objects.values()
+                    ):
+                        raise ValueError("Set visual_surface on all visible MPM materials or on none.")
                     settings = dict(
                         voxel_size=asset.cfg.spawn.visual_surface.voxel_size,
                         kernel_radius=asset.cfg.spawn.visual_surface.kernel_radius,
@@ -2154,7 +2163,11 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                         backend_manager=self._sim.backend_manager,
                         particle_mask=asset.particle_mask,
                         # Sand that a cached streaming pool keeps but does not simulate is drawn apart.
-                        static_surface=newton.geometry.ParticleSurface(**settings),
+                        static_surface=(
+                            newton.geometry.ParticleSurface(**settings)
+                            if asset.streaming_pool is not None and asset.cfg.streaming.particle_cache is not None
+                            else None
+                        ),
                     )
                     self._viewer.show_particles = False
                 self._log_resting_sand(name, asset)
@@ -2172,7 +2185,9 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             return
         renderer = self._particle_surfaces[name]
         revision = pool.resting_revision
-        if renderer.static_revision(0) == revision:
+        # The last world only reaches the new revision after all earlier uploads succeeded.
+        world_count = max(self.backend.model.world_count, 1)
+        if renderer.static_revision(world_count - 1) == revision:
             return
         if name not in self._sand_grounds:
             self._sand_grounds[name] = SandGround(
@@ -2196,7 +2211,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             sand_ground.blend(world, vertices, normals)
 
         sand_ground.update()
-        for world in range(max(self.backend.model.world_count, 1)):
+        for world in range(world_count):
             renderer.update_static(
                 world, revision, *pool.resting_particles(world), finish=partial(finish_resting, world)
             )
@@ -2545,7 +2560,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             self._sim.backend_manager.register_state_force_callback(self._viewer_picking_binding.apply)
 
     def close(self) -> None:
-        """Release picking and scene references without destroying Kit's shared GL context."""
+        """Release picking and scene references."""
         if self._is_closed:
             return
         self._close_key_event_source()
@@ -2599,14 +2614,9 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                         ends.append(positions + directions * CONTACT_ARROW_LENGTH)
                         continue
 
-                if data.pos_w is not None:
-                    positions = data.pos_w.torch
-                elif self.physics_backend == "physx":
-                    # PhysX exposes body-major poses even when pose tracking is disabled.
-                    poses = wp.to_torch(sensor.body_physx_view.get_transforms())
-                    positions = poses.view(forces.shape[1], forces.shape[0], 7).transpose(0, 1)[..., :3]
-                else:
+                if data.pos_w is None:
                     continue
+                positions = data.pos_w.torch
                 forces, positions = forces[env_ids], positions[env_ids]
                 active = torch.linalg.norm(forces, dim=-1) > sensor.cfg.force_threshold
                 positions = positions[active]

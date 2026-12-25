@@ -194,7 +194,7 @@ class SmokeResult:
     fatal_patterns: tuple[str, ...] = ()
 
 
-# newton ships the same NVIDIA Ant model the Kit importer bundles, as in test_mjcf_converter.py.
+# newton ships the NVIDIA Ant model, as in test_mjcf_converter.py.
 _NEWTON_MJCF = str(Path(importlib.util.find_spec("newton").origin).parent / "examples" / "assets" / "nv_ant.xml")
 _CONVERTER_SKIP_REASON = None if standalone_importers_available() else "requires the standalone URDF/MJCF importers"
 
@@ -229,11 +229,6 @@ OVERRIDES = {
         startup_timeout=600.0,
         visualizers=(None, "newton"),
     ),
-    "examples/sharpa_rj45.py": ScriptOverride(
-        startup_timeout=600.0,
-        fixed_physics_backend="newton_coupler",
-        visualizers=(None, "newton"),
-    ),
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
@@ -243,23 +238,21 @@ OVERRIDES = {
     "examples/heterogeneous_scene.py": ScriptOverride(args=("--num_envs", "21")),
     "examples/mpm/newton_mpm_granular.py": ScriptOverride(fixed_physics_backend="newton_mpm"),
     "examples/mpm/newton_mpm_sleeping.py": ScriptOverride(
-        skip_reason="Requires the companion Newton sleeping runtime and Warp conditional-allocation support.",
-        args=("--settle_time", "1.0"),
+        args=("--no-sleeping", "--max_steps", "2"),
         fixed_physics_backend="newton_mpm",
-        visualizers=(None, "newton_gl"),
+        visualizers=(None, "newton"),
     ),
     "examples/mpm/newton_mpm_streaming.py": ScriptOverride(
+        args=("--max_steps", "2"),
         skip_reason="Requires the companion Newton runtime with particle streaming.",
         fixed_physics_backend="newton_mpm",
-        visualizers=(None, "newton_gl"),
+        visualizers=(None, "newton"),
     ),
     "examples/mpm/newton_mpm_streaming_multiobject.py": ScriptOverride(
+        args=("--max_steps", "2"),
         skip_reason="Requires the companion Newton runtime with particle streaming.",
         fixed_physics_backend="newton_mpm",
-        visualizers=(None, "newton_gl"),
-    ),
-    "examples/mpm/newton_mpm_isosurface_rendering.py": ScriptOverride(
-        fixed_physics_backend="newton_mpm", visualizers=(None, "newton")
+        visualizers=(None, "newton"),
     ),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),
@@ -289,10 +282,6 @@ OVERRIDES = {
         fixed_physics_backend="newton_coupler",
         visualizers=(None, "newton"),
         required_modules=("isaaclab_contrib",),
-    ),
-    "examples/demos/rizon_sharpa_coffee.py": ScriptOverride(
-        fixed_physics_backend="newton_coupler",
-        visualizers=(None, "newton"),
     ),
     "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
         args=("--viz", "none"),

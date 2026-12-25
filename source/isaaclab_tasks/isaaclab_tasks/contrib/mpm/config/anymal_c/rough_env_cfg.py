@@ -74,7 +74,9 @@ class AnymalCMPMRoughEnvCfg(ManagerBasedRLEnvCfg):
         snow.solver_cfg.max_active_cell_count = ACTIVE_CELLS_PER_ENV * self.scene.num_envs
         snow.solver_cfg.max_lower_node_count = LOWER_NODES_PER_ENV * self.scene.num_envs
         snow.solver_cfg.max_upper_node_count = UPPER_NODES_PER_ENV * self.scene.num_envs
-        self.scene.snow.spawn.visual_surface.max_grid_cells = SURFACE_CELLS_PER_ENV * self.scene.num_envs
+        surface = self.scene.snow.spawn.visual_surface
+        if surface is not None:
+            surface.max_grid_cells = SURFACE_CELLS_PER_ENV * self.scene.num_envs
 
     def play_mode(self):
         """Play on a smaller terrain, with the robots spread over it, without the random pushes."""

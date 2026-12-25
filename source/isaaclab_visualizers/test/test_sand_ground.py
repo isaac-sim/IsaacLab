@@ -30,8 +30,8 @@ def _make_ground(points, indices):
     pool = SimpleNamespace(
         model=SimpleNamespace(device=wp.get_device("cpu")),
         tile_size=TILE,
-        patch_size=(1.0, 1.0),
-        patch_margin=0.5,
+        size=(1.0, 1.0),
+        margin=0.5,
         patch_centers=wp.array([[(1.0, 1.0), (1.0e20, 1.0e20)]], dtype=wp.vec2f, device="cpu"),
         untouched_sand_height=LEVEL,
         origins=wp.array([(1.5, 1.0, 0.0)], dtype=wp.vec3, device="cpu"),
@@ -42,7 +42,7 @@ def _make_ground(points, indices):
         tiles=np.empty((0, 2), dtype=np.int64),
         mesh=mesh,
     )
-    pool.sand_tiles = lambda world: pool.tiles
+    pool.visited_tiles = lambda world: pool.tiles
     logged = {}
     visualizer = SimpleNamespace(
         log_mesh=lambda path, points, indices, **kwargs: logged.update(indices=indices, **kwargs)
@@ -86,7 +86,7 @@ def test_sheet_over_a_step_is_finer_and_rises_to_the_top_of_the_step():
     assert ground.logged["indices"].shape[0] == 6 * 5 * sheet["cells"] ** 2 * 2 * 3
 
 
-def test_sheet_follows_the_surface_and_leaves_out_drawn_sand(ground):
+def test_sheet_follows_the_surface_and_leaves_visited_ground_open(ground):
     """The sheet lies at the height of untouched sand over the surface; only tiles inside the sand are left out."""
     points = ground.sheet._sheets[0]["points"].numpy()
     np.testing.assert_allclose(points[:, 2], _slope(points[:, 0]) + LEVEL, atol=1.0e-4)
@@ -94,15 +94,15 @@ def test_sheet_follows_the_surface_and_leaves_out_drawn_sand(ground):
     ground.sheet.update()
     assert ground.logged["indices"].shape[0] == 6 * 5 * 2 * 3 and not ground.logged["hidden"]
 
-    # sand on a block of 3 by 3 tiles: its outer tiles stay drawn by the sheet, the middle one is left out
-    ground.pool.tiles = np.array([(i, j) for i in (1, 2, 3) for j in (1, 2, 3)], dtype=np.int64)
+    # A fully excavated center tile must stay open even after the streaming pool leaves.
+    ground.pool.tiles = np.array([(i, j) for i in (-2, -1, 0) for j in (-1, 0, 1)], dtype=np.int64)
     ground.sheet.update()
     assert ground.logged["indices"].shape[0] == (6 * 5 - 1) * 2 * 3
 
 
 def test_blend_pulls_only_the_rim_toward_the_sheet(ground):
     """A sand surface is lowered to the sheet at its rim and untouched away from it."""
-    ground.pool.tiles = np.array([(i, j) for i in (1, 2, 3) for j in (1, 2, 3)], dtype=np.int64)
+    ground.pool.tiles = np.array([(i, j) for i in (-2, -1, 0) for j in (-1, 0, 1)], dtype=np.int64)
     ground.sheet.update()
     # the sand tiles span x from 0.5 to 2.0 m; the first vertex is at their edge, the second in the middle
     vertices = wp.array([(0.5, 1.25, 0.5), (1.25, 1.25, 0.5)], dtype=wp.vec3f, device="cpu")

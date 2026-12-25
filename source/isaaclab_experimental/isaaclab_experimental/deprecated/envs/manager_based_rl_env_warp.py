@@ -131,7 +131,6 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
         # -- set the framerate of the gym video recorder wrapper so that the playback speed
         # of the produced video matches the simulation
         self.metadata["render_fps"] = 1 / self.step_dt
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
 
         logger.info("Completed setting up the environment...")
 
@@ -263,9 +262,8 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
 
         self.recorder_manager.record_pre_step()
 
-        # check if we need to do rendering within the physics loop
-        # note: checked here once to avoid multiple checks within the loop
-        is_rendering = self.sim.is_rendering
+        # Read once to avoid repeating the visualization settings lookup across physics substeps.
+        needs_visualization_step = self.sim.needs_visualization_step
 
         # perform physics stepping
         for _ in range(self.cfg.decimation):
@@ -284,13 +282,13 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
 
             # simulate
             with Timer(name="simulate", msg="Newton simulation step took:", enable=DEBUG_TIMER_STEP, time_unit="us"):
-                self.sim.step(render=False)
+                self.sim.step(visualize=False)
             self.recorder_manager.record_post_physics_decimation_step()
             # render between steps only if the GUI or an RTX sensor needs it
             # note: we assume the render interval to be the shortest accepted rendering interval.
             #    If a camera needs rendering at a faster frequency, this will lead to unexpected behavior.
-            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and is_rendering:
-                self.sim.render()
+            if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
+                self.sim.step_visualization()
             # update buffers at sim dt
             with Timer(
                 name="scene.update",
@@ -350,11 +348,6 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             ):
                 self._reset_idx(env_ids=reset_env_ids, env_mask=self.reset_mask_wp)
 
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.render()
-
             # trigger recorder terms for post-reset calls
             self.recorder_manager.record_post_reset(reset_env_ids)
 
@@ -406,9 +399,8 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again sin
-        if not self.has_rtx_sensors and not recompute:
-            self.sim.render()
+        if not recompute:
+            self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
             import warnings

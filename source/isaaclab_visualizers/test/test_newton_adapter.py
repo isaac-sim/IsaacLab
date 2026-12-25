@@ -37,6 +37,7 @@ from isaaclab_visualizers.newton_adapter import (
 )
 from newton import ModelFlags
 
+from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.sim import SimulationContext
 from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import validate
@@ -126,7 +127,7 @@ def test_particle_surface_renderer_rebuilds_a_static_surface_only_on_a_new_revis
     renderer.update_static(0, 7, wp.zeros(0, dtype=wp.vec3), wp.zeros(0, dtype=float))
     assert static_surface.extract.call_count == 2
     visualizer.step(0.1)
-    assert viewer.logged_mesh[3]["hidden"]
+    assert viewer.logged_mesh[3]["hidden"] and len(viewer.logged_mesh[1]) == 3
 
 
 def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(monkeypatch: pytest.MonkeyPatch):
@@ -177,8 +178,9 @@ def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(mo
     assert renderer.update() == 0
     visualizer.step(0.1)
     assert viewer.logged_mesh[3]["hidden"]
-    assert viewer.logged_mesh[1].shape[0] == 0
-    assert viewer.logged_mesh[2].shape[0] == 0
+    # Newton GL requires valid vertex and index buffers even for hidden meshes.
+    assert len(viewer.logged_mesh[1]) >= 3
+    assert len(viewer.logged_mesh[2]) >= 3
 
 
 def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytest.MonkeyPatch):
@@ -228,12 +230,17 @@ def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytes
     visualizer = _make_newton_visualizer(viewer, provider)
     visualizer.backend.model.world_count, visualizer.backend.model.device = 2, "cpu"
 
-    visualizer._log_particle_surfaces()
-    visualizer._log_particle_surfaces()
+    with pytest.raises(ValueError, match="visual_surface"):
+        visualizer.step(0.1)
+    assert viewer.show_particles
+    del materials["particles"]
+    visualizer.step(0.1)
+    visualizer.step(0.1)
 
     assert len(renderers) == 2 and [renderer.updates for renderer in renderers] == [2, 2]
     assert renderers[0].surface["voxel_size"] == 0.05 and renderers[0].surface["world_count"] == 2
     settings = renderers[0].settings
+    assert settings["static_surface"] is None
     # every material has a mesh of its own, named after the material's unique name in the scene
     assert settings["path"] == "/Visuals/particle_surface/sand"
     assert renderers[1].settings["path"] == "/Visuals/particle_surface/sand_light"
@@ -359,17 +366,22 @@ def test_particle_surface_renderer_reconstructs_only_the_masked_particles():
     )
     surface = Mock(world_count=1)
     surface.extract.return_value.to_arrays.return_value = (None, None, None)
-    renderer = ParticleSurfaceRenderer(
-        [visualizer],
-        surface,
-        path="/sand",
-        color=(0.5, 0.5, 0.5),
-        opacity=1.0,
-        use_cuda_graph=False,
-        backend_manager=backend_manager,
-        particle_mask=wp.array([True, False, True, True], dtype=wp.bool, device=device),
-    )
 
+    def make_renderer(mask):
+        return ParticleSurfaceRenderer(
+            [visualizer],
+            surface,
+            path="/sand",
+            color=(0.5, 0.5, 0.5),
+            opacity=1.0,
+            use_cuda_graph=False,
+            backend_manager=backend_manager,
+            particle_mask=wp.array(mask, dtype=wp.bool, device=device),
+        )
+
+    with pytest.raises(ValueError, match="particle_mask"):
+        make_renderer([True])
+    renderer = make_renderer([True, False, True, True])
     renderer.update()
     np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [1, 0, 0, 1])
     # the model's flags are read again on every update
@@ -378,53 +390,21 @@ def test_particle_surface_renderer_reconstructs_only_the_masked_particles():
     np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [0, 0, 1, 1])
 
 
-class _MarkerRegistry:
-    def __init__(self) -> None:
-        self.groups: dict[str, object] = {}
+def test_newton_marker_registry_lifecycle():
+    """Closing a shared marker group retires it exactly once."""
+    marker_registry = VisMarkerRegistry()
 
-    def set_group(self, group_id: str, marker) -> None:
-        self.groups[group_id] = marker
-
-    def remove_group(self, group_id: str) -> None:
-        self.groups.pop(group_id)
-
-    def get_groups(self) -> dict[str, object]:
-        return self.groups
-
-
-class _FakeSimulationContext:
-    current: object | None = None
-
-    @classmethod
-    def instance(cls):
-        return cls.current
-
-
-@pytest.fixture
-def marker_registry(monkeypatch: pytest.MonkeyPatch):
-    """Marker registry that ``NewtonVisualizationMarkers`` finds through a fake simulation context."""
-    registry = _MarkerRegistry()
-    monkeypatch.setattr(newton_markers.sim_utils, "SimulationContext", _FakeSimulationContext)
-    _FakeSimulationContext.current = SimpleNamespace(vis_marker_registry=registry)
-    yield registry
-    _FakeSimulationContext.current = None
-
-
-def test_newton_marker_registry_lifecycle(marker_registry: _MarkerRegistry):
-    """Construction caches the registry; close survives context teardown and is idempotent."""
     marker = newton_markers.NewtonVisualizationMarkers(
-        newton_markers.VisualizationMarkersCfg(prim_path="/Visuals/test", markers={}), visible=False
+        newton_markers.VisualizationMarkersCfg(prim_path="/Visuals/test", markers={}),
+        visible=False,
+        registry=marker_registry,
     )
-    assert marker_registry.groups == {marker.group_id: marker}
-
-    # the context is torn down before markers close during interpreter shutdown
-    _FakeSimulationContext.current = None
+    assert marker_registry.get_groups() == {marker.group_id: marker}
 
     marker.close()
     marker.close()
 
-    assert marker._registry is None
-    assert marker_registry.groups == {}
+    assert marker_registry.get_groups() == {}
 
 
 def test_importing_newton_visualizer_lets_pyglet_resolve_a_screen_without_monitors():
@@ -928,7 +908,7 @@ def _make_newton_visualizer(viewer, scene_data_provider=None, state=None, *, cfg
     visualizer._sim = SimpleNamespace(
         get_scene_data_provider=lambda: provider,
         get_physics_step_count=lambda: visualizer._sim_time,
-        is_rendering=True,
+        needs_visualization_step=True,
         render_generation=0,
         backend_manager=NewtonManager(NewtonCfg()),
     )
@@ -1053,16 +1033,9 @@ def test_newton_visualizer_logs_native_contacts_when_available(monkeypatch):
 
 
 def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
-    from isaaclab_tasks.contrib.rizon_sharpa_coffee.rendering import CoffeeGLVisualizer
-
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
-    visualizer = _make_newton_visualizer(
-        viewer,
-        state=state,
-        cfg=VisualizerCfg(enable_markers=False, backend=NewtonGLBackendCfg(class_type=CoffeeGLVisualizer)),
-    )
-    visualizer.rendering = SimpleNamespace(draw=lambda viewer: viewer.events.append("coffee"))
+    visualizer = _make_newton_visualizer(viewer, state=state)
     points = wp.zeros(3, dtype=wp.vec3)
     indices = wp.zeros(3, dtype=wp.int32)
 
@@ -1083,7 +1056,7 @@ def test_newton_visualizer_logs_staged_mesh_inside_frame(monkeypatch):
     assert viewer.events == []
     visualizer.step(0.1)
 
-    assert viewer.events == ["begin_frame", "coffee", "log_state", "log_mesh", "end_frame"]
+    assert viewer.events == ["begin_frame", "log_state", "log_mesh", "end_frame"]
     assert viewer.logged_mesh == (
         "/surface",
         points,
@@ -1305,7 +1278,7 @@ def test_newton_scene_camera_controls_apply_uniformly_to_active_copies(monkeypat
             joint_positions[:, robot.find_joints("slider_to_cart")[0]] += 1.0
             robot.write_joint_state_to_sim_index(position=joint_positions, velocity=torch.zeros_like(joint_positions))
             env.unwrapped.sim.forward()
-            env.unwrapped.sim.step(render=False)
+            env.unwrapped.sim.step(visualize=False)
             live = color._view.get_world_poses()[0].torch.clone()
             assert torch.all(torch.linalg.vector_norm(live - cached, dim=-1) > 0.5)
             torch.testing.assert_close(color.data.pos_w.torch, cached)
@@ -1362,7 +1335,7 @@ def test_newton_visualizer_headless_renders_frame_on_demand(monkeypatch):
     visualizer._sim.get_physics_step_count = lambda: 0
     provider = visualizer._sim.get_scene_data_provider()
     fresh_poses = wp.full(1, wp.transform((1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0)), device="cpu")
-    visualizer._sim.is_rendering = False
+    visualizer._sim.needs_visualization_step = False
     visualizer._sim.forward = lambda: setattr(provider, "poses", fresh_poses)
     visualizer._sim.vis_marker_registry = SimpleNamespace(dispatch_callbacks=lambda: events.append("update-markers"))
     provider.get_transforms = Mock(wraps=provider.get_transforms)
@@ -1443,8 +1416,6 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
     visualizer = NewtonGLVisualizer(cfg)
     sim = object.__new__(SimulationContext)
     sim.cfg = SimpleNamespace(visualizer_cfgs=[cfg], dt=0.01)
-    sim._has_gui = False
-    sim.get_setting = lambda name: False
     sim._physics_step_count, sim._backend_registry = 0, []
     sim.backend_manager = Mock(step=Mock(return_value=1))
     sim._scene_data_provider = SimpleNamespace(num_envs=2)
@@ -1455,10 +1426,10 @@ def test_headless_streaming_recording_advances_with_physics(monkeypatch, tmp_pat
         SimpleNamespace(sim=sim),
     )
 
-    assert not sim.is_rendering
+    assert not sim.needs_visualization_step
     for value in (10, 20, 30):
         pixels.fill_(value)
-        sim.step(render=False)
+        sim.step(visualize=False)
         frame = recorder._capture()
         recorder.step()
         assert recorder._capture() is frame
@@ -1502,7 +1473,7 @@ def test_newton_live_plots_read_updated_scalar_and_array_history():
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
-@pytest.mark.parametrize("origins", ["tracked", "filtered", "physx"])
+@pytest.mark.parametrize("origins", ["tracked", "filtered"])
 def test_newton_visualizer_contact_sensor_fallback_obeys_show_contacts(monkeypatch, device, origins):
     state = SimpleNamespace(body_q=wp.empty(1, dtype=wp.transform, device="cpu"))
     viewer = _Viewer()
@@ -1519,12 +1490,6 @@ def test_newton_visualizer_contact_sensor_fallback_obeys_show_contacts(monkeypat
         sensor.data.contact_pos_w = _Proxy(positions.unsqueeze(2))
         sensor.data.normal_force_matrix_w = _Proxy(sensor.data.net_normal_forces_w.torch.unsqueeze(2))
         sensor.data.pos_w = None
-    elif origins == "physx":
-        poses = torch.zeros((2, 2, 7), device=device)
-        poses[..., :3] = positions.transpose(0, 1)  # PhysX orders body poses before environments.
-        sensor.body_physx_view = SimpleNamespace(get_transforms=lambda: wp.from_torch(poses.reshape(-1, 7)))
-        sensor.data.pos_w = None
-        monkeypatch.setattr(BaseVisualizer, "physics_backend", property(lambda self: "physx"))
     scene_data_provider = _SceneDataProvider({"contact_forces": sensor})
     visualizer = _make_newton_visualizer(viewer, scene_data_provider, state=state)
     visualizer.backend.model.num_envs = 2
@@ -1599,7 +1564,7 @@ def test_infer_newton_marker_cfg_frame_prim_usd_still_maps_to_frame_renderer():
 
 
 @pytest.mark.parametrize("device", test_devices())
-def test_marker_batches_preserve_selected_instances(device, marker_registry, monkeypatch) -> None:
+def test_marker_batches_preserve_selected_instances(device, monkeypatch) -> None:
     """Shared geometry keeps each prototype's color/scale, filtering, and live tensor updates."""
     from isaaclab.sim import CuboidCfg, GroundPlaneCfg, PreviewSurfaceCfg, UsdFileCfg
 

@@ -13,7 +13,8 @@ from isaaclab_newton.physics import NewtonManager
 from isaaclab_newton.sim.spawners.mpm.mpm_cfg import MPMParticleMaterialCfg
 
 from ..deformable_object.deformable_object_data import DeformableObjectData
-from .kernels import gather_particles_density, gather_particles_float
+from ..deformable_object.kernels import gather_particles
+from .kernels import gather_density
 
 MATERIAL_PARAMETERS: tuple[str, ...] = tuple(MPMParticleMaterialCfg.__dataclass_fields__)
 
@@ -48,6 +49,8 @@ class MPMObjectData(DeformableObjectData):
         Args:
             name: A field of :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg`. ``"density"``
                 [kg/m^3] is the particle mass over the cube of twice its radius, zero for kinematic particles.
+                This solver density can differ from the configured grid density when particle volume
+                differs from grid cell volume or an explicit particle mass is supplied.
 
         Returns:
             The values, shape (num_instances, particles_per_object). The array is reused by later calls with the
@@ -64,9 +67,9 @@ class MPMObjectData(DeformableObjectData):
         values = self._particle_material[name]
         model = self._backend_manager.backend.model
         if name == "density":
-            kernel, inputs = gather_particles_density, [model.particle_mass, model.particle_radius]
+            kernel, inputs = gather_density, [model.particle_mass, model.particle_radius]
         else:
-            kernel, inputs = gather_particles_float, [getattr(model.mpm, name)]
+            kernel, inputs = gather_particles, [getattr(model.mpm, name)]
         wp.launch(
             kernel,
             dim=(self._num_instances, self._particles_per_body),

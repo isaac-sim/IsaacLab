@@ -138,12 +138,10 @@ class PrimView:
         ids = slice(None) if indices is None else wp.to_torch(indices).long()
         orientations = self.local[ids].contiguous()
         positions = torch.zeros(len(orientations), 3)
-        return ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)), ProxyArray(
-            wp.from_torch(orientations, dtype=wp.quatf)
-        )
+        return ProxyArray.from_torch(positions, dtype=wp.vec3f), ProxyArray.from_torch(orientations, dtype=wp.quatf)
 
     def get_local_poses(self):
-        return None, ProxyArray(wp.from_torch(self.local.clone(), dtype=wp.quatf))
+        return None, ProxyArray.from_torch(self.local.clone(), dtype=wp.quatf)
 
     def set_local_poses(self, *, orientations) -> None:
         self.local = wp.to_torch(orientations).clone()

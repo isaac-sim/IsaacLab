@@ -3,6 +3,33 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``isaaclab_visualizers.kit`` module and its Kit visualization markers.
+
+
+6.0.2 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed redundant RTX captures when stepping the headless Newton viewer while simulation is paused.
+
+
+6.0.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated on-demand Newton visualization to use ``SimulationContext.needs_visualization_step``.
+
+
 6.0.0 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~
 

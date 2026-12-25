@@ -78,7 +78,7 @@ class StreamingCfg:
     """Prim path of the collision shapes on which the pool's particles are placed, as a regular expression.
 
     The expression is matched in full against the shape prim paths, for example
-    ``"/World/envs/env_.*/TestBed/.*"`` for a test bed in every environment. Shapes that belong to the
+    ``"{ENV_REGEX_NS}/TestBed/.*"`` for a test bed in every environment. Shapes that belong to the
     environments give each environment its own surface; shapes outside them give one surface shared by all.
     Shapes on a rigid body are taken at the body's initial pose and do not follow it.
     """

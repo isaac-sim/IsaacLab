@@ -358,6 +358,11 @@ class ContactSensor(BaseContactSensor):
         self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
         # Assumes the environments are processed in order.
         self._sensor_names = self._sensor_names[: self._num_sensors]
+        if s_kind == "body":
+            bodies = [
+                self.stage.GetPrimAtPath(s_labels[i]) for i in self.contact_view.sensing_indices[: self._num_sensors]
+            ]
+            self._warn_bodies_without_colliders([body for body in bodies if body])
 
         c_kind = self.contact_view.counterpart_type
         c_idx_per_sensor = self.contact_view.counterpart_indices

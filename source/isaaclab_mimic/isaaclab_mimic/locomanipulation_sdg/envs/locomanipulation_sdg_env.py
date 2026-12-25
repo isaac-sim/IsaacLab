@@ -49,6 +49,32 @@ class LocomanipulationSDGEnv(ManagerBasedRLEnv):
     the locomanipulation SDG replay function.
     """
 
+    def reset_to_recording(self, episode: EpisodeData) -> None:
+        """Restore a single source demo using env-local fixture poses.
+
+        Older manipulation recordings omit both tables. Only the single-environment
+        generator can supply those defaults, since resetting physics affects every scene.
+        """
+        if self.num_envs != 1:
+            raise ValueError("Restoring a source demonstration requires a single environment.")
+        # Remove this fallback when the source demonstrations include both table states.
+        state = episode.get_initial_state()
+        rigid_objects = state["rigid_object"].copy()
+        for fixture in (self.get_start_fixture(), self.get_end_fixture()):
+            name = fixture.entity_name
+            if name not in rigid_objects and name in self.scene.rigid_objects:
+                table = self.scene.rigid_objects[name]
+                rigid_objects[name] = {
+                    "root_pose": table.data.default_root_pose.torch,
+                    "root_velocity": table.data.default_root_vel.torch,
+                }
+        self.sim.reset()
+        self.reset_to(
+            state={**state, "rigid_object": rigid_objects},
+            env_ids=torch.tensor([0], device=self.device),
+            is_relative=True,
+        )
+
     def load_input_data(self, episode_data: EpisodeData, step: int) -> LocomanipulationSDGInputData:
         raise NotImplementedError
 

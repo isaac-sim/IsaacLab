@@ -132,6 +132,11 @@ class OvLibrariesXrSession:
         self.close()
 
     @property
+    def simulation_context(self) -> SimulationContext:
+        """Pass this prepared context to the manager-based environment as ``sim``."""
+        return self._bootstrap.simulation_context
+
+    @property
     def retirement_complete(self) -> bool:
         """Whether all XR borrowers retired, including after a failed startup.
 
@@ -369,7 +374,7 @@ class OvLibrariesXrSession:
             simulation retires it on STOP, before releasing its cameras and renderers.
 
         Raises:
-            RuntimeError: If a simulation context already exists or extension mode is active.
+            RuntimeError: If a simulation context already exists.
             ValueError: If the XR configuration is invalid.
         """
         cfg = replace(cfg, camera_feeds=tuple(cfg.camera_feeds))

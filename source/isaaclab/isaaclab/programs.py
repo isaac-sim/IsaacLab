@@ -68,7 +68,6 @@ def _run_script(path: Path) -> None:
 _RESET_CALLBACK_NAME = "isaaclab.programs"
 """Name of the simulation reset callback installed while a program runs."""
 
-_ISAACSIM = {"required_modules": ("isaacsim",)}
 _OV = {"extras": ("ov",)}
 _TETRAHEDRALIZATION = {"extras": ("tetrahedralization",), "required_modules": ("pytetwild",)}
 _TELEOP = {"extras": ("teleop",), "required_modules": ("isaaclab_teleop", "websockets")}
@@ -88,6 +87,7 @@ DEMOS = (
         "sonic",
         "examples/demos/sonic.py",
         "Run SONIC walking over gravel and sand with Newton MPM or PhysX PBD.",
+        extras=("ov",),
         required_modules=("huggingface_hub", "onnxruntime"),
         newton_gl_args=None,
     ),
@@ -115,11 +115,6 @@ DEMOS = (
         "Smash rigid crates with MPM snowballs.",
     ),
     ProgramSpec("teapot-fill", "examples/demos/teapot_fill.py", "Fill and pour a teapot with MPM fluid."),
-    ProgramSpec(
-        "rizon-sharpa-coffee",
-        "examples/demos/rizon_sharpa_coffee.py",
-        "Scoop, dissolve and stir coffee using IK (external Rizon/Sharpa robot assets required).",
-    ),
 )
 
 
@@ -131,11 +126,6 @@ EXAMPLES = (
         **_OV,
     ),
     ProgramSpec("cables", "examples/cables.py", "Simulate colliding cables with Newton VBD."),
-    ProgramSpec(
-        "sharpa-rj45",
-        "examples/sharpa_rj45.py",
-        "Insert and extract an RJ45 connector with a SHARPA hand and hydroelastic contact.",
-    ),
     ProgramSpec(
         "deformables",
         "examples/deformables.py",
@@ -188,7 +178,7 @@ EXAMPLES = (
     ProgramSpec(
         "mpm-sleeping",
         "examples/mpm/newton_mpm_sleeping.py",
-        "Move a sphere through sand with GPU sleeping and optional evaluation pages.",
+        "Move a sphere through sand with optional sleeping and compact particle evaluation.",
     ),
     ProgramSpec(
         "mpm-streaming",
@@ -201,11 +191,6 @@ EXAMPLES = (
         "Write a word in sand with several spheres, each followed by its own sand pool.",
     ),
     ProgramSpec(
-        "mpm-isosurface-rendering",
-        "examples/mpm/newton_mpm_isosurface_rendering.py",
-        "Draw MPM sand as a reconstructed surface instead of particles.",
-    ),
-    ProgramSpec(
         "mpm-two-way-coupling",
         "examples/mpm/newton_mpm_twoway_coupling.py",
         "Couple MPM sand with rigid bodies.",
@@ -214,7 +199,7 @@ EXAMPLES = (
         "mpm-g1-coupling",
         "examples/mpm/g1_coupling.py",
         "Compare one-way and two-way G1 coupling across particle materials.",
-        extras=("rsl-rl",),
+        extras=("ovrtx", "rsl-rl"),
         required_modules=("rsl_rl",),
     ),
     ProgramSpec(

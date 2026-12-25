@@ -5,6 +5,8 @@
 
 import math
 
+from isaaclab_newton.envs import mdp as newton_mdp
+
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass
@@ -77,28 +79,14 @@ class EventsCfg:
         },
     )
     mpm_material = EventTerm(
-        func=g1_mdp.randomize_mpm_material,
+        func=newton_mdp.randomize_mpm_material,
         mode="reset",
         params={
             "asset_cfg": SceneEntityCfg("particle"),
-            "parameter_ranges": {
-                "friction": (0.3, 0.9),
-                "density": (1000.0, 3000.0),
-                "poisson_ratio": (0.3, 0.3),
-            },
-            "distribution": "uniform",
-        },
-    )
-    mpm_material_log = EventTerm(
-        func=g1_mdp.randomize_mpm_material,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("particle"),
-            "parameter_ranges": {
-                "young_modulus": (1.0e7, 1.0e9),
-                "yield_pressure": (1.0e8, 1.0e9),
-            },
-            "distribution": "log_uniform",
+            "ranges": newton_mdp.MPMMaterialRangesCfg(
+                uniform={"friction": (0.3, 0.9), "density": (1000.0, 3000.0), "poisson_ratio": (0.3, 0.3)},
+                log_uniform={"young_modulus": (1.0e7, 1.0e9), "yield_pressure": (1.0e8, 1.0e9)},
+            ),
         },
     )
 
