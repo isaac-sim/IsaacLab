@@ -281,6 +281,10 @@ def _resolve_launch(cfg, launcher_args, *, scope):
         key = id(node)
         if key in visited:
             return visited[key]
+        if not isinstance(node, _CONSUMERS):
+            visited[key] = node
+            visited[key] = expand(node)
+            return visited[key]
         if physics is not None and isinstance(node, PhysicsCfg):
             if type(node) is not type(physics) or type(getattr(node, "solver_cfg", None)) is not solver:
                 node = physics
@@ -306,11 +310,8 @@ def _resolve_launch(cfg, launcher_args, *, scope):
         if isinstance(node, VisualizerCfg) and max_visible is not None:
             node.max_visible_envs = max_visible
         visited[key] = node
-        if isinstance(node, _CONSUMERS):
-            consumers.append(node)
-        else:
-            visited[key] = expand(node)
-        return visited[key]
+        consumers.append(node)
+        return node
 
     resolved = visit(cfg)
     selected_viewers = _declare_viewers(prepared, consumers, _parse_selection(launcher_args.get("visualizer")), scope)
