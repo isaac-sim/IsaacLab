@@ -6,10 +6,18 @@
 """Keep container-provided Isaac Sim packages aligned with the uv environment."""
 
 import os
-import site
+import shutil
 from pathlib import Path
 
-from .utils import print_debug, print_info, print_warning
+from .utils import (
+    extract_isaacsim_path,
+    extract_python_exe,
+    is_windows,
+    print_debug,
+    print_info,
+    print_warning,
+    run_command,
+)
 
 _PREBUNDLE_REPOINT_PACKAGES: list[str] = [
     "torch",
@@ -39,14 +47,67 @@ def _force_remove(path: Path) -> None:
         os.rmdir(path)
 
 
-def repoint_prebundle_packages(isaacsim_path: Path, site_packages: Path) -> None:
-    """Redirect the Linux image's prebundled packages to its locked Python environment."""
-    if not isaacsim_path.is_dir() or not site_packages.is_dir():
-        raise FileNotFoundError(f"Missing image installation or Python packages: {isaacsim_path}, {site_packages}")
-    # rglob does not descend through directory symlinks into the extension cache.
-    cache = Path.home() / ".local/share/ov/data/exts"
-    roots = {path.resolve() for path in (isaacsim_path, isaacsim_path / "extscache", cache, cache / "v2")}
-    prebundle_dirs = {path for root in roots for path in root.rglob("pip_prebundle")}
+def _discover_prebundle_dirs() -> set[Path]:
+    """Find every ``pip_prebundle`` directory under the Isaac Sim installation.
+
+    Searches both the Isaac Sim tree and the Omniverse cache roots — some Isaac
+    Sim directories are symlinked into ``~/.local/share/ov`` and would be missed
+    by a plain ``rglob()`` on ``_isaac_sim``. Returns an empty set when no Isaac
+    Sim installation is present.
+    """
+    isaacsim_path = extract_isaacsim_path(required=False)
+    if isaacsim_path is None or not isaacsim_path.exists():
+        return set()
+
+    candidate_roots: set[Path] = set()
+    for root in (
+        isaacsim_path,
+        isaacsim_path.resolve(),
+        isaacsim_path / "extscache",
+        Path.home() / ".local" / "share" / "ov" / "data" / "exts",
+        Path.home() / ".local" / "share" / "ov" / "data" / "exts" / "v2",
+    ):
+        if root.exists():
+            candidate_roots.add(root)
+            candidate_roots.add(root.resolve())
+
+    prebundle_dirs: set[Path] = set()
+    for root in candidate_roots:
+        prebundle_dirs.update(root.rglob("pip_prebundle"))
+    return prebundle_dirs
+
+
+def repoint_prebundle_packages() -> None:
+    """Replace prebundled packages in Isaac Sim with symlinks to the active environment.
+
+    Existing links to the correct target are preserved. Windows copies the packages instead.
+    """
+    use_symlinks = not is_windows()
+
+    isaacsim_path = extract_isaacsim_path(required=False)
+    if isaacsim_path is None or not isaacsim_path.exists():
+        print_debug("No Isaac Sim installation found — skipping prebundle repoint.")
+        return
+
+    python_exe = extract_python_exe()
+    result = run_command(
+        [python_exe, "-c", "import site; print(site.getsitepackages()[0])"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        print_warning("Could not determine site-packages path — skipping prebundle repoint.")
+        return
+    site_packages = Path(result.stdout.strip())
+    if not site_packages.is_dir():
+        print_warning(f"site-packages directory not found: {site_packages} — skipping prebundle repoint.")
+        return
+
+    prebundle_dirs = _discover_prebundle_dirs()
+    if not prebundle_dirs:
+        print_debug("No pip_prebundle directories found under Isaac Sim.")
+        return
 
     # Extras are expanded as wheel trees nested below pip_prebundle.
     package_roots = prebundle_dirs | {
@@ -106,7 +167,10 @@ def repoint_prebundle_packages(isaacsim_path: Path, site_packages: Path) -> None
                     # prebundle content is redundant, and renaming a directory on an
                     # overlayfs lower layer (Docker image build) fails with ``EXDEV``.
                     _force_remove(prebundled)
-                    prebundled.symlink_to(venv_pkg)
+                    if use_symlinks:
+                        prebundled.symlink_to(venv_pkg)
+                    else:
+                        shutil.copytree(venv_pkg, prebundled)
                     repointed += 1
                     print_debug(f"Repointed {prebundled} -> {venv_pkg}")
                 except OSError as exc:
@@ -119,7 +183,8 @@ def repoint_prebundle_packages(isaacsim_path: Path, site_packages: Path) -> None
         print_debug("All prebundled packages already up-to-date — nothing to repoint.")
 
     # Non-isaaclab launchers also need the environment's torch to avoid mismatched NCCL.
-    if (site_packages / "torch").exists():
+    # Windows copies packages, so a real directory is expected there.
+    if use_symlinks and (site_packages / "torch").exists():
         shadowing = [
             package_root / "torch"
             for package_root in package_roots
@@ -130,7 +195,3 @@ def repoint_prebundle_packages(isaacsim_path: Path, site_packages: Path) -> None
                 "Failed to neutralize prebundled torch under Isaac Sim; the following would shadow the "
                 "pip-installed torch and crash non-isaaclab launches:\n  " + "\n  ".join(str(p) for p in shadowing)
             )
-
-
-if __name__ == "__main__":
-    repoint_prebundle_packages(Path(os.environ["ISAACSIM_ROOT_PATH"]), Path(site.getsitepackages()[0]))

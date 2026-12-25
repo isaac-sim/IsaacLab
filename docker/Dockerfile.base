@@ -175,7 +175,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # never import isaaclab (``runheadless.sh``, ``isaac-sim.streaming.sh``), so its torch would
 # shadow the venv's and load a libtorch_cuda.so needing an NCCL symbol the bundled NCCL does
 # not export (nvbugs 6343978). Repoint them at the uv environment.
-RUN uv run --project ${ISAACLAB_PATH} --no-sync python -m isaaclab.cli.prebundles
+RUN uv run --project ${ISAACLAB_PATH} --no-sync python -c \
+      "from isaaclab.cli.prebundles import repoint_prebundle_packages; repoint_prebundle_packages()"
 
 # uv venv/uv sync above needed Kit's interpreter as the venv base; from here on ``uv pip``
 # should target the venv, including the interactive ``pip`` alias below.
