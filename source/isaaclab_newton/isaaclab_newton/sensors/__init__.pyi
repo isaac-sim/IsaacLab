@@ -7,6 +7,9 @@ __all__ = [
     "ContactSensor",
     "ContactSensorData",
     "ContactSensorCfg",
+    "MultiSolverContactSensor",
+    "MultiSolverContactSensorCfg",
+    "MultiSolverContactSensorData",
     "FrameTransformer",
     "FrameTransformerData",
     "Imu",
@@ -31,7 +34,14 @@ __all__ = [
     "TactileSensorData",
 ]
 
-from .contact_sensor import ContactSensor, ContactSensorData, ContactSensorCfg
+from .contact_sensor import (
+    ContactSensor,
+    ContactSensorCfg,
+    ContactSensorData,
+    MultiSolverContactSensor,
+    MultiSolverContactSensorCfg,
+    MultiSolverContactSensorData,
+)
 from .frame_transformer import FrameTransformer, FrameTransformerData
 from .imu import Imu, ImuData
 from .joint_wrench import JointWrenchSensor, JointWrenchSensorData

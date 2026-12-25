@@ -50,3 +50,8 @@ Coupler Solver
 .. autoclass:: CouplerSolver
   :members:
   :show-inheritance:
+
+Coupling Wrenches
+-----------------
+
+.. autofunction:: coupling_body_wrenches
