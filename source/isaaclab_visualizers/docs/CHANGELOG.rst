@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``isaaclab_visualizers.kit`` module and its Kit visualization markers.
+
+
 6.0.2 (2026-12-22)
 ~~~~~~~~~~~~~~~~~~
 
