@@ -23,12 +23,10 @@ torch.jit._state.disable()
 import gymnasium as gym
 from rsl_rl.models import MLPModel
 
-from isaaclab.utils.assets import retrieve_file_path
-
 import isaaclab_tasks  # noqa: F401
 
 from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg
-from ..common import resolve_published_checkpoint, resolve_seed
+from ..common import resolve_checkpoint_file, resolve_published_checkpoint, resolve_seed
 from .export_common import (
     add_common_export_args,
     finalize_export_args,
@@ -118,12 +116,8 @@ def _resolve_checkpoint(
         if isinstance(agent_cfg, (RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg)):
             raise ValueError("Published checkpoints are PPO policies and cannot be loaded by OffPolicyRunner agents.")
         return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg, args_cli.agent)
-    if args_cli.checkpoint and os.path.isdir(args_cli.checkpoint):
-        return get_checkpoint_path(
-            os.path.dirname(args_cli.checkpoint), os.path.basename(args_cli.checkpoint), agent_cfg.load_checkpoint
-        )
     if args_cli.checkpoint:
-        return retrieve_file_path(args_cli.checkpoint)
+        return resolve_checkpoint_file(args_cli.checkpoint, agent_cfg.load_checkpoint)
     return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
 
 
@@ -131,8 +125,6 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
     """Export an RSL-RL agent; returns whether a graph was written."""
     if args_cli.seed is not None:
         agent_cfg.seed = resolve_seed(args_cli.seed)
-    if args_cli.checkpoint is not None:
-        agent_cfg.load_checkpoint = args_cli.checkpoint
     if args_cli.experiment_name is not None:
         agent_cfg.experiment_name = args_cli.experiment_name
     if args_cli.device is not None:

@@ -16,7 +16,6 @@ import torch
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs import DirectMARLEnvCfg
-from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.seed import configure_seed
 
 import isaaclab_tasks  # noqa: F401
@@ -31,6 +30,7 @@ from ..common import (
     create_isaaclab_env,
     normalize_task_name,
     pre_launch_video_config,
+    resolve_checkpoint_file,
     resolve_checkpoint_selector,
     resolve_seed,
     run_playback,
@@ -72,15 +72,8 @@ def _resolve_checkpoint(args_cli: argparse.Namespace, log_root_path: str) -> str
             checkpoint_pattern=r"model_.*\.pt",
             metadata={"agent": args_cli.agent},
         )
-    if args_cli.checkpoint and os.path.isdir(args_cli.checkpoint):
-        return get_checkpoint_path(
-            os.path.dirname(args_cli.checkpoint),
-            os.path.basename(args_cli.checkpoint),
-            r"model_.*\.pt",
-            sort_alpha=False,
-        )
     if args_cli.checkpoint:
-        return retrieve_file_path(args_cli.checkpoint)
+        return resolve_checkpoint_file(args_cli.checkpoint, r"model_.*\.pt")
     return get_checkpoint_path(log_root_path, ".*", r"model_.*\.pt", sort_alpha=False)
 
 
