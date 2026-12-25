@@ -132,7 +132,7 @@ class ContactSensor(BaseContactSensor):
 
     @property
     def contact_view(self) -> NewtonContactSensor:
-        """View for the contact forces captured (Newton)."""
+        """Newton view of the sensed objects and their contact forces."""
         return self._contact_view
 
     """
@@ -317,7 +317,7 @@ class ContactSensor(BaseContactSensor):
             raise RuntimeError(self._init_error) from err
 
     def _create_contact_view(self) -> NewtonContactSensor:
-        """Create the Newton sensor that measures the forces."""
+        """Create the Newton view whose force buffers feed the sensor data and contact timers."""
         return self._backend_manager.add_contact_sensor(
             body_names_expr=self.cfg.prim_path if not self.cfg.sensor_shape_prim_expr else None,
             shape_names_expr=self.cfg.sensor_shape_prim_expr or None,

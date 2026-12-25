@@ -242,6 +242,12 @@ OVERRIDES = {
         fixed_physics_backend="newton_mpm",
         visualizers=(None, "newton"),
     ),
+    "examples/mpm/bucket_drum_rover_excavation.py": ScriptOverride(
+        args=("--max_steps", "2"),
+        skip_reason="Requires the companion Newton runtime with particle streaming.",
+        fixed_physics_backend="newton_coupler",
+        visualizers=(None, "newton"),
+    ),
     "examples/mpm/newton_mpm_streaming.py": ScriptOverride(
         args=("--max_steps", "2"),
         skip_reason="Requires the companion Newton runtime with particle streaming.",

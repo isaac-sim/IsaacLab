@@ -362,6 +362,9 @@ class CouplerSolver(NewtonSolver):
             The observables whose ``contact_f`` the entry fills on every step, or None if the entry's solver does
             not report contact forces.
         """
+        # All sensors on an entry must read the same buffers that its solver fills.
+        if name in self._entry_contact_observables:
+            return self._entry_contact_observables[name]
         solver = self.native.solver(name)
         if SolverBase.ObservableKind.CONTACT_F not in solver.supported_observables:
             return None
