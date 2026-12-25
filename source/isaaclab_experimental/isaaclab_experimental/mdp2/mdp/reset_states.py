@@ -176,6 +176,8 @@ class StateGenerator:
         evaluate_call = Call(self.state, transition=self.transition, observations=self.transition.observations)
         evaluation = [(launch.capturable, functools.partial(launch, evaluate_call)) for launch in launches.evaluate]
         self._proposal = [
+            # The streams restart first, as in an environment's reset, so that each roll draws new states.
+            *[(launch.capturable, functools.partial(launch, reset_call)) for launch in launches.begin_reset],
             (capturable("reset_capturable", False), functools.partial(scene_data.reset, self._mask.warp)),
             *[(launch.capturable, functools.partial(launch, reset_call)) for launch in launches.reset],
             (capturable("writes_capturable", False), functools.partial(self._commit, self.mdp.final_reset_writes)),
