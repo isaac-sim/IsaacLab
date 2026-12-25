@@ -59,6 +59,8 @@ def test_mpm_object_initializes_from_interactive_scene():
         assert media.num_instances == 2
         assert media.particles_per_object == 1
         assert media.data.particle_pos_w.torch.shape == (2, 1, 3)
+        # one particle per environment, and the scene holds no other particles
+        assert media.particle_mask.numpy().tolist() == [True, True]
         assert not sim.get_scene_data_provider().get_geometry_points()
 
         # Cell-centered grids use the same particle volume at spawn and at runtime.
