@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import re
 import warnings
+from dataclasses import fields
 from typing import TYPE_CHECKING
 
 import warp as wp
-from newton import BodyFlags, Contacts, Control, Model, ModelBuilder, State, StateFlags
+from newton import Contacts, Control, Model, State, StateFlags
 from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
@@ -46,30 +47,12 @@ def _canonical_collider_velocity_mode(solver_cfg: MPMSolverCfg) -> str:
 
 def _make_solver_config(solver_cfg: MPMSolverCfg, scene_prim: Usd.Prim | None = None) -> SolverImplicitMPM.Config:
     """Build Newton's implicit MPM config, consuming authored USD when available."""
-    collider_velocity_mode = _canonical_collider_velocity_mode(solver_cfg)
     values = {
-        "max_iterations": solver_cfg.max_iterations,
-        "tolerance": solver_cfg.tolerance,
-        "solver": solver_cfg.solver,
-        "warmstart_mode": solver_cfg.warmstart_mode,
-        "collider_velocity_mode": collider_velocity_mode,
-        "voxel_size": solver_cfg.voxel_size,
-        "grid_type": solver_cfg.grid_type,
-        "grid_padding": solver_cfg.grid_padding,
-        "max_active_cell_count": solver_cfg.max_active_cell_count,
-        "max_leaf_node_count": solver_cfg.max_leaf_node_count,
-        "max_lower_node_count": solver_cfg.max_lower_node_count,
-        "max_upper_node_count": solver_cfg.max_upper_node_count,
-        "separate_worlds": solver_cfg.separate_worlds,
-        "transfer_scheme": solver_cfg.transfer_scheme,
-        "integration_scheme": solver_cfg.integration_scheme,
-        "critical_fraction": solver_cfg.critical_fraction,
-        "air_drag": solver_cfg.air_drag,
-        "collider_normal_from_sdf_gradient": solver_cfg.collider_normal_from_sdf_gradient,
-        "collider_basis": solver_cfg.collider_basis,
-        "strain_basis": solver_cfg.strain_basis,
-        "velocity_basis": solver_cfg.velocity_basis,
+        field.name: getattr(solver_cfg, field.name)
+        for field in fields(SolverImplicitMPM.Config)
+        if field.init and hasattr(solver_cfg, field.name)
     }
+    values["collider_velocity_mode"] = _canonical_collider_velocity_mode(solver_cfg)
     if scene_prim is None:
         return SolverImplicitMPM.Config(**values)
 
@@ -173,17 +156,22 @@ def implicit_mpm_solvers(solver: SolverBase | None) -> tuple[SolverImplicitMPM, 
 
 def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
     """Return whether an implicit-MPM solver satisfies Newton's capture contract."""
+    # Both bounded grid types need explicit capacities for particle bases. Otherwise
+    # Newton reads the number of points per cell on the host when rebuilding the basis.
+    if solver.max_active_cell_count <= 0:
+        return False
+    for basis in (solver.strain_basis, solver.collider_basis):
+        if basis.startswith("pic") and not basis[3:].isdigit():
+            return False
     if solver.grid_type == "fixed":
-        # An unbounded active partition reads its cell count back to the CPU on every step.
-        return solver.max_active_cell_count > 0
+        return True
     if solver.grid_type != "sparse":
         return False
     strain_rebuild_safe = solver.strain_basis.startswith("pic") or solver.strain_basis in ("P0", "P1d", "Q1d", "Q1")
     collider_rebuild_safe = solver.collider_basis.startswith("pic") or solver.collider_basis in ("Q1", "S2", "S3")
     return (
-        solver.max_active_cell_count > 0
-        and solver.grid_padding == 0
-        and solver.velocity_basis in ("Q1", "B2")
+        solver.grid_padding == 0
+        and solver.velocity_basis in ("Q1", "B2", "B3")
         and strain_rebuild_safe
         and collider_rebuild_safe
     )
@@ -207,21 +195,6 @@ class MPMSolver(NewtonSolver):
     solver_class = SolverImplicitMPM
     single_state = True
     contact_sensors = False
-
-    @classmethod
-    def prepare_builder(cls, cfg: MPMSolverCfg, builder: ModelBuilder) -> None:
-        """Normalize rigid colliders before solver construction.
-
-        Newton's implicit MPM treats positive-mass body colliders as finite-mass colliders, so kinematic bodies lose
-        their mass and inertia, matching Newton's MPM examples.
-        """
-        kinematic_flag = int(BodyFlags.KINEMATIC)
-        for body_id, flags in enumerate(builder.body_flags):
-            if int(flags) & kinematic_flag:
-                builder.body_mass[body_id] = 0.0
-                builder.body_inv_mass[body_id] = 0.0
-                builder.body_inertia[body_id] = wp.mat33()
-                builder.body_inv_inertia[body_id] = wp.mat33()
 
     @classmethod
     def coupling_error(cls, cfg: MPMSolverCfg, in_place: bool) -> str | None:
