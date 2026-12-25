@@ -587,8 +587,10 @@ timestep, warmup and measured step counts fixed.
 The physics run applies zero actions and writes ``physics.json`` and ``positions.npz`` under
 ``<output_path>/<case>/``. Synchronized simulation time is reported per control step and per
 ``SimulationContext.step()`` call. One call can include multiple physics steps. For MDP2 tasks
-the diagnostic disables outer capture so the simulation calls remain visible. A ``--task``
-override must preserve the case's scene asset name and type.
+the diagnostic disables outer capture so the simulation calls remain visible.
+Compare ``newton_capture_requested`` with ``newton_capture_enabled`` to detect an eager fallback
+when a solver prevents step capture. Newton can still launch internal graphs, for example
+for the MPM rheology solve. A ``--task`` override must preserve the case's scene asset name and type.
 
 * Compare ``rms_error_m`` and ``max_error_m`` against the reference to check numerical agreement.
   These are endpoint distances between corresponding points after warmup and measurement.
@@ -615,7 +617,10 @@ override must preserve the case's scene asset name and type.
   synchronization record. Stream waits between GPU operations do not count as host waits.
 
 Use ``training`` separately for end-to-end throughput with the task's normal capture settings.
-The standard RSL-RL training bundle includes policy updates in ``runtime.total_fps``.
+The command divides completed frames by the total collection and policy update time.
+When at least two iterations have timings, it also reports the rate excluding the first
+iteration to separate startup costs. The standard RSL-RL bundle retains the arithmetic
+mean of the per-iteration rates in ``runtime.total_fps.mean``.
 
 .. code-block:: bash
 

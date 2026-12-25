@@ -3,12 +3,32 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Checks for comparing particle and segment positions across benchmark runs."""
+"""Checks for deformable benchmark throughput and position comparisons."""
+
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from scripts.benchmarks.benchmark_deformables import beam_corners, position_error
+from isaaclab.benchmark import StartupTime
+from isaaclab.benchmark.builders import build_runtime
+
+from scripts.benchmarks.benchmark_deformables import beam_corners, position_error, training_throughput
+
+
+def test_training_throughput():
+    """Two 30-frame iterations take four seconds total, including three seconds for the first."""
+    runtime = build_runtime(
+        startup_time_s=StartupTime(app_launch=0, env_creation=0, first_step=3),
+        iteration_times_s=[3, 1],
+        steps_per_iteration=30,
+        collection_fps=[],
+        total_fps=[10, 30],
+    )
+    assert training_throughput(runtime) == (15, 30)
+    assert training_throughput(replace(runtime, iterations_completed=1, total_wall_time_s=3)) == (10, None)
+    with pytest.raises(RuntimeError, match="timings"):
+        training_throughput(replace(runtime, iterations_completed=0, total_wall_time_s=0))
 
 
 def test_position_error():

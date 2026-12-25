@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from collections.abc import Callable
 from itertools import product
@@ -31,6 +32,7 @@ from isaaclab.benchmark import (
     BenchmarkLauncherConfig,
     BenchmarkOutputConfig,
     BenchmarkTrainingRequest,
+    Runtime,
     run_training_benchmark,
     stepping,
 )
@@ -77,6 +79,21 @@ def position_error(reference: np.ndarray, positions: np.ndarray) -> dict[str, fl
         raise ValueError("Expected matching finite positions.")
     distances = np.linalg.norm(positions.astype(np.float64) - reference, axis=-1)
     return {"rms_error_m": float(np.sqrt(np.mean(distances**2))), "max_error_m": float(distances.max())}
+
+
+def training_throughput(runtime: Runtime) -> tuple[float, float | None]:
+    """Return frames/s over all RSL-RL iterations and, when measured, after the first iteration."""
+    iterations = runtime.iterations_completed
+    seconds = runtime.total_wall_time_s
+    frames = runtime.steps_per_iteration
+    if iterations < 1 or frames <= 0 or not math.isfinite(seconds) or seconds <= 0:
+        raise RuntimeError("Missing training timings. Check the RSL-RL TensorBoard logs.")
+    # RSL-RL records the first collection and policy update together as first_step.
+    first = runtime.startup_time_s.first_step
+    after_first = None
+    if iterations > 1 and 0 < first < seconds:
+        after_first = (iterations - 1) * frames / (seconds - first)
+    return iterations * frames / seconds, after_first
 
 
 def _reset_ms(reset: Callable, count: int, device: str) -> float:
@@ -172,7 +189,8 @@ def _measure(env, args: argparse.Namespace, asset: str) -> dict:
         "points_per_env": final.shape[1],
         "gpu": torch.cuda.get_device_name(task.device),
         **VersionInfoRecorder().get_initial_data(),
-        "newton_capture_enabled": task.cfg.sim.physics.use_cuda_graph,
+        "newton_capture_requested": task.cfg.sim.physics.use_cuda_graph,
+        "newton_capture_enabled": task.sim.backend_manager.supports_step_capture(),
         "simulation_calls": recorder.simulation_step_calls,
         "simulation_ms_per_control_step": 1000 * statistics.mean(recorder.simulation_step_times_s),
         "simulation_ms_per_call": 1000 * sum(recorder.simulation_step_times_s) / recorder.simulation_step_calls,
@@ -223,7 +241,7 @@ def main() -> None:
     physics.add_argument("--warmup_steps", type=parse_positive_int, default=5)
     physics.add_argument("--num_steps", type=parse_positive_int, default=100)
     physics.add_argument("--resets", type=parse_positive_int, default=10)
-    physics.add_argument("--eager", action="store_true", help="Disable Newton CUDA graphs for a baseline run.")
+    physics.add_argument("--eager", action="store_true", help="Disable capture of Newton simulation steps.")
     physics.add_argument("--reference", type=Path, help="Compare against positions.npz from a baseline run.")
     physics.add_argument("--profile-cuda", nargs="?", const=5, type=parse_positive_int, metavar="STEPS")
     training = modes.add_parser("training", help="Benchmark RSL-RL learning with normal capture settings.")
@@ -253,7 +271,10 @@ def main() -> None:
                 output=BenchmarkOutputConfig(path=args.output_path),
             )
         )
-        print(f"End-to-end training throughput: {result.bundle.runtime.total_fps.mean:.1f} frames/s")
+        overall, after_first = training_throughput(result.bundle.runtime)
+        print(f"End-to-end training throughput {overall:.1f} frames/s")
+        if after_first is not None:
+            print(f"Training throughput after the first iteration {after_first:.1f} frames/s")
         return
 
     if args.warmup_steps < 2:
