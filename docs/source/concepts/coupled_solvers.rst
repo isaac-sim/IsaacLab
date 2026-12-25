@@ -280,13 +280,12 @@ when building a proxy-coupled rigid--deformable environment, then narrow entry
 ownership and proxy selectors to the bodies that participate in the
 interaction.
 
-Current Isaac Lab limitations include no support for nested couplers or Newton
-contact sensors, and proxy coupling supports at most two entries.
-:class:`~isaaclab_newton.sensors.MultiSolverContactSensorCfg` reports the force
-that each entry of a two-entry coupler puts on a body, and their sum with the data
-and timers of a contact sensor: the coupling force from the other entry, and the
-contact force from the body's source entry when its solver reports contact forces. Some solver
-modes require solver-specific lifecycle work and cannot be nested in a
-coupler; their specification reports why (``coupling_error``). Validate each entry independently before tuning the coupled result,
-and consult the Newton concept page for current algorithm-level support and
-limitations.
+Coupled solvers do not support the ordinary :class:`~isaaclab_newton.sensors.ContactSensor`.
+For a two-entry coupler, use :class:`~isaaclab_newton.sensors.MultiSolverContactSensorCfg` to
+measure the contact force from the body's own solver (when available) and the coupling force
+from the other entry. Their sum drives the sensor's history and air and contact timers.
+
+Isaac Lab does not support nested couplers. Proxy coupling supports at most two entries.
+Some solver modes require solver-specific lifecycle work and cannot be nested in a coupler.
+Their specification reports why (``coupling_error``). Validate each entry independently before
+tuning the coupled result, and consult the Newton concept page for current algorithm-level support.
