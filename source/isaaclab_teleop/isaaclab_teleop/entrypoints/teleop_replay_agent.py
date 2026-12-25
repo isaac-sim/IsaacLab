@@ -228,7 +228,6 @@ import time
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import gymnasium as gym
@@ -994,7 +993,8 @@ def _maybe_launch_cloudxr(cloudxr_env_path: str | None, auto_launch: bool):
     Returns:
         The launched ``CloudXRLauncher`` instance, or ``None`` when
         nothing should be launched. Caller is responsible for calling
-        ``.stop()`` at the end of the batch.
+        ``.stop()`` at the end of the batch, which ends the runtime this
+        call started and leaves one that was already serving running.
     """
     if cloudxr_env_path is None or not auto_launch:
         return None
@@ -1003,16 +1003,13 @@ def _maybe_launch_cloudxr(cloudxr_env_path: str | None, auto_launch: bool):
         logger.info("CloudXR auto-launch skipped (ISAACLAB_CXR_SKIP_AUTOLAUNCH=1)")
         return None
 
-    from isaacteleop.cloudxr import CloudXRLauncher
+    from ..session_lifecycle import launch_cloudxr_runtime
 
-    from .. import cloudxr_eula_accepted
-
-    launcher = CloudXRLauncher(
-        install_dir=str(Path.home() / ".cloudxr"),
-        env_config=cloudxr_env_path,
-        accept_eula=cloudxr_eula_accepted(),
-    )
-    logger.info("CloudXR runtime launched (process-scoped, shared across replays)")
+    launcher, owns_runtime = launch_cloudxr_runtime(cloudxr_env_path)
+    if owns_runtime:
+        logger.info("CloudXR runtime launched (process-scoped, shared across replays)")
+    else:
+        logger.info("Attached to the CloudXR runtime that was already serving (shared across replays)")
     return launcher
 
 
@@ -1828,7 +1825,7 @@ def _run_replay_batch(
         if cloudxr_launcher is not None and not input_drain_failed:
             try:
                 cloudxr_launcher.stop()
-                logger.info("CloudXR runtime stopped (end of batch)")
+                logger.info("CloudXR launcher stopped (end of batch)")
             except BaseException as cleanup_error:
                 record_cleanup_error(cleanup_error)
         if cleanup_failure is not None:
