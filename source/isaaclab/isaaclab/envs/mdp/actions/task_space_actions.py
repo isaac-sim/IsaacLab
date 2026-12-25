@@ -210,14 +210,32 @@ class DifferentialInverseKinematicsAction(ActionTerm):
     Operations.
     """
 
-    def process_actions(self, actions: torch.Tensor):
-        # store the raw actions
-        self._raw_actions[:] = actions
-        self._processed_actions[:] = self.raw_actions * self._scale + self._offset
+    def compute_command(self, actions: torch.Tensor) -> torch.Tensor:
+        """Scale, offset and clip a batch of IK actions without changing the active controller target.
+
+        Args:
+            actions: Raw arm actions of shape (num_envs, action_dim).
+
+        Returns:
+            The command that would be sent to the IK controller, with the same shape as the input.
+        """
+        command = actions * self._scale + self._offset
         if self.cfg.clip is not None:
-            self._processed_actions = torch.clamp(
-                self._processed_actions, min=self._clip[:, :, 0], max=self._clip[:, :, 1]
-            )
+            command = torch.clamp(command, min=self._clip[:, :, 0], max=self._clip[:, :, 1])
+        return command
+
+    def action_from_command(self, command: torch.Tensor, env_id: int) -> torch.Tensor:
+        """Undo the IK action transform for one target. Clipping still applies at execution."""
+        scale = self._scale[env_id]
+        return torch.where(scale != 0, (command - self._offset[env_id]) / scale, 0.0)
+
+    def process_actions(self, actions: torch.Tensor):
+        self._raw_actions[:] = actions
+        command = self.compute_command(self.raw_actions)
+        if self.cfg.clip is None:
+            self._processed_actions[:] = command
+        else:
+            self._processed_actions = command
         # obtain quantities from simulation
         ee_pos_curr, ee_quat_curr = self._compute_frame_pose()
         # set command into controller
@@ -236,7 +254,11 @@ class DifferentialInverseKinematicsAction(ActionTerm):
         # compute the delta in joint-space
         jacobian = self._compute_frame_jacobian()
         joint_pos_des = self._ik_controller.compute(ee_pos_curr, ee_quat_curr, jacobian, joint_pos)
-        joint_pos_des = torch.where(ee_quat_curr.norm() != 0, joint_pos_des, joint_pos)
+        # Hold joints in environments whose frame is uninitialized, then bound the final command.
+        joint_pos_des = torch.where(ee_quat_curr.norm(dim=-1, keepdim=True) != 0, joint_pos_des, joint_pos)
+        if self.cfg.clip_to_soft_joint_limits:
+            limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
+            joint_pos_des = joint_pos_des.clamp(limits[..., 0], limits[..., 1])
         # set the joint position command
         self._asset.set_joint_position_target_index(target=joint_pos_des, joint_ids=self._joint_ids)
 

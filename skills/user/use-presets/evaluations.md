@@ -8,7 +8,7 @@ Expected behavior:
 
 - Recommends a plain config without `PresetCfg`.
 - Explains that presets are useful only when there are meaningful named variants.
-- Shows the simplified `SimulationCfg(physics=PhysxCfg())` pattern.
+- Shows the simplified `SimulationCfg(physics=OvPhysxCfg())` pattern.
 
 Known failure modes:
 

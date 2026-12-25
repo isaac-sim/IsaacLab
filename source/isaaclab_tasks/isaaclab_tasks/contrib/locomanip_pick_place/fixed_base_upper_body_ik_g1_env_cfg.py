@@ -468,14 +468,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
         # simulation settings
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 2
-        # Only the image observations of ``presets=rgb`` need fresh renders after a reset.
-        self.num_rerenders_on_reset = preset(default=0, rgb=3)
-
-        # Set the URDF and mesh paths for the IK controller
-        urdf_omniverse_path = f"{ISAACLAB_NUCLEUS_DIR}/Controllers/LocomanipulationAssets/unitree_g1_kinematics_asset/g1_29dof_with_hand_only_kinematics.urdf"  # noqa: E501
-
-        # Defer Nucleus path resolution to controller initialization at runtime.
-        self.actions.upper_body_ik.controller.urdf_path = urdf_omniverse_path
 
         # The scene always contains hand contact sensors, so their target bodies must have the
         # contact reporter API even when the optional teleop package is unavailable.

@@ -40,7 +40,6 @@ from ..common import (
     close_env,
     create_isaaclab_env,
     dump_train_configs,
-    enable_cameras_for_video,
     pre_launch_video_config,
     preserve_attribute,
     resolve_checkpoint_selector,
@@ -72,7 +71,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     cli_args.add_skrl_args(parser)
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(hydra_args)
     return args_cli
 
@@ -119,9 +117,9 @@ def _run(args_cli: argparse.Namespace) -> None:
             run_name = (
                 args_cli.run_timestamp or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
             ) + f"_{algorithm}_{args_cli.ml_framework}"
-            logger.info(f"Exact experiment name requested from command line: {run_name}")
             if experiment_cfg["experiment_name"]:
                 run_name += f"_{experiment_cfg['experiment_name']}"
+            logger.info(f"Exact experiment name requested from command line: {run_name}")
             experiment_cfg["directory"] = log_root_path
             experiment_cfg["experiment_name"] = run_name
             log_dir = os.path.join(log_root_path, run_name)

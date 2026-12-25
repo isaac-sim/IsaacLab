@@ -227,12 +227,12 @@ override is given:
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
     from isaaclab_newton.physics import NewtonCfg
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_tasks.utils import PresetCfg
 
     @configclass
     class PhysicsPresetsCfg(PresetCfg):
-        default: PhysxCfg = PhysxCfg()
+        default: OvPhysxCfg = OvPhysxCfg()
         newton_mjwarp: NewtonCfg = NewtonCfg()
 
     @configclass
@@ -355,7 +355,7 @@ For simple values (scalars, lists) that don't warrant a full subclass, use the
 
     # Scalar preset -- no boilerplate subclass
     self.scene.robot.actuators["legs"].armature = preset(
-        default=0.0, newton_mjwarp=0.01, physx=0.0
+        default=0.0, newton_mjwarp=0.01, ovphysx=0.0
     )
 
 This creates the same fields as a ``PresetCfg`` subclass. The ``default`` argument
@@ -432,7 +432,7 @@ task-specific modes.
    * - Name
      - Backend
    * - ``physx``
-     - OvPhysX configuration
+     - Another name for ``ovphysx``, used when the preset declares no ``physx`` field
    * - ``newton_mjwarp``
      - Newton physics with the MuJoCo-Warp solver
    * - ``newton_kamino``

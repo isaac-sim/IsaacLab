@@ -225,6 +225,7 @@ class MDPBuilder:
         The uses of a subtask get its dotted path as a prefix, as in ``rewards.grasp.lift``. A task that splits the
         worlds between subtasks replicates a builder with the rest of the task for each of them.
         """
+        task = task.to_task_cfg()
         missing = list(_missing_uses(task))
         if missing:
             raise ValueError(f"The task leaves {missing} MISSING: set them, or set them to None to leave them out.")

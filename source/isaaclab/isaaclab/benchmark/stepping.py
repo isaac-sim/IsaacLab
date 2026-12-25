@@ -17,7 +17,7 @@ import warnings
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from functools import wraps
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import torch
@@ -66,24 +66,24 @@ def profile_renderers(
     originals = []
     try:
         for _, renderer in render_context._renderer_entries:
-            render = renderer.render_batch
-            original = vars(renderer).get("render_batch", missing)
+            render = renderer.render
+            original = vars(renderer).get("render", missing)
 
             @wraps(render)
-            def timed_render(render_data: Any, _render=render) -> None:
+            def timed_render(*render_data: str, _render=render) -> None:
                 with wp.ScopedTimer(RENDER_PROFILE_SCOPE, dict=scope_timings, print=False, synchronize=True):
-                    return _render(render_data)
+                    return _render(*render_data)
 
-            renderer.render_batch = timed_render
+            renderer.render = timed_render
             originals.append((renderer, original))
 
         yield timings
     finally:
         for renderer, original in reversed(originals):
             if original is missing:
-                del renderer.render_batch
+                del renderer.render
             else:
-                renderer.render_batch = original
+                renderer.render = original
 
 
 @contextmanager

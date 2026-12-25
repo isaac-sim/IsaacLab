@@ -31,7 +31,7 @@ from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
 
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec  # noqa: E402
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec  # noqa: E402
 from isaaclab.sensors.camera import CameraCfg  # noqa: E402
 from isaaclab.utils.tensor_processors import TensorProcessorCfg  # noqa: E402
 
@@ -45,11 +45,11 @@ def camera_spec():
         height=8,
         data_types=["rgb"],
     )
-    return CameraRenderSpec(
+    return SensorRenderSpec(
         cfg=cfg,
         device="cpu",
         num_instances=4,
-        camera_prim_paths=tuple(f"/World/envs/env_{i}/Robot/head_cam" for i in range(4)),
+        prim_paths=tuple(f"/World/envs/env_{i}/Robot/head_cam" for i in range(4)),
         view_count=4,
     )
 
@@ -63,7 +63,7 @@ def render_data(camera_spec):
         products=[
             SimpleNamespace(
                 path="/RenderCamera_0/RenderProduct",
-                camera_paths=list(camera_spec.camera_prim_paths),
+                camera_paths=list(camera_spec.prim_paths),
                 num_cols=2,
                 num_rows=2,
             )
@@ -77,7 +77,7 @@ def _make_render_data(camera_spec, max_envs_per_render_product):
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXCameraRenderData
 
     return OVRTXCameraRenderData(
-        camera_spec, "RenderCamera_0", list(camera_spec.camera_prim_paths), max_envs_per_render_product
+        camera_spec, "RenderCamera_0", list(camera_spec.prim_paths), max_envs_per_render_product
     )
 
 
@@ -193,7 +193,7 @@ def test_render_products_author_one_tiled_image_per_environment_range(camera_spe
     sensor.
     """
     paths = [f"/World/envs/env_{i}/Robot/head_cam" for i in range(5)]
-    camera_spec = CameraRenderSpec(camera_spec.cfg, "cpu", 5, tuple(paths), 5)
+    camera_spec = SensorRenderSpec(camera_spec.cfg, "cpu", 5, tuple(paths), 5)
     camera_spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
     stage = _open_layer(
         build_render_product_as_string(camera_spec, _make_render_data(camera_spec, max_envs), device_id=0)
@@ -214,11 +214,11 @@ def test_split_render_data_rejects_incomplete_camera_paths(camera_spec):
     """A sensor with only the prototype camera path cannot be split, because a split needs one camera path per
     environment.
     """
-    spec = CameraRenderSpec(
+    spec = SensorRenderSpec(
         cfg=camera_spec.cfg,
         device="cpu",
         num_instances=2,
-        camera_prim_paths=camera_spec.camera_prim_paths[:1],
+        prim_paths=camera_spec.prim_paths[:1],
         view_count=2,
     )
     with pytest.raises(ValueError, match="needs a camera prim in each environment"):

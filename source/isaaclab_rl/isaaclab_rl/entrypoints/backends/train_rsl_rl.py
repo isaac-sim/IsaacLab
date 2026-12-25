@@ -32,7 +32,6 @@ from ..common import (
     close_env,
     create_isaaclab_env,
     dump_train_configs,
-    enable_cameras_for_video,
     pre_launch_video_config,
     scoped_torch_backend_flags,
     set_hydra_args,
@@ -74,7 +73,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     args_cli, remaining_args = setup_preset_cli(parser, argv)
     if remaining_args_env_registration is not None:
         _, remaining_args_env_registration = setup_preset_cli(parser, remaining_args_env_registration)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(list_intersection(remaining_args, remaining_args_env_registration))
     return args_cli
 
@@ -112,9 +110,9 @@ def _run(args_cli: argparse.Namespace) -> None:
             logger.info(f"Logging experiment in directory: {log_root_path}")
             resume_path = cli_args.resolve_rsl_rl_training_checkpoint(args_cli, agent_cfg, log_root_path)
             run_name = args_cli.run_timestamp or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            logger.info(f"Exact experiment name requested from command line: {run_name}")
             if agent_cfg.run_name:
                 run_name += f"_{agent_cfg.run_name}"
+            logger.info(f"Exact experiment name requested from command line: {run_name}")
             log_dir = os.path.join(log_root_path, run_name)
             # rank 0 writes its settings and videos where a single-GPU run does; other ranks use rank_<rank>/
             rank_dir = log_dir if rank in (None, 0) else os.path.join(log_dir, f"rank_{rank}")

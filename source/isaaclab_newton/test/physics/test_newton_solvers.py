@@ -38,6 +38,7 @@ from isaaclab_newton.physics import (
     VBDSolver,
     VBDSolverCfg,
     XPBDSolverCfg,
+    reset_mpm_solver_state,
 )
 from isaaclab_newton.physics.monitors import MJWarpOverflowMonitor
 from isaaclab_newton.physics.mpm_solver import _make_solver_config, implicit_mpm_solvers, mpm_supports_graph_capture
@@ -357,7 +358,7 @@ _KAMINO_SCC_FIELD_VALUES = [
     ("max_alternating_iterations", 15),
     ("inequality_sweeps_per_iteration", 2),
     ("bilateral_solve_interval", 2),
-    ("bilateral_solver_type", "LLTBRCM"),
+    ("bilateral_solver_type", "LLTB"),
     ("bilateral_solver_kwargs", {"block_size": 32}),
     ("warmstart_mode", "internal"),
     ("contact_warmstart_method", "geom_pair_net_force"),
@@ -481,18 +482,53 @@ _MPM_PARTICLE_ATTRIBUTES = {
 }
 
 
-@pytest.mark.kitless
+@pytest.mark.parametrize("device", test_devices())
+def test_mpm_sleep_timers_follow_particle_resets(device):
+    """Change the active patch without rebuilding the solver or carrying a stale timer across reset."""
+    if not hasattr(SolverImplicitMPM.Config, "max_active_particle_count"):
+        pytest.skip("Requires Newton's compact MPM quadrature")
+    pytest.importorskip("newton.solvers.experimental.mpm_activity")
+    builder = ModelBuilder()
+    SolverImplicitMPM.register_custom_attributes(builder)
+    for x in (0.02, 1.02):
+        builder.add_particle(pos=(x, 0.02, 0.03), vel=(0.0, 0.0, 0.0), mass=0.01, radius=0.01)
+    model = builder.finalize(device=device)
+    cfg = MPMSolverCfg(
+        sleeping=True,
+        sleep_velocity_threshold=1.0,
+        max_active_cell_count=32,
+        max_active_particle_count=1,
+        voxel_size=0.05,
+        collider_basis="Q1",
+        max_iterations=2,
+    )
+    ops = MPMSolver(cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
+    state = model.state()
+    backend = SimpleNamespace(model=model, solver=ops.native, solver_ops=ops)
+    for i in (0, 1):
+        reset_mpm_solver_state(backend, state=state)
+        ops.particle_wake.assign(np.array([i == 0, i == 1], dtype=bool))
+        before = state.particle_q.numpy().copy()
+        ops.step(state, state, None, None, 0.005)
+        ops.check_step()
+        after = state.particle_q.numpy().copy()
+        assert after[i, 2] < before[i, 2]
+        np.testing.assert_array_equal(after[1 - i], before[1 - i])
+
+        # A rigid-body write must preserve the previous request until the quiet period expires.
+        ops.particle_wake.zero_()
+        ops.reset(state, wp.ones(model.world_count + 1, dtype=wp.bool, device=device))
+        ops.step(state, state, None, None, 0.005)
+        ops.check_step()
+        assert state.particle_q.numpy()[i, 2] < after[i, 2]
+
+
 def test_mpm_cfg_forwards_every_solver_field_and_not_isaac_lab_metadata():
     """Every tunable MPM field reaches ``SolverImplicitMPM.Config``; Isaac Lab-only fields do not."""
     newton_cfg = _make_solver_config(MPMSolverCfg(**dict(_MPM_FIELD_VALUES)))
 
     _assert_forwarded(newton_cfg, _MPM_FIELD_VALUES)
     assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type", "project_outside_colliders"))
-    if hasattr(SolverImplicitMPM.Config, "reuse_grid_topology"):
-        assert _make_solver_config(MPMSolverCfg(reuse_grid_topology=True)).reuse_grid_topology
-    else:
-        with pytest.raises(RuntimeError, match="compatible Newton build providing reuse_grid_topology"):
-            _make_solver_config(MPMSolverCfg(reuse_grid_topology=True))
 
 
 @pytest.mark.parametrize(

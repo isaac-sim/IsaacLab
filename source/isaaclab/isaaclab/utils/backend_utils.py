@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov", "physx": "isaaclab_isaacsim"}
+_BACKEND_PACKAGES = {"ovphysx": "isaaclab_ov"}
 """Packages hosting backends whose name is not ``isaaclab_<backend>``."""
 
 

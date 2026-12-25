@@ -52,7 +52,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
     failure = RuntimeError(f"{stage} failed")
     env = SimpleNamespace(
         device="cpu",
-        sim=SimpleNamespace(device="cpu", has_gui=False, visualizers=(), is_running=lambda: True),
+        sim=SimpleNamespace(device="cpu", visualizers=(), is_running=lambda: True),
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         reset=Mock(),
         close=Mock(),
@@ -70,6 +70,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
             "args_cli": SimpleNamespace(
                 task="test-task",
                 device="cpu",
+                teleop_device="keyboard",
                 xr=False,
                 using_ovxr=False,
                 disable_external_cameras=True,
@@ -88,7 +89,7 @@ def test_live_entry_failure_closes_resources_and_reports_cause(
         }
     )
     cfg = SimpleNamespace(
-        isaac_teleop=SimpleNamespace(
+        isaac_teleop=isaaclab_teleop.IsaacTeleopCfg(
             teleoperation_active_default=False,
             require_initial_bimanual_hand_tracking=False,
             action_conditioner=None,

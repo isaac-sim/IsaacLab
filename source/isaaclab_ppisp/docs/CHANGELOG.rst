@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+0.4.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_ppisp.PpispProcessor` to require neutral camera exposure on every renderer, not only
+  OVRTX, since Newton renderers now apply the camera's exposure to scene lights.
+
+
 0.4.0 (2026-12-03)
 ~~~~~~~~~~~~~~~~~~
 

@@ -3,6 +3,96 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Shared configuration traversal for checkpoint renderer discovery while excluding visualizer streaming cameras.
+* Reduced redundant computation in TorchRL PPO training and added optional CUDA graph compilation
+  of the minibatch loss with ``agent.compile_loss=true``.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the unused ``--disable_fabric`` option from play and simple agents. Omit the flag when
+  launching them.
+* **Breaking:** Removed support for ``--kit_args`` in the entrypoint dispatcher. Omit this option when launching tasks.
+* **Breaking:** Removed :func:`~isaaclab_rl.entrypoints.common.enable_cameras_for_video`. Camera rendering no longer needs a
+  launcher flag.
+
+
+6.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed support for absolute RMPflow actions in the zero agent. Use differential IK instead.
+
+
+5.10.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :func:`~isaaclab_rl.utils.pretrained_checkpoint.get_pretrained_checkpoint_task`, which names the task whose
+  published checkpoints a task plays.
+
+Changed
+^^^^^^^
+
+* Changed ``--checkpoint pretrained`` to play an MDP2 task, ``<task>-MDP2``, with the published checkpoint of
+  ``<task>``, the task it migrates, as no checkpoint is published under MDP2 task names. A registration's
+  ``pretrained_checkpoint_task`` keyword names another task.
+
+
+5.9.0 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.reflections`,
+  :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.observations` and :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.actions`,
+  which describe symmetry augmentation by reflection planes and the data pattern of each observation and action term,
+  such as vector components, joints, bodies, rays or images. Joints take their signs from their asset's joint axes,
+  and their axes and default positions must reflect onto their mirror joints'.
+* Added :func:`~isaaclab_rl.rsl_rl.compile_symmetry`, which compiles them once from the environment's term layout into
+  one gather per observation group and combination of reflections, and rejects patterns that do not match the terms.
+
+Changed
+^^^^^^^
+
+* Changed :attr:`~isaaclab_rl.rsl_rl.RslRlSymmetryCfg.data_augmentation_func` to default to None, in which case the
+  RSL-RL runner compiles the configured reflections with :func:`~isaaclab_rl.rsl_rl.compile_symmetry`. Runners built
+  directly from ``to_dict(agent_cfg)`` instead of with ``create_rsl_rl_runner`` must set it themselves.
+
+
+5.8.2 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Preserved the final TensorBoard metrics when a Ray Tune training process exited between polling intervals.
+
+
+5.8.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed Ray Tune log directory detection for RSL-RL and skrl training runs with a custom run name
+  by logging the experiment name after appending its suffix.
+* Fixed :class:`~isaaclab_rl.rl_games.RlGamesVecEnvWrapper` raising a ``KeyError`` when explicit ``obs_groups``
+  omit ``"states"`` or ``"obs"``. Missing keys now take the defaults used when ``obs_groups`` is None: ``policy`` as
+  observations and ``critic``, when the environment provides it, as states. Unknown keys raise a ``ValueError``.
+
+
 5.8.0 (2026-12-12)
 ~~~~~~~~~~~~~~~~~~
 

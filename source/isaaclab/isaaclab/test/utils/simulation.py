@@ -23,7 +23,7 @@ def launch_test_simulation(cfg=None, **launcher_args) -> None:
     Args:
         cfg: Config tree whose physics, renderers, and sensors select the runtime. Defaults to
             :class:`~isaaclab.sim.SimulationCfg`, whose default physics backend selects the runtime.
-        **launcher_args: Launcher arguments, for example ``device`` or ``enable_cameras``. ``device``
+        **launcher_args: Launcher arguments, for example ``device`` or ``visualizer``. ``device``
             defaults to :func:`~isaaclab.test.utils.resolve_test_sim_device`.
     """
     # sim_launcher loads the backend configs (~1 s); keep this module cheap for tests that only use test_devices

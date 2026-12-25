@@ -7,29 +7,30 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from copy import copy
 from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 import warp as wp
+from newton import ModelFlags
 
 from isaaclab.assets.deformable_object.base_deformable_object import BaseDeformableObject
+from isaaclab.cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.utils.warp.memory import resolve_1d_indices, resolve_1d_mask, resolve_ids
 
 from isaaclab_newton.sim.spawners.mpm.mpm import _SIMULATION_POINTS_SUFFIX
 from isaaclab_newton.sim.spawners.mpm.streaming import StreamingMPMGridCfg, sample_particle_tile
 
-from .kernels import (
-    compute_particle_state_w,
-    gather_particles_vec3f,
-    scatter_particles_state_vec6f_index,
-    scatter_particles_state_vec6f_mask,
-    scatter_particles_vec3f_index,
-    scatter_particles_vec3f_mask,
+from ..deformable_object.kernels import (
+    gather_particle_state,
+    scatter_particle_state,
+    scatter_particles,
     vec6f,
 )
-from .mpm_object_data import MPMObjectData
+from .kernels import scatter_density, select_worlds
+from .mpm_object_data import MATERIAL_PARAMETERS, MPMObjectData
 
 if TYPE_CHECKING:
     from .mpm_object_cfg import MPMObjectCfg
@@ -46,6 +47,7 @@ class MPMObject(BaseDeformableObject):
     """
 
     cfg: MPMObjectCfg
+    _streaming_pool = None
     __backend_name__: str = "newton"
 
     _DTYPE_TO_TORCH_TRAILING_DIMS = {
@@ -83,24 +85,20 @@ class MPMObject(BaseDeformableObject):
         return self._streaming_pool
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
-        """Reset selected particle instances to their default particle state.
+        """Restore selected particles, reset their sleep timers and forget their cached tiles."""
+        from isaaclab_newton.physics import MPMSolver
 
-        A streaming pool forgets the sand it kept for the selected environments and places their pools anew.
-        """
-        if env_mask is not None:
-            self.write_nodal_state_to_sim_mask(self.data.default_nodal_state_w.warp, env_mask=env_mask)
-        else:
-            self.write_nodal_state_to_sim_index(self.data.default_nodal_state_w.warp, env_ids=env_ids, full_data=True)
-        if self._streaming_pool is not None:
-            # Newton's mask has one entry per environment and a last one for global entities.
-            selected = np.zeros(self._num_instances + 1, dtype=bool)
-            if env_mask is not None:
-                selected[:-1] = self._resolve_mask(env_mask).numpy()
-            elif env_ids is None or isinstance(env_ids, slice):
-                selected[:-1][slice(None) if env_ids is None else env_ids] = True
-            else:
-                selected[:-1][torch.as_tensor(env_ids).cpu().numpy()] = True
-            self._streaming_pool.reset(wp.array(selected, dtype=wp.bool, device=self.device))
+        selection = self._resolve_mask(env_mask) if env_mask is not None else self._resolve_env_ids(env_ids)
+        self._write_nodal_state(self.data.default_nodal_state_w.warp, selection, full_data=True)
+
+        ops = self._backend_manager.backend.solver_ops
+        sleeping = isinstance(ops, MPMSolver) and ops.cfg.sleeping
+        if sleeping or self._streaming_pool is not None:
+            worlds = self._select_worlds(selection)
+            if sleeping:
+                ops.reset_sleep_timers(worlds)
+            if self._streaming_pool is not None:
+                self._streaming_pool.reset(worlds)
 
     def write_data_to_sim(self):
         """No-op; MPM particle writes are applied immediately by write methods."""
@@ -114,16 +112,7 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        self._scatter_to_sim_index(
-            nodal_state,
-            env_ids,
-            full_data,
-            vec6f,
-            scatter_particles_state_vec6f_index,
-            ("particle_q", "particle_qd"),
-            "nodal_state",
-        )
-        self._invalidate_caches(pos=True, vel=True)
+        self._write_nodal_state(nodal_state, self._resolve_env_ids(env_ids), full_data)
 
     def write_nodal_pos_to_sim_index(
         self,
@@ -131,9 +120,8 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        self._scatter_to_sim_index(
-            nodal_pos, env_ids, full_data, wp.vec3f, scatter_particles_vec3f_index, ("particle_q",), "nodal_pos"
-        )
+        ids = self._resolve_env_ids(env_ids)
+        self._scatter_to_sim(nodal_pos, ids, full_data, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
         self._invalidate_caches(pos=True)
 
     def write_nodal_velocity_to_sim_index(
@@ -142,9 +130,8 @@ class MPMObject(BaseDeformableObject):
         env_ids: Sequence[int] | torch.Tensor | wp.array | None = None,
         full_data: bool = False,
     ) -> None:
-        self._scatter_to_sim_index(
-            nodal_vel, env_ids, full_data, wp.vec3f, scatter_particles_vec3f_index, ("particle_qd",), "nodal_vel"
-        )
+        ids = self._resolve_env_ids(env_ids)
+        self._scatter_to_sim(nodal_vel, ids, full_data, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
         self._invalidate_caches(vel=True)
 
     def write_nodal_kinematic_target_to_sim_index(
@@ -160,24 +147,15 @@ class MPMObject(BaseDeformableObject):
         nodal_state: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        self._scatter_to_sim_mask(
-            nodal_state,
-            env_mask,
-            vec6f,
-            scatter_particles_state_vec6f_mask,
-            ("particle_q", "particle_qd"),
-            "nodal_state",
-        )
-        self._invalidate_caches(pos=True, vel=True)
+        self._write_nodal_state(nodal_state, self._resolve_mask(env_mask), full_data=True)
 
     def write_nodal_pos_to_sim_mask(
         self,
         nodal_pos: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        self._scatter_to_sim_mask(
-            nodal_pos, env_mask, wp.vec3f, scatter_particles_vec3f_mask, ("particle_q",), "nodal_pos"
-        )
+        mask = self._resolve_mask(env_mask)
+        self._scatter_to_sim(nodal_pos, mask, True, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
         self._invalidate_caches(pos=True)
 
     def write_nodal_velocity_to_sim_mask(
@@ -185,9 +163,8 @@ class MPMObject(BaseDeformableObject):
         nodal_vel: torch.Tensor | wp.array | ProxyArray,
         env_mask: wp.array | torch.Tensor | None = None,
     ) -> None:
-        self._scatter_to_sim_mask(
-            nodal_vel, env_mask, wp.vec3f, scatter_particles_vec3f_mask, ("particle_qd",), "nodal_vel"
-        )
+        mask = self._resolve_mask(env_mask)
+        self._scatter_to_sim(nodal_vel, mask, True, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
         self._invalidate_caches(vel=True)
 
     def write_nodal_kinematic_target_to_sim_mask(
@@ -197,6 +174,41 @@ class MPMObject(BaseDeformableObject):
     ) -> None:
         raise NotImplementedError("MPMObject does not support deformable kinematic targets.")
 
+    def set_material_index(
+        self,
+        *,
+        material: dict[str, torch.Tensor | wp.array | ProxyArray],
+        env_ids: Sequence[int] | slice | torch.Tensor | wp.array | None = None,
+    ) -> None:
+        """Set particle material properties using compact rows in environment index order.
+
+        Args:
+            material: Fields of :class:`~isaaclab_newton.sim.spawners.mpm.MPMParticleMaterialCfg` with shape
+                (num_selected, particles_per_object) or (num_selected, 1) to broadcast within each environment.
+                Density [kg/m³] updates mass and inverse mass at fixed radius. Kinematic particles and
+                nonpositive or nonfinite density entries keep their masses. A streaming pool requires
+                one density per environment so recycled particles inherit the same density.
+            env_ids: Environment indices. Defaults to all environments.
+
+        Raises:
+            ValueError: A field name is unknown or its array is on the wrong device. No fields are written.
+        """
+        self._set_material(material, self._resolve_env_ids(env_ids))
+
+    def set_material_mask(
+        self,
+        *,
+        material: dict[str, torch.Tensor | wp.array | ProxyArray],
+        env_mask: wp.array | torch.Tensor | None = None,
+    ) -> None:
+        """Set particle material properties using full rows and a graph-capturable environment mask.
+
+        Args:
+            material: As in :meth:`set_material_index`, with one row for every environment.
+            env_mask: Boolean mask selecting the environments to update. Defaults to all environments.
+        """
+        self._set_material(material, self._resolve_mask(env_mask))
+
     write_particle_state_to_sim_index = write_nodal_state_to_sim_index
     write_particle_pos_to_sim_index = write_nodal_pos_to_sim_index
     write_particle_velocity_to_sim_index = write_nodal_velocity_to_sim_index
@@ -204,32 +216,71 @@ class MPMObject(BaseDeformableObject):
     write_particle_pos_to_sim_mask = write_nodal_pos_to_sim_mask
     write_particle_velocity_to_sim_mask = write_nodal_velocity_to_sim_mask
 
-    def _scatter_to_sim_index(self, data, env_ids, full_data: bool, dtype, kernel, targets, name: str) -> None:
+    def _write_nodal_state(
+        self, data: torch.Tensor | wp.array | ProxyArray, selection: wp.array, full_data: bool
+    ) -> None:
+        self._scatter_to_sim(
+            data, selection, full_data, vec6f, scatter_particle_state, ("particle_q", "particle_qd"), "nodal_state"
+        )
+        self._invalidate_caches(pos=True, vel=True)
+
+    def _scatter_to_sim(self, data, selection, full_data: bool, dtype, kernel, targets, name: str) -> None:
         """Scatter per-environment particle data into the Newton state arrays in ``targets``."""
-        env_ids = self._resolve_env_ids(env_ids)
-        num_rows = self.num_instances if full_data else env_ids.shape[0]
+        num_rows = self.num_instances if full_data else selection.shape[0]
         data = self._as_warp(data, dtype, (num_rows, self._particles_per_object), name)
         for state in self._iter_particle_states():
             wp.launch(
                 kernel,
-                dim=(env_ids.shape[0], self._particles_per_object),
-                inputs=[data, env_ids, self._particle_offsets, full_data],
+                dim=(selection.shape[0], self._particles_per_object),
+                inputs=[data, selection, self._particle_offsets, full_data],
                 outputs=[getattr(state, target) for target in targets],
                 device=self.device,
             )
 
-    def _scatter_to_sim_mask(self, data, env_mask, dtype, kernel, targets, name: str) -> None:
-        """Scatter masked per-environment particle data into the Newton state arrays in ``targets``."""
-        env_mask = self._resolve_mask(env_mask)
-        data = self._as_warp(data, dtype, (env_mask.shape[0], self._particles_per_object), name)
-        for state in self._iter_particle_states():
+    def _set_material(self, material: dict[str, torch.Tensor | wp.array | ProxyArray], selection: wp.array) -> None:
+        # Validate the whole request before writing any field.
+        rows = selection.shape[0]
+        arrays = {}
+        for name, values in material.items():
+            if name not in MATERIAL_PARAMETERS:
+                raise ValueError(f"Unknown MPM material parameter {name!r}; expected one of {MATERIAL_PARAMETERS}.")
+            if name == "density" and self._streaming_pool is not None and values.shape[-1] != 1:
+                raise ValueError("Streaming requires one density per environment.")
+            columns = 1 if values.shape[-1] == 1 else self._particles_per_object
+            arrays[name] = self._as_warp(values, wp.float32, (rows, columns), name)
+            if arrays[name].device != self._particle_offsets.device:
+                raise ValueError(f"MPM material {name!r} must be on device {self.device}.")
+
+        model = self._backend_manager.backend.model
+        for name, values in arrays.items():
+            if name == "density":
+                kernel, outputs = scatter_density, [model.particle_mass, model.particle_inv_mass]
+                inputs = [values, selection, self._particle_offsets, model.particle_radius]
+            else:
+                kernel, outputs = scatter_particles, [getattr(model.mpm, name)]
+                inputs = [values, selection, self._particle_offsets, False]
             wp.launch(
-                kernel,
-                dim=(env_mask.shape[0], self._particles_per_object),
-                inputs=[data, env_mask, self._particle_offsets],
-                outputs=[getattr(state, target) for target in targets],
-                device=self.device,
+                kernel, dim=(rows, self._particles_per_object), inputs=inputs, outputs=outputs, device=self.device
             )
+        if "density" in arrays and self._streaming_pool is not None:
+            worlds = self._select_worlds(selection, arrays["density"])
+            self._streaming_pool.set_dynamic_particle_density(self._pool_density, worlds)
+        self._backend_manager.add_model_change(ModelFlags.PARTICLE_PROPERTIES)
+
+    def _select_worlds(self, selection: wp.array, density: wp.array | None = None) -> wp.array:
+        # The backend's world mask may already contain pending rigid-body writes.
+        backend = self._backend_manager.backend
+        if self._world_mask is None:
+            self._world_mask = wp.empty_like(backend.world_mask)
+        self._world_mask.zero_()
+        wp.launch(
+            select_worlds,
+            dim=selection.shape[0],
+            inputs=[selection, self._particle_offsets, backend.model.particle_world, density],
+            outputs=[self._world_mask, self._pool_density],
+            device=self.device,
+        )
+        return self._world_mask
 
     def _as_warp(self, data, dtype, shape: tuple[int, int], name: str) -> wp.array:
         """Validate user data and return it as a Warp array of ``dtype``."""
@@ -237,7 +288,8 @@ class MPMObject(BaseDeformableObject):
             data = data.warp
         self.assert_shape_and_dtype(data, shape, dtype, name)
         if isinstance(data, torch.Tensor):
-            data = wp.from_torch(data.contiguous(), dtype=dtype)
+            # Scalar material columns may be strided. Only vector components need adjacent storage.
+            data = wp.from_torch(data if dtype == wp.float32 else data.contiguous(), dtype=dtype)
         return data
 
     def _initialize_impl(self):
@@ -269,102 +321,111 @@ class MPMObject(BaseDeformableObject):
         )
         self._create_buffers()
         self.update(0.0)
-        self._streaming_pool = None
         if self.cfg.streaming is not None:
             # The solver is built after the assets; the pool is created once it exists.
-            self._backend_manager.register_solver_init_callback(self._create_streaming_pool)
+            self._backend_manager.register_solver_init_callback(self._create_streaming_pool, owner=self)
 
     def _create_streaming_pool(self) -> None:
-        """Make the object's particles a pool that follows the anchor bodies of :attr:`MPMObjectCfg.streaming`.
+        """Bind a pool to one MPM solver and recycle its particles before each substep."""
+        from newton.solvers.experimental.mpm_activity import (
+            ParticleStreaming,
+            ParticleStreamingCached,
+            surface_meshes_from_shapes,
+        )
 
-        The pool is recycled before every solver substep and its kinematic ring is pinned after every step;
-        both hooks are graph-safe and stay registered with the backend.
-
-        Raises:
-            RuntimeError: The Newton build has no particle streaming, or the scene does not have exactly one
-                implicit MPM solver.
-            ValueError: The solver holds other particles, an anchor body is missing or ambiguous, no shape
-                matches the surface prim path, a tile cache lacks its spawner, or Newton rejects the settings.
-        """
-        # Imported here because the physics package imports the assets.
-        from isaaclab_newton.physics.mpm_solver import implicit_mpm_solvers  # noqa: PLC0415
+        from isaaclab_newton.physics import MPMSolver
+        from isaaclab_newton.physics.coupling import CouplerSolver
 
         cfg = self.cfg.streaming
         cfg.validate()
         manager = self._backend_manager
         backend = manager.backend
         model = backend.model
-        solvers = implicit_mpm_solvers(backend.solver)
+        ops = backend.solver_ops
+        entries = ops.entries if isinstance(ops, CouplerSolver) else {None: ops}
+        solvers = [(name, entry) for name, entry in entries.items() if isinstance(entry, MPMSolver)]
         if len(solvers) != 1:
-            raise RuntimeError(f"A streaming pool needs exactly one implicit MPM solver; the scene has {len(solvers)}.")
-        solver = solvers[0]
-        if not hasattr(solver, "set_particle_streaming"):
-            raise RuntimeError("Particle streaming requires a Newton build that provides set_particle_streaming().")
+            raise RuntimeError(f"A streaming pool needs exactly one implicit MPM solver. Found {len(solvers)}.")
+        entry_name, solver = solvers[0]
         if self._num_instances * self._particles_per_object != model.particle_count:
             raise ValueError(
                 f"A streaming pool takes all particles of its solver, but '{self.cfg.prim_path}' holds"
                 f" {self._num_instances * self._particles_per_object} of {model.particle_count}."
             )
-        # A coupled solver steps the pool's particles in one of its entries; the pool reads that entry's state.
-        coupled = solver is not backend.solver
-        state = backend.state_0
-        if coupled:
-            entry = next(name for name in backend.solver.entry_names() if backend.solver.solver(name) is solver)
-            state = backend.solver.entry_state(entry, phase="input")
-
-        names = [cfg.tracked_body_names] if isinstance(cfg.tracked_body_names, str) else list(cfg.tracked_body_names)
-        cache = None
-        if cfg.particle_cache is None:
-            if len(names) != 1:
-                raise ValueError("A streaming pool without a tile cache follows exactly one anchor body.")
-            body_indices = self._world_body_indices(model, names[0])
-        else:
-            if not isinstance(self.cfg.spawn, StreamingMPMGridCfg):
-                raise ValueError("A tile cache needs particles spawned with StreamingMPMGridCfg.")
-            # One row per environment, one column per anchor.
-            body_indices = list(zip(*(self._world_body_indices(model, name) for name in names), strict=True))
-            template, _, radius = sample_particle_tile(self.cfg.spawn)
-            cache = {
-                "depth": self.cfg.spawn.upper[2] - self.cfg.spawn.lower[2],
-                "tile_template": template,
-                "tile_radius": radius,
-                "max_cached_particles_per_world": cfg.particle_cache.max_cached_particles_per_env,
-                "max_visited_tiles_per_world": cfg.particle_cache.max_visited_tiles_per_env,
-                "settle_time_s": cfg.particle_cache.settle_time_s,
-                "settle_speed": cfg.particle_cache.settle_speed,
-                "settle_dt": backend.solver_dt,
-            }
-            if cfg.particle_cache.cache_property is not None:
-                cache["cache_property"] = list(cfg.particle_cache.cache_property)
-        surface_shapes = [
-            index for index, label in enumerate(model.shape_label) if re.fullmatch(cfg.surface_prim_path, label)
-        ]
-        if not surface_shapes:
-            raise ValueError(f"StreamingCfg.surface_prim_path matches no collision shape: {cfg.surface_prim_path!r}.")
-        # The pools start at the environment origins, on the surface at the object's spawn height.
+        if entry_name is not None:
+            entry = next(item for item in ops.cfg.entries if item.name == entry_name)
+            if not entry.all_particles or entry.particles:
+                raise ValueError("A streaming MPM entry must own all particles in model order. Set all_particles=True.")
         plan = self._sim.get_clone_plan()
+        env_template = DEFAULT_ENV_TEMPLATE if plan is None else plan.env_template
+        surface_path = re.compile(expand_env_regex_ns(cfg.surface_prim_path, env_template))
+        shapes = [i for i, label in enumerate(model.shape_label) if surface_path.fullmatch(label)]
+        if not shapes:
+            raise ValueError(f"StreamingCfg.surface_prim_path matches no collision shape: {cfg.surface_prim_path!r}.")
         origins = np.zeros((self._num_instances, 3), dtype=np.float32)
         if plan is not None and plan.positions is not None:
-            origins[:] = np.asarray(plan.positions, dtype=np.float32)
-        backend.invalidate_graph()
-        pool = solver.set_particle_streaming(
-            state,
-            body_indices=body_indices,
-            size=cfg.patch_size,
-            margin=cfg.patch_margin,
-            tile_size=cfg.tile_size,
-            surface_shapes=surface_shapes,
-            world_origins=origins,
-            spawn_heights=origins[:, 2] + self.cfg.init_state.pos[2],
-            model=model if coupled else None,
-            particle_cache=cache,
-        )
-        # Place the initial pools before the first step, then recycle inside the captured step.
-        pool.update(backend.state_0)
+            origins[:] = plan.positions
+        settings = {
+            "model": model,
+            "config": solver.native_config,
+            "size": cfg.patch_size,
+            "margin": cfg.patch_margin,
+            "tile_size": cfg.tile_size,
+            "surface_mesh": surface_meshes_from_shapes(model, shapes),
+            "world_origins": origins,
+        }
+        names = [cfg.tracked_body_names] if isinstance(cfg.tracked_body_names, str) else cfg.tracked_body_names
+        cache = cfg.particle_cache
+        if cache is None:
+            if len(names) != 1:
+                raise ValueError("A streaming pool without a tile cache follows exactly one anchor body.")
+            pool = ParticleStreaming(
+                **settings,
+                body_indices=self._world_body_indices(model, names[0]),
+                spawn_heights=origins[:, 2] + self.cfg.init_state.pos[2],
+                sleeping=solver._sleeping if solver.cfg.sleeping else None,
+            )
+        else:
+            if solver.cfg.sleeping:
+                raise ValueError("The tile cache manages particle activity and cannot be combined with sleeping.")
+            if not isinstance(self.cfg.spawn, StreamingMPMGridCfg) or self.cfg.spawn.tile_size != cfg.tile_size:
+                raise ValueError("A tile cache requires StreamingMPMGridCfg with the same tile size as the pool.")
+            template, _, radius = sample_particle_tile(self.cfg.spawn)
+            pool = ParticleStreamingCached(
+                **settings,
+                body_indices=list(zip(*(self._world_body_indices(model, name) for name in names), strict=True)),
+                tile_template=template,
+                tile_radius=radius,
+                max_cached_particles_per_world=cache.max_cached_particles_per_env,
+                max_visited_tiles_per_world=cache.max_visited_tiles_per_env,
+                settle_time_s=cache.settle_time_s,
+                settle_speed=cache.settle_speed,
+                settle_dt=backend.solver_dt,
+                cache_property=cache.cache_property,
+            )
+
+        def recycle(state):
+            if entry_name is not None:
+                # The coupled state owns body poses and particles, the MPM entry owns material history.
+                state = copy(state)
+                state.mpm = backend.solver.entry_state(entry_name, phase="input").mpm
+            pool.pre_step(state)
+            if entry_name is not None:
+                # Only the MPM entry needs the new flags and masses. The coupled notification is not graph-safe.
+                view = solver.native.model
+                wp.copy(view.particle_flags, model.particle_flags)
+                wp.copy(view.particle_mass, model.particle_mass)
+                wp.copy(view.particle_inv_mass, model.particle_inv_mass)
+            solver.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+
+        recycle(backend.state_0)
         pool.check_status()
-        manager.register_state_force_callback(pool.update)
-        manager.register_post_step_callback(lambda: pool.post_step(manager.backend.state_0))
-        self._streaming_pool = pool
+        manager.register_state_force_callback(recycle, owner=self)
+        manager.register_post_solver_substep_callback(
+            lambda _contacts, _obs, state, _dt: pool.post_step(state), owner=self
+        )
+        self._pool_density = wp.empty(model.world_count, dtype=wp.float32, device=self.device)
+        solver.streaming_pool = self._streaming_pool = pool
 
     @staticmethod
     def _world_body_indices(model, name: str) -> list[int]:
@@ -383,6 +444,9 @@ class MPMObject(BaseDeformableObject):
         return indices
 
     def _create_buffers(self):
+        self._world_mask: wp.array | None = None
+        self._pool_density: wp.array | None = None
+        self._streaming_pool = None
         self._ALL_INDICES = wp.array(np.arange(self._num_instances, dtype=np.int32), device=self.device)
         self._ALL_ENV_MASK = wp.ones((self._num_instances,), dtype=wp.bool, device=self.device)
 
@@ -390,27 +454,12 @@ class MPMObject(BaseDeformableObject):
         if state is None or state.particle_q is None or state.particle_qd is None:
             raise RuntimeError("Cannot initialize MPMObject buffers before Newton particle state exists.")
 
-        default_pos = wp.zeros((self._num_instances, self._particles_per_object), dtype=wp.vec3f, device=self.device)
-        default_vel = wp.zeros((self._num_instances, self._particles_per_object), dtype=wp.vec3f, device=self.device)
-        default_state = wp.zeros((self._num_instances, self._particles_per_object), dtype=vec6f, device=self.device)
+        shape = (self._num_instances, self._particles_per_object)
+        default_state = wp.empty(shape, dtype=vec6f, device=self.device)
         wp.launch(
-            gather_particles_vec3f,
-            dim=(self._num_instances, self._particles_per_object),
-            inputs=[state.particle_q, self._particle_offsets],
-            outputs=[default_pos],
-            device=self.device,
-        )
-        wp.launch(
-            gather_particles_vec3f,
-            dim=(self._num_instances, self._particles_per_object),
-            inputs=[state.particle_qd, self._particle_offsets],
-            outputs=[default_vel],
-            device=self.device,
-        )
-        wp.launch(
-            compute_particle_state_w,
-            dim=(self._num_instances, self._particles_per_object),
-            inputs=[default_pos, default_vel],
+            gather_particle_state,
+            dim=shape,
+            inputs=[state.particle_q, state.particle_qd, self._particle_offsets],
             outputs=[default_state],
             device=self.device,
         )
@@ -434,12 +483,12 @@ class MPMObject(BaseDeformableObject):
     def _invalidate_caches(self, pos: bool = False, vel: bool = False) -> None:
         """Invalidate gathered data buffers after a particle write and flag the render sync."""
         if pos:
-            self._data._particle_pos_w.timestamp = -1.0
+            self._data._nodal_pos_w.timestamp = -1.0
             self._data._root_pos_w.timestamp = -1.0
         if vel:
-            self._data._particle_vel_w.timestamp = -1.0
+            self._data._nodal_vel_w.timestamp = -1.0
             self._data._root_vel_w.timestamp = -1.0
-        self._data._particle_state_w.timestamp = -1.0
+        self._data._nodal_state_w.timestamp = -1.0
         self._backend_manager._mark_particles_dirty()
 
     def _set_debug_vis_impl(self, debug_vis: bool):

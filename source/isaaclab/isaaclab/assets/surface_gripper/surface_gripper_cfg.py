@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 class SurfaceGripperCfg(AssetBaseCfg):
     """Configure a surface gripper using the active physics backend.
 
-    On Newton, each suction cup is four compliant pads, and a tool's cups share its fixed seal
+    On Newton, each suction cup is four compliant pads, and a tool's cups share its seal
     stiffness and force limits.
     ``prim_path`` selects either an Isaac Sim surface-gripper prim, which places one cup at
     each of its attachment points, or a rigid tool body with one cup at :attr:`tool_offset`.
@@ -52,3 +52,10 @@ class SurfaceGripperCfg(AssetBaseCfg):
 
     pad_radius: float = 0.004
     """Newton pad radius [m]."""
+
+    pad_force_limit: float = 4.0
+    """Newton grip force limit per pad of a single-cup tool [N], shared across a tool's cups.
+
+    Normal, shear, peel and torsion gains and caps scale together to preserve deflection at each limit.
+    Raise it only for heavier payloads: the stiffer pads can make a light payload unstable.
+    """

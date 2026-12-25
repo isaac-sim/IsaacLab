@@ -330,12 +330,6 @@ class SensorBase(ABC):
         # sensor is freed.
         physics_mgr.register_callback(self._initialize_callback, PhysicsEvent.PHYSICS_READY, order=10, owner=self)
         physics_mgr.register_callback(self._invalidate_initialize_callback, PhysicsEvent.STOP, order=10, owner=self)
-        # Optional: prim deletion (only supported by the Kit PhysX backend; OVPhysX does not expose
-        # ``IsaacEvents``).
-        if physics_mgr.backend_name == "physx":
-            from isaaclab_isaacsim.physics import IsaacEvents  # noqa: PLC0415
-
-            physics_mgr.register_callback(self._on_prim_deletion, IsaacEvents.PRIM_DELETION, owner=self)
 
     def _initialize_callback(self, event):
         """Initializes the scene elements.
@@ -353,19 +347,6 @@ class SensorBase(ABC):
         """Invalidates the scene elements."""
         self._is_initialized = False
         self._clear_debug_vis_callback()
-
-    def _on_prim_deletion(self, event) -> None:
-        """Invalidates and deletes the callbacks when the prim is deleted.
-
-        Args:
-            event: The prim deletion event containing the prim path in payload.
-
-        Note:
-            This function is called when the prim is deleted.
-        """
-        prim_path = event.payload["prim_path"]
-        if prim_path == "/" or sim_utils.matches_path_expr_prefix(self.cfg.prim_path, prim_path):
-            self._clear_callbacks()
 
     def _clear_callbacks(self) -> None:
         """Ends every registration of this sensor."""
@@ -396,6 +377,8 @@ class SensorBase(ABC):
         # A negative timestamp means no backend sample has been read since initialization/reset.
         self._timestamp_last_update = wp.full(self._num_envs, -1.0, dtype=wp.float32, device=self._device)
         self._elapsed_since_update = wp.zeros(self._num_envs, dtype=wp.float64, device=self._device)
+        # host-side count of committed captures, so consumers can tell a fresh capture without a device sync
+        self._capture_count = 0
 
     def _invalidate_buffers(self, env_mask: wp.array | None = None) -> None:
         """Invalidate selected results without advancing sampling clocks; None selects all environments."""
@@ -424,6 +407,7 @@ class SensorBase(ABC):
             device=self._device,
         )
         self._data_dirty = False
+        self._capture_count += 1
 
     @staticmethod
     def _process_batch(sensors: Sequence[SensorBase]) -> None:

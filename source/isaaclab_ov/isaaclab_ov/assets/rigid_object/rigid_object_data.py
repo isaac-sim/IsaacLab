@@ -102,7 +102,7 @@ class RigidObjectData(BaseRigidObjectData):
         else:
             gravity = (0.0, 0.0, -9.81)
 
-        gravity_dir = torch.tensor((gravity[0], gravity[1], gravity[2]), device=self.device)
+        gravity_dir = torch.tensor((gravity[0], gravity[1], gravity[2]), dtype=torch.float32, device=self.device)
         # When gravity is disabled (cfg.gravity == (0, 0, 0)), normalize() would NaN.
         if torch.linalg.norm(gravity_dir) > 0.0:
             gravity_dir = normalize(gravity_dir.unsqueeze(0)).squeeze(0)

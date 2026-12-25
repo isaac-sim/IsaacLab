@@ -15,7 +15,7 @@ Before changing solver settings, reproduce one issue with a fixed initial
 state, seed, and action sequence. Record the failure, contact behavior, and
 task metric for that reproduction, then change one scene-level setting at a
 time. The generated API documentation for
-:class:`~isaaclab_isaacsim.physics.PhysxCfg` remains authoritative for exact
+:class:`~isaaclab_ov.physics.OvPhysxCfg` remains authoritative for exact
 fields and current defaults.
 
 Start from an explicit baseline
@@ -28,16 +28,14 @@ universal recommendation:
 .. code-block:: python
 
     from isaaclab.sim import SimulationCfg
-    from isaaclab_isaacsim.physics import PhysxCfg
+    from isaaclab_ov.physics import OvPhysxCfg
 
-    physx_cfg = PhysxCfg(
+    physx_cfg = OvPhysxCfg(
         solver_type=1,
         min_position_iteration_count=8,
         max_position_iteration_count=64,
         min_velocity_iteration_count=1,
         max_velocity_iteration_count=4,
-        enable_ccd=False,
-        enable_stabilization=False,
         bounce_threshold_velocity=0.2,
         friction_offset_threshold=0.04,
         friction_correlation_distance=0.025,
@@ -85,14 +83,6 @@ Tune contacts and stability
 Validate colliders, material properties, and reset overlap before changing
 scene-wide contact settings. Then use the same fixed reproduction to tune:
 
-* ``enable_ccd`` for fast-moving bodies that tunnel through thin geometry when
-  using CPU dynamics. CCD is not supported with GPU dynamics; Isaac Lab forces
-  it off and emits a warning if ``enable_ccd=True`` is requested on a GPU
-  simulation.
-* ``enable_stabilization`` only for low-rate simulations where ``dt`` is larger
-  than about ``1 / 30`` seconds; this extra pass can make reported
-  contact-sensor force magnitudes inaccurate, so keep it disabled when those
-  forces are part of the observation or evaluation path.
 * ``bounce_threshold_velocity`` [m/s] for the relative speed above which
   contacts bounce.
 * ``friction_offset_threshold`` [m] for the contact distance at which PhysX
@@ -121,11 +111,6 @@ scenes are:
 * ``gpu_total_aggregate_pairs_capacity``
 * ``gpu_collision_stack_size``
 
-``gpu_heap_capacity`` is different: it sets the initial capacity of the GPU
-and pinned-host-memory heaps, and PhysX allocates additional memory when those
-heaps need to grow. Increase the initial heap capacity when measurements show
-that repeated growth is undesirable, not because it is a fixed upper bound.
-
 Measure the busiest reset and contact state, add task-specific headroom, and
 then verify that the same fixed reproduction remains stable. Buffer sizing
 cannot correct invalid geometry, solver divergence, or a controller issue.
@@ -133,7 +118,7 @@ cannot correct invalid geometry, solver divergence, or a controller issue.
 See also
 --------
 
-* :class:`~isaaclab_isaacsim.physics.PhysxCfg`
+* :class:`~isaaclab_ov.physics.OvPhysxCfg`
 * :doc:`/source/concepts/schema_cfgs`
-* :ref:`physics-backends-physx`
+* :ref:`physics-backends-ovphysx`
 * :doc:`/source/concepts/solver_differences`
