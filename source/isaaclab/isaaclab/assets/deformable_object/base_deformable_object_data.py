@@ -160,3 +160,6 @@ class BaseDeformableObjectData(ABC):
         :attr:`root_vel_w` when only one is needed.
         """
         return self.root_pos_w, self.root_vel_w
+
+    def invalidate_cached_state(self) -> None:
+        """Discard lazy reads after graph replay. Backends without cached data need no action."""

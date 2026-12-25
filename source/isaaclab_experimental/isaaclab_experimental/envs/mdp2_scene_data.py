@@ -414,6 +414,11 @@ class InteractiveSceneData:
         for sensor in self._sensors:
             sensor.update(dt, force_recompute=True)
 
+    def invalidate_deformables(self) -> None:
+        """Discard stale reads after a graph advances or resets particles without updating Python timestamps."""
+        for asset in self.scene.deformable_objects.values():
+            asset.data.invalidate_cached_state()
+
     def refresh(self) -> None:
         """Refresh the bound views of assets that read their data from the simulation when it is read, after the
         simulation steps or the state is written, so that terms see the current state and events write over it."""

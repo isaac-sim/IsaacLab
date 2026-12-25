@@ -190,3 +190,8 @@ class DeformableObjectData(BaseDeformableObjectData):
             )
             self._root_vel_w.timestamp = self._sim_timestamp
         return self._root_vel_w_ta
+
+    def invalidate_cached_state(self) -> None:
+        """Force the next read to gather particle state after a captured write or physics step."""
+        self._nodal_pos_w.timestamp = self._nodal_vel_w.timestamp = self._nodal_state_w.timestamp = -1.0
+        self._root_pos_w.timestamp = self._root_vel_w.timestamp = -1.0
