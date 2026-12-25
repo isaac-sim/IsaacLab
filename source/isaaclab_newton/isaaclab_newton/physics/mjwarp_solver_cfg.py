@@ -42,6 +42,12 @@ class MJWarpSolverCfg(NewtonSolverCfg):
     solver: str = "newton"
     """Solver type. Can be "cg" or "newton", or their corresponding MuJoCo integer constants."""
 
+    jacobian: str | int | None = None
+    """Constraint Jacobian layout: "dense", "sparse", "auto", or the corresponding MuJoCo integer constant.
+
+    Defaults to None, which uses the model's Jacobian option when authored and MuJoCo's automatic selection otherwise.
+    """
+
     integrator: str = "euler"
     """Integrator type. Can be "euler", "rk4", or "implicitfast", or their corresponding MuJoCo integer constants."""
 
