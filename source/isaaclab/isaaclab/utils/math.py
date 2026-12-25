@@ -435,6 +435,8 @@ def euler_xyz_from_quat(
 
     Note:
         The euler angles are assumed in XYZ extrinsic convention.
+        At gimbal lock (pitch = ±π/2), yaw is set to 0 and the remaining
+        rotational degree of freedom is assigned to roll.
 
     Args:
         quat: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
@@ -446,25 +448,42 @@ def euler_xyz_from_quat(
         A tuple containing roll-pitch-yaw. Each element is a tensor of shape (N,).
 
     Reference:
-        https://en.wikipedia.org/wiki/Conversion_between_quaternions_and_Euler_angles
+        E. Bernardes and S. Viollet, "Quaternion to Euler angles conversion: A direct,
+        general and computationally efficient method", PLOS ONE, 2022.
     """
+    if not quat.is_floating_point():
+        quat = quat + 0.0
     q_x, q_y, q_z, q_w = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
-    # roll (x-axis rotation)
-    sin_roll = 2.0 * (q_w * q_x + q_y * q_z)
-    cos_roll = 1 - 2 * (q_x * q_x + q_y * q_y)
-    roll = torch.atan2(sin_roll, cos_roll)
 
-    # pitch (y-axis rotation)
-    sin_pitch = 2.0 * (q_w * q_y - q_z * q_x)
-    pitch = torch.where(torch.abs(sin_pitch) >= 1, copysign(torch.pi / 2.0, sin_pitch), torch.asin(sin_pitch))
+    # Half-angle quaternion formulation (scale-invariant and gimbal-lock safe)
+    a = q_w + q_y
+    b = q_x - q_z
+    c = q_w - q_y
+    d = q_x + q_z
 
-    # yaw (z-axis rotation)
-    sin_yaw = 2.0 * (q_w * q_z + q_x * q_y)
-    cos_yaw = 1 - 2 * (q_y * q_y + q_z * q_z)
-    yaw = torch.atan2(sin_yaw, cos_yaw)
+    norm_pos = torch.hypot(a, b)
+    norm_neg = torch.hypot(c, d)
+    # 2*(q_w*q_y - q_z*q_x) = ||q||^2 * sin(pitch) preserves tiny pitches near 0,
+    # while norm_pos * norm_neg = ||q||^2 * cos(pitch) avoids 1 - sin^2 cancellation near ±π/2.
+    pitch = torch.atan2(2.0 * (q_w * q_y - q_z * q_x), norm_pos * norm_neg)
 
+    half_diff = torch.atan2(b, a)  # (roll - yaw) / 2
+    half_sum = torch.atan2(d, c)  # (roll + yaw) / 2
+
+    eps_scale = 1.0e-12 if q_w.dtype == torch.float64 else 1.0e-6
+    eps = eps_scale * torch.hypot(norm_pos, norm_neg)
+    gimbal_pos = norm_neg <= eps
+    gimbal_neg = norm_pos <= eps
+    roll = torch.where(gimbal_pos, 2.0 * half_diff, torch.where(gimbal_neg, 2.0 * half_sum, half_sum + half_diff))
+    yaw = torch.where(gimbal_pos | gimbal_neg, 0.0, half_sum - half_diff)
+
+    two_pi = 2.0 * torch.pi
     if wrap_to_2pi:
-        return roll % (2 * torch.pi), pitch % (2 * torch.pi), yaw % (2 * torch.pi)
+        return roll % two_pi, pitch % two_pi, yaw % two_pi
+
+    # Wrap to (-π, π] to match the documented default output range
+    roll = torch.where(roll > torch.pi, roll - two_pi, torch.where(roll <= -torch.pi, roll + two_pi, roll))
+    yaw = torch.where(yaw > torch.pi, yaw - two_pi, torch.where(yaw <= -torch.pi, yaw + two_pi, yaw))
     return roll, pitch, yaw
 
 

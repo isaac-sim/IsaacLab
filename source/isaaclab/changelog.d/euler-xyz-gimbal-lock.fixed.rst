@@ -1,0 +1,1 @@
+* Fixed ``euler_xyz_from_quat`` silently zeroing ``roll`` and ``yaw`` at gimbal lock (``pitch = ±π/2``) by using a scale-invariant half-angle quaternion formulation that preserves the remaining rotational degree of freedom.
