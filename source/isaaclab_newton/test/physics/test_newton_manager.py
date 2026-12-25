@@ -1289,13 +1289,18 @@ def test_graph_writes_survive_separate_forward_capture(device):
         wp.copy(state.joint_q, angles)
         manager.invalidate_fk()
 
+    # A consumer may be recorded before the writer, then replayed after it.
+    forward = manager.capture(manager.forward)
     graph = manager.capture(write)
     manager.capture(manager.forward)
     # The 0.5 m links hang beneath their 2 m pivots at zero and point horizontally at pi/2.
-    for angle, height in ((0.0, 1.5), (np.pi / 2, 2.0)):
+    for angle, height, captured in ((0.0, 1.5, True), (np.pi / 2, 2.0, False)):
         angles.fill_(angle)
         wp.capture_launch(graph)
-        manager.forward()
+        if captured:
+            wp.capture_launch(forward)
+        else:
+            manager.forward()
         np.testing.assert_allclose(state.body_q.numpy()[:, 2], height)
         assert not manager.backend.world_mask.numpy().any() and not manager.backend.fk_mask.numpy().any()
 

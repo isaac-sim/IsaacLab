@@ -602,12 +602,13 @@ class NewtonBackend:
     def _capture_graph(self, fn: Callable[[], None]) -> wp.Graph:
         """Keep eager writes separate from the union of pending writes across recorded graphs.
 
-        A forward recorded after a write consumes that write on every replay. A graph ending in a write
-        needs the next forward to inspect the device masks even when no Python writer ran.
+        The first forward can consume masks left by any other graph. When this graph ends in a write,
+        eager forwards must also inspect those device masks even when no Python writer ran.
         """
         eager_fk, eager_particles = self.kinematics_dirty, self.particles_dirty
         self.kinematics_dirty = self.particles_dirty = False
         self._recording_graph = True
+        self._first_forward = True
         try:
             graph = capture_graph(self.device, fn)
             self._replay_kinematics |= self.kinematics_dirty
@@ -682,14 +683,21 @@ class NewtonBackend:
     def forward(self) -> None:
         """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags."""
         self.notify_model_changes()
-        rigid = self.kinematics_dirty or self._replay_kinematics
-        particles = self.particles_dirty or self._replay_particles
+        if self._recording_graph:
+            # A writer recorded later can replay first. Only the first forward can see incoming masks.
+            incoming = self._first_forward and self.solver_ops.supports_reset_capture()
+            self._first_forward = False
+            rigid = self.kinematics_dirty or incoming
+            particles = self.particles_dirty or (incoming and self.particle_world_mask is not None)
+        else:
+            rigid = self.kinematics_dirty or self._replay_kinematics
+            particles = self.particles_dirty or self._replay_particles
         if not (rigid or particles):
             # A replay that applied its own writes still invalidates derived state cached by the assets.
             if self.transforms_may_change_on_graph_replay:
                 self.timestamp += 1
             return
-        if self.device.is_capturing:
+        if self.device.is_capturing and (self.kinematics_dirty or self.particles_dirty):
             self.transforms_may_change_on_graph_replay = True
         ops, state = self.solver_ops, self.state_0
         if ops is None:

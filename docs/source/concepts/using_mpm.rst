@@ -311,6 +311,9 @@ and reset graphs. The check runs once per control step. When Newton retains
 failures across resets, MDP2 can capture the whole step and check after replay.
 On CUDA replay, overlapping rigid and particle resets visit each selected
 world once per commit. An empty mask skips both solver resets.
+When a write and its forward pass use separate graphs captured by the
+physics manager, replay the write first. The graphs can be recorded in
+either order.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material
 references and adjust stiffness, cohesion, friction, and hardening on a

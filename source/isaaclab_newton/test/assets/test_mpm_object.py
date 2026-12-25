@@ -167,12 +167,16 @@ def test_partial_mpm_view_resets_only_its_world_on_replay(device):
         wp.capture_launch(combined)
         np.testing.assert_allclose(history.numpy(), [0.5, initial[1]])
 
+        forward = manager.capture(manager.forward)
         graph = manager.capture(lambda: media.reset(env_mask=mask))
-        for selected in (1, 0):
+        for selected, captured in ((1, True), (0, True), (1, False)):
             history.fill_(0.5)
             mask.assign([selected == 0, selected == 1])
             wp.capture_launch(graph)
-            manager.forward()
+            if captured:
+                wp.capture_launch(forward)
+            else:
+                manager.forward()
             assert history.numpy()[selected] == pytest.approx(initial[selected])
             assert history.numpy()[1 - selected] == pytest.approx(0.5)
 
