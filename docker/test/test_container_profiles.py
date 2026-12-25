@@ -249,14 +249,21 @@ def test_image_is_verified_before_it_is_published():
 
     assert names.index("Verify freshly built image") < names.index("Push to ECR") < names.index("Push deps tag")
 
-    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "license-check.yaml").read_text(encoding="utf-8"))
-    (base_build,) = [
-        step
-        for step in workflow["jobs"]["docker-license-check"]["steps"]
-        if step.get("uses") == "./.github/actions/ecr-build-push-pull"
-    ]
+    def image_builds(workflow_name: str, job: str) -> list[dict]:
+        workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / workflow_name).read_text(encoding="utf-8"))
+        return [
+            step
+            for step in workflow["jobs"][job]["steps"]
+            if step.get("uses") == "./.github/actions/ecr-build-push-pull"
+        ]
 
+    (base_build,) = image_builds("license-check.yaml", "docker-base-image-invariants")
     assert base_build["with"]["verify-test-path"] == "docker/test/test_image_invariants.py"
+
+    # Both kit-less jobs can build and publish the image, so each must reject FFmpeg/libav first.
+    for job in ("build-kitless", "license-check-kitless"):
+        (kitless_build,) = image_builds("kitless-docker.yml", job)
+        assert kitless_build["with"]["verify-test-path"] == "docker/test/test_image_no_bundled_ffmpeg.py"
 
 
 def test_kitless_volume_key_resolves_owned_image_paths(monkeypatch: pytest.MonkeyPatch):
