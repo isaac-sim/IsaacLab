@@ -6,28 +6,13 @@
 import argparse
 import importlib.metadata
 import logging
-import os
 import sys
 from pathlib import Path
 
 from .commands.format import command_format
 from .commands.list_envs import command_list_envs
-from .commands.misc import (
-    command_build_docs,
-    command_build_isaacsim,
-    command_editor,
-    command_new,
-    command_run_docker,
-    command_run_isaacsim,
-    command_test,
-)
-from .utils import (
-    DEFAULT_ISAAC_SIM_PATH,
-    ISAACLAB_ROOT,
-    is_isaac_sim_source_build,
-    run_python_command,
-    runs_isaac_sim_python,
-)
+from .commands.misc import command_build_docs, command_editor
+from .utils import ISAACLAB_ROOT, run_python_command
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +159,7 @@ def microbenchmark(args: list[str] | None = None) -> None:
 
 def cli() -> None:
     """Parse CLI arguments and run the requested command."""
-    subcommands = {
+    task_commands = {
         "benchmark": benchmark,
         "leapp": leapp,
         "microbenchmark": microbenchmark,
@@ -184,44 +169,21 @@ def cli() -> None:
         "zero_agent": zero_agent,
         "random_agent": random_agent,
     }
-    # uv selects the environment; local Kit builds still need their native runtime paths.
-    # Delegate before importing tasks or simulator libraries, and avoid wrapping the child twice.
-    runtime_commands = {*subcommands, "list_envs", "demo", "example", "teleop"}
-    configured_path = os.environ.get("ISAAC_PATH")
-    if (
-        len(sys.argv) > 1
-        and sys.argv[1] in runtime_commands
-        and (DEFAULT_ISAAC_SIM_PATH / ("python.bat" if os.name == "nt" else "python.sh")).is_file()
-        and (
-            is_isaac_sim_source_build(DEFAULT_ISAAC_SIM_PATH)
-            or runs_isaac_sim_python(DEFAULT_ISAAC_SIM_PATH, sys.executable, os.environ.get("VIRTUAL_ENV"))
-        )
-        and (configured_path is None or Path(configured_path).resolve() != DEFAULT_ISAAC_SIM_PATH.resolve())
-    ):
-        run_python_command("-m", ["isaaclab", *sys.argv[1:]], check=True)
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == "list_envs":
-        list_envs(sys.argv[2:])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == "demo":
-        demo(sys.argv[2:])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == "example":
-        example(sys.argv[2:])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] in subcommands:
-        load_external_tasks()
-        subcommands[sys.argv[1]](sys.argv[2:])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == "teleop":
-        teleop(sys.argv[2:])
-        return
+    if len(sys.argv) > 1:
+        name = sys.argv[1]
+        if name in task_commands:
+            load_external_tasks()
+            task_commands[name](sys.argv[2:])
+            return
+        standalone = {"list_envs": list_envs, "demo": demo, "example": example, "teleop": teleop}
+        if name in standalone:
+            standalone[name](sys.argv[2:])
+            return
 
     executable_name = Path(sys.argv[0]).name
-    default_prog = "isaaclab"
     parser = argparse.ArgumentParser(
         description="Isaac Lab CLI",
-        prog=executable_name if executable_name != "__main__.py" else default_prog,
+        prog=executable_name if executable_name != "__main__.py" else "isaaclab",
         formatter_class=argparse.RawTextHelpFormatter,
         epilog=(
             "commands:\n"
@@ -252,13 +214,7 @@ def cli() -> None:
         "-p",
         "--python",
         nargs=argparse.REMAINDER,
-        help="Run Python in the active environment, initializing the linked Isaac Sim runtime when needed.",
-    )
-    parser.add_argument(
-        "-s",
-        "--sim",
-        nargs=argparse.REMAINDER,
-        help="Run the simulator executable (isaac-sim.sh) provided by Isaac Sim.",
+        help="Run Python in the active environment.",
     )
     parser.add_argument(
         "-t",
@@ -294,24 +250,11 @@ def cli() -> None:
         nargs=argparse.REMAINDER,
         help="Create a new external project or internal task from template.",
     )
-    parser.add_argument(
-        "--isaacsim_source",
-        metavar="PATH",
-        help=(
-            "Incrementally build the Isaac Sim source checkout at PATH and link its live release\n"
-            "tree as '_isaac_sim'. Python commands keep using the active uv environment."
-        ),
-    )
 
     args = parser.parse_args()
 
     if (
-        args.format is not None
-        or args.docs
-        or args.docs_multi
-        or args.docker is not None
-        or args.test is not None
-        or args.isaacsim_source is not None
+        args.format is not None or args.docs or args.docs_multi or args.docker is not None or args.test is not None
     ) and not (ISAACLAB_ROOT / "pyproject.toml").is_file():
         parser.error(
             "This command requires an Isaac Lab source checkout. Run it with uv run isaaclab from that checkout."
@@ -320,35 +263,24 @@ def cli() -> None:
     if args.format is not None:
         command_format(args.format)
 
-    elif args.isaacsim_source:
-        command_build_isaacsim(args.isaacsim_source)
-
     elif args.editor is not None:
         command_editor(args.editor)
 
-    elif args.docs:
-        command_build_docs()
-
-    elif args.docs_multi:
-        command_build_docs(multi_version=True)
+    elif args.docs or args.docs_multi:
+        command_build_docs(multi_version=args.docs_multi)
 
     elif args.docker is not None:
-        command_run_docker(args.docker)
+        run_python_command(ISAACLAB_ROOT / "docker" / "container.py", args.docker)
 
     elif args.python is not None:
-        if args.python:
-            run_python_command(args.python[0], args.python[1:], check=True)
-        else:
-            run_python_command("-i", [], check=True)
-
-    elif args.sim is not None:
-        command_run_isaacsim(args.sim)
+        script, *arguments = args.python or ["-i"]
+        run_python_command(script, arguments)
 
     elif args.new is not None:
-        command_new(args.new)
+        run_python_command(ISAACLAB_ROOT / "tools" / "template" / "cli.py", args.new)
 
     elif args.test is not None:
-        command_test(args.test)
+        run_python_command("-m", ["pytest", str(ISAACLAB_ROOT / "tools"), *args.test])
 
     else:
         parser.print_help()
