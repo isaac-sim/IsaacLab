@@ -36,6 +36,14 @@ from .newton_builder_cfg import NewtonBuilderCfg
 from .newton_collision_cfg import NewtonCollisionPipelineCfg
 from .newton_manager_cfg import NewtonCfg
 
+# Remove this fallback when the minimum Warp version includes warp.tasks.
+try:
+    import warp.tasks as wt
+except ModuleNotFoundError as exc:
+    if exc.name != "warp.tasks":
+        raise
+    wt = None
+
 if TYPE_CHECKING:
     from isaaclab.actuators.newton import NewtonActuatorAdapter
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
@@ -1020,10 +1028,25 @@ class NewtonBackend:
 
     def _refit_bvh(self) -> None:
         model, state = self.model, self.state_0
-        if model.shape_count:
-            model.bvh_refit_shapes(state)
-        if model.particle_count:
-            model.bvh_refit_particles(state)
+        if (
+            wt is not None
+            and model.shape_count
+            and model.particle_count
+            and self.device.is_capturing
+            and wp.get_device() == self.device
+        ):
+            # The two trees read different parts of the state and own separate bounds.
+            # Join before a renderer or ray query can consume either tree.
+            with wt.TaskGroup(on_unsupported="sequential"):
+                with wt.Task():
+                    model.bvh_refit_shapes(state)
+                with wt.Task():
+                    model.bvh_refit_particles(state)
+        else:
+            if model.shape_count:
+                model.bvh_refit_shapes(state)
+            if model.particle_count:
+                model.bvh_refit_particles(state)
 
 
 def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
