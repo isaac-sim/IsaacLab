@@ -421,7 +421,7 @@ def _classify_physics(stage: Usd.Stage, source: str) -> tuple[bool, bool]:
     return has_physics, False
 
 
-def _serialize_stage(
+def _export_stage(
     stage: Usd.Stage,
     recipes: Sequence[CloneRecipe],
     full_stage: bool,
@@ -432,7 +432,7 @@ def _serialize_stage(
     physics_scene_path: str | None = None,
     collision_filter: CollisionFilter | None = None,
     compile_collision_filter: bool = False,
-) -> tuple[str, list[CloneRecipe]]:
+) -> tuple[Usd.Stage, list[CloneRecipe]]:
     """Export complete original worlds once and compile copies from those originals.
 
     Parsed bodies have native environment ID zero. An original-bearing world must therefore
@@ -579,4 +579,4 @@ def _serialize_stage(
             usd_collision_filter.author_environment_isolation(
                 exported, physics_scene_path, plan, PHYSX_INVERT_COLLISION_GROUPS, None if full_stage else originals
             )
-    return layer.ExportToString(), list(native.values())
+    return exported, list(native.values())  # the flattened, filtered stage ovphysx loads

@@ -1073,6 +1073,7 @@ class ArticulationData(BaseArticulationData):
             shape = (self._num_instances, body_count, 6, self._num_joints + self._num_base_dofs)
             self._body_com_jacobian_w.data = ProxyArray(wp.empty(shape, wp.float32, self.device))
         if self._body_com_jacobian_w.timestamp < self._sim_timestamp:
+            self._backend_manager.update_kinematics()  # computed from the link poses, as body_link_pose_w refreshes
             has_body_ordering = self.has_body_ordering
             has_joint_ordering = self.has_joint_ordering
             if has_body_ordering or has_joint_ordering:
@@ -1125,6 +1126,7 @@ class ArticulationData(BaseArticulationData):
             shape = self._view.binding_for(TT.MASS_MATRIX).shape
             self._mass_matrix.data = ProxyArray(wp.empty(shape, wp.float32, self.device))
         if self._mass_matrix.timestamp < self._sim_timestamp:
+            self._backend_manager.update_kinematics()  # computed from the link poses, as body_link_pose_w refreshes
             if self.has_joint_ordering:
                 if self._mass_matrix_backend is None:
                     self._mass_matrix_backend = wp.empty_like(self._mass_matrix.data.warp)

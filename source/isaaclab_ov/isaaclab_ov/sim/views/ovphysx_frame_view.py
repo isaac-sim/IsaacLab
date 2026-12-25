@@ -438,17 +438,13 @@ class OvPhysxFrameView(BaseFrameView):
             parent_site_local,
         ) = map(list, zip(*sites, strict=True))
 
-        from isaaclab_ov.sim.views.ovphysx_view import OvPhysxView  # noqa: PLC0415
-
         # Bind only the tracked bodies; the scene-data publication would name every body in every world.
         body_paths = list(dict.fromkeys(path for path in (*per_prim_ancestor, *parent_ancestor) if path is not None))
         if getattr(self, "_body_view", None) is not None:
             self._body_view.close()
         self._body_view, rows = None, ()
         if body_paths:
-            self._body_view = OvPhysxView(
-                self._backend_manager.get_physx_instance(), prim_paths=body_paths, device=self._device
-            )
+            self._body_view = self._backend_manager.backend.create_view(prim_paths=body_paths, device=self._device)
             # Native row order is independent of the requested order.
             rows = self._body_view.binding_for("rigid_body_pose").prim_paths
         # A view of static frames only reads none and keeps this empty array.
