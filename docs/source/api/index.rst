@@ -230,6 +230,7 @@ The following modules are available in the ``isaaclab_experimental`` extension:
 
    envs
    mdp2
+   simulators
    deprecated.envs
    deprecated.managers
    deprecated.utils
