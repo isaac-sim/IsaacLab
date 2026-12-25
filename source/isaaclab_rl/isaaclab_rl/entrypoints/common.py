@@ -650,12 +650,15 @@ def resolve_play_checkpoint(
 def resolve_checkpoint_file(checkpoint: str, checkpoint_pattern: str) -> str:
     """Resolve an explicit checkpoint path, which may name a run directory, to a checkpoint file.
 
-    A directory resolves to the naturally last file directly inside it whose name fully matches
-    ``checkpoint_pattern``. Any other path is retrieved with :func:`~isaaclab.utils.assets.retrieve_file_path`.
+    A directory resolves to the naturally last file directly inside it whose name matches ``checkpoint_pattern``
+    from its start, as in :func:`~isaaclab_tasks.utils.parse_cfg.get_checkpoint_path`, so a configured pattern
+    such as ``model_10`` matches ``model_10.pt``. Any other path is retrieved with
+    :func:`~isaaclab.utils.assets.retrieve_file_path`.
 
     Args:
         checkpoint: Checkpoint file or run directory, absolute or relative to the working directory.
-        checkpoint_pattern: Regular expression matching checkpoint filenames.
+        checkpoint_pattern: Regular expression matched at the start of checkpoint filenames. Anchor its end to
+            match whole filenames only.
 
     Returns:
         Local path to the checkpoint file.
@@ -667,7 +670,7 @@ def resolve_checkpoint_file(checkpoint: str, checkpoint_pattern: str) -> str:
     run_dir = Path(checkpoint)
     if not run_dir.is_dir():
         return retrieve_file_path(checkpoint)
-    checkpoints = [path for path in run_dir.iterdir() if path.is_file() and re.fullmatch(checkpoint_pattern, path.name)]
+    checkpoints = [path for path in run_dir.iterdir() if path.is_file() and re.match(checkpoint_pattern, path.name)]
     if not checkpoints:
         raise ValueError(f"No checkpoints in the directory: '{run_dir}' match '{checkpoint_pattern}'.")
     checkpoints.sort(key=lambda path: _natural_sort_key(path.name))

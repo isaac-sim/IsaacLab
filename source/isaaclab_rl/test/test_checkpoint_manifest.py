@@ -246,7 +246,11 @@ def test_rsl_rl_training_selects_latest_file_in_exact_directory(tmp_path: Path, 
 
 
 def _run_with_prefixed_sibling(log_root: Path) -> Path:
-    """Create a run with two checkpoints and a ``params`` directory beside a newer run whose name extends it."""
+    """Create a run that reproduces the lookup failures of matching its name in the parent directory.
+
+    A prefix match of the name selects the ``<run>_finetune`` sibling, which is last by name for RSL-RL and newest
+    for TorchRL, and a trailing slash leaves an empty name that selects the ``params`` folder instead of the run.
+    """
     run = log_root / "2026-01-01_12-00-00"
     sibling = run.with_name(f"{run.name}_finetune")
     (run / "params").mkdir(parents=True)
@@ -273,6 +277,21 @@ def test_play_selects_latest_file_in_exact_run_directory(tmp_path: Path, monkeyp
         else:
             resolved = play_torchrl._resolve_checkpoint(args_cli, str(run.parent))
         assert resolved == str(run / "model_10.pt")
+
+
+def test_rsl_rl_play_matches_configured_checkpoint_pattern_as_prefix(tmp_path: Path) -> None:
+    """A configured ``load_checkpoint`` matches filenames by prefix: ``model_5`` selects ``model_5.pt`` in a run."""
+    from isaaclab_rl.entrypoints.backends import play_rsl_rl
+    from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg
+
+    run = tmp_path / "2026-01-01_12-00-00"
+    run.mkdir()
+    for name in ("model_5.pt", "model_10.pt"):
+        (run / name).touch()
+    args_cli = SimpleNamespace(checkpoint=str(run))
+    agent_cfg = RslRlOnPolicyRunnerCfg(load_checkpoint="model_5")
+
+    assert play_rsl_rl._resolve_checkpoint(args_cli, agent_cfg, None, str(tmp_path)) == str(run / "model_5.pt")
 
 
 def test_rsl_rl_export_loads_latest_file_in_run_directory(tmp_path: Path, monkeypatch) -> None:

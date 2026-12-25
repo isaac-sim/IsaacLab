@@ -143,7 +143,7 @@ def resolve_rsl_rl_training_checkpoint(
             metadata={"agent": args_cli.agent},
         )
     if args_cli.checkpoint:
-        return resolve_checkpoint_file(args_cli.checkpoint, r"model_.*\.pt")
+        return resolve_checkpoint_file(args_cli.checkpoint, r"model_.*\.pt\Z")
     if agent_cfg.resume:
         return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
     if isinstance(agent_cfg, RslRlDistillationRunnerCfg):
