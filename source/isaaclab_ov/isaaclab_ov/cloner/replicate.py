@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from isaaclab.physics.collision_filter import CollisionFilter
     from isaaclab.sim import SimulationContext
 
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
+    from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
 
 
 def _clone_recipes(
@@ -173,8 +173,8 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
         renderers = sim.get_backends(OVRTXRendererCfg)
         if not renderers:
             return
-        if engines := sim.get_backends(OVRTXBackendCfg):
-            cfg = engines[0].cfg
+        if engine := next((r.backend for r in renderers if r.backend is not None), None):
+            cfg = engine.cfg
             startup = ovrtx_launch.EngineOptions(
                 cfg.minimal_only, cfg.use_ovstage, cfg.use_ovstage and cfg.scene_key is None, cfg.read_gpu_transforms
             )

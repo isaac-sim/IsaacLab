@@ -30,7 +30,7 @@ from ..renderers.rtx_renderer_cfg import decode_render_settings
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
-from ..sim.simulation_cfg import BackendCfg, SimulationCfg, select_visualizers
+from ..sim.simulation_cfg import BackendCfg, SimulationCfg, prepare_simulation
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.configclass import _SCALARS, config_items, map_config_children
 from ..utils.device import resolve_device, set_cuda_device
@@ -202,36 +202,40 @@ _BACKENDS = (BackendCfg, PhysicsCfg, VisualizerBackendCfg)
 _CONSUMERS = (*_BACKENDS, SimulationCfg, InteractiveSceneCfg, VisualizerCfg, SensorBaseCfg, VideoRecorderCfg)
 
 
-def _parse_selection(names):
-    """Keep configured windows when no selector was supplied and disable them for an empty selection."""
-    if names is None:
-        return None
+def _declare_viewers(sim, templates, declarations, names, scope):
+    """Select windows and recorder producers before discovering renderer dependencies."""
+    viewers = sim.visualizer_cfgs if sim else []
+    configured = viewers + [v for v in templates if not v.backend]
     if isinstance(names, str):
         names = names.split(",")
     if names == ["none"]:
         warnings.warn("Use an empty visualizer selection to run headlessly.", FutureWarning, stacklevel=2)
-        return []
-    selection = []
-    for name in dict.fromkeys(names):
-        backend = VISUALIZER_ALIASES.get(name, name)
-        if backend not in _VIEWER_BACKENDS:
-            raise ValueError(f"Invalid visualizer selection: {names}. Expected one of {tuple(_VIEWER_BACKENDS)}.")
-        selection.append((backend, _VIEWER_BACKENDS[backend], VISUALIZER_ALIAS_OPTIONS.get(name, {})))
-    return selection
-
-
-def _declare_viewers(sim, declarations, selection, scope):
-    """Compose viewer and recorder requirements before discovering renderer dependencies."""
-    scenes = [node for node in declarations if isinstance(node, InteractiveSceneCfg)]
-    configured = select_visualizers(sim, selection, preview=scope is None) if sim else []
-    viewers = sim.visualizer_cfgs if sim else []
+        names = []
+    if names is not None:
+        viewers = []
+        for alias in dict.fromkeys(names):
+            name = VISUALIZER_ALIASES.get(alias, alias)
+            if name not in _VIEWER_BACKENDS:
+                raise ValueError(f"Invalid visualizer selection: {names}. Expected one of {tuple(_VIEWER_BACKENDS)}.")
+            if sim is None:
+                continue
+            options = VISUALIZER_ALIAS_OPTIONS.get(alias, {})
+            matches = [v for v in sim.visualizer_cfgs if v.backend.visualizer_type == name]
+            if not matches:
+                matches = [v.replace(backend=_VIEWER_BACKENDS[name](**options)) for v in templates or [VisualizerCfg()]]
+            elif options:
+                matches = [v.replace(backend=v.backend.replace(**options)) for v in matches]
+            viewers.extend(matches)
+        if sim is not None:
+            sim.visualizer_cfgs = viewers
     for recorder in (node for node in declarations if isinstance(node, VideoRecorderCfg)):
         producer = _recording_viewer(recorder, viewers, configured)
         if producer is not None and not any(viewer is producer for viewer in viewers):
             if sim is None:
                 raise ValueError("A viewer recording requires a SimulationCfg.")
             viewers.append(producer.replace(headless=True))
-    if viewers and scenes:
+    scenes = [node for node in declarations if isinstance(node, InteractiveSceneCfg)]
+    if scenes:
         for index, viewer in enumerate(viewers):
             _declare_viewer_camera(scenes, index, viewer, scope)
     return viewers
@@ -293,6 +297,8 @@ def _resolve_launch(cfg, launcher_args, *, scope):
                 raise ValueError("Launch each SimulationCfg with its own scene in a separate launch_simulation scope.")
             # Commit the selected simulation fields only after engine requirements have been checked.
             simulation, prepared = node, copy(node)
+            prepared.device = device or node.device
+            prepared.physics = node.physics or physics
             consumers.append(prepared)
             visited[key] = node
             return node
@@ -314,20 +320,17 @@ def _resolve_launch(cfg, launcher_args, *, scope):
         return node
 
     resolved = visit(cfg)
-    selected_viewers = _declare_viewers(prepared, consumers, _parse_selection(launcher_args.get("visualizer")), scope)
+    templates = prepare_simulation(prepared, preview=scope is None) if prepared else []
+    selected_viewers = _declare_viewers(prepared, templates, consumers, launcher_args.get("visualizer"), scope)
     # Newly discovered consumers are appended in dependency order.
     for node in consumers:
-        if isinstance(node, _BACKENDS):
-            continue
-        if isinstance(node, SimulationCfg):
-            if node.physics is None:
-                node.physics = physics or NewtonCfg()
-            device = node.device = resolve_device(device or node.device)
-        expand(node)
+        if not isinstance(node, _BACKENDS):
+            expand(node)
 
     configs = tuple(consumers)
     startup = ovrtx_launch.resolve(configs, prepared)
     if scope is not None:
+        device = prepared.device if prepared else device
         if device is not None:
             if device.startswith("cuda") and not torch.cuda.is_available():
                 raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")

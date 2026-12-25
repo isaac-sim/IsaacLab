@@ -550,7 +550,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
     cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
-    physics_cfg = context_module.PhysicsCfg(class_type=Mock())
+    physics_cfg = PhysicsCfg(class_type=Mock())
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(SimulationContext, "_init_usd_physics_scene", lambda self: None)
     monkeypatch.setattr(SimulationContext, "_instance", None)

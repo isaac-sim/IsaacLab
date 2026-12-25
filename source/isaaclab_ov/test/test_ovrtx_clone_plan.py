@@ -45,7 +45,8 @@ if not _MISSING_MODULES:
     )
     from isaaclab_ov.renderers import OVRTXRendererCfg  # noqa: E402
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer, _resolve_env_light_partitions  # noqa: E402
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
+    from isaaclab_ov.renderers.ovrtx_usd import resolve_env_light_partitions  # noqa: E402
 
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade  # noqa: E402
 else:
@@ -90,9 +91,11 @@ def _simulation(monkeypatch):
 
 def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     from isaaclab_ov.renderers import OVRTXBackendCfg
+    from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
 
     renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
-    renderer.backend = SimpleNamespace(
+    renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
+    vars(renderer.backend).update(
         clone_copies=[],
         clone_env_paths=[],
         population_env_paths=[],
@@ -309,7 +312,7 @@ def test_resolve_env_light_partitions_maps_clones_and_skips_unsupported_sources(
     assert stage.GetPrimAtPath("/World/envs/env_0/Fixture/Light").IsInstanceProxy()
 
     env_paths = [f"/World/envs/env_{env_id}" for env_id in range(3)]
-    actual = _resolve_env_light_partitions(
+    actual = resolve_env_light_partitions(
         stage,
         env_paths,
         copies=(

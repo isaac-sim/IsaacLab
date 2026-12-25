@@ -187,6 +187,8 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
         visualizers = visualizers[0]  # SimulationCfg also accepts a single configuration.
         visualizers.backend = []  # Recording supplies the default producer.
     else:
+        if views:
+            visualizers[0].backend = []  # Mix an unbound view with configured producers.
         visualizers.insert(
             0, VisualizerCfg(backend=NewtonGLBackendCfg())
         )  # An unrelated viewer of the same backend must stay inactive.

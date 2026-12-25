@@ -5,3 +5,5 @@
   Isaac Lab 3.3 will remove support for legacy USD setting dictionaries in cameras and Newton viewers.
 * OVRTX automatically skips color shading for data-only camera outputs, including depth and segmentation.
   RGB and RGBA retain path-traced lighting by default. Simple-shading outputs still select Minimal.
+* OVRTX cameras and OVXR sessions now use the same native engine implementation.
+  Both check the process GPU selection before startup and retain separate scene resources.

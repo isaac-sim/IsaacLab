@@ -209,7 +209,8 @@ def ovxr_simulation(monkeypatch):
     import isaaclab_ov.stage as stage_module
     import ovstage
     from isaaclab_ov.physics import OvPhysxCfg
-    from isaaclab_teleop import ovxr_scene, ovxr_session
+    from isaaclab_ov.renderers import ovrtx_backend
+    from isaaclab_teleop import ovxr_session
     from isaaclab_teleop.ov_libraries_xr import OvLibrariesXrCfg, OvLibrariesXrSession
 
     from isaaclab.physics import PhysicsEvent
@@ -230,8 +231,10 @@ def ovxr_simulation(monkeypatch):
         yield stage
         events.append("stage-close")
 
-    monkeypatch.setattr(ovxr_scene, "Renderer", lambda _cfg: native)
-    monkeypatch.setattr(ovxr_scene, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+    monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _cfg: native)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", create_ovstage)
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
     monkeypatch.setattr(stage_module.ovstage.population, "open_usd_from_string", lambda *args, **kwargs: None)

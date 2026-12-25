@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from ..physics import PhysicsCfg
 from ..utils import configclass
+from ..utils.device import resolve_device
 from ..visualizers import VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import migrate_visualizer_cfgs
 from .spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
@@ -144,36 +145,40 @@ class SimulationCfg:
     """Deprecated in Isaac Lab 3.2; translated once into :attr:`visualizer_cfgs` before launch."""
 
 
-def select_visualizers(
-    sim: SimulationCfg, selection: list[tuple[str, type[VisualizerBackendCfg], dict]] | None = None, *, preview=False
-) -> list[VisualizerCfg]:
-    """Bind the selected windows and keep all configured producers available for recording."""
+def prepare_simulation(sim: SimulationCfg, *, preview=False) -> list[VisualizerCfg]:
+    """Normalize simulation defaults for launch and direct SimulationContext construction.
+
+    Return all viewer declarations, including templates available for CLI selection or recording.
+    """
+    if sim.physics is None:
+        from isaaclab_newton.physics import NewtonCfg
+
+        sim.physics = NewtonCfg()
+    elif not isinstance(sim.physics, PhysicsCfg):
+        raise TypeError(f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(sim.physics).__name__}.")
+    sim.device = resolve_device(sim.device)
     declarations = sim.visualizer_cfgs
+    if (
+        not preview
+        and isinstance(declarations, list)
+        and sim.default_visualizer_cfg is None
+        and all(type(v) is VisualizerCfg and isinstance(v.backend, VisualizerBackendCfg) for v in declarations)
+    ):
+        return declarations
+    if not isinstance(declarations, list):
+        declarations = [declarations]
     if preview:
-        # Only the viewer, window and backend receive launch overrides. Keep shared image sources by identity.
-        declarations = [copy(v) for v in declarations] if isinstance(declarations, list) else [copy(declarations)]
+        # Preserve shared image sources. Only the window and backend receive nested launch overrides.
+        declarations = [copy(v) for v in declarations]
         for viewer in declarations:
             if viewer is not None:
-                viewer.window = copy(viewer.window)
-                viewer.backend = copy(viewer.backend)
+                viewer.window, viewer.backend = copy(viewer.window), copy(viewer.backend)
     declarations = migrate_visualizer_cfgs(declarations, sim.default_visualizer_cfg)
     sim.default_visualizer_cfg = None
-    configured = []
-    for viewer in declarations:
-        if isinstance(viewer.backend, list) and viewer.backend:
-            configured.extend(viewer.replace(backend=backend) for backend in viewer.backend)
-        else:
-            configured.append(viewer)
-    if selection is None:
-        sim.visualizer_cfgs = [viewer for viewer in configured if viewer.backend]
-        return configured
-
     sim.visualizer_cfgs = []
-    for name, backend, options in selection:
-        matches = [v for v in configured if v.backend and v.backend.visualizer_type == name]
-        if not matches:
-            matches = [v.replace(backend=backend(**options)) for v in declarations or [VisualizerCfg()]]
-        elif options:
-            matches = [v.replace(backend=v.backend.replace(**options)) for v in matches]
-        sim.visualizer_cfgs.extend(matches)
-    return configured
+    for viewer in declarations:
+        if isinstance(viewer.backend, list):
+            sim.visualizer_cfgs.extend(viewer.replace(backend=backend) for backend in viewer.backend)
+        elif viewer.backend is not None:
+            sim.visualizer_cfgs.append(viewer)
+    return declarations
