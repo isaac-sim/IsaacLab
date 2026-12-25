@@ -3607,6 +3607,12 @@ The following Isaac Sim and Kit interfaces were removed.
   ``PinkIKControllerCfg.urdf_path``
 * The Kit extension helpers ``enable_extension``, ``disable_extension`` and ``get_extension_path``, and
   ``get_isaac_sim_version``
+* The ``isaaclab --isaacsim_source`` and ``isaaclab --sim`` commands, the ``--isaac_path`` option of
+  ``isaaclab --editor``, and the ``_isaac_sim`` link. Python commands always run in the active environment.
+* The Isaac Sim-based Docker image. The former ``kitless`` image is now the ``base`` image: replace the
+  ``kitless`` profile with ``base``, and ``Dockerfile.kitless`` and ``.env.kitless`` with ``Dockerfile.base`` and
+  ``.env.base``. Rebuild ``isaac-lab-base``, export it to clusters again, and remove an old container with
+  ``docker rm --force isaac-lab-kitless``
 * The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``
 * ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
 * ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list

@@ -12,20 +12,18 @@ import pytest
 
 from docker import container as container_cli
 
-pytestmark = pytest.mark.kitless
-
 
 @pytest.mark.parametrize(
     "argv, expected",
     [
         # positional profile, unchanged from before the option existed
         ("start", ("start", "base", None)),
-        ("start kitless --suffix custom", ("start", "kitless", "custom")),
+        ("start base --suffix custom", ("start", "base", "custom")),
         # option before the command, so only the command changes between calls
-        ("-p kitless build", ("build", "kitless", None)),
+        ("-p base build", ("build", "base", None)),
         # option after the command, and agreeing duplicates; exercise both aliases in both positions
-        ("enter --profile kitless", ("enter", "kitless", None)),
-        ("--profile kitless stop kitless -p kitless", ("stop", "kitless", None)),
+        ("enter --profile base", ("enter", "base", None)),
+        ("--profile base stop base -p base", ("stop", "base", None)),
     ],
 )
 def test_profile_is_accepted_positionally_or_as_an_option(argv: str, expected, monkeypatch: pytest.MonkeyPatch):
@@ -38,8 +36,8 @@ def test_profile_is_accepted_positionally_or_as_an_option(argv: str, expected, m
 @pytest.mark.parametrize(
     "argv",
     [
-        "-p kitless start base",  # option and positional disagree
-        "-p kitless start -p base",  # option before and after the command disagree
+        "-p base start other",  # option and positional disagree
+        "-p base start -p other",  # option before and after the command disagree
     ],
 )
 def test_conflicting_profiles_are_rejected(argv: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture):
@@ -85,7 +83,7 @@ def test_enter_starts_the_container_only_when_it_is_down(
     monkeypatch.setattr(container_cli.shutil, "which", MagicMock(return_value="/usr/bin/docker"))
 
     container_cli.main(
-        argparse.Namespace(command="enter", profile="kitless", files=None, env_files=None, suffix=None, info=False)
+        argparse.Namespace(command="enter", profile="base", files=None, env_files=None, suffix=None, info=False)
     )
 
     assert started_with == ([] if overlay_at_start is None else [overlay_at_start])

@@ -113,7 +113,7 @@ Then, run the following steps to start a tuning run.
 
       .. code-block:: bash
 
-        # Build the base image, but we don't need to run it
+        # Build the Isaac Lab image, but we don't need to run it
         python3 docker/container.py start && python3 docker/container.py stop
         # Build the tuning image with extra deps
         docker build -t isaacray -f scripts/reinforcement_learning/ray/cluster_configs/Dockerfile .

@@ -3,12 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Builds and validates the kit-less training image
-# (docker/Dockerfile.kitless). This is an install/build test of the shipped
+# Builds and validates the base training image
+# (docker/Dockerfile.base). This is an install/build test of the shipped
 # container artifact: broader library coverage remains in the build.yaml test
 # matrix. Fresh native and wheel installs can be checked with tools/run_install_ci.py.
 
-name: Kit-less Docker Image
+name: Base Docker Image
 
 on:
   pull_request:
@@ -28,7 +28,7 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      run_kitless_tests: ${{ steps.detect.outputs.should_run }}
+      run_base_tests: ${{ steps.detect.outputs.should_run }}
     steps:
     # The build job skips via `if:` rather than a workflow-level `paths:` filter,
     # so a required check is always created. Checked out in full (not sparse like
@@ -39,16 +39,16 @@ jobs:
     - id: detect
       uses: ./.github/actions/detect-changes
       with:
-        triggered-jobs-push: kit-less image build and validation
-        triggered-jobs-pr: kit-less image build and validation
+        triggered-jobs-push: base image build and validation
+        triggered-jobs-pr: base image build and validation
         patterns: |
           ^\.dockerignore$ :: Docker build context definition
-          ^docker/Dockerfile\.kitless$ :: Kit-less image definition
-          ^docker/\.env\.kitless$ :: Kit-less Compose environment
+          ^docker/Dockerfile\.base$ :: Base image definition
+          ^docker/\.env\.base$ :: Base Compose environment
           ^docker/container\.py$ :: Container CLI
-          ^docker/docker-compose\.yaml$ :: Kit-less Compose definition
+          ^docker/docker-compose\.yaml$ :: Base Compose definition
           ^docker/test/test_container_cli\.py$ :: Container CLI tests
-          ^docker/test/test_container_profiles\.py$ :: Kit-less profile tests
+          ^docker/test/test_container_profiles\.py$ :: Base profile tests
           ^docker/test/test_dockerfile_nonroot\.py$ :: Dockerfile contract tests
           ^docker/test/test_security_dependencies\.py$ :: Container dependency tests
           ^docker/test/requirements\.txt$ :: Locked container test dependencies
@@ -61,17 +61,17 @@ jobs:
           ^source/isaaclab/isaaclab/cli/ :: Install CLI implementation
           ^source/isaaclab/isaaclab/test/fixtures/ :: Isolated asset fixture implementation
           ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
-          ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Kit-less pytest subset
+          ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Base pytest subset
           ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
           ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
           ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
           ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
-          ^\.github/workflows/kitless-docker\.yml$ :: This workflow file
+          ^\.github/workflows/base-docker\.yml$ :: This workflow file
           ^\.github/actions/detect-changes/ :: Change-detection action
           ^\.github/actions/_lib/compute-deps-hash/ :: Dependency-cache identity
           ^\.github/actions/docker-build/ :: Docker build action
           ^\.github/actions/ecr-build-push-pull/ :: ECR build-cache action
-          ^\.github/actions/validate-kitless-image/ :: Kit-less image validation action
+          ^\.github/actions/validate-base-image/ :: Base image validation action
 
     - name: Set up uv
       if: steps.detect.outputs.should_run == 'true'
@@ -79,7 +79,7 @@ jobs:
       with:
         enable-cache: true
 
-    - name: Validate kit-less container profile
+    - name: Validate base container profile
       if: steps.detect.outputs.should_run == 'true'
       shell: bash
       run: |
@@ -98,17 +98,17 @@ jobs:
           cd docker
           docker compose \
             --file docker-compose.yaml \
-            --profile kitless \
-            --env-file .env.kitless \
+            --profile base \
+            --env-file .env.base \
             config --quiet
         )
 
-  build-kitless:
-    name: Build Kit-less Docker Image
+  validate-base:
+    name: Validate Base Docker Image
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
     needs: [changes]
-    if: needs.changes.outputs.run_kitless_tests == 'true'
+    if: needs.changes.outputs.run_base_tests == 'true'
     steps:
     - name: Checkout Code
       uses: actions/checkout@v6
@@ -135,8 +135,8 @@ jobs:
         fi
         # Sanitize the ref name for use as a Docker tag suffix.
         sanitized_ref=$(echo "$ref_component" | sed 's/[^a-zA-Z0-9._-]/-/g')
-        echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-kitless" >> "$GITHUB_OUTPUT"
-        echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-kitless"
+        echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-validate" >> "$GITHUB_OUTPUT"
+        echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-validate"
 
     # Same ECR cache as build.yaml. The isaacsim-* inputs name this image's nvcr.io/nvidia/base/ubuntu:24.04 base:
     # docker-build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
@@ -146,8 +146,8 @@ jobs:
         image-tag: ${{ steps.tag.outputs.image_tag }}
         isaacsim-base-image: nvcr.io/nvidia/base/ubuntu
         isaacsim-version: "24.04"
-        dockerfile-path: docker/Dockerfile.kitless
-        cache-tag: cache-kitless
+        dockerfile-path: docker/Dockerfile.base
+        cache-tag: cache-base-ubuntu
         # Validation below docker-runs the image in this same job, and the
         # ECR login only exists while the action runs, so the action itself
         # must pull on a deps-cache hit.
@@ -169,8 +169,8 @@ jobs:
     # A deps-cached image contains the dependency graph but not necessarily this
     # PR's source. Read-only mounts make validation exercise the current checkout
     # while keeping the cached runtime layer intact.
-    - name: Validate kit-less image
-      uses: ./.github/actions/validate-kitless-image
+    - name: Validate base image
+      uses: ./.github/actions/validate-base-image
       with:
         image-tag: ${{ steps.tag.outputs.image_tag }}
 

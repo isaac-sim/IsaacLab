@@ -30,13 +30,13 @@ def parse_cli_args() -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(description="Utility for using Docker with Isaac Lab.")
     # Written before the command, the profile stays put while stepping through the lifecycle, so
-    # only the last word changes between calls: '-p kitless build', then '-p kitless start'.
+    # only the last word changes between calls: '-p base build', then '-p base start'.
     parser.add_argument(
         "-p",
         "--profile",
         dest="profile_before",
         default=None,
-        help="Container profile, as an alternative to the positional argument. Examples: 'base' or 'kitless'.",
+        help="Container profile, as an alternative to the positional argument. Example: 'base'.",
     )
 
     # We have to create separate parent parsers for common options to our subparsers
@@ -45,7 +45,7 @@ def parse_cli_args() -> argparse.Namespace:
         "profile",
         nargs="?",
         default=None,
-        help="Optional container profile specification. Defaults to 'base'. Examples: 'base' or 'kitless'.",
+        help="Optional container profile specification. Defaults to 'base'. Example: 'base'.",
     )
     parent_parser.add_argument(
         "-p",
@@ -80,7 +80,8 @@ def parse_cli_args() -> argparse.Namespace:
             "Optional docker image and container name suffix.  Defaults to None, in which case, the docker name"
             " suffix is set to the empty string. A hyphen is inserted in between the profile and the suffix if"
             ' the suffix is a nonempty string.  For example, if "base" is passed to profile, and "custom" is'
-            " passed to suffix, then the produced docker image and container will be named ``isaac-lab-base-custom``."
+            " passed to suffix, then the produced docker image and container will be named"
+            " ``isaac-lab-base-custom``."
         ),
     )
     parent_parser.add_argument(

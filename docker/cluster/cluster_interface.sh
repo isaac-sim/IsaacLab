@@ -195,9 +195,10 @@ case $command in
         check_singularity_image_exists isaac-lab-$profile
         # make sure target directory exists
         ssh $CLUSTER_LOGIN "mkdir -p $CLUSTER_ISAACLAB_DIR"
-        # Sync Isaac Lab code
+        # Sync Isaac Lab code. rsync ignores the "!" exceptions in .dockerignore, so include the environment files
+        # that run_singularity.sh reads.
         echo "[INFO] Syncing Isaac Lab code..."
-        rsync -rh  --exclude="*.git*" --filter=':- .dockerignore'  /$SCRIPT_DIR/../.. $CLUSTER_LOGIN:$CLUSTER_ISAACLAB_DIR
+        rsync -rh  --exclude="*.git*" --include=".env.cluster" --include=".env.base" --filter=':- .dockerignore'  /$SCRIPT_DIR/../.. $CLUSTER_LOGIN:$CLUSTER_ISAACLAB_DIR
         # execute job script
         echo "[INFO] Executing job script..."
         # check whether the second argument is a profile or a job argument

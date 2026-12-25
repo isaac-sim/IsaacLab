@@ -56,12 +56,12 @@ def test_top_level_compatibility_api_is_preserved():
 def test_editor_option_uses_cli_dispatcher():
     """The installed CLI must forward editor-specific arguments to the editor command."""
     with (
-        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--isaac_path", "/sim", "--verbose"]),
+        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--verbose"]),
         mock.patch.object(cli, "command_editor") as editor,
     ):
         cli.cli()
 
-    editor.assert_called_once_with(["--isaac_path", "/sim", "--verbose"])
+    editor.assert_called_once_with(["--verbose"])
 
 
 _RL_ENTRYPOINTS = "isaaclab_rl.entrypoints"
