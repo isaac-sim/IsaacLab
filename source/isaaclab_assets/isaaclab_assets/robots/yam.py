@@ -22,14 +22,15 @@ from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
-from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
+
+from isaaclab_assets import ISAACLAB_ASSETS_DATA_DIR
 
 FRICTION = {"joint1": 0.567, "joint2": 1.26, "joint3": 1.07, "joint4": 0.1, "joint5": 0.0805, "joint6": 0.1}
 """Dry friction of the arm's joints [N·m]."""
 
 YAM_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Yam/yam.usda",
+        usd_path=f"{ISAACLAB_ASSETS_DATA_DIR}/Robots/Yam/yam.usda",
         variants={"Physics": "mujoco"},
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(max_depenetration_velocity=5.0),
