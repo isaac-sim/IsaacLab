@@ -281,6 +281,47 @@ capture-stable storage:
 
 Dense grids and unbounded grids run without capture.
 
+Reporting sparse-grid failures
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+After each replay, Isaac Lab normally checks whether the sparse grid exceeded
+its capacity or failed to rebuild. Reading the status synchronizes the host
+with the device. Newton retains failures until reset, so a caller that can
+safely finish a group of replays can check the accumulated status once.
+
+.. warning::
+
+   Keep immediate checks unless it is safe to continue after a failed rebuild.
+   Deferring the report does not make a failed simulation step valid. Leave the
+   scope before reading results or resetting state. Discard the group's results
+   if a check fails.
+
+For an already captured MDP2 environment with direct or coupled Newton MPM, group
+replays on a single stream. The environment must not reset automatically,
+capture a new graph or change solvers during the group.
+
+.. code-block:: python
+
+   from isaaclab_newton.physics import defer_mpm_checks
+
+   backend = env.sim.backend_manager.backend
+   with defer_mpm_checks(backend):
+       for action in actions:
+           env.step(action)
+
+Only checks for the selected MPM solvers wait. Other monitors run as usual.
+An empty scope does not trigger a check. Nested scopes report at the
+outermost exit for each solver, even when the body raises. Simultaneous
+failures are grouped with the original step exception first.
+
+For custom checks, use ``isaaclab.physics.step_checks.run_once(owner, check)``
+when the device status already accumulates. For a boolean tensor overwritten
+on every replay, call ``step_checks.raise_if(owner, flag, message)`` after
+each replay. Pass the same owner to ``defer_mpm_checks(backend, owner)``
+or use ``step_checks.defer(owner)`` independently. Each distinct message
+identifies a condition whose failures are combined on the device. Both
+helpers report immediately outside a matching scope.
+
 Resets
 ^^^^^^
 

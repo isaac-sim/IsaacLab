@@ -3,20 +3,21 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for Isaac Lab's use of Newton's shared reset-mask contract."""
+"""Tests for Newton MPM reset masks and the lifetime of pending step checks."""
 
+from contextvars import copy_context
 from types import SimpleNamespace
 
 import newton
 import pytest
 import warp as wp
-from isaaclab_newton.physics import MPMSolver, MPMSolverCfg, reset_mpm_solver_state
+from isaaclab_newton.physics import MPMSolver, MPMSolverCfg, defer_mpm_checks, reset_mpm_solver_state
 from isaaclab_newton.physics import mpm_solver as mpm_solver_module
 from newton.solvers import SolverImplicitMPM
 
 
 @pytest.fixture(scope="module")
-def cpu_mpm_solver_and_state():
+def cpu_mpm_adapter_and_state():
     """Build a minimal two-world MPM solver through the Isaac Lab factory."""
     world_builder = newton.ModelBuilder(gravity=(0.0, 0.0, 0.0))
     SolverImplicitMPM.register_custom_attributes(world_builder)
@@ -41,8 +42,14 @@ def cpu_mpm_solver_and_state():
         warmstart_mode="none",
         transfer_scheme="pic",
     )
-    solver = MPMSolver(solver_cfg, model, wp.DeterministicMode.NOT_GUARANTEED).native
+    solver = MPMSolver(solver_cfg, model, wp.DeterministicMode.NOT_GUARANTEED)
     return solver, model.state()
+
+
+@pytest.fixture(scope="module")
+def cpu_mpm_solver_and_state(cpu_mpm_adapter_and_state):
+    adapter, state = cpu_mpm_adapter_and_state
+    return adapter.native, state
 
 
 def test_mpm_manager_explicit_reset_accepts_canonical_mask(cpu_mpm_solver_and_state, monkeypatch):
@@ -115,3 +122,53 @@ def test_mpm_manager_explicit_reset_deduplicates_manager_states(monkeypatch):
     reset_mpm_solver_state(backend, world_mask=world_mask, flags=17)
 
     assert calls == [((state_0,), {"world_mask": world_mask, "flags": 17})]
+
+
+def test_deferred_mpm_checks(cpu_mpm_adapter_and_state, monkeypatch):
+    """Nested scopes coalesce checks and restore immediate checks on exceptional exit."""
+    adapter, state = cpu_mpm_adapter_and_state
+    solver = adapter.native
+    backend = SimpleNamespace(solver=solver, device=solver.model.device)
+    calls = []
+    monkeypatch.setattr(solver, "check_sparse_grid_rebuild_status", lambda: calls.append("check"))
+    adapter.check_step()
+    with defer_mpm_checks(backend):
+        pass
+    assert calls == ["check"]
+    with pytest.raises(ValueError, match="interrupted"):
+        with defer_mpm_checks(backend):
+            adapter.check_step()
+            with defer_mpm_checks(backend):
+                adapter.check_step()
+            assert calls == ["check"]
+            with pytest.raises(RuntimeError, match="before resetting"):
+                reset_mpm_solver_state(backend, state=state)
+            saved_context = copy_context()
+            raise ValueError("interrupted")
+    assert calls == ["check", "check"]
+    adapter.check_step()
+    saved_context.run(adapter.check_step)
+    assert calls == ["check"] * 4
+
+
+def test_coupled_mpm_check_failure(cpu_mpm_adapter_and_state, monkeypatch):
+    """A coupled MPM failure reaches the caller on scope exit and cannot suppress later checks."""
+    adapter, _ = cpu_mpm_adapter_and_state
+    solver = adapter.native
+    coupled = SimpleNamespace(
+        entry_names=lambda: ("material", "rigid"), solver={"material": solver, "rigid": object()}.__getitem__
+    )
+    backend = SimpleNamespace(solver=coupled, device=solver.model.device)
+
+    def overflow():
+        raise RuntimeError("grid capacity exceeded")
+
+    monkeypatch.setattr(solver, "check_sparse_grid_rebuild_status", overflow)
+    completed = []
+    with pytest.raises(RuntimeError, match="grid capacity exceeded"):
+        with defer_mpm_checks(backend):
+            adapter.check_step()
+            completed.append(True)
+    assert completed
+    with pytest.raises(RuntimeError, match="grid capacity exceeded"):
+        adapter.check_step()
