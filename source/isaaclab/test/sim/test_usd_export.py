@@ -66,7 +66,7 @@ def _articulation_engine(articulation):
 
 
 def _articulation(joint_names, body_names):
-    """An articulation of one environment whose data names joints and bodies without their prim paths."""
+    """An articulation with one environment and identity body ordering."""
 
     def rows(*shape):
         return SimpleNamespace(torch=torch.zeros(1, *shape))
@@ -94,7 +94,8 @@ def _articulation(joint_names, body_names):
         body_inertia=rows(bodies, 9),
     )
     cfg = SimpleNamespace(prim_path="/Robot")
-    names = dict(joint_names=joint_names, body_names=body_names)
+    names = dict(joint_names=joint_names, body_names=body_names, body_paths=["./" + name for name in body_names])
+    names["map_body_ids_to_backend"] = lambda ids: ids
     return SimpleNamespace(cfg=cfg, **names, backend_joint_names=joint_names, backend_body_names=body_names, data=data)
 
 
@@ -174,20 +175,31 @@ def _serve(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return server
 
 
-@pytest.mark.parametrize(
-    "joint_names,body_names,name",
-    [([], ["Base", "Foot"], "Foot"), (["Ankle"], ["Base"], "Ankle")],
-    ids=["link name matches two prims", "joint name matches no prim"],
-)
-def test_names_must_match_one_prim(joint_names, body_names, name):
-    """A name that matches no prim or several prims fails the export instead of writing another prim's values."""
-    stage = Usd.Stage.CreateInMemory()
-    UsdPhysics.ArticulationRootAPI.Apply(UsdGeom.Xform.Define(stage, "/Robot").GetPrim())
-    for link in ("/Robot/Base", "/Robot/Left/Foot", "/Robot/Right/Foot"):
-        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, link).GetPrim())
-    scene = _scene(articulations={"robot": _articulation(joint_names, body_names)})
+def test_repeated_links_export_separate_mass_edits_in_public_order():
+    """A renamed or missing path must never redirect the edit to the other foot."""
+    stage = _stage()
+    for path in ("/Robot/Left/Foot", "/Robot/Right/Foot"):
+        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, path).GetPrim())
+    robot = _articulation([], ["Foot", "Foot"])
+    robot.body_paths = ["./Right/Foot", "./Left/Foot"]
+    robot.map_body_ids_to_backend = lambda ids: [1, 0]
+    robot.data.body_mass.torch[0] = torch.tensor([3.0, 2.0])
+    base = _articulation_engine(robot)
+    base[0]["body_mass"][0] = [2.0, 1.0]
+    scene = _scene({"robot": base}, articulations={"robot": robot})
+    edits = {e.path: e.value for e in _Exporter(scene).compute_diff(stage) if e.attribute == "physics:mass"}
+    assert edits == {"/Robot/Right/Foot": pytest.approx(3.0)}
+    stage.RemovePrim("/Robot/Left/Foot")
+    with pytest.raises(RuntimeError, match="/Robot/Left/Foot"):
+        _Exporter(scene).compute_diff(stage)
 
-    with pytest.raises(RuntimeError, match=f"one prim named '{name}'"):
+
+def test_missing_joint_fails_export():
+    """Reject an articulation joint missing from the exported USD stage."""
+    stage = _stage()
+    stage.DefinePrim("/Robot", "Xform")
+    scene = _scene(articulations={"robot": _articulation(["Ankle"], [])})
+    with pytest.raises(RuntimeError, match="one prim named 'Ankle'"):
         _Exporter(scene).compute_diff(stage)
 
 
