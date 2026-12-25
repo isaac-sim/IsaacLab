@@ -26,7 +26,7 @@ _DEFAULT_VSCODE_SETTINGS_TEMPLATE = """
 """
 
 
-def setup_editor(project_dir: pathlib.Path, verbose: bool = False) -> None:
+def setup_editor(project_dir: pathlib.Path, *, verbose: bool = False) -> None:
     """Generate editor settings and Pyright import paths for a project.
 
     Args:
@@ -47,7 +47,12 @@ def setup_editor(project_dir: pathlib.Path, verbose: bool = False) -> None:
     else:
         settings = _DEFAULT_VSCODE_SETTINGS_TEMPLATE
         settings_source = "Isaac Lab defaults"
-    settings = _overwrite_default_python_interpreter(settings)
+    interpreter = json.dumps(pathlib.Path(sys.executable).as_posix())
+    settings = re.sub(
+        r'"python\.defaultInterpreterPath": ".*?"',
+        lambda _: f'"python.defaultInterpreterPath": {interpreter}',
+        settings,
+    )
 
     vscode_dir.mkdir(parents=True, exist_ok=True)
     header = (
@@ -105,19 +110,9 @@ def build_extra_paths(project_dir: pathlib.Path) -> list[str]:
         paths.append(src_dir)
     paths.extend(find_isaaclab_package_paths())
 
-    formatted_paths = []
-    seen = set()
-    resolved_project_dir = project_dir.resolve()
-    for path in paths:
-        resolved_path = path.resolve()
-        try:
-            formatted_path = resolved_path.relative_to(resolved_project_dir).as_posix()
-        except ValueError:
-            formatted_path = resolved_path.as_posix()
-        if formatted_path not in seen:
-            seen.add(formatted_path)
-            formatted_paths.append(formatted_path)
-    return formatted_paths
+    root = project_dir.resolve()
+    unique = dict.fromkeys(path.resolve() for path in paths)
+    return [(path.relative_to(root) if path.is_relative_to(root) else path).as_posix() for path in unique]
 
 
 def write_pyright_config(project_dir: pathlib.Path, extra_paths: list[str]):
@@ -131,16 +126,3 @@ def write_pyright_config(project_dir: pathlib.Path, extra_paths: list[str]):
     if (project_dir / "pyproject.toml").is_file():
         config["extends"] = "./pyproject.toml"
     (project_dir / "pyrightconfig.json").write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
-
-
-def _overwrite_default_python_interpreter(settings: str) -> str:
-    """Set the editor's default Python interpreter."""
-    python_exe = pathlib.Path(sys.executable)
-    # JSON-encode the path and bypass re.sub escape handling so backslashes stay valid
-    interpreter_setting = f'"python.defaultInterpreterPath": {json.dumps(python_exe.as_posix())}'
-    return re.sub(
-        r'"python\.defaultInterpreterPath": ".*?"',
-        lambda _: interpreter_setting,
-        settings,
-        flags=re.DOTALL,
-    )

@@ -1,7 +1,5 @@
-* **Breaking:** Removed ``isaaclab --isaacsim_source``, ``isaaclab --sim`` and the handling of a linked ``_isaac_sim``
-  directory. Python commands always run in the active environment; delete any existing ``_isaac_sim`` link.
-* **Breaking:** Removed the ``--isaac_path`` option of ``isaaclab --editor`` and the Isaac Sim parameters of
-  :func:`~isaaclab.utils.editor.setup_editor` and :func:`~isaaclab.utils.editor.build_extra_paths`. Omit them.
-* **Breaking:** Removed ``extract_isaacsim_exe``, ``is_isaac_sim_source_build`` and ``runs_isaac_sim_python`` from
-  ``isaaclab.cli.utils``, and ``resolve_isaacsim_dir`` and ``read_isaacsim_extra_paths`` from
-  :mod:`isaaclab.utils.editor`. Remove calls to them; Isaac Sim is no longer supported.
+* **Breaking:** Removed ``--isaacsim_source``, ``--sim`` and ``--editor --isaac_path``. The CLI ignores
+  ``_isaac_sim`` and uses the active Python environment. Pass ``verbose`` by keyword to ``setup_editor``.
+* **Breaking:** Removed ``extract_isaacsim_exe``, ``extract_isaacsim_path``, ``is_isaac_sim_source_build``,
+  ``runs_isaac_sim_python``, ``resolve_isaacsim_dir`` and ``read_isaacsim_extra_paths``. Omit simulator paths
+  from editor calls and use ``sys.executable`` in place of ``extract_python_exe``.
