@@ -65,7 +65,6 @@ from newton_test_utils import (
 
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
-import isaaclab.assets.articulation.ordering_resolvers as ordering_resolvers
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
 from isaaclab.actuators import ActuatorBaseCfg, IdealPDActuatorCfg, ImplicitActuatorCfg
@@ -754,6 +753,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             articulations={"robot": robot},
             env_origins=env_origins("cpu"),
             rigid_objects={},
+            rigid_object_collections={},
             cable_objects={},
             deformable_objects={},
         )
@@ -835,7 +835,7 @@ def test_hard_reset_recreates_ordered_state_and_actuators(device: str) -> None:
                 torch.testing.assert_close(articulation.actuators.computed_effort.torch, torch.full_like(position, 2.0))
                 positions.append(position)
 
-            sim.step(render=False)
+            sim.step(visualize=False)
             for articulation, position in zip(articulations.values(), positions, strict=True):
                 articulation.update(sim.cfg.dt)
                 assert torch.isfinite(articulation.data.body_link_pose_w.torch).all()
@@ -923,7 +923,7 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         for yaw in (0.4, -0.3):
             root_pose[:, 3:] = torch.tensor([0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)], device=device)
             articulation.write_root_pose_to_sim_index(root_pose=root_pose)
-            sim.step(render=False)
+            sim.step(visualize=False)
             np.testing.assert_allclose(sampled_heading.numpy(), yaw, atol=1e-5)
 
 
@@ -959,7 +959,7 @@ def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(dev
         spin = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 5.0]], device=device).repeat(articulation.num_instances, 1)
         articulation.write_root_velocity_to_sim_index(root_velocity=spin)
         for _ in range(3):
-            sim.step(render=False)
+            sim.step(visualize=False)
         assert not np.allclose(backend.numpy()[:, body_u2b], data._body_link_pose_w_user.numpy())
         np.testing.assert_allclose(read.numpy(), backend.numpy()[:, body_u2b])
 
@@ -1551,32 +1551,15 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 
 
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
-    """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
-
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
-    with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
-    the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
-    resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
-    workflow documented in
-    ``docs/source/overview/core-concepts/physical-backends/joint_and_body_ordering.rst``.
-
-    The same articulation also checks the MJWarp-order emulation used for cross-backend discovery and that
-    selected inertial-property writes keep Newton's inverse arrays current under the body ordering.
-    """
+    """Check native DFS and requested BFS ordering, including inertial-property writes."""
     articulation = scene.articulations["branching"]
+    assert articulation.body_paths == [f"./{name}" for name in BRANCHING_PHYSX_BODY_NAMES]
     device = scene.device
 
     # Newton's native traversal is depth-first, so the live backend view already reflects MJWarp order.
     assert tuple(articulation.backend_joint_names) == BRANCHING_MJWARP_JOINT_NAMES
     assert tuple(articulation.backend_body_names) == BRANCHING_MJWARP_BODY_NAMES
 
-    # The same-backend "mjwarp" request takes an identity fast path, so also force the cross-backend
-    # emulation (the temporary Newton USD builder a PhysX-backed articulation would use) and compare its
-    # independently rebuilt view against the live backend view. BFS and DFS differ on this branching fixture.
-    emulated_names = ordering_resolvers._get_mjwarp_names_from_newton_usd_builder(articulation)
-    assert emulated_names is not None
-    assert emulated_names["joint"] == tuple(articulation.backend_joint_names)
-    assert emulated_names["body"] == tuple(articulation.backend_body_names)
     assert get_articulation_name_ordering(articulation, "mjwarp", kind="joint") == tuple(
         articulation.backend_joint_names
     )
@@ -1984,7 +1967,7 @@ def test_get_gravity_compensation_forces_matches_jacobian_gravity(scene: _Scene,
       trigger before ``eval_jacobian``, ``eval_mass_matrix`` and the RNEA pass);
     * the link-origin Jacobian contract: ``J · q_dot`` must encode the link-origin twist
       ``v_origin = v_com - omega x (R · body_com_pos_b)``, which the IsaacLab task-space
-      controllers (IK / OSC / RMPFlow) rely on. Newton's ``eval_jacobian`` natively produces
+      controllers (IK / OSC) rely on. Newton's ``eval_jacobian`` natively produces
       COM-referenced rows, so the ground truth reads Newton's per-body twist directly from the
       ArticulationView state. The fixed island's links carry center-of-mass offsets.
     """

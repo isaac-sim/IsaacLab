@@ -47,7 +47,6 @@ def test_resolves_partial_source_checkout_root(tmp_path):
 
 def test_top_level_compatibility_api_is_preserved():
     """The flattened package must retain the aggregate wheel's public shims."""
-    assert callable(isaaclab.bootstrap_kernel)
     with mock.patch.object(package_main, "main", return_value=0) as main, pytest.raises(SystemExit, match="0"):
         isaaclab.main()
 
@@ -153,7 +152,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
     lines = dict(line.split(maxsplit=1) for line in output.splitlines())
-    assert lines["mpm-g1-coupling"].endswith("[extras: rsl-rl]")
+    assert lines["mpm-g1-coupling"].endswith("[extras: ovrtx, rsl-rl]")
     assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 
@@ -258,7 +257,11 @@ def test_program_catalog_names_are_unique(catalog):
 def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
     """Program commands must forward all remaining arguments to the selected script."""
     with (
-        mock.patch.object(programs, "find_spec", side_effect=lambda name: object() if name == "isaacsim" else None),
+        mock.patch.object(
+            programs,
+            "find_spec",
+            side_effect=lambda name: object() if name in ("isaaclab_teleop", "websockets") else None,
+        ),
         mock.patch.object(programs, "run_program") as run_program,
     ):
         command([program_name, "--physics", "newton_mjwarp"])

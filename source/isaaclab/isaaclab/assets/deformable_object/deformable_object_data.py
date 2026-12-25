@@ -5,20 +5,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ...utils.backend_utils import FactoryBase
 from .base_deformable_object_data import BaseDeformableObjectData
-
-if TYPE_CHECKING:
-    from isaaclab_isaacsim.assets.deformable_object.deformable_object_data import (
-        DeformableObjectData as PhysXDeformableObjectData,
-    )
 
 
 class DeformableObjectData(FactoryBase):
     """Factory for creating deformable object data instances."""
 
-    def __new__(cls, *args, **kwargs) -> BaseDeformableObjectData | PhysXDeformableObjectData:
+    def __new__(cls, *args, **kwargs) -> BaseDeformableObjectData:
         """Create a new instance of a deformable object data based on the backend."""
         return super().__new__(cls, *args, **kwargs)

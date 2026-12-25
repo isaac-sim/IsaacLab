@@ -5,9 +5,7 @@
 
 """Test cases for PinkKinematicsConfiguration class."""
 
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event
 
 import numpy as np
 import pinocchio as pin
@@ -18,58 +16,6 @@ from isaaclab.controllers.pink_ik.pink_kinematics_configuration import PinkKinem
 from isaaclab.utils import clone
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.mark.parametrize("load_fails", [False, True])
-def test_concurrent_controller_conversion_preserves_model(monkeypatch, tmp_path, load_fails):
-    """Another controller must not overwrite an export before its consumer finishes loading it."""
-    from isaaclab.assets import ArticulationCfg
-    from isaaclab.controllers.pink_ik import PinkIKControllerCfg, pink_ik
-
-    urdf = (Path(__file__).parent / "urdfs/test_urdf_two_link_robot.urdf").read_text()
-    first_loading, second_started, second_converted = Event(), Event(), Event()
-
-    def convert(usd_path, output_path, force_conversion):
-        output = Path(output_path) / "robot.urdf"
-        name = Path(usd_path).parent.name
-        output.write_text(urdf.replace("test_two_link_robot", name))
-        if name == "second":
-            second_converted.set()
-        return str(output), ""
-
-    def load(**kwargs):
-        if not first_loading.is_set():
-            first_loading.set()
-            assert second_started.wait(5)
-            # Give the contender a chance to overwrite the URDF while this reader is paused.
-            second_converted.wait(1)
-            if load_fails:
-                raise RuntimeError("model loading failed")
-        return PinkKinematicsConfiguration(**kwargs)
-
-    def initialize(name):
-        cfg = PinkIKControllerCfg(
-            usd_path=f"/{name}/robot.usd",
-            urdf_output_dir=str(tmp_path),
-            joint_names=["joint_1", "joint_2"],
-            all_joint_names=["joint_1", "joint_2"],
-        )
-        if name == "second":
-            second_started.set()
-        return pink_ik.PinkIKController(cfg, ArticulationCfg(), "cpu", [0, 1])
-
-    monkeypatch.setattr(pink_ik.controller_utils, "convert_usd_to_urdf", convert)
-    monkeypatch.setattr(pink_ik, "PinkKinematicsConfiguration", load)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(initialize, "first")
-        assert first_loading.wait(5)
-        second = pool.submit(initialize, "second")
-        if load_fails:
-            with pytest.raises(RuntimeError, match="model loading failed"):
-                first.result(timeout=10)
-        else:
-            assert first.result(timeout=10).pink_configuration.full_model.name == "first"
-        assert second.result(timeout=10).pink_configuration.full_model.name == "second"
 
 
 def test_controller_resolves_meshes_from_mesh_directory(tmp_path):
@@ -388,3 +334,27 @@ def test_action_gravity_compensation_with_migrated_robot_configs(fixed_base, dis
         assert kwargs["joint_ids"] == [0, 2]
         expected = forces[:, [0, 2]] if fixed_base else forces[:, [6, 8]]
         torch.testing.assert_close(kwargs["target"], expected)
+
+
+def test_action_without_hand_joints_has_no_hand_targets():
+    """An arm-only controller takes no action columns as hand joint targets."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import torch
+
+    from isaaclab.envs.mdp.actions.pink_task_space_actions import PinkInverseKinematicsAction
+
+    actions = torch.zeros(2, 7)
+    action = SimpleNamespace(_raw_actions=torch.zeros_like(actions), _num_frame_tasks=1, pose_dim=7, hand_joint_dim=0)
+    for name in (
+        "_get_base_link_frame_transform",
+        "_extract_controlled_frame_poses",
+        "_transform_poses_to_base_link_frame",
+        "_set_task_targets",
+    ):
+        setattr(action, name, Mock())
+
+    PinkInverseKinematicsAction.process_actions(action, actions)
+
+    assert action._target_hand_joint_positions.shape == (2, 0)

@@ -1261,14 +1261,15 @@ def test_resolve_presets_idempotent():
 
 
 def test_unknown_global_preset_name_detected(monkeypatch):
-    """Unknown presets report the bad names, legacy renames, and available config paths."""
+    """Unknown presets report the bad names, legacy renames, and available config paths; ``physx`` is no rename."""
     monkeypatch.setattr(
         "isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry",
         lambda *_: {"mode": preset(default=1, fast=2)},
     )
     with pytest.raises(ValueError, match="typo_preset") as error:
-        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton"])
+        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton,physx"])
     assert "newton' was renamed to 'newton_mjwarp'" in str(error.value)
+    assert "physx' was renamed" not in str(error.value)
     assert "env.mode" in str(error.value) and "fast" in str(error.value)
 
 
@@ -1308,45 +1309,26 @@ def test_resolve_presets_errors_on_chained_no_default():
         resolve_presets(EnvCfg())
 
 
-def test_resolve_presets_errors_on_cyclic_preset():
-    """Cyclic PresetCfg chain (A.default -> B, B.default -> A) must raise
-    ValueError instead of looping forever."""
+def test_preset_traversal_preserves_alias_paths_and_ignores_back_edges(monkeypatch):
+    """Both paths to a shared config are selectable even if the config also refers to itself."""
+    shared = {"mode": preset(default=1, fast=2)}
+    shared["back"] = shared
+    cfg = {"left": shared, "right": shared}
+    assert set(collect_presets(cfg)) == {"left.mode", "right.mode"}
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: cfg)
+    resolved, _, _ = hydra_mod.register_task("test", None, overrides=["presets=fast"])
+    assert resolved["right"]["back"] is resolved["left"]
+    assert resolved["left"]["mode"] == 2
 
-    @configclass
-    class CyclicB(PresetCfg):
-        pass
 
-    @configclass
-    class CyclicA(PresetCfg):
-        default: CyclicB = CyclicB()
-
-    CyclicA.default = CyclicB()
-    CyclicB.default = CyclicA()
-
-    @configclass
-    class EnvCfg:
-        mode: CyclicA = CyclicA()
-
+@pytest.mark.parametrize("root", [True, False])
+def test_resolve_presets_errors_on_cyclic_preset(root):
+    """A loop in the selection itself has no concrete value."""
+    first, second = preset(default=None), preset(default=None)
+    type(first).default = second
+    type(second).default = first
     with pytest.raises(ValueError, match="[Cc]ycl"):
-        resolve_presets(EnvCfg())
-
-
-def test_resolve_presets_errors_on_cyclic_preset_at_root():
-    """Cyclic PresetCfg at root level must raise ValueError, not RecursionError."""
-
-    @configclass
-    class RootCyclicB(PresetCfg):
-        pass
-
-    @configclass
-    class RootCyclicA(PresetCfg):
-        default: RootCyclicB = RootCyclicB()
-
-    RootCyclicA.default = RootCyclicB()
-    RootCyclicB.default = RootCyclicA()
-
-    with pytest.raises(ValueError, match="[Cc]ycl"):
-        resolve_presets(RootCyclicA())
+        resolve_presets(first if root else {"mode": first})
 
 
 # =============================================================================
@@ -1390,6 +1372,23 @@ def test_register_task_validates_physics_selector(monkeypatch, typed):
             hydra_mod.register_task("test", "", overrides=["physics=newton_mjwarp"])
         cfg, _, _ = hydra_mod.register_task("test", "", overrides=["presets=newton_mjwarp"])
         assert cfg.armature == 0.01
+
+
+@pytest.mark.parametrize("declares_physx", [False, True], ids=["ovphysx_only", "declares_physx"])
+@pytest.mark.parametrize("selector", ["presets", "physics"])
+def test_register_task_physx_selects_ovphysx_unless_declared(monkeypatch, selector, declares_physx):
+    """``physx`` selects the ``ovphysx`` field without a warning; a declared ``physx`` field keeps its own value."""
+    physx_option = {"physx": _PhysxPhysicsCfg(dt=0.02)} if declares_physx else {}
+
+    @configclass
+    class Cfg:
+        physics = preset(default=_NewtonPhysicsCfg(), ovphysx=_PhysxPhysicsCfg(dt=0.01), **physx_option)
+
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        cfg, _, _ = hydra_mod.register_task("test", "", overrides=[f"{selector}=physx"])
+    assert cfg.physics.dt == (0.02 if declares_physx else 0.01)
 
 
 def test_register_task_explains_unavailable_typed_selectors(monkeypatch):

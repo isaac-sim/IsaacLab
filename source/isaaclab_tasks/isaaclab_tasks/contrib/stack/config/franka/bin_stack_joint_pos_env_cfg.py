@@ -17,7 +17,7 @@ from isaaclab.utils import clone, configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import StackEnvCfg
 from isaaclab_tasks.utils import preset
 
@@ -34,7 +34,7 @@ class EventCfg:
 
     # FIXME: Let's not do that and initialize the arm pose correctly in the environment constructor instead.
     init_franka_arm_pose = EventTerm(
-        func=franka_stack_events.set_default_joint_pose,
+        func=stack_events.set_default_joint_pose,
         # mode="startup",
         mode="reset",
         params={
@@ -43,7 +43,7 @@ class EventCfg:
     )
 
     randomize_franka_joint_state = EventTerm(
-        func=franka_stack_events.randomize_joint_by_gaussian_offset,
+        func=stack_events.randomize_joint_by_gaussian_offset,
         mode="reset",
         params={
             "mean": 0.0,
@@ -54,7 +54,7 @@ class EventCfg:
 
     # Reset blue bin position
     reset_blue_bin_pose = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             # Keep bin at fixed position - no randomization
@@ -66,7 +66,7 @@ class EventCfg:
 
     # Reset cube 1 to initial position (inside the bin)
     reset_cube_1_pose = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {"x": (0.4, 0.4), "y": (0.0, 0.0), "z": (0.0203, 0.0203), "yaw": (0.0, 0.0)},
@@ -77,7 +77,7 @@ class EventCfg:
 
     # Reset cube 2 and 3 to initial position (outside the bin, to the left and right)
     reset_cube_pose = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {"x": (0.65, 0.70), "y": (-0.18, 0.18), "z": (0.0203, 0.0203), "yaw": (-1.0, 1.0, 0)},

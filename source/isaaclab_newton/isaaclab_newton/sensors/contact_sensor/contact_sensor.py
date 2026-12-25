@@ -24,7 +24,6 @@ from isaaclab.utils.warp import ProxyArray
 from .contact_sensor_data import ContactSensorData
 from .contact_sensor_kernels import (
     compute_first_transition_kernel,
-    copy_from_newton_kernel,
     reset_contact_sensor_kernel,
     update_contact_sensor_kernel,
 )
@@ -356,6 +355,11 @@ class ContactSensor(BaseContactSensor):
         self._sensor_names = [s_labels[i].split("/")[-1] for i in self.contact_view.sensing_indices]
         # Assumes the environments are processed in order.
         self._sensor_names = self._sensor_names[: self._num_sensors]
+        if s_kind == "body":
+            bodies = [
+                self.stage.GetPrimAtPath(s_labels[i]) for i in self.contact_view.sensing_indices[: self._num_sensors]
+            ]
+            self._warn_bodies_without_colliders([body for body in bodies if body])
 
         c_kind = self.contact_view.counterpart_type
         c_idx_per_sensor = self.contact_view.counterpart_indices
@@ -461,33 +465,6 @@ class ContactSensor(BaseContactSensor):
         Args:
             env_mask: Mask of the environments to update. None: update all environments.
         """
-        # Copy data from Newton into owned buffers (respecting env_mask)
-        # Launch with 3D for coalescing: dim=(num_envs, num_sensors, max(num_filter_objects, 1))
-        wp.launch(
-            copy_from_newton_kernel,
-            dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
-            inputs=[
-                env_mask,
-                self._num_sensors,
-                self._newton_total_force_view,
-                self._newton_total_force_friction_view,
-                self._newton_force_matrix_view,
-                self._newton_force_matrix_friction_view,
-                self._newton_position_matrix_view,
-            ],
-            outputs=[
-                self._data._net_forces_w,
-                self._data._net_normal_forces_w,
-                self._data._force_matrix_w,
-                self._data._normal_force_matrix_w,
-                self._data._net_friction_forces_w,
-                self._data._friction_force_matrix_w,
-                self._data._contact_pos_w,
-            ],
-            device=self._device,
-        )
-
-        # Update history and air/contact time tracking
         wp.launch(
             update_contact_sensor_kernel,
             dim=(self._num_envs, self._num_sensors, max(self._num_filter_objects, 1)),
@@ -496,6 +473,13 @@ class ContactSensor(BaseContactSensor):
                 self._num_filter_objects,
                 self.cfg.force_threshold,
                 env_mask,
+                self._num_sensors,
+                self._newton_total_force_view,
+                self._newton_total_force_friction_view,
+                self._newton_force_matrix_view,
+                self._newton_force_matrix_friction_view,
+                self._newton_position_matrix_view,
+                self._data._contact_pos_w,
                 self._data._net_forces_w,
                 self._data._force_matrix_w,
                 self._data._net_normal_forces_w,

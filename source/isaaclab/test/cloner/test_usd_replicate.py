@@ -189,7 +189,11 @@ def _group_for(stage: Usd.Stage, collider_path: str) -> UsdPhysics.CollisionGrou
 
 
 def _collides(stage: Usd.Stage, first: str, second: str) -> bool:
-    return _group_for(stage, second).GetPath() in _group_for(stage, first).GetFilteredGroupsRel().GetTargets()
+    """Return whether either collider's group allows the other's, as PhysX reads the allow-list."""
+    first_group, second_group = _group_for(stage, first), _group_for(stage, second)
+    return second_group.GetPath() in first_group.GetFilteredGroupsRel().GetTargets() or (
+        first_group.GetPath() in second_group.GetFilteredGroupsRel().GetTargets()
+    )
 
 
 def _two_env_stage() -> tuple[Usd.Stage, ClonePlan]:
@@ -233,11 +237,15 @@ def test_isolation_only_reuses_compact_environment_groups() -> None:
 
     assert not stage.GetPrimAtPath(GENERATED_COLLISION_ROOT).IsValid()
     assert stage.GetPrimAtPath("/physicsScene").GetAttribute(_INVERT).Get()
+    # Each world names the shared group, so the shared group's relationship does not grow with worlds.
+    shared = UsdPhysics.CollisionGroup.Get(stage, "/World/collisions/global_group").GetPath()
+    assert UsdPhysics.CollisionGroup.Get(stage, shared).GetFilteredGroupsRel().GetTargets() == [shared]
     for index, env_id in enumerate((0, 1)):
         group = UsdPhysics.CollisionGroup.Get(stage, f"/World/collisions/group{index}")
         assert group.GetCollidersCollectionAPI().GetExpansionRuleAttr().Get() == "expandPrims"
         includes = group.GetCollidersCollectionAPI().GetIncludesRel().GetTargets()
         assert includes == [Sdf.Path(f"/World/cells/cell_{env_id}")]
+        assert group.GetFilteredGroupsRel().GetTargets() == [group.GetPath(), shared]
 
 
 def test_compiles_scene_and_authored_groups_with_environment_isolation() -> None:
@@ -271,6 +279,8 @@ def test_compiles_scene_and_authored_groups_with_environment_isolation() -> None
     assert not _collides(stage, obj, "/World/Ground/shape")
     assert not _collides(stage, robot, "/World/cells/cell_1/Robot/shape")
     assert _collides(stage, robot, floor) and _collides(stage, "/World/cells/cell_1/Robot/shape", floor)
+    shared = {_group_for(stage, path).GetPath() for path in (floor, "/World/Ground/shape")}
+    assert set(_group_for(stage, floor).GetFilteredGroupsRel().GetTargets()) <= shared
     assert filtered_pairs.GetFilteredPairsRel().GetTargets() == [Sdf.Path(obj)]
 
 

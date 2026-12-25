@@ -29,13 +29,6 @@ waits for it before it exits.
 """
 
 
-def requires_hard_sim_reset(physics_backend: str | None) -> bool:
-    """Return whether the simulator must be rebuilt before an environment reset."""
-    # Only Kit PhysX needs articulation-view rebinding for Pink IK. Both kitless
-    # backends retain their constructed solver and any leased presentation stage.
-    return physics_backend in (None, "physx")
-
-
 def pace_ovxr_control_loop(
     using_ovxr: bool,
     action_applied: bool,
@@ -75,7 +68,7 @@ def hold_teleop_frame(env, haptic_driver, *, render: bool = True) -> None:
     ``render`` is false under OVXR, which owns rendering and republishes the unchanged scene.
     """
     if render:
-        env.sim.render()
+        env.sim.step_visualization()
     if haptic_driver is not None:
         haptic_driver.stop()
 

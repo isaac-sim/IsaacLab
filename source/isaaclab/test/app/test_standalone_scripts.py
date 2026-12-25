@@ -53,6 +53,7 @@ if VISUALIZER:
     if selected_visualizer not in (*script_cases.VISUALIZERS, "none"):
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
+PPISP_CASES = [case for case in CASES if case.spec.relative_path == "examples/sensors/ppisp_camera.py"]
 MULTI_MESH_RAYCASTER_CASES = [
     case
     for case in CASES
@@ -141,7 +142,7 @@ def check_launch(cfg, args):
         shared, = shared
     assert isinstance(shared, VisualizerCfg)
     assert [backend.visualizer_type for backend in shared.backend] == ['newton', 'rerun']
-    configs, _ = isaaclab.app.validate_launch(cfg, args)
+    configs = isaaclab.app.validate_launch(cfg, args)
     viewers = [cfg for cfg in configs if isinstance(cfg, VisualizerCfg)]
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
@@ -496,7 +497,7 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo, solver):
 
 
 def test_build_cases_excludes_kit_and_keeps_standalone_converters():
-    """The launch matrix must contain no Kit PhysX cases yet keep a headless Newton launch of each asset converter.
+    """The launch matrix must contain no Kit PhysX cases yet keep a headless standalone launch of each asset converter.
 
     The converters declare no ``--physics`` choices, so without a standalone backend they would be labeled
     Kit PhysX and drop out. The ``all`` scope keeps this independent of the environment-selected slice.
@@ -508,7 +509,12 @@ def test_build_cases_excludes_kit_and_keeps_standalone_converters():
         for case in cases
         if case.spec.path in script_cases.EXTRA_SCRIPTS and case.visualizer is None
     }
-    assert headless_converters == dict.fromkeys(script_cases.EXTRA_SCRIPTS, "newton_mjwarp")
+    tools = script_cases.ROOT / "scripts" / "tools"
+    assert headless_converters == {
+        tools / "convert_urdf.py": "newton_mjwarp",
+        tools / "convert_mjcf.py": "newton_mjwarp",
+        tools / "convert_mesh.py": "ovphysx",
+    }
 
 
 def test_script_scope_selects_matching_scripts_and_rejects_empty_selection():
@@ -677,7 +683,37 @@ def _launch(case, *extra_args: str, screenshot_path: Path | None = None) -> None
 @pytest.mark.integration
 @pytest.mark.rendering
 @pytest.mark.smoke
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+@pytest.mark.parametrize(
+    "case", [case for case in PPISP_CASES if case.renderer_backend == "newton_warp"], ids=lambda case: case.id
+)
+def test_ppisp_camera_saves_processed_images(case, tmp_path):
+    """A successful launch must produce distinct, nonuniform baseline and processed frames."""
+    import numpy as np
+    from PIL import Image
+
+    _skip_unsupported(case)
+    _launch(case, "--save_interval", "1", "--output_dir", str(tmp_path))
+    command = case.command()
+    num_envs = int(command[command.index("--num_envs") + 1])
+    tile_height = int(command[command.index("--image_height") + 1])
+    frames = []
+    for name in ("baseline", "ppisp"):
+        with Image.open(tmp_path / f"ppisp_camera_0001_{name}_tiled.png") as image:
+            frame = np.array(image.convert("RGB"))
+        assert frame.shape[0] == num_envs * tile_height
+        tiles = np.split(frame, num_envs)
+        for env_id, tile in enumerate(tiles):
+            assert np.any(tile != tile[0, 0]), f"Uniform {name} tile for env {env_id}"
+        frames.append(tiles)
+    for env_id, (baseline, processed) in enumerate(zip(*frames, strict=True)):
+        assert baseline.shape == processed.shape
+        assert not np.array_equal(baseline, processed), f"Unchanged PPISP tile for env {env_id}"
+
+
+@pytest.mark.integration
+@pytest.mark.rendering
+@pytest.mark.smoke
+@pytest.mark.parametrize("case", [case for case in CASES if case not in PPISP_CASES], ids=lambda case: case.id)
 def test_standalone_script_runs_cleanly(case):
     """Each supported script launch must initialize, step, and stop without a fatal error."""
     _skip_unsupported(case)

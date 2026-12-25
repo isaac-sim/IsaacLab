@@ -13,15 +13,16 @@ import traceback
 import warnings
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, ClassVar
+from types import EllipsisType
+from typing import TYPE_CHECKING, Any, ClassVar, overload
 
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonCfg
+from typing_extensions import deprecated
 
 from .. import cloner
 from .. import sim as sim_utils
-from ..app.settings_manager import get_settings_manager
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from ..markers.vis_marker_registry import VisMarkerRegistry
 from ..physics import PhysicsCfg, PhysicsEvent, PhysicsManager
@@ -29,10 +30,9 @@ from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
-from ..utils.device import reserve_cuda_graph_memory
+from ..utils.device import reserve_cuda_graph_memory, resolve_device
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
-from ..utils.version import has_kit
 from ..visualizers.base_visualizer import BaseVisualizer
 from ..visualizers.image_view import ImageView
 from ..visualizers.visualizer_cfg import (
@@ -127,7 +127,7 @@ class SimulationContext:
     def add_reset_callback(cls, name: str, fn: Callable[[SimulationContext], None]) -> None:
         """Register a callback to fire after every :meth:`reset` of any simulation context.
 
-        Unlike :meth:`add_render_callback`, the callback is registered on the class, so a launcher
+        Unlike :meth:`add_post_visualization_callback`, the callback is registered on the class, so a launcher
         can install it before the script it runs creates its simulation context.
 
         Args:
@@ -159,7 +159,6 @@ class SimulationContext:
         self.clone_contexts: dict[type[cloner.ReplicateContext], cloner.ReplicateContext] = {}
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
-        use_isaac_sim = has_kit()
         if self.cfg.physics is None:
             self.cfg.physics = NewtonCfg()
         elif not isinstance(self.cfg.physics, PhysicsCfg):
@@ -190,14 +189,6 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        if use_isaac_sim:
-            from isaaclab_isaacsim.app.kit_stage import KitStageBackendCfg  # noqa: PLC0415
-
-            # Kit extensions (PhysX views, articulations, the viewport) find the stage through Kit's USD context
-            self.get_or_create_backend(KitStageBackendCfg(stage=self.stage))
-
-        # Acquire settings interface (SettingsManager: standalone dict or Omniverse when available)
-        self.settings = get_settings_manager()
         self.cfg.visualizer_cfgs = migrate_visualizer_cfgs(self.cfg.visualizer_cfgs, self.cfg.default_visualizer_cfg)
         self.cfg.default_visualizer_cfg = None
         self.cfg.visualizer_cfgs = [
@@ -209,14 +200,7 @@ class SimulationContext:
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()
 
-        # Normalize "cuda" -> "cuda:<id>" now that the USD physics scene is initialized
-        # and /physics/cudaDevice is available. Update cfg.device in-place so all
-        # downstream code (physics backends, assets, sensors) sees a consistent value.
-        if "cuda" in self.cfg.device and ":" not in self.cfg.device:
-            cuda_device = self.get_setting("/physics/cudaDevice")
-            device_id = max(0, int(cuda_device) if cuda_device is not None else 0)
-            self.cfg.device = f"cuda:{device_id}"
-
+        self.cfg.device = resolve_device(self.cfg.device)
         # Select the process device before constructing any physics, rendering, or visualization backend.
         if "cuda" in self.cfg.device:
             torch.cuda.set_device(self.cfg.device)
@@ -227,9 +211,8 @@ class SimulationContext:
 
         self.backend_manager: PhysicsManager = instantiate(self._physics)
         """Physics backend manager selected by ``cfg.physics``, owned by this context."""
-        # Must be set before backend_manager.initialize() so that any render callbacks
-        # registered during initialize() (e.g. PhysxManager's headless video pump) succeed.
-        self._render_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
+        # Backends can register post-visualization callbacks during initialization.
+        self._post_visualization_callbacks: dict[str, tuple[int, Callable[[Any], None]]] = {}
         self.backend_manager.initialize(self)
 
         # Construct visualizers before cloning; initialize their runtime bindings after physics is ready.
@@ -247,18 +230,6 @@ class SimulationContext:
         # Default visualization dt used before/without visualizer initialization.
         self._viz_dt = self.cfg.dt * self.cfg.render_interval
 
-        # Cache commonly-used settings (these don't change during runtime)
-        self._has_gui = bool(self.get_setting("/isaaclab/has_gui"))
-        self._has_offscreen_render = bool(self.get_setting("/isaaclab/render/offscreen"))
-        # Note: has_rtx_sensors is NOT cached because it changes when Camera sensors are created.
-        # It is a global setting flipped to True by RTX Camera creation (see Camera._initialize_impl)
-        # and is never flipped back. Reset it here so a fresh SimulationContext reflects its own
-        # cameras rather than inheriting a stale True from a previously torn-down simulation. RTX
-        # cameras created for this instance re-set it to True before it is read.
-        self.set_setting("/isaaclab/render/rtx_sensors", False)
-        # Preserve rendering initialization, then avoid continuous Fabric synchronization when
-        # the only visualizer is used for on-demand headless capture.
-        self.set_setting("/physics/fabricUpdateTransformations", self.is_rendering)
         # Set by camera sensors, which draw visual-only geometry regardless of renderer backend.
         self._visual_shapes_required = False
         self._pending_camera_view: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
@@ -270,7 +241,7 @@ class SimulationContext:
 
         # Physics steps integrated; the simulation time and the freshness checks of camera sensors derive from it.
         self._physics_step_count: int = 0
-        # Monotonic render-generation counter. This increments whenever render()
+        # Monotonic render-generation counter. This increments whenever step_visualization()
         # is executed and lets downstream camera freshness logic distinguish
         # render/reset transitions that occur without advancing physics steps.
         self._render_generation: int = 0
@@ -336,16 +307,6 @@ class SimulationContext:
             physics_scene.CreateGravityMagnitudeAttr(gravity_magnitude)
 
     @property
-    def physics_manager(self) -> PhysicsManager:
-        """Deprecated alias of :attr:`backend_manager`."""
-        warnings.warn(
-            "SimulationContext.physics_manager is deprecated; use SimulationContext.backend_manager.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.backend_manager
-
-    @property
     def physics_sim_view(self):
         """Returns the physics simulation view."""
         return self.backend_manager.get_physics_sim_view()
@@ -359,16 +320,6 @@ class SimulationContext:
     def backend(self) -> str:
         """Returns the tensor backend being used ("numpy" or "torch")."""
         return self.backend_manager.get_backend()
-
-    @property
-    def has_gui(self) -> bool:
-        """Returns whether GUI is enabled (cached at init)."""
-        return self._has_gui
-
-    @property
-    def has_offscreen_render(self) -> bool:
-        """Returns whether offscreen rendering is enabled (cached at init)."""
-        return self._has_offscreen_render
 
     def is_running(self) -> bool:
         """Return whether the simulation should keep running.
@@ -394,22 +345,15 @@ class SimulationContext:
 
     def can_render_rgb_array(self) -> bool:
         """Return whether rgb-array rendering is currently available, including from a headless visualizer."""
-        return bool(self.has_gui or self.has_offscreen_render or any(cfg.backend for cfg in self.cfg.visualizer_cfgs))
+        return any(cfg.backend for cfg in self.cfg.visualizer_cfgs)
 
     @property
-    def is_rendering(self) -> bool:
-        """Returns whether *continuous* rendering is active (GUI, RTX sensors, or visualizers).
+    def needs_visualization_step(self) -> bool:
+        """Whether a visible visualizer requires periodic updates.
 
-        This drives the per-step render/Kit-pump loop, so it deliberately excludes headless
-        offscreen rendering (``--video`` / ``rgb_array``). Offscreen frames are produced on
-        demand when a frame is actually requested (via :meth:`render`), not on every step; see
-        :meth:`has_offscreen_render` and :meth:`can_render_rgb_array` for the capability checks.
+        Headless offscreen capture alone runs on demand. See :meth:`can_render_rgb_array` for capture availability.
         """
-        return (
-            self._has_gui
-            or self.get_setting("/isaaclab/render/rtx_sensors")
-            or any(not cfg.headless for cfg in self.cfg.visualizer_cfgs)
-        )
+        return any(cfg.backend and not cfg.headless for cfg in self.cfg.visualizer_cfgs)
 
     def get_physics_dt(self) -> float:
         """Returns the physics time step [s]."""
@@ -426,7 +370,7 @@ class SimulationContext:
 
     @property
     def render_generation(self) -> int:
-        """Returns a monotonic counter for render() executions."""
+        """Returns a monotonic counter for visualization steps."""
         return self._render_generation
 
     def _create_visualizers(self) -> None:
@@ -529,10 +473,17 @@ class SimulationContext:
         """Returns the list of active visualizers."""
         return self._visualizers
 
-    def get_rendering_dt(self) -> float:
-        """Return rendering dt, allowing visualizer-specific override."""
+    def get_visualization_dt(self) -> float:
+        """Return the time step passed to visualizers by :meth:`step_visualization`, in seconds.
+
+        Active visualizers are checked in registration order. The first positive value from
+        :meth:`~isaaclab.visualizers.BaseVisualizer.get_visualization_dt` applies to all visualizers.
+        The default is ``cfg.dt * cfg.render_interval``.
+
+        This value does not set individual camera sensors' capture rates.
+        """
         for viz in self._visualizers:
-            viz_dt = viz.get_rendering_dt()
+            viz_dt = viz.get_visualization_dt()
             if viz_dt is not None and viz_dt > 0:
                 return float(viz_dt)
         return self._viz_dt
@@ -549,23 +500,23 @@ class SimulationContext:
         for viz in self._visualizers:
             viz.set_camera_view(eye, target)
 
-    def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
-        """Register a callback to fire after every render step.
+    def add_post_visualization_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
+        """Register a callback to run after the visualizers and backend hooks in each visualization step.
 
         Args:
             name: Unique identifier. Silently replaces any existing callback with the same name.
-            fn: Callable invoked with a single ``None`` argument after each :meth:`render` call.
+            fn: Callable invoked with a single ``None`` argument at the end of each :meth:`step_visualization` call.
             order: Execution order relative to other callbacks. Lower values fire first.
         """
-        self._render_callbacks[name] = (order, fn)
+        self._post_visualization_callbacks[name] = (order, fn)
 
-    def remove_render_callback(self, name: str) -> None:
-        """Unregister a previously registered render callback.
+    def remove_post_visualization_callback(self, name: str) -> None:
+        """Unregister a post-visualization callback.
 
         Args:
-            name: Identifier passed to :meth:`add_render_callback`. No-op if not found.
+            name: Identifier passed to :meth:`add_post_visualization_callback`. No-op if not found.
         """
-        self._render_callbacks.pop(name, None)
+        self._post_visualization_callbacks.pop(name, None)
 
     def forward(self) -> None:
         """Update kinematics without stepping physics."""
@@ -614,22 +565,46 @@ class SimulationContext:
         for callback in tuple(self._reset_callbacks.values()):
             callback(self)
 
-    def step(self, render: bool = True) -> None:
-        """Step physics and optionally render.
+    @overload
+    def step(self, *, visualize: bool = True) -> None: ...
+
+    @overload
+    @deprecated("The render argument to SimulationContext.step() is deprecated. Use visualize= instead.")
+    def step(self, render: bool, *, visualize: bool = ...) -> None: ...
+
+    def step(self, render: bool | EllipsisType = ..., *, visualize: bool | EllipsisType = ...) -> None:
+        """Step physics and optionally advance visualization.
 
         If the timeline is paused (e.g. via the GUI), this method blocks and keeps
         the visualizer responsive until the timeline is resumed or stopped.
 
         Args:
-            render: Whether to render the scene after stepping. Defaults to True.
+            render: Deprecated positional or keyword argument. Use ``visualize`` instead.
+            visualize: Whether to advance visualization after stepping physics when the simulation needs
+                a visualization step. Defaults to True if neither argument is supplied.
+
+        Raises:
+            TypeError: If both arguments are supplied with different values.
         """
+        if render is not ...:
+            if visualize is not ... and visualize != render:
+                raise TypeError("SimulationContext.step() received conflicting values for render and visualize.")
+            warnings.warn(
+                "The render argument to SimulationContext.step() is deprecated. Use visualize= instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            visualize = render
+        elif visualize is ...:
+            visualize = True
+
         # Block while the GUI timeline is paused so the entire training loop freezes.
         # See: https://github.com/isaac-sim/IsaacLab/issues/4279
         self._wait_while_paused()
         self._physics_step_count += self.backend_manager.step()
         self.backend_manager.check_step()
-        if render and self.is_rendering:
-            self.render()
+        if visualize and self.needs_visualization_step:
+            self.step_visualization()
 
     def _wait_while_paused(self) -> None:
         """Block while the timeline or a visualizer is paused, keeping the visualizers responsive."""
@@ -658,45 +633,26 @@ class SimulationContext:
         self._physics_step_count += self.backend_manager.after_replay(num_steps)
         self.backend_manager.check_step()
 
-    def render(self, mode: int | None = None, skip_app_pumping: bool = False) -> None:
-        """Update visualizers and render the scene.
+    def step_visualization(self, mode: int | None = None) -> None:
+        """Advance visualizers and run backend hooks and post-visualization callbacks.
 
-        Calls update_visualizers() so visualizers run at the render cadence (not at
-        every physics step). Camera sensors drive their configured renderer when
-        fetching data. Physics-backend recording hooks (e.g. Kit/RTX headless video pump) fire through
-        :meth:`add_render_callback` so they are not hard-coded in this class.
-
-        **Kit vs. standalone visualizers:**  The Kit app loop (``app.update()``) is the
-        only way to drive camera/RTX sensor rendering and viewport GUI updates; it
-        cannot be split into "cameras only" and "GUI only".  Standalone visualizers
-        (Newton, Rerun, Viser) have self-contained ``step()`` methods that never call
-        ``app.update()``, so they can run independently of camera rendering.  The
-        ``skip_app_pumping`` flag exploits this distinction: when True, Kit is skipped
-        while standalone visualizers continue to update.
+        Camera sensors request images from their configured renderer when refreshing their buffers.
 
         Args:
-            mode: Unused. Kept for backward compatibility.
-            skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True.  This disables the Kit app loop and camera
-                updates while still stepping standalone visualizers (Newton, Rerun, Viser).
-                Used by environment ``step()`` when ``render_enabled`` is False.
+            mode: Unused. Accepted for compatibility.
         """
         self.backend_manager.pre_render()
-        self.update_visualizers(self.get_rendering_dt(), skip_app_pumping=skip_app_pumping)
+        self.update_visualizers(self.get_visualization_dt())
         self.backend_manager.after_visualizers_render()
-        for _, callback in sorted(self._render_callbacks.values(), key=lambda x: x[0]):
+        for _, callback in sorted(self._post_visualization_callbacks.values(), key=lambda x: x[0]):
             callback(None)
         self._render_generation += 1
 
-    def update_visualizers(self, dt: float, skip_app_pumping: bool = False) -> None:
+    def update_visualizers(self, dt: float) -> None:
         """Update visualizers without triggering renderer/GUI.
 
         Args:
             dt: Simulation time-step in seconds.
-            skip_app_pumping: When True, skip visualizers whose :meth:`~BaseVisualizer.pumps_app_update`
-                returns True. This is used when the environment's ``render_enabled``
-                flag is False — cameras and the Kit app loop are skipped, but standalone visualizers
-                (Newton, Rerun, Viser) still receive updates.
         """
         if not self._visualizers:
             return
@@ -719,22 +675,13 @@ class SimulationContext:
         visualizers_to_remove = []
         for viz in self._visualizers:
             try:
-                # When skip_app_pumping is set, skip Kit-like visualizers that call app.update()
-                if skip_app_pumping and viz.pumps_app_update():
-                    continue
                 if viz.is_closed or not viz.is_running():
                     state = "closed" if viz.is_closed else "not running"
                     logger.info("Visualizer %s: %s", state, type(viz).__name__)
                     visualizers_to_remove.append(viz)
                     continue
-                if viz.is_rendering_paused():
-                    # Keep non-Kit visualizer event loops responsive while rendering is paused.
-                    # Newton/Rerun/Viser need step(0.0) so GL/UI can process input (e.g. Resume).
-                    # Kit is skipped: step() would call app.update(), which must not run during pause.
-                    if not viz.pumps_app_update():
-                        viz.step(0.0)
-                    continue
-                if viz.is_training_paused():
+                if viz.is_rendering_paused() or viz.is_training_paused():
+                    # Keep the viewer responsive so the user can resume.
                     viz.step(0.0)
                     continue
                 viz.step(dt)
@@ -778,7 +725,7 @@ class SimulationContext:
         self._is_stopped = True
 
     def request_reset(self) -> None:
-        """Request an episode reset from a UI control (e.g. the Kit window button).
+        """Request an episode reset from a viewer control.
 
         The request is consumed on the next call to :meth:`consume_reset_request`.
         """
@@ -807,14 +754,6 @@ class SimulationContext:
     def is_stopped(self) -> bool:
         """Returns True if simulation is stopped (not just paused)."""
         return self._is_stopped
-
-    def set_setting(self, name: str, value: Any) -> None:
-        """Set a setting value."""
-        self.settings.set(name, value)
-
-    def get_setting(self, name: str) -> Any:
-        """Get a setting value."""
-        return self.settings.get(name)
 
     def get_backends(self, cfg_type: type) -> tuple[Any, ...]:
         """Return registered resources whose configurations have the requested type.
@@ -917,8 +856,7 @@ class SimulationContext:
             self._pending_visualizers.clear()
 
             self.clone_contexts.clear()
-            # Newest first: the Kit USD-context backend, registered first, closes last but
-            # before close_stage() releases the stage.
+            # Newest first, before close_stage() releases the stage.
             for cfg, resource in reversed(self._backend_registry):
                 if isinstance(cfg, BackendCfg) and not isinstance(cfg, RendererCfg):
                     run_cleanup(lambda resource=resource: resource.close())
@@ -949,6 +887,48 @@ class SimulationContext:
             return prim.GetPath().pathString != "/World" and prim.GetTypeName() != "PhysicsScene"
 
         sim_utils.clear_stage(predicate=_predicate)
+
+    # Deprecated APIs
+
+    @deprecated(
+        "SimulationContext.get_rendering_dt() is deprecated. Use SimulationContext.get_visualization_dt() instead."
+    )
+    def get_rendering_dt(self) -> float:
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        return self.get_visualization_dt()
+
+    @property
+    def physics_manager(self) -> PhysicsManager:
+        """Deprecated alias of :attr:`backend_manager`."""
+        warnings.warn(
+            "SimulationContext.physics_manager is deprecated; use SimulationContext.backend_manager.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.backend_manager
+
+    @property
+    @deprecated("SimulationContext.is_rendering is deprecated. Use SimulationContext.needs_visualization_step instead.")
+    def is_rendering(self) -> bool:
+        """Deprecated alias for :attr:`needs_visualization_step`."""
+        return self.needs_visualization_step
+
+    @deprecated("SimulationContext.render() is deprecated. Use SimulationContext.step_visualization() instead.")
+    def render(self, mode: int | None = None) -> None:
+        """Deprecated alias for :meth:`step_visualization`."""
+        self.step_visualization(mode=mode)
+
+    @deprecated("SimulationContext.add_render_callback() is deprecated. Use add_post_visualization_callback() instead.")
+    def add_render_callback(self, name: str, fn: Callable[[Any], None], order: int = 0) -> None:
+        """Deprecated alias for :meth:`add_post_visualization_callback`."""
+        self.add_post_visualization_callback(name, fn, order)
+
+    @deprecated(
+        "SimulationContext.remove_render_callback() is deprecated. Use remove_post_visualization_callback() instead."
+    )
+    def remove_render_callback(self, name: str) -> None:
+        """Deprecated alias for :meth:`remove_post_visualization_callback`."""
+        self.remove_post_visualization_callback(name)
 
 
 def _raise_teardown_errors(teardown_errors: list[Exception], *, collect: bool = True) -> None:
@@ -1023,7 +1003,7 @@ def build_simulation_context(
             cfg = GroundPlaneCfg()
             cfg.func("/World/defaultGroundPlane", cfg)
 
-        if add_lighting or (auto_add_lighting and sim.has_gui):
+        if add_lighting or (auto_add_lighting and sim.needs_visualization_step):
             cfg = DomeLightCfg(
                 color=(0.1, 0.1, 0.1), enable_color_temperature=True, color_temperature=5500, intensity=10000
             )

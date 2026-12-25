@@ -12,6 +12,7 @@ from __future__ import annotations
 # pyright: reportPrivateUsage=none
 from collections import namedtuple
 from contextlib import nullcontext
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -23,6 +24,7 @@ from isaaclab.managers import (
     ObservationManager,
     ObservationTermCfg,
     RewardTermCfg,
+    SceneEntityCfg,
 )
 from isaaclab.utils import DelayBuffer, configclass, noise, tensor_processors, to_dict, update_from_dict, validate
 
@@ -268,6 +270,26 @@ def test_config_terms(setup_env):
         ObservationManager(cfg, env)
 
 
+def test_disabled_noise_cannot_hide_a_later_joint_selection(setup_env, monkeypatch):
+    """A discarded noise config's ID can be reused by a later term's default scene entity."""
+    robot = SimpleNamespace(num_joints=3, find_joints=lambda *args, **kwargs: ([2, 0], ["c", "a"]))
+    env = SimpleNamespace(**setup_env._asdict(), scene={"robot": robot})
+
+    def joints(env, asset_cfg=SceneEntityCfg("robot", joint_names=["c", "a"])):
+        return torch.arange(3).expand(env.num_envs, -1)[:, asset_cfg.joint_ids]
+
+    # Model allocator reuse deterministically, without depending on Python's free list.
+    def recycled_id(value: object) -> int:
+        return -1 if isinstance(value, (noise.ConstantNoiseCfg, SceneEntityCfg)) else id(value)
+
+    monkeypatch.setattr("isaaclab.utils.configclass.id", recycled_id, raising=False)
+    group = ObservationGroupCfg(enable_corruption=False, concatenate_terms=False)
+    group.first = ObservationTermCfg(func=grilled_chicken, noise=noise.ConstantNoiseCfg())
+    group.selected = ObservationTermCfg(func=joints)
+    manager = ObservationManager({"policy": group}, env)
+    torch.testing.assert_close(manager.compute()["policy"]["selected"], torch.tensor([2, 0]).expand(env.num_envs, -1))
+
+
 def test_compute(setup_env):
     env = setup_env
     """Test the observation computation."""
@@ -491,6 +513,29 @@ def test_group_history_flatten_order(setup_env, history_order, history_newest_fi
     assert manager.group_obs_dim["policy"] == (6,)
     assert observation.shape == (env.num_envs, 6)
     torch.testing.assert_close(observation, torch.tensor(expected_values).expand(env.num_envs, -1))
+    # the layout places every history sample of every term, oldest first in either direction
+    samples = {"first": torch.tensor([[2.0, 3.0], [3.0, 4.0]]), "second": torch.tensor([[11.0], [12.0]])}
+    for name, values in samples.items():
+        layout = manager.group_obs_term_layout["policy"][name]
+        torch.testing.assert_close(observation[:, layout], values.expand(env.num_envs, -1, -1))
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_time_ordered_active_iterable_terms(setup_env, newest_first):
+    """Active iterable terms report each term's own history, in its configured order, from an interleaved group."""
+    env = setup_env
+    cfg = ObservationGroupCfg(history_length=2, history_order="time", history_newest_first=newest_first)
+    cfg.first = ObservationTermCfg(func=lambda env: env.data.pos_w[:, :2])
+    cfg.second = ObservationTermCfg(func=lambda env: env.data.lin_vel_w[:, :1])
+    manager = ObservationManager({"policy": cfg}, env)
+
+    for step in range(3):
+        env.data.pos_w[:, :2] = torch.tensor([step + 1.0, step + 2.0])
+        env.data.lin_vel_w[:, :1] = step + 10.0
+        manager.compute(update_history=True)
+
+    first, second = ([3.0, 4.0, 2.0, 3.0], [12.0, 11.0]) if newest_first else ([2.0, 3.0, 3.0, 4.0], [11.0, 12.0])
+    assert manager.get_active_iterable_terms(0) == [("policy-first", first), ("policy-second", second)]
 
 
 def test_unflattened_term_history_newest_first(setup_env):
@@ -508,6 +553,27 @@ def test_unflattened_term_history_newest_first(setup_env):
 
     expected = torch.tensor([3.0, 2.0, 1.0]).view(1, 3, 1).expand(env.num_envs, 3, 2)
     torch.testing.assert_close(observation, expected)
+    # the layout indexes the term's own output, oldest sample first
+    layout = manager.group_obs_term_layout["policy"]["position"]
+    torch.testing.assert_close(observation.flatten(1)[:, layout], expected.flip(1))
+
+
+def test_term_layout_interleaves_multidimensional_terms(setup_env):
+    """Terms joined along a trailing dimension interleave, and the layout follows each value."""
+    env = setup_env
+    env.data.pos_w[:] = torch.arange(3.0)
+    env.data.lin_vel_w[:] = torch.arange(10.0, 13.0)
+    cfg = ObservationGroupCfg(concatenate_dim=-1)
+    cfg.position = ObservationTermCfg(func=lambda env: env.data.pos_w.view(-1, 3, 1).expand(-1, 3, 2))
+    cfg.velocity = ObservationTermCfg(func=lambda env: env.data.lin_vel_w.view(-1, 3, 1))
+    manager = ObservationManager({"policy": cfg}, env)
+
+    observation = manager.compute()["policy"]
+
+    assert observation.shape == (env.num_envs, 3, 3)
+    for name, term in {"position": cfg.position, "velocity": cfg.velocity}.items():
+        layout = manager.group_obs_term_layout["policy"][name]
+        torch.testing.assert_close(observation.flatten(1)[:, layout], term.func(env).unsqueeze(1))
 
 
 def test_time_order_rejects_mixed_history_direction(setup_env):
