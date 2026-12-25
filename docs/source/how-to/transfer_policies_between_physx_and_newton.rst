@@ -266,7 +266,8 @@ differ from ``physx``. To replay it, record ``joint_names`` and ``body_names`` f
 without an ordering, using the same asset and Isaac Sim version, and set them as explicit
 ``joint_ordering`` and ``body_ordering`` lists. The lists must match the target backend's names
 exactly, so assets whose backends name joints or bodies differently, such as Humanoid-AMP's
-multi-axis joints, or that repeat a body name on Newton, cannot be replayed this way.
+multi-axis joints, cannot be replayed using those short names alone. For repeated body names,
+record and replay ``body_paths`` instead.
 
 
 Validated transfer examples
@@ -410,7 +411,7 @@ Once initialized, the articulation and its
 
     * - Surface
       - Ordering contract
-    * - ``joint_names`` and ``body_names``
+    * - ``joint_names``, ``body_names``, and ``body_paths``
       - Public order
     * - :class:`~isaaclab.assets.ArticulationData` joint and body properties
       - Public order

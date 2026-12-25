@@ -29,6 +29,7 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
+from isaaclab.assets.articulation.ordering_resolvers import _relative_body_paths
 from isaaclab.physics import PhysicsEvent
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
@@ -475,30 +476,6 @@ class Articulation(BaseArticulation):
     """
     Operations - Finders.
     """
-
-    def find_bodies(
-        self,
-        name_keys: str | Sequence[str],
-        preserve_order: bool = False,
-        *,
-        as_proxy: bool = False,
-    ) -> tuple[list[int] | ProxyArray, list[str]]:
-        """Find bodies in the articulation based on the name keys.
-
-        Please check the :func:`isaaclab.utils.string.resolve_matching_names` function for more
-        information on the name matching.
-
-        Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
-            preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
-            as_proxy: Whether to return cached proxy indices. Defaults to False.
-
-        Returns:
-            Matched body indices and names.
-        """
-        body_ids, body_names = resolve_matching_names(name_keys, self.body_names, preserve_order)
-        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
-        return resolved_ids, body_names
 
     def find_joints(
         self,
@@ -3340,6 +3317,7 @@ class Articulation(BaseArticulation):
         self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
 
         # asset named data
+        self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator
