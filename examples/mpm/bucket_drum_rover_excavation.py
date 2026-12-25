@@ -12,7 +12,7 @@ rover is simulated; the tile cache keeps the ruts, the trench and the dumped soi
 
 .. code-block:: bash
 
-    uv run isaaclab -p examples/mpm/bucket_drum_rover_excavation.py
+    uv run --no-sync isaaclab -p examples/mpm/bucket_drum_rover_excavation.py
 
 Requires the companion Newton runtime with particle streaming.
 """
@@ -26,11 +26,12 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 from isaaclab_tasks.utils import setup_preset_cli
 
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("--max_steps", type=int, default=-1, help="Limit control steps. Negative runs the full cycle.")
 parser.add_argument("--cut", type=float, default=0.08, help="Depth the drums cut into the soil [m].")
 parser.add_argument("--drum_speed", type=float, default=2.0, help="Angular speed of the drums while digging [rad/s].")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 
 TASK = "IsaacContrib-Excavation-MPM-BucketDrumRover"
@@ -82,10 +83,13 @@ def main() -> None:
         dt = base.step_dt
         action = torch.zeros(base.num_envs, base.action_manager.total_action_dim, device=base.device)
         arm_angle = RAISED_ARM_ANGLE
+        steps = 0
         for name, duration, speed, drum_height, drum_speed in phases:
+            if not base.sim.is_running() or steps == args_cli.max_steps:
+                break
             print(f"[INFO] {name}")
             for _ in range(round(duration / dt)):
-                if not base.sim.is_running():
+                if not base.sim.is_running() or steps == args_cli.max_steps:
                     break
                 position = robot.data.root_pos_w.torch[0]
                 if drum_height is None:
@@ -102,9 +106,9 @@ def main() -> None:
                 action[:, 6:8] = drum_speed
                 with torch.inference_mode():
                     env.step(action)
+                steps += 1
                 x = float(position[0])
                 base.sim.set_camera_view(eye=(x + 0.4, -3.2, 1.6), target=(x, 0.0, 0.2))
-        base.scene["soil"].streaming_pool.check_status()
         print(f"[INFO] The rover ends at x = {float(robot.data.root_pos_w.torch[0, 0]):.2f} m.")
         env.close()
 

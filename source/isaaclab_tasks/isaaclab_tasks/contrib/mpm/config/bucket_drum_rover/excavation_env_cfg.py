@@ -51,4 +51,6 @@ class BucketDrumRoverEnvCfg(ManagerBasedRLEnvCfg):
         """Reserve the grid cells of the soil and of its drawn surface for the final number of environments."""
         soil = next(entry for entry in self.sim.physics.solver_cfg.entries if entry.name == SOIL_ENTRY)
         soil.solver_cfg.max_active_cell_count = ACTIVE_CELLS_PER_ENV * self.scene.num_envs
-        self.scene.soil.spawn.visual_surface.max_grid_cells = SURFACE_CELLS_PER_ENV * self.scene.num_envs
+        surface = self.scene.soil.spawn.visual_surface
+        if surface is not None:
+            surface.max_grid_cells = SURFACE_CELLS_PER_ENV * self.scene.num_envs
