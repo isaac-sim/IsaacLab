@@ -73,7 +73,8 @@ uses by role, and :class:`~isaaclab_experimental.envs.MDP2RLEnvCfg` holds the ta
 ``isaaclab_tasks_experimental/mdp2/cartpole`` for a complete task.
 
 - **State.** A term can keep :class:`~isaaclab_experimental.mdp2.State` across steps, reset with its world's
-  episode unless it is persistent. Other terms read it with :func:`~isaaclab_experimental.mdp2.term_state`.
+  episode unless it is persistent. Other terms read it with :func:`~isaaclab_experimental.mdp2.term_state`. It is
+  ``float32`` unless ``dtype=wp.float64``, for filter states and accumulators whose increments ``float32`` loses.
 - **Quantities.** A :class:`~isaaclab_experimental.mdp2.Quantity` computes a value per world once per step, which
   rewards, terminations, and events read as ``mdp2.quantities.<name>``.
 - **Events** write scene fields in place. After the startup events, after the interval events in the worlds where

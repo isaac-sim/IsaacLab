@@ -178,7 +178,12 @@ def restore(mdp: MDP, state: MDPState, saved: dict[str, torch.Tensor]) -> None:
             return
     for name, key in _checkpointed(mdp).items():
         if name in saved and name != clock:
-            state.arrays[key].torch.copy_(saved[name])
+            values = state.arrays[key].torch
+            if saved[name].dtype != values.dtype:
+                raise ValueError(
+                    f"The checkpoint holds '{name}' with dtype {saved[name].dtype}, the MDP with dtype {values.dtype}."
+                )
+            values.copy_(saved[name])
 
 
 _CARRIED = ("timer", "history", "on", "entered")
@@ -205,13 +210,15 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) 
         )
         carried |= isinstance(key, tuple) and key[0] in _CARRIED
         old = previous_state.arrays.get(key)
-        if (
-            carried
-            and old is not None
-            and old.torch.shape == array.torch.shape
-            and old.torch.dtype == array.torch.dtype
-        ):
-            array.torch.copy_(old.torch)
+        if carried and old is not None and old.torch.shape == array.torch.shape:
+            if old.torch.dtype == array.torch.dtype:
+                array.torch.copy_(old.torch)
+            else:
+                warnings.warn(
+                    f"'{key}' changed from {old.torch.dtype} to {array.torch.dtype}: it starts over.",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
     keys = state.arrays.get("rng_keys"), previous_state.arrays.get("rng_keys")
     for row, name in enumerate(mdp.streams):
