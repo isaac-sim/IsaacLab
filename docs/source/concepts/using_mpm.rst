@@ -353,13 +353,9 @@ Tune reconstruction independently from the simulation:
 * Anisotropic kernels preserve sheets and stretched fluid features better, but
   cost more than isotropic kernels.
 
-To render a surface in your own scene, set
-:attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` on the material's spawner to a
-:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The Newton GL and RTX visualizers then
-reconstruct the surface of the material's particles on every frame they draw and show it in place of the
-particles. They find the material through the scene: an environment registers its scene itself, and a script
-that builds its own :class:`~isaaclab.scene.InteractiveScene` calls
-:meth:`~isaaclab.sim.SimulationContext.register_interactive_scene` once:
+Set :attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` to a
+:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg` to let Newton GL or RTX reconstruct each
+material's surface on every rendered frame.
 
 .. code-block:: python
 
@@ -371,14 +367,16 @@ that builds its own :class:`~isaaclab.scene.InteractiveScene` calls
        ),
    )
 
-Each material has its own surface, drawn with its own settings, so a scene can hold several materials of
-different colors. Set ``visual_surface`` on every MPM material of a scene or on none: the Newton visualizers
-show or hide all particles together, so a material without a surface is not drawn when another has one. The
-example drops two blocks of sand of different colors onto a box:
+Environments register their scene automatically. In a standalone script, call
+:meth:`sim.register_interactive_scene(scene) <isaaclab.sim.SimulationContext.register_interactive_scene>`
+before ``sim.reset()`` so the viewer can find the materials. The Newton viewers control particle visibility
+globally, so set ``visual_surface`` on all visible MPM materials or on none. The granular example shows two
+sand materials with different surface colors.
 
 .. code-block:: bash
 
-   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_isosurface_rendering.py
+   uv run isaaclab example mpm-granular --surface
+   uv run --extra ovrtx isaaclab example mpm-granular --surface --viz newton_rtx
 
 For full control over the reconstruction, pass a configured
 ``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` yourself after
