@@ -260,6 +260,12 @@ source of truth for fields and defaults. The fields group as follows:
        and ``project_outside_colliders``
      - Collider velocity and normal computation, and an optional post-substep
        projection of particles out of colliders.
+   * - Particle activity
+     - ``sleeping``, ``sleep_velocity_threshold``, ``sleep_time``, and ``max_active_particle_count``
+     - :ref:`Sleep quiet patches and bound particle evaluation <newton-mpm-sleeping>` for settled beds.
+   * - Streaming
+     - ``MPMObjectCfg.streaming``
+     - :ref:`Follow moving bodies and retain tracks with a tile cache <newton-mpm-streaming>`.
 
 The implicit solve already resolves collider contact. ``project_outside_colliders``
 adds a hard post-step correction for particles that remain inside colliders;
@@ -281,8 +287,116 @@ capture-stable storage:
 
 Dense grids and unbounded grids run without capture.
 
+.. _newton-mpm-sleeping:
+
+Sleeping and compact evaluation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Sleeping removes quiet patches from grid transfers and holds a stationary support layer
+around moving sand. A disturbance also wakes the occupied column directly above it.
+Start with settled material and compare forces against full evaluation before narrowing the wake region.
+
+.. note::
+
+   The pinned Newton build lacks both options. Sleeping requires
+   `Newton #6043 <https://github.com/newton-physics/newton/pull/6043>`_ and bounded
+   evaluation requires `Newton #6042 <https://github.com/newton-physics/newton/pull/6042>`_.
+   With both changes installed, run ``uv run --no-sync isaaclab example mpm-sleeping --sleeping``.
+
+.. code-block:: python
+
+    from isaaclab_newton.physics import MPMSolverCfg
+
+    solver_cfg = MPMSolverCfg(
+        sleeping=True,
+        sleep_velocity_threshold=0.01,
+        sleep_time=0.5,
+        max_active_cell_count=32768,
+        max_active_particle_count=16384,
+    )
+
+Before each substep, overwrite ``MPMSolver.particle_wake`` in place with one boolean per particle.
+Cover the swept collider, its contact margin and any unsupported material across gaps or overhangs.
+Register a state callback with ``sim.backend_manager.register_state_force_callback`` or override
+``MPMSolver.step`` before calling ``super().step()`` as in ``examples/mpm/newton_mpm_sleeping.py``.
+Particle motion and external forces also wake patches.
+
+Sleeping requires standalone MPM with ``integration_scheme="pic"``, grid-based strain and contact
+bases, and no collider projection. The default APIC transfer works. Flags and masses are
+restored after each substep. A positive ``max_active_particle_count`` requires a rebuildable
+sparse grid. It bounds evaluation slots while keeping full particle history in memory.
+Include peak activity and support across all worlds. Without sleeping, a bed that starts
+fully active needs room for every particle. Leave the limit at ``-1`` for full evaluation.
+
+On capacity overflow, ``sim.step()`` raises. Discard the rollout and restore a valid state or
+rebuild with a larger capacity. To clear the shared error on the existing solver, call
+:func:`~isaaclab_newton.physics.reset_mpm_solver_state` for all worlds or a nonempty selection.
+An empty selection and ordinary asset resets preserve the error.
+
+.. _newton-mpm-streaming:
+
+Streaming a particle pool
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Install a Newton build containing the
+`streaming helper <https://github.com/newton-physics/newton/pull/6056>`_ and
+`tile cache <https://github.com/newton-physics/newton/pull/6057>`_. The pinned Newton build lacks these APIs.
+
+For terrain much larger than the region a robot disturbs, spawn only a pool of particles and let it follow
+a tracked body. Set :attr:`~isaaclab_newton.assets.MPMObjectCfg.streaming` of the material's object to a
+:class:`~isaaclab_newton.assets.StreamingCfg`. The object creates the pool when the solver is initialized
+and registers the pool's update before every solver step and the pinning of its margin after it. It takes
+all particles of its solver, so the object must be the solver's only MPM object. :attr:`~isaaclab_newton.assets.MPMObject.streaming_pool`
+gives the pool, and resetting the object also resets the pool of the selected environments.
+
+The settings use these terms:
+
+* The **patch** is the rectangle of sand that is simulated, centered on a tracked body.
+* The **margin** is a ring of sand around the patch that is held in place and supports the patch's edge.
+* The **pool** is the patch and its margin together: all the sand that is loaded for one tracked body.
+* A **tile** is a square of the ground. The tiles are fixed; the patch moves by whole tiles.
+* The **surface** is the set of collision shapes on which the sand lies.
+
+Without a cache, sand that leaves the pool is recycled with fresh material, so tracks are not kept.
+With a :class:`~isaaclab_newton.assets.ParticleCacheCfg`, leaving tiles are saved on the device and
+restored when a pool returns, and several tracked bodies per environment can share one pool store. Spawn
+the particles of a cached pool with
+:class:`~isaaclab_newton.sim.spawners.mpm.StreamingMPMGridCfg`, which also reserves the spare simulation
+slots. A coupled MPM entry must own all particles in model order. Set ``all_particles=True`` and leave
+``particles`` empty.
+The tile cache manages the active particle slots itself, so leave sleeping disabled with a cache.
+If you change material density, set one value per environment so newly loaded sand inherits it.
+Check that the pool fits its configured capacities. ``sim.step()`` reports a cache overflow or a missing surface.
+
+The pool places its sand on the collision shapes named by
+:attr:`~isaaclab_newton.assets.StreamingCfg.surface_prim_path`. When those shapes belong to the
+environments, such as a test bed for each robot, every environment gets the surface of its own shapes.
+A spawner box above zero rests the sand on the surface; a box below zero fills the layer under it.
+
+:attr:`~isaaclab_newton.assets.ParticleCacheCfg.cache_property` selects which particle properties a saved
+tile keeps, for example ``["particle_qd", "particle_stress"]``. Properties that are left out take no
+memory in the store, and returning sand gets their default material state.
+
+The streaming example drags a sphere through such a pool, on one ground mesh shared by all environments or
+on a sand box in each environment:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
+
+Several tracked bodies in one environment share the pool's slots and its tile cache. In this example six spheres
+write a word in the sand, one letter each, every sphere followed by its own pool:
+
+.. code-block:: bash
+
+   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
+
 Resets
 ^^^^^^
+
+With sleeping enabled, ``MPMObject.reset()`` and ``reset_mpm_solver_state()`` mark the selected
+worlds as settled. Rigid-body and articulation writes leave the sleep timers unchanged.
 
 With the MPM solver alone, automatic asset resets leave solver history
 untouched, because worlds that share one grid cannot have their history reset
