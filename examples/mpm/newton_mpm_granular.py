@@ -10,17 +10,20 @@ shows the intended Isaac Lab MPM path: configure
 :class:`~isaaclab_newton.physics.MPMSolverCfg`, add an
 :class:`~isaaclab_newton.assets.MPMObject` to an
 :class:`~isaaclab.scene.InteractiveScene`, and let the solver
-configuration own solver creation and stepping.
+configuration own solver creation and stepping. Use ``--surface`` to split the
+block into two materials and reconstruct each surface in a different color.
 
 .. code-block:: bash
 
-    uvx isaaclab example mpm-granular --visualizer newton_gl
+    uvx isaaclab example mpm-granular
+    uvx isaaclab example mpm-granular --surface
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+from types import SimpleNamespace
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -45,6 +48,7 @@ parser.add_argument(
     help="MPM grid voxel size [m].",
 )
 parser.add_argument("--substeps", type=int, default=1, help="Solver substeps per frame.")
+parser.add_argument("--surface", action="store_true", help="Draw two sand surfaces in Newton GL or RTX.")
 add_launcher_args(parser)
 parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
@@ -108,7 +112,7 @@ def create_scene_cfg():
     """Create an Isaac Lab scene config using declarative assets."""
     from isaaclab_newton.assets import MPMObjectCfg
     from isaaclab_newton.sim.schemas import NewtonCollisionCfg
-    from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
+    from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, ParticleSurfaceCfg
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg
@@ -138,9 +142,25 @@ def create_scene_cfg():
             init_state=AssetBaseCfg.InitialStateCfg(pos=center, rot=orientation),
         )
 
+    def sand_block(lower_y: float, upper_y: float, color: tuple[float, float, float]) -> MPMGridCfg:
+        return MPMGridCfg(
+            lower=(EMIT_LO[0], lower_y, EMIT_LO[2]),
+            upper=(EMIT_HI[0], upper_y, EMIT_HI[2]),
+            voxel_size=VOXEL_SIZE,
+            particles_per_cell=PARTICLES_PER_VOXEL_AXIS,
+            particle_placement="cell_center",
+            jitter=PARTICLE_JITTER,
+            visual_color=color,
+            visual_surface=ParticleSurfaceCfg(
+                voxel_size=PARTICLE_SPACING, mesh_smooth_iterations=1, max_grid_cells=1 << 20, color=color
+            )
+            if args_cli.surface
+            else None,
+        )
+
     @configclass
     class GranularSceneCfg(InteractiveSceneCfg):
-        """Scene containing static colliders and one Newton MPM object."""
+        """Scene containing static colliders and granular material."""
 
         ground = AssetBaseCfg(
             prim_path="/World/Ground",
@@ -154,16 +174,12 @@ def create_scene_cfg():
 
         media = MPMObjectCfg(
             prim_path="{ENV_REGEX_NS}/GranularMedia",
-            spawn=MPMGridCfg(
-                lower=EMIT_LO,
-                upper=EMIT_HI,
-                voxel_size=VOXEL_SIZE,
-                particles_per_cell=PARTICLES_PER_VOXEL_AXIS,
-                particle_placement="cell_center",
-                jitter=PARTICLE_JITTER,
-                visual_color=PARTICLE_COLOR,
-            ),
+            spawn=sand_block(EMIT_LO[1], 0.0 if args_cli.surface else EMIT_HI[1], PARTICLE_COLOR),
         )
+        if args_cli.surface:
+            dark_sand = MPMObjectCfg(
+                prim_path="{ENV_REGEX_NS}/DarkSand", spawn=sand_block(0.0, EMIT_HI[1], (0.34, 0.24, 0.18))
+            )
 
         if args_cli.collider == "cube":
             cube = collider_cfg("/World/Colliders/Cube", (0.75, 0.0, 0.8), (0.5, 2.0, 0.8), IDENTITY_ROT)
@@ -178,8 +194,7 @@ def create_scene_cfg():
 
 def particle_count(scene) -> int:
     """Return the number of MPM particles in the scene."""
-    media = scene["media"]
-    return media.num_instances * media.particles_per_object
+    return sum(media.num_instances * media.particles_per_object for media in scene.deformable_objects.values())
 
 
 def keep_running(sim, count: int) -> bool:
@@ -204,13 +219,15 @@ def run_simulator(sim, scene) -> None:
 def main() -> None:
     """Launch and run the Isaac Lab MPM granular example."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = create_scene_cfg()
+    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
-        scene = InteractiveScene(create_scene_cfg(), sim)
+        scene = InteractiveScene(scene_cfg, sim)
+        sim.register_interactive_scene(scene)
         sim.reset()
         print(
             f"[INFO]: Isaac Lab Newton granular MPM example ready. Spawned {particle_count(scene)} particles.",
