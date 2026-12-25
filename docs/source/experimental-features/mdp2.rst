@@ -713,20 +713,6 @@ or ``env.discard(edit)`` to withdraw the edit, including after it was queued for
 close wait for outstanding preparation to finish. Use synchronous ``recompose`` for thread-affine hooks.
 
 
-Run ``uv run python scripts/environments/live_mdp2.py`` for a scripted Franka inspection.
-On Linux, socket commands trigger background preparation. Run the first command in
-one terminal and send the remaining commands from another terminal in the same directory.
-
-.. code-block:: bash
-
-   uv run python scripts/environments/live_mdp2.py --socket reach.sock
-   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send add
-   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send score
-   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send clear
-   uv run python scripts/environments/live_mdp2.py --socket reach.sock --send stop
-
-
-
 Porting from Arena
 ------------------
 

@@ -821,9 +821,9 @@ class SimulationContext:
     @classmethod
     def clear_instance(cls) -> None:
         """Close the current simulation, if there is one."""
-        if (current := cls.instance()) is not None:
+        if cls.instance() is not None:
             # No reference to the simulation outlives its release, so the collection that follows frees it.
-            _raise_teardown_errors(current._release())
+            _raise_teardown_errors(cls.instance()._release())
 
     def _release(self) -> list[Exception]:
         """Release the simulation's resources, leave no simulation current if it was the current one, and return the

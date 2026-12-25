@@ -31,7 +31,6 @@ from isaaclab.sensors import Camera, CameraCfg, SensorBase
 from isaaclab.sim import SimulationContext
 from isaaclab.sim.utils import use_stage
 from isaaclab.utils.seed import configure_seed
-from isaaclab.utils.version import has_kit
 from isaaclab.utils.warp import ProxyArray
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
@@ -319,8 +318,7 @@ class MDP2Env:
         if self._capturable and not self.is_captured:
             raise RuntimeError("Step until capture completes before preparing an edit.")
         if scene is not None and (
-            has_kit()
-            or self.sim.is_rendering
+            self.sim.needs_visualization_step
             or self._all_cameras
             or any(isinstance(asset, CameraCfg) for asset in vars(scene).values())
         ):
