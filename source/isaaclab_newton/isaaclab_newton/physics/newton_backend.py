@@ -635,13 +635,18 @@ class NewtonBackend:
         self.notify_model_changes()
         if not (self.kinematics_dirty or self.transforms_may_change_on_graph_replay):
             return
-        ops, state = self.solver_ops, self.state_0
+        ops = self.solver_ops
         if ops is None:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
-        ops.reset(state, self.world_mask)
-        ops.eval_fk(state, self.world_mask, self.fk_mask)
-        self.fk_mask.zero_()
-        self.world_mask.zero_()
+        if ops.supports_reset_capture():
+            self._launch(
+                "forward",
+                self._reset_flagged,
+                timer_name="newton_reset_graph_capture",
+                timer_msg="Reset graph capture took:",
+            )
+        else:
+            self._reset_flagged()
         self.kinematics_dirty = False
         self.timestamp += 1
 
@@ -910,7 +915,14 @@ class NewtonBackend:
         args["deterministic"] = self.deterministic_mode != wp.DeterministicMode.NOT_GUARANTEED
         return args
 
-    def _launch(self, key: str | tuple[str, int], fn: Callable[..., None], *args: Any) -> None:
+    def _launch(
+        self,
+        key: str | tuple[str, int],
+        fn: Callable[..., None],
+        *args: Any,
+        timer_name: str = "newton_graph_capture",
+        timer_msg: str = "Graph capture took:",
+    ) -> None:
         """Replay ``fn`` from its captured graph, or run it and capture it; inside an enclosing capture, record it."""
         if self.device.is_capturing:
             # The enclosing graph replays this work from now on, in place of a graph of its own.
@@ -923,8 +935,16 @@ class NewtonBackend:
             return
         fn(*args)
         if self.capture is not None:
-            with Timer(name="newton_graph_capture", msg="Graph capture took:"):
+            with Timer(name=timer_name, msg=timer_msg):
                 self.graphs[key] = self.capture(partial(fn, *args) if args else fn)
+
+    def _reset_flagged(self) -> None:
+        """Do the masked work of :meth:`forward`; a graph may replay it, so it must not read the masks on the host."""
+        state = self.state_0
+        self.solver_ops.reset(state, self.world_mask)
+        self.solver_ops.eval_fk(state, self.world_mask, self.fk_mask)
+        self.fk_mask.zero_()
+        self.world_mask.zero_()
 
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""

@@ -88,6 +88,14 @@ class KaminoSolver(NewtonSolver):
             return True
         return not config.sparse_dynamics and config.dynamics.linear_solver_type in ("LLTB", "LLTBRCM", "LLTS")
 
+    def supports_reset_capture(self) -> bool:
+        """True with the FK solver on CUDA, where its Gauss-Newton loop otherwise syncs with the host every iteration.
+
+        Replaying the loop needs conditional graph nodes, which CUDA supports from 12.4.
+        """
+        device = self.native.model.device
+        return self.native._config.use_fk_solver and device.is_cuda and wp.is_conditional_graph_supported()
+
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Skip the generic reset; :meth:`eval_fk` performs the masked Kamino reset."""
 

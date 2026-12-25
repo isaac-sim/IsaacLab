@@ -26,6 +26,7 @@ from isaaclab_newton.physics import (
     FeatherstoneSolverCfg,
     HydroelasticSDFCfg,
     KaminoPADMMSolverCfg,
+    KaminoSCCSolverCfg,
     MJWarpOverflowMonitorCfg,
     MJWarpSolver,
     MJWarpSolverCfg,
@@ -1271,6 +1272,55 @@ def test_fk_flags_the_worlds_of_reordered_view_rows_and_never_resets_the_global_
     expected = {"world_1_0", "world_1_1", "world_2_0", "global"}
     assert changed.tolist() == [label in expected for label in backend.model.body_label]
     assert not backend.world_mask.numpy().any() and not backend.fk_mask.numpy().any()
+
+
+@pytest.mark.parametrize(
+    "use_cuda_graph, hide_conditional_graphs",
+    [(True, False), (False, False), (True, True)],
+    ids=["captured", "eager", "no_conditional_graphs"],
+)
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_kamino_fk_reset_poses_only_flagged_worlds_on_every_forward(
+    device, use_cuda_graph, hide_conditional_graphs, monkeypatch
+):
+    """Each forward poses the flagged world from its joint coordinates and leaves the other world's pose alone.
+
+    The reset is captured only when the config allows it and the device supports conditional graph nodes.
+    """
+    if hide_conditional_graphs:
+        monkeypatch.setattr(wp, "is_conditional_graph_supported", lambda: False)
+    cfg = NewtonCfg(solver_cfg=KaminoSCCSolverCfg(use_fk_solver=True), use_cuda_graph=use_cuda_graph)
+    builder = create_builder(cfg)
+    for _ in range(2):
+        builder.begin_world()
+        link = builder.add_link(mass=1.0, inertia=wp.diag(wp.vec3(0.1)))
+        builder.add_shape_box(link, hx=0.1, hy=0.1, hz=0.1)
+        joint = builder.add_joint_revolute(
+            -1,
+            link,
+            axis=newton.ModelBuilder.JointDofConfig(axis=(0, 0, 1), actuator_mode=newton.JointTargetMode.EFFORT),
+            child_xform=wp.transform(wp.vec3(1.0, 0.0, 0.0), wp.quat_identity()),
+        )
+        builder.add_articulation([joint])
+        builder.end_world()
+    backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    backend.init_solver()
+    articulation_ids = wp.array([[0], [1]], dtype=wp.int32, device=device)
+    posed = np.zeros(2, dtype=np.float32)
+    for call, angle in enumerate((0.3, 0.6, 0.9, 1.2)):
+        world, other = call % 2, 1 - call % 2
+        posed[world] = angle
+        # The other world's joint coordinate moves too, but it is not flagged, so its pose must not follow.
+        authored = posed.copy()
+        authored[other] = -angle
+        backend.state_0.joint_q.assign(authored)
+        backend.invalidate_fk(wp.array([world == 0, world == 1], dtype=wp.bool, device=device), articulation_ids)
+        backend.forward()
+        # The joint sits one unit along the link's x axis, so the link origin trails the joint's rotation.
+        expected = np.stack([-np.cos(posed), -np.sin(posed)], axis=1)
+        np.testing.assert_allclose(backend.state_0.body_q.numpy()[:, :2], expected, atol=1e-4)
+    # Not supports_reset_capture(): that would also accept Kamino never opting in.
+    assert ("forward" in backend.graphs) is (use_cuda_graph and wp.is_conditional_graph_supported())
 
 
 # ----- Independent backends ----------------------------------------------------------------

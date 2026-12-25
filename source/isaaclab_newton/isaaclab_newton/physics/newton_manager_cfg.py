@@ -143,11 +143,12 @@ class NewtonCfg(PhysicsCfg):
     empty and the solver is MJWarp on the GPU; other solvers get no monitors."""
 
     use_cuda_graph: bool = True
-    """Whether to replay the physics step from a captured Warp graph.
+    """Whether to replay the physics step, and the masked reset of solvers that support it, from captured Warp graphs.
 
-    Graphs are captured immediately after the first eager physics step, after reset and decimation
-    setup. Capture does not advance physics. CUDA capture uses a nonblocking stream and
-    thread-local capture mode.
+    The step is captured immediately after the first eager physics step, after reset and decimation
+    setup. The masked reset is captured separately, immediately after the first eager one, and only
+    if :meth:`~isaaclab_newton.physics.NewtonSolver.supports_reset_capture` returns True. Capture does
+    not advance physics. CUDA capture uses a nonblocking stream and thread-local capture mode.
 
     On the CPU, Warp's CPU graph capture records the step and removes Python launch overhead. A solver
     whose :meth:`~isaaclab_newton.physics.NewtonSolver.supports_capture` returns False steps eagerly.
