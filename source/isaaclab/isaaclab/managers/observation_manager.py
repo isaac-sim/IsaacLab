@@ -17,6 +17,7 @@ import torch
 from prettytable import PrettyTable
 
 from ..envs.utils.io_descriptors import _warn_io_descriptors_deprecated
+from ..sensors import Camera, SensorBase
 from ..utils import instantiate, noise, tensor_processors, to_dict
 from ..utils.buffers import CircularBuffer, DelayBuffer
 from ..utils.configclass import config_items
@@ -90,6 +91,13 @@ class ObservationManager(ManagerBase):
 
         # call the base class constructor (this will parse the terms config)
         super().__init__(cfg, env)
+
+        # A camera can appear in several active terms or groups. Keep its first observation order.
+        self._observed_cameras: list[Camera] = []
+        for name in dict.fromkeys(entity_cfg.name for entity_cfg in self._scene_entity_cfgs):
+            entity = env.scene[name]
+            if isinstance(entity, Camera) and entity.supports_batch_update:
+                self._observed_cameras.append(entity)
 
         # compute combined vector for obs group
         self._group_obs_dim: dict[str, tuple[int, ...] | list[tuple[int, ...]]] = {}
@@ -372,6 +380,10 @@ class ObservationManager(ManagerBase):
             The observations are either concatenated into a single tensor or returned as a dictionary
             with keys corresponding to the term's name.
         """
+        if len(self._observed_cameras) > 1:
+            # Scene updates already advanced the sensor clocks. Refresh only pending captures.
+            SensorBase._process_batch(self._observed_cameras)
+
         # create a buffer for storing obs from all the groups
         obs_buffer = dict()
         # iterate over all the terms in each group
