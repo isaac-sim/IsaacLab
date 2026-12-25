@@ -2194,6 +2194,8 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                 pool,
                 [self],
                 path=f"/Visuals/particle_surface_ground/{name}",
+                # A shared sheet would also cover rigid-only worlds in a mixed scene.
+                draw_ground=asset.num_instances == world_count,
                 # a band of a few surface cells, as wide as the surface needs to turn into the sheet
                 blend_width=max(3.0 * asset.cfg.spawn.visual_surface.voxel_size, 2.0 * pool.tile_radius),
                 color=asset.cfg.spawn.visual_surface.color,

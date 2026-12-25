@@ -313,6 +313,7 @@ def test_newton_visualizer_draws_the_sand_a_cached_streaming_pool_left(monkeypat
     )
     asset._particle_mask = object()
     asset._streaming_pool = pool
+    asset._num_instances = 1
     provider = _SceneDataProvider(scene=SimpleNamespace(deformable_objects={"sand": asset}))
     visualizer = _make_newton_visualizer(_Viewer(), provider)
     visualizer.backend.model.world_count, visualizer.backend.model.device = 2, "cpu"
@@ -322,6 +323,7 @@ def test_newton_visualizer_draws_the_sand_a_cached_streaming_pool_left(monkeypat
     # the extractor of the sand at rest covers one world and is not captured
     assert "world_count" not in renderer.settings["static_surface"]
     assert visualizer._sand_grounds["sand"].settings["blend_width"] == pytest.approx(0.15)
+    assert not visualizer._sand_grounds["sand"].settings["draw_ground"]
     assert events == [
         ("ground", "/Visuals/particle_surface_ground/sand"),
         "sheet",

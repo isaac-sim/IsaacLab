@@ -172,7 +172,18 @@ class SandGround:
     Environments that share one surface mesh share one sheet.
     """
 
-    def __init__(self, pool, visualizers, *, path: str, blend_width: float, color, opacity: float, roughness: float):
+    def __init__(
+        self,
+        pool,
+        visualizers,
+        *,
+        path: str,
+        blend_width: float,
+        color,
+        opacity: float,
+        roughness: float,
+        draw_ground: bool = True,
+    ):
         """Sample one sheet per surface mesh.
 
         Args:
@@ -183,22 +194,27 @@ class SandGround:
             color: RGB color of the sheets.
             opacity: Opacity of the sheets.
             roughness: Roughness of the sheets.
+            draw_ground: Draw untouched sand beyond the live and cached tiles.
         """
         self._pool = pool
         self._visualizers = [visualizer for visualizer in visualizers if hasattr(visualizer, "log_mesh")]
         self._path = path
         self._material = dict(color=tuple(color), opacity=opacity, roughness=roughness, metallic=0.0)
         self._tile = float(pool.tile_size)
-        # The live surface of a pool and the surface of the sand at rest meet on a line through the middle of
-        # the pool's kinematic ring. Both hold the ring's sand on either side of it, so they agree there.
+        # Independent meshes need a small overlap in the stationary ring to avoid cracks between triangles.
+        # Keep a single cut for translucent material so the overlap does not darken it.
         self._cut_half_size = wp.vec2f(*(0.5 * size + 0.5 * pool.margin for size in pool.size))
+        overlap = min(0.25 * pool.margin, blend_width / 3.0) if opacity == 1.0 else 0.0
+        self._live_half_size = wp.vec2f(*(extent + overlap for extent in self._cut_half_size))
         self._blend_width = min(self._tile, blend_width)
+        self._sheets = []
+        self._sheet_of_world = {}
+        if not draw_ground:
+            return
         device = pool.model.device
         level = pool.untouched_sand_height
         origins = pool.origins.numpy()[:, :2]
         mesh_ids = pool.surface_ids.numpy()
-        self._sheets = []
-        self._sheet_of_world = {}
         for mesh_id in dict.fromkeys(mesh_ids.tolist()):
             worlds = np.flatnonzero(mesh_ids == mesh_id)
             bounds = pool.surface_bounds[worlds[0]]
@@ -318,7 +334,7 @@ class SandGround:
                 )
 
     def cut(self, world: int, vertices: wp.array, indices: wp.array, keep_inside: bool) -> None:
-        """Keep the part of a sand surface inside or outside the pools, in place, so their ring is drawn once.
+        """Keep the part of a sand surface inside or outside the pools, in place.
 
         Args:
             world: World whose pools bound the cut; negative for the pools of all worlds.
@@ -328,10 +344,11 @@ class SandGround:
         """
         if indices.shape[0] == 0:
             return
+        half_size = self._live_half_size if keep_inside else self._cut_half_size
         wp.launch(
             _cut_surface_at_pools,
             dim=indices.shape[0] // 3,
-            inputs=[vertices, self._pool.patch_centers, self._cut_half_size, world, int(keep_inside)],
+            inputs=[vertices, self._pool.patch_centers, half_size, world, int(keep_inside)],
             outputs=[indices],
             device=vertices.device,
         )
@@ -344,7 +361,7 @@ class SandGround:
             vertices: Vertex positions [m] of the surface.
             normals: Vertex normals of the surface.
         """
-        if vertices.shape[0] == 0:
+        if not self._sheets or vertices.shape[0] == 0:
             return
         sheet = self._sheets[self._sheet_of_world[world]]
         wp.launch(
