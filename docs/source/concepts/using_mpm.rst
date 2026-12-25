@@ -302,6 +302,8 @@ collider poses and restarts strain, stress and plastic history. A rigid-only
 write preserves particle strain. Multiple writes before a forward pass
 accumulate their world selections. A partial asset view selects the worlds
 that own its particles, regardless of view row order.
+In a coupled scene with both MPM and VBD particles, an MPM asset write
+preserves the VBD particles' positions and velocities in the same world.
 
 Use ``separate_worlds=True`` for independent grid-backed resets. On a shared
 multi-world grid, a standalone solver keeps its history unless both strain
@@ -314,8 +316,10 @@ the reset outside the captured physics step.
 Franka Pour and UR10 Particle Push use these asset writes. If a task writes
 Newton state arrays directly, or needs to restart particle history after
 writing only rigid state, call :func:`~isaaclab_newton.physics.reset_mpm_solver_state`
-after applying forward kinematics. Pass ``flags=StateFlags.PARTICLE`` to
-clear only particle history. Check for sparse-grid overflow before
+after applying forward kinematics. For standalone MPM, pass
+``flags=StateFlags.PARTICLE`` to clear particle history. The explicit helper
+passes its flags to every solver entry. Use the MPM asset writes above to
+preserve particles owned by another solver. Check for sparse-grid overflow before
 resetting on Newton versions where a reset clears accumulated error status.
 
 With sparse grids on those versions, MDP2 checks physics between the physics
@@ -323,6 +327,9 @@ and reset graphs. The check runs once per control step. When Newton retains
 failures across resets, MDP2 can capture the whole step and check after replay.
 On CUDA replay, overlapping rigid and particle resets visit each selected
 world once per commit. An empty mask skips both solver resets.
+When a write and its forward pass use separate graphs captured by the
+physics manager, replay the write first. The graphs can be recorded in
+either order.
 
 Try the :ref:`interactive MPM demo <interactive-demo-mpm>` to compare material
 references and adjust stiffness, cohesion, friction, and hardening on a

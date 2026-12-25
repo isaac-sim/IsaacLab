@@ -295,6 +295,9 @@ class CouplerSolver(NewtonSolver):
             proxies = [_resolve_proxy(model, proxy, template) for proxy in cfg.proxies]
             active_proxy_destinations = {proxy.destination for proxy in proxies if proxy.bodies or proxy.particles}
         _validate_resolved_entries(model, resolved_entries, cfg, active_proxy_destinations)
+        self._has_non_mpm_particles = any(
+            entry.particles and not isinstance(entry.config.solver_cfg, MPMSolverCfg) for entry in resolved_entries
+        )
         self.entries: dict[str, NewtonSolver] = {}
         """Driver of each entry's solver, by entry name; filled while Newton builds the entries."""
         entries = [_coupled_entry(entry, mode, env_template, self.entries) for entry in resolved_entries]
@@ -366,7 +369,16 @@ class CouplerSolver(NewtonSolver):
             super().reset(state, world_mask)
 
     def reset_particle_history(self, state: State, world_mask: wp.array) -> None:
-        if self.reset_after_fk:
+        if not self.reset_after_fk:
+            return
+        if self._has_non_mpm_particles:
+            # Newton forwards the same flags to every entry. PARTICLE restores VBD positions and velocities
+            # to their defaults. Reset MPM history locally, then reconcile it with the authored parent state.
+            for name, entry in self.entries.items():
+                if isinstance(entry.cfg, MPMSolverCfg):
+                    entry.reset_particle_history(self.native.entry_state(name, "input"), world_mask)
+            self.reset(state, world_mask)
+        else:
             _reset_mpm_worlds(self.native, (state,), world_mask, StateFlags.PARTICLE)
 
     def check_step(self) -> None:
