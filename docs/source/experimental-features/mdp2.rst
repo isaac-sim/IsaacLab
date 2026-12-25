@@ -323,6 +323,24 @@ The fused ``wp.func`` path is what makes MDP2 fast: one kernel per statement ins
 78 → 121 µs and Lift 234 → 293 µs per step at 4096 worlds, also inside a graph. Library terms use it; Python hooks and
 stages are for what does not fit it.
 
+A learner that graphs its own rollout can record the environment's steps in it, where
+:attr:`~isaaclab_experimental.envs.MDP2Env.steps_recordable`: :meth:`~isaaclab_experimental.envs.MDP2Env.capture`
+records a function, such as the policy's forward and :meth:`~isaaclab_experimental.envs.MDP2Env.record_step` for each
+step, on the stream that the simulation captures on, and :meth:`~isaaclab_experimental.envs.MDP2Env.advance` does the
+host work of the steps that a replay ran:
+
+.. code-block:: python
+
+   env.step(policy(env.observations["policy"]))  # loads the kernels
+
+   def rollout():
+       for _ in range(num_steps):
+           env.record_step(policy(env.observations["policy"]))
+
+   graph = env.capture(rollout)
+   wp.capture_launch(graph)
+   env.advance(num_steps)
+
 A captured step replays what was recorded, so three things are fixed after the first steps, without an error if
 they change:
 
@@ -594,6 +612,33 @@ take 9 minutes.
 
 An :class:`~isaaclab_experimental.mdp2.ExternalTerm` works in a group as in any environment: a group that waits for one
 runs between its graphs while the others replay theirs. ``verify_capture`` is not supported in an ``MDP2SplitEnv`` yet.
+
+
+Simulator backends
+------------------
+
+An environment runs its task on a :class:`~isaaclab_experimental.envs.SimulatorBackend`: by default the rigid-body
+worlds of ``scene`` in a simulation context built from ``sim``
+(:class:`~isaaclab_experimental.envs.InteractiveSceneBackend`), or, with ``MDP2EnvCfg.simulator``, any batched
+simulation of ``num_envs`` worlds, such as a reduced-order model of a plant, a power grid, or an optical cavity, with
+no simulation context or USD stage. The MDP reads and writes the simulation only through the backend's
+``scene_data``, whose schema names its entities and fields, so the same terms, captures, and training scripts apply:
+
+.. code-block:: python
+
+   from isaaclab_experimental.simulators import AnalyticSimulatorCfg
+
+   cfg = MDP2RLEnvCfg(
+       simulator=AnalyticSimulatorCfg(num_envs=4096, physics_dt=0.01),  # unit point masses
+       decimation=2,
+       task=task,
+   )
+
+A backend steps one control step at a time, resets the masked worlds, records CUDA graphs on its own stream, and
+states in its :class:`~isaaclab_experimental.envs.Capabilities` what a graph may hold of that work: the environment
+runs the rest between the graphs, as it does for OvPhysX. :class:`~isaaclab_experimental.simulators.AnalyticBackend`
+is a reference backend of unit point masses. ``MDP2SplitEnv``, video recorders, and logged images need a rigid-body
+scene.
 
 
 Logging
