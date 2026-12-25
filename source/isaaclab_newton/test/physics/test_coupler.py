@@ -184,6 +184,7 @@ def test_config_validation_requires_newton_solver_config():
             NotImplementedError,
             "projection cannot yet run",
         ),
+        (MPMSolverCfg(sleeping=True), {"in_place": True}, NotImplementedError, "MPMSolverCfg.sleeping"),
         (MPMSolverCfg(), {}, NotImplementedError, "must set in_place=True"),
         (MJWarpSolverCfg(use_mujoco_cpu=True), {}, NotImplementedError, "reset-mask lifecycle"),
     ],
