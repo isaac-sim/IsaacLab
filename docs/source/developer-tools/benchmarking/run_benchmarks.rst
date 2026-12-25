@@ -541,6 +541,93 @@ action, actuator, state, manager, reset, wrapper, and synchronization work. It
 is an arithmetic remainder for the instrumented schedule, not removable
 framework overhead. Never subtract it to predict attainable throughput.
 
+MPM and VBD diagnostics
+-----------------------
+
+Run ``scripts/benchmarks/benchmark_deformables.py`` on CUDA to compare Newton solver
+changes on registered tasks. Each invocation runs one workload in a fresh process.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Case
+     - Registered task
+     - Points compared
+   * - ``pour``
+     - ``IsaacContrib-Franka-Pour-MDP2`` when registered, otherwise ``IsaacContrib-Franka-Pour``
+     - MPM particles in the pouring task
+   * - ``push``
+     - ``IsaacContrib-UR10-Particle-Push``
+     - MPM particles in the granular pile
+   * - ``cloth``
+     - ``Isaac-Lift-Cloth-Franka``
+     - VBD cloth nodes
+   * - ``soft``
+     - ``Isaac-Lift-Soft-Franka``
+     - Eight VBD soft beam corner nodes
+   * - ``cable``
+     - ``Isaac-Lift-Cable-Franka``
+     - Cable segment origins coupled to the arm through MJWarp and VBD
+
+From a source checkout, collect an eager reference and compare the default solver capture
+settings. The soft beam needs the ``tetrahedralization`` extra. MDP2 Pour generates its starts at
+startup. Manager-based Pour uses the task's published reset data. Keep the seed, world count,
+timestep, warmup and measured step counts fixed.
+
+.. code-block:: bash
+
+   for workload in pour push cloth soft cable; do
+       uv run --extra tetrahedralization python scripts/benchmarks/benchmark_deformables.py \
+           "$workload" --num_envs 8 --output_path results/eager physics --eager
+       uv run --extra tetrahedralization python scripts/benchmarks/benchmark_deformables.py \
+           "$workload" --num_envs 8 --output_path results/captured physics \
+           --reference "results/eager/$workload/positions.npz" --profile-cuda
+   done
+
+The physics run applies zero actions and writes ``physics.json`` and ``positions.npz`` under
+``<output_path>/<case>/``. Synchronized simulation time is reported per control step and per
+``SimulationContext.step()`` call. One call can include multiple physics steps. For MDP2 tasks
+the diagnostic disables outer capture so the simulation calls remain visible.
+Compare ``newton_capture_requested`` with ``newton_capture_enabled`` to detect an eager fallback
+when a solver prevents step capture. Newton can still launch internal graphs, for example
+for the MPM rheology solve. A ``--task`` override must preserve the case's scene asset name and type.
+
+* Compare ``rms_error_m`` and ``max_error_m`` against the reference to check numerical agreement.
+  These are endpoint distances between corresponding points after warmup and measurement.
+  They include automatic episode resets. Repeat the same configuration to estimate run-to-run
+  variation before attributing differences to a solver change. A reference simulation alone
+  cannot establish experimental accuracy. Mismatched workloads and initial positions are
+  rejected. Soft beam tetrahedralization can change the interior nodes across
+  runs. The script follows the eight initial corners through deformation. Check
+  ``points_per_env`` before comparing timings between meshes.
+* With at least two worlds, the script also resets odd-numbered worlds and reports the maximum
+  position drift in the others. Full resets and manager-based partial resets include observations.
+  For MDP2 Pour the partial reset runs just the scene reset, task events and commits. It checks
+  which episodes restarted and reads the untouched particles directly from Newton. When all
+  reset stages support capture, ``partial_reset_ms`` measures median synchronized wall time and
+  ``partial_reset_gpu_ms`` measures average CUDA event time per replay. Add ``--profile-cuda`` to
+  collect ``reset_cuda`` for partial, empty and full masks on the same captured graph.
+  Use ``--eager`` to run the same stages without capture.
+* The Torch and Warp memory peaks cover process startup through reset. Read them separately
+  because the allocators may share memory.
+* ``--profile-cuda`` runs extra simulation calls outside the timing loop using PyTorch's CUDA
+  profiler and the CUDA Python bindings. Run without another profiler attached. The report
+  counts retained top-level graph nodes once. It averages executed kernels, graph launches, explicit host
+  waits and device-to-host copies per call. Copies can block without a separate CUPTI
+  synchronization record. Stream waits between GPU operations do not count as host waits.
+
+Use ``training`` separately for end-to-end throughput with the task's normal capture settings.
+The command divides completed frames by the total collection and policy update time.
+When at least two iterations have timings, it also reports the rate excluding the first
+iteration to separate startup costs. The standard RSL-RL bundle retains the arithmetic
+mean of the per-iteration rates in ``runtime.total_fps.mean``.
+
+.. code-block:: bash
+
+   uv run --extra rsl-rl --extra tetrahedralization python scripts/benchmarks/benchmark_deformables.py \
+       soft --num_envs 64 --output_path results/learning training --max_iterations 20
+
+
 Troubleshooting
 ---------------
 
