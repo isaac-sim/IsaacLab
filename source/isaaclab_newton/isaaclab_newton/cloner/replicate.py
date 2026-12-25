@@ -35,6 +35,7 @@ from isaaclab_newton.cloner.newton_clone_utils import (
     add_deformable_from_usd,
     add_visual_deformables_to_sources,
     build_source_builders,
+    refit_bounding_cube_shapes,
     replicate_builder_mapping,
 )
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg, NewtonCloneRecord
@@ -208,6 +209,7 @@ def _replicate_newton(  # noqa: C901 -- Resolve source ownership and native geom
             schema_resolvers=schema_resolvers,
             allow_unsafe_torch_checkpoints=True,
         )
+        refit_bounding_cube_shapes(builder, stage, stage_info)
 
     ignore_paths = [path for path in ignore_paths if path not in variant_sources]
 
