@@ -9,7 +9,6 @@ import math
 
 import newton
 import numpy as np
-import pytest
 import trimesh
 from isaaclab_newton.cloner.newton_clone_utils import build_source_builders
 from isaaclab_newton.physics.newton_builder import usd_schema_resolvers
@@ -43,7 +42,7 @@ _ROUNDED_CUBE_POINTS = [
 ]  # fmt: skip
 
 
-def _box_points(half_extents, yaw=0.0):
+def _box_points(half_extents: tuple[float, float, float], yaw: float = 0.0) -> list[tuple[float, float, float]]:
     """Corners of a box centered at the origin, optionally rotated about Z by ``yaw`` [rad]."""
     c, s = math.cos(yaw), math.sin(yaw)
     hx, hy, hz = half_extents
@@ -52,7 +51,7 @@ def _box_points(half_extents, yaw=0.0):
     ]
 
 
-def _make_stage(points, scale=1.0) -> Usd.Stage:
+def _make_stage(points: list[tuple[float, float, float]], scale: float = 1.0) -> Usd.Stage:
     """A rigid body whose collision mesh is the convex hull of ``points`` and authors ``boundingCube``."""
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -70,7 +69,7 @@ def _make_stage(points, scale=1.0) -> Usd.Stage:
     return stage
 
 
-def _collision_box(stage) -> tuple[np.ndarray, np.ndarray]:
+def _collision_box(stage: Usd.Stage) -> tuple[np.ndarray, np.ndarray]:
     """Shape transform and half-extents of the body's ``boundingCube`` collision box."""
     builders = build_source_builders(
         stage,
@@ -86,19 +85,46 @@ def _collision_box(stage) -> tuple[np.ndarray, np.ndarray]:
     )
 
 
-def test_rounded_cube_block_collides_as_a_47_mm_box():
+def _assert_axes_aligned(transform: np.ndarray) -> None:
+    """Assert the box rotation maps each box axis onto a mesh axis, up to sign."""
+    x, y, z, w = transform[3:]
+    rotation = np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+    # Each row of an axis-aligned rotation has one entry of magnitude 1.
+    np.testing.assert_allclose(np.sort(np.abs(rotation), axis=1), [[0.0, 0.0, 1.0]] * 3, atol=1.0e-6)
+
+
+def test_rounded_cube_block_collides_as_a_47_mm_box() -> None:
     """The stacking block mesh gets an axis-aligned 47 mm box instead of a tilted, larger one."""
     transform, half_extents = _collision_box(_make_stage(_ROUNDED_CUBE_POINTS, scale=0.025))
 
     np.testing.assert_allclose(2.0e3 * half_extents, [47.00442] * 3, rtol=1.0e-5)
     np.testing.assert_allclose(transform[:3], 0.0, atol=1.0e-7)
-    # The box axes coincide with the mesh axes, up to sign.
-    rotation = np.abs(transform[3:])
-    assert rotation[3] == pytest.approx(1.0, abs=1.0e-6) or np.count_nonzero(rotation[:3] > 1.0e-6) == 1
+    _assert_axes_aligned(transform)
 
 
-def test_tight_oriented_box_is_kept():
+def test_tight_oriented_box_is_kept() -> None:
     """A box mesh rotated in its own coordinates keeps its tight oriented fit."""
     _, half_extents = _collision_box(_make_stage(_box_points((1.0, 0.2, 0.1), yaw=0.5)))
 
     np.testing.assert_allclose(sorted(half_extents), [0.1, 0.2, 1.0], rtol=1.0e-5)
+
+
+def test_scaled_body_keeps_the_scaled_mesh_offset() -> None:
+    """A mesh translated under a scaled body keeps its offset scaled by the body."""
+    stage = _make_stage(_ROUNDED_CUBE_POINTS)
+    UsdGeom.Xformable(stage.GetPrimAtPath("/Body")).AddScaleOp().Set((0.025, 0.025, 0.025))
+    mesh = UsdGeom.Xformable(stage.GetPrimAtPath("/Body/geom"))
+    mesh.ClearXformOpOrder()
+    mesh.AddTranslateOp().Set((1.0, 0.0, 0.0))
+
+    transform, half_extents = _collision_box(stage)
+
+    np.testing.assert_allclose(transform[:3], [0.025, 0.0, 0.0], atol=1.0e-7)
+    np.testing.assert_allclose(2.0e3 * half_extents, [47.00442] * 3, rtol=1.0e-5)
+    _assert_axes_aligned(transform)

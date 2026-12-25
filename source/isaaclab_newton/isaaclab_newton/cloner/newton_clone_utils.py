@@ -156,7 +156,12 @@ def refit_bounding_cube_shapes(builder: ModelBuilder, stage: Usd.Stage, import_r
                 if body_prim.GetPath() == prim.GetPath():
                     mesh_to_frame = Gf.Matrix4d(1.0)
                 else:
-                    mesh_to_frame = mesh_to_frame * xform_cache.GetLocalToWorldTransform(body_prim).GetInverse()
+                    # Invert the body pose without its scale, so a scaled body still scales the mesh offset.
+                    body_to_world = xform_cache.GetLocalToWorldTransform(body_prim)
+                    body_transform = Gf.Transform(body_to_world)
+                    body_pose = Gf.Matrix4d(1.0)
+                    body_pose.SetTransform(body_transform.GetRotation(), body_transform.GetTranslation())
+                    mesh_to_frame = mesh_to_frame * body_pose.GetInverse()
         frame = _rigid_transform_without_scale(mesh_to_frame)
         if body < 0:
             # Static shapes are stored in world space, rotated from the stage up axis to the builder up axis.
