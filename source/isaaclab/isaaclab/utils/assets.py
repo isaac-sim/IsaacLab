@@ -553,13 +553,10 @@ def retrieve_file_path(path: str, download_dir: str | None = None, force_downloa
             localized[source] = local_path
         return localized[source]
 
-    from ..app.loading_screen import report_activity
+    from ..app.loading_screen import loading_asset
 
-    report_activity("Loading assets")
-    try:
+    with loading_asset(path):
         return localize(root)
-    finally:
-        report_activity(None)
 
 
 @contextlib.contextmanager

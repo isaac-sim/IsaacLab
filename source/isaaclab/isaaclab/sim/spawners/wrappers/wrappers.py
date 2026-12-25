@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import warnings
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 from pxr import Usd
 
 import isaaclab.sim as sim_utils
+from isaaclab.app.loading_screen import loading_asset
 from isaaclab.utils import replace
 
 from ..from_files import UsdFileCfg
@@ -31,6 +33,7 @@ def spawn_multi_asset(
 
     Assets are created in the order they appear in ``cfg.assets_cfg`` using the base name in ``prim_path``,
     which must contain ``.*`` (for example, ``/World/Env_0/asset_.*`` spawns ``asset_0``, ``asset_1``, ...).
+    Loading progress counts active USD files in this batch, excluding procedural shapes and skipped paths.
 
     Args:
         prim_path: The prim path to spawn the assets.
@@ -51,6 +54,7 @@ def spawn_multi_asset(
                 f" {len(cfg.assets_cfg)}."
             )
         asset_prim_paths = list(cfg.spawn_paths)
+        base_name = sim_utils.split_path_expr(prim_path)[-1]
     else:
         # split on separators only: a segment wildcard is written as a character class whose
         # text contains a '/' that is not a separator.
@@ -66,6 +70,11 @@ def spawn_multi_asset(
             )
         asset_prim_paths = [f"{prefix_path}/{base_glob.replace('*', str(i))}" for i in range(len(cfg.assets_cfg))]
 
+    def is_usd(asset: sim_utils.SpawnerCfg) -> bool:
+        return isinstance(asset, UsdFileCfg) and isinstance(asset.usd_path, str)
+
+    usd_count = sum(path is not None and is_usd(asset) for path, asset in zip(asset_prim_paths, cfg.assets_cfg))
+    usd_index = 0
     spawned_prim_paths: list[str] = []
     for asset_prim_path, asset_cfg in zip(asset_prim_paths, cfg.assets_cfg):
         if asset_prim_path is None:
@@ -90,12 +99,13 @@ def spawn_multi_asset(
             if hasattr(asset_cfg, attr_name) and attr_value is not None:
                 setattr(asset_cfg, attr_name, attr_value)
 
-        asset_cfg.func(
-            asset_prim_path,
-            asset_cfg,
-            translation=translation,
-            orientation=orientation,
-        )
+        if is_usd(asset_cfg):
+            usd_index += 1
+            progress = loading_asset(asset_cfg.usd_path, group=base_name, index=usd_index, total=usd_count)
+        else:
+            progress = nullcontext()
+        with progress:
+            asset_cfg.func(asset_prim_path, asset_cfg, translation=translation, orientation=orientation)
         spawned_prim_paths.append(asset_prim_path)
     if not spawned_prim_paths:
         raise ValueError("No assets were spawned. At least one spawn path must be active.")
