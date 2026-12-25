@@ -40,7 +40,8 @@ jobs:
     if: >-
       github.event.pull_request.merged == true &&
       startsWith(vars.ACTIVE_RELEASE_BACKPORT_BRANCH, 'release/')
-    runs-on: ubuntu-latest
+    # Set BACKPORT_RUNNER to an approved runner label when inference requires fixed egress.
+    runs-on: ${{ vars.BACKPORT_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
 
     steps:
@@ -374,6 +375,8 @@ jobs:
             echo "Backports #$PR_NUMBER to \`$TARGET_BRANCH\`."
             echo
             echo "The original cherry-pick conflicted. An NVIDIA inference model proposed this resolution, and deterministic validation confirmed that it changes no paths outside the original PR. Because conflict resolution cannot be certified as an exact patch replay, this PR is intentionally a draft and requires release-maintainer review."
+            echo
+            echo "The resolver can replace only Git conflict blocks; it preserves all other file content. Python syntax and release test-definition preservation were checked before staging. Structural conflicts require manual resolution. Formatting checks passed; CI below must validate behavior, including adaptations inside conflict blocks."
             echo
             echo "| Field | Commit |"
             echo "|---|---|"
