@@ -17,17 +17,9 @@ from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
 
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
+from ...stack_env_cfg import reset_bank
 from . import franka_env_cfg as shared
-from .franka_env_cfg import (
-    GENERATORS,
-    FrankaStackEnvCfg,
-    FrankaStackSceneCfg,
-    generator,
-    in_hand,
-    on_table,
-    reset_bank,
-    under_tool,
-)
+from .franka_env_cfg import GENERATORS, STAGES, FrankaStackEnvCfg, FrankaStackSceneCfg
 from .franka_env_cfg import TASK as STATE_TASK
 
 IMAGE_SIZE = 96
@@ -79,12 +71,12 @@ class FrankaStackCameraSceneCfg(FrankaStackSceneCfg):
 
 CAMERA_GENERATORS = {
     **GENERATORS,
-    "lower_2": generator(
+    "lower_2": STAGES.generator(
         (0.075, 0.095),
         grasped=True,
-        cube_2=in_hand("cube_2"),
-        cube_1=under_tool("cube_1", xy_range=0.01),
-        cube_3=on_table("cube_3"),
+        cube_2=STAGES.in_hand("cube_2"),
+        cube_1=STAGES.under_tool("cube_1", xy_range=0.01),
+        cube_3=STAGES.on_table("cube_3"),
     ),
 }
 
