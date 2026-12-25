@@ -356,6 +356,7 @@ _KAMINO_SCC_FIELD_VALUES = [
     ("omega", 1.5),
     ("max_alternating_iterations", 15),
     ("inequality_sweeps_per_iteration", 2),
+    ("use_schur_complement", True),
     ("bilateral_solve_interval", 2),
     ("bilateral_solver_type", "LLTB"),
     ("bilateral_solver_kwargs", {"block_size": 32}),

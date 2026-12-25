@@ -110,7 +110,7 @@ class KaminoSCCCfg:
     """Projected Gauss-Seidel sweeps per SCC iteration."""
 
     bilateral_solve_interval: int = 1
-    """SCC iterations between repeated direct bilateral solves."""
+    """SCC iterations between repeated direct bilateral solves. Ignored with Schur elimination."""
 
     bilateral_solver_type: Literal["LLTB", "LLTBRCM"] = "LLTBRCM"
     """Direct linear solver for the bilateral constraint block."""
@@ -127,6 +127,12 @@ class KaminoSCCCfg:
         "key_and_position_with_net_force_backup",
     ] = "key_and_position_with_net_force_backup"
     """Contact warm-start method when ``warmstart_mode`` is ``containers``."""
+
+    use_schur_complement: bool | None = None
+    """Whether to eliminate the bilateral rows from the unilateral solve through a Schur complement.
+
+    ``None`` enables it only for models with bounded implicit-PD drives.
+    """
 
 
 KaminoDVICfg = KaminoSCCCfg
