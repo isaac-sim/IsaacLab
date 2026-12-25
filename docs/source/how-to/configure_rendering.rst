@@ -162,8 +162,9 @@ constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, 
 evaluates full MDL materials (the default).
 
 Set path-tracing options directly, for example ``RtxRenderSettingsCfg(quality=100, samples_per_pixel=4)``.
-Use ``attributes`` for USD settings without a typed field. The camera constructor also accepts legacy
-dictionaries of USD attribute names and type-value pairs.
+Use ``attributes`` for USD settings without a typed field. The camera and Newton viewer constructors
+temporarily accept legacy dictionaries of USD attribute names and type-value pairs for compatibility.
+Use ``RtxRenderSettingsCfg`` for new configurations.
 
 Simple-shading output shortcuts
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

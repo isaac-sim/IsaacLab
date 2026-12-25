@@ -87,6 +87,7 @@ class RtxRenderSettingsCfg(RenderSettingsCfg):
                 raise ValueError(f"Camera render setting {name!r} requires a USD type and value pair.")
 
 
+# OVRTX uses this mapping to author typed settings on USD render products.
 RTX_ATTRIBUTES = {
     "omni:rtx:rendermode": ("render_mode", "Token"),
     "omni:rtx:minimal:mode": ("shading_mode", "Int"),
@@ -99,8 +100,10 @@ RTX_ATTRIBUTES = {
 
 
 def rtx_settings_from_dict(settings: dict) -> RtxRenderSettingsCfg:
-    """Decode serialized fields or legacy USD pairs at the configuration boundary."""
+    """Restore serialized RtxRenderSettingsCfg fields and their enum values."""
     values = dict(settings)
+    # Temporary compatibility for cameras and Newton viewers using {USD name: (type, value)}.
+    # Remove this block and the dataclasses.fields import when support for that format ends.
     if values.keys().isdisjoint(field.name for field in fields(RtxRenderSettingsCfg)):
         attributes, values = values, {}
         for name in RTX_ATTRIBUTES.keys() & attributes.keys():
@@ -110,6 +113,7 @@ def rtx_settings_from_dict(settings: dict) -> RtxRenderSettingsCfg:
                 raise ValueError(f"Camera render setting {name!r} requires USD type '{usd_type}' and a value.")
             values[field] = setting[1]
         values["attributes"] = attributes
+
     if values.get("render_mode") is not None:
         values["render_mode"] = RtxRenderMode(values["render_mode"])
     if values.get("shading_mode") is not None:
