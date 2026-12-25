@@ -9,8 +9,10 @@ import contextlib
 import logging
 import os
 import sys
+from collections.abc import Mapping
 
 import gymnasium as gym
+import numpy as np
 import torch
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -23,6 +25,8 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 logger = logging.getLogger(__name__)
+
+_State = Mapping[str, Mapping[str, Mapping[str, torch.Tensor | np.ndarray]]]
 
 args_cli: argparse.Namespace
 """Parsed command line, set by :func:`_parse_args`."""
@@ -48,8 +52,8 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help=(
-            "Validate if the states, if available, match between loaded from datasets and replayed. Only valid if"
-            " --num_envs is 1."
+            "Compare recorded and replayed states for articulations, cables, deformable objects, rigid objects,"
+            " and rigid object collections. Requires --num_envs 1."
         ),
     )
     parser.add_argument(
@@ -108,37 +112,61 @@ def pause_cb():
     is_paused = True
 
 
-def compare_states(state_from_dataset, runtime_state, runtime_env_index) -> (bool, str):
-    """Compare states from dataset and runtime.
+def compare_states(state_from_dataset: _State, runtime_state: _State, runtime_env_index: int) -> tuple[bool, str]:
+    """Compare one recorded step with the state of a replay environment.
+
+    Both states are keyed by asset type, asset name, then field name. Each component must be finite
+    and within an absolute tolerance of 0.01.
 
     Args:
-        state_from_dataset: State from dataset.
-        runtime_state: State from runtime.
-        runtime_env_index: Index of the environment in the runtime states to be compared.
+        state_from_dataset: One recorded step. Each field has shape ``[*field_shape]`` or
+            ``[1, *field_shape]`` when the leading step dimension is retained.
+        runtime_state: Live state with the environment dimension first, ``[num_envs, *field_shape]``.
+        runtime_env_index: Index of the live environment to compare with the recorded step.
 
     Returns:
-        bool: True if states match, False otherwise.
-        str: Log message if states don't match.
+        Whether the states match and a log of the first mismatch in each field. A missing cable,
+        deformable object or rigid object collection category fails validation without skipping
+        the remaining categories.
+
+    Raises:
+        KeyError: If an articulation or rigid object category is required but missing, or if a
+            recorded category lacks a required asset or field.
+        ValueError: If the recorded and runtime state shapes differ.
     """
-    states_matched = True
-    output_log = ""
-    for asset_type in ["articulation", "rigid_object"]:
-        for asset_name in runtime_state[asset_type].keys():
-            for state_name in runtime_state[asset_type][asset_name].keys():
-                runtime_asset_state = runtime_state[asset_type][asset_name][state_name][runtime_env_index]
-                dataset_asset_state = state_from_dataset[asset_type][asset_name][state_name]
-                if len(dataset_asset_state.shape) == len(runtime_asset_state.shape) + 1:
-                    # Episode states keep their batch dimension (one row per recorded step).
-                    dataset_asset_state = dataset_asset_state[0]
-                if len(dataset_asset_state) != len(runtime_asset_state):
-                    raise ValueError(f"State shape of {state_name} for asset {asset_name} don't match")
-                for i in range(len(dataset_asset_state)):
-                    if abs(dataset_asset_state[i] - runtime_asset_state[i]) > 0.01:
-                        states_matched = False
-                        output_log += f'\tState ["{asset_type}"]["{asset_name}"]["{state_name}"][{i}] don\'t match\r\n'
-                        output_log += f"\t  Dataset:\t{dataset_asset_state[i]}\r\n"
-                        output_log += f"\t  Runtime: \t{runtime_asset_state[i]}\r\n"
-    return states_matched, output_log
+    mismatches = []
+    for asset_type in ("articulation", "cable_object", "deformable_object", "rigid_object", "rigid_object_collection"):
+        assets = runtime_state.get(asset_type, {})
+        if assets and asset_type not in state_from_dataset and asset_type not in ("articulation", "rigid_object"):
+            mismatches.append(f'\tCannot validate "{asset_type}": missing from the recorded step.')
+            continue
+        for asset_name, fields in assets.items():
+            for state_name, values in fields.items():
+                path = f'["{asset_type}"]["{asset_name}"]["{state_name}"]'
+                actual = values[runtime_env_index]
+                recorded = state_from_dataset[asset_type][asset_name][state_name]
+                # EpisodeData keeps a leading batch dimension for a single recorded step.
+                if recorded.shape == (1, *actual.shape):
+                    recorded = recorded[0]
+                if recorded.shape != actual.shape:
+                    raise ValueError(
+                        f"Shape mismatch for {path}: dataset {tuple(recorded.shape)}, runtime {tuple(actual.shape)}"
+                    )
+
+                if isinstance(actual, np.ndarray):
+                    actual = torch.as_tensor(np.ascontiguousarray(actual), device=recorded.device)
+                if isinstance(recorded, np.ndarray):
+                    recorded = torch.as_tensor(np.ascontiguousarray(recorded), device=actual.device)
+                matches = (recorded - actual).abs() <= 0.01
+                if matches.all():
+                    continue
+                # A deformable mesh can have thousands of mismatched nodes.
+                index = tuple(torch.nonzero_static(~matches, size=1)[0].tolist())
+                indices = "".join(f"[{i}]" for i in index)
+                mismatches.append(
+                    f"\tState {path}{indices} differs: dataset {recorded[index].item()}, runtime {actual[index].item()}"
+                )
+    return not mismatches, "\n".join(mismatches)
 
 
 def replay_episodes_loop(  # noqa: C901
