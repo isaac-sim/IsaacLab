@@ -1622,15 +1622,16 @@ def test_recompose_scene_and_task_while_running():
             env.step(actions)
         original = env.sim
         edit = env.prepare(scene=scene, task=task)
+        for _ in range(3):  # The edit takes over the state of its activation, not of its submission
+            env.step(actions)
         edit.result(timeout=60)
-        env.step(actions)  # The edit takes over the state of its activation, not of its submission
         expected, transferred = joint_state(env), []
         env.apply(edit, at="step")
         env.post(lambda active: transferred.append(joint_state(active)))  # Before the new solver steps
         env.step(actions)
         assert env.sim is not original and SimulationContext.instance() is env.sim
         assert torch.equal(transferred[0], expected)
-        assert (env.episode_length_buf == 5).all()
+        assert (env.episode_length_buf == 7).all()
         height_squared = env.scene_data.data("cube", "root_link_pose_w").torch[:, 2].square()
         torch.testing.assert_close(env.transition.reward_terms.torch[:, -1], height_squared * env.step_dt)
 
