@@ -2,5 +2,6 @@
   Launch validation now rejects incompatible RTX camera modes before native initialization.
 * **Breaking:** Replaced the static mode setters on ``OVRTXRendererCfg`` with
   ``RtxRenderSettingsCfg`` for use in ``CameraCfg.render_settings``.
+  Isaac Lab 3.3 will remove support for legacy USD setting dictionaries in cameras and Newton viewers.
 * OVRTX automatically skips color shading for data-only camera outputs, including depth and segmentation.
   RGB and RGBA retain path-traced lighting by default. Simple-shading outputs still select Minimal.

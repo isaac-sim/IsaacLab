@@ -103,7 +103,7 @@ def rtx_settings_from_dict(settings: dict) -> RtxRenderSettingsCfg:
     """Restore serialized RtxRenderSettingsCfg fields and their enum values."""
     values = dict(settings)
     # Temporary compatibility for cameras and Newton viewers using {USD name: (type, value)}.
-    # Remove this block and the dataclasses.fields import when support for that format ends.
+    # Remove this block and the dataclasses.fields import in Isaac Lab 3.3.
     if values.keys().isdisjoint(field.name for field in fields(RtxRenderSettingsCfg)):
         attributes, values = values, {}
         for name in RTX_ATTRIBUTES.keys() & attributes.keys():

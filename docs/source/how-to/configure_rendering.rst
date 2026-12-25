@@ -162,9 +162,9 @@ constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, 
 evaluates full MDL materials (the default).
 
 Set path-tracing options directly, for example ``RtxRenderSettingsCfg(quality=100, samples_per_pixel=4)``.
-Use ``attributes`` for USD settings without a typed field. The camera and Newton viewer constructors
-temporarily accept legacy dictionaries of USD attribute names and type-value pairs for compatibility.
-Use ``RtxRenderSettingsCfg`` for new configurations.
+Use ``attributes`` for USD settings without a typed field. Isaac Lab 3.3 will remove support for legacy
+dictionaries of USD attribute names and type-value pairs in camera and Newton viewer constructors.
+Migrate these dictionaries to ``RtxRenderSettingsCfg`` before upgrading.
 
 Simple-shading output shortcuts
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
