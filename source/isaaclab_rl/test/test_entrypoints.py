@@ -263,7 +263,7 @@ def test_simple_agents_parse_device_and_default_to_no_visualizer(monkeypatch: py
     args = simple_agents._parse_args([], "zero")
 
     assert args.device is None
-    assert "visualizer" not in vars(args)
+    assert args.visualizer == []
     assert not any(arg.startswith("visualizer=") for arg in sys.argv)
 
     args = simple_agents._parse_args(["--device", "cuda:1"], "random")

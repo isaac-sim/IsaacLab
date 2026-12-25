@@ -30,7 +30,6 @@ Example usage:
 from __future__ import annotations
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -63,8 +62,6 @@ parser.add_argument("--physics", default="ovphysx", choices=["ovphysx"], help="P
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
 
@@ -165,7 +162,7 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
     scene_cfg.world = AssetBaseCfg(prim_path="/World")
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[15.0, 15.0, 15.0], target=[0.0, 0.0, 0.0])

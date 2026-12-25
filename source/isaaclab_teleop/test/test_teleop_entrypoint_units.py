@@ -49,6 +49,7 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         ),
     )
     validations = []
+    monkeypatch.setattr("isaaclab.app.validate_launch", lambda *args: validations.append(args) or ())
     from isaaclab_teleop.entrypoints import teleop_se3_agent as agent
 
     namespace = {
@@ -63,7 +64,6 @@ def test_teleop_resolver_validates_the_launch_and_runs_the_task_preparation(monk
         "sys": sys,
         "ManagerBasedRLEnvCfg": SimpleNamespace,
         "resolve_task_config": lambda *_args, **_kwargs: (config, None),
-        "validate_launch": lambda *_args: (validations.append(_args) or ()),
         "args_cli": SimpleNamespace(
             task="Test",
             device="cpu",
@@ -1142,13 +1142,23 @@ def test_ovxr_presentation_closes_only_after_input_drain(drained, shutdown_fails
 
 def test_ovxr_rejects_local_visualizers():
     """Live and replay share one rejection for components that compete with the OVXR frame loop."""
-    from isaaclab_teleop.entrypoints._ovxr_launch import reject_ovxr_runtime_conflicts
+    import argparse
 
-    from isaaclab.visualizers import VisualizerBackendCfg
+    from isaaclab_teleop import IsaacTeleopCfg, OvxrRendererCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
-    reject_ovxr_runtime_conflicts((object(),))
+    from isaaclab.app import validate_launch
+    from isaaclab.sim import SimulationCfg
+
+    cfg = SimpleNamespace(scene=SimpleNamespace(num_envs=1), sim=SimulationCfg(), isaac_teleop=IsaacTeleopCfg())
+    args = argparse.Namespace(ovxr_camera_feed=None, visualizer=["newton"])
     with pytest.raises(ValueError, match="not currently supported"):
-        reject_ovxr_runtime_conflicts((VisualizerBackendCfg(visualizer_type="visualizer"),))
+        prepare_teleop_launch(cfg, args, ovxr=True)
+    args.visualizer = []
+    renderer = OvxrRendererCfg(log_level="warn")
+    cfg.isaac_teleop.xr_cfg.renderer_cfg = renderer
+    assert prepare_teleop_launch(cfg, args, ovxr=True) == ()
+    assert any(node is renderer for node in validate_launch(cfg, args))
 
 
 @pytest.mark.parametrize(
@@ -1370,7 +1380,6 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     monkeypatch.setattr(module, "ManagerBasedRLEnvCfg", SimpleNamespace)
     resolver_owner = teleop_se3_agent if entrypoint == "live" else parse_cfg
     monkeypatch.setattr(resolver_owner, "resolve_task_config", lambda *_args, **_kwargs: (config, None))
-    monkeypatch.setattr(module, "validate_launch", lambda *_args: ())
     monkeypatch.setattr(module, "launch_simulation", launch)
     monkeypatch.setattr(_ovxr_launch, "remove_camera_configs", remove_camera_configs)
     # The Kit Capture release has no OVXR session; layout rejection never reaches the session.
@@ -1386,6 +1395,13 @@ def _run_ovxr_camera_feed_workflow(monkeypatch, entrypoint, layout, flags, calls
     with suppress(SessionReached):
         module.main()
     return config, prepared
+
+
+def test_ovxr_replay_filters_cameras_once(monkeypatch):
+    pytest.importorskip("isaaccapture.ovxr_session_manager")
+    calls = []
+    _run_ovxr_camera_feed_workflow(monkeypatch, "replay", None, ["--disable_external_cameras"], calls, pip_camera=False)
+    assert calls == [("keep", ()), "launch", "prepare"]
 
 
 @pytest.mark.parametrize("entrypoint", ["live", "replay"])
@@ -1415,25 +1431,6 @@ def test_ovxr_camera_feed_cli_reaches_session_construction(monkeypatch, entrypoi
     assert isinstance(renderer_cfg, OvxrRendererCfg) and renderer_cfg == config.scene.head_cam.renderer_cfg
 
 
-def test_ovxr_presentation_takes_one_renderer_configuration_source(monkeypatch):
-    """Camera panels carry the session renderer; an additional explicit one is rejected before preparation."""
-    pytest.importorskip("isaaccapture.ovxr_session_manager")
-    import isaaclab_teleop
-    from isaaclab_teleop.entrypoints._ovxr_presentation import OvxrPresentation
-    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
-
-    monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", lambda *_a, **_k: pytest.fail("prepared"))
-    camera = SimpleNamespace(camera_cfg=SimpleNamespace(renderer_cfg=OvxrRendererCfg()))
-    with pytest.raises(ValueError, match="do not also pass renderer_cfg"):
-        OvxrPresentation.prepare(
-            SimpleNamespace(),
-            SimpleNamespace(),
-            application_name="test",
-            camera_feeds=(camera,),
-            renderer_cfg=OvxrRendererCfg(),
-        )
-
-
 @pytest.mark.parametrize("pip_camera", [False, True])
 def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camera):
     """The GPU options reach the one renderer configuration of the stereo session and its PiP camera."""
@@ -1446,7 +1443,8 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
     config, prepared = _run_ovxr_camera_feed_workflow(monkeypatch, "live", layout, flags, [], pip_camera=pip_camera)
 
     [(xr_cfg, renderer_cfg)] = prepared
-    assert renderer_cfg.active_cuda_gpus == "1"
+    assert renderer_cfg.active_cuda_gpus == (1,)
+    assert renderer_cfg is config.isaac_teleop.xr_cfg.renderer_cfg
     # Configclasses copy their fields, so each panel holds a copy of the scene sensor configuration.
     assert [camera.camera_cfg.prim_path for camera in xr_cfg.camera_feeds] == (
         [config.scene.head_cam.prim_path] if pip_camera else []
@@ -1519,17 +1517,12 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
         calls.append("launch")
         yield
 
-    def validate_launch(selected_cfg, _args):
-        assert selected_cfg is config
-        return ()
-
     module = teleop_se3_agent if entrypoint == "live" else teleop_replay_agent
     monkeypatch.setattr(sys, "argv", ["teleop-test"])
     monkeypatch.setattr(module, "args_cli", None, raising=False)
     monkeypatch.setattr(module, "ManagerBasedRLEnvCfg", SimpleNamespace)
     resolver_owner = teleop_se3_agent if entrypoint == "live" else parse_cfg
     monkeypatch.setattr(resolver_owner, "resolve_task_config", lambda *_args, **_kwargs: (config, None))
-    monkeypatch.setattr(module, "validate_launch", validate_launch)
     monkeypatch.setattr(module, "launch_simulation", launch)
     monkeypatch.setattr(SimulationContext, "instance", lambda: None)
     monkeypatch.setattr(ovxr_session, "SimulationContext", ContextAllocation)
@@ -1547,21 +1540,16 @@ def test_task_preparation_precedes_ovxr_simulation_context(monkeypatch, entrypoi
 
 def test_ovxr_omitted_launch_options_match_documented_defaults(monkeypatch):
     """The shortened ``--ovxr`` command keeps the documented CloudXR profile, launch policy and visualizers."""
-    from isaaclab.app.sim_launcher import validate_launch
-    from isaaclab.sim import SimulationCfg
 
     def parse(*arguments):
         return _load_teleop_agent(monkeypatch, *arguments).args_cli
 
     implicit = parse("--ovxr")
-    explicit = parse("--ovxr", "--viz", "none", "--auto_launch_cloudxr", "--cloudxr_env", "cloudxrjs")
+    explicit = parse("--ovxr", "--auto_launch_cloudxr", "--cloudxr_env", "cloudxrjs")
     assert implicit.auto_launch_cloudxr is explicit.auto_launch_cloudxr is True
     assert implicit.cloudxr_env == explicit.cloudxr_env
     assert implicit.cloudxr_env.endswith(".env")
-    left_cfg, right_cfg = SimulationCfg(), SimulationCfg()
-    validate_launch(left_cfg, vars(implicit).copy())
-    validate_launch(right_cfg, vars(explicit).copy())
-    assert left_cfg.visualizer_cfgs == right_cfg.visualizer_cfgs == []
+    assert implicit.visualizer == explicit.visualizer == []
     assert parse("--ovxr", "--no-auto_launch_cloudxr").auto_launch_cloudxr is False
     assert parse("--ovxr", "--cloudxr_env", "none").cloudxr_env is None
 

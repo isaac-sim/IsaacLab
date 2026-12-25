@@ -21,26 +21,6 @@ import warp as wp
 from isaaclab_ov.stage import points_tensor_from_warp, xform_tensor_from_warp
 
 
-def parse_active_cuda_gpus(value: str) -> tuple[int, ...]:
-    """Parse an ``active_cuda_gpus`` selection such as ``"0"`` or ``"0,1"``.
-
-    Args:
-        value: Comma-separated CUDA device indices.
-
-    Returns:
-        The CUDA device indices in the given order.
-
-    Raises:
-        ValueError: If the value is not a comma-separated list of unique non-negative CUDA indices.
-    """
-    if re.fullmatch(r"(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*", value) is None:
-        raise ValueError(f"active_cuda_gpus must list CUDA indices such as '0' or '0,1'; got {value!r}")
-    indices = tuple(int(index) for index in value.split(","))
-    if len(set(indices)) != len(indices):
-        raise ValueError(f"active_cuda_gpus lists a CUDA index more than once: {value!r}")
-    return indices
-
-
 def _parse_cuda_device_index(value: str) -> int:
     """Return ``N`` for an explicit ``"cuda:N"`` device.
 
@@ -57,13 +37,6 @@ def _parse_cuda_device_index(value: str) -> int:
     if match is None:
         raise ValueError(f"Expected an explicit CUDA device such as 'cuda:0'; got {value!r}")
     return int(match.group(1))
-
-
-def _excludes_simulation_gpu(active_cuda_gpus: str | None, simulation_device: str) -> bool:
-    """Whether an explicit ``active_cuda_gpus`` selection omits a ``"cuda:N"`` simulation device."""
-    if active_cuda_gpus is None or not str(simulation_device).startswith("cuda:"):
-        return False
-    return _parse_cuda_device_index(str(simulation_device)) not in parse_active_cuda_gpus(active_cuda_gpus)
 
 
 class _GeometryPublicationBuffers:

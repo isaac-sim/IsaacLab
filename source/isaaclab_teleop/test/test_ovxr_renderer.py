@@ -46,6 +46,7 @@ if not _MISSING_MODULES:
     import isaaclab_teleop.ovxr_gpu_publication as ovxr_gpu_publication  # noqa: E402
     import isaaclab_teleop.ovxr_renderer as ovxr_renderer_module  # noqa: E402
     import isaaclab_teleop.ovxr_scene as ovxr_scene_module  # noqa: E402
+    from isaaclab_ov.renderers import ovrtx_backend
     from isaaclab_teleop.ovxr_gpu_publication import _GeometryPublicationBuffers  # noqa: E402
     from isaaclab_teleop.ovxr_renderer import OvxrRenderer, OvxrRendererCfg, OvxrScenePublisher  # noqa: E402
 
@@ -102,7 +103,8 @@ def _simulation_registry(monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
     # Isolate mocked engine startup from the process's retained rendering GPU selection.
     if not _MISSING_MODULES:
-        monkeypatch.setattr(ovxr_scene_module, "_initial_gpu_selection", None)
+        monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+        monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
 
 
 @pytest.fixture
@@ -119,8 +121,8 @@ def leased_renderer(monkeypatch):
         return types.SimpleNamespace(wait=lambda: setattr(floor.fetch, "return_value", ordinal))
 
     stage.advance_write_floor.side_effect = advance
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", lambda _cfg: native)
-    monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _cfg: native)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", lambda _name: contextlib.nullcontext(stage))
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
     monkeypatch.setattr(usd_population(), "open_usd_from_string", lambda *args, **kwargs: None)
@@ -146,11 +148,14 @@ def test_ovxr_renderer_is_a_base_renderer_independent_of_the_ovrtx_renderer():
 
     assert issubclass(OvxrRenderer, BaseRenderer) and not issubclass(OvxrRenderer, OVRTXRenderer)
     assert issubclass(OvxrRendererCfg, RendererCfg) and not issubclass(OvxrRendererCfg, OVRTXRendererCfg)
+    for cfg in (OvxrRendererCfg, OVRTXRendererCfg):
+        assert not any(isinstance(value, staticmethod) for _, value in inspect.getmembers_static(cfg))
     for module in (ovxr_renderer_module, ovxr_scene_module, ovxr_session_module):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             if cls.__module__ == module.__name__:
                 inherited = [base for base in cls.__mro__ if base.__module__.split(".")[0] == "isaaclab_ov"]
                 assert not inherited, f"{cls.__qualname__} inherits from {inherited}"
+    assert not hasattr(ovxr_scene_module, "_OvxrEngine")
     # No teleop module imports the OVRTX renderer's implementation or its material writer.
     forbidden_modules = {"isaaclab_ov.renderers.ovrtx_renderer", "isaaclab_ov.renderers.visual_materials"}
     forbidden_names = {"OVRTXRenderer", "OVRTXBackend", "OVRTXVisualMaterialWriter", "ovrtx_renderer"}
@@ -167,9 +172,8 @@ def test_renderer_configuration_declares_its_own_ovstage_clone_route():
     cfg = OvxrRendererCfg()
     assert cfg.renderer_type == "ovxr"
     assert cfg.cloning_contexts == ("isaaclab_ov.cloner:OvstageReplicateContext",)
-    assert type(cfg).launcher_type == "isaaclab_ov.app:OvrtxLauncher"
     # Camera panels request colour, or depth for a direct check of the rendered panel.
-    assert set(cfg.supported_output_types()) == {RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH}
+    assert set(cfg.supported_outputs) == {RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH}
 
 
 def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeypatch):
@@ -290,12 +294,12 @@ def test_lease_creates_its_own_stage_and_engine(leased_renderer, monkeypatch):
     renderer = leased_renderer
     sim = renderer._sim
     configs = []
-    monkeypatch.setattr(ovxr_scene_module, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
+    monkeypatch.setattr(ovrtx_backend, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
     lease = renderer.acquire_render_lease()
     assert renderer.backend is renderer.scene is None
     lease.create_native_pair()
     backend, scene = renderer.backend, renderer.scene
-    assert isinstance(backend, ovxr_scene_module._OvxrEngine) and isinstance(scene, OvstageBackend)
+    assert isinstance(backend, ovrtx_backend.OVRTXBackend) and isinstance(scene, OvstageBackend)
     assert backend.cfg.scene_key == renderer.cfg and scene.cfg.scene_key == renderer.cfg
     assert not backend.attached and backend.render_products == set()
     resources = [resource for _cfg, resource in sim._backend_registry]
@@ -313,11 +317,10 @@ def test_ordinary_ovrtx_clone_preparation_leaves_the_session_pair(leased_rendere
     """An ordinary OVRTX camera renderer in the same process builds its own engine; the session's pair is untouched."""
     from isaaclab_ov.cloner import OvrtxReplicateContext
     from isaaclab_ov.renderers import OVRTXRendererCfg
-    from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module
 
-    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda _cfg: MagicMock())
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda _cfg: None)
-    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda _cfg: lambda _setting: True)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _cfg: MagicMock())
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_backend, "acquire_settings_applier", lambda _cfg: lambda _setting: True)
     renderer = leased_renderer
     sim = renderer._sim
     lease = renderer.acquire_render_lease()
@@ -360,12 +363,12 @@ def test_native_pair_creation_failure_leaves_the_lease_retryable(leased_renderer
     """A failed engine start assigns nothing; the same lease can create the pair once the cause is gone."""
     renderer = leased_renderer
     lease = renderer.acquire_render_lease()
-    construct = ovxr_scene_module.Renderer
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", MagicMock(side_effect=RuntimeError("native start failed")))
+    construct = ovrtx_backend.Renderer
+    monkeypatch.setattr(ovrtx_backend, "Renderer", MagicMock(side_effect=RuntimeError("native start failed")))
     with pytest.raises(RuntimeError, match="native start failed"):
         lease.create_native_pair()
     assert renderer.backend is renderer.scene is None
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", construct)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", construct)
     lease.create_native_pair()
     assert renderer.backend is not None and renderer.scene is not None
     lease.release()
@@ -1091,7 +1094,7 @@ def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_devi
     if cuda_ordinal is not None:
         renderer._warp_device = types.SimpleNamespace(is_cuda=True, ordinal=cuda_ordinal)
     cfg = _make_camera_cfg(["rgb"])
-    cfg.render_settings = render_settings
+    cfg = cfg.replace(render_settings=render_settings)
     spec = SensorRenderSpec(cfg, "cpu", 1, ("/World/Camera",), 1)
     data = ovxr_scene_module._OvxrPanelRenderData(spec, "RenderCamera_3", "cpu")
     layer = Sdf.Layer.CreateAnonymous()
@@ -1300,12 +1303,12 @@ def Xform "World" {
 
 
 def _engine_cfg(active_cuda_gpus=None, device="cpu"):
-    return ovxr_scene_module._OvxrEngineCfg(
-        scene_key=OvxrRendererCfg(),
-        log_file_path="ovxr.log",
-        log_level="error",
+    return ovrtx_backend.OVRTXBackendCfg(
+        use_ovstage=True,
+        read_gpu_transforms=True,
+        log_to_terminal=True,
+        scene_key=OvxrRendererCfg(log_file_path="ovxr.log", active_cuda_gpus=active_cuda_gpus),
         device=device,
-        active_cuda_gpus=active_cuda_gpus,
     )
 
 
@@ -1318,22 +1321,22 @@ def _register_ordinary_ovrtx(kind):
         sim.get_or_create_backend(OVRTXRendererCfg(log_file_path="ordinary.log"))
     else:
         cfg = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device=sim.device)
-        sim._backend_registry.append((cfg, object()))
+        sim._backend_registry.append((cfg, types.SimpleNamespace(cfg=cfg)))
 
 
 def test_lease_applies_the_rendering_gpu_selection_to_the_engine_it_creates(leased_renderer, monkeypatch):
     """The session passes its selection to the engine it creates, which hands it to native OVRTX."""
     monkeypatch.setattr(wp, "get_cuda_device_count", lambda: 2)
     configs = []
-    monkeypatch.setattr(ovxr_scene_module, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
+    monkeypatch.setattr(ovrtx_backend, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
     renderer = SimulationContext.instance().get_or_create_backend(OvxrRendererCfg(active_cuda_gpus="1"))
     lease = renderer.acquire_render_lease()
     try:
         lease.create_native_pair()
-        assert renderer.backend.cfg.active_cuda_gpus == "1"
+        assert renderer.backend.cfg.scene_key is renderer.cfg
         (native_cfg,) = configs
         assert native_cfg["active_cuda_gpus"] == "1"
-        assert ovxr_scene_module._initial_gpu_selection == (1,)
+        assert ovrtx_backend._initial_gpu_selection == (1,)
     finally:
         lease.release()
 
@@ -1350,21 +1353,21 @@ def test_engine_renders_on_the_simulation_gpu_unless_a_selection_is_given(
         ovxr_scene_module.wp, "get_device", lambda name: types.SimpleNamespace(is_cuda=name != "cpu", ordinal=0)
     )
     configs = []
-    monkeypatch.setattr(ovxr_scene_module, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
-    monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _config: None)
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", lambda _config: types.SimpleNamespace(destroy=lambda: None))
-    ovxr_scene_module._OvxrEngine(_engine_cfg(active_cuda_gpus, device)).close()
+    monkeypatch.setattr(ovrtx_backend, "RendererConfig", lambda **kwargs: configs.append(kwargs) or kwargs)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _config: None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _config: types.SimpleNamespace(destroy=lambda: None))
+    ovrtx_backend.OVRTXBackend(_engine_cfg(active_cuda_gpus, device)).close()
     assert configs[0]["active_cuda_gpus"] == requested
 
 
 def test_unavailable_rendering_gpu_is_rejected_before_the_selection_is_reserved(monkeypatch):
     """A mistyped GPU index must not fix the process to a selection the native renderer cannot use."""
     monkeypatch.setattr(wp, "get_cuda_device_count", lambda: 2)
-    monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _config: pytest.fail("redirected"))
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", lambda _config: pytest.fail("constructed a renderer"))
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _config: pytest.fail("redirected"))
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _config: pytest.fail("constructed a renderer"))
     with pytest.raises(ValueError, match="cannot see"):
-        ovxr_scene_module._OvxrEngine(_engine_cfg("7"))
-    assert ovxr_scene_module._initial_gpu_selection is None
+        ovrtx_backend.OVRTXBackend(_engine_cfg("7"))
+    assert ovrtx_backend._initial_gpu_selection is None
 
 
 @pytest.mark.parametrize(("initial_selection", "failure_point"), [(None, None), ("0", "redirect"), ("0", "renderer")])
@@ -1384,32 +1387,32 @@ def test_native_gpu_selection_survives_close_and_partial_startup(monkeypatch, in
             raise RuntimeError("native startup failed")
         return types.SimpleNamespace(destroy=lambda: None)
 
-    monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", redirect)
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", construct)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", redirect)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", construct)
     cfg = _engine_cfg(initial_selection)
     if failure_point is None:
-        ovxr_scene_module._OvxrEngine(cfg).close()
+        ovrtx_backend.OVRTXBackend(cfg).close()
     else:
         with pytest.raises(RuntimeError, match="native startup failed"):
-            ovxr_scene_module._OvxrEngine(cfg)
+            ovrtx_backend.OVRTXBackend(cfg)
     before = calls.copy()
     failure_point = None
     with pytest.raises(ValueError, match="new process"):
-        ovxr_scene_module._OvxrEngine(cfg.replace(active_cuda_gpus="1"))
+        ovrtx_backend.OVRTXBackend(_engine_cfg("1"))
     assert calls == before, "Reject conflicting selections before any native initialization."
-    ovxr_scene_module._OvxrEngine(cfg).close()
+    ovrtx_backend.OVRTXBackend(cfg).close()
     assert calls[len(before) :] == ["redirect", "renderer"]
 
 
 def test_unset_selection_conflict_names_the_simulation_device(monkeypatch):
     """An unset selection resolves from the simulation device; the rejection says so before native startup."""
     monkeypatch.setattr(wp, "get_cuda_device_count", lambda: 2)
-    monkeypatch.setattr(ovxr_scene_module, "redirect_shader_cache", lambda _config: None)
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", lambda _config: types.SimpleNamespace(destroy=lambda: None))
-    ovxr_scene_module._OvxrEngine(_engine_cfg("1")).close()
-    monkeypatch.setattr(ovxr_scene_module, "Renderer", lambda _config: pytest.fail("constructed a renderer"))
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _config: None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _config: types.SimpleNamespace(destroy=lambda: None))
+    ovrtx_backend.OVRTXBackend(_engine_cfg("1")).close()
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _config: pytest.fail("constructed a renderer"))
     with pytest.raises(ValueError, match="simulation device 'cpu', since active_cuda_gpus is unset") as raised:
-        ovxr_scene_module._OvxrEngine(_engine_cfg(None))
+        ovrtx_backend.OVRTXBackend(_engine_cfg(None))
     assert "already uses (1,)" in str(raised.value)
     assert "must resolve to the same GPUs" in str(raised.value)
 
@@ -1460,7 +1463,7 @@ def test_split_gpu_session_rejects_an_ordinary_ovrtx_camera_in_its_simulation(
             with pytest.raises(ValueError, match="ordinary OVRTX camera cannot share a simulation"):
                 lease.create_native_pair()
             assert renderer.backend is renderer.scene is None
-            assert ovxr_scene_module._initial_gpu_selection is None
+            assert ovrtx_backend._initial_gpu_selection is None
             return
         lease.create_native_pair()
         _register_ordinary_ovrtx(kind)

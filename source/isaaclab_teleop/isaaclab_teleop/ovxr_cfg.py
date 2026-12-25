@@ -12,18 +12,86 @@ configuration without the native OVXR, OVRTX or OVStage packages.
 from __future__ import annotations
 
 import math
-from dataclasses import MISSING
-from typing import TYPE_CHECKING, Literal
+from dataclasses import MISSING, field
+from typing import TYPE_CHECKING, ClassVar, Literal
 
+from isaaclab_ov.renderers import OVRTXBaseRendererCfg
+
+from isaaclab.renderers import RenderBufferKind
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
     from isaaclab.sensors import CameraCfg
 
+    from .ovxr_renderer import OvxrRenderer
+
 _DEFAULT_OVXR_CAMERA_PATHS = (
     "/OVXRGeneratedCameras/OVXR_LeftEyeCamera",
     "/OVXRGeneratedCameras/OVXR_RightEyeCamera",
 )
+
+
+def cuda_indices(value, current=None) -> tuple[int, ...] | None:
+    """Normalize CLI and serialized GPU selections to ordered CUDA ordinals."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        parts = value.split(",")
+        if any(
+            not part.isascii() or not part.isdecimal() or (len(part) > 1 and part.startswith("0")) for part in parts
+        ):
+            raise ValueError(f"active_cuda_gpus must list CUDA indices such as '0' or '0,1', got {value!r}")
+        value = tuple(map(int, parts))
+    if not value or any(type(index) is not int or index < 0 for index in value):
+        raise ValueError("active_cuda_gpus must list non-negative CUDA indices.")
+    if len(set(value)) != len(value):
+        raise ValueError(f"active_cuda_gpus lists a CUDA index more than once: {value!r}")
+    return tuple(value)
+
+
+@configclass
+class OvxrRendererCfg(OVRTXBaseRendererCfg):
+    """Configuration of the renderer that publishes the simulation's scene for an OVXR session.
+
+    The session's :class:`OvxrRenderer` creates its own OVStage and OVRTX engine and lends them to
+    Isaac Capture's render worker. Give the session and every camera it shows as a panel the same
+    configuration, so they share one ``OvxrRenderer``. Other cameras keep their own renderer
+    configurations, such as :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`, which renders on the
+    simulation device. OVRTX selects rendering GPUs once per process, so such cameras can only share
+    the simulation when :attr:`active_cuda_gpus` is unset or names just the simulation GPU.
+    """
+
+    class_type: type[OvxrRenderer] | str = "{DIR}.ovxr_renderer:OvxrRenderer"
+    """Renderer implementation class."""
+
+    renderer_type: str = "ovxr"
+    """Type identifier for the OVXR renderer."""
+
+    cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvstageReplicateContext",)
+    """Deliver the scene copies to the renderer's own OVStage."""
+
+    active_cuda_gpus: tuple[int, ...] | None = field(default=None, metadata={"convert": cuda_indices})
+    """Ordered CUDA device indices for rendering, for example ``(1,)`` or ``(0, 1)``.
+
+    Defaults to the simulation CUDA device; CPU simulations use native GPU selection.
+    The first OVXR engine fixes this selection for the process, even after renderer teardown or
+    failed startup. Later OVXR renderers must request the same selection; conflicting requests raise
+    :class:`ValueError`. Start a new process to change rendering GPUs. This does not change physics.
+    When the set excludes a CUDA simulation GPU, rigid transforms and deformable points produced on
+    the simulation GPU are copied to the first listed GPU before OVStage consumes them. Other inputs,
+    such as camera poses, are read from the simulation GPU, and camera panel products use automatic
+    device assignment.
+
+    Other OVRTX renderers render on the simulation device. A selection other than the simulation GPU
+    alone is therefore rejected when an ordinary OVRTX renderer or engine is registered in the same
+    simulation, both when the session creates its engine and when the Stage is prepared.
+    """
+
+    supported_outputs: ClassVar = (
+        RenderBufferKind.RGBA,
+        RenderBufferKind.RGB,
+        RenderBufferKind.DEPTH,
+    )
 
 
 @configclass

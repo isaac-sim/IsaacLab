@@ -8,12 +8,13 @@ __all__ = [
     "RenderBufferKind",
     "RenderBufferSpec",
     "RendererCfg",
+    "RenderSettingsCfg",
     "RenderContext",
     "SensorRenderSpec",
 ]
 
 from .base_renderer import BaseRenderer
 from .output_contract import RenderBufferKind, RenderBufferSpec
-from .renderer_cfg import RendererCfg
+from .renderer_cfg import RendererCfg, RenderSettingsCfg
 from .render_context import RenderContext
 from .sensor_render_spec import SensorRenderSpec

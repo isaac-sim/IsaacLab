@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxManager
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxRenderSettingsCfg
 
 from isaaclab.test.utils import launch_test_simulation
 from isaaclab.visualizers import VisualizerCfg
@@ -86,14 +86,12 @@ def test_newton_rtx_mpm_points_follow_world_state():
                 headless=True,
                 window=WindowCfg(size=(256, 256)),
                 cameras=[PerspectiveCameraCfg(eye=(0.0, -1.0, 1.1), lookat=(0.0, 0.0, 1.1))],
-                backend=NewtonGLBackendCfg(
-                    initial_renderer="rtx", rtx_render_settings={"omni:rtx:quality": ("Int", 0)}
-                ),
+                backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_render_settings=RtxRenderSettingsCfg(quality=0)),
             )
         ],
     )
     scene_cfg = ParticleSceneCfg(num_envs=1, env_spacing=0.0)
-    with launch_simulation(SimpleNamespace(sim=cfg, scene=scene_cfg), {"visualizer": ["newton"]}):
+    with launch_simulation((cfg, scene_cfg), {"visualizer": ["newton"]}):
         sim = SimulationContext(cfg)
         scene = instantiate(scene_cfg, sim)
         sim.reset()
@@ -132,7 +130,7 @@ def test_directly_spawned_camera_drives_rtx_window():
         prim_path="/World/Camera", width=96, height=64, data_types=["rgba", "distance_to_image_plane"],
         spawn=sim_utils.PinholeCameraCfg(), renderer_cfg=OVRTXRendererCfg(),
         offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 5.0), convention="opengl"),
-        render_settings={"omni:rtx:quality": ("Int", 0)},
+        render_settings=RtxRenderSettingsCfg(quality=0),
     )  # fmt: skip
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),

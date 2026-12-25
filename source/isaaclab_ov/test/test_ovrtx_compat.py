@@ -11,10 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from isaaclab_ov.app.ovrtx_launcher import OvrtxLauncher
 from isaaclab_ov.ovstage_compat import usd_population
-from isaaclab_ov.renderers import ovrtx_compat
+from isaaclab_ov.renderers import OVRTXRendererCfg, ovrtx_compat
 from packaging.version import Version
+
+from isaaclab.app import launch_simulation
 
 pytestmark = pytest.mark.ov
 
@@ -66,11 +67,14 @@ def test_launcher_validates_wheel_pairing(
     ovrtx_compat.validate_ovrtx_installation.cache_clear()
     try:
         if error is None:
-            OvrtxLauncher()
-            register_schemas.assert_called_once_with()
+            with launch_simulation(OVRTXRendererCfg()):
+                register_schemas.assert_called_once_with()
         else:
-            with pytest.raises(error, match=message):
-                OvrtxLauncher()
+            with (
+                pytest.raises(error, match=message),
+                launch_simulation(OVRTXRendererCfg()),
+            ):
+                pytest.fail("Invalid installation reached user code")
             register_schemas.assert_not_called()
     finally:
         usd_population.cache_clear()
@@ -79,13 +83,13 @@ def test_launcher_validates_wheel_pairing(
 
 def test_direct_backend_rejects_renderer_owned_scene_on_ovrtx_1_0(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject a renderer-owned scene before configuring native OVRTX."""
-    from isaaclab_ov.renderers import ovrtx_renderer
+    from isaaclab_ov.renderers import ovrtx_backend
 
     monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version("1.0.0.dev123"))
     renderer_config = Mock()
-    monkeypatch.setattr(ovrtx_renderer, "RendererConfig", renderer_config)
-    cfg = ovrtx_renderer.OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu")
+    monkeypatch.setattr(ovrtx_backend, "RendererConfig", renderer_config)
+    cfg = ovrtx_backend.OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=False, device="cpu")
 
     with pytest.raises(ValueError, match="requires an independent OVStage"):
-        ovrtx_renderer.OVRTXBackend(cfg)
+        ovrtx_backend.OVRTXBackend(cfg)
     renderer_config.assert_not_called()

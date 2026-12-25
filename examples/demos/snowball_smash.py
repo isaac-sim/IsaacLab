@@ -64,7 +64,6 @@ parser.add_argument("--mpm_iterations", type=int, default=100, help="Maximum MPM
 parser.add_argument("--rigid_substeps", type=int, default=4, help="MuJoCo-Warp substeps per coupled step.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable CUDA graph capture for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 
@@ -339,12 +338,13 @@ def run_simulator(sim, scene) -> None:
 def main() -> None:
     """Set up and run the Newton MPM snowball-smash demo."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = create_scene_cfg()
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = InteractiveScene(create_scene_cfg(), sim)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
 

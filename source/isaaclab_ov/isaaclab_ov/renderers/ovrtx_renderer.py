@@ -22,7 +22,6 @@ How it fits together
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import dataclasses
 import itertools
 import logging
@@ -54,14 +53,19 @@ import isaaclab.utils.warp  # noqa: F401  # initializes Warp runtime
 os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
 
-from ovrtx import Device, Renderer, RendererConfig, RenderProductSetOutputs, Semantic, TextureStreamingMode
+from ovrtx import Device, RenderProductSetOutputs, Semantic
 from PIL import Image
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
+from isaaclab.renderers import BaseRenderer, RenderBufferKind
+from isaaclab.renderers.rtx_renderer_cfg import (
+    SIMPLE_SHADING_MODES,
+    RtxRenderMode,
+    RtxRenderSettingsCfg,
+    resolve_rtx_render_mode,
+)
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors import CameraCfg, LidarCfg
 from isaaclab.sensors.camera.camera_data import CameraData
@@ -79,8 +83,10 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
+from isaaclab_ov.renderers.ovrtx_backend import _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, OVRTXBackend
+from isaaclab_ov.renderers.ovrtx_launch import EngineOptions
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_marker_transforms_kernel,
@@ -90,29 +96,27 @@ from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     normalize_mesh_normals,
     remap_semantic_colors_kernel,
 )
-from isaaclab_ov.renderers.ovrtx_shader_cache import acquire_settings_applier, redirect_shader_cache
 from isaaclab_ov.renderers.ovrtx_usd import (
     build_lidar_render_product_as_string,
     build_render_product_as_string,
+    environment_sensor_paths,
+    object_scales,
     render_var_prim_paths_by_source,
 )
 from isaaclab_ov.renderers.visual_materials import OVRTXVisualMaterialWriter
 from isaaclab_ov.stage import (
     OvstageBackendCfg,
+    add_usd_reference,
+    bind_world_space,
     export_stage_to_string,
     points_tensor_from_warp,
-    xform_tensor_from_numpy,
     xform_tensor_from_warp,
 )
 
-from ..ovstage_compat import usd_population
 from .ovrtx_compat import (
     SensorPoseWriter,
-    ovrtx_1_0_renderer_config,
     requires_ovstage,
     uses_ovrtx_08,
-    validate_ovrtx_installation,
-    validate_ovrtx_stage_route,
 )
 
 # OVRTX 1.0 drops renderer-owned scene bindings; it renders only from an attached OVStage.
@@ -138,7 +142,6 @@ _FAILED_FRAME_NOTE = (
 _OTHER_FIXES = "A smaller image size, fewer path-tracing samples per pixel or fewer environments can avoid the failure."
 _MAX_SMALLER_LAYOUTS = 4
 _PER_PRODUCT_ATTRIBUTES = frozenset({"camera", "orderedVars", "resolution", "usd-path"})
-_GPU_CAMERA_TRANSFORMS_ATTRIBUTE = "omni:rtx:scene:hydra:readGPUCameraTransformsFromFabricInRenderDelegate"
 _LDR_COLOR_VAR = "LdrColor"
 # TODO: Remove with the below-the-scene hiding workaround in OVRTXRenderer.set_environment_visibility.
 _HIDDEN_DROP = wp.float64(1.0e6)
@@ -173,10 +176,6 @@ _DEPTH_VAR_BUFFER_KEYS: dict[str, tuple[str, ...]] = {
 # Opts Linux out of the host wait, onto the same GPU-side ordering every other platform uses.
 # See :meth:`OVRTXRenderer._map_render_var_to_dlpack`.
 _DISABLE_LINUX_CUDA_CPU_SYNC_ENV = "ISAAC_LAB_OVRTX_DISABLE_LINUX_CUDA_CPU_SYNC"
-
-_STARTUP_MODE_OPTIONS = ("enable_minimal", "enable_realtimepathtracing", "enable_pathtracing")
-_started_native_cfg: RendererConfig | None = None
-"""Native configuration of this process's last OVRTX engine; ``keep_system_alive`` retains its startup modes."""
 
 
 def _tile_columns(num_envs: int) -> int:
@@ -285,132 +284,12 @@ def _write_combined_stage(output_dir: Path, render_product_usd: str) -> None:
     _write_file(output_dir, "ovrtx_renderer_stage.usda", scene_layer.ExportToString())
 
 
-def _resolve_env_light_partitions(
-    stage: Usd.Stage,
-    env_paths: Sequence[str],
-    *,
-    copies: Sequence[tuple[str, Sequence[str]]] = (),
-) -> dict[str, str]:
-    """Resolve scene-partition tokens for environment-owned lights and their copies."""
-    partitions = {Sdf.Path(path): f"env_{index}" for index, path in enumerate(env_paths)}
-    roots: dict[Sdf.Path, list[Sdf.Path]] = {path: [] for path in partitions if stage.GetPrimAtPath(path)}
-    for source, destinations in copies:
-        source_path = Sdf.Path(source)
-        if not stage.GetPrimAtPath(source_path):
-            continue
-        roots.setdefault(source_path, []).extend(map(Sdf.Path, destinations))
-
-    assignments: dict[str, str] = {}
-    has_instance_proxy = False
-    for source_path, destinations in roots.items():
-        for prim in Usd.PrimRange(stage.GetPrimAtPath(source_path), Usd.TraverseInstanceProxies()):
-            if not prim.HasAPI(UsdLux.LightAPI):
-                continue
-            path = prim.GetPath()
-            targets = (path, *(path.ReplacePrefix(source_path, destination) for destination in destinations))
-            resolved = []
-            for target in targets:
-                ancestor = target
-                while ancestor != Sdf.Path.absoluteRootPath:
-                    if ancestor in partitions:
-                        resolved.append((str(target), partitions[ancestor]))
-                        break
-                    ancestor = ancestor.GetParentPath()
-            if prim.IsInstanceProxy():
-                if resolved:
-                    has_instance_proxy = True
-            else:
-                assignments.update(resolved)
-
-    if has_instance_proxy:
-        logger.warning(
-            "Lights inside USD instances cannot be assigned to environment scene partitions and may affect other"
-            " environments."
-        )
-    return assignments
-
-
-class OVRTXBackend:
-    """Own one native renderer, independently of its camera products and optional OVStage."""
-
-    def __init__(self, cfg: OVRTXBackendCfg, *, initial_simulation_time: float = 0.0):
-        global _started_native_cfg
-        validate_ovrtx_stage_route(use_ovstage=cfg.use_ovstage)
-        validate_ovrtx_installation()
-        self.cfg = cfg
-        self.attached = False
-        self.render_products: set[str] = set()
-        # Every camera submission steps all products on this engine, including other renderer configurations.
-        self.last_camera_render_time = initial_simulation_time
-        # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
-        self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
-        # Resolve the wheel's native dependency here, including callers without a viewer.
-        dependency = Path(ovstage.__file__).parent / "bin/plugins/libosdCPU.so.3.6.0"
-        if dependency.exists():
-            with contextlib.suppress(OSError):
-                ctypes.CDLL(str(dependency))
-        self.next_camera_id = 0
-        if not cfg.use_ovstage:
-            # Prepared by clone dispatch, consumed after camera overrides are authored.
-            self.clone_copies: list[tuple[str, list[str]]] = []
-            self.clone_env_paths: list[str] = []
-            self.population_env_paths: list[str] = []
-            self.clone_positions: np.ndarray | None = None
-        # Select the simulation's CUDA device for rendering. CPU simulations use OVRTX's default.
-        sim_device = wp.get_device(cfg.device)
-        active_cuda_gpus = str(sim_device.ordinal) if sim_device.is_cuda else None
-        with ovrtx_1_0_renderer_config(cfg, active_cuda_gpus) as native_cfg:
-            uses_combined_config = native_cfg is None
-            if uses_combined_config:
-                native_cfg = RendererConfig(
-                    active_cuda_gpus=active_cuda_gpus,
-                    log_file_path=cfg.log_file_path,
-                    log_level=cfg.log_level,
-                    motion_bvh=cfg.motion_bvh,
-                    read_gpu_transforms=cfg.read_gpu_transforms,
-                    keep_system_alive=True,
-                    suppress_deprecation_warnings=True,
-                    texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
-                    enable_minimal=True,
-                    enable_realtimepathtracing=not cfg._minimal_only,
-                    enable_pathtracing=not cfg._minimal_only,
-                )
-                started = _started_native_cfg
-                if started is not None and any(
-                    getattr(started, option) != getattr(native_cfg, option) for option in _STARTUP_MODE_OPTIONS
-                ):
-                    # A renderer that omits the modes inherits them. Destroying it without keep-alive releases them.
-                    release_cfg = dataclasses.replace(
-                        started, keep_system_alive=False, **dict.fromkeys(_STARTUP_MODE_OPTIONS)
-                    )
-                    Renderer(release_cfg).destroy()
-            # On older wheels the settings extension initializes the native library using this config.
-            redirect_shader_cache(native_cfg)
-            if not cfg.log_to_terminal:
-                # OVRTX reads the terminal level once, when the first renderer of the process starts.
-                acquire_settings_applier(native_cfg)("--/log/outputStreamLevel=Fatal")
-            self.renderer = Renderer(native_cfg)
-            if uses_combined_config:
-                _started_native_cfg = native_cfg
-
-    def detach(self) -> None:
-        """Release the borrowed stage before it is rebuilt or destroyed."""
-        if self.attached:
-            self.renderer.detach_ovstage()
-            self.attached = False
-
-    def close(self) -> None:
-        """Destroy the engine; the simulation's backend registry releases any borrowed stage afterward."""
-        if self.renderer is not None:
-            # The SDK destroys bindings and detaches only if attached, including partial initialization.
-            self.renderer.destroy()
-            self.renderer = None
-            self.attached = False
-
-
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
     """Return the path-tracing samples per pixel of a camera sensor. Without the render setting, they are 1."""
-    return int(data.spec.cfg.render_settings.get("omni:rtx:rtpt:spp", ("Int", 1))[1])
+    settings = data.spec.cfg.render_settings
+    if isinstance(settings, RtxRenderSettingsCfg) and settings.samples_per_pixel is not None:
+        return settings.samples_per_pixel
+    return 1
 
 
 def _split_priority(data: OVRTXCameraRenderData) -> int:
@@ -706,11 +585,6 @@ class OVRTXRenderer(BaseRenderer):
 
     cfg: OVRTXRendererCfg
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Publish the per-output layout this OVRTX backend writes.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.supported_output_types`."""
-        return self.cfg.supported_output_types()
-
     def __init__(self, cfg: OVRTXRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
         # A wrong value of either environment variable fails here, before the scene is built,
@@ -771,27 +645,23 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
 
-    def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool) -> None:
+    def prepare_native_resources(self, startup: EngineOptions) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
-        validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
-        read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
-        if read_gpu_transforms not in {"0", "1"}:
-            raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
+        use_ovstage, share_ovstage = startup.use_ovstage, startup.share_ovstage
         backend_cfg = OVRTXBackendCfg(
             scene_key=None if share_ovstage else self.cfg,
             log_file_path=self.cfg.log_file_path,
             log_level=self.cfg.log_level,
             log_to_terminal=self.cfg.log_to_terminal,
             use_ovstage=use_ovstage,
-            read_gpu_transforms=read_gpu_transforms == "1",
+            read_gpu_transforms=startup.read_gpu_transforms,
             motion_bvh=self.cfg.motion_bvh,
             device=self._sim.device,
-            _minimal_only=self.cfg._minimal_only,
+            minimal_only=startup.minimal_only,
         )
-        backends = self._sim.get_backends(OVRTXBackendCfg)
-        if any(other.cfg._minimal_only != backend_cfg._minimal_only for other in backends):
-            raise ValueError("Live OVRTX startup modes are fixed. Declare every renderer before launch.")
-        if share_ovstage and any(other.cfg != backend_cfg for other in backends):
+        if share_ovstage and any(
+            other.cfg != backend_cfg for other in self._sim.get_backends(OVRTXBackendCfg) if other.cfg.scene_key is None
+        ):
             raise ValueError(
                 "A shared OVStage requires one OVRTX engine; use the same native logging/transform settings."
             )
@@ -817,7 +687,6 @@ class OVRTXRenderer(BaseRenderer):
         """Load, clone, and bind the shared scene before any camera products are registered."""
         logger.info("Preparing stage (%d envs)...", num_envs)
         env_paths = self._env_paths = self.scene.clone_env_paths
-        light_partitions = _resolve_env_light_partitions(stage, env_paths, copies=self.scene.clone_copies)
         if self.cfg.temp_usd_dir is not None or not self.backend.cfg.use_ovstage or not self.scene.ordinal:
             if self.cfg.temp_usd_dir is not None:
                 _write_file(Path(self.cfg.temp_usd_dir), "pre_ovrtx_renderer_stage.usda", stage.ExportToString())
@@ -847,45 +716,11 @@ class OVRTXRenderer(BaseRenderer):
             else:
                 self.backend.renderer.open_usd_from_string(usd)
                 ovrtx_replicate(self.backend.renderer, self.scene.clone_copies, env_paths, self.scene.clone_positions)
-        partition_writes = (
-            (env_paths, "primvars:omni:scenePartition", [f"env_{i}" for i in range(len(env_paths))]),
-            (list(light_partitions), "omni:scenePartition", list(light_partitions.values())),
-        )
-        for paths, attribute_name, tokens in partition_writes:
-            if not paths:
-                continue
-            if self.backend.cfg.use_ovstage:
-                with self.scene.query(paths) as query:
-                    self.scene.stage.write_attribute(
-                        query, attribute_name, ordinal=self.scene.ordinal,
-                        tensors=np.array(
-                            [self.scene.paths.intern_token(token).raw_id for token in tokens], dtype=np.uint64
-                        ),
-                        is_array=False, semantic=ovstage.AttributeSemantic.TOKEN_ID,
-                    ).wait()  # fmt: skip
-            else:
-                self.backend.renderer.write_attribute(
-                    paths, attribute_name, tokens,
-                    semantic=Semantic.TOKEN_STRING, prim_mode=PrimMode.CREATE_NEW,
-                )  # fmt: skip
+        self.backend.partition_scene(stage, self.scene)
         self._setup_xform_bindings(stage)
         self._setup_geometry_bindings()
         if self.backend.cfg.use_ovstage:
-            # OVRTX 0.7's GPU camera cache mixes tiled views and misses pose updates.
-            # Disable only camera reads before registering products (and before attaching
-            # an OVStage), retaining GPU instance transforms for large articulated scenes.
-            settings_path = str(stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings")
-            cpu_cameras = np.array([False], dtype=np.bool_)
-            with self.scene.query([settings_path]) as query:
-                self.scene.stage.write_attribute(
-                    query, _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, ordinal=self.scene.ordinal,
-                    tensors=cpu_cameras, is_array=False,
-                ).wait()  # fmt: skip
-            self.scene.commit()
-            if not self.backend.attached:
-                self.backend.renderer.attach_ovstage(self.scene.stage)
-                self.backend.attached = True
-                self.scene.resources.callback(self.backend.detach)
+            self.backend.attach(stage, self.scene)
             self.scene.resources.callback(self._sim.render_context.reset_stage_prepare_flag)
             self.scene.resources.callback(self.close)
         self._initialized_scene = True
@@ -895,34 +730,11 @@ class OVRTXRenderer(BaseRenderer):
         object_paths = self._sdp.backend.transform_paths
         if not object_paths:
             return
-        # SDP poses omit scale. Include native copies that do not exist on the authored USD stage.
-        scales_by_path = {}
-        xform_cache = UsdGeom.XformCache()
-        for root, targets in self.scene.clone_copies:
-            for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
-                if not prim.IsA(UsdGeom.Xformable):
-                    continue
-                scale = tuple(map(float, Gf.Transform(xform_cache.GetLocalToWorldTransform(prim)).GetScale()))
-                if not all(math.isclose(axis, 1.0, rel_tol=1e-6, abs_tol=1e-6) for axis in scale):
-                    path = str(prim.GetPath())
-                    scales_by_path[path] = scale
-                    scales_by_path.update((target + path[len(root) :], scale) for target in targets)
-        self._object_scales = None
-        # No override lets renderers share SDP's publication instead of multiplying by ones.
-        if any(path in scales_by_path for path in object_paths):
-            scales = [scales_by_path.get(path, (1.0, 1.0, 1.0)) for path in object_paths]
-            self._object_scales = wp.array(scales, dtype=wp.vec3f, device=self._device)
-        reset_xforms = np.ones(len(object_paths), dtype=np.bool_)
+        self._object_scales = object_scales(stage, self.scene.clone_copies, object_paths, self._device)
         if self.backend.cfg.use_ovstage:
-            self._object_xform_binding = self._bindings.enter_context(self.scene.query(object_paths))
-            self.scene.stage.write_attribute(
-                self._object_xform_binding,
-                "omni:resetXformStack",
-                ordinal=self.scene.ordinal,
-                tensors=reset_xforms,
-                is_array=False,
-            ).wait()
+            self._object_xform_binding = bind_world_space(self.scene, self._bindings, object_paths)
         else:
+            reset_xforms = np.ones(len(object_paths), dtype=np.bool_)
             self._object_xform_binding = self.backend.renderer.bind_attribute(
                 prim_paths=object_paths,
                 attribute_name="omni:xform",
@@ -942,27 +754,14 @@ class OVRTXRenderer(BaseRenderer):
         self._geometry_paths = list(points)
         if not self._geometry_paths:
             return
-        prim_count = len(self._geometry_paths)
-        reset_xforms = np.ones(prim_count, dtype=np.bool_)
-        identity_xforms = np.tile(np.eye(4, dtype=np.float64), (prim_count, 1, 1))
         if self.backend.cfg.use_ovstage:
-            self._geometry_points_binding = self._bindings.enter_context(self.scene.query(self._geometry_paths))
-            self.scene.stage.write_attribute(
-                self._geometry_points_binding,
-                "omni:resetXformStack",
-                ordinal=self.scene.ordinal,
-                tensors=reset_xforms,
-                is_array=False,
-            ).wait()
-            self.scene.stage.write_attribute(
-                self._geometry_points_binding,
-                "omni:xform",
-                ordinal=self.scene.ordinal,
-                tensors=xform_tensor_from_numpy(identity_xforms),
-                is_array=False,
-                semantic=ovstage.AttributeSemantic.MATRIX,
-            ).wait()
+            self._geometry_points_binding = bind_world_space(
+                self.scene, self._bindings, self._geometry_paths, points=True
+            )
         else:
+            prim_count = len(self._geometry_paths)
+            reset_xforms = np.ones(prim_count, dtype=np.bool_)
+            identity_xforms = np.tile(np.eye(4, dtype=np.float64), (prim_count, 1, 1))
             if self.cfg.async_rendering:
                 count = 0
                 for path, array in points.items():
@@ -995,31 +794,6 @@ class OVRTXRenderer(BaseRenderer):
             if self._geometry_points_binding is None:
                 raise RuntimeError("Failed to create OVRTX geometry point bindings")
             self._bindings.callback(self._geometry_points_binding.unbind)
-
-    def _resolve_environment_sensor_paths(
-        self, prim_paths: list[str], count: int, *, environment_order: bool
-    ) -> tuple[list[str], list[str]]:
-        """Expand a cloned sensor to one prim per environment and return its partition tokens.
-
-        Native cloning may leave only the source prim in USD. The suffix below its environment
-        root is applied to every path in the clone plan. A shorter list is completed that way.
-        ``environment_order`` also replaces a complete list with the clone-plan order when it
-        names the same prims, so tile ``i`` is environment ``i``. Otherwise a complete list keeps
-        its supplied order. Paths outside a cloned environment are unchanged and have no tokens.
-        """
-        env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
-        source_root = next((root for root in Sdf.Path(prim_paths[0]).GetPrefixes() if root in env_partitions), None)
-        if source_root is None:
-            return prim_paths, []
-        suffix = prim_paths[0][len(str(source_root)) :]
-        ordered = [path + suffix for path in self.scene.clone_env_paths]
-        if len(prim_paths) < count or (environment_order and set(ordered) == set(prim_paths)):
-            prim_paths = ordered
-        partitions = [
-            next(env_partitions[root] for root in Sdf.Path(path).GetPrefixes() if root in env_partitions)
-            for path in prim_paths
-        ]
-        return prim_paths, partitions
 
     def _bind_sensor_pose(
         self, sensor_data: OVRTXCameraRenderData | OVRTXLidarRenderData, partitions: Sequence[str]
@@ -1065,8 +839,8 @@ class OVRTXRenderer(BaseRenderer):
         if not lidar_paths:
             raise RuntimeError(f"OVRTX lidar '{prim_path}' expected {num_envs} prims in environment order, found 0.")
 
-        lidar_paths, lidar_partitions = self._resolve_environment_sensor_paths(
-            lidar_paths, num_envs, environment_order=True
+        lidar_paths, lidar_partitions = environment_sensor_paths(
+            self.scene.clone_env_paths, lidar_paths, num_envs, environment_order=True
         )
 
         if len(lidar_paths) != num_envs:
@@ -1103,11 +877,7 @@ class OVRTXRenderer(BaseRenderer):
 
         try:
             if self.backend.cfg.use_ovstage:
-                population = usd_population()
-                reference = population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
-                sensor_data.resources.callback(self._remove_usd_reference, reference)
-
-                population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
+                add_usd_reference(self.scene, sensor_data.resources, usd, f"/{scope}")
 
                 for product in sensor_data.products:
                     targets = sensor_data.camera_targets(product)
@@ -1397,26 +1167,16 @@ class OVRTXRenderer(BaseRenderer):
 
     def _create_camera_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings for a tiled camera."""
-        if self.backend.cfg._minimal_only and (
+        if self.backend.cfg.minimal_only and (
             resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
             raise ValueError(
                 f"Camera {spec.cfg.prim_path!r} requires a mode unavailable in the Minimal-only OVRTX engine."
                 " Declare every camera in the launch configuration before starting the simulation."
             )
-        camera_paths = list(spec.prim_paths)
-        env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
-        source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)
-        camera_partitions = []
-        if source_root is not None:
-            # Native cloning may leave only the source camera in USD. Complete paths retain their row order.
-            if len(camera_paths) < spec.num_instances:
-                suffix = camera_paths[0][len(str(source_root)) :]
-                camera_paths = [path + suffix for path in self.scene.clone_env_paths]
-            camera_partitions = [
-                next(env_partitions[root] for root in Sdf.Path(path).GetPrefixes() if root in env_partitions)
-                for path in camera_paths
-            ]
+        camera_paths, camera_partitions = environment_sensor_paths(
+            self.scene.clone_env_paths, list(spec.prim_paths), spec.num_instances
+        )
         sensor_data = OVRTXCameraRenderData(
             spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths, self._max_cameras_per_render_product
         )
@@ -2395,7 +2155,6 @@ class OVRTXRenderer(BaseRenderer):
 
     def _add_render_products(self, sensor_data: OVRTXCameraRenderData, spec: SensorRenderSpec) -> None:
         """Add the render products of ``sensor_data`` to the scene, and render them in every later step."""
-        scope = sensor_data.render_scope_name
         usd = build_render_product_as_string(
             spec, sensor_data, device_id=self._warp_device.ordinal, enable_shadows=self.cfg.enable_shadows
         )
@@ -2408,43 +2167,7 @@ class OVRTXRenderer(BaseRenderer):
             )
         if self.cfg.temp_usd_dir is not None:
             _write_combined_stage(Path(self.cfg.temp_usd_dir), usd)
-        if self.backend.cfg.use_ovstage:
-            population = usd_population()
-            reference = population.add_usd_reference_from_string(self.scene.stage, usd, f"/{scope}")
-            sensor_data.resources.callback(self._remove_usd_reference, reference)
-            population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
-            # USD references drop external camera targets; author the relationship in Fabric.
-            for product in sensor_data.products:
-                with self.scene.query([product.path]) as query:
-                    self.scene.stage.write_attribute(
-                        query,
-                        "camera",
-                        ordinal=self.scene.ordinal,
-                        tensors=np.array(
-                            [self.scene.paths.intern_path(p).raw_id for p in product.camera_paths], dtype=np.uint64
-                        ),
-                        is_array=True,
-                        semantic=ovstage.AttributeSemantic.RELATIONSHIP_PATH_ID,
-                    ).wait()
-        else:
-            reference = self.backend.renderer.add_usd_reference_from_string(usd, f"/{scope}")
-            sensor_data.resources.callback(self.backend.renderer.remove_usd, reference)
-            # One camera write for several products can give them wrong images, so write each product on its own.
-            for product in sensor_data.products:
-                self.backend.renderer.write_array_attribute(
-                    prim_paths=[product.path],
-                    attribute_name="camera",
-                    tensors=[product.camera_paths],
-                )
-        for path in sensor_data.render_product_paths:
-            self.backend.render_products.add(path)
-            sensor_data.resources.callback(self.backend.render_products.discard, path)
-
-    def _remove_usd_reference(self, reference: int) -> None:
-        """Publish removal of a private USD reference at the shared stage's current ordinal."""
-        population = usd_population()
-        population.remove_usd(self.scene.stage, reference)
-        population.apply_usd_changes(self.scene.stage, ordinal=self.scene.ordinal)
+        self.backend.add_camera_products(self.scene, usd, sensor_data)
 
     def close(self) -> None:
         """Complete borrowed-buffer reads and release bindings; the registry owns the native engine."""
@@ -2591,10 +2314,7 @@ class OVRTXMesh:
             self._native_resources.close()
             usd = self.stage.GetRootLayer().ExportToString()
             if self.renderer.backend.cfg.use_ovstage:
-                population = usd_population()
-                reference = population.add_usd_reference_from_string(self.renderer.scene.stage, usd, self.path)
-                self._native_resources.callback(self.renderer._remove_usd_reference, reference)
-                population.apply_usd_changes(self.renderer.scene.stage, ordinal=self.renderer.scene.ordinal)
+                add_usd_reference(self.renderer.scene, self._native_resources, usd, self.path)
                 self.query = self._native_resources.enter_context(self.renderer.scene.query([self.path]))
             else:
                 reference = self.renderer.backend.renderer.add_usd_reference_from_string(usd, self.path)
@@ -2733,10 +2453,7 @@ class OVRTXMarkers:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:
                     if renderer.backend.cfg.use_ovstage:
-                        population = usd_population()
-                        reference = population.add_usd_reference_from_string(renderer.scene.stage, usd, self._path)
-                        self._resources.callback(renderer._remove_usd_reference, reference)
-                        population.apply_usd_changes(renderer.scene.stage, ordinal=renderer.scene.ordinal)
+                        add_usd_reference(renderer.scene, self._resources, usd, self._path)
                         self._root_query = self._resources.enter_context(renderer.scene.query([self._path]))
                         self._query = self._resources.enter_context(renderer.scene.query(paths))
                     else:

@@ -17,19 +17,18 @@ from typing import TYPE_CHECKING, Any, ClassVar, overload
 
 import torch
 import warp as wp
-from isaaclab_newton.physics import NewtonCfg
 from typing_extensions import deprecated
 
 from .. import cloner
 from .. import sim as sim_utils
 from ..cloner.cloner_cfg import DEFAULT_ENV_TEMPLATE, expand_env_regex_ns
 from ..markers.vis_marker_registry import VisMarkerRegistry
-from ..physics import PhysicsCfg, PhysicsEvent, PhysicsManager
+from ..physics import PhysicsEvent, PhysicsManager
 from ..renderers.render_context import RenderContext
 from ..renderers.renderer_cfg import RendererCfg
 from ..scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataProvider
 from ..utils import instantiate
-from ..utils.device import reserve_cuda_graph_memory, resolve_device
+from ..utils.device import reserve_cuda_graph_memory
 from ..utils.images import resolve_display_channels, sensor_key_for_gt_type
 from ..utils.string import clear_resolve_matching_names_cache, string_to_callable
 from ..visualizers.base_visualizer import BaseVisualizer
@@ -38,7 +37,6 @@ from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
     SceneCameraCfg,
     TrackingCameraCfg,
-    migrate_visualizer_cfgs,
 )
 from .utils import create_new_stage
 from .utils import stage as stage_utils
@@ -48,7 +46,7 @@ if TYPE_CHECKING:
 
     from ..cloner.clone_plan import ClonePlan
 
-from .simulation_cfg import BackendCfg, SimulationCfg
+from .simulation_cfg import BackendCfg, SimulationCfg, prepare_simulation
 from .spawners import DomeLightCfg, GroundPlaneCfg
 
 logger = logging.getLogger(__name__)
@@ -135,12 +133,7 @@ class SimulationContext:
         self.clone_contexts: dict[type[cloner.ReplicateContext], cloner.ReplicateContext] = {}
         """Clone-context instances registered by type before plan dispatch; not native resource owners."""
 
-        if self.cfg.physics is None:
-            self.cfg.physics = NewtonCfg()
-        elif not isinstance(self.cfg.physics, PhysicsCfg):
-            raise TypeError(
-                f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(self.cfg.physics).__name__}."
-            )
+        prepare_simulation(self.cfg)
         self._physics = self.cfg.physics
         self._physics.class_type._prepare_stage_creation()
 
@@ -165,18 +158,9 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        self.cfg.visualizer_cfgs = migrate_visualizer_cfgs(self.cfg.visualizer_cfgs, self.cfg.default_visualizer_cfg)
-        self.cfg.default_visualizer_cfg = None
-        self.cfg.visualizer_cfgs = [
-            cfg.replace(backend=backend) if isinstance(cfg.backend, list) else cfg
-            for cfg in self.cfg.visualizer_cfgs
-            for backend in (cfg.backend if isinstance(cfg.backend, list) else [cfg.backend])
-        ]
-
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()
 
-        self.cfg.device = resolve_device(self.cfg.device)
         # Select the process device before constructing any physics, rendering, or visualization backend.
         if "cuda" in self.cfg.device:
             torch.cuda.set_device(self.cfg.device)
@@ -346,9 +330,7 @@ class SimulationContext:
 
     def _create_visualizers(self) -> None:
         """Construct cfg-owned consumers and publish their requirements before scene cloning."""
-        resolved = self.cfg.visualizer_cfgs.copy()
-
-        for cfg in resolved:
+        for cfg in self.cfg.visualizer_cfgs:
             if cfg.backend.visualizer_type is not None:
                 requires_stage, requires_model = REQUIRES_STAGE_AND_MODEL[cfg.backend.visualizer_type]
                 self.requires_usd_stage |= requires_stage

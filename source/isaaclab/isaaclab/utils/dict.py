@@ -115,8 +115,11 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
         if present:
             obj_mem = obj[key] if isinstance(obj, dict) else getattr(obj, key)
 
-            # -- 1) nested mapping → recurse ---------------------------
-            if isinstance(value, Mapping):
+            # Field converters restore optional config types and preserve existing values on partial updates.
+            field = getattr(type(obj), "__dataclass_fields__", {}).get(key)
+            if field is not None and (convert := field.metadata.get("convert")):
+                value = convert(value, obj_mem)
+            elif isinstance(value, Mapping):
                 value = _update_mapping_member(obj_mem, value, _ns=key_ns)
                 if value is obj_mem:
                     continue

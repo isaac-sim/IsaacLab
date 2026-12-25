@@ -16,7 +16,6 @@ This script demonstrates the FrameTransformer sensor by visualizing the frames t
 """Parse the command-line arguments first."""
 
 import argparse
-from types import SimpleNamespace
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -27,7 +26,6 @@ parser = argparse.ArgumentParser(
     description="This script checks the FrameTransformer sensor by visualizing the frames that it creates."
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 args_cli = parser.parse_args()
 
 """Rest everything follows."""
@@ -152,7 +150,7 @@ def main():
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = FrameTransformerSceneCfg(num_envs=1, env_spacing=0.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera

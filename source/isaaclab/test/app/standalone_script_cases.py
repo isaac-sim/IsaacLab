@@ -225,10 +225,7 @@ OVERRIDES = {
     ),
     # Cold Newton/MJWarp compilation can consume most of the default five-minute budget.
     "examples/demos/h1_locomotion.py": ScriptOverride(startup_timeout=600.0),
-    "examples/demos/nist.py": ScriptOverride(
-        startup_timeout=600.0,
-        visualizers=(None, "newton"),
-    ),
+    "examples/demos/nist.py": ScriptOverride(startup_timeout=600.0, visualizers=(None, "newton")),
     "examples/haply_teleoperation.py": ScriptOverride(
         skip_reason="requires a physical Haply device and its WebSocket service"
     ),
@@ -257,9 +254,7 @@ OVERRIDES = {
     "examples/demos/snowball_smash.py": ScriptOverride(
         args=("--voxel_size", "0.1"), fixed_physics_backend="newton_mpm"
     ),
-    "examples/demos/teapot_fill.py": ScriptOverride(
-        args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm", visualizers=(None, "newton")
-    ),
+    "examples/demos/teapot_fill.py": ScriptOverride(args=("--voxel_size", "0.006"), fixed_physics_backend="newton_mpm"),
     "examples/rizon_sharpa_teapot.py": ScriptOverride(
         args=("--max_steps", "10"),
         fixed_physics_backend="newton_coupler",
@@ -267,7 +262,6 @@ OVERRIDES = {
         required_modules=("isaaclab_contrib",),
     ),
     "scripts/tutorials/01_assets/run_conveyor_suction.py": ScriptOverride(
-        args=("--viz", "none"),
         run_to_completion=True,
         fixed_physics_backend="newton_mjwarp",
         visualizers=(None,),
@@ -275,34 +269,29 @@ OVERRIDES = {
     "scripts/tutorials/08_mpm/material_parameters.py": ScriptOverride(
         args=("--max_steps", "2", "--variant_index", "0", "--voxel_size", "0.1"),
         fixed_physics_backend="newton_mpm",
-        visualizers=("none", "newton"),
+        visualizers=(None, "newton"),
     ),
     "scripts/tutorials/08_mpm/rigid_body_equivalence.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.1"),
         fixed_physics_backend="newton_coupler",
-        visualizers=("none", "newton"),
+        visualizers=(None, "newton"),
         required_modules=("isaaclab_contrib",),
     ),
     "examples/mpm/g1_coupling.py": ScriptOverride(
         args=("--max_steps", "2"),
         skip_reason="downloads a published policy",
         fixed_physics_backend="newton_coupler",
-        visualizers=("none", "newton"),
+        visualizers=(None, "newton"),
         required_modules=("isaaclab_contrib", "rsl_rl"),
     ),
     "scripts/tutorials/08_mpm/surface_reconstruction.py": ScriptOverride(
         args=("--max_steps", "2"),
         fixed_physics_backend="newton_mpm",
-        visualizers=("newton",),
-    ),
-    "examples/multi_asset.py": ScriptOverride(args=("--num_envs", "4")),
-    "examples/demos/newton_viewer_block_and_tackle.py": ScriptOverride(
-        fixed_physics_backend="newton_vbd", visualizers=(None, "newton")
-    ),
-    "examples/newton_viewer_dominoes.py": ScriptOverride(
-        fixed_physics_backend="newton_xpbd",
         visualizers=(None, "newton"),
     ),
+    "examples/multi_asset.py": ScriptOverride(args=("--num_envs", "4")),
+    "examples/demos/newton_viewer_block_and_tackle.py": ScriptOverride(fixed_physics_backend="newton_vbd"),
+    "examples/newton_viewer_dominoes.py": ScriptOverride(fixed_physics_backend="newton_xpbd"),
     "examples/tablecloth.py": ScriptOverride(
         args=("--speeds", "4.0", "0.5", "--max_steps", "2"),
         fixed_physics_backend="newton_vbd",
@@ -331,9 +320,7 @@ OVERRIDES = {
     "examples/sensors/foveated_camera.py": ScriptOverride(
         fixed_physics_backend="newton_xpbd", visualizers=(None, "newton")
     ),
-    "examples/demos/pick_and_place.py": ScriptOverride(
-        fixed_physics_backend="newton_mjwarp", visualizers=(None, "newton")
-    ),
+    "examples/demos/pick_and_place.py": ScriptOverride(fixed_physics_backend="newton_mjwarp"),
     "examples/sensors/ppisp_camera.py": ScriptOverride(
         args=("--max_steps", "3", "--warmup_steps", "1", "--image_width", "64", "--image_height", "64"),
         startup_timeout=600.0,
@@ -406,7 +393,6 @@ OVERRIDES = {
     ),
     "scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py": ScriptOverride(
         readiness_pattern=r"Gym action space",
-        visualizers=("newton",),
     ),
 }
 
@@ -431,7 +417,7 @@ def discover_specs() -> list[ScriptSpec]:
             if override.visualizers is not None:
                 visualizers = override.visualizers
             elif declared_visualizers:
-                visualizers = declared_visualizers
+                visualizers = (None, *(name for name in declared_visualizers if name in VISUALIZERS))
             else:
                 visualizers = VISUALIZERS
             specs.append(
@@ -521,7 +507,7 @@ def module_is_available(module: str) -> bool:
 
 def visualizer_is_available(visualizer: str | None) -> bool:
     """Return whether the package implementing a visualizer is importable."""
-    if visualizer in {None, "none"}:
+    if visualizer is None:
         return True
     if importlib.util.find_spec("isaaclab_visualizers") is None:
         return False
@@ -688,24 +674,22 @@ def _literal_cli_options(tree: ast.AST) -> dict[str, tuple[str, ...]]:
     """Collect literal ``argparse.add_argument`` options and choices from an AST."""
     options = {}
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        if not isinstance(node, ast.Call):
             continue
-        if node.func.attr != "add_argument" or not node.args:
-            continue
-        option = node.args[0]
-        if (
-            not isinstance(option, ast.Constant)
-            or not isinstance(option.value, str)
-            or not option.value.startswith("--")
-        ):
-            continue
-        choices: tuple[str, ...] = ()
-        for keyword in node.keywords:
-            if keyword.arg != "choices" or not isinstance(keyword.value, (ast.List, ast.Tuple)):
+        if isinstance(node.func, ast.Name) and node.func.id == "add_launcher_args":
+            option, field = "--visualizer", "visualizers"
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument" and node.args:
+            option = node.args[0].value if isinstance(node.args[0], ast.Constant) else None
+            if not isinstance(option, str) or not option.startswith("--"):
                 continue
-            literal_choices = [element.value for element in keyword.value.elts if isinstance(element, ast.Constant)]
-            choices = tuple(str(choice) for choice in literal_choices)
-        options[option.value] = choices
+            field = "choices"
+        else:
+            continue
+        choices = next((kw.value for kw in node.keywords if kw.arg == field), None)
+        if isinstance(choices, (ast.List, ast.Tuple)):
+            options[option] = tuple(str(item.value) for item in choices.elts if isinstance(item, ast.Constant))
+        elif field == "choices":
+            options[option] = ()
     return options
 
 

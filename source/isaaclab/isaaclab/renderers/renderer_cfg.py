@@ -11,11 +11,16 @@ from typing import TYPE_CHECKING, ClassVar
 
 from ..sim.simulation_cfg import BackendCfg
 from ..utils import configclass
-from .output_contract import RenderBufferKind, RenderBufferSpec
+from .output_contract import RenderBufferKind
 
 if TYPE_CHECKING:
     from ..cloner import ReplicateContext
     from .base_renderer import BaseRenderer
+
+
+@configclass
+class RenderSettingsCfg:
+    """Backend-specific settings for one camera, independent of the shared renderer."""
 
 
 @configclass
@@ -27,21 +32,8 @@ class RendererCfg(BackendCfg):
 
     renderer_type: str = "default"
 
-    launcher_type: ClassVar[str | None] = None
-    """The launcher that starts the runtime this renderer needs, as ``"module:Class"``, or None if none is needed."""
-
     cloning_contexts: tuple[type[ReplicateContext] | str, ...] = ()
     """Clone contexts that build this renderer's scene representation from the asset plan."""
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec] | None:
-        """Return the camera output layouts supported by this renderer configuration.
-
-        Concrete renderer configurations override this method when their output contract can be
-        determined without importing or instantiating the renderer implementation. Returning
-        ``None`` defers compatibility validation until the renderer is created.
-
-        Returns:
-            Mapping from supported output types to their buffer layouts, or ``None`` when the
-            renderer is selected dynamically.
-        """
-        return None
+    supported_outputs: ClassVar[tuple[RenderBufferKind, ...] | None] = None
+    """Output kinds available before construction. Dynamic renderers defer validation until creation."""

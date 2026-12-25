@@ -191,14 +191,14 @@ spawning assets and cameras, including for a single environment:
    from isaaclab.sim import CuboidCfg, DomeLightCfg, PinholeCameraCfg, SimulationCfg, SimulationContext
    from isaaclab.utils import instantiate
    from isaaclab.visualizers import SceneCameraCfg, VisualizerCfg
-   from isaaclab_ov.renderers import OVRTXRendererCfg
+   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxRenderSettingsCfg
    from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
    camera_cfg = CameraCfg(
        prim_path="/World/PerspectiveCamera", width=960, height=540,
        spawn=PinholeCameraCfg(focal_length=12.0), renderer_cfg=OVRTXRendererCfg(),
        offset=CameraCfg.OffsetCfg(pos=(0.0, 0.0, 5.0), convention="opengl"),
-       render_settings={"omni:rtx:quality": ("Int", 0)},
+       render_settings=RtxRenderSettingsCfg(quality=0),
    )
    sim_cfg = SimulationCfg(
        visualizer_cfgs=[

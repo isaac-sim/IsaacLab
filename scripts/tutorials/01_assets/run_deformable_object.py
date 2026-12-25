@@ -8,23 +8,23 @@ This script demonstrates how to work with the deformable object and interact wit
 
 .. code-block:: bash
 
-    # Usage with default OvPhysX physics and default Newton RTX visualizer.
-    uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py
-
-    # Usage with Newton VBD physics and default Newton RTX visualizer.
+    # Usage with default OvPhysX physics and the Newton RTX visualizer.
     uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
-        --backend newton_vbd
+        --viz newton_rtx
+
+    # Usage with Newton VBD physics and the Newton RTX visualizer.
+    uv run --extra ov --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
+        --backend newton_vbd --viz newton_rtx
 
     # Usage with OvPhysX physics without a visualizer.
     uv run --extra ovphysx --extra tetrahedralization python scripts/tutorials/01_assets/run_deformable_object.py \
-        --backend ovphysx --viz none
+        --backend ovphysx
 
 """
 
 """Parse CLI first so we can decide whether to launch Isaac Sim Kit."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -36,11 +36,8 @@ parser.add_argument(
 )
 # append simulation launcher CLI arguments
 add_launcher_args(parser)
-backend_args, _ = parser.parse_known_args()
-parser.set_defaults(visualizer=["newton_gl" if backend_args.backend == "physx" else "newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
-args_cli.physics = args_cli.backend
 
 """Rest everything follows."""
 
@@ -62,8 +59,10 @@ youngs_modulus = 1e5
 poissons_ratio = 0.4
 density = 500.0
 if args_cli.backend == "newton_vbd":
+    from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
     from isaaclab_newton.sim.spawners.materials import NewtonDeformableBodyMaterialCfg
 
+    physics_cfg = NewtonCfg(solver_cfg=VBDSolverCfg(iterations=10), num_substeps=4)
     # Newton's VBD path skips the simulation mesh collider, so collision offsets do not apply
     collision_props = None
     physics_material = NewtonDeformableBodyMaterialCfg(
@@ -72,9 +71,11 @@ if args_cli.backend == "newton_vbd":
         density=density,
     )
 else:
+    from isaaclab_ov.physics import OvPhysxCfg
     from isaaclab_ov.sim.schemas import PhysxCollisionCfg
     from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
+    physics_cfg = OvPhysxCfg()
     collision_props = [PhysxCollisionCfg(rest_offset=0.0, contact_offset=0.001)]
     physics_material = PhysxDeformableBodyMaterialCfg(
         poissons_ratio=poissons_ratio, youngs_modulus=youngs_modulus, density=density
@@ -178,12 +179,9 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 
 def main():
     """Main function."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=physics_cfg)
     scene_cfg = DeformableSceneCfg(num_envs=4, env_spacing=0.5)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
-        if args_cli.backend == "newton_vbd":
-            physics_cfg.solver_cfg.iterations = 10
-            physics_cfg.num_substeps = 4
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[2.0, 2.0, 2.0], target=[0.0, 0.0, 0.75])

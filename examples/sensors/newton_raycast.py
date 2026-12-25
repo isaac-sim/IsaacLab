@@ -10,7 +10,7 @@ tracks falling boxes and a kinematic bar while Newton refits its BVH.
 
 .. code-block:: bash
 
-    uvx isaaclab example newton-raycast --scene moving-geometry
+    uvx isaaclab example newton-raycast --scene moving-geometry --viz newton
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ parser.add_argument(
 )
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
@@ -262,13 +261,13 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, sce
 def main() -> None:
     """Launch the selected Newton ray-cast scene."""
     sim_cfg = sim_utils.SimulationCfg(dt=1 / 100, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
-    with launch_simulation(sim_cfg, args_cli):
+    scene_type = HeightfieldSceneCfg if args_cli.scene == "heightfield" else MovingGeometrySceneCfg
+    scene_cfg = scene_type(num_envs=1, env_spacing=1.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         if args_cli.scene == "heightfield":
-            scene_cfg = HeightfieldSceneCfg(num_envs=1, env_spacing=1.0)
             sim.set_camera_view(eye=[7.0, 7.0, 5.0], target=[0.0, 0.0, 0.0])
         else:
-            scene_cfg = MovingGeometrySceneCfg(num_envs=1, env_spacing=1.0)
             sim.set_camera_view(eye=[6.0, 6.0, 4.5], target=[0.0, 0.0, 1.0])
         scene = InteractiveScene(scene_cfg, sim)
         sim.reset()

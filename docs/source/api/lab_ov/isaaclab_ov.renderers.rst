@@ -14,11 +14,15 @@ The following classes are part of the public :mod:`isaaclab_ov.renderers` API.
    :nosignatures:
 
    OVRTXRenderer
+   OVRTXBaseRendererCfg
    OVRTXRendererCfg
    OVRTXBackendCfg
    OVRTXLidarCfg
 
 .. autoclass:: OVRTXRenderer
+   :show-inheritance:
+
+.. autoclass:: OVRTXBaseRendererCfg
    :show-inheritance:
 
 .. autoclass:: OVRTXRendererCfg
@@ -29,6 +33,12 @@ The following classes are part of the public :mod:`isaaclab_ov.renderers` API.
 
 .. autoclass:: OVRTXLidarCfg
    :show-inheritance:
+
+Camera settings
+---------------
+
+.. autoclass:: RtxRenderSettingsCfg
+   :members:
 
 .. _ovrtx-sensor-poses:
 

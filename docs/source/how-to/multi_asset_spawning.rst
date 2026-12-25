@@ -147,7 +147,7 @@ variant because their batched Newton views currently require a uniform body layo
    :language: python
    :start-at: scene_cfg = MultiObjectSceneCfg(num_envs=args_cli.num_envs
    :end-at: scene_cfg.robot.spawn.usd_path = scene_cfg.robot.spawn.usd_path[0]
-   :dedent: 8
+   :dedent: 4
 
 For more detail on prototype assignment and replication, see :doc:`cloning`.
 

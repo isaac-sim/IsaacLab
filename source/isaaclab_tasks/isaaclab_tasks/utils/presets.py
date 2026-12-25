@@ -40,7 +40,6 @@ class MultiBackendVisualizerCfg(PresetCfg):
     newton_rtx: NewtonGLBackendCfg = NewtonGLBackendCfg(initial_renderer="rtx")
     rerun: RerunBackendCfg = RerunBackendCfg()
     viser: ViserBackendCfg = ViserBackendCfg()
-    none: list[VisualizerBackendCfg] = []
     default: list[VisualizerBackendCfg] = []
 
     # ``newton`` selects ``newton_gl`` only when chosen explicitly (``--viz`` or ``visualizer=``), not as an alias

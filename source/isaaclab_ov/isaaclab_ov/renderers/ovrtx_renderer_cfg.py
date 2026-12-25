@@ -9,35 +9,25 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable
-from dataclasses import MISSING
+from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, ClassVar, Literal
 
-import warp as wp
-
-from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import RenderBufferKind
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.renderers.rtx_renderer_cfg import (
-    RtxMinimalShadingMode,
-    RtxRenderMode,
-    apply_minimal_shading_mode,
-    apply_render_mode,
-)
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
-    from isaaclab.sensors.camera import CameraCfg
-
-    from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
+    from .ovrtx_backend import OVRTXBackend
+    from .ovrtx_renderer import OVRTXRenderer
 
 
 @configclass
 class OVRTXBackendCfg(BackendCfg):
     """Native engine settings and the configuration identifying its scene resource."""
 
-    class_type: type[OVRTXBackend] | str = "{DIR}.ovrtx_renderer:OVRTXBackend"
-    scene_key: OVRTXRendererCfg | None = None
+    class_type: type[OVRTXBackend] | str = "{DIR}.ovrtx_backend:OVRTXBackend"
+    scene_key: OVRTXBaseRendererCfg | None = field(default=None, metadata={"copy": False})
     """None shares the simulation scene; standalone renderers retain their own scene policy."""
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
     """Native renderer log destination."""
@@ -54,12 +44,27 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
-    _minimal_only: bool = False
+    minimal_only: bool = False
     """Whether native startup enables only RTX Minimal. Resolved from the complete launch configuration."""
 
 
 @configclass
-class OVRTXRendererCfg(RendererCfg):
+class OVRTXBaseRendererCfg(RendererCfg):
+    """Shared settings for renderers using the OVRTX native library."""
+
+    active_cuda_gpus: ClassVar[tuple[int, ...] | None] = None
+    """The simulation device owns rendering unless a renderer supports a separate selection."""
+
+    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
+    log_level: str = "error"
+    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
+
+    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
+
+
+@configclass
+class OVRTXRendererCfg(OVRTXBaseRendererCfg):
     """Configuration for OVRTX Renderer.
 
     The OVRTX renderer uses the ovrtx library for high-fidelity RTX-based rendering.
@@ -75,14 +80,8 @@ class OVRTXRendererCfg(RendererCfg):
     renderer_type: str = "ovrtx"
     """Type identifier for OVRTX renderer."""
 
-    launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
-    """The launcher that registers the OVRTX runtime before the stage is created."""
-
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
-
-    _minimal_only: bool = False
-    """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
@@ -101,13 +100,6 @@ class OVRTXRendererCfg(RendererCfg):
     partition attributes and export trimming) and ``ovrtx_renderer_stage.usda`` (exported
     stage plus injected render products) under this directory. Must be writable.
     """
-
-    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
-    log_level: str = "error"
-    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
-
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
-    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
     log_to_terminal: bool = False
     """Whether OVRTX prints all its messages to the terminal. Defaults to False.
@@ -164,36 +156,25 @@ class OVRTXRendererCfg(RendererCfg):
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
 
-    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(apply_render_mode)
-    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
-        apply_minimal_shading_mode
-    )
-
     def validate_config(self) -> None:
         """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""
         for label, color in self.semantic_segmentation_mapping.items():
             if len(color) != 4 or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color):
                 raise ValueError(f"Semantic color for {label!r} must have four integer channels in [0, 255].")
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Return the per-output layouts supported by the OVRTX renderer."""
-
-        def segmentation_spec(colorize: bool) -> RenderBufferSpec:
-            return RenderBufferSpec(4, wp.uint8) if colorize else RenderBufferSpec(1, wp.int32)
-
-        return {
-            RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.RGB_HDR: RenderBufferSpec(3, wp.float32),
-            RenderBufferKind.ALBEDO: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.SIMPLE_SHADING_CONSTANT_DIFFUSE: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.SIMPLE_SHADING_DIFFUSE_MDL: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.SIMPLE_SHADING_FULL_MDL: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.SEMANTIC_SEGMENTATION: segmentation_spec(self.colorize_semantic_segmentation),
-            RenderBufferKind.INSTANCE_SEGMENTATION: segmentation_spec(self.colorize_instance_segmentation),
-            RenderBufferKind.DEPTH: RenderBufferSpec(1, wp.float32),
-            RenderBufferKind.DISTANCE_TO_IMAGE_PLANE: RenderBufferSpec(1, wp.float32),
-            RenderBufferKind.DISTANCE_TO_CAMERA: RenderBufferSpec(1, wp.float32),
-            RenderBufferKind.NORMALS: RenderBufferSpec(3, wp.float32),
-            RenderBufferKind.MOTION_VECTORS: RenderBufferSpec(2, wp.float32),
-        }
+    supported_outputs: ClassVar = (
+        RenderBufferKind.RGBA,
+        RenderBufferKind.RGB,
+        RenderBufferKind.RGB_HDR,
+        RenderBufferKind.ALBEDO,
+        RenderBufferKind.SIMPLE_SHADING_CONSTANT_DIFFUSE,
+        RenderBufferKind.SIMPLE_SHADING_DIFFUSE_MDL,
+        RenderBufferKind.SIMPLE_SHADING_FULL_MDL,
+        RenderBufferKind.SEMANTIC_SEGMENTATION,
+        RenderBufferKind.INSTANCE_SEGMENTATION,
+        RenderBufferKind.DEPTH,
+        RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
+        RenderBufferKind.DISTANCE_TO_CAMERA,
+        RenderBufferKind.NORMALS,
+        RenderBufferKind.MOTION_VECTORS,
+    )

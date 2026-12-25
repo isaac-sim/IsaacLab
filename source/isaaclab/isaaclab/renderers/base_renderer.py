@@ -11,7 +11,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from .output_contract import RenderBufferKind, RenderBufferSpec
+import warp as wp
+
+from .output_contract import BUFFER_LAYOUTS, RenderBufferKind, RenderBufferSpec
 from .sensor_render_spec import SensorRenderSpec
 
 if TYPE_CHECKING:
@@ -67,16 +69,19 @@ class BaseRenderer(ABC):
         """
         return None
 
-    @abstractmethod
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Per-output layout (channels + dtype) this renderer can produce.
-
-        Outputs absent from the mapping are not produced by this backend.
-
-        Returns:
-            Mapping from supported :class:`RenderBufferKind` to its :class:`RenderBufferSpec`.
-        """
-        pass
+        """Return buffer layouts for the outputs declared by this renderer."""
+        specs = {}
+        for kind in self.cfg.supported_outputs or ():
+            if kind == RenderBufferKind.SEMANTIC_SEGMENTATION:
+                colorize = self.cfg.colorize_semantic_segmentation
+            elif kind == RenderBufferKind.INSTANCE_SEGMENTATION:
+                colorize = self.cfg.colorize_instance_segmentation
+            else:
+                specs[kind] = BUFFER_LAYOUTS[kind]
+                continue
+            specs[kind] = RenderBufferSpec(4, wp.uint8) if colorize else RenderBufferSpec(1, wp.int32)
+        return specs
 
     @abstractmethod
     def prepare_stage(self, stage: Any, num_envs: int) -> None:

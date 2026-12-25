@@ -19,7 +19,6 @@ import warp as wp
 
 wp.config.enable_backward = False
 
-from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
@@ -39,12 +38,7 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     add_launcher_args(parser)
-    parser.set_defaults(device=None, visualizer=None)
     args, overrides = setup_preset_cli(parser)
-    use_default_visualizer = not any(
-        arg.partition("=")[0] in ("visualizer", "env.sim.visualizer_cfgs", "env.sim.visualizer_cfgs.backend")
-        for arg in overrides
-    )
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
         parser.error("--seconds must be finite and positive")
     if args.max_steps is not None and args.max_steps <= 0:
@@ -64,8 +58,6 @@ def main() -> None:
         viewer.eye, viewer.lookat = cfg.camera_eye, cfg.camera_target
         viewer.focal_length = aperture / (2 * math.tan(math.radians(cfg.camera_vfov) / 2))
         viewer.enable_markers = viewer.enable_live_plots = False
-        if use_default_visualizer and not viewer.backend:
-            viewer.backend = NewtonGLBackendCfg()
     duration = args.seconds or cfg.duration
     step_dt = cfg.sim.dt * cfg.decimation
     num_steps = math.ceil(duration / step_dt)

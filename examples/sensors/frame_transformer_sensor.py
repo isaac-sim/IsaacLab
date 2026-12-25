@@ -6,7 +6,6 @@
 """Track poses between a robot's base, feet, and end-effector frames."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import torch
@@ -36,8 +35,6 @@ parser.add_argument(
 )
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
@@ -133,7 +130,7 @@ def main() -> None:
     """Run the frame-transformer example."""
     sim_cfg = sim_utils.SimulationCfg(dt=0.005)
     scene_cfg = FrameTransformerSensorSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
         scene: InteractiveScene = instantiate(scene_cfg, sim)

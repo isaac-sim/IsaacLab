@@ -72,10 +72,7 @@ from ._instruction_display import InstructionDisplay, log_teleop_controls, show_
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
-    ovxr_renderer_cfg,
-    prepare_ovxr_launch,
-    reject_ovxr_runtime_conflicts,
-    resolve_ovxr_camera_feeds,
+    prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
@@ -371,32 +368,15 @@ def create_environment_config(
     elif args_cli.using_ovxr:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
 
-    from isaaclab.app import validate_launch
-
     selected_cameras = ()
-    if args_cli.using_ovxr:
-        if args_cli.ovxr_camera_feed is not None:
-            # Resolve the panels before launch preparation removes the other cameras, so that an
-            # invalid selection or task layout fails before launch.
-            selected_cameras = resolve_ovxr_camera_feeds(
-                env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
-            )
-        # The launch applies --device to the simulation config later, so pass the requested device here.
-        env_cfg = prepare_ovxr_launch(
+    if isinstance(teleop_cfg, IsaacTeleopCfg) and (args_cli.using_ovxr or teleop_cfg.prepare_environment is not None):
+        selected_cameras = prepare_teleop_launch(
             env_cfg,
-            env_cfg.scene.num_envs,
-            keep=tuple(args_cli.ovxr_camera_feed or ()),
+            args_cli,
+            ovxr=args_cli.using_ovxr,
             recording_device=None if args_cli.disable_external_cameras else args_cli.device or env_cfg.sim.device,
             active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus,
         )
-
-    if isinstance(teleop_cfg, IsaacTeleopCfg):
-        if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
-            # Resolve automatic backend choices that the preparation hook depends on.
-            configs = validate_launch(env_cfg, vars(args_cli).copy())
-            if args_cli.using_ovxr:
-                reject_ovxr_runtime_conflicts(configs)
-        # Preparation may select the task's action policy, which the recording loop applies.
         if teleop_cfg.prepare_environment is not None:
             teleop_cfg.prepare_environment(env_cfg)
 
@@ -944,8 +924,6 @@ def _record_ovxr_demos(
             args_cli,
             application_name=f"isaaclab-ovxr-record-{args_cli.task}",
             camera_feeds=selected_cameras,
-            # Selected panels already carry this configuration from launch resolution.
-            renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
         )
         try:
             env = gym.make(args_cli.task, cfg=env_cfg, sim=presentation.session.simulation_context).unwrapped

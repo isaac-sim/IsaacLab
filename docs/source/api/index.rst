@@ -178,7 +178,6 @@ The following modules are available in the ``isaaclab_ov`` extension:
 .. autosummary::
    :toctree: lab_ov
 
-   app
    assets
    cloner
    physics
