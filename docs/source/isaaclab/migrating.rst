@@ -2624,12 +2624,17 @@ The details below describe how CLI visualizer arguments resolve together with
   Standalone scripts compose any declared presets during initial configuration, then import
   ``launch_simulation`` from ``isaaclab.app``. Core launch accepts concrete configurations only.
 
-``launch_simulation`` now owns the runtime decisions previously exposed through ``scan`` and ``Scan``.
-Read physics, renderer, and visualizer choices directly from the config inside the launch context.
-Pass the same ``SimulationCfg`` (or enclosing environment config) to launch and simulation construction.
+``launch_simulation`` now yields the resolved input tree. If you passed a simulation or environment
+config and used ``as physics_cfg``, read ``sim_cfg.physics`` or ``env_cfg.sim.physics`` instead.
+A bare physics config still yields the selected physics config. Unpack a tuple in the same order
+you supplied it::
+
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as (sim_cfg, scene_cfg):
+        sim = SimulationContext(sim_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
+
 Bare physics launches no longer transfer viewer names through global settings.
-``validate_launch`` remains available for checking a configuration without starting runtimes;
-it returns the resolved configuration objects and Kit requirements instead of a ``Scan`` object.
+``validate_launch`` returns the flattened dependencies without starting any runtimes.
 
 For the full behavior of visualizer resolution with the visualizer CLI argument and visualizer configs,
 see :ref:`visualization-common-modes`.

@@ -365,7 +365,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene") -
 
 def main() -> None:
     """Run the tactile-sensor example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
+    # Contact-rich scenes need a larger GPU collision stack.
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg(gpu_collision_stack_size=2**30))
     scene_types = {"cube": CubeTactileSceneCfg, "nut": NutTactileSceneCfg, "none": TactileSensorsSceneCfg}
     scene_cfg = scene_types[args_cli.contact_object_type](num_envs=args_cli.num_envs, env_spacing=0.2)
     if args_cli.contact_object_type == "cube":
@@ -375,9 +376,7 @@ def main() -> None:
         scene_cfg.tactile_sensor.contact_object_prim_path_expr = None
         scene_cfg.tactile_sensor.debug_vis = True
 
-    with launch_simulation((sim_cfg, scene_cfg), args_cli) as physics_cfg:
-        # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
-        physics_cfg.gpu_collision_stack_size = 2**30
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
         # Set main camera

@@ -19,6 +19,7 @@ import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import BackendCfg, SimulationCfg
 
 
@@ -59,8 +60,8 @@ def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):
     monkeypatch.setattr(sim_launcher, "sys", SimpleNamespace(platform="darwin"))
     cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:0")
 
-    with sim_launcher.launch_simulation(cfg, {"device": None}):
-        assert cfg.device == "cpu"
+    with sim_launcher.launch_simulation(cfg, {"device": None}) as resolved:
+        assert resolved is cfg and resolved.device == "cpu"
 
 
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])
@@ -102,11 +103,15 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
 
 def test_physics_selector_preserves_matching_configs_and_replaces_other_selections() -> None:
     """Root and nested physics selections preserve matching settings and replace other backends or solvers."""
-    configs = sim_launcher.validate_launch(PhysicsCfg(), {"physics": "newton_vbd"})
+    with sim_launcher.launch_simulation(PhysicsCfg(), {"physics": "newton_vbd", "device": "cpu"}) as physics_cfg:
+        assert isinstance(physics_cfg, NewtonCfg)
+        assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
 
-    (physics_cfg,) = [cfg for cfg in configs if isinstance(cfg, PhysicsCfg)]
-    assert isinstance(physics_cfg, NewtonCfg)
-    assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    sim = SimulationCfg(device="cpu", physics=NewtonCfg())
+    with sim_launcher.launch_simulation((sim, scene), {"physics": "newton_vbd"}) as (resolved, resolved_scene):
+        assert resolved is sim and resolved_scene is scene
+        assert isinstance(resolved.physics.solver_cfg, VBDSolverCfg)
 
     for physics, selector, replacement in (
         (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
@@ -117,12 +122,10 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
     ):
         cfg = SimulationCfg(physics=physics, device="cpu")
         expected = (physics if replacement is None else replacement).to_dict()
-        inputs = {"sim": cfg, "aliases": (cfg.physics, cfg.physics)}
-        configs = sim_launcher.validate_launch(inputs, {"physics": selector})
-        assert inputs["aliases"][0] is inputs["aliases"][1] is cfg.physics
-        (resolved,) = [node for node in configs if isinstance(node, PhysicsCfg)]
-        assert resolved is cfg.physics
-        assert cfg.physics.to_dict() == expected
+        inputs = (cfg, cfg.physics, {"alias": cfg.physics})
+        with sim_launcher.launch_simulation(inputs, {"physics": selector}) as (sim, physics, nested):
+            assert sim is cfg and physics is nested["alias"] is sim.physics
+            assert sim.physics.to_dict() == expected
 
 
 def test_selection_rejects_negative_max_visible_envs():
@@ -138,8 +141,8 @@ def test_launch_skips_inactive_backend_settings(backend):
     backend.inactive = OVRTXRendererCfg()
     backend.class_type = "_isaaclab_missing_backend.app:Backend"
     assert sim_launcher.validate_launch(backend) == (backend,)
-    with sim_launcher.launch_simulation(backend):
-        pass
+    with sim_launcher.launch_simulation(backend) as resolved:
+        assert resolved is backend
 
 
 @pytest.mark.parametrize("value", ["viser, newton_gl", "none,viser"])

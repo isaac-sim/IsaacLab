@@ -14,7 +14,7 @@ import sys
 import warnings
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
-from typing import Any
+from typing import Any, TypeVar
 
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
@@ -43,6 +43,7 @@ from .logging_utils import apply_python_logging_level, ensure_console_handlers, 
 
 logger = logging.getLogger(__name__)
 
+_ConfigT = TypeVar("_ConfigT")
 _VIEWER_BACKENDS = {"newton": NewtonGLBackendCfg, "rerun": RerunBackendCfg, "viser": ViserBackendCfg}
 
 
@@ -215,7 +216,7 @@ def validate_launch(cfg, launcher_args: argparse.Namespace | dict | None = None)
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    configs, _ = _prepare_launch(cfg, launcher_args)
+    _, configs, _ = _prepare_launch(cfg, launcher_args)
     return configs
 
 
@@ -301,7 +302,7 @@ def _prepare_launch(cfg, launcher_args: dict):
             visited[id(node)] = map_config_children(node, visit)
         return visited[id(node)]
 
-    visit(cfg)
+    resolved = visit(cfg)
     _declare_viewers(consumers, _parse_selection(launcher_args.get("visualizer")))
 
     # Each consumer appends its dependencies to this queue. Backends are leaves.
@@ -320,14 +321,14 @@ def _prepare_launch(cfg, launcher_args: dict):
         map_config_children(node, visit)
 
     configs = tuple(consumers)
-    return configs, [prepare(nodes, configs) for prepare, nodes in dependencies.items()]
+    return resolved, configs, [prepare(nodes, configs) for prepare, nodes in dependencies.items()]
 
 
 @contextmanager
 def launch_simulation(
-    cfg,
+    cfg: _ConfigT,
     launcher_args: argparse.Namespace | dict | None = None,
-) -> Generator[PhysicsCfg | None, None, None]:
+) -> Generator[_ConfigT, None, None]:
     """Context manager that launches the appropriate simulation runtime for *cfg*.
 
     Resolves configured consumers before starting their required runtimes. Each runtime starts
@@ -335,11 +336,9 @@ def launch_simulation(
 
     Resolve viewer and physics choices on the same config used to construct the simulation::
 
-        with launch_simulation((sim_cfg, scene_cfg), args_cli):
+        with launch_simulation((sim_cfg, scene_cfg), args_cli) as (sim_cfg, scene_cfg):
             sim = SimulationContext(sim_cfg)
             scene = InteractiveScene(scene_cfg, sim)
-
-    Yields the resolved physics config when a caller needs to adjust solver settings before construction.
 
     Args:
         cfg: Concrete config tree declaring backend, renderer, and sensor requirements.
@@ -350,12 +349,16 @@ def launch_simulation(
             * ``physics``: Backend selector applied to every physics config in *cfg*. A config
               already of that backend (and, for Newton, that solver) keeps the values the caller
               set. A different backend is replaced.
+
+    Yields:
+        The resolved configuration tree. Mutable configs are updated in place. Use the yielded
+        value when a selector can replace the root itself, such as a bare physics config or a
+        tuple containing one.
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    configs, contexts = _prepare_launch(cfg, launcher_args)
+    resolved, configs, contexts = _prepare_launch(cfg, launcher_args)
     sim_cfg = next((node for node in configs if isinstance(node, SimulationCfg)), None)
-    physics_cfg = next((node for node in configs if isinstance(node, PhysicsCfg)), None)
 
     python_logging_level = resolve_python_logging_level(launcher_args)
     apply_python_logging_level(python_logging_level)
@@ -391,7 +394,7 @@ def launch_simulation(
             stack.enter_context(context)
         previous_context = SimulationContext.instance()
         try:
-            yield physics_cfg
+            yield resolved
         finally:
             context = SimulationContext.instance()
             if context is not None and context is not previous_context:

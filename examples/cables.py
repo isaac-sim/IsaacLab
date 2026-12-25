@@ -36,6 +36,8 @@ if args_cli.num_cables < 1:
 if args_cli.num_segments < 2:
     parser.error("--num_segments must be at least 2.")
 
+from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
+
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, CableObjectCfg
 from isaaclab.cloner import CloneCfg
@@ -126,11 +128,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene, max
 
 def main() -> None:
     """Launch and run the cable pile example."""
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01)
+    physics = NewtonCfg(solver_cfg=VBDSolverCfg(iterations=20), num_substeps=8)
+    sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=physics)
     scene_cfg = CablesSceneCfg(num_envs=1, env_spacing=0.0)
-    with launch_simulation((sim_cfg, scene_cfg), args_cli) as physics_cfg:
-        physics_cfg.solver_cfg.iterations = 20
-        physics_cfg.num_substeps = 8
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(2.0, 2.0, 1.0), target=(0.0, 0.0, 0.25))
 

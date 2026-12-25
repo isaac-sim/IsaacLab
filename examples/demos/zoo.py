@@ -184,20 +184,13 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: InteractiveScene) -> 
 def main() -> None:
     """Launch the robot zoo showcase."""
     torch.manual_seed(42)
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005)
+    solver = MJWarpSolverCfg(
+        integrator="implicitfast", njmax=300, nconmax=200, ls_iterations=40,
+        cone="elliptic", impratio=10.0, ccd_iterations=50,
+    )  # fmt: skip
+    sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=NewtonCfg(solver_cfg=solver, num_substeps=2))
     scene_cfg = ZooSceneCfg(num_envs=args_cli.num_envs, env_spacing=6.0)
-    with launch_simulation((sim_cfg, scene_cfg), args_cli) as physics_cfg:
-        if isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
-            physics_cfg.solver_cfg.integrator = "implicitfast"
-            physics_cfg.solver_cfg.njmax = 300
-            physics_cfg.solver_cfg.nconmax = 200
-            physics_cfg.solver_cfg.ls_iterations = 40
-            physics_cfg.solver_cfg.cone = "elliptic"
-            physics_cfg.solver_cfg.impratio = 10.0
-            physics_cfg.solver_cfg.ccd_iterations = 50
-            physics_cfg.num_substeps = 2
-            physics_cfg.debug_mode = False
-
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         camera_scale = math.ceil(math.sqrt(args_cli.num_envs))
         sim.set_camera_view(eye=(6.0 * camera_scale, -7.5 * camera_scale, 4.5 * camera_scale), target=(0.0, 0.0, 0.7))

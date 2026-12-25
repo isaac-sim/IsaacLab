@@ -583,7 +583,7 @@ def main() -> None:
     parser.add_argument("--num_envs", type=int, default=1, help="Independent boards simulated in parallel.")
     parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
     parser.add_argument(
-        "--physics", default="newton_mjwarp", choices=["newton_mjwarp", "newton_steel"], help="Physics backend."
+        "--physics", dest="solver", default="newton_mjwarp", choices=["newton_mjwarp", "newton_steel"], help="Solver."
     )
     add_launcher_args(parser)
     args = parser.parse_args()
@@ -592,13 +592,11 @@ def main() -> None:
     if args.max_steps == 0 or args.max_steps < -1:
         parser.error("max_steps must be positive or -1.")
     cfg = NistEnvCfg(scene=NistSceneCfg(num_envs=args.num_envs))
-    if args.physics == "newton_steel":
+    if args.solver == "newton_steel":
         cfg.sim.physics.solver_cfg = SteelSolverCfg(articulation_constraint_max=512, free_body_constraint_max=4096)
     cfg.sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
     print("Assets:", ", ".join(part.name for part in cfg.assemblies), flush=True)
-    # Physics is selected above; preserve the demo's tuned solver and collision settings.
-    with launch_simulation(cfg=cfg, launcher_args=vars(args) | {"physics": None}) as physics:
-        cfg.sim.physics = physics
+    with launch_simulation(cfg, args):
         env = ManagerBasedRLEnv(cfg)
         policy = torch.jit.load(
             retrieve_file_path(f"{ISAACLAB_NUCLEUS_DIR}/PretrainedCheckpoints/rsl_rl/demo-alphaNIST.pt"),
