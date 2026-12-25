@@ -140,8 +140,9 @@ def test_particle_surface_renderer_stages_latest_mesh_and_hides_empty_surface(mo
     assert renderer.update() == 0
     visualizer.step(0.1)
     assert viewer.logged_mesh[3]["hidden"]
-    assert viewer.logged_mesh[1].shape[0] == 0
-    assert viewer.logged_mesh[2].shape[0] == 0
+    # Newton GL requires valid vertex and index buffers even for hidden meshes.
+    assert len(viewer.logged_mesh[1]) >= 3
+    assert len(viewer.logged_mesh[2]) >= 3
 
 
 def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytest.MonkeyPatch):
@@ -190,8 +191,12 @@ def test_newton_visualizer_draws_one_surface_per_mpm_material(monkeypatch: pytes
     visualizer = _make_newton_visualizer(viewer, provider)
     visualizer.backend.model.world_count, visualizer.backend.model.device = 2, "cpu"
 
-    visualizer._log_particle_surfaces()
-    visualizer._log_particle_surfaces()
+    with pytest.raises(ValueError, match="visual_surface"):
+        visualizer.step(0.1)
+    assert viewer.show_particles
+    del materials["particles"]
+    visualizer.step(0.1)
+    visualizer.step(0.1)
 
     assert len(renderers) == 2 and [renderer.updates for renderer in renderers] == [2, 2]
     assert renderers[0].surface["voxel_size"] == 0.05 and renderers[0].surface["world_count"] == 2
@@ -226,17 +231,22 @@ def test_particle_surface_renderer_reconstructs_only_the_masked_particles():
     )
     surface = Mock(world_count=1)
     surface.extract.return_value.to_arrays.return_value = (None, None, None)
-    renderer = ParticleSurfaceRenderer(
-        [visualizer],
-        surface,
-        path="/sand",
-        color=(0.5, 0.5, 0.5),
-        opacity=1.0,
-        use_cuda_graph=False,
-        backend_manager=backend_manager,
-        particle_mask=wp.array([True, False, True, True], dtype=wp.bool, device=device),
-    )
 
+    def make_renderer(mask):
+        return ParticleSurfaceRenderer(
+            [visualizer],
+            surface,
+            path="/sand",
+            color=(0.5, 0.5, 0.5),
+            opacity=1.0,
+            use_cuda_graph=False,
+            backend_manager=backend_manager,
+            particle_mask=wp.array(mask, dtype=wp.bool, device=device),
+        )
+
+    with pytest.raises(ValueError, match="particle_mask"):
+        make_renderer([True])
+    renderer = make_renderer([True, False, True, True])
     renderer.update()
     np.testing.assert_array_equal(surface.extract.call_args.kwargs["particle_flags"].numpy(), [1, 0, 0, 1])
     # the model's flags are read again on every update

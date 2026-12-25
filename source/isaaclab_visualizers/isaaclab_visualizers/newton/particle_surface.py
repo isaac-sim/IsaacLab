@@ -68,6 +68,7 @@ class ParticleSurfaceRenderer:
 
         Raises:
             RuntimeError: If no Newton GL or RTX visualizer is active.
+            ValueError: If the mask does not have one entry per model particle.
         """
         self._visualizers = tuple(
             visualizer for visualizer in visualizers if isinstance(visualizer, NewtonGLVisualizer)
@@ -82,15 +83,18 @@ class ParticleSurfaceRenderer:
         self._model = backend_manager.backend.model
         self._state = backend_manager.backend.state_0
         self._surface = surface
+        if particle_mask is not None and particle_mask.shape != self._model.particle_flags.shape:
+            raise ValueError("particle_mask must have one entry per model particle.")
         self._particle_mask = particle_mask
         self._masked_flags = None if particle_mask is None else wp.zeros_like(self._model.particle_flags)
         self._path = path
         self._color = color
         self._opacity = opacity
         self._roughness = roughness
-        self._empty_points = wp.empty(0, dtype=wp.vec3, device=self._model.device)
-        self._empty_indices = wp.empty(0, dtype=wp.int32, device=self._model.device)
-        self._empty_normals = wp.empty(0, dtype=wp.vec3, device=self._model.device)
+        # Newton GL uploads the buffers even for hidden meshes, so use a degenerate triangle.
+        self._empty_points = wp.zeros(3, dtype=wp.vec3, device=self._model.device)
+        self._empty_indices = wp.array([0, 1, 2], dtype=wp.int32, device=self._model.device)
+        self._empty_normals = wp.zeros(3, dtype=wp.vec3, device=self._model.device)
         self._surface_mesh = None
         self._surface_graph = None
         if use_cuda_graph and self._model.device.is_cuda:

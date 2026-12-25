@@ -89,7 +89,6 @@ def spawn_mpm_particles(
     material = UsdShade.Material.Define(stage, f"{prim_path}{_PHYSICS_MATERIAL_SUFFIX}")
     _author_mpm_material(material.GetPrim(), cfg.material)
     UsdShade.MaterialBindingAPI.Apply(points_prim).Bind(material, materialPurpose="physics")
-    # A material drawn as a surface has no particle cloud; its asset reconstructs the surface.
     if cfg.visible and cfg.visual_surface is None:
         visual_path = f"{prim_path}/Particles"
         visual_points = UsdGeom.Points.Define(stage, visual_path)
