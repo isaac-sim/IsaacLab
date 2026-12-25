@@ -26,7 +26,6 @@ tactile sensing with the GelSight finger setup.
 import argparse
 import math
 import os
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -376,7 +375,7 @@ def main() -> None:
         scene_cfg.tactile_sensor.contact_object_prim_path_expr = None
         scene_cfg.tactile_sensor.debug_vis = True
 
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as physics_cfg:
         # Note: We set the gpu_collision_stack_size to prevent buffer overflow in contact-rich environments.
         physics_cfg.gpu_collision_stack_size = 2**30
         sim = sim_utils.SimulationContext(sim_cfg)

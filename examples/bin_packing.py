@@ -35,7 +35,6 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack, closing
 from functools import partial
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -414,7 +413,7 @@ def main():
     """
     sim_cfg = sim_utils.SimulationCfg(dt=0.005)
     scene_cfg = BinPackingSceneCfg(num_envs=args_cli.num_envs, env_spacing=1.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view((4.0, 0.0, 4.0), (0.0, 0.0, 0.0))

@@ -15,7 +15,6 @@ across all rows.
 
 import argparse
 from pathlib import Path
-from types import SimpleNamespace
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -144,7 +143,7 @@ def main() -> None:
     )
     sim_cfg = sim_utils.SimulationCfg(dt=1.0 / 120.0, physics=physics_cfg)
     scene_cfg = DominoSceneCfg(num_envs=1, env_spacing=1.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=(0.0, -18.0, 15.0), target=(0.0, 0.0, 0.0))
         _scene = InteractiveScene(scene_cfg, sim)

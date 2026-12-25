@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from types import SimpleNamespace
 
 import isaaclab.sim as sim_utils
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -138,7 +137,7 @@ def main() -> None:
 
     scene_cfg.num_envs = args_cli.num_envs
     sim_cfg = sim_utils.SimulationCfg(dt=args_cli.sim_dt)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[6.0, 6.0, 4.0], target=[0.0, 0.0, 0.5])
         scene = instantiate(scene_cfg, sim)

@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import os
 import warnings
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -504,7 +503,7 @@ def main() -> None:
     sim_cfg = make_sim_cfg()
     scene_cfg = PpispCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=args_cli.env_spacing)
     scene_cfg.input_scene.spawn = sim_utils.UsdFileCfg(usd_path=args_cli.input_scene)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         from isaaclab_ppisp._demo_utils import find_ppisp_camera_bindings
 
         from pxr import Usd

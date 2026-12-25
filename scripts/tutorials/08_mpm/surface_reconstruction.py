@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import logging
 import math
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -532,7 +531,7 @@ def main() -> None:
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     points, velocities, blob_particle_count = create_fluid_points()
     scene_cfg = create_scene_cfg(points, velocities)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)

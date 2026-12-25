@@ -25,7 +25,6 @@ This script demonstrates how to work with the deformable object and interact wit
 """Parse CLI first so we can decide whether to launch Isaac Sim Kit."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -179,7 +178,7 @@ def main():
     """Main function."""
     sim_cfg = sim_utils.SimulationCfg(dt=0.01)
     scene_cfg = DeformableSceneCfg(num_envs=4, env_spacing=0.5)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as physics_cfg:
         if args_cli.backend == "newton_vbd":
             physics_cfg.solver_cfg.iterations = 10
             physics_cfg.num_substeps = 4

@@ -16,7 +16,6 @@
 
 import argparse
 from contextlib import closing
-from types import SimpleNamespace
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import clone
@@ -170,7 +169,7 @@ def main():
     sim_cfg = sim_utils.SimulationCfg()
     scene_cfg = design_scene()
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = SimulationContext(sim_cfg)
         # Set main camera

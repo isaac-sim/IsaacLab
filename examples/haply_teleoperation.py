@@ -17,7 +17,6 @@ Prerequisites:
 
 import argparse
 import math
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import torch
@@ -334,7 +333,7 @@ def main() -> None:
     """Set up and run the Haply teleoperation example."""
     sim_cfg = sim_utils.SimulationCfg(dt=1 / 200)
     scene_cfg = FrankaHaplySceneCfg(num_envs=1, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
 
         # set the simulation view

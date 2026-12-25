@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import math
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -187,7 +186,7 @@ def main() -> None:
     torch.manual_seed(42)
     sim_cfg = sim_utils.SimulationCfg(dt=0.005)
     scene_cfg = ZooSceneCfg(num_envs=args_cli.num_envs, env_spacing=6.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli) as physics_cfg:
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as physics_cfg:
         if isinstance(physics_cfg, NewtonCfg) and isinstance(physics_cfg.solver_cfg, MJWarpSolverCfg):
             physics_cfg.solver_cfg.integrator = "implicitfast"
             physics_cfg.solver_cfg.njmax = 300

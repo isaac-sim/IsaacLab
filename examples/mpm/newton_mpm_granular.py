@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import math
-from types import SimpleNamespace
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
@@ -205,7 +204,7 @@ def main() -> None:
     """Launch and run the Isaac Lab MPM granular example."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
         from isaaclab.scene import InteractiveScene
 

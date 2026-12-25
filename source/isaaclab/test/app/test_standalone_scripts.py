@@ -132,12 +132,13 @@ import sys
 import isaaclab.app
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
+from isaaclab.utils.configclass import walk_config
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_tasks.utils.hydra import collect_presets
 
 def check_launch(cfg, args):
     assert not collect_presets(cfg), "Preset composition must finish before core launch"
-    simulation = cfg if isinstance(cfg, SimulationCfg) else cfg.sim
+    simulation, = (node for _, node in walk_config(cfg) if isinstance(node, SimulationCfg))
     shared = simulation.visualizer_cfgs
     if isinstance(shared, list):
         shared, = shared

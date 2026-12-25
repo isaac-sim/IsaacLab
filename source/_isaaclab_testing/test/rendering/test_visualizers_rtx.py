@@ -93,7 +93,7 @@ def test_newton_rtx_mpm_points_follow_world_state():
         ],
     )
     scene_cfg = ParticleSceneCfg(num_envs=1, env_spacing=0.0)
-    with launch_simulation(SimpleNamespace(sim=cfg, scene=scene_cfg), {"visualizer": ["newton"]}):
+    with launch_simulation((cfg, scene_cfg), {"visualizer": ["newton"]}):
         sim = SimulationContext(cfg)
         scene = instantiate(scene_cfg, sim)
         sim.reset()

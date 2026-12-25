@@ -7,7 +7,6 @@
 
 import argparse
 from contextlib import closing
-from types import SimpleNamespace
 
 import torch
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
@@ -148,7 +147,7 @@ def main() -> None:
     )
     scene_cfg = ConveyorSceneCfg(num_envs=1, env_spacing=1.0)
     with (
-        launch_simulation(SimpleNamespace(sim=cfg, scene=scene_cfg), args),
+        launch_simulation((cfg, scene_cfg), args),
         sim_utils.build_simulation_context(sim_cfg=cfg) as sim,
     ):
         sim.set_camera_view(eye=(1.1, -0.9, 0.65), target=(0.0, 0.0, 0.06))

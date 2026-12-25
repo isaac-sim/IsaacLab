@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from functools import partial
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
@@ -308,7 +307,7 @@ def main() -> None:
     """Launch the two-way rigid-MPM coupling example."""
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         from isaaclab.scene import InteractiveScene
 
         sim = sim_utils.SimulationContext(sim_cfg)

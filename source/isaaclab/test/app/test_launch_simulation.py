@@ -247,14 +247,19 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
             assert producer.window.size == (128, 96)
 
 
-@pytest.mark.parametrize("visualizers", [[], ["newton"]])
-def test_legacy_recording_reuses_the_display_producer(visualizers):
-    """Display and multiple legacy recorders create one producer when none was configured."""
-    cfg = types.SimpleNamespace(
-        sim=SimulationCfg(device="cpu", physics=NewtonCfg()),
-        video_recorders=[VideoRecorderCfg(source="viz:newton"), VideoRecorderCfg(source="viz:newton")],
-    )
-    args = {"visualizer": visualizers}
-    with launch_simulation(cfg, args):
-        assert len(cfg.sim.visualizer_cfgs) == 1
-        assert cfg.sim.visualizer_cfgs[0].headless == (not visualizers)
+@pytest.mark.parametrize("visualizers, rtx", [([], False), (["newton"], False), ([], True)])
+def test_legacy_recording_reuses_the_display_producer(visualizers, rtx):
+    """Recorders following the scene share one producer, including its headless RTX camera."""
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    sim = SimulationCfg(device="cpu", physics=NewtonCfg())
+    if rtx:
+        sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
+    recorders = [VideoRecorderCfg(source="viz:newton") for _ in range(2)]
+    configs = sim_launcher.validate_launch((scene, sim, recorders), {"visualizer": visualizers})
+    (viewer,) = sim.visualizer_cfgs
+    assert viewer.headless == (not visualizers)
+    assert any(node is viewer.backend for node in configs)
+    if rtx:
+        (camera,) = [node for node in configs if isinstance(node, CameraCfg)]
+        assert camera is scene.viewer_camera_0_rtx
+        assert any(node is camera.renderer_cfg for node in configs)
