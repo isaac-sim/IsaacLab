@@ -35,8 +35,8 @@ class InteractiveSceneData:
 
     - ``root_link_pose_w``, ``default_root_pose``: ``wp.transformf`` per world, in the world frame and in the
       frame of the world's environment origin respectively;
-    - ``root_com_vel_w``, ``default_root_vel``: ``wp.spatial_vectorf`` per world, linear [m/s] then angular
-      [rad/s], in the world frame;
+    - ``root_link_vel_w``, ``root_com_vel_w``, ``default_root_vel``: ``wp.spatial_vectorf`` per world, linear [m/s]
+      then angular [rad/s], in the world frame;
     - ``body_link_pose_w``: ``wp.transformf`` per world and body, in the world frame.
 
     Rigid objects spawned with several mesh variants also provide ``mesh_variant_ids`` on Newton: the variant of each
@@ -46,11 +46,15 @@ class InteractiveSceneData:
     Articulations provide ``body_com_vel_w`` (a world-frame ``wp.spatial_vectorf`` per world and body, linear [m/s]
     then angular [rad/s]). They also provide ``joint_pos``, ``joint_vel``, ``joint_acc`` [rad/s^2 or m/s^2],
     ``default_joint_pos``, ``default_joint_vel``, ``joint_pos_target``, ``joint_effort_target``,
-    ``applied_effort`` [N·m or N], ``joint_vel_limits`` (the solver's), ``soft_joint_vel_limits``, and
-    ``soft_joint_pos_limits`` (``wp.vec2f``), per world and joint. The ``scene`` entity provides ``env_origins`` [m]
-    and ``gravity_w`` (``wp.vec3f``, with magnitude) [m/s^2] per world. With a generated terrain, it also provides
-    ``level_origins`` [m] per world and terrain level: the origins of the world's terrain type at each level, which
-    events may move ``env_origins`` between.
+    ``applied_effort`` [N·m or N], ``joint_vel_limits`` (the solver's), ``soft_joint_vel_limits``,
+    ``joint_pos_limits`` and ``soft_joint_pos_limits`` (``wp.vec2f``), per world and joint.
+
+    The ``scene`` entity has ``env_origins`` [m] and ``gravity_w`` (``wp.vec3f``, with magnitude) [m/s^2] per world.
+    With a generated terrain, it also provides ``level_origins`` [m] per world and terrain level, between which
+    events may move ``env_origins``.
+
+    Deformable objects, such as Newton MPM media, provide writable ``nodal_pos_w`` [m] and ``nodal_vel_w`` [m/s] in
+    the world frame (``wp.vec3f`` per world and node, or MPM particle).
 
     Contact sensors provide ``net_forces_w`` [N] and their histories ``net_forces_w_history`` and
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
@@ -68,9 +72,9 @@ class InteractiveSceneData:
     pixel column, and channel, with the dimensions ``height``, ``width``, and ``<data type>_channels``. The
     environment renders them once per control step, after the physics. Their fields are read-only.
 
-    Events and actions write fields in place, and :meth:`commit` passes the writes to the joint and root state of the
-    masked worlds to the simulation through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own
-    data as input, and then invalidates what each asset derives from them, once. The default state, the joint
+    Events and actions write fields in place. :meth:`commit` applies joint, root and nodal state in the masked
+    worlds through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own data as input, and
+    invalidates derived data once per asset. The default state, the joint
     targets, and ``env_origins`` are plain buffers that need no commit. A commit of ``gravity_w`` sets the gravity of
     the masked worlds; on backends with one gravity for the scene, such as OvPhysX, it sets every world's to that of
     the first masked world. Derived and sensor fields are read-only.
@@ -85,8 +89,10 @@ class InteractiveSceneData:
         # scene writes, such as OvPhysX, write between the graphs. Newton actuators that it cannot capture, such as
         # networks loaded from Torch checkpoints, run on the host: the physics, which steps them, and the scene reset,
         # which resets them, then run between the graphs. The scene reset also resets the cameras' renderers.
+        # Newton retains live solver views even when a reset, such as single-world MPM, runs eagerly.
+        self._is_newton = scene.physics_backend == "newton"
         self.writes_capturable = sim.backend_manager.supports_write_capture()
-        actuators = sim.backend_manager.backend.actuators if self.writes_capturable else None
+        actuators = sim.backend_manager.backend.actuators if self._is_newton else None
         self.actuators_capturable = actuators is None or actuators.is_all_graphable
         self.reset_capturable = (
             self.actuators_capturable
@@ -131,11 +137,16 @@ class InteractiveSceneData:
         for name, asset in assets.items():
             reads = _ARTICULATION_READS if name in scene.articulations else _ROOT_READS
             views = {field: read(asset) for field, read in reads.items()}
-            if not self.writes_capturable:
-                self._reads[name] = reads
+            # These fields require a gather even on Newton. Bind and refresh only those the task uses.
+            self._reads[name] = {"root_link_vel_w": lambda asset: asset.data.root_link_vel_w}
+            if not self._is_newton:
+                self._reads[name].update(reads)
             fields = {
                 "root_link_pose_w": FieldSchema((), wp.transformf, writable=True),
                 "root_com_vel_w": FieldSchema((), wp.spatial_vectorf, writable=True),
+                "root_link_vel_w": FieldSchema(
+                    (), wp.spatial_vectorf, derived_from=("root_link_pose_w", "root_com_vel_w")
+                ),
                 "default_root_pose": FieldSchema((), wp.transformf, writable=True),
                 "default_root_vel": FieldSchema((), wp.spatial_vectorf, writable=True),
                 # Forward kinematics computes it from the root and joint state.
@@ -185,7 +196,8 @@ class InteractiveSceneData:
                     ),
                     FieldSchema(("joints",), writable=True),
                 )
-                fields["soft_joint_pos_limits"] = FieldSchema(("joints",), wp.vec2f)
+                self._reads[name]["joint_pos_limits"] = lambda asset: asset.data.joint_pos_limits
+                fields["joint_pos_limits"] = fields["soft_joint_pos_limits"] = FieldSchema(("joints",), wp.vec2f)
                 fields["body_com_vel_w"] = FieldSchema(("bodies",), wp.spatial_vectorf)
                 names["joints"] = tuple(asset.joint_names)
                 state |= {
@@ -197,7 +209,7 @@ class InteractiveSceneData:
                     ),
                 }
 
-            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and self.writes_capturable:
+            if name in scene.rigid_objects and asset.num_mesh_variants > 1 and self._is_newton:
                 views["mesh_variant_ids"] = asset.mesh_variant_ids
                 fields["mesh_variant_ids"] = FieldSchema((), wp.int32, writable=True)
                 # Every world selects, those outside the mask variant -1, which Newton leaves unchanged.
@@ -212,6 +224,22 @@ class InteractiveSceneData:
             self._writers |= {FieldSelector(name, field): writer for field, writer in state.items()}
             entities[name] = EntitySchema(names=names, fields=fields)
             self._views[name] = views
+
+        # Deformable objects, such as MPM media, gather their nodes from the simulation on every backend, so
+        # :meth:`refresh` reads their bound views.
+        self._deformables = frozenset(scene.deformable_objects)
+        for name, asset in scene.deformable_objects.items():
+            self._reads[name] = dict(_NODAL_READS)
+            entities[name] = EntitySchema(
+                names={"nodes": tuple(map(str, range(asset.max_sim_vertices_per_body)))},
+                fields=dict.fromkeys(_NODAL_READS, FieldSchema(("nodes",), wp.vec3f, writable=True)),
+            )
+            self._views[name] = {field: read(asset) for field, read in _NODAL_READS.items()}
+            for field, writer in (
+                ("nodal_pos_w", asset.write_nodal_pos_to_sim_mask),
+                ("nodal_vel_w", asset.write_nodal_velocity_to_sim_mask),
+            ):
+                self._writers[FieldSelector(name, field)] = functools.partial(writer, self._views[name][field])
 
         for name, sensor in scene.sensors.items():
             if isinstance(sensor, BaseJointWrenchSensor):
@@ -306,7 +334,7 @@ class InteractiveSceneData:
             scene_names["terrain_levels"] = tuple(map(str, range(levels.shape[1])))
         if assets:
             scene_fields["gravity_w"] = FieldSchema((), wp.vec3f, writable=True)
-            if self.writes_capturable:
+            if self._is_newton:
                 # The asset data holds Newton's own gravity of every world.
                 gravity = next(iter(assets.values())).data.GRAVITY_VEC_W
             else:
@@ -324,7 +352,10 @@ class InteractiveSceneData:
         current."""
         read = self._reads.get(entity, {}).get(field)
         if read is not None:
-            self._refreshes[entity, field] = functools.partial(read, self._assets[entity])
+            refresh = functools.partial(read, self.scene[entity])
+            self._refreshes[entity, field] = refresh
+            if field not in self._views[entity]:
+                self._views[entity][field] = refresh()
         return self._views[entity][field]
 
     def entity(self, name: str) -> Any:
@@ -362,8 +393,12 @@ class InteractiveSceneData:
         return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
-        """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to
-        capture in a CUDA graph on Newton."""
+        """Apply the masked writes and recompute body poses.
+
+        CUDA graphs can record this operation when ``schema.capturable_commit`` is true. Single-world Newton
+        MPM commits eagerly, even when the physics step can be captured. A reset state generator always
+        runs its first roll eagerly.
+        """
         written = [selector for selector in fields if selector in self._writers]
         for selector in written:
             self._writers[selector](mask)
@@ -376,7 +411,7 @@ class InteractiveSceneData:
         """Set the gravity of the masked worlds, which Newton's view already holds. Where the scene has one gravity,
         as on OvPhysX, it becomes that of the first masked world, which every world's view then holds."""
         manager = self.sim.backend_manager
-        if self.schema.capturable_commit:
+        if self._is_newton:
             from newton import ModelFlags  # noqa: PLC0415
 
             manager.add_model_change(ModelFlags.MODEL_PROPERTIES)
@@ -391,6 +426,10 @@ class InteractiveSceneData:
         """Reset the assets and sensors of the masked worlds, such as actuator delays, external wrenches, and contact
         histories, before reset events write their state."""
         self.scene.reset(env_mask=mask)
+        # Deformable objects restore their default nodes, which the reset events then read or write over.
+        for (entity, _), read in self._refreshes.items():
+            if entity in self._deformables:
+                read()
 
     def simulate(self, before_physics: Callable[[], None] | None = None) -> None:
         """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
@@ -423,6 +462,10 @@ class InteractiveSceneData:
 
 # Reads of the asset data that views show, which refresh it where the asset reads its data from the simulation when
 # it is read, as on OvPhysX.
+_NODAL_READS: dict[str, Callable[[Any], ProxyArray]] = {
+    "nodal_pos_w": lambda asset: asset.data.nodal_pos_w,
+    "nodal_vel_w": lambda asset: asset.data.nodal_vel_w,
+}
 _ROOT_READS: dict[str, Callable[[Any], ProxyArray]] = {
     "root_link_pose_w": lambda asset: asset.data.root_link_pose_w,
     "root_com_vel_w": lambda asset: asset.data.root_com_vel_w,
