@@ -69,18 +69,32 @@ def test_checkout_command_rejects_wheel_installation(tmp_path, monkeypatch, caps
     format_command.assert_not_called()
 
 
-def test_python_subcommands_propagate_failures():
-    """Python-based CLI subcommands must propagate failures from their child process."""
-    with mock.patch.object(misc, "run_python_command") as run_python_command:
-        misc.command_new(["--help"])
-        misc.command_test(["-q"])
-        misc.command_run_docker(["--help"])
-
-    assert run_python_command.call_args_list == [
-        mock.call(misc.ISAACLAB_ROOT / "tools" / "template" / "cli.py", ["--help"], check=True),
-        mock.call("-m", ["pytest", str(misc.ISAACLAB_ROOT / "tools"), "-q"], check=True),
-        mock.call(misc.ISAACLAB_ROOT / "docker" / "container.py", ["--help"], check=True),
-    ]
+def test_python_preserves_argv_working_directory_and_exit_status(tmp_path):
+    """An old simulator installation cannot intercept Python commands."""
+    linked = tmp_path / "_isaac_sim"
+    linked.mkdir()
+    (linked / ".isaaclab_source_build").touch()
+    (linked / "python.sh").write_text("#!/bin/sh\nexit 42\n")
+    (linked / "python.sh").chmod(0o755)
+    (linked / "python.bat").write_text("@exit /b 42\n")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import isaaclab.paths, pathlib; isaaclab.paths.ISAACLAB_ROOT = pathlib.Path.cwd(); "
+            "from isaaclab.cli import cli; cli()",
+            "-p",
+            "-c",
+            "import os, sys; print(sys.executable, os.getcwd(), sys.argv[1], sep=chr(10)); sys.exit(7)",
+            "a & b",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 7, result.stderr
+    assert result.stdout.splitlines() == [sys.executable, str(tmp_path), "a & b"]
 
 
 def test_build_docs_runs_sphinx_with_the_uv_dev_extra(tmp_path, monkeypatch):

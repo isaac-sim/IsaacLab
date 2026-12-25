@@ -12,10 +12,7 @@ from unittest import mock
 
 import pytest
 
-from isaaclab.cli.utils import (
-    run_command,
-    run_python_command,
-)
+from isaaclab.cli.utils import run_python_command
 
 pytestmark = pytest.mark.unit
 
@@ -23,7 +20,6 @@ pytestmark = pytest.mark.unit
 def test_run_python_command_preloads_system_libgomp_path_on_aarch64():
     """Python subprocesses on aarch64 preload the system libgomp ahead of existing entries."""
     with (
-        mock.patch("isaaclab.cli.utils.extract_python_exe", return_value=sys.executable),
         mock.patch("isaaclab.cli.utils.platform.system", return_value="Linux"),
         mock.patch("isaaclab.cli.utils.platform.machine", return_value="aarch64"),
         mock.patch("isaaclab.cli.utils.glob.glob", return_value=["/lib/aarch64-linux-gnu/libgomp.so.1"]),
@@ -32,39 +28,16 @@ def test_run_python_command_preloads_system_libgomp_path_on_aarch64():
     ):
         run_python_command("train.py", [])
 
+    assert run.call_args.args[0][0] == sys.executable
     assert run.call_args.kwargs["env"]["LD_PRELOAD"] == "/lib/aarch64-linux-gnu/libgomp.so.1:libcarb.env.shim.so"
 
 
 @pytest.mark.parametrize(
-    ("cmd", "expected"),
-    [
-        (["build.bat", "--release"], 'cmd.exe /s /c "build.bat --release"'),
-        (
-            ["C:\\Isaac Sim\\python.bat", "-c", "import sys; print(sys.version_info.major)"],
-            'cmd.exe /s /c ""C:\\Isaac Sim\\python.bat" -c "import sys; print(sys.version_info.major)""',
-        ),
-        (
-            ["python.bat", "-m", "pip", "install", "setuptools<82.0.0"],
-            'cmd.exe /s /c "python.bat -m pip install setuptools^<82.0.0"',
-        ),
-        (["python.bat", "-c", 'print("a|b")'], 'cmd.exe /s /c "python.bat -c "print(""a|b"")""'),
-    ],
+    "option", ["--install", "--conda", "--uv", "--isaacsim_source", "--sim", "-s", "--editor --isaac_path old"]
 )
-def test_run_command_passes_batch_command_line_unchanged_on_windows(cmd, expected):
-    """Batch calls reach subprocess as one cmd.exe line, so arguments are not re-quoted and split."""
-    with (
-        mock.patch("isaaclab.cli.utils.is_windows", return_value=True),
-        mock.patch("isaaclab.cli.utils.subprocess.run") as run,
-    ):
-        run_command(cmd)
-
-    assert run.call_args.args[0] == expected
-
-
-@pytest.mark.parametrize("option", ["--install", "--conda", "--uv", "--isaacsim_source", "--sim"])
 def test_removed_options_fail(option: str) -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "isaaclab", option],
+        [sys.executable, "-m", "isaaclab", *option.split()],
         capture_output=True,
         text=True,
         check=False,

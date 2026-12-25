@@ -10,42 +10,14 @@ import os
 import shutil
 from pathlib import Path
 
-from ..utils import (
-    ISAACLAB_ROOT,
-    print_error,
-    print_info,
-    run_command,
-    run_python_command,
-)
+from ..utils import ISAACLAB_ROOT, print_error, print_info, run_command
 
 
-def command_new(new_args: list[str]) -> None:
-    """Create a new external project or internal task from template (-n).
-
-    Args:
-        new_args: Arguments forwarded to the template generator CLI.
-    """
-
-    print_info("Running template generator...")
-    cli_script = ISAACLAB_ROOT / "tools" / "template" / "cli.py"
-    run_python_command(cli_script, new_args, check=True)
-
-
-def command_test(test_args: list[str]) -> None:
-    """Run pytest for Isaac Lab tests (-t).
-
-    Args:
-        test_args: Additional pytest arguments.
-    """
-    run_python_command("-m", ["pytest", str(ISAACLAB_ROOT / "tools")] + test_args, check=True)
-
-
-def command_editor(editor_args: list[str], project_dir: Path | None = None) -> None:
+def command_editor(editor_args: list[str]) -> None:
     """Generate editor settings and import paths for a workspace.
 
     Args:
         editor_args: Editor setup command arguments.
-        project_dir: Workspace root. Defaults to the current directory.
     """
     parser = argparse.ArgumentParser(prog="isaaclab --editor", description="Set up editor paths and settings.")
     parser.add_argument("--verbose", action="store_true", help="Print the generated import paths.")
@@ -54,7 +26,7 @@ def command_editor(editor_args: list[str], project_dir: Path | None = None) -> N
     from ...utils.editor import setup_editor
 
     print_info("Setting up editor paths and settings...")
-    setup_editor(project_dir or Path.cwd(), verbose=args.verbose)
+    setup_editor(Path.cwd(), verbose=args.verbose)
 
 
 def command_build_docs(multi_version: bool = False) -> None:
@@ -114,14 +86,3 @@ def command_build_docs(multi_version: bool = False) -> None:
     index_path = out_dir / "index.html"
     print_info(f"Documentation built at {index_path}")
     print_info(f"Open {index_path} in a browser.")
-
-
-def command_run_docker(args: list[str]) -> None:
-    """Run the docker container helper script (docker/container.py).
-
-    Args:
-        args: Arguments forwarded to ``docker/container.py``.
-    """
-    script_path = ISAACLAB_ROOT / "docker" / "container.py"
-    print_info(f"Running docker utility script from: {script_path}")
-    run_python_command(script_path, args, check=True)

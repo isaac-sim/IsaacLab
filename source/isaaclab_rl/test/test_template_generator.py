@@ -468,8 +468,9 @@ def test_editor_setup_combines_local_and_installed_paths(tmp_path, monkeypatch):
 
     monkeypatch.setattr(editor_utils, "find_isaaclab_package_paths", lambda: [installed_root])
 
-    extra_paths = editor_utils.build_extra_paths(project_dir)
-    editor_utils.write_pyright_config(project_dir, extra_paths)
+    with pytest.raises(TypeError):
+        editor_utils.setup_editor(project_dir, tmp_path / "old_sim")
+    editor_utils.setup_editor(project_dir)
     config = json.loads((project_dir / "pyrightconfig.json").read_text())
 
     assert config["extends"] == "./pyproject.toml"
