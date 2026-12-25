@@ -16,13 +16,10 @@ import warp as wp
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
-parser = argparse.ArgumentParser(
-    conflict_handler="resolve", description="Keyboard control for Isaac Lab Pick and Place."
-)
+parser = argparse.ArgumentParser(description="Keyboard control for Isaac Lab Pick and Place.")
 parser.add_argument("--num_envs", type=int, default=32, help="Number of environments to spawn.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-add_launcher_args(parser)
-parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl", "newton_rtx"], default=[])
+add_launcher_args(parser, visualizers=("newton", "newton_gl", "newton_rtx"))
 args_cli = parser.parse_args()
 if args_cli.num_envs < 1:
     parser.error("--num_envs must be at least 1.")

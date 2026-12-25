@@ -2695,7 +2695,8 @@ Core launch does not resolve presets. A list of concrete backend configs activat
 Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive the complete
 ``VisualizerCfg`` and read implementation options from ``cfg.backend``. Keep ``cloning_contexts`` on the class.
 
-Replace a backend's ``launcher_type`` and ``SimulationLauncher`` subclass with a static
+The ``launcher_type`` field and ``SimulationLauncher`` base class are deprecated in 3.2 and remain
+available for one release. Replace them with a static
 ``prepare_launch(consumers, configs)`` function on the backend configuration. Move shared
 compatibility checks into this function and return a context manager for startup and cleanup.
 See :mod:`isaaclab.app` for an example. OVRTX and OVXR share
@@ -2708,7 +2709,8 @@ with or without a visible ``--viz newton`` window.
 
 In Isaac Lab 2.x, passing ``--headless`` disabled all visualizers regardless of ``--viz``.
 Demos, tutorials, examples, and task commands run without a GUI by default.
-Remove ``--viz none`` and ``visualizer=none`` from existing commands. Pass ``--viz newton`` or
+The deprecated ``--viz none`` and ``visualizer=none`` spellings still work for one release.
+Omit them to run headlessly. Pass ``--viz newton`` or
 ``--viz newton_rtx`` to open a window. On a machine without a display, ``--viz newton`` renders
 through pyglet's EGL backend.
 

@@ -586,6 +586,9 @@ def register_task(
             global_presets.extend(v.strip() for v in val.split(",") if v.strip())
         elif token == PresetTarget.VISUALIZER.value:
             names = [name.strip() for name in val.split(",") if name.strip()]
+            if names == ["none"]:
+                warnings.warn("Omit visualizer=none to run headlessly.", FutureWarning, stacklevel=2)
+                names = ["default"]
             if not names:
                 raise ValueError("visualizer= requires a preset name.")
             selectors[PresetTarget.VISUALIZER.matches] = names if len(names) > 1 else names[0]

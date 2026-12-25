@@ -71,7 +71,7 @@ def _unit_interval_float(value: str) -> float:
     return resolved
 
 
-parser = argparse.ArgumentParser(conflict_handler="resolve", description="Newton implicit MPM teapot-fill demo.")
+parser = argparse.ArgumentParser(description="Newton implicit MPM teapot-fill demo.")
 parser.add_argument("--robot", choices=["none", "rizon_sharpa"], default="none", help="Use the fixed physical grasp.")
 parser.add_argument(
     "--max_steps",
@@ -146,8 +146,7 @@ parser.add_argument(
     default=DEFAULT_BOWL_USD,
     help="SimReady catch-bowl USD used for both visualization and fluid collisions.",
 )
-add_launcher_args(parser)
-parser.add_argument("--visualizer", "--viz", choices=["newton", "newton_gl"], default=[])
+add_launcher_args(parser, visualizers=("newton", "newton_gl"))
 args_cli = parser.parse_args()
 ROBOT_ENABLED = args_cli.robot == "rizon_sharpa"
 

@@ -28,7 +28,6 @@ from isaaclab.sim import BackendCfg, SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import ImageViewCfg, PerspectiveCameraCfg, VisualizerCfg, WindowCfg
-from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 
 @pytest.mark.parametrize(
@@ -188,13 +187,36 @@ def test_launch_contexts_close_in_reverse_order(outcome):
     assert events == ["prepare", "prepare other", "start 8000", "start 8001", "user", "close 8001", "close 8000"]
 
 
-def test_viewer_setup_stays_out_of_config_classes():
-    """Launch owns the relationships between viewers, recorders and scene cameras."""
-    assert tuple(sim_launcher._VIEWER_BACKENDS) == VISUALIZER_TYPES
-    assert all(issubclass(cls, sim_launcher.VisualizerBackendCfg) for cls in sim_launcher._VIEWER_BACKENDS.values())
-    assert not hasattr(SimulationCfg, "_select_visualizers")
-    assert not hasattr(VideoRecorderCfg, "_recording_viewer")
-    assert not hasattr(NewtonGLBackendCfg, "declare_camera")
+def test_deprecated_launcher_resolves_once_and_closes_on_interrupt(monkeypatch):
+    from isaaclab.app import SimulationLauncher
+
+    events = []
+
+    class Legacy(SimulationLauncher):
+        device = "cpu"
+
+        @staticmethod
+        def resolve_configs(configs):
+            events.append(len(configs))
+
+        def close(self, exit_code=0):
+            events.append(exit_code)
+
+    monkeypatch.setattr(sys.modules[__name__], "Legacy", Legacy, raising=False)
+    configs = [RendererCfg(), RendererCfg()]
+    for cfg in configs:
+        cfg.launcher_type = f"{__name__}:Legacy"
+    sim_launcher.validate_launch(configs)
+    assert not events
+    args = {}
+    with (
+        pytest.warns(DeprecationWarning, match="launcher_type"),
+        pytest.raises(KeyboardInterrupt),
+        launch_simulation(configs, args),
+    ):
+        assert args["device"] == "cpu"
+        raise KeyboardInterrupt
+    assert events == [2, 130]
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])

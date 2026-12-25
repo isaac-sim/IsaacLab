@@ -674,24 +674,22 @@ def _literal_cli_options(tree: ast.AST) -> dict[str, tuple[str, ...]]:
     """Collect literal ``argparse.add_argument`` options and choices from an AST."""
     options = {}
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        if not isinstance(node, ast.Call):
             continue
-        if node.func.attr != "add_argument" or not node.args:
-            continue
-        option = node.args[0]
-        if (
-            not isinstance(option, ast.Constant)
-            or not isinstance(option.value, str)
-            or not option.value.startswith("--")
-        ):
-            continue
-        choices: tuple[str, ...] = ()
-        for keyword in node.keywords:
-            if keyword.arg != "choices" or not isinstance(keyword.value, (ast.List, ast.Tuple)):
+        if isinstance(node.func, ast.Name) and node.func.id == "add_launcher_args":
+            option, field = "--visualizer", "visualizers"
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument" and node.args:
+            option = node.args[0].value if isinstance(node.args[0], ast.Constant) else None
+            if not isinstance(option, str) or not option.startswith("--"):
                 continue
-            literal_choices = [element.value for element in keyword.value.elts if isinstance(element, ast.Constant)]
-            choices = tuple(str(choice) for choice in literal_choices)
-        options[option.value] = choices
+            field = "choices"
+        else:
+            continue
+        choices = next((kw.value for kw in node.keywords if kw.arg == field), None)
+        if isinstance(choices, (ast.List, ast.Tuple)):
+            options[option] = tuple(str(item.value) for item in choices.elts if isinstance(item, ast.Constant))
+        elif field == "choices":
+            options[option] = ()
     return options
 
 

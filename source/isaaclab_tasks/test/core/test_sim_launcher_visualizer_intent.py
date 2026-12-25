@@ -63,6 +63,10 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
         cfg, _ = resolve_task_config(task, "", play_mode=True, overrides=["visualizer=newton"])
         assert [viewer.backend.visualizer_type for viewer in cfg.sim.visualizer_cfgs] == ["newton"]
         assert all(viewer.focal_length == 35.0 for viewer in cfg.sim.visualizer_cfgs)
+        with pytest.warns(FutureWarning, match="visualizer=none"):
+            cfg, _ = resolve_task_config(task, "", play_mode=True, overrides=["visualizer=none"])
+        sim_launcher.validate_launch(cfg)
+        assert not cfg.sim.visualizer_cfgs
     cfg = SimulationCfg(
         physics=NewtonCfg(),
         device="cpu",

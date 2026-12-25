@@ -89,11 +89,24 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection) -> None
     if selection == "newton_rtx":
         (camera,) = cameras
         assert any(node is camera.renderer_cfg for node in configs)
-        # A preflight check followed by launch must expose only the current scene camera.
+        viewer = cfg.sim.visualizer_cfgs[0]
+        viewer.eye = (1.0, 2.0, 3.0)
+        viewer.window.size = (320, 240)
+        old_renderer = camera.renderer_cfg
+        viewer.backend.rtx_renderer_cfg = old_renderer.replace()
+        viewer.backend.rtx_render_settings = {"omni:rtx:quality": ("Int", 1)}
         configs = validate_launch(cfg)
         (active,) = [node for node in configs if isinstance(node, CameraCfg)]
-        assert active is cfg.scene.viewer_camera_0_rtx
-        assert camera.render_on_demand
-        assert cfg.sim.visualizer_cfgs[0].backend.rtx_camera_path == camera.prim_path
+        assert active is camera is cfg.scene.viewer_camera_0_rtx
+        assert active.offset.pos == viewer.eye
+        assert (active.width, active.height) == viewer.window.size
+        assert active.render_settings == viewer.backend.rtx_render_settings
+        assert active.render_on_demand and viewer.backend.rtx_camera_path == active.prim_path
+        assert active.renderer_cfg is viewer.backend.rtx_renderer_cfg
+        assert all(node is not old_renderer for node in configs)
+        assert any(node is active.renderer_cfg for node in configs)
+        configs = validate_launch(cfg, {"visualizer": []})
+        assert not any(isinstance(node, CameraCfg) or node is active.renderer_cfg for node in configs)
+        assert not hasattr(cfg.scene, "viewer_camera_0_rtx")
     else:
         assert not cameras

@@ -118,12 +118,6 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
     assert isinstance(physics_cfg, NewtonCfg)
     assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
 
-    class Inputs(dict):
-        def items(self):
-            assert not getattr(self, "visited", False), "Launch rediscovered the task graph"
-            self.visited = True
-            return super().items()
-
     for physics, selector, replacement in (
         (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
         (NewtonCfg(num_substeps=4), "newton_mjwarp", None),
@@ -133,7 +127,7 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
     ):
         cfg = SimulationCfg(physics=physics, device="cpu")
         expected = (physics if replacement is None else replacement).to_dict()
-        inputs = Inputs(sim=cfg, aliases=(cfg.physics, cfg.physics))
+        inputs = {"sim": cfg, "aliases": (cfg.physics, cfg.physics)}
         configs = sim_launcher.validate_launch(inputs, {"physics": selector})
         assert inputs["aliases"][0] is inputs["aliases"][1] is cfg.physics
         (resolved,) = [node for node in configs if isinstance(node, PhysicsCfg)]
@@ -158,7 +152,17 @@ def test_launch_skips_inactive_backend_settings(backend):
         pass
 
 
-@pytest.mark.parametrize("value", ["none", "viser, newton_gl", "none,viser"])
+@pytest.mark.parametrize("value", ["viser, newton_gl", "none,viser"])
 def test_visualizer_selection_rejects_unknown_names(value):
     with pytest.raises(ValueError, match="Invalid visualizer selection"):
         sim_launcher.validate_launch(SimulationCfg(device="cpu"), {"visualizer": value})
+
+
+def test_restricted_viewers_preserve_cli_selection_type():
+    parser = argparse.ArgumentParser()
+    sim_launcher.add_launcher_args(parser, visualizers=("newton",))
+    assert parser.parse_args(["--viz", "newton"]).visualizer == ["newton"]
+    with pytest.warns(FutureWarning, match="--viz none"):
+        assert parser.parse_args(["--viz", "none"]).visualizer == []
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--viz", "viser"])

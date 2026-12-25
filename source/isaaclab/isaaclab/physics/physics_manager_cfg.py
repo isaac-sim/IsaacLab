@@ -7,8 +7,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..utils import configclass
 
@@ -27,6 +28,12 @@ class PhysicsCfg:
     Shared simulation parameters (dt, gravity, physics_prim_path, physics_material)
     are read directly from :class:`SimulationCfg` by the physics manager.
     """
+
+    prepare_launch: ClassVar[Callable | None] = None
+    """Validate consumers against the complete configuration and return a startup context manager."""
+
+    launcher_type: ClassVar[str | None] = None
+    """Deprecated in 3.2. Use a static :attr:`prepare_launch` function."""
 
     class_type: type[PhysicsManager] | Any = MISSING
     """The physics manager class to use. Must be set by subclasses."""

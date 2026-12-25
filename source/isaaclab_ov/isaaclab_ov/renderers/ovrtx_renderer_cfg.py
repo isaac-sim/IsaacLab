@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import warp as wp
 
@@ -23,53 +22,16 @@ from isaaclab.renderers.rtx_renderer_cfg import (
     RtxRenderMode,
     apply_minimal_shading_mode,
     apply_render_mode,
-    resolve_rtx_render_mode,
 )
-from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
-from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
+from .ovrtx_launch import prepare_ovrtx
+
 if TYPE_CHECKING:
+    from isaaclab.sensors.camera.camera_cfg import CameraCfg
+
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
-
-
-def prepare_ovrtx(renderers: Sequence[RendererCfg], configs: tuple[Any, ...]) -> AbstractContextManager:
-    """Check all RTX consumers before deciding which modes the shared engine needs.
-
-    A lidar, an XR session, an unbound renderer or a non-Minimal camera requires all modes.
-    Schema registration runs only when launch enters the returned context, before stage creation.
-    """
-    sensors = [
-        node
-        for node in configs
-        if isinstance(node, SensorBaseCfg) and isinstance(getattr(node, "renderer_cfg", None), OVRTXRendererCfg)
-    ]
-    camera_modes = {
-        resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
-        for sensor in sensors
-        if isinstance(sensor, CameraCfg)
-    }
-    minimal_only = (
-        camera_modes == {RtxRenderMode.MINIMAL}
-        and all(isinstance(sensor, CameraCfg) for sensor in sensors)
-        and all(any(sensor.renderer_cfg == renderer for sensor in sensors) for renderer in renderers)
-    )
-    for renderer in renderers:
-        if isinstance(renderer, OVRTXRendererCfg):
-            renderer._minimal_only = minimal_only
-    return _register_schemas()
-
-
-@contextmanager
-def _register_schemas() -> Iterator[None]:
-    from .ovrtx_compat import validate_ovrtx_installation
-
-    validate_ovrtx_installation()
-    import ovrtx
-
-    ovrtx.register_schema_paths()
-    yield
 
 
 @configclass
