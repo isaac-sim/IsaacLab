@@ -146,6 +146,8 @@ def test_ovxr_renderer_is_a_base_renderer_independent_of_the_ovrtx_renderer():
 
     assert issubclass(OvxrRenderer, BaseRenderer) and not issubclass(OvxrRenderer, OVRTXRenderer)
     assert issubclass(OvxrRendererCfg, RendererCfg) and not issubclass(OvxrRendererCfg, OVRTXRendererCfg)
+    for cfg in (OvxrRendererCfg, OVRTXRendererCfg):
+        assert not any(isinstance(value, staticmethod) for _, value in inspect.getmembers_static(cfg))
     for module in (ovxr_renderer_module, ovxr_scene_module, ovxr_session_module):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             if cls.__module__ == module.__name__:
@@ -164,12 +166,9 @@ def test_ovxr_renderer_is_a_base_renderer_independent_of_the_ovrtx_renderer():
 
 
 def test_renderer_configuration_declares_its_own_ovstage_clone_route():
-    from isaaclab_ov.renderers import OVRTXRendererCfg
-
     cfg = OvxrRendererCfg()
     assert cfg.renderer_type == "ovxr"
     assert cfg.cloning_contexts == ("isaaclab_ov.cloner:OvstageReplicateContext",)
-    assert cfg.prepare_launch is OVRTXRendererCfg().prepare_launch
     # Camera panels request colour, or depth for a direct check of the rendered panel.
     assert set(cfg.supported_output_types()) == {RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH}
 

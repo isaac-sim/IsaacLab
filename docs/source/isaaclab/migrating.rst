@@ -2700,12 +2700,14 @@ Core launch does not resolve presets. A list of concrete backend configs activat
 Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive the complete
 ``VisualizerCfg`` and read implementation options from ``cfg.backend``. Keep ``cloning_contexts`` on the class.
 
-The ``launcher_type`` field and ``SimulationLauncher`` base class are deprecated in 3.2 and remain
-available for one release. Replace them with a static
-``prepare_launch(consumers, configs)`` function on the backend configuration. Move shared
-compatibility checks into this function and return a context manager for startup and cleanup.
-See :mod:`isaaclab.app` for an example. OVRTX and OVXR share
-:func:`~isaaclab_ov.renderers.prepare_ovrtx` in place of ``isaaclab_ov.app.OvrtxLauncher``.
+The ``launcher_type`` field and ``SimulationLauncher`` base class have been removed.
+Manage external resources with a context manager around
+:func:`~isaaclab.app.launch_simulation`. OVRTX and OVXR register schemas automatically.
+Remove explicit references to ``isaaclab_ov.app.OvrtxLauncher``.
+
+Import ``apply_render_mode`` and ``apply_minimal_shading_mode`` from
+``isaaclab.renderers.rtx_renderer_cfg`` and call them directly with the camera config.
+The static methods on ``OVRTXRendererCfg`` have been removed.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.

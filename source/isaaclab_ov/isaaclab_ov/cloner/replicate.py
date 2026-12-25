@@ -20,6 +20,7 @@ from isaaclab import cloner
 from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
+from isaaclab_ov.renderers import ovrtx_launch
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 from isaaclab_ov.stage import ovstage_replicate as ovstage_replicate
@@ -175,11 +176,13 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
         renderers = sim.get_backends(OVRTXRendererCfg)
         if not renderers:
             return
-        initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
-        if initialized is not None:
-            use_ovstage = initialized.backend.cfg.use_ovstage
-            share_ovstage = initialized.backend.cfg.scene_key is None
+        if engines := sim.get_backends(OVRTXBackendCfg):
+            cfg = engines[0].cfg
+            use_ovstage = cfg.use_ovstage
+            share_ovstage = use_ovstage and cfg.scene_key is None
+            minimal_only = cfg.minimal_only
         else:
+            minimal_only = ovrtx_launch.minimal_only.get()
             # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
             # Keep sharing opt-in until OVPhysX cold binding and shared-stage update performance are fixed.
             # OVRTX 1.0 only renders from an attached, independent OVStage.
@@ -203,7 +206,9 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
 
         for renderer in renderers:
             if renderer.backend is None:
-                renderer.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
+                renderer.prepare_native_resources(
+                    use_ovstage=use_ovstage, share_ovstage=share_ovstage, minimal_only=minimal_only
+                )
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Publish routed copies, environment paths and positions to native OVRTX scene owners.

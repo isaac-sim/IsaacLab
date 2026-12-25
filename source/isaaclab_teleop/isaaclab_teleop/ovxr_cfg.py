@@ -12,17 +12,14 @@ configuration without the native OVXR, OVRTX or OVStage packages.
 from __future__ import annotations
 
 import math
-import os
 import re
-import tempfile
-from collections.abc import Callable
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Literal
 
 import warp as wp
-from isaaclab_ov.renderers import prepare_ovrtx
+from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
-from isaaclab.renderers import RenderBufferKind, RenderBufferSpec, RendererCfg
+from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
@@ -57,7 +54,7 @@ def parse_active_cuda_gpus(value: str) -> tuple[int, ...]:
 
 
 @configclass
-class OvxrRendererCfg(RendererCfg):
+class OvxrRendererCfg(OVRTXBaseRendererCfg):
     """Configuration of the renderer that publishes the simulation's scene for an OVXR session.
 
     The session's :class:`OvxrRenderer` creates its own OVStage and OVRTX engine and lends them to
@@ -74,17 +71,8 @@ class OvxrRendererCfg(RendererCfg):
     renderer_type: str = "ovxr"
     """Type identifier for the OVXR renderer."""
 
-    prepare_launch: ClassVar[Callable] = staticmethod(prepare_ovrtx)
-
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvstageReplicateContext",)
     """Deliver the scene copies to the renderer's own OVStage."""
-
-    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
-    log_level: str = "error"
-    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
-
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
-    """Path for the OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
     active_cuda_gpus: str | None = None
     """Comma-separated CUDA device indices that render the session (e.g. ``"1"`` or ``"0,1"``).

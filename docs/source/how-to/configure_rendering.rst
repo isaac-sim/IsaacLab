@@ -103,12 +103,10 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
       physics=newton_mjwarp renderer=ovrtx \
       presets=simple_shading_diffuse_mdl
 
-When every OVRTX consumer declared in the configuration passed to ``launch_simulation`` is a
-camera that renders in Minimal mode, OVRTX starts with only Minimal available. This avoids the memory that real-time path
-tracing and path tracing reserve even when no camera uses them. A scene with a camera that uses
-real-time path tracing keeps every mode, without this saving. A camera created after a
-Minimal-only start that requests real-time path tracing is rejected; declare it in the launch
-configuration so its required mode is available at startup.
+When all declared OVRTX outputs can use Minimal, the engine skips allocating path-tracing
+resources at startup. A lidar, an XR session, or a renderer without a declared camera keeps
+all modes available. Declare every camera before launch. A later camera cannot request
+path tracing if the engine started with only Minimal available.
 A later simulation in the same process can use other modes after the earlier one closes.
 See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
 for the native rules.
@@ -126,24 +124,35 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
 RTX render modes
 ~~~~~~~~~~~~~~~~
 
-Each camera selects the render mode and shading level for its render product through
-``CameraCfg.render_settings``. Cameras that share a renderer can use different settings.
-``isaaclab_ov.renderers`` exports the enums. Use the static methods on ``OVRTXRendererCfg``.
+OVRTX selects a mode for each camera from the outputs the renderer must supply, including
+tensor processor inputs. For example, a camera requesting only depth uses Minimal with
+color shading disabled. Adding RGB selects real-time path tracing to preserve lighting.
+Newton Warp accepts the same camera outputs without any RTX settings.
 
 .. code-block:: python
 
+   from isaaclab.sensors import CameraCfg
+   from isaaclab_ov.renderers import OVRTXRendererCfg
+
+   camera_cfg = CameraCfg(width=640, height=480, data_types=["depth"], renderer_cfg=OVRTXRendererCfg())
+
+Cameras sharing a renderer can override their own render modes independently. For example,
+request Minimal explicitly to trade path-traced lighting for faster RGB rendering.
+
+.. code-block:: python
+
+   from isaaclab.renderers.rtx_renderer_cfg import apply_minimal_shading_mode, apply_render_mode
    from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
 
    camera_cfg.renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
    camera_cfg.data_types = ["rgb", "depth"]
-   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
-   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
+   apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
+   apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
 
 The helpers update the camera's render settings in place and preserve unrelated attributes.
 They require enum members. Selecting a shading level leaves the render mode unchanged.
 
-The default render mode is ``RtxRenderMode.REAL_TIME_PATH_TRACING``. In Minimal mode,
-``rgb`` returns the image produced by the selected shading level: ``CONSTANT_DIFFUSE`` uses
+In Minimal mode, ``rgb`` returns the image produced by the selected shading level. ``CONSTANT_DIFFUSE`` uses
 constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, and ``FULL_MDL``
 evaluates full MDL materials (the default).
 

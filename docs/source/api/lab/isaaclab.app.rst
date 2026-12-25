@@ -28,47 +28,10 @@ Simulation Launcher
 
 .. autofunction:: add_launcher_args
 
-Preparing a backend before stage creation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A physics, renderer, or visualizer configuration can declare a static ``prepare_launch`` function.
-Each distinct function receives the active configurations that requested it and the complete
-tuple of selected configurations, including cameras required by viewers. Check shared requirements
-here and return a context manager for startup and cleanup.
-
-.. code-block:: python
-
-    from contextlib import contextmanager
-
-    from isaaclab.renderers import RendererCfg
-    from isaaclab.utils import configclass
-
-
-    @contextmanager
-    def connect(endpoint):
-        from my_plugin import Client
-
-        with Client(endpoint):
-            yield
-
-
-    @configclass
-    class RemoteRendererCfg(RendererCfg):
-        class_type: str = "my_plugin:RemoteRenderer"
-        endpoint: str = "localhost"
-
-        @staticmethod
-        def prepare_launch(renderers, configs):
-            endpoints = {renderer.endpoint for renderer in renderers}
-            if len(endpoints) != 1:
-                raise ValueError("All remote renderers must share an endpoint.")
-            return connect(endpoints.pop())
-
-
-Both :func:`validate_launch` and :func:`launch_simulation` run the checks. Only launch enters
-the contexts, after all checks pass and before the stage opens. Keep imports of native libraries
-and other side effects inside the context manager. Contexts exit in reverse order after simulation
-teardown, including when another context fails to start.
+Both :func:`validate_launch` and :func:`launch_simulation` check camera modes after viewer
+selection. When OVRTX or OVXR is selected, only :func:`launch_simulation` registers the
+OVRTX schemas before stage creation. Manage other process resources with a context manager
+around :func:`launch_simulation`.
 
 
 Seasonal loading greetings

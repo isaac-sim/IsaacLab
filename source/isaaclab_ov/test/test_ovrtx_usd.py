@@ -17,7 +17,6 @@ pytest.importorskip("pxr", reason="requires optional USD bindings")
 pytestmark = pytest.mark.ov
 
 from isaaclab_ov.renderers import (  # noqa: E402
-    OVRTXRendererCfg,
     RtxMinimalShadingMode,
     RtxRenderMode,
 )
@@ -31,6 +30,7 @@ from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
 
+from isaaclab.renderers.rtx_renderer_cfg import apply_minimal_shading_mode, apply_render_mode  # noqa: E402
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec  # noqa: E402
 from isaaclab.sensors.camera import CameraCfg  # noqa: E402
 from isaaclab.utils.tensor_processors import TensorProcessorCfg  # noqa: E402
@@ -127,6 +127,19 @@ def test_render_product_default_background_is_dome_light(camera_spec, render_dat
     assert "omni:rtx:background:source:color" not in render_scope
     assert 'token omni:rtx:rendermode = "RealTimePathTracing"' in render_scope
     assert "omni:rtx:minimal:" not in render_scope
+
+
+def test_data_outputs_skip_color_shading_unless_path_tracing_is_requested(camera_spec, render_data):
+    camera_spec.cfg.data_types = ["depth", "normals", "albedo", "semantic_segmentation", "motion_vectors"]
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    assert 'token omni:rtx:rendermode = "MinimalRendering"' in usd
+    assert "int omni:rtx:minimal:mode = 0" in usd
+    assert not camera_spec.cfg.render_settings
+
+    apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    assert 'token omni:rtx:rendermode = "RealTimePathTracing"' in usd
+    assert "omni:rtx:minimal:" not in usd
 
 
 def test_render_product_solid_background_color(camera_spec, render_data):
@@ -341,8 +354,8 @@ def test_ovrtx_simple_shading_alone_uses_ldr_color(
         ("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor")
     ]
     camera_spec.cfg.data_types = [data_type]
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
-    OVRTXRendererCfg.apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
+    apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
+    apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
     usd = build_render_product_as_string(camera_spec, render_data, device_id=0, enable_shadows=enable_shadows)
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(usd)
@@ -636,7 +649,7 @@ def test_export_stage_preserves_authored_scene(settings_path):
     ("data_types", "shading_mode", "native_mode"),
     [
         (["rgb"], RtxMinimalShadingMode.DIFFUSE_MDL, 2),
-        (["depth"], None, 3),
+        (["depth"], None, 0),
         (["rgb", "simple_shading_diffuse_mdl"], RtxMinimalShadingMode.FULL_MDL, 2),
     ],
 )
@@ -648,15 +661,15 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
     renderer_before = camera_spec.cfg.renderer_cfg.to_dict()
     camera_spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
     if shading_mode is not None:
-        OVRTXRendererCfg.apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
+        apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
     assert "omni:rtx:rendermode" not in camera_spec.cfg.render_settings
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
+    apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
     assert camera_spec.cfg.renderer_cfg.to_dict() == renderer_before
     minimal = build_render_product_as_string(camera_spec, render_data, device_id=0)
     camera_spec.cfg.data_types = ["rgb"]
     render_data.render_scope_name = "ColorCamera"
     render_data.products[0].path = "/ColorCamera/RenderProduct"
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
+    apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
     color = build_render_product_as_string(camera_spec, render_data, device_id=0)
     stage = Usd.Stage.CreateInMemory()
     layers = []
@@ -677,8 +690,8 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
 @pytest.mark.parametrize(
     ("helper", "value"),
     [
-        (OVRTXRendererCfg.apply_render_mode, "Minimal"),
-        (OVRTXRendererCfg.apply_minimal_shading_mode, 2),
+        (apply_render_mode, "Minimal"),
+        (apply_minimal_shading_mode, 2),
     ],
 )
 def test_mode_helpers_require_enum_members(camera_spec, helper, value):
@@ -706,7 +719,7 @@ def test_explicit_minimal_rejects_implicit_isp_hdr(camera_spec, render_data):
     """Minimal mode rejects HDR when the renderer must supply it to an ISP processor."""
     camera_spec.cfg.data_types = ["rgb_hdr"]
     camera_spec.cfg.tensor_processors = [TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])]
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
+    apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
     with pytest.raises(ValueError, match="ISP, which requires HDR"):
         build_render_product_as_string(camera_spec, render_data, device_id=0)
 

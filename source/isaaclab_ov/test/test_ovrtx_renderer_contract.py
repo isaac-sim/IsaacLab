@@ -23,7 +23,9 @@ import torch
 import warp as wp
 from packaging.version import Version
 
+from isaaclab.app import launch_simulation
 from isaaclab.assets import AssetBaseCfg
+from isaaclab.renderers.rtx_renderer_cfg import apply_render_mode
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
@@ -316,7 +318,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
         routes = {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
         OvrtxReplicateContext.prepare(sim, routes)
         assert routes == {OvPhysxReplicateContext: {0}, OvrtxReplicateContext: {1}}
-    cfg = OVRTXRendererCfg(_minimal_only=minimal_only)
+    cfg = OVRTXRendererCfg()
     renderer = sim.get_or_create_backend(cfg)
     shared = sim.get_or_create_backend(replace(cfg))
     assert shared is renderer
@@ -331,19 +333,18 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     for name in ("Visual", "Body"):
         UsdGeom.Xform.Define(sim.stage, f"/World/envs/env_0/{name}")
     sim.plan = make_clone_plan(assets, (tuple(range(len(assets))),), 2, positions=np.zeros((2, 3), dtype=np.float32))
-    replicate(sim.plan)
-    sim.render_context.ensure_initialize()
+    camera = CameraCfg(data_types=["depth" if minimal_only else "rgb"], renderer_cfg=cfg)
+    monkeypatch.setattr("ovrtx.register_schema_paths", lambda: None)
+    with launch_simulation(camera):
+        replicate(sim.plan)
+        sim.render_context.ensure_initialize()
     # Adding a consumer must retain the route and startup modes selected before native construction.
     monkeypatch.setenv("ISAAC_LAB_SHARE_OVSTAGE", str(int(not shared_physics)))
     other = sim.get_or_create_backend(replace(cfg, enable_shadows=True))
     assert other.backend is not None
-    assert other.backend.cfg._minimal_only is minimal_only
+    assert other.backend.cfg.minimal_only is minimal_only
     assert (other.backend is renderer.backend) is shared_physics
     assert (other.scene is renderer.scene) is shared_physics
-    late = OVRTXRenderer(replace(cfg, _minimal_only=not minimal_only), sim=sim)
-    with pytest.raises(ValueError, match="startup modes are fixed"):
-        late.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=shared_physics)
-    late.close()
     assert loaded == [str(dependency)] * (1 if shared_physics else 2)
     assert len(redirected) == (1 if shared_physics else 2)
     assert renderer.backend.renderer is not None
@@ -419,7 +420,7 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
     monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
     monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda cfg: lambda setting: True)
     all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
-    minimal = replace(all_modes, _minimal_only=True)
+    minimal = replace(all_modes, minimal_only=True)
 
     first = sim.get_or_create_backend(all_modes)
     # An engine with matching modes reuses the retained resources.
@@ -444,7 +445,7 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
 def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     """Reject unavailable modes before creating render products; accept compatible late cameras."""
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
-    renderer.backend.cfg._minimal_only = True
+    renderer.backend.cfg.minimal_only = True
     cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
     settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
@@ -452,7 +453,7 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
         _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1))
     assert cfg.render_settings == settings
     assert not renderer._camera_render_data
-    OVRTXRendererCfg.apply_render_mode(cfg, RtxRenderMode.MINIMAL)
+    apply_render_mode(cfg, RtxRenderMode.MINIMAL)
     assert _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 

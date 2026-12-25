@@ -21,6 +21,7 @@ from rendering_scene_cfgs import make_rendering_scene_spec
 
 from isaaclab.assets import VisualMaterial
 from isaaclab.renderers.output_contract import RenderBufferKind
+from isaaclab.renderers.rtx_renderer_cfg import apply_minimal_shading_mode, apply_render_mode
 from isaaclab.utils.seed import configure_seed
 
 _GOLDEN_ROOT = Path(__file__).parent / "golden_images" / "renderers"
@@ -79,14 +80,12 @@ def run_rendering_case(
         scene.cfg.minimal_probe = scene.cfg.camera.copy()
         scene.cfg.minimal_probe.prim_path = "{ENV_REGEX_NS}/MinimalProbe"
         scene.cfg.minimal_probe.data_types = ["rgb"]
-        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
-        scene.cfg.camera.renderer_cfg.apply_minimal_shading_mode(
-            scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE
-        )
+        apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
+        apply_minimal_shading_mode(scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE)
         scene.cfg.color_probe = scene.cfg.camera.copy()
         scene.cfg.color_probe.prim_path = "{ENV_REGEX_NS}/ColorProbe"
         scene.cfg.color_probe.data_types = ["rgb"]
-        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
+        apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
     with build_rendering_scene(
         scene.cfg,
         case.physics,

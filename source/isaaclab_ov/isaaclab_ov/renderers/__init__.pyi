@@ -8,15 +8,15 @@ __all__ = [
     "RtxMinimalShadingMode",
     "RtxRenderMode",
     "OVRTXRenderer",
+    "OVRTXBaseRendererCfg",
     "OVRTXRendererCfg",
     "OVRTXBackendCfg",
     "Renderer",
-    "prepare_ovrtx",
 ]
+
+from isaaclab.renderers.rtx_renderer_cfg import RtxMinimalShadingMode, RtxRenderMode
 
 from .ovrtx_lidar_cfg import OVRTXLidarCfg
 from .ovrtx_renderer import OVRTXRenderer
 from .ovrtx_renderer import OVRTXRenderer as Renderer
-from .ovrtx_launch import prepare_ovrtx
-from .ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
-from .ovrtx_renderer_cfg import RtxMinimalShadingMode, RtxRenderMode
+from .ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXBaseRendererCfg, OVRTXRendererCfg

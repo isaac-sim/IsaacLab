@@ -11,7 +11,6 @@ import math
 import os
 import sys
 import warnings
-from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import MISSING, fields
 from typing import TYPE_CHECKING, ClassVar
@@ -198,12 +197,6 @@ class WindowCfg:
 @configclass
 class VisualizerBackendCfg:
     """Implementation and backend-specific options for a visualizer."""
-
-    prepare_launch: ClassVar[Callable | None] = None
-    """Validate consumers against the complete configuration and return a startup context manager."""
-
-    launcher_type: ClassVar[str | None] = None
-    """Deprecated in 3.2. Use a static :attr:`prepare_launch` function."""
 
     class_type: type[BaseVisualizer] | str | None = None
     """Visualizer implementation class. Concrete configs must set this field."""

@@ -90,7 +90,8 @@ def resolve_rtx_render_mode(
     """Resolve per-product RTX settings, including simple-shading output shortcuts.
 
     A ``simple_shading_*`` output overrides both configured settings with Minimal rendering
-    and its matching shading mode. Other outputs leave the configured settings unchanged.
+    and its matching shading mode. Without an explicit mode, color keeps path-traced lighting
+    and data-only products use Minimal with color shading disabled.
 
     Args:
         render_settings: Per-camera render-product attributes, including serialized mode values.
@@ -103,28 +104,34 @@ def resolve_rtx_render_mode(
         ValueError: If a setting is invalid, different shading outputs are requested, or the
             effective mode cannot produce a requested output.
     """
-    mode_type, mode_value = render_settings.get(RTX_RENDER_MODE_ATTR, ("Token", RtxRenderMode.REAL_TIME_PATH_TRACING))
-    shading_type, shading_value = render_settings.get(RTX_MINIMAL_MODE_ATTR, ("Int", RtxMinimalShadingMode.FULL_MDL))
-    if mode_type != "Token":
-        raise ValueError(f"{RTX_RENDER_MODE_ATTR} requires USD type 'Token'.")
-    if shading_type != "Int":
-        raise ValueError(f"{RTX_MINIMAL_MODE_ATTR} requires USD type 'Int'.")
-    try:
-        render_mode = RtxRenderMode(mode_value)
-    except (ValueError, TypeError) as exc:
-        raise ValueError(f"Unsupported render mode {mode_value!r}.") from exc
-    if not isinstance(shading_value, int) or isinstance(shading_value, bool):
-        raise ValueError("Minimal shading mode must be an integer RtxMinimalShadingMode value.")
-    try:
-        minimal_shading_mode = RtxMinimalShadingMode(shading_value)
-    except ValueError as exc:
-        raise ValueError(f"Unsupported Minimal shading mode {shading_value!r}.") from exc
-    requested = {name for name in data_types if name in SIMPLE_SHADING_MODES}
+    color = {"rgb", "rgba", "rgb_hdr"}.intersection(data_types)
+    render_mode = RtxRenderMode.REAL_TIME_PATH_TRACING if color else RtxRenderMode.MINIMAL
+    # Native mode 0 writes data buffers without shading LdrColor.
+    minimal_shading_mode = RtxMinimalShadingMode.FULL_MDL if color else 0
+    if RTX_RENDER_MODE_ATTR in render_settings:
+        mode_type, mode_value = render_settings[RTX_RENDER_MODE_ATTR]
+        if mode_type != "Token":
+            raise ValueError(f"{RTX_RENDER_MODE_ATTR} requires USD type 'Token'.")
+        try:
+            render_mode = RtxRenderMode(mode_value)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"Unsupported render mode {mode_value!r}.") from exc
+    if RTX_MINIMAL_MODE_ATTR in render_settings:
+        shading_type, shading_value = render_settings[RTX_MINIMAL_MODE_ATTR]
+        if shading_type != "Int":
+            raise ValueError(f"{RTX_MINIMAL_MODE_ATTR} requires USD type 'Int'.")
+        if not isinstance(shading_value, int) or isinstance(shading_value, bool):
+            raise ValueError("Minimal shading mode must be an integer RtxMinimalShadingMode value.")
+        try:
+            minimal_shading_mode = RtxMinimalShadingMode(shading_value)
+        except ValueError as exc:
+            raise ValueError(f"Unsupported Minimal shading mode {shading_value!r}.") from exc
+    requested = SIMPLE_SHADING_MODES.keys() & data_types
     if len(requested) > 1:
         raise ValueError("A render product supports at most one simple shading level; use separate cameras.")
     if requested:
         render_mode = RtxRenderMode.MINIMAL
-        minimal_shading_mode = SIMPLE_SHADING_MODES[next(iter(requested))]
+        minimal_shading_mode = SIMPLE_SHADING_MODES[requested.pop()]
     if render_mode == RtxRenderMode.MINIMAL and "rgb_hdr" in data_types:
         raise ValueError(
             "RTX Minimal does not support 'rgb_hdr' or ISP, which requires HDR. "

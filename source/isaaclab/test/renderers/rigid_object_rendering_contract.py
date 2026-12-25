@@ -22,6 +22,7 @@ import warp as wp
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
+from isaaclab.app import launch_simulation
 from isaaclab.assets import ArticulationCfg, RigidObject, RigidObjectCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
@@ -195,8 +196,8 @@ def _write_pose_and_render(
 
 def run_rigid_object_scale_and_pose_rendering_contract(backend: RigidObjectRenderingBackend) -> None:
     """Assert root-scale preservation, pose/calibration changes, and the optional second-camera agreement."""
-    with backend.simulation_context_factory() as sim:
-        scene = InteractiveScene(_make_scene_cfg(backend), sim)
+    with launch_simulation(_make_scene_cfg(backend)) as scene_cfg, backend.simulation_context_factory() as sim:
+        scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(scene)
         rigid_object = scene["rigid_object"]
         camera = scene["camera"]

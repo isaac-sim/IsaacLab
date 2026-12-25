@@ -272,8 +272,8 @@ def ovrtx_1_0_renderer_config(cfg: OVRTXBackendCfg, active_cuda_gpus: str | None
             keep_system_alive=False,
             texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
             enable_minimal=True,
-            enable_realtimepathtracing=not cfg._minimal_only,
-            enable_pathtracing=not cfg._minimal_only,
+            enable_realtimepathtracing=not cfg.minimal_only,
+            enable_pathtracing=not cfg.minimal_only,
         )
     )
     try:

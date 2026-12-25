@@ -9,28 +9,17 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Literal
 
 import warp as wp
 
 from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.renderers.rtx_renderer_cfg import (
-    RtxMinimalShadingMode,
-    RtxRenderMode,
-    apply_minimal_shading_mode,
-    apply_render_mode,
-)
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
-from .ovrtx_launch import prepare_ovrtx
-
 if TYPE_CHECKING:
-    from isaaclab.sensors.camera.camera_cfg import CameraCfg
-
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
 
 
@@ -56,12 +45,24 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
-    _minimal_only: bool = False
+    minimal_only: bool = False
     """Whether native startup enables only RTX Minimal. Resolved from the complete launch configuration."""
 
 
 @configclass
-class OVRTXRendererCfg(RendererCfg):
+class OVRTXBaseRendererCfg(RendererCfg):
+    """Shared settings for renderers using the OVRTX native library."""
+
+    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
+    log_level: str = "error"
+    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
+
+    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
+
+
+@configclass
+class OVRTXRendererCfg(OVRTXBaseRendererCfg):
     """Configuration for OVRTX Renderer.
 
     The OVRTX renderer uses the ovrtx library for high-fidelity RTX-based rendering.
@@ -77,13 +78,8 @@ class OVRTXRendererCfg(RendererCfg):
     renderer_type: str = "ovrtx"
     """Type identifier for OVRTX renderer."""
 
-    prepare_launch: ClassVar[Callable] = staticmethod(prepare_ovrtx)
-
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
-
-    _minimal_only: bool = False
-    """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
@@ -102,13 +98,6 @@ class OVRTXRendererCfg(RendererCfg):
     partition attributes and export trimming) and ``ovrtx_renderer_stage.usda`` (exported
     stage plus injected render products) under this directory. Must be writable.
     """
-
-    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
-    log_level: str = "error"
-    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
-
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
-    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
     log_to_terminal: bool = False
     """Whether OVRTX prints all its messages to the terminal. Defaults to False.
@@ -164,11 +153,6 @@ class OVRTXRendererCfg(RendererCfg):
 
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
-
-    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(apply_render_mode)
-    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
-        apply_minimal_shading_mode
-    )
 
     def validate_config(self) -> None:
         """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""

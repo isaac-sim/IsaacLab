@@ -15,12 +15,14 @@ import pytest
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
+import isaaclab.app
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import BackendCfg, SimulationCfg
+from isaaclab.visualizers import VisualizerBackendCfg
 
 
 def test_add_launcher_args_registers_every_launcher_option():
@@ -126,6 +128,13 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
         with sim_launcher.launch_simulation(inputs, {"physics": selector}) as (sim, physics, nested):
             assert sim is cfg and physics is nested["alias"] is sim.physics
             assert sim.physics.to_dict() == expected
+
+
+def test_backend_configs_do_not_dispatch_launchers():
+    assert not hasattr(isaaclab.app, "SimulationLauncher")
+    for cfg in (BackendCfg, PhysicsCfg, VisualizerBackendCfg):
+        assert not hasattr(cfg, "launcher_type")
+        assert not hasattr(cfg, "prepare_launch")
 
 
 def test_selection_rejects_negative_max_visible_envs():

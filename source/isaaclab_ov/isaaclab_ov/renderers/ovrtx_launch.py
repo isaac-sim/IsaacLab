@@ -3,49 +3,59 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Preflight checks and startup for the shared OVRTX engine."""
+"""OVRTX render mode selection and pre-stage schema registration."""
 
-from collections.abc import Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
-from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 
+from .ovrtx_renderer_cfg import OVRTXBaseRendererCfg, OVRTXRendererCfg
 
-def prepare_ovrtx(renderers: Sequence[RendererCfg], configs: tuple[Any, ...]) -> AbstractContextManager:
-    """Check all RTX consumers before deciding which modes the shared engine needs.
+minimal_only = ContextVar("ovrtx_minimal_only", default=False)
+"""Startup request for the first engine constructed in this launch scope."""
 
-    A lidar, an XR session, an unbound renderer or a non-Minimal camera requires all modes.
-    Schema registration runs only when launch enters the returned context, before stage creation.
-    """
-    from .ovrtx_renderer_cfg import OVRTXRendererCfg
 
+def required_modes(configs: tuple[Any, ...]) -> set[str]:
+    """Validate camera outputs and collect modes needed before native engine creation."""
+    unbound = {id(cfg) for cfg in configs if isinstance(cfg, OVRTXBaseRendererCfg)}
     modes = set()
-    bound = []
+    if not unbound:
+        return modes
+
     for sensor in configs:
-        if isinstance(sensor, SensorBaseCfg) and isinstance(getattr(sensor, "renderer_cfg", None), OVRTXRendererCfg):
-            bound.append(sensor.renderer_cfg)
-            modes.add(
-                resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
-                if isinstance(sensor, CameraCfg)
-                else None
-            )
-    minimal_only = modes == {RtxRenderMode.MINIMAL} and all(renderer in bound for renderer in renderers)
-    for renderer in renderers:
-        if isinstance(renderer, OVRTXRendererCfg):
-            renderer._minimal_only = minimal_only
-    return _register_schemas()
+        if not isinstance(sensor, SensorBaseCfg):
+            continue
+        if not isinstance(getattr(sensor, "renderer_cfg", None), OVRTXRendererCfg):
+            continue
+        if isinstance(sensor, CameraCfg):
+            mode, _ = resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))
+            modes.add(mode)
+            unbound.discard(id(sensor.renderer_cfg))
+        else:
+            modes.update(RtxRenderMode)
+    # XR sessions and unbound renderers require every mode.
+    return set(RtxRenderMode) if unbound else modes
 
 
 @contextmanager
-def _register_schemas() -> Iterator[None]:
-    from .ovrtx_compat import validate_ovrtx_installation
+def start(configs: tuple[Any, ...]) -> Iterator[None]:
+    """Register schemas before stage creation and scope engine startup to this launch."""
+    modes = required_modes(configs)
+    if modes:
+        from .ovrtx_compat import validate_ovrtx_installation
 
-    validate_ovrtx_installation()
-    import ovrtx
+        validate_ovrtx_installation()
+        import ovrtx
 
-    ovrtx.register_schema_paths()
-    yield
+        ovrtx.register_schema_paths()
+
+    token = minimal_only.set(modes == {RtxRenderMode.MINIMAL})
+    try:
+        yield
+    finally:
+        minimal_only.reset(token)

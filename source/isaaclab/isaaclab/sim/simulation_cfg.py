@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import MISSING
-from typing import Any, ClassVar, Literal
+from typing import Any, Literal
 
 from ..physics import PhysicsCfg
 from ..utils import configclass
@@ -28,12 +28,6 @@ class BackendCfg:
 
     Finalize all fields before registration and treat them as read-only afterward.
     """
-
-    prepare_launch: ClassVar[Callable | None] = None
-    """Validate consumers against the complete configuration and return a startup context manager."""
-
-    launcher_type: ClassVar[str | None] = None
-    """Deprecated in 3.2. Use a static :attr:`prepare_launch` function."""
 
     class_type: Callable[[BackendCfg], Any] = MISSING
     """Constructor called through ``instantiate(cfg)``; the returned resource must implement ``close()``."""

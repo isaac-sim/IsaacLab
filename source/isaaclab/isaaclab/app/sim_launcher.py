@@ -13,12 +13,13 @@ import os
 import sys
 import warnings
 from collections.abc import Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from typing import Any, TypeVar
 
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import ovrtx_launch
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
@@ -33,7 +34,6 @@ from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.configclass import _SCALARS, map_config_children
 from ..utils.device import resolve_device, set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
-from ..utils.string import string_to_callable
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
@@ -45,47 +45,6 @@ logger = logging.getLogger(__name__)
 
 _ConfigT = TypeVar("_ConfigT")
 _VIEWER_BACKENDS = {"newton": NewtonGLBackendCfg, "rerun": RerunBackendCfg, "viser": ViserBackendCfg}
-
-
-class SimulationLauncher:
-    """Deprecated in 3.2. Declare a static prepare_launch function on the backend instead."""
-
-    device: str | None = None
-
-    def __init__(self, launcher_args: argparse.Namespace | dict | None = None):
-        """Start the runtime."""
-
-    @staticmethod
-    def resolve_configs(configs: tuple[Any, ...]) -> None:
-        """Resolve shared settings before startup."""
-
-    def close(self, exit_code: int = 0) -> None:
-        """Release the runtime."""
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        if isinstance(exc, SystemExit):
-            self.close(exc.code if isinstance(exc.code, int) else int(exc.code is not None))
-        else:
-            self.close(130 if isinstance(exc, KeyboardInterrupt) else int(exc is not None))
-
-    @staticmethod
-    def _start_legacy(configs, args, stack):
-        """Translate v3.1 launchers into managed resources before resolving the device."""
-        device = args.get("device")
-        names = dict.fromkeys(
-            cfg.launcher_type for cfg in configs if isinstance(cfg, _BACKENDS) and not cfg.prepare_launch
-        )
-        launchers = [string_to_callable(name) for name in names if name]
-        if launchers:
-            warnings.warn("launcher_type is deprecated. Use prepare_launch instead.", DeprecationWarning, stacklevel=3)
-        for launcher in launchers:
-            launcher.resolve_configs(configs)
-        for launcher in launchers:
-            device = stack.enter_context(launcher(args)).device or device
-        return device
 
 
 def add_launcher_args(parser: argparse.ArgumentParser, *, visualizers: tuple[str, ...] | None = None) -> None:
@@ -216,7 +175,8 @@ def validate_launch(cfg, launcher_args: argparse.Namespace | dict | None = None)
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    _, configs, _ = _prepare_launch(cfg, launcher_args)
+    _, configs = _resolve_launch(cfg, launcher_args)
+    ovrtx_launch.required_modes(configs)
     return configs
 
 
@@ -269,7 +229,7 @@ def _declare_viewers(declarations, selection):
             vars(scene).pop(path.rsplit("/", 1)[-1], None)
 
 
-def _prepare_launch(cfg, launcher_args: dict):
+def _resolve_launch(cfg, launcher_args: dict):
     """Visit each config once, deferring simulation and scene contents until viewer selection."""
     max_visible = launcher_args.get("max_visible_envs")
     if max_visible is not None and max_visible < 0:
@@ -306,11 +266,8 @@ def _prepare_launch(cfg, launcher_args: dict):
     _declare_viewers(consumers, _parse_selection(launcher_args.get("visualizer")))
 
     # Each consumer appends its dependencies to this queue. Backends are leaves.
-    dependencies = {}
     for node in consumers:
         if isinstance(node, _BACKENDS):
-            if node.prepare_launch:
-                dependencies.setdefault(node.prepare_launch, []).append(node)
             continue
         if isinstance(node, SimulationCfg):
             if node.physics is None:
@@ -320,8 +277,7 @@ def _prepare_launch(cfg, launcher_args: dict):
             node.max_visible_envs = max_visible
         map_config_children(node, visit)
 
-    configs = tuple(consumers)
-    return resolved, configs, [prepare(nodes, configs) for prepare, nodes in dependencies.items()]
+    return resolved, tuple(consumers)
 
 
 @contextmanager
@@ -331,8 +287,7 @@ def launch_simulation(
 ) -> Generator[_ConfigT, None, None]:
     """Context manager that launches the appropriate simulation runtime for *cfg*.
 
-    Resolves configured consumers before starting their required runtimes. Each runtime starts
-    once and closes on exit.
+    Resolves configured consumers and registers required schemas before stage creation.
 
     Resolve viewer and physics choices on the same config used to construct the simulation::
 
@@ -357,41 +312,36 @@ def launch_simulation(
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    resolved, configs, contexts = _prepare_launch(cfg, launcher_args)
+    resolved, configs = _resolve_launch(cfg, launcher_args)
     sim_cfg = next((node for node in configs if isinstance(node, SimulationCfg)), None)
 
     python_logging_level = resolve_python_logging_level(launcher_args)
     apply_python_logging_level(python_logging_level)
     ensure_console_handlers(python_logging_level)
 
-    # Resolve the device before any launcher or physics init: --device, else this rank's GPU, else the config's.
+    device = launcher_args.get("device")
     if launcher_args.get("distributed", False):
         local_rank = int(os.getenv("LOCAL_RANK", "0")) + int(os.getenv("JAX_LOCAL_RANK", "0"))
         num_visible_gpus = torch.cuda.device_count()
-        # A launcher may mask each rank to one GPU; otherwise use its local device index.
-        launcher_args["device"] = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
-        set_cuda_device(launcher_args["device"])
-        logger.info("Distributed device resolved to %s (local_rank=%d)", launcher_args["device"], local_rank)
-    if sys.platform == "darwin" and not launcher_args.get("device"):
+        device = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
+        set_cuda_device(device)
+        logger.info("Distributed device resolved to %s (local_rank=%d)", device, local_rank)
+    elif sys.platform == "darwin" and not device:
         logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
-        launcher_args["device"] = "cpu"
-    if sim_cfg is not None:
-        launcher_args["device"] = launcher_args.get("device") or sim_cfg.device
+        device = "cpu"
+    elif sim_cfg is not None:
+        device = device or sim_cfg.device
+
+    if device is not None:
+        if device.startswith("cuda") and not torch.cuda.is_available():
+            raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
+        launcher_args["device"] = resolve_device(device)
+        if sim_cfg is not None:
+            sim_cfg.device = launcher_args["device"]
 
     from ..sim.simulation_context import SimulationContext
 
-    with ExitStack() as stack:
-        device = SimulationLauncher._start_legacy(configs, launcher_args, stack)
-        if device is not None and device.startswith("cuda") and not torch.cuda.is_available():
-            raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
-        if device is not None:
-            device = resolve_device(device)
-            launcher_args["device"] = device
-            if sim_cfg is not None:
-                sim_cfg.device = device
-
-        for context in contexts:
-            stack.enter_context(context)
+    with ovrtx_launch.start(configs):
         previous_context = SimulationContext.instance()
         try:
             yield resolved

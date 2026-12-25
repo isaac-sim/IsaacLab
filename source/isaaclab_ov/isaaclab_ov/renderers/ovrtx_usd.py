@@ -14,9 +14,12 @@ from typing import TYPE_CHECKING
 
 from pxr import Sdf, Usd
 
-from isaaclab.renderers.rtx_renderer_cfg import RTX_MINIMAL_MODE_ATTR, RTX_RENDER_MODE_ATTR, resolve_rtx_render_mode
-
-from .ovrtx_renderer_cfg import RtxRenderMode
+from isaaclab.renderers.rtx_renderer_cfg import (
+    RTX_MINIMAL_MODE_ATTR,
+    RTX_RENDER_MODE_ATTR,
+    RtxRenderMode,
+    resolve_rtx_render_mode,
+)
 
 if TYPE_CHECKING:
     from isaaclab.renderers.sensor_render_spec import SensorRenderSpec

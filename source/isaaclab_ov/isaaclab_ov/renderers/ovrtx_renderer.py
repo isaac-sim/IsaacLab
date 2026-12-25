@@ -61,7 +61,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
+from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, RtxRenderMode, resolve_rtx_render_mode
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors import CameraCfg, LidarCfg
 from isaaclab.sensors.camera.camera_data import CameraData
@@ -80,7 +80,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_semantic_id_map,
 )
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_marker_transforms_kernel,
@@ -372,8 +372,8 @@ class OVRTXBackend:
                     suppress_deprecation_warnings=True,
                     texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
                     enable_minimal=True,
-                    enable_realtimepathtracing=not cfg._minimal_only,
-                    enable_pathtracing=not cfg._minimal_only,
+                    enable_realtimepathtracing=not cfg.minimal_only,
+                    enable_pathtracing=not cfg.minimal_only,
                 )
                 started = _started_native_cfg
                 if started is not None and any(
@@ -771,7 +771,7 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
 
-    def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool) -> None:
+    def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool, minimal_only: bool) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
         validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
         read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
@@ -786,12 +786,9 @@ class OVRTXRenderer(BaseRenderer):
             read_gpu_transforms=read_gpu_transforms == "1",
             motion_bvh=self.cfg.motion_bvh,
             device=self._sim.device,
-            _minimal_only=self.cfg._minimal_only,
+            minimal_only=minimal_only,
         )
-        backends = self._sim.get_backends(OVRTXBackendCfg)
-        if any(other.cfg._minimal_only != backend_cfg._minimal_only for other in backends):
-            raise ValueError("Live OVRTX startup modes are fixed. Declare every renderer before launch.")
-        if share_ovstage and any(other.cfg != backend_cfg for other in backends):
+        if share_ovstage and any(other.cfg != backend_cfg for other in self._sim.get_backends(OVRTXBackendCfg)):
             raise ValueError(
                 "A shared OVStage requires one OVRTX engine; use the same native logging/transform settings."
             )
@@ -1397,7 +1394,7 @@ class OVRTXRenderer(BaseRenderer):
 
     def _create_camera_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings for a tiled camera."""
-        if self.backend.cfg._minimal_only and (
+        if self.backend.cfg.minimal_only and (
             resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
             raise ValueError(

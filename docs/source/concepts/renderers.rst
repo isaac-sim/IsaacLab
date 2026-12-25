@@ -161,8 +161,8 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Diffuse MDL** is Isaac Lab's stable name for textured diffuse shading.
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
-Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
-``OVRTXRendererCfg`` to set per-camera render-product attributes.
+Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` functions from
+``isaaclab.renderers.rtx_renderer_cfg`` to set per-camera render-product attributes.
 Import the renderer config and enums from ``isaaclab_ov.renderers``.
 Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
 ``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
@@ -174,8 +174,10 @@ The ``simple_shading_*`` output names are shortcuts: they override the configure
 with Minimal and select their matching shading mode, even when path tracing was configured.
 Different simple-shading modes cannot share one camera. OVRTX reads these outputs from Minimal's
 LdrColor buffer. A camera requesting RGB alongside a simple-shading output uses Minimal for both.
-Other cameras retain their own settings. Without a shortcut, the default execution mode is
-real-time path tracing.
+Other cameras retain their own settings. By default, OVRTX uses real-time path tracing for
+``rgb``, ``rgba``, and ``rgb_hdr``. Products requesting only data such as depth, normals, or
+segmentation use Minimal with color shading disabled. Tensor processor inputs count as
+render requests. Outputs produced by processors do not.
 
 OVRTX's ``enable_shadows`` controls Minimal hard shadows (default False); path tracing always
 casts shadows. HDR outputs and ISP require path
