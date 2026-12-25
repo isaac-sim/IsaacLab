@@ -94,10 +94,7 @@ class MDP2Env:
         # The cameras render once per control step, the other sensors refresh with every physics step.
         scene = self.scene
         self._all_cameras = {name: sensor for name, sensor in scene.sensors.items() if isinstance(sensor, Camera)}
-        sim.backend_manager.set_decimation(cfg.decimation)
-        # Newton-native actuators step all substeps in one call.
-        self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
-        self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt, cfg.decimation // self._substeps)
+        self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt)
         self.scene_data.update(self.physics_dt)
         self._scene_capturable = self.scene_data.writes_capturable
         self._reset_capturable = self.scene_data.reset_capturable
@@ -147,6 +144,11 @@ class MDP2Env:
         transition = self._transition(mdp)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
+        # Newton can batch the physics steps unless a host action needs fresh state between them.
+        backend = self.sim.backend_manager
+        host_action = any(not launch.capturable for launch in mdp.launches.apply_actions)
+        backend.set_decimation(1 if host_action else self.cfg.decimation)
+        self.scene_data.physics_steps = 1 if backend.handles_decimation() and not host_action else self.cfg.decimation
         # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
         workers = mdp2.external_workers(mdp, state, idle=self._idle, post=self.post)
         for worker in self._external:
@@ -338,7 +340,7 @@ class MDP2Env:
         """Count a control step, and render after it if rendering is on."""
         # The graphs replayed the physics steps, but not their host work, such as counting them.
         if self._runs is not None and self._simulate_capturable:
-            self.sim.after_replay(self.cfg.decimation // self._substeps)
+            self.sim.after_replay(self.scene_data.physics_steps)
         self._stepped = True
         self.common_step_counter += 1
 

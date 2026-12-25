@@ -46,7 +46,7 @@ class ActionOp:
     target: FieldSelector
     columns: slice  # Columns of the action: the first of its slot, as many as it writes
     scale: float | tuple[float, ...]
-    offset: float | FieldSelector  # A field gives an offset per element
+    offset: float | tuple[float, ...] | FieldSelector  # A field gives an offset per element
     worlds: tuple[int, ...] | None = None  # Worlds where the op is active, None for every world
     subset: SubsetSelector | None = None  # Elements of the target it writes, None for all of them
     clip: tuple[tuple[float, float], ...] | None = None

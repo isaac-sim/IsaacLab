@@ -1105,16 +1105,15 @@ def test_world_configs_with_fewer_actions_read_their_own_actions():
         assert mdp.action_mask(state).tolist() == [[True, True]] * 2 + [[True, False]] * 2
 
 
-def test_direct_actions_scale_and_clip_by_element_name():
-    """Named scales and clip ranges apply to the selected elements that they match, the others keep a unit scale and
-    no bounds; a uniform clip bounds the value after the offset; and world configs keep their own named scales."""
+def test_direct_actions_scale_offset_and_clip_by_element_name():
+    """Each world config scales and offsets matching joints before clipping. Unmatched joints keep the defaults."""
     actions = torch.tensor([[3.0, -3.0, 0.4], [-0.2, 0.7, -5.0], [0.3, 4.0, 1.0], [-2.0, 0.1, 0.2]], device=DEVICE)
     offset = torch.tensor([0.1, -0.2, 0.3], device=DEVICE)
     expected = torch.empty(4, 3, device=DEVICE)
     for world, scale in ((slice(0, 2), 2.0), (slice(2, 4), 3.0)):
         world_actions = actions[world]
         expected[world, 0] = (world_actions[:, 0] * scale).clamp(-1.0, 1.0)  # x: named scale and clip
-        expected[world, 2] = world_actions[:, 1]  # z: matched by neither
+        expected[world, 2] = world_actions[:, 1] + 0.25  # z: fixed offset, independent of the initial state
         expected[world, 1] = (world_actions[:, 2] * 0.5 + offset[1]).clamp(-0.25, 0.25)  # y: uniform clip of the offset
     for backend in ("torch", "warp"):
         scene = PointMassScene(num_worlds=4, joint_names=("x", "y", "z"), device=DEVICE)
@@ -1125,6 +1124,7 @@ def test_direct_actions_scale_and_clip_by_element_name():
             named = mdp2.DirectAction(
                 robot.joint_effort_target,
                 scale={"[xy]": scale},
+                offset={"z": 0.25},
                 clip={"x": (-1.0, 1.0)},
                 subset=robot.joints("[xz]"),
             )
@@ -1146,6 +1146,26 @@ def test_direct_actions_scale_and_clip_by_element_name():
 
         mdp2.apply_actions(mdp, state, ProxyArray.from_torch(actions))
 
+        torch.testing.assert_close(scene.data("robot", "joint_effort_target").torch, expected)
+
+
+def test_signed_binary_command_opens_at_zero():
+    for backend in ("torch", "warp"):
+        scene = PointMassScene(num_worlds=3, joint_names=("x", "y"), device=DEVICE)
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_action(
+            "grip",
+            mdp2.Action(
+                mdp2.mdp.signed_binary_joint_position,
+                inputs={"joint_ids": robot.joints("y")},
+                outputs={"joint_pos_target": robot.joint_effort_target},
+                params={"open_position": 0.04, "close_position": 0.0},
+            ),
+        )
+        mdp = builder.finalize(device=DEVICE, backend=backend)
+        actions = torch.tensor([[-1.0], [0.0], [1.0]], device=DEVICE)
+        mdp2.apply_actions(mdp, mdp.state(scene), ProxyArray(wp.from_torch(actions)))
+        expected = torch.tensor([[0.0, 0.0], [0.0, 0.04], [0.0, 0.04]], device=DEVICE)
         torch.testing.assert_close(scene.data("robot", "joint_effort_target").torch, expected)
 
 

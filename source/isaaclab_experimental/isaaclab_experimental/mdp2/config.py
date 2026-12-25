@@ -362,15 +362,16 @@ class ActionRate(enum.Enum):
 class DirectAction:
     """Write ``scale * action + offset`` to an entity field, clipping the result if configured.
 
-    Dictionaries bind scales or clip ranges by regular expressions over the selected element names.
-    Unmatched elements keep a unit scale or an unbounded clip range.
+    Dictionaries bind scales, offsets or clip ranges by regular expressions over the selected element names.
+    Unmatched elements keep a unit scale, zero offset or an unbounded clip range.
     """
 
     phase: ClassVar[Phase] = Phase.ACTIONS
 
     target: FieldSelector
     scale: float | dict[str, float] = 1.0
-    offset: float | FieldSelector = 0.0  # A field gives an offset per element, like robot.default_joint_pos
+    # A field supplies one offset per element, such as robot.default_joint_pos.
+    offset: float | dict[str, float] | FieldSelector = 0.0
     subset: SubsetSelector | None = None  # Elements of the target to write, like robot.joints("slider_to_cart")
     clip: tuple[float, float] | dict[str, tuple[float, float]] | None = None
     rate: ActionRate = ActionRate.PHYSICS
