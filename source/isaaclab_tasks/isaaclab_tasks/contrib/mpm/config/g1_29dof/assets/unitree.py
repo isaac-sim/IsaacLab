@@ -9,7 +9,6 @@ The gains follow the armature of each motor type: a 10 Hz natural frequency and 
 """
 
 import math
-from pathlib import Path
 
 from isaaclab_newton.sim.schemas import MPMCollisionCfg, NewtonArticulationCfg
 
@@ -37,7 +36,12 @@ DAMPING_4010 = 2.0 * DAMPING_RATIO * ARMATURE_4010 * NATURAL_FREQ
 
 UNITREE_G1_29DOF_BOX_FOOT_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=str(Path(__file__).parent / "g1_29dof_box_foot" / "g1_29dof_box_foot.usda"),
+        # Junnosuke Kamohara's box-foot G1 from Isaac Lab #8408. Resolve its relative payloads at spawn.
+        usd_path=(
+            "https://media.githubusercontent.com/media/isaac-sim/IsaacLab/ca5f4b846e0a25a46a6a5a90a2b34ad3dc5c6b63/"
+            "source/isaaclab_contrib/isaaclab_contrib/assets/data/unitree/"
+            "g1_29dof_rev_1_0_box_foot_improved_collision/g1_29dof_rev_1_0_box_foot_improved_collision.usda"
+        ),
         articulation_props=NewtonArticulationCfg(self_collision_enabled=True),
         mesh_collision_props=sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="none"),
         collision_props={"/.*_ankle_roll_link/box": [MPMCollisionCfg(margin=0.02)]},

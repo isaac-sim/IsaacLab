@@ -67,7 +67,8 @@ class G1MPMRoughEnvCfg(ManagerBasedRLEnvCfg):
         particle = next(entry for entry in self.sim.physics.solver_cfg.entries if entry.name == PARTICLE_ENTRY)
         spawn = self.scene.particle.spawn
         particle.solver_cfg.max_active_cell_count = spawn.get_max_active_cell_count() * self.scene.num_envs
-        spawn.visual_surface.max_grid_cells = spawn.get_max_surface_cell_count() * self.scene.num_envs
+        if spawn.visual_surface is not None:
+            spawn.visual_surface.max_grid_cells = spawn.get_max_surface_cell_count() * self.scene.num_envs
 
     def play_mode(self):
         """Play on a smaller terrain, with the robots spread over it, without robot randomization and pushes."""

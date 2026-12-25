@@ -8,6 +8,8 @@ from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, C
 
 from isaaclab.utils import configclass
 
+from isaaclab_tasks.utils import preset
+
 from .scene_cfg import VOXEL_SIZE
 
 ROBOT_ENTRY = "robot"
@@ -44,7 +46,8 @@ class PhysicsCfg(NewtonCfg):
                 solver_cfg=MPMSolverCfg(
                     voxel_size=VOXEL_SIZE,
                     max_iterations=25,
-                    collider_basis="pic27",
+                    # The streaming helper requires a grid contact basis.
+                    collider_basis=preset(default="S2", full="pic27"),
                     # A bounded sparse grid lets the step be captured as a CUDA graph. The environment
                     # configuration sets the bound from the particle box and the number of environments.
                     grid_type="sparse",
