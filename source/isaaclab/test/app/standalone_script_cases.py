@@ -253,9 +253,6 @@ OVERRIDES = {
         fixed_physics_backend="newton_mpm",
         visualizers=(None, "newton_gl"),
     ),
-    "examples/mpm/newton_mpm_isosurface_rendering.py": ScriptOverride(
-        fixed_physics_backend="newton_mpm", visualizers=(None, "newton")
-    ),
     "examples/mpm/newton_mpm_twoway_coupling.py": ScriptOverride(
         args=("--max_steps", "2", "--voxel_size", "0.2"),
         fixed_physics_backend="newton_coupler",
