@@ -14,7 +14,6 @@ import torch
 
 import isaaclab.sim as sim_utils
 from isaaclab.app import validate_launch
-from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.envs.mdp.actions.actions_cfg import OperationalSpaceControllerActionCfg
 from isaaclab.envs.utils.spaces import sample_space
 from isaaclab.physics import PhysicsCfg
@@ -121,9 +120,6 @@ def setup_environment(
 
     # sort environments alphabetically
     registered_tasks.sort()
-
-    # this flag is necessary to prevent a bug where the simulation gets stuck randomly when running many environments
-    get_settings_manager().set("/physics/cooking/ujitsoCollisionCooking", False)
 
     print(">>> All registered environments:", registered_tasks)
 
@@ -300,8 +296,6 @@ def _check_random_actions(
     if not create_stage_in_memory:
         sim_utils.create_new_stage()
 
-    # reset the rtx sensors setting to False
-    get_settings_manager().set("/isaaclab/render/rtx_sensors", False)
     env = None
     try:
         # Parse the requested physics preset before resolving the config. ``parse_env_cfg`` resolves every preset to
@@ -346,9 +340,6 @@ def _check_random_actions(
         # Direct construction needs the same runtime resolution as the normal launcher before scene cloning.
         validate_launch(env_cfg, {"visualizer": []})
         env = gym.make(task_name, cfg=env_cfg)
-
-        # disable control on stop
-        env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
 
         # reset environment
         obs, _ = env.reset()

@@ -12,12 +12,9 @@ from isaaclab.utils.configclass import configclass
 
 @configclass
 class TorchRlPpoCfg:
-    """Configuration of :func:`~isaaclab_rl.torchrl.train_ppo`."""
-
     seed: int = 42
     device: str = "cuda:0"
     num_steps_per_env: int = MISSING
-    """Environment steps collected from every environment per iteration."""
     max_iterations: int = MISSING
     save_interval: int = MISSING
     """Iterations between checkpoints."""
@@ -30,14 +27,10 @@ class TorchRlPpoCfg:
 
     actor_hidden_dims: list[int] = MISSING
     critic_hidden_dims: list[int] = MISSING
-    """The critic reads the ``"critic"`` observation group when the task defines one, else ``"policy"``.
-
-    Both groups must be flat tensors; dictionary observation groups are not supported by the PPO example.
-    """
+    """The critic reads the flat ``"critic"`` observation group when the task defines one, else ``"policy"``."""
     activation: str = "ELU"
     """Name of a :mod:`torch.nn` activation class."""
     init_noise_std: float = 1.0
-    """Initial standard deviation of the Gaussian policy."""
 
     num_learning_epochs: int = MISSING
     num_mini_batches: int = MISSING
@@ -52,3 +45,5 @@ class TorchRlPpoCfg:
     entropy_coef: float = 0.0
     value_loss_coef: float = 1.0
     max_grad_norm: float = 1.0
+    compile_loss: bool = False
+    """Whether to compile the minibatch loss into CUDA graphs, which slows down the first updates."""
