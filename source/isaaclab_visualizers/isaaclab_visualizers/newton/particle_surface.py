@@ -71,6 +71,7 @@ class ParticleSurfaceRenderer:
 
         Raises:
             RuntimeError: If no Newton GL or RTX visualizer is active.
+            ValueError: If the mask does not have one entry per model particle.
         """
         self._visualizers = tuple(
             visualizer for visualizer in visualizers if isinstance(visualizer, NewtonGLVisualizer)
@@ -85,15 +86,18 @@ class ParticleSurfaceRenderer:
         self._model = backend_manager.backend.model
         self._state = backend_manager.backend.state_0
         self._surface = surface
+        if particle_mask is not None and particle_mask.shape != self._model.particle_flags.shape:
+            raise ValueError("particle_mask must have one entry per model particle.")
         self._particle_mask = particle_mask
         self._masked_flags = None if particle_mask is None else wp.zeros_like(self._model.particle_flags)
         self._path = path
         self._color = color
         self._opacity = opacity
         self._roughness = roughness
-        self._empty_points = wp.empty(0, dtype=wp.vec3, device=self._model.device)
-        self._empty_indices = wp.empty(0, dtype=wp.int32, device=self._model.device)
-        self._empty_normals = wp.empty(0, dtype=wp.vec3, device=self._model.device)
+        # Newton GL uploads the buffers even for hidden meshes, so use a degenerate triangle.
+        self._empty_points = wp.zeros(3, dtype=wp.vec3, device=self._model.device)
+        self._empty_indices = wp.array([0, 1, 2], dtype=wp.int32, device=self._model.device)
+        self._empty_normals = wp.zeros(3, dtype=wp.vec3, device=self._model.device)
         self._surface_mesh = None
         self._surface_graph = None
         self._static_surface = static_surface
@@ -162,7 +166,6 @@ class ParticleSurfaceRenderer:
         """
         if self._static_revisions.get(world) == revision:
             return
-        self._static_revisions[world] = revision
         vertices, indices, normals = self._empty_points, self._empty_indices, self._empty_normals
         if self._static_surface is None:
             raise RuntimeError("Static particle surfaces need the renderer's static_surface extractor.")
@@ -179,7 +182,7 @@ class ParticleSurfaceRenderer:
                 vertices,
                 indices,
                 normals=normals,
-                hidden=vertices.shape[0] == 0,
+                hidden=vertices is self._empty_points,
                 backface_culling=False,
                 color=self._color,
                 roughness=self._roughness,
@@ -187,6 +190,8 @@ class ParticleSurfaceRenderer:
                 dynamic=True,
                 opacity=self._opacity,
             )
+
+        self._static_revisions[world] = revision
 
     def _extract_surface(self):
         """Extract the surface from the current Newton particle state."""

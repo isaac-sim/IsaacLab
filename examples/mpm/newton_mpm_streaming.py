@@ -10,10 +10,10 @@ one ground mesh shared by all environments or a sand box in each environment.
 
 .. code-block:: bash
 
-    uv run isaaclab -p examples/mpm/newton_mpm_streaming.py
-    uv run isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
-    uv run isaaclab -p examples/mpm/newton_mpm_streaming.py --no-cache
-    uv run isaaclab -p examples/mpm/newton_mpm_streaming.py --isosurface
+    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py
+    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --surface sandbox --num_envs 4
+    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --no-cache
+    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming.py --isosurface
 
 With the tile cache (the default) the sand the pool leaves is saved and comes back when the sphere returns,
 so the track of the first lap is still there on the second. Without it, the pool reuses its particles with
@@ -32,7 +32,7 @@ import warp as wp
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument(
     "--max_steps", type=int, default=None, help="Frames; negative runs until the viewer closes. Default: two laps."
 )
@@ -54,7 +54,7 @@ parser.add_argument(
     help="Particle properties the cache keeps, such as particle_qd particle_stress. Default: all.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.cache_property is not None and not args_cli.cache:
     parser.error("--cache-property requires the cache")
@@ -80,7 +80,7 @@ LAP_TIME = 14.0
 """Time for one lap of the path [s]."""
 SURFACE_HEIGHT = {"ground": 0.0, "sandbox": 0.2}[args_cli.surface]
 """Height of the surface the sand rests on [m]."""
-SURFACE_PRIM_PATH = {"ground": "/World/Ground.*", "sandbox": "/World/envs/env_.*/SandBox.*"}[args_cli.surface]
+SURFACE_PRIM_PATH = {"ground": "/World/Ground.*", "sandbox": "{ENV_REGEX_NS}/SandBox.*"}[args_cli.surface]
 
 
 @wp.kernel(enable_backward=False)
@@ -96,13 +96,12 @@ def _move_balls(
     """Carry each environment's sphere along a figure eight around its origin, over most of its ground."""
     env = wp.tid()
     omega = 2.0 * wp.pi / LAP_TIME
-    phase = omega * (time[0] + dt)
+    time[env] += dt
+    phase = omega * time[env]
     position = origins[env] + wp.vec3(PATH_HALF_WIDTH * wp.sin(phase), PATH_HALF_HEIGHT * wp.sin(2.0 * phase), height)
     velocity = omega * wp.vec3(PATH_HALF_WIDTH * wp.cos(phase), 2.0 * PATH_HALF_HEIGHT * wp.cos(2.0 * phase), 0.0)
     body_q[bodies[env]] = wp.transform(position, wp.quat_identity())
     body_qd[bodies[env]] = wp.spatial_vector(velocity, wp.vec3(0.0))
-    if env == 0:
-        time[0] = time[0] + dt
 
 
 def create_sim_cfg():
@@ -120,7 +119,7 @@ def create_sim_cfg():
             if not model.device.is_cuda:
                 raise ValueError("This example requires a CUDA device.")
             solver = super().build(model, mode, env_template)
-            self.motion_time = wp.zeros(1, dtype=float, device=model.device)
+            self.motion_time = wp.zeros(model.world_count, dtype=float, device=model.device)
             self.ball_bodies = None
             self.ball_origins = None
             return solver
@@ -264,39 +263,33 @@ def create_scene_cfg():
 
 
 def start_spheres(sim, scene):
-    """Start the spheres' motion and return the sand's pool."""
+    """Start the spheres' motion inside the captured step."""
     backend = sim.backend_manager.backend
     origins = scene.env_origins.cpu().numpy()
-    # Start the spheres' motion; the controller runs inside the captured step.
     device = backend.model.device
     bodies = [index for index, label in enumerate(backend.model.body_label) if label.rsplit("/", 1)[-1] == "Ball"]
     backend.solver_ops.ball_bodies = wp.array(bodies, dtype=int, device=device)
     backend.solver_ops.ball_origins = wp.array(origins, dtype=wp.vec3, device=device)
     backend.invalidate_graph()
-    return scene["sand"].streaming_pool
 
 
-def run_simulator(sim, scene, pool):
+def run_simulator(sim, scene):
     """Replay the simulation and validate its final state."""
     backend = sim.backend_manager.backend
     dt = sim.get_physics_dt()
     frames = 0
     max_steps = int(2.0 * LAP_TIME * FPS) if args_cli.max_steps is None else args_cli.max_steps
     while sim.is_running() and (max_steps < 0 or frames < max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(dt)
-        # Wait for the captured step on the device. The loop would otherwise queue many steps between two
-        # displayed frames, and the view would freeze and then jump.
-        wp.synchronize_device(sim.device)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         frames += 1
-    pool.check_status()
     for values in (backend.state_0.particle_q, backend.state_0.particle_qd):
         if not np.isfinite(values.numpy()).all():
             raise RuntimeError("The rollout produced nonfinite particle state.")
     # The simulated sand still lies on its surface.
-    heights = backend.state_0.particle_q.numpy()[pool.particle_is_dynamic.numpy() != 0][:, 2]
+    heights = backend.state_0.particle_q.numpy()[backend.model.particle_mass.numpy() > 0.0][:, 2]
     if heights.min() < SURFACE_HEIGHT - 0.01 or heights.max() > SURFACE_HEIGHT + SAND_DEPTH + 2.0 * BALL_RADIUS:
         raise RuntimeError(f"The sand left its surface: heights {heights.min():.3f} to {heights.max():.3f} m.")
     print(f"[INFO] {len(heights)} simulated particles between {heights.min():.3f} and {heights.max():.3f} m.")
@@ -319,8 +312,8 @@ def main():
         # The visualizer finds the materials that ask for a surface through the registered scene.
         sim.register_interactive_scene(scene)
         sim.reset()
-        pool = start_spheres(sim, scene)
-        run_simulator(sim, scene, pool)
+        start_spheres(sim, scene)
+        run_simulator(sim, scene)
 
 
 if __name__ == "__main__":

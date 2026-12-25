@@ -2130,6 +2130,14 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         for name, asset in scene.deformable_objects.items():
             if isinstance(asset, MPMObject) and asset.cfg.spawn.visible and asset.cfg.spawn.visual_surface is not None:
                 if name not in self._particle_surfaces:
+                    # Particle visibility is global in Newton. Check before hiding the first point cloud.
+                    if not self._particle_surfaces and any(
+                        isinstance(other, MPMObject)
+                        and other.cfg.spawn.visible
+                        and other.cfg.spawn.visual_surface is None
+                        for other in scene.deformable_objects.values()
+                    ):
+                        raise ValueError("Set visual_surface on all visible MPM materials or on none.")
                     settings = dict(
                         voxel_size=asset.cfg.spawn.visual_surface.voxel_size,
                         kernel_radius=asset.cfg.spawn.visual_surface.kernel_radius,
@@ -2155,7 +2163,11 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
                         backend_manager=self._sim.backend_manager,
                         particle_mask=asset.particle_mask,
                         # Sand that a cached streaming pool keeps but does not simulate is drawn apart.
-                        static_surface=newton.geometry.ParticleSurface(**settings),
+                        static_surface=(
+                            newton.geometry.ParticleSurface(**settings)
+                            if asset.streaming_pool is not None and asset.cfg.streaming.particle_cache is not None
+                            else None
+                        ),
                     )
                     self._viewer.show_particles = False
                 self._log_resting_sand(name, asset)
@@ -2173,7 +2185,9 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             return
         renderer = self._particle_surfaces[name]
         revision = pool.resting_revision
-        if renderer.static_revision(0) == revision:
+        # The last world only reaches the new revision after all earlier uploads succeeded.
+        world_count = max(self.backend.model.world_count, 1)
+        if renderer.static_revision(world_count - 1) == revision:
             return
         if name not in self._sand_grounds:
             self._sand_grounds[name] = SandGround(
@@ -2197,7 +2211,7 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
             sand_ground.blend(world, vertices, normals)
 
         sand_ground.update()
-        for world in range(max(self.backend.model.world_count, 1)):
+        for world in range(world_count):
             renderer.update_static(
                 world, revision, *pool.resting_particles(world), finish=partial(finish_resting, world)
             )

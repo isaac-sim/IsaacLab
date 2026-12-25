@@ -9,32 +9,22 @@ from __future__ import annotations
 
 import re
 import warnings
-from collections.abc import Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
-from dataclasses import fields
 from typing import TYPE_CHECKING
 
 import warp as wp
-from newton import BodyFlags, Contacts, Control, Model, ModelBuilder, State, StateFlags
+from newton import BodyFlags, Contacts, Control, Model, ModelBuilder, ModelFlags, State, StateFlags
 from newton.solvers import SolverBase, SolverImplicitMPM
 from warp.fem import TemporaryStore
 
 from isaaclab.sim import SimulationContext
 
-from .mpm_solver_cfg import MPMSleepingCfg, MPMSolverCfg, MPMWorkingSetCfg
+from .mpm_solver_cfg import MPMSolverCfg
 from .newton_solver import NewtonSolver
 
 if TYPE_CHECKING:
     from pxr import Usd
 
     from .newton_backend import NewtonBackend
-    from .newton_manager import NewtonManager
-
-
-_deferred_status_checks: ContextVar[tuple[SolverImplicitMPM, ...]] = ContextVar(
-    "mpm_deferred_status_checks", default=()
-)
 
 
 def _canonical_collider_velocity_mode(solver_cfg: MPMSolverCfg) -> str:
@@ -80,10 +70,12 @@ def _make_solver_config(solver_cfg: MPMSolverCfg, scene_prim: Usd.Prim | None = 
         "strain_basis": solver_cfg.strain_basis,
         "velocity_basis": solver_cfg.velocity_basis,
     }
-    if "reuse_grid_topology" in {field.name for field in fields(SolverImplicitMPM.Config)}:
-        values["reuse_grid_topology"] = solver_cfg.reuse_grid_topology
-    elif solver_cfg.reuse_grid_topology:
-        raise RuntimeError("Grid topology reuse requires a compatible Newton build providing reuse_grid_topology.")
+    if solver_cfg.max_active_particle_count != -1:
+        if not hasattr(SolverImplicitMPM.Config, "max_active_particle_count"):
+            raise RuntimeError(
+                "Bounded evaluation requires newton-physics/newton#6042 (Config.max_active_particle_count)."
+            )
+        values["max_active_particle_count"] = solver_cfg.max_active_particle_count
     if scene_prim is None:
         return SolverImplicitMPM.Config(**values)
 
@@ -185,153 +177,6 @@ def implicit_mpm_solvers(solver: SolverBase | None) -> tuple[SolverImplicitMPM, 
     )
 
 
-def check_mpm_reset_status(solver: SolverBase) -> None:
-    """Validate a deferred window before a Lab reset can clear its native fault status.
-
-    Outside deferred collection this is a no-op. Deferred resets must run eagerly and can synchronize;
-    replaying a previously captured reset cannot perform this host validation.
-    """
-    deferred = _deferred_status_checks.get()
-    if deferred:
-        for selected in implicit_mpm_solvers(solver):
-            if selected in deferred:
-                selected.check_sparse_grid_rebuild_status()
-
-
-def _runtime_mpm_solver(manager: NewtonManager, solver: SolverImplicitMPM | None) -> SolverImplicitMPM:
-    """Select an owned solver without guessing a coupled entry or particle ordering."""
-    if manager.backend is None:
-        raise RuntimeError("Initialize the Newton backend before configuring MPM runtime settings.")
-    selected = manager.backend.solver if solver is None else solver
-    if selected not in implicit_mpm_solvers(manager.backend.solver):
-        raise ValueError(
-            "Select an initialized implicit MPM solver owned by this manager; specify coupled entries explicitly."
-        )
-    if selected.model.device.is_capturing:
-        raise RuntimeError("Configure MPM runtime settings outside CUDA graph capture.")
-    return selected
-
-
-def configure_mpm_sleeping(
-    manager: NewtonManager, cfg: MPMSleepingCfg | None, *, solver: SolverImplicitMPM | None = None
-) -> None:
-    """Apply native activity settings without advancing or resetting the scene.
-
-    Settle the scene first, then step its controller to classify activity before installing a bounded working set.
-    ``None`` does nothing. Existing status is checked and the step graph invalidated before configuration.
-    Native Newton validates supported devices, grids, and thresholds. These are setup operations, not per-step work.
-
-    Args:
-        manager: Manager owning the active Newton backend.
-        cfg: Activity settings, or None to leave the solver unchanged.
-        solver: Native implicit MPM solver. Omit for a standalone MPM backend; select coupled entries explicitly.
-
-    Raises:
-        RuntimeError: The native feature is missing, capture is active, or the previous step failed.
-        ValueError: The solver is not owned by this manager or Newton rejects the configuration.
-    """
-    if cfg is None:
-        return
-    selected = _runtime_mpm_solver(manager, solver)
-    if not hasattr(selected, "set_particle_sleeping"):
-        raise RuntimeError("Particle sleeping requires a compatible Newton build providing set_particle_sleeping().")
-    cfg.validate()
-    selected.check_sparse_grid_rebuild_status()
-    manager.backend.invalidate_graph()
-    selected.set_particle_sleeping(**cfg.to_dict())
-
-
-def configure_mpm_working_set(
-    manager: NewtonManager,
-    cfg: MPMWorkingSetCfg | None,
-    *,
-    solver: SolverImplicitMPM | None = None,
-    state: State | None = None,
-) -> None:
-    """Install bounded native evaluation buffers after settling and activity classification.
-
-    ``None`` does nothing. Existing status is checked and the step graph invalidated before changing buffer layout.
-    The next manager step warms and captures the new layout. All backing particle states stay on GPU. Initial settling
-    and resets can wake more particles than the pool holds; choose a compatible preparation and reset policy.
-
-    Args:
-        manager: Manager owning the active Newton backend.
-        cfg: Buffer capacities and optional page size, or None to leave the solver unchanged.
-        solver: Native implicit MPM solver. Omit for a standalone MPM backend.
-        state: Current solver input state. Required for a coupled entry; a standalone backend uses its state_0.
-
-    Raises:
-        RuntimeError: The feature or current state is missing, capture is active, or the previous step failed.
-        ValueError: A coupled input state is omitted, the solver is not owned, or Newton rejects the configuration.
-    """
-    if cfg is None:
-        return
-    selected = _runtime_mpm_solver(manager, solver)
-    if not hasattr(selected, "set_particle_working_set"):
-        raise RuntimeError(
-            "Bounded MPM evaluation requires a compatible Newton build providing set_particle_working_set()."
-        )
-    if state is None:
-        if selected is not manager.backend.solver:
-            raise ValueError("Provide the coupled MPM entry's current input state explicitly.")
-        state = manager.backend.state_0
-    if state is None:
-        raise RuntimeError("The current MPM input state is not initialized.")
-    cfg.validate()
-    selected.check_sparse_grid_rebuild_status()
-    manager.backend.invalidate_graph()
-    selected.set_particle_working_set(state, **cfg.to_dict())
-
-
-@contextmanager
-def defer_mpm_status_checks(manager: NewtonManager, *, solvers: Sequence[SolverImplicitMPM] | None = None):
-    """Collect a guarded MPM rollout without a per-step status readback, then validate it.
-
-    The default per-step fail-fast policy is unchanged outside this scope. Debug replay still checks every step.
-    Each successful scope exit checks all selected solvers; an overflow raises and invalidates the entire window.
-    Consume collected transitions or update a policy only after successful exit. A body exception also rejects the
-    window and restores ordinary checking. Nested scopes validate independently.
-
-    Use Lab's reset interfaces eagerly, outside graph capture; they check before clearing status and can synchronize.
-    Only replay graphs without resets inside the scope. This excludes previously captured Lab reset operations as
-    well as direct native resets: their recorded clears can erase faults without this scope's host validation.
-    Prepare the scene before entry.
-    Status validation does not replace task-specific finite-state or physical checks.
-    This requires native guarded CUDA MPM with a persistent ``step_status``. The device guard protects particle
-    buffers, but coupled rigid bodies may continue after an MPM fault. This scope does not provide GPU validity masks
-    for a learner or make an unbounded reset compatible with a compact pool.
-
-    Args:
-        manager: Manager owning the active Newton backend.
-        solvers: Owned implicit MPM solvers to validate. None selects every MPM entry.
-
-    Raises:
-        RuntimeError: No guarded MPM solver is available, capture is active, or final validation fails.
-        ValueError: A selected solver is not owned by this manager.
-    """
-    backend = manager.backend
-    if backend is None:
-        raise RuntimeError("Deferred validation requires an initialized guarded MPM solver.")
-    root_solver = backend.solver
-    selected = implicit_mpm_solvers(root_solver) if solvers is None else tuple(dict.fromkeys(solvers))
-    if not selected:
-        raise RuntimeError("Deferred validation requires an initialized guarded MPM solver.")
-    for solver in selected:
-        _runtime_mpm_solver(manager, solver)
-        if getattr(solver, "step_status", None) is None:
-            raise RuntimeError("Deferred validation requires native guarded CUDA MPM with persistent step_status.")
-        solver.check_sparse_grid_rebuild_status()
-    token = _deferred_status_checks.set(_deferred_status_checks.get() + selected)
-    try:
-        yield
-        if manager.backend is not backend or backend.solver is not root_solver:
-            raise RuntimeError("The Newton backend changed during deferred collection; discard the rollout.")
-        for solver in selected:
-            solver.check_sparse_grid_rebuild_status()
-    finally:
-        _deferred_status_checks.reset(token)
-
-
 def mpm_supports_graph_capture(solver: SolverImplicitMPM) -> bool:
     """Return whether an implicit-MPM solver satisfies Newton's capture contract."""
     if solver.grid_type == "fixed":
@@ -365,6 +210,15 @@ class MPMSolver(NewtonSolver):
 
     cfg: MPMSolverCfg
 
+    particle_wake: wp.array | None = None
+    """Per-particle boolean requests when sleeping is enabled. Update in place before stepping."""
+
+    native_config: SolverImplicitMPM.Config
+    """Resolved configuration shared by the native solver and its streaming pool."""
+
+    streaming_pool = None
+    """Optional particle pool whose device-side errors must be checked after replay."""
+
     solver_class = SolverImplicitMPM
     single_state = True
     contact_sensors = False
@@ -386,7 +240,9 @@ class MPMSolver(NewtonSolver):
 
     @classmethod
     def coupling_error(cls, cfg: MPMSolverCfg, in_place: bool) -> str | None:
-        """MPM entries step in place, and the per-substep collider projection runs outside Newton's coupled step."""
+        """Coupled MPM requires in-place stepping without sleeping or collider projection."""
+        if cfg.sleeping:
+            return "enables MPMSolverCfg.sleeping, which requires exclusive ownership of particle flags and masses"
         if cfg.project_outside_colliders:
             return (
                 "enables MPMSolverCfg.project_outside_colliders, whose per-substep projection cannot yet run inside a"
@@ -398,13 +254,36 @@ class MPMSolver(NewtonSolver):
 
     def build(self, model: Model, mode: wp.DeterministicMode, env_template: str | None) -> SolverImplicitMPM:
         """Construct implicit MPM from the configuration authored on the active physics scene."""
-        return self.solver_class(model, mpm_solver_config(self.cfg), temporary_store=TemporaryStore())
+        config = self.native_config = mpm_solver_config(self.cfg)
+        initial = None
+        if self.cfg.sleeping:
+            if self.cfg.project_outside_colliders:
+                raise ValueError("Sleeping requires project_outside_colliders=False to preserve inactive particles.")
+            from newton.solvers.experimental.mpm_activity import ParticleSleeping
+
+            self._sleeping = ParticleSleeping(
+                model, config, velocity_threshold=self.cfg.sleep_velocity_threshold, sleep_time=self.cfg.sleep_time
+            )
+            self.particle_wake = wp.zeros(model.particle_count, dtype=wp.bool, device=model.device)
+            if 0 < self.cfg.max_active_particle_count < model.particle_count:
+                # Newton sizes the initial grid from the flags. Timers start fully settled,
+                # so the initial classification is independent of the positive step duration.
+                initial = model.state()
+                self._sleeping.pre_step(initial, dt=1.0)
+        try:
+            solver = self.solver_class(model, config, temporary_store=TemporaryStore())
+        finally:
+            if initial is not None:
+                self._sleeping.post_step(initial)
+        if initial is not None:
+            solver.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+        return solver
 
     def applies_body_forces(self) -> bool:
         return False
 
     def supports_capture(self) -> bool:
-        """Whether the solver uses CUDA and a capture-compatible grid.
+        """Whether the solver can be captured: on CUDA only, and only for grids with static topology.
 
         On the CPU, the solver reads its rheology residual on the host and rebuilds sparse grids through
         :meth:`warp.Volume.rebuild`, neither of which Warp's CPU graph capture replays.
@@ -424,22 +303,34 @@ class MPMSolver(NewtonSolver):
         *,
         observables: SolverBase.Observables | None = None,
     ) -> None:
-        """Run one implicit MPM substep, optionally projecting particles out of collider interiors."""
+        """Step MPM in place with the temporary sleep mask or optional collider projection."""
+        if self.cfg.sleeping:
+            self._sleeping.pre_step(state_in, dt, wake=self.particle_wake)
+            try:
+                self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+                self.native.step(state_in, state_out, control, contacts, dt)
+            finally:
+                self._sleeping.post_step(state_in)
+                self.native.notify_model_changed(ModelFlags.PARTICLE_PROPERTIES)
+            return
+
         self.native.step(state_in, state_out, control, contacts, dt)
         if self.cfg.project_outside_colliders:
             self.native.project_outside(state_out, state_out, dt)
 
     def reset(self, state: State, world_mask: wp.array) -> None:
-        """Keep implicit-MPM history across automatic asset resets.
+        """Keep particle history and sleep timers across rigid-body and articulation writes."""
 
-        Shared-grid MPM cannot reset history for a subset of worlds. Tasks with independent MPM worlds that need an
-        exact history reset call :func:`reset_mpm_solver_state` after authoring their state.
-        """
+    def reset_sleep_timers(self, world_mask: wp.array | None) -> None:
+        """Mark selected MPM worlds as settled without resetting shared grid history."""
+        if self.cfg.sleeping:
+            self._sleeping.reset(world_mask)
 
     def check_step(self) -> None:
-        """Raise sparse-grid rebuild failures after eager and replayed steps unless checks are deferred."""
-        if self.native not in _deferred_status_checks.get():
-            self.native.check_sparse_grid_rebuild_status()
+        """Report grid and particle capacity failures after eager or captured steps."""
+        self.native.check_sparse_grid_rebuild_status()
+        if self.streaming_pool is not None:
+            self.streaming_pool.check_status()
 
 
 def reset_mpm_solver_state(
@@ -448,7 +339,7 @@ def reset_mpm_solver_state(
     world_mask: wp.array(dtype=wp.bool) | None = None,
     flags: StateFlags | int | None = None,
 ) -> None:
-    """Reset MPM and coupled-solver history after task state is rewritten.
+    """Reset solver history and mark selected sleeping worlds as settled after rewriting particle state.
 
     When :paramref:`state` is omitted, both distinct backend state buffers are reset so a later buffer swap cannot
     restore stale history. A mask follows Newton's canonical ``world_count + 1`` contract, where the last entry
@@ -486,6 +377,7 @@ def reset_mpm_solver_state(
     states = list({id(candidate): candidate for candidate in candidates if candidate is not None}.values())
     if not states:
         raise RuntimeError("Newton state is not initialized; provide an explicit state to reset.")
-    check_mpm_reset_status(solver)
     for candidate in states:
         solver.reset(candidate, world_mask=reset_mask, flags=flags)
+    if isinstance(backend.solver_ops, MPMSolver):
+        backend.solver_ops.reset_sleep_timers(world_mask)

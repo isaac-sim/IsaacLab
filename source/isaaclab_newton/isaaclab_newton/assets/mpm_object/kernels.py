@@ -3,13 +3,36 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels that read and write the material parameters of MPM particles."""
+"""Warp kernels for MPM particle properties and resets."""
 
 from typing import Any
 
 import warp as wp
 
 from ..deformable_object.kernels import particle_env
+
+
+@wp.kernel
+def select_worlds(
+    selection: wp.array(dtype=Any),
+    offsets: wp.array(dtype=wp.int32),
+    particle_world: wp.array(dtype=wp.int32),
+    density: wp.array2d(dtype=float),
+    worlds: wp.array(dtype=wp.bool),
+    pool_density: wp.array(dtype=float),
+):
+    """Map selected particle ranges to Newton worlds for resets and optional pool density changes."""
+    row = wp.tid()
+    env = particle_env(selection, row)
+    if env >= 0:
+        world = particle_world[offsets[env]]
+        worlds[world if world >= 0 else worlds.shape[0] - 1] = True
+        if pool_density:
+            # A standalone pool maps unscoped particles (world -1) to its only window.
+            world = wp.max(world, 0)
+            worlds[world] = True
+            if density:
+                pool_density[world] = density[row, 0]
 
 
 @wp.func
