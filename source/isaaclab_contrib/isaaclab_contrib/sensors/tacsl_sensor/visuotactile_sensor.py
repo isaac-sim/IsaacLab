@@ -15,7 +15,7 @@ import numpy as np
 import torch
 import warp as wp
 
-from pxr import UsdGeom, UsdPhysics
+from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
@@ -23,6 +23,7 @@ from isaaclab.markers import VisualizationMarkers
 from isaaclab.sensors.camera import Camera
 from isaaclab.sensors.sensor_base import SensorBase
 from isaaclab.utils.math import quat_apply, quat_inv
+from isaaclab.utils.mesh import create_trimesh_from_geom_mesh
 
 from .visuotactile_render import GelsightRender
 from .visuotactile_sensor_data import VisuoTactileSensorData
@@ -379,7 +380,8 @@ class VisuoTactileSensor(SensorBase):
         # Resolve the elastomer's source-side env prim and use it as the walk root.
         # The sensor's parent is the elastomer body.
         elastomer_expr = "/".join(sim_utils.split_path_expr(self.cfg.prim_path)[:-1])
-        elastomer_prim_path = sim_utils.resolve_matching_prims_from_source(elastomer_expr)[0][0].GetPath().pathString
+        elastomer_prim = sim_utils.resolve_matching_prims_from_source(elastomer_expr)[0][0]
+        elastomer_prim_path = elastomer_prim.GetPath().pathString
 
         def is_visual_mesh(prim) -> bool:
             """Check if a mesh prim has visual properties (visual mesh, not collision mesh)."""
@@ -391,19 +393,15 @@ class VisuoTactileSensor(SensorBase):
 
         logger.info(f"Generating tactile points from USD mesh: {elastomer_mesh_prim.GetPath().pathString}")
 
-        # Extract mesh data
-        usd_mesh = UsdGeom.Mesh(elastomer_mesh_prim)
-        points = np.asarray(usd_mesh.GetPointsAttr().Get())
-        face_indices = np.asarray(usd_mesh.GetFaceVertexIndicesAttr().Get())
-
-        # Simple triangulation
-        faces = face_indices.reshape(-1, 3)
-
-        # Create bounds
-        mesh_bounds = np.array([points.min(axis=0), points.max(axis=0)])
-
-        # Create trimesh object
-        mesh = trimesh.Trimesh(vertices=points, faces=faces)
+        mesh = create_trimesh_from_geom_mesh(elastomer_mesh_prim)
+        # Sample along the mesh axes so the grid follows a rotated pad. Physics body poses carry no scale, so apply the
+        # scale to the mesh and use only the rigid transform to reach the body frame.
+        mesh_to_world = UsdGeom.Xformable(elastomer_mesh_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+        body_to_world = UsdGeom.Xformable(elastomer_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+        rigid_mesh_to_world = mesh_to_world.GetOrthonormalized()
+        mesh.apply_transform(np.array(mesh_to_world * rigid_mesh_to_world.GetInverse()).T)
+        mesh_to_body = np.array(rigid_mesh_to_world * body_to_world.GetOrthonormalized().GetInverse())
+        mesh_bounds = mesh.bounds
 
         # Generate grid on elastomer
         elastomer_dims = np.diff(mesh_bounds, axis=0).squeeze()
@@ -456,9 +454,8 @@ class VisuoTactileSensor(SensorBase):
             query_pointcloud = trimesh.PointCloud(locations, colors=(0.0, 0.0, 1.0))
             trimesh.Scene([mesh, query_pointcloud]).show()
 
-        # Sort and store tactile points
-        tactile_points = locations[index_ray.argsort()]
-        # in the frame of the elastomer
+        # Sort and store tactile points in the frame of the elastomer. USD matrices transform row vectors.
+        tactile_points = locations[index_ray.argsort()] @ mesh_to_body[:3, :3] + mesh_to_body[3, :3]
         self._tactile_pos_local = torch.tensor(tactile_points, dtype=torch.float32, device=self._device)
         self.num_tactile_points = self._tactile_pos_local.shape[0]
         if self.num_tactile_points != self.cfg.tactile_array_size[0] * self.cfg.tactile_array_size[1]:
@@ -468,7 +465,7 @@ class VisuoTactileSensor(SensorBase):
             )
 
         # Point +Z into the pad so compression is positive. Keep the reversed first grid axis.
-        axes = np.eye(3, dtype=np.float32)
+        axes = mesh_to_body[:3, :3].astype(np.float32)
         normal = -tip_direction_sign * axes[slim_axis]
         tangent = -axes[axis_idxs[0]]
         frame = np.column_stack((tangent, np.cross(normal, tangent), normal))
