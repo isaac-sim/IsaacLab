@@ -149,6 +149,7 @@ Guidelines for modifications:
 * Kaixi Bao
 * Katy Gu
 * Keivalya Pandya
+* Kordel Kade France
 * Kourosh Darvish
 * Kousheek Chakraborty
 * Kris Wilson
