@@ -475,7 +475,7 @@ class InteractiveScene:
         Returns:
             The destination path.
         """
-        return UsdExporter(self, env_id).export(path)
+        return UsdExporter(self, env_id).export(path, self.cfg.export_usd_localize_assets)
 
     def reset(self, env_ids: Sequence[int] | None = None, env_mask: wp.array | None = None) -> None:
         """Resets the scene entities.
@@ -622,6 +622,15 @@ class InteractiveScene:
             root_velocity = asset_state["root_velocity"].clone().to(self.device)
             rigid_object.write_root_pose_to_sim_index(root_pose=root_pose, env_ids=env_ids)
             rigid_object.write_root_velocity_to_sim_index(root_velocity=root_velocity, env_ids=env_ids)
+        # rigid object collections
+        for asset_name, rigid_object_collection in self._rigid_object_collections.items():
+            asset_state = state["rigid_object_collection"][asset_name]
+            body_pose = asset_state["body_pose"].clone().to(self.device)
+            if is_relative:
+                body_pose[..., :3] += self.env_origins[env_ids, None, :]
+            body_velocity = asset_state["body_velocity"].clone().to(self.device)
+            rigid_object_collection.write_body_pose_to_sim_index(body_poses=body_pose, env_ids=env_ids)
+            rigid_object_collection.write_body_velocity_to_sim_index(body_velocities=body_velocity, env_ids=env_ids)
         # surface grippers
         for asset_name, surface_gripper in self._surface_grippers.items():
             asset_state = state["gripper"][asset_name]
@@ -640,6 +649,7 @@ class InteractiveScene:
         * For a cable object, the state comprises of the segment pose and velocity.
         * For a deformable object, the state comprises of the nodal position and velocity.
         * For a rigid object, the state comprises of the root pose and root velocity.
+        * For a rigid object collection, the state comprises of the pose and velocity of each body.
 
         The returned state is a dictionary with the following format:
 
@@ -676,6 +686,12 @@ class InteractiveScene:
                     "entity_5_name": {
                         "root_pose": torch.Tensor,
                         "root_velocity": torch.Tensor,
+                    }
+                },
+                "rigid_object_collection": {
+                    "entity_6_name": {
+                        "body_pose": torch.Tensor,
+                        "body_velocity": torch.Tensor,
                     }
                 },
             }
@@ -728,6 +744,15 @@ class InteractiveScene:
                 asset_state["root_pose"][:, :3] -= self.env_origins
             asset_state["root_velocity"] = rigid_object.data.root_vel_w.torch.clone()
             state["rigid_object"][asset_name] = asset_state
+        # rigid object collections
+        state["rigid_object_collection"] = {}
+        for asset_name, rigid_object_collection in self._rigid_object_collections.items():
+            asset_state = {}
+            asset_state["body_pose"] = rigid_object_collection.data.body_pose_w.torch.clone()
+            if is_relative:
+                asset_state["body_pose"][..., :3] -= self.env_origins[:, None, :]
+            asset_state["body_velocity"] = rigid_object_collection.data.body_vel_w.torch.clone()
+            state["rigid_object_collection"][asset_name] = asset_state
         # surface grippers
         state["gripper"] = {}
         for asset_name, gripper in self._surface_grippers.items():

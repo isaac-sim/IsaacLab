@@ -466,7 +466,17 @@ def test_delay_lags_differ_per_environment_and_episode(goldens, servo_usd, devic
     histories = {tuple(env_lags) for env_lags in first[:, 0, :, 0].T}
     assert len(histories) > period, "environments sharing a phase must draw independent lags"
 
-    actuators[0].adapter.reset(torch.tensor([0], device=device))
+    mask = wp.array(np.arange(num_envs) == 0, dtype=wp.bool, device=device)
+    with wp.ScopedDevice(device), wp.ScopedCapture() as reset:
+        actuators[0].adapter.reset(env_mask=mask)
+    with wp.ScopedDevice(device):
+        wp.capture_launch(reset.graph)
     second = rollout(range(24, 48))
     assert not np.array_equal(first[:, 0, 0], second[:, 0, 0]), "reset replayed the same delay sequence"
     np.testing.assert_array_equal(second[:, 0, 1:], second[:, 1, 1:])
+
+    with wp.ScopedDevice(device):
+        wp.capture_launch(reset.graph)
+    third = rollout(range(48, 72))
+    assert not np.array_equal(second[:, 0, 0], third[:, 0, 0]), "captured reset froze the delay seed"
+    np.testing.assert_array_equal(third[:, 0, 1:], third[:, 1, 1:])

@@ -3,6 +3,49 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the ``isaaclab_visualizers.kit`` module and its Kit visualization markers.
+
+
+6.0.2 (2026-12-22)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed redundant RTX captures when stepping the headless Newton viewer while simulation is paused.
+
+
+6.0.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated on-demand Newton visualization to use ``SimulationContext.needs_visualization_step``.
+
+
+6.0.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Restricted Viser and Rerun listeners to loopback. Remove wildcard or remote addresses
+  from viewer configurations and use secure port forwarding for remote access.
+
+Fixed
+^^^^^
+
+* Fixed Viser ground-plane rendering with Newton's shared array conversion helper, preserving grid caching and pose updates.
+* Fixed relocated Isaac Sim 6.3 sky texture paths in the Newton RTX appearance controls.
+
+
 5.0.3 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import MISSING, asdict, field
 from dataclasses import dataclass as plain_dataclass
 from functools import wraps
+from types import ModuleType
 from typing import Any, ClassVar
 
 import pytest
@@ -1015,7 +1016,7 @@ def test_config_double_inheritance():
     assert cfg.i == ["a", "b"]
 
 
-def test_config_with_class_type():
+def test_config_with_class_type(monkeypatch):
     """Tests that configclass works properly with class type."""
 
     cfg = DummyClassCfg()
@@ -1033,6 +1034,10 @@ def test_config_with_class_type():
     assert cfg.class_name_3 == DummyClass
     assert cfg.class_name_4 == DummyClass
     assert cfg.b == "dummy"
+
+    monkeypatch.setattr(DummyClass, "required", MISSING, raising=False)
+    with pytest.raises(TypeError, match=r"class_name_1\.required"):
+        cfg.validate()
 
 
 @pytest.mark.parametrize("lazy", [False, True])
@@ -1119,11 +1124,14 @@ def test_validity(validate_cfg):
 
 @pytest.mark.parametrize("validate_cfg", [validate, lambda cfg: cfg.validate()], ids=["function", "method"])
 def test_nested_configclass_custom_validation(validate_cfg):
-    """Custom validation hooks run for nested configclass instances."""
+    """Nested configclasses run their validation hooks even when callable."""
 
     @configclass
     class ChildCfg:
         value: int = 0
+
+        def __call__(self) -> int:
+            return self.value
 
         def validate_config(self) -> None:
             if self.value == 0:
@@ -1138,9 +1146,15 @@ def test_nested_configclass_custom_validation(validate_cfg):
 
 
 def test_nested_non_configclass_custom_validation_is_not_called():
-    """Arbitrary nested objects do not participate in configclass custom validation."""
+    """Stateful callables hold configuration data but do not own configclass hooks."""
 
     class Child:
+        def __init__(self):
+            self.path = MISSING
+
+        def __call__(self) -> str:
+            return self.path
+
         def validate_config(self) -> None:
             raise ValueError("must not run")
 
@@ -1148,11 +1162,16 @@ def test_nested_non_configclass_custom_validation_is_not_called():
     class ParentCfg:
         child: Child = Child()
 
-    assert validate(ParentCfg()) == []
+    cfg = ParentCfg()
+    with pytest.raises(TypeError, match=r"child\.path"):
+        validate(cfg)
+    cfg.child.path = "states.pt"
+    assert validate(cfg) == []
 
 
-def test_validation_enters_objects_that_refer_to_themselves_once():
-    """Objects held by a config may refer back to themselves, like the module of a Warp function."""
+def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
+    """Visit cyclic data once and leave callable implementation state opaque."""
+    monkeypatch.setattr(dummy_function1, "module", {"internal": MISSING}, raising=False)
 
     class Node:
         def __init__(self):
@@ -1161,8 +1180,50 @@ def test_validation_enters_objects_that_refer_to_themselves_once():
     @configclass
     class ParentCfg:
         node: Node = Node()
+        compute: Callable = dummy_function1
 
-    assert validate(ParentCfg()) == []
+    cfg = ParentCfg()
+    cfg.node._runtime = MISSING
+    cfg.node.module = ModuleType("runtime")
+    cfg.node.module.internal = MISSING
+    shared = []
+    cfg.node.children = {"left": shared, "right": shared}
+    shared.append(cfg.node.children)
+    assert validate(cfg) == []
+    shared.append(MISSING)
+    with pytest.raises(TypeError) as error:
+        validate(cfg)
+    assert "node.children.left[1]" in str(error.value)
+    assert "node.children.right[1]" not in str(error.value)
+
+
+def test_validation_does_not_expand_aliases_of_complete_subgraphs():
+    """Shared subgraphs must not multiply the work of validating a complete config."""
+
+    class Values(dict):
+        reads = 0
+
+        def items(self):
+            self.reads += 1
+            return super().items()
+
+    @configclass
+    class Root:
+        branches: dict = {}
+
+    cfg = Root()
+    leaf = Values()
+    shared = leaf
+    for _ in range(8):
+        shared = [shared, shared]
+    cfg.branches["complete"] = shared
+    assert cfg.validate() == []
+    assert leaf.reads == 1
+
+    cfg.branches["missing"] = MISSING
+    with pytest.raises(TypeError, match=r"branches\.missing"):
+        cfg.validate()
+    assert leaf.reads == 2
 
 
 def test_missing_fields_precede_nested_custom_validation():
@@ -1176,10 +1237,12 @@ def test_missing_fields_precede_nested_custom_validation():
     @configclass
     class ParentCfg:
         child: ChildCfg = ChildCfg()
-        required: int = MISSING
+        _required: int = MISSING
 
-    with pytest.raises(TypeError, match="required"):
-        validate(ParentCfg())
+    cfg = ParentCfg()
+    assert cfg.validate(prefix="env") == ["env._required"]
+    with pytest.raises(TypeError, match="_required"):
+        validate(cfg)
 
 
 # =============================================================================

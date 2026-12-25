@@ -279,7 +279,7 @@ def annotate_dataset(env_cfg, dataset_file_handler: HDF5DatasetFileHandler, succ
     env.reset()
 
     # Only enables inputs if this script runs with a GUI
-    if env.sim.has_gui:
+    if env.sim.needs_visualization_step:
         from isaaclab.visualizers import add_key_callbacks
 
         key_callbacks = {"N": play_cb, "B": pause_cb, "Q": skip_episode_cb}
@@ -291,7 +291,7 @@ def annotate_dataset(env_cfg, dataset_file_handler: HDF5DatasetFileHandler, succ
     exported_episode_count = 0
     processed_episode_count = 0
     successful_task_count = 0  # Counter for successful task completions
-    with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
+    with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while env.sim.is_running():
             # Iterate over the episodes in the loaded dataset file
             for episode_index, episode_name in enumerate(dataset_file_handler.get_episode_names()):
@@ -368,7 +368,7 @@ def replay_episode(
             first_action = False
         else:
             while is_paused or skip_episode:
-                env.sim.render()
+                env.sim.step_visualization()
                 if skip_episode:
                     return False
                 continue

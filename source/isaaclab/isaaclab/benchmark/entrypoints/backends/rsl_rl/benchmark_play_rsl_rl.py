@@ -87,7 +87,6 @@ def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     common.add_frontend_args(parser)
 
     args, remaining = setup_preset_cli(parser, argv)
-    common.enable_cameras_for_video(args)
     sys.argv = [sys.argv[0]] + remaining
     return args, remaining
 
@@ -161,7 +160,6 @@ def run(argv: list[str]) -> BenchmarkResult:
                 formatter_type=formatter_types,
                 output_path=args.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_play_{args.task}",
                 workflow_metadata={
                     "metadata": [

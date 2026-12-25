@@ -119,7 +119,6 @@ class DeformableCfg(PresetCfg):
         ),
     )
 
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -172,7 +171,6 @@ class PhysicsCfg(PresetCfg):
 
     ovphysx: OvPhysxCfg = OvPhysxCfg(disable_compiled_stage_cache=True)
 
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -186,7 +184,7 @@ class FrankaSoftBaseSceneCfg(InteractiveSceneCfg):
     """Scene for the Franka deformable environment, also the base of the cloth and cable scenes."""
 
     robot: ArticulationCfg = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", physx="physx")
+    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
 
     # end-effector frame for reward shaping
     ee_frame: FrameTransformerCfg = FrameTransformerCfg(
@@ -591,7 +589,6 @@ class FrankaSoftSceneCfg(PresetCfg):
 
     ovphysx: FrankaSoftBaseSceneCfg = FrankaSoftBaseSceneCfg(num_envs=2048, env_spacing=2.0)
 
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -601,7 +598,6 @@ class FrankaSoftCameraSceneCfg(PresetCfg):
 
     newton_mjwarp_vbd_proxy: FrankaSoftBaseCameraSceneCfg = FrankaSoftBaseCameraSceneCfg(num_envs=128, env_spacing=2.0)
     ovphysx: FrankaSoftBaseCameraSceneCfg = FrankaSoftBaseCameraSceneCfg(num_envs=128, env_spacing=2.0)
-    physx = ovphysx
     default = newton_mjwarp_vbd_proxy
 
 
@@ -652,11 +648,6 @@ class FrankaSoftCameraEnvCfg(FrankaSoftEnvCfg):
 
     scene: FrankaSoftCameraSceneCfg = FrankaSoftCameraSceneCfg()
     observations: FrankaCameraObservationsCfg = FrankaCameraObservationsCfg()
-
-    def __post_init__(self):
-        super().__post_init__()
-        # warm up the RTX render product and annotator; Newton skips the PhysX asset-loading render loop
-        self.num_rerenders_on_reset = 2
 
     def validate_config(self):
         """Reject the Newton OptiX renderer, which does not trace deformable objects."""

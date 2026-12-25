@@ -93,14 +93,6 @@ def test_zero_agent_infers_finite_manager_actions() -> None:
         def _compute_frame_pose(self):
             return torch.tensor([[2.0, 4.0, 6.0]]), torch.tensor([[0.0, 0.0, 0.0, 1.0]])
 
-    class RMPFlowAction:
-        action_dim = 7
-        cfg = SimpleNamespace(use_relative_mode=False)
-        _scale = torch.ones(7)
-
-        def _compute_frame_pose(self):
-            return torch.tensor([[3.0, 2.0, 1.0]]), torch.tensor([[0.0, 0.0, 1.0, 0.0]])
-
     class PinkInverseKinematicsAction:
         action_dim = 16
         cfg = SimpleNamespace(target_eef_link_names={"left": "left_hand", "right": "right_hand"})
@@ -144,7 +136,6 @@ def test_zero_agent_infers_finite_manager_actions() -> None:
 
     terms = {
         "diff_ik": DifferentialInverseKinematicsAction(),
-        "rmpflow": RMPFlowAction(),
         "pink": PinkInverseKinematicsAction(),
         "osc": OperationalSpaceControllerAction(),
         "joints": JointAction(),
@@ -167,7 +158,6 @@ def test_zero_agent_infers_finite_manager_actions() -> None:
     expected = torch.cat(
         (
             torch.tensor([[0.9, 2.2, 2.7, 0.0, 0.0, 0.0, 1.0]]),
-            torch.tensor([[3.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0]]),
             expected_pink_poses,
             torch.tensor([[0.2, 0.4]]),
             OperationalSpaceControllerAction._ee_pose_b,
@@ -294,7 +284,7 @@ def test_simple_agents_leave_the_device_to_the_launch(
 
     class _Cfg:
         scene = SimpleNamespace(num_envs=1)
-        sim = SimpleNamespace(device="cpu", use_fabric=True)
+        sim = SimpleNamespace(device="cpu")
 
         def validate(self) -> None:
             pass
@@ -302,7 +292,6 @@ def test_simple_agents_leave_the_device_to_the_launch(
     args = SimpleNamespace(
         num_envs=None,
         device=cli_device,
-        disable_fabric=False,
         task="Cpu-Task",
     )
 
@@ -324,12 +313,12 @@ def test_zero_agent_rejects_invalid_config_before_launch(monkeypatch: pytest.Mon
 
     class _InvalidCfg:
         scene = SimpleNamespace(num_envs=1)
-        sim = SimpleNamespace(device="cpu", use_fabric=True)
+        sim = SimpleNamespace(device="cpu")
 
         def validate(self) -> None:
             raise ValueError("unsupported physics backend")
 
-    args = SimpleNamespace(num_envs=None, device=None, disable_fabric=False, task="Invalid-Task")
+    args = SimpleNamespace(num_envs=None, device=None, task="Invalid-Task")
     monkeypatch.setattr(simple_agents, "_parse_args", lambda argv, policy: args)
     monkeypatch.setattr(simple_agents, "resolve_task_config", lambda task, agent: (_InvalidCfg(), None))
     monkeypatch.setattr(
@@ -353,7 +342,7 @@ def test_random_agent_closes_environment_after_keyboard_interrupt(monkeypatch, i
 
     cfg = SimpleNamespace(
         scene=SimpleNamespace(num_envs=1),
-        sim=SimpleNamespace(device="cpu", use_fabric=True),
+        sim=SimpleNamespace(device="cpu"),
         validate=lambda: None,
     )
     env = SimpleNamespace(
@@ -403,7 +392,7 @@ def test_simple_agent_video_step_budget(
     ]
     cfg = SimpleNamespace(
         scene=SimpleNamespace(num_envs=1),
-        sim=SimpleNamespace(device="cpu", use_fabric=True),
+        sim=SimpleNamespace(device="cpu"),
         video_recorders=recorders,
         validate=lambda: [recorder.validate() for recorder in recorders],
     )
@@ -830,16 +819,6 @@ def test_dispatch_finds_the_default_backend_of_experimental_tasks() -> None:
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert result.stdout.strip().splitlines()[-1] == "rsl_rl"
-
-
-def test_dispatch_fuses_option_like_kit_args(monkeypatch) -> None:
-    """Space-separated option-like Kit arguments are fused before backend parsing."""
-    received: dict[str, object] = {}
-    monkeypatch.setattr(dispatch, "_run_backend", lambda module_name, argv: received.update(argv=argv))
-
-    dispatch.run_train_cli(["--rl_library", "rsl_rl", "--kit_args", "--foo=/bar"])
-
-    assert received["argv"] == ["--kit_args=--foo=/bar"]
 
 
 def test_dispatch_requires_a_backend() -> None:

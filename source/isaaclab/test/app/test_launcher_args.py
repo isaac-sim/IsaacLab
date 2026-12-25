@@ -22,43 +22,12 @@ from isaaclab.renderers import RendererCfg
 from isaaclab.sim import SimulationCfg
 
 
-@pytest.mark.parametrize(
-    ("argv", "expected"),
-    [
-        pytest.param(["--kit_args", "--foo=/bar"], ["--kit_args=--foo=/bar"], id="space-separated-option-like"),
-        pytest.param(["--kit_args=--foo=/bar"], ["--kit_args=--foo=/bar"], id="equals-attached"),
-        # a token containing a space cannot be mistaken for an option by argparse
-        pytest.param(["--kit_args", "--foo=/bar --baz=1"], ["--kit_args", "--foo=/bar --baz=1"], id="value-with-space"),
-        pytest.param(["--kit_args", "foo.txt"], ["--kit_args", "foo.txt"], id="non-option-value"),
-        # argparse should still report the missing value normally
-        pytest.param(
-            ["--task", "Isaac-Cartpole-Direct", "--kit_args"],
-            ["--task", "Isaac-Cartpole-Direct", "--kit_args"],
-            id="trailing",
-        ),
-        pytest.param(
-            ["--kit_args", "--foo=/a", "--task", "X", "--kit_args", "--bar=/b"],
-            ["--kit_args=--foo=/a", "--task", "X", "--kit_args=--bar=/b"],
-            id="multiple-occurrences",
-        ),
-        pytest.param(
-            ["--task", "X", "--kit_args", "--foo=/bar", "--num_envs", "16"],
-            ["--task", "X", "--kit_args=--foo=/bar", "--num_envs", "16"],
-            id="surrounding-tokens",
-        ),
-    ],
-)
-def test_fuse_kit_args(argv: list[str], expected: list[str]):
-    """Fuse only ``--kit_args`` pairs whose value argparse would mistake for an option."""
-    assert sim_launcher.fuse_kit_args(argv) == expected
-
-
 def test_add_launcher_args_registers_every_launcher_option():
     """Every launcher option is a command-line option."""
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
-    names = ("device", "visualizer", "experience", "deterministic", "kit_args", "max_visible_envs")
+    names = ("device", "visualizer", "deterministic", "max_visible_envs", "verbose", "info")
     for name in names:
         assert parser._option_string_actions[f"--{name}"]
 
@@ -141,12 +110,11 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
 
 def test_physics_selector_preserves_matching_configs_and_replaces_other_selections() -> None:
     """Root and nested physics selections preserve matching settings and replace other backends or solvers."""
-    configs, kit_sources = sim_launcher.validate_launch(PhysicsCfg(), {"physics": "newton_vbd"})
+    configs = sim_launcher.validate_launch(PhysicsCfg(), {"physics": "newton_vbd"})
 
     (physics_cfg,) = [cfg for cfg in configs if isinstance(cfg, PhysicsCfg)]
     assert isinstance(physics_cfg, NewtonCfg)
     assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
-    assert not kit_sources
 
     for physics, selector, replacement in (
         (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
@@ -172,9 +140,8 @@ def test_validation_does_not_import_runtime_launchers():
     renderer.launcher_type = "_isaaclab_missing_backend.app:Launcher"
     cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
 
-    configs, kit_sources = sim_launcher.validate_launch(cfg, {})
+    configs = sim_launcher.validate_launch(cfg, {})
     assert any(node is renderer for node in configs)
-    assert not kit_sources
     with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
         pytest.fail("A launch whose launcher is not installed reached user code")
     assert error.value.name == "_isaaclab_missing_backend"
@@ -182,7 +149,7 @@ def test_validation_does_not_import_runtime_launchers():
 
 @pytest.mark.parametrize(
     "value, expected",
-    [("none", []), ("kit, newton_gl", ValueError), ("none,kit", ValueError)],
+    [("none", []), ("viser, newton_gl", ValueError), ("none,viser", ValueError)],
     ids=["none-is-no-selection", "spaces", "none-with-others"],
 )
 def test_visualizer_selection_validates_names(value: str, expected):

@@ -3,6 +3,53 @@ Changelog
 
 .. towncrier release notes start
 
+6.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``use_fabric`` from replay metadata. Readers should omit this field when comparing
+  simulation settings.
+* **Breaking:** Removed the ``kit_sources`` argument of ``reject_ovxr_runtime_conflicts`` and the Kit camera setup in the
+  teleoperation entrypoints.
+* **Breaking:** When preparing OVXR manually, pass the context explicitly with
+  ``gym.make(task, cfg=cfg, sim=session.simulation_context)``. Prepare the session with the same ``cfg.sim``.
+  OVXR no longer changes process-wide terminal mode.
+
+
+5.0.0 (2026-12-19)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Renamed ``OvxrRenderer.update_camera`` to ``update_sensor_pose`` and removed its intrinsics argument.
+  Pass calibration separately to ``update_sensor_intrinsics`` (formerly ``update_camera_intrinsics``)
+  with ``ProxyArray`` wrappers for both the intrinsic matrices and physical projection parameters.
+
+Fixed
+^^^^^
+
+* Fixed Ctrl+C skipping the replay summary and environment cleanup in ``replay_demos``.
+
+
+4.0.1 (2026-12-18)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Updated teleoperation and replay to step and time visualization through ``SimulationContext.step_visualization()``.
+
+Fixed
+^^^^^
+
+* Fixed ``replay_demos.py`` to use the task stored in the recording when ``--task`` is omitted and
+  to register Mimic tasks when the optional package is installed.
+* Replayed G1 steering-wheel recordings using the task ID stored in the dataset.
+
+
 4.0.0 (2026-12-16)
 ~~~~~~~~~~~~~~~~~~
 

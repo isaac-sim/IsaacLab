@@ -839,7 +839,7 @@ PhysX Collision Stack Overflow
 
     # In GearAssemblyEnvCfg class
     sim: SimulationCfg = SimulationCfg(
-        physics=PhysxCfg(
+        physics=OvPhysxCfg(
             gpu_collision_stack_size=2**31,  # Increase this value if you see overflow errors
             gpu_max_rigid_contact_count=2**23,
             gpu_max_rigid_patch_count=2**23,

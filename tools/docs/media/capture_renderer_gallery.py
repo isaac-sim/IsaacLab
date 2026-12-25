@@ -204,7 +204,6 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     add_gallery_arguments(parser)
     add_launcher_args(parser)
-    parser.set_defaults(enable_cameras=True)
     args = parser.parse_args()
     args.output_dir = args.output_dir.expanduser().resolve()
     if args.width < 1 or args.height < 1:
@@ -362,7 +361,7 @@ def _capture(args: argparse.Namespace) -> None:
             for frame_index in range(args.frames):
                 if frame_index > 0:
                     for _ in range(args.physics_steps_per_frame):
-                        sim.step(render=False)
+                        sim.step(visualize=False)
                 camera.update(
                     dt=sim.get_physics_dt() * args.physics_steps_per_frame,
                     force_recompute=True,
@@ -393,7 +392,7 @@ def _capture(args: argparse.Namespace) -> None:
                 print(f"[INFO] Wrote {output_path}", flush=True)
         else:
             for _ in range(thumbnail_index * args.physics_steps_per_frame):
-                sim.step(render=False)
+                sim.step(visualize=False)
             camera.update(
                 dt=sim.get_physics_dt() * args.physics_steps_per_frame,
                 force_recompute=True,

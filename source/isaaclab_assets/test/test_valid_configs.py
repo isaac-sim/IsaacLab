@@ -52,7 +52,6 @@ def test_asset_configs(registered_entities, device):
             device=device, use_newton_actuators=uses_bam, physics=NewtonCfg(solver_cfg=MJWarpSolverCfg())
         )
         with build_simulation_context(device=device, auto_add_lighting=True, sim_cfg=sim_cfg) as sim:
-            sim._app_control_on_stop_handle = None
             print(f">>> Testing entity {asset_name} on device {device}")
             sim_utils.create_prim("/World/Env_0", "Xform")
             entity_cfg.prim_path = "/World/Env_[^/]*/asset"

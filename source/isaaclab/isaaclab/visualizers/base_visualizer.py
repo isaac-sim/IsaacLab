@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 import warp as wp
+from typing_extensions import deprecated
 
 from ..utils import validate
 from ..utils.backend_utils import FactoryBase
@@ -252,7 +253,7 @@ class BaseVisualizer(ABC):
 
     @property
     def physics_backend(self) -> str | None:
-        """Return the active physics backend name (e.g. ``'newton'``, ``'physx'``, ``'ovphysx'``).
+        """Return the active physics backend name (e.g. ``'newton'``, ``'ovphysx'``).
 
         Returns:
             Backend name string, or ``None`` when no simulation context is active yet.
@@ -358,15 +359,6 @@ class BaseVisualizer(ABC):
         """
         return False
 
-    def pumps_app_update(self) -> bool:
-        """Whether this visualizer calls omni.kit.app.get_app().update() in step().
-
-        Returns True for visualizers that already pump the Kit
-        app loop, so SimulationContext.render() can skip its own app.update() call
-        and avoid double-rendering.
-        """
-        return False
-
     def get_visualized_env_ids(self) -> list[int] | None:
         """Return env IDs this visualizer is displaying, if any.
 
@@ -375,13 +367,14 @@ class BaseVisualizer(ABC):
         """
         return self._env_ids
 
-    def get_rendering_dt(self) -> float | None:
-        """Get rendering time step.
-
-        Returns:
-            Rendering time step override, or ``None`` to use interface default.
-        """
+    def get_visualization_dt(self) -> float | None:
+        """Get visualizer time step."""
         return None
+
+    @deprecated("BaseVisualizer.get_rendering_dt() is deprecated. Use BaseVisualizer.get_visualization_dt() instead.")
+    def get_rendering_dt(self) -> float | None:
+        """Deprecated alias for :meth:`get_visualization_dt`."""
+        return self.get_visualization_dt()
 
     def set_camera_view(self, eye: tuple, target: tuple) -> None:
         """Set camera view position.
@@ -439,7 +432,7 @@ class BaseVisualizer(ABC):
         """
         parsed_url = urlparse(viewer_url)
         visualizer_label = visualizer_name.removesuffix("Visualizer").lower()
-        title = f" {visualizer_label} (listening *:{parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
+        title = f" {visualizer_label} (port {parsed_url.port}) " if parsed_url.port else f" {visualizer_label} "
         label = "URL"
         label_width = len(label)
         value_width = max(len(viewer_url), len(title) + 2, 21)

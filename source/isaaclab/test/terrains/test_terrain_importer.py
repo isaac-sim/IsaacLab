@@ -36,8 +36,7 @@ def _default_ovphysx_cfg(monkeypatch):
 
 def test_terrain_generation():
     """Generates assorted terrains and tests that the resulting mesh has the correct size."""
-    with build_simulation_context(device="cuda:0", auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
+    with build_simulation_context(device="cuda:0", auto_add_lighting=True):
         # Handler for terrains importing
         terrain_importer_cfg = terrain_gen.TerrainImporterCfg(
             prim_path="/World/ground",
@@ -89,8 +88,6 @@ def test_visual_material_defaults():
 def test_plane(num_envs, env_spacing):
     """Generates a plane and tests that the resulting mesh has the correct size."""
     with build_simulation_context(device="cuda:0", auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
-
         # Handler for terrains importing
         terrain_importer_cfg = terrain_gen.TerrainImporterCfg(
             prim_path="/World/ground",
@@ -140,8 +137,7 @@ def test_plane(num_envs, env_spacing):
 
 def test_usd():
     """Imports terrain from a usd and tests that the resulting mesh has the correct size."""
-    with build_simulation_context(device="cuda:0", auto_add_lighting=True) as sim:
-        sim._app_control_on_stop_handle = None
+    with build_simulation_context(device="cuda:0", auto_add_lighting=True):
         # Handler for terrains importing
         terrain_importer_cfg = terrain_gen.TerrainImporterCfg(
             prim_path="/World/ground",
