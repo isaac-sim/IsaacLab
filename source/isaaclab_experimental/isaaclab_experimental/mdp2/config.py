@@ -482,6 +482,7 @@ class TaskCfg:
     rewards: dict[str, Reward | None] = field(default_factory=dict)
     terminations: dict[str, Termination | TimeLimit | None] = field(default_factory=dict)
     events: dict[str, Event | None] = field(default_factory=dict)
+    entities: dict[str, Any] = field(default_factory=dict)  # Asset configs by name that the task adds to the scene
 
     # Completion of a task without subtasks: a field of one value per world, true where it is positive.
     done: FieldSelector | None = None
@@ -578,8 +579,9 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
     Unnamed tasks, such as those of a scene, an embodiment, and a task, merge into one: uses keep the order of the
     tasks, then their order within each task, and observation groups merge term by term. Two tasks may not both define
     a use, unless the later one sets it to ``None``, which removes it, or one leaves it ``MISSING``, and only one may
-    say when it is done or hold subtasks. Named tasks become subtasks that run together, and the task is done once
-    ``require`` of them are done (None for all of them). Raises a single ``ValueError`` that lists every conflict.
+    say when it is done or hold subtasks. Scene entities merge as uses do. Named tasks become subtasks that run
+    together, and the task is done once ``require`` of them are done (None for all of them). Raises a single
+    ``ValueError`` that lists every conflict.
     """
     composed, errors = TaskCfg(), []
     owners: dict[tuple[str, ...], int] = {}  # Task that defines each use
@@ -602,6 +604,7 @@ def compose(*tasks: TaskCfg, require: int | None = None, **subtasks: TaskCfg) ->
         merge(("rewards",), composed.rewards, task.rewards, index)
         merge(("terminations",), composed.terminations, task.terminations, index)
         merge(("events",), composed.events, task.events, index)
+        merge(("entities",), composed.entities, task.entities, index)
         for group, observations in task.observations.items():
             if settings.setdefault(group, group_settings(observations)) != group_settings(observations):
                 errors.append(f"Task {index} and an earlier task give group '{group}' different settings.")
@@ -650,8 +653,10 @@ def _renamed(value: Any, entities: dict[str, str]) -> Any:
         changes = {
             spec.name: _renamed(getattr(value, spec.name), entities)
             for spec in dataclasses.fields(value)
-            if spec.init and spec.name not in ("params", "term")
+            if spec.init and spec.name not in ("params", "term", "entities")
         }
+        if isinstance(value, TaskCfg):  # Scene entities take the new names and keep their configs
+            changes["entities"] = {entities.get(name, name): entity for name, entity in value.entities.items()}
         return dataclasses.replace(value, **changes)
     return value
 
@@ -682,6 +687,19 @@ def split(worlds: dict[str, int] | None = None, **subtasks: TaskCfg) -> TaskCfg:
     that is a split with a simulation per subtask, so that the worlds of some can step while the others stay as they
     are."""
     return TaskCfg(subtasks=dict(subtasks), mode=TaskMode.SPLIT, worlds=worlds)
+
+
+def scene_entities(task: TaskCfg) -> dict[str, Any]:
+    """Return the scene entities of a task and its subtasks, raising if two bring the same name."""
+    entities = {name: entity for name, entity in task.entities.items() if entity is not None}
+    for subtask_name, subtask in task.subtasks.items():
+        for name, entity in scene_entities(subtask).items():
+            if name in entities:
+                raise ValueError(
+                    f"Subtask '{subtask_name}' brings the scene entity '{name}', which another task brings."
+                )
+            entities[name] = entity
+    return entities
 
 
 def split_shares(task: TaskCfg, num_worlds: int) -> dict[str, tuple[TaskCfg, int]]:
