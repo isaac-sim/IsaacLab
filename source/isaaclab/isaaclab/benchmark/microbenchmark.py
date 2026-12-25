@@ -34,23 +34,14 @@ class MicrobenchmarkCommand:
     args: list[str]
 
 
-@dataclass(frozen=True)
-class _PhysicsDescriptor:
-    """Lightweight workload descriptor for one exact physics variant."""
-
-    package: str
-    variant: str
-
-
 class MicrobenchmarkFactory:
     """Resolve exact physics variants and components to benchmark entrypoints."""
 
     _PHYSICS = MappingProxyType(
         {
-            "physx": _PhysicsDescriptor("isaaclab_isaacsim", "physx"),
-            "ovphysx": _PhysicsDescriptor("isaaclab_ov", "ovphysx"),
-            "newton_mjwarp": _PhysicsDescriptor("isaaclab_newton", "newton_mjwarp"),
-            "newton_kamino": _PhysicsDescriptor("isaaclab_newton", "newton_kamino"),
+            "ovphysx": "isaaclab_ov",
+            "newton_mjwarp": "isaaclab_newton",
+            "newton_kamino": "isaaclab_newton",
         }
     )
     _ASSET_COMPONENTS = frozenset({"articulation", "rigid_object", "rigid_object_collection"})
@@ -102,9 +93,9 @@ class MicrobenchmarkFactory:
             raise ValueError("--physics_variant is reserved; select the variant with physics=<variant>.")
 
         try:
-            descriptor = self._PHYSICS[physics]
+            package = self._PHYSICS[physics]
         except KeyError as exc:
-            available = ", ".join(self.physics_variants())
+            available = ", ".join(f"physics={name}" for name in self.physics_variants())
             raise ValueError(f"Unknown physics variant '{physics}'. Available variants: {available}.") from exc
 
         if component not in self._ASSET_COMPONENTS | self._SENSOR_COMPONENTS:
@@ -113,19 +104,12 @@ class MicrobenchmarkFactory:
 
         group = "assets" if component in self._ASSET_COMPONENTS else "sensors"
         script_component = "imu_pva" if component in {"imu", "pva"} else component
-        script = (
-            self.repository_root()
-            / "source"
-            / descriptor.package
-            / "benchmark"
-            / group
-            / f"benchmark_{script_component}.py"
-        )
-        child_args = ["--physics_variant", descriptor.variant]
+        script = self.repository_root() / "source" / package / "benchmark" / group / f"benchmark_{script_component}.py"
+        child_args = ["--physics_variant", physics]
         if component in {"imu", "pva"}:
             child_args.extend(["--sensor", component])
         child_args.extend(passthrough_args)
-        return MicrobenchmarkCommand(descriptor.variant, component, script, child_args)
+        return MicrobenchmarkCommand(physics, component, script, child_args)
 
 
 def _create_parser(factory: MicrobenchmarkFactory, *, add_help: bool = True) -> argparse.ArgumentParser:

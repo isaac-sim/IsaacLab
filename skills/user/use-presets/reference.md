@@ -53,7 +53,6 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_tasks.utils import PresetCfg
 ```
 
@@ -64,7 +63,7 @@ Pattern:
 class PhysicsCfg(PresetCfg):
     ovphysx = OvPhysxCfg()
     physx = ovphysx
-    default = PhysxCfg()
+    default = ovphysx
     newton_mjwarp = NewtonCfg(solver_cfg=MJWarpSolverCfg())
 
 

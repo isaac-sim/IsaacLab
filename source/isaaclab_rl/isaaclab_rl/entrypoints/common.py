@@ -45,7 +45,7 @@ RUN_MANIFEST_FILENAME = "run.json"
 RUN_MANIFEST_VERSION = 1
 CHECKPOINT_SELECTORS = frozenset({"latest", "best"})
 
-_PHYSICS_BACKEND_NAMES = {"PhysxCfg": "isaacsim_physx", "OvPhysxCfg": "ovphysx"}
+_PHYSICS_BACKEND_NAMES = {"OvPhysxCfg": "ovphysx"}
 _RENDERER_BACKEND_NAMES = {"newton_warp": "newton_renderer"}
 
 
@@ -290,9 +290,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
         agent_help: Help text for the ``--agent`` argument.
     """
     add_video_args(parser, action="play")
-    parser.add_argument(
-        "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-    )
     parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
     parser.add_argument("--task", type=str, default=None, help="Name of the task.")
     add_frontend_args(parser)
@@ -305,18 +302,6 @@ def add_common_play_args(parser: argparse.ArgumentParser, *, agent_default: str 
         default=False,
         help="Play with the training environment configuration as-is, skipping play-mode overrides.",
     )
-
-
-def enable_cameras_for_video(args_cli: argparse.Namespace) -> None:
-    """Enable camera rendering when sensor capture is requested.
-
-    Video recording needs no flag: :func:`~isaaclab.app.launch_simulation` enables the rendering its source needs.
-
-    Args:
-        args_cli: Parsed command-line arguments.
-    """
-    if getattr(args_cli, "capture_env_sensors", 0) > 0:
-        args_cli.enable_cameras = True
 
 
 def set_hydra_args(hydra_args: list[str]) -> None:
@@ -354,9 +339,8 @@ Environment configuration.
 def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """Apply the common environment overrides from the command line.
 
-    ``--disable_fabric`` (play parsers only) and ``--export_io_descriptors`` (train parsers only) are read
-    with a default, since each parser defines only one of them. The ``--device`` override is applied by
-    :func:`~isaaclab.app.launch_simulation`.
+    The training parser also accepts ``--export_io_descriptors``.
+    :func:`~isaaclab.app.launch_simulation` applies the ``--device`` override.
 
     Args:
         args_cli: Parsed command-line arguments.
@@ -364,15 +348,13 @@ def apply_env_overrides(args_cli: argparse.Namespace, env_cfg: Any) -> None:
     """
     if args_cli.num_envs is not None:
         env_cfg.scene.num_envs = args_cli.num_envs
-    if getattr(args_cli, "disable_fabric", False):
-        env_cfg.sim.use_fabric = False
     if getattr(args_cli, "export_io_descriptors", False):
         if isinstance(env_cfg, ManagerBasedRLEnvCfg):
             env_cfg.export_io_descriptors = True
         else:
             logger.warning("IO descriptors are only supported for manager-based RL environments; none are exported.")
-    # --deterministic is a Kit launcher flag, so it only reaches carb settings on its own. Record the
-    # request on the resolved physics config; each backend translates and validates it at startup.
+    # Record the --deterministic request on the resolved physics config; each backend translates and
+    # validates it at startup.
     request_determinism(args_cli, env_cfg)
 
 
@@ -505,8 +487,7 @@ def _renderer_name(env_cfg: Any) -> str | None:
 
     Only configs whose class declares ``renderer_cfg`` are read. Probing every attribute with
     :func:`getattr` instead would resolve lazily evaluated config values, notably the
-    ``ResolvableString`` class handles, which imports Kit modules before
-    :class:`~isaaclab_isaacsim.app.KitLauncher` starts and breaks the Isaac Sim runtime.
+    ``ResolvableString`` class handles, and trigger optional backend imports.
     """
     for container in (env_cfg, getattr(env_cfg, "scene", None)):
         for value in vars(container).values() if container is not None else ():
@@ -587,7 +568,7 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
 
     Args:
         library: RL library name.
-        task: Gym task id; namespaces are ignored.
+        task: Gym task id; namespaces are ignored. An MDP2 task plays the checkpoint of the task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint.
@@ -599,13 +580,14 @@ def resolve_published_checkpoint(library: str, task: str, env_cfg: Any, agent: s
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
         get_published_pretrained_checkpoint,
     )
 
     backend_names = get_pretrained_checkpoint_backend_names(env_cfg)
     return get_published_pretrained_checkpoint(
         library,
-        normalize_task_name(task),
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
         *backend_names,
         agent_variant=get_pretrained_checkpoint_agent_variant(library, agent, env_cfg),
     )
@@ -623,7 +605,8 @@ def resolve_play_checkpoint(
     Args:
         checkpoint: Local or Nucleus checkpoint path.
         framework: RL library name.
-        task: Gym task id; namespaces are ignored for published lookups.
+        task: Gym task id; namespaces are ignored for published lookups. An MDP2 task plays the checkpoint of the
+            task it migrates.
         env_cfg: Resolved environment config used to identify the active backends.
         agent: Resolved agent configuration entry point. One other than the published configuration
             resolves to its own checkpoint. Requires :paramref:`env_cfg`.
@@ -640,6 +623,7 @@ def resolve_play_checkpoint(
     from ..utils.pretrained_checkpoint import (
         get_pretrained_checkpoint_agent_variant,
         get_pretrained_checkpoint_backend_names,
+        get_pretrained_checkpoint_task,
         get_published_pretrained_checkpoint,
     )
 
@@ -651,7 +635,10 @@ def resolve_play_checkpoint(
         if agent is not None:
             agent_variant = get_pretrained_checkpoint_agent_variant(framework, agent, env_cfg)
     path = get_published_pretrained_checkpoint(
-        framework, normalize_task_name(task), *backend_names, agent_variant=agent_variant
+        framework,
+        get_pretrained_checkpoint_task(normalize_task_name(task)),
+        *backend_names,
+        agent_variant=agent_variant,
     )
     if path is None:
         raise FileNotFoundError(

@@ -85,7 +85,7 @@ End-of-replay termination:
     again. The USD stage is loaded only once.
 
 Stats output:
-    The wall-clock deltas between successive ``env.sim.render()`` calls
+    The wall-clock deltas between successive ``env.sim.step_visualization()`` calls
     produced during the active window are recorded as a per-rendered-frame
     interval series (N gated renders produce N-1 samples). Pre-START
     render-only frames, warmup ticks, and post-quit render-only
@@ -100,7 +100,7 @@ Stats output:
     blocks stay self-consistent: ``fps.mean`` equals ``1000 /
     cpu_frame_time_ms.mean`` (harmonic mean of FPS = total frames /
     total step time). Each interval is the wall-clock delta between
-    successive ``env.sim.render`` calls, so a run needs at least two
+    successive ``env.sim.step_visualization`` calls, so a run needs at least two
     rendered frames during the active window to contribute.
     OVXR owns rendering independently, so application render-call timing
     statistics remain empty for OVXR replays. A replay without
@@ -148,7 +148,6 @@ Stats output:
               "dt": 0.016666...,
               "render_interval": 2,
               "device": "cuda:0",
-              "use_fabric": true,
               "antialiasing_mode": "DLSS"
             },
             "derived": {
@@ -169,7 +168,7 @@ Stats output:
               "input_exhausted": false,  # true at the end of the recorded hand data
               "replay_complete": false,  # ... when the applied actions changed
               "recorded_hand_frames": null,  # counted with --require_hand_replay_data
-              "cpu_frame_time_ms": {  # per-render ms (wall time between sim.render calls)
+              "cpu_frame_time_ms": {  # per-render ms (wall time between sim.step_visualization calls)
                 "mean": ..., "p50": ..., "p90": ..., "p95": ..., "p99": ...,
                 "min": ..., "max": ..., "stddev": ..., "n": ...
               },
@@ -259,7 +258,7 @@ from ._ovxr_launch import (
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
-from ._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S, requires_hard_sim_reset
+from ._ovxr_runtime import RENDERER_ATTACH_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
 
@@ -436,13 +435,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     validate_ovxr_presentation_args(parser, args_cli, using_ovxr=args_cli.ovxr)
     sys.argv = [sys.argv[0]] + hydra_overrides
 
-    # Enable external camera rendering by default so the replay mimics the production teleop env (perf
-    # parity with live camera rendering); ``--disable_external_cameras`` turns it off. The
-    # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher.
-    # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
-    args_cli.enable_cameras = not args_cli.disable_external_cameras
-
     # Resolve CLI profile names once; runtime construction receives a path or None.
     if args_cli.ovxr and args_cli.cloudxr_env is None:
         args_cli.cloudxr_env = "cloudxrjs"
@@ -473,7 +465,7 @@ class _RunStats:
     """Per-replay performance + outcome record.
 
     ``active_frame_times_ms`` is the per-rendered-frame series: wall-clock
-    deltas between successive :meth:`SimulationContext.render` calls
+    deltas between successive :meth:`SimulationContext.step_visualization` calls
     produced from inside ``env.step`` during the active window
     (post-START, pre-terminator). Pre-START render-only frames, warmup
     ticks, and post-quit render-only spin-down are excluded so the
@@ -779,7 +771,6 @@ def _extract_env_perf_cfg(env_cfg) -> dict:
             "dt": sim_dt,
             "render_interval": render_interval,
             "device": _safe(sim, "device", str),
-            "use_fabric": _safe(sim, "use_fabric", bool),
             "antialiasing_mode": _safe(render, "antialiasing_mode"),
         },
         "derived": {
@@ -1108,9 +1099,9 @@ def _prepare_env_cfg(
             selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
         env_cfg = prepare_ovxr_launch(env_cfg, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
     # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
+    configs = validate_launch(env_cfg, vars(args_cli).copy())
     if args_cli.ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
+        reject_ovxr_runtime_conflicts(configs)
     elif env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
         raise ValueError(
             f"Task '{task}' sets isaac_teleop.target_frame_prim_path"
@@ -1122,35 +1113,30 @@ def _prepare_env_cfg(
     return env_cfg, success_term, selected_cameras
 
 
-def _reset_replay_environment(env: gym.Env, *, hard_sim_reset: bool, reset_recorder: bool) -> None:
-    """Reset replay-owned environment state in backend-safe order."""
-    if hard_sim_reset:
-        env.sim.reset()
+def _reset_replay_environment(env: gym.Env, *, reset_recorder: bool) -> None:
+    """Reset replay-owned environment state without tearing down the solver or leased XR stage."""
     if reset_recorder:
         env.recorder_manager.reset()
     env.reset()
 
 
-def _handle_reset(env: gym.Env, teleop_interface: "IsaacTeleopDevice", *, hard_sim_reset: bool) -> None:
+def _handle_reset(env: gym.Env, teleop_interface: "IsaacTeleopDevice") -> None:
     """Run the full env+teleop reset cycle used by ``record_demos.py``.
 
     Mirrors :func:`isaaclab_teleop.entrypoints.record_demos.handle_reset` (sans the
     instruction-display update, which the headless replay agent doesn't
-    own). ``env.sim.reset()`` does the hard physics reinit that keeps Pink
-    IK seeded against fresh articulation views; see the initial-reset note
-    in :func:`main`. ``env.recorder_manager.reset()`` is a no-op when no
-    recorders are configured (the default for this script), but kept for
-    parity with record_demos.py so future recorder additions don't have to
-    re-derive the call sequence.
-    With ``hard_sim_reset=False`` (Newton or OvPhysX), the hard reinit is skipped
-    so the solver and any stage leased to the XR worker stay alive.
+    own). ``env.recorder_manager.reset()`` is a no-op when no recorders are
+    configured (the default for this script), but kept for parity with
+    record_demos.py so future recorder additions don't have to re-derive the
+    call sequence. ``env.sim.reset()`` is intentionally omitted so the physics
+    solver and any stage leased to the XR worker stay alive.
     A recorded RESET has already been processed by the control channel, so
     :meth:`~isaaclab_teleop.IsaacTeleopDevice.reset` cannot reset retargeters here.
     :meth:`~isaaclab_teleop.IsaacTeleopDevice.notify_reset` does, and withholds
     actions computed before the environment reset, as in the live agent.
     """
     print("Resetting environment...")
-    _reset_replay_environment(env, hard_sim_reset=hard_sim_reset, reset_recorder=True)
+    _reset_replay_environment(env, reset_recorder=True)
     teleop_interface.reset()
     teleop_interface.notify_reset()
 
@@ -1351,7 +1337,7 @@ def _run_single_replay(  # noqa: C901
     # on exceptions, since ``env`` is shared across the multi-run batch.
     sampling_active: list[bool] = [False]
     last_gated_render_ts: list[float | None] = [None]
-    _orig_sim_render = env.sim.render
+    _orig_sim_render = env.sim.step_visualization
 
     def _timed_sim_render(*args, **kwargs):
         result = _orig_sim_render(*args, **kwargs)
@@ -1364,26 +1350,15 @@ def _run_single_replay(  # noqa: C901
 
     @contextmanager
     def _patched_sim_render():
-        env.sim.render = _timed_sim_render
+        env.sim.step_visualization = _timed_sim_render
         try:
             yield
         finally:
-            env.sim.render = _orig_sim_render
+            env.sim.step_visualization = _orig_sim_render
 
     with _patched_sim_render(), teleop_interface:
-        # Mirror the reset sequence used by ``record_demos.py``: ``sim.reset()``
-        # does a hard physics reinit (re-binds articulation views, plays the
-        # timeline) that ``env.reset()`` alone does not perform. Pink IK reads
-        # ``data.joint_pos.torch`` every step to seed Pinocchio's configuration
-        # and to compute ``target = curr + delta``; if the articulation view is
-        # stale, every IK call produces zero-delta arm targets while the
-        # hand-finger path (which bypasses IK) keeps tracking. See PR #5507.
-        # Kitless backends retain the constructed solver and leased stage.
-        _reset_replay_environment(
-            env,
-            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
-            reset_recorder=False,
-        )
+        # Retain the constructed solver and any stage leased to the XR worker.
+        _reset_replay_environment(env, reset_recorder=False)
         teleop_interface.reset()
         # Locally started legacy captures have no recorded START message.
         if args_cli.start_on_replay:
@@ -1480,11 +1455,7 @@ def _run_single_replay(  # noqa: C901
                     if ctrl.should_reset:
                         action_state.clear()
                         initialized_hand_tracking.clear()
-                        _handle_reset(
-                            env,
-                            teleop_interface,
-                            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
-                        )
+                        _handle_reset(env, teleop_interface)
                         if args_cli.start_on_replay:
                             teleop_interface.request_start()
                         success_step_count = 0
@@ -1661,7 +1632,7 @@ def main() -> int:
         batch finishes.
 
     Stats output:
-        Each ``env.sim.render()`` call made from within an active
+        Each ``env.sim.step_visualization()`` call made from within an active
         ``env.step()``, after the first, contributes one CPU frame-time
         sample (the ``perf_counter`` delta in ms since the previous such
         render). At the end of
@@ -1774,7 +1745,8 @@ def _run_replay_batch(
         else:
             cloudxr_launcher = _maybe_launch_cloudxr(args_cli.cloudxr_env, args_cli.auto_launch_cloudxr)
 
-        env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        kwargs = {"sim": presentation.session.simulation_context} if presentation is not None else {}
+        env = gym.make(args_cli.task, cfg=env_cfg, **kwargs).unwrapped
 
         for run_idx in range(args_cli.num_replays):
             # Keep the input owner visible to batch cleanup even when its drain fails.

@@ -110,7 +110,7 @@ def env() -> Iterator[MDP2Env]:
         articulation.set_joint_effort_target_index(target=rand(NUM_ENVS, 6, scale=5.0))
         articulation.write_data_to_sim()
         # One physics step, so that the joint wrench sensor reports the wrenches that the joints transmit.
-        env.sim.step(render=False)
+        env.sim.step(visualize=False)
         env.scene.update(dt=env.physics_dt)
 
         yield env
@@ -427,7 +427,7 @@ def test_events_agree_across_backends_and_respect_ranges(env: MDP2Env):
 
         fields = ("root_link_pose_w", "root_com_vel_w", "joint_pos", "joint_vel")
         before = {name: env.scene_data.data("robot", name).torch.clone() for name in fields}
-        mdp2.reset(model, state, ProxyArray(wp.from_torch(mask)))
+        mdp2.reset(model, state, ProxyArray.from_torch(mask))
         results[backend] = {name: env.scene_data.data("robot", name).torch.clone() for name in fields}
 
         for name, value in before.items():

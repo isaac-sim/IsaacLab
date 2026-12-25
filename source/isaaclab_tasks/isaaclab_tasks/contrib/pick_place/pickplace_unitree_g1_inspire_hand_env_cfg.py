@@ -3,9 +3,8 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 import os
-import tempfile
 
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.envs.mdp as base_mdp
 import isaaclab.sim as sim_utils
@@ -25,6 +24,7 @@ from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 
 from isaaclab_tasks.contrib import ISAACLAB_TELEOP_AVAILABLE
+from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
 
 from . import mdp
 
@@ -385,6 +385,7 @@ class ActionsCfg:
         # the robot in the sim scene we are controlling
         asset_name="robot",
         controller=PinkIKControllerCfg(
+            urdf_path=os.path.join(os.path.dirname(__file__), "assets", "G1_inspire_kinematics.urdf"),
             articulation_name="robot",
             base_link_name="pelvis",
             num_hand_joints=24,
@@ -522,9 +523,6 @@ class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
     rewards = None
     curriculum = None
 
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
-
     # Idle action to hold robot in default pose
     # Action format: [left arm pos (3), left arm quat (4), right arm pos (3), right arm quat (4),
     #                 left hand joint pos (12), right hand joint pos (12)]
@@ -573,20 +571,19 @@ class PickPlaceG1InspireFTPEnvCfg(ManagerBasedRLEnvCfg):
     def __post_init__(self):
         """Post initialization."""
         # general settings
-        self.decimation = 6
+        self.decimation = 12
         self.episode_length_s = 20.0
         # simulation settings
-        self.sim.dt = 1 / 120  # 120Hz
-        self.sim.render_interval = 2
+        # Resolve finger contact at 240 Hz while keeping the original 20 Hz command rate.
+        self.sim.dt = 1 / 240
+        self.sim.render_interval = 4
 
-        self.sim.physics = PhysxCfg(
+        self.sim.physics = OvPhysxCfg(
             gpu_found_lost_pairs_capacity=2**26,
             gpu_found_lost_aggregate_pairs_capacity=2**25,
         )
 
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
-        self.actions.pink_ik_cfg.controller.usd_path = self.scene.robot.spawn.usd_path
-        self.actions.pink_ik_cfg.controller.urdf_output_dir = self.temp_urdf_dir
+        configure_packing_table_collisions(self.scene.packing_table, physx_offsets=True)
 
         if ISAACLAB_TELEOP_AVAILABLE:
             from isaaclab_teleop import IsaacTeleopCfg, XrCfg

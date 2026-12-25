@@ -191,7 +191,7 @@ class SandGround:
         self._tile = float(pool.tile_size)
         # The live surface of a pool and the surface of the sand at rest meet on a line through the middle of
         # the pool's kinematic ring. Both hold the ring's sand on either side of it, so they agree there.
-        self._cut_half_size = wp.vec2f(*(0.5 * size + 0.5 * pool.patch_margin for size in pool.patch_size))
+        self._cut_half_size = wp.vec2f(*(0.5 * size + 0.5 * pool.margin for size in pool.size))
         self._blend_width = min(self._tile, blend_width)
         device = pool.model.device
         level = pool.untouched_sand_height
@@ -202,11 +202,15 @@ class SandGround:
         for mesh_id in dict.fromkeys(mesh_ids.tolist()):
             worlds = np.flatnonzero(mesh_ids == mesh_id)
             bounds = pool.surface_bounds[worlds[0]]
+            # The cache keys are local to each world. Align the shared sheet with the first world's tile grid.
+            origin = origins[worlds[0]]
+            offsets = np.rint((origins[worlds] - origin) / self._tile).astype(int)
 
             def sample(x, y, reach=0.0, samples=1):
                 """Return the sheet's vertices on a grid of X and Y positions and which of them lie on the mesh."""
                 xx, yy = np.meshgrid(x, y, indexing="ij")
                 positions = np.stack((xx, yy, np.zeros_like(xx)), axis=-1).reshape(-1, 3).astype(np.float32)
+                positions[:, :2] += origin
                 # a ray on the outermost edge of the mesh is numerically ambiguous
                 positions[:, :2] = np.clip(positions[:, :2], bounds[0, :2] + 1.0e-4, bounds[1, :2] - 1.0e-4)
                 points = wp.array(positions, dtype=wp.vec3f, device=device)
@@ -222,9 +226,9 @@ class SandGround:
 
             def tiles(cells):
                 """Return the tile range of the sheet: the surface's, or the part of it around the pools."""
-                lower = np.floor(bounds[0, :2] / self._tile).astype(int)
-                upper = np.ceil(bounds[1, :2] / self._tile).astype(int)
-                center = np.rint(origins[worlds].mean(axis=0) / self._tile).astype(int)
+                lower = np.floor((bounds[0, :2] - origin) / self._tile).astype(int)
+                upper = np.ceil((bounds[1, :2] - origin) / self._tile).astype(int)
+                center = np.rint(offsets.mean(axis=0)).astype(int)
                 reach = (_MAX_SHEET_VERTICES - 1) // (2 * cells)
                 return np.maximum(lower, center - reach), np.minimum(upper, center + reach)
 
@@ -262,8 +266,7 @@ class SandGround:
             tile_shape = (shape[0] - 1) // cells, (shape[1] - 1) // cells
             drawable = quads.reshape(tile_shape[0], cells, tile_shape[1], cells).all(axis=(1, 3))
             sheet = dict(
-                worlds=worlds.tolist(),
-                lower=lower,
+                tile_offsets=dict(zip(worlds.tolist(), offsets - lower, strict=True)),
                 cells=cells,
                 points=points,
                 grid_points=points.reshape(shape),
@@ -271,7 +274,7 @@ class SandGround:
                 faces=faces,
                 drawable=drawable,
                 covered=wp.zeros(tile_shape, dtype=wp.int32, device=device),
-                origin=wp.vec2f(*(lower * self._tile)),
+                origin=wp.vec2f(*(origin + lower * self._tile)),
             )
             sheet["grid_normals"] = sheet["normals"].reshape(shape)
             for world in worlds.tolist():
@@ -279,11 +282,11 @@ class SandGround:
             self._sheets.append(sheet)
 
     def update(self) -> None:
-        """Leave out the tiles that hold drawn sand, after the pools moved."""
+        """Keep visited areas open, including tiles that were excavated down to the base."""
         for index, sheet in enumerate(self._sheets):
             covered = np.zeros(sheet["drawable"].shape, dtype=np.int32)
-            for world in sheet["worlds"]:
-                tiles = self._pool.sand_tiles(world) - sheet["lower"]
+            for world, offset in sheet["tile_offsets"].items():
+                tiles = self._pool.visited_tiles(world) + offset
                 inside = np.all((tiles >= 0) & (tiles < covered.shape), axis=1)
                 covered[tiles[inside, 0], tiles[inside, 1]] = 1
             sheet["covered"].assign(covered)
