@@ -10,6 +10,7 @@ from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ...renderers import RendererCfg, RenderSettingsCfg
+from ...renderers.rtx_renderer_cfg import decode_render_settings
 from ...sim import FisheyeCameraCfg, PinholeCameraCfg
 from ...utils import configclass
 from ..sensor_base_cfg import SensorBaseCfg
@@ -122,7 +123,7 @@ class CameraCfg(SensorBaseCfg):
     height: int = MISSING
     """Height of the image in pixels."""
 
-    render_settings: RenderSettingsCfg | None = None
+    render_settings: RenderSettingsCfg | None = field(default=None, metadata={"convert": decode_render_settings})
     """Per-camera overrides for the selected renderer. Other backends ignore these settings."""
 
     update_latest_camera_pose: bool = False
@@ -245,19 +246,7 @@ class CameraCfg(SensorBaseCfg):
     scene-authored lights. Defaults to the renderer's exposure."""
 
     def __post_init__(self):
-        if isinstance(self.render_settings, dict):
-            from ...renderers.rtx_renderer_cfg import rtx_settings_from_dict
-
-            self.render_settings = rtx_settings_from_dict(self.render_settings)
-        self._forward_deprecated_renderer_fields()
-
-    def _forward_deprecated_renderer_fields(self) -> None:
-        """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
-
-        Each deprecated field set to a non-default value emits a
-        :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``
-        when that cfg defines the same-named field.
-        """
+        """Translate deprecated camera fields into renderer settings at construction."""
         if getattr(self.renderer_cfg, "renderer_type", None) == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
@@ -292,10 +281,9 @@ class CameraCfg(SensorBaseCfg):
                 )
         if self.renderer_cfg is None:
             return
-        supported_specs = self.renderer_cfg.supported_output_types()
-        if supported_specs is None:
+        if self.renderer_cfg.supported_outputs is None:
             return
-        supported = {str(kind) for kind in supported_specs}
+        supported = set(self.renderer_cfg.supported_outputs)
         produced: set[str] = set()
         for processor_cfg in self.tensor_processors:
             missing = sorted(set(processor_cfg.inputs) - produced - supported)

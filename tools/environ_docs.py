@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import copy
 import itertools
 import json
 import multiprocessing
@@ -598,14 +597,14 @@ def _task_run_extras(
     try:
         cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(cfg)
-        launch = validate_launch(copy.deepcopy(cfg), {"visualizer": []})
+        launch = validate_launch(cfg, {"visualizer": []})
         extras = _launch_extras(task_name, launch, optional_extras)
     except ValueError:
         return None
     visualizers = {}
     for name in visualizer_names:
         try:
-            launch = validate_launch(copy.deepcopy(cfg), {"visualizer": name})
+            launch = validate_launch(cfg, {"visualizer": name})
         except ValueError:
             continue
         visualizers[name] = _launch_extras(task_name, launch, optional_extras)

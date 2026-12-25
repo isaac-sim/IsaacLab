@@ -60,7 +60,7 @@ from PIL import Image
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind
 from isaaclab.renderers.rtx_renderer_cfg import (
     SIMPLE_SHADING_MODES,
     RtxRenderMode,
@@ -84,6 +84,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
+from isaaclab_ov.renderers.ovrtx_launch import EngineOptions, rendering_gpus
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
@@ -361,9 +362,7 @@ class OVRTXBackend:
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
-        # Select the simulation's CUDA device for rendering. CPU simulations use OVRTX's default.
-        sim_device = wp.get_device(cfg.device)
-        active_cuda_gpus = str(sim_device.ordinal) if sim_device.is_cuda else None
+        active_cuda_gpus = ",".join(map(str, rendering_gpus(cfg.device))) or None
         with ovrtx_1_0_renderer_config(cfg, active_cuda_gpus) as native_cfg:
             uses_combined_config = native_cfg is None
             if uses_combined_config:
@@ -714,11 +713,6 @@ class OVRTXRenderer(BaseRenderer):
 
     cfg: OVRTXRendererCfg
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Publish the per-output layout this OVRTX backend writes.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.supported_output_types`."""
-        return self.cfg.supported_output_types()
-
     def __init__(self, cfg: OVRTXRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
         # A wrong value of either environment variable fails here, before the scene is built,
@@ -779,22 +773,19 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
 
-    def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool, minimal_only: bool) -> None:
+    def prepare_native_resources(self, startup: EngineOptions) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
-        validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
-        read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
-        if read_gpu_transforms not in {"0", "1"}:
-            raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
+        use_ovstage, share_ovstage = startup.use_ovstage, startup.share_ovstage
         backend_cfg = OVRTXBackendCfg(
             scene_key=None if share_ovstage else self.cfg,
             log_file_path=self.cfg.log_file_path,
             log_level=self.cfg.log_level,
             log_to_terminal=self.cfg.log_to_terminal,
             use_ovstage=use_ovstage,
-            read_gpu_transforms=read_gpu_transforms == "1",
+            read_gpu_transforms=startup.read_gpu_transforms,
             motion_bvh=self.cfg.motion_bvh,
             device=self._sim.device,
-            minimal_only=minimal_only,
+            minimal_only=startup.minimal_only,
         )
         if share_ovstage and any(other.cfg != backend_cfg for other in self._sim.get_backends(OVRTXBackendCfg)):
             raise ValueError(

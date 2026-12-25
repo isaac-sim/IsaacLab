@@ -8,12 +8,12 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import os
 import sys
 import warnings
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from copy import copy
 from typing import Any, TypeVar
 
 import torch
@@ -26,12 +26,13 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
+from ..renderers.rtx_renderer_cfg import decode_render_settings
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import BackendCfg, SimulationCfg, select_visualizers
 from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
-from ..utils.configclass import _SCALARS, map_config_children
+from ..utils.configclass import _SCALARS, config_items, map_config_children
 from ..utils.device import resolve_device, set_cuda_device
 from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
@@ -40,8 +41,6 @@ from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIASES,
 )
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
-
-logger = logging.getLogger(__name__)
 
 _ConfigT = TypeVar("_ConfigT")
 _VIEWER_BACKENDS = {"newton": NewtonGLBackendCfg, "rerun": RerunBackendCfg, "viser": ViserBackendCfg}
@@ -122,50 +121,72 @@ def _recording_viewer(
     return producer
 
 
-def _declare_viewer_camera(scene: InteractiveSceneCfg, index: int, viewer: VisualizerCfg) -> str | None:
+def _declare_viewer_camera(
+    scenes: list[InteractiveSceneCfg], index: int, viewer: VisualizerCfg, scope: ExitStack | None
+):
     """Declare the viewer's RTX camera when starting in RTX or offering the interactive switch."""
     backend = viewer.backend
     if not isinstance(backend, NewtonGLBackendCfg):
-        return None
+        return
     if backend.initial_renderer == "rtx":
         if backend.rtx_camera is False:
             raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
     elif not backend.rtx_camera or viewer.headless or viewer.view is not None:
-        return None
+        return
 
+    if len(scenes) > 1:
+        raise ValueError("An RTX viewer camera requires an unambiguous InteractiveSceneCfg.")
+    scene = scenes[0]
     name = f"viewer_camera_{index}_rtx"
+    if hasattr(scene, name):
+        raise ValueError(f"Scene already declares {name!r}, which the selected RTX viewer requires.")
     # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
     viewer.window.size = viewer.window.fit_to_display()
     width, height = viewer.window.size
     rotation = quat_from_matrix(create_rotation_matrix_from_view(
         torch.tensor([viewer.eye]), torch.tensor([viewer.lookat]), "Z", device="cpu"
     ))[0].tolist()  # fmt: skip
-    camera = vars(scene).get(name)
-    if camera is None:
-        camera = CameraCfg(prim_path=f"/World/{name}", data_types=["rgba"], render_on_demand=True)
-        setattr(scene, name, camera)
-    camera.width, camera.height = width, height
-    camera.spawn = PinholeCameraCfg(
-        focal_length=viewer.focal_length, vertical_aperture=15.2908, horizontal_aperture=15.2908 * width / height
+    settings = decode_render_settings(backend.rtx_render_settings)
+    if settings.quality is None:
+        settings = settings.replace(quality=0)
+    backend.rtx_render_settings = settings
+    camera = CameraCfg(
+        prim_path=f"/World/{name}",
+        width=width,
+        height=height,
+        data_types=["rgba"],
+        render_on_demand=True,
+        spawn=PinholeCameraCfg(
+            focal_length=viewer.focal_length, vertical_aperture=15.2908, horizontal_aperture=15.2908 * width / height
+        ),
+        offset=CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl"),
+        background_color=viewer.background_color,
     )
-    camera.offset = CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl")
+    # The camera and the viewer must reference the same renderer declaration.
     camera.renderer_cfg = backend.rtx_renderer_cfg
-    camera.background_color = viewer.background_color
-    camera.render_settings = backend.rtx_render_settings
+    camera.render_settings = settings
+    setattr(scene, name, camera)
+    if scope is not None:
+
+        @scope.callback
+        def release_camera():
+            if vars(scene).get(name) is camera:
+                delattr(scene, name)
+            backend.rtx_camera_path = None
+
     viewer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     backend.rtx_camera_path = camera.prim_path
-    return camera.prim_path
 
 
 def validate_launch(cfg, launcher_args: argparse.Namespace | dict | None = None) -> tuple[Any, ...]:
     """Prepare configured consumers and reject incompatible runtimes without starting them.
 
-    Applies launcher selections to the configurations in place.
+    Preview launcher selections without changing the supplied declarations.
     Task-run enumeration and :func:`launch_simulation` use this same preparation step.
 
     Args:
         cfg: Configuration tree declaring physics, renderers, visualizers, and recorders.
-        launcher_args: Parsed launcher arguments; derived runtime options are written back.
+        launcher_args: Parsed launcher arguments.
 
     Returns:
         Selected configurations, including cameras required by viewers.
@@ -173,10 +194,7 @@ def validate_launch(cfg, launcher_args: argparse.Namespace | dict | None = None)
     Raises:
         ValueError: If selections are invalid or configured runtimes cannot share one process.
     """
-    launcher_args = {} if launcher_args is None else launcher_args
-    launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    _, configs = _resolve_launch(cfg, launcher_args)
-    ovrtx_launch.required_modes(configs)
+    _, configs = _resolve_launch(cfg, launcher_args, scope=None)
     return configs
 
 
@@ -192,45 +210,38 @@ def _parse_selection(names):
         names = names.split(",")
     if names == ["none"]:
         warnings.warn("Use an empty visualizer selection to run headlessly.", FutureWarning, stacklevel=2)
-        return {}
-    selection = {}
-    for name in names:
+        return []
+    selection = []
+    for name in dict.fromkeys(names):
         backend = VISUALIZER_ALIASES.get(name, name)
         if backend not in _VIEWER_BACKENDS:
             raise ValueError(f"Invalid visualizer selection: {names}. Expected one of {tuple(_VIEWER_BACKENDS)}.")
-        _, options = selection.setdefault(backend, (_VIEWER_BACKENDS[backend], {}))
-        options.update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
+        selection.append((backend, _VIEWER_BACKENDS[backend], VISUALIZER_ALIAS_OPTIONS.get(name, {})))
     return selection
 
 
-def _declare_viewers(declarations, selection):
-    """Bind recording sources and refresh viewer cameras before discovering runtime dependencies."""
-    simulations = [node for node in declarations if isinstance(node, SimulationCfg)]
-    scene = next((node for node in declarations if isinstance(node, InteractiveSceneCfg)), None)
-    configured = [viewer for sim in simulations for viewer in select_visualizers(sim, selection)]
-    viewers = [viewer for sim in simulations for viewer in sim.visualizer_cfgs]
+def _declare_viewers(sim, declarations, selection, scope):
+    """Compose viewer and recorder requirements before discovering renderer dependencies."""
+    scenes = [node for node in declarations if isinstance(node, InteractiveSceneCfg)]
+    configured = select_visualizers(sim, selection, preview=scope is None) if sim else []
+    viewers = sim.visualizer_cfgs if sim else []
     for recorder in (node for node in declarations if isinstance(node, VideoRecorderCfg)):
         producer = _recording_viewer(recorder, viewers, configured)
         if producer is not None and not any(viewer is producer for viewer in viewers):
-            producer = producer.replace(headless=True)
-            simulations[0].visualizer_cfgs.append(producer)
-            viewers.append(producer)
-
-    if scene is not None:
-        previous = set()
-        for viewer in configured:
-            backend = viewer.backend
-            if isinstance(backend, NewtonGLBackendCfg) and backend.rtx_camera_path:
-                previous.add(backend.rtx_camera_path)
-                backend.rtx_camera_path = None
+            if sim is None:
+                raise ValueError("A viewer recording requires a SimulationCfg.")
+            viewers.append(producer.replace(headless=True))
+    if viewers and scenes:
         for index, viewer in enumerate(viewers):
-            previous.discard(_declare_viewer_camera(scene, index, viewer))
-        for path in previous:
-            vars(scene).pop(path.rsplit("/", 1)[-1], None)
+            _declare_viewer_camera(scenes, index, viewer, scope)
+    return viewers
 
 
-def _resolve_launch(cfg, launcher_args: dict):
-    """Visit each config once, deferring simulation and scene contents until viewer selection."""
+def _resolve_launch(cfg, launcher_args, *, scope):
+    """Only the live launch commits selections. Validation projects the affected declarations."""
+    launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
+    if launcher_args is None:
+        launcher_args = {}
     max_visible = launcher_args.get("max_visible_envs")
     if max_visible is not None and max_visible < 0:
         raise ValueError("--max_visible_envs must be non-negative.")
@@ -243,41 +254,92 @@ def _resolve_launch(cfg, launcher_args: dict):
             "newton_mjwarp": NewtonCfg,
             "newton_vbd": lambda: NewtonCfg(solver_cfg=VBDSolverCfg()),
         }[name]()
+    device = launcher_args.get("device")
+    if launcher_args.get("distributed", False):
+        rank = int(os.getenv("LOCAL_RANK", "0")) + int(os.getenv("JAX_LOCAL_RANK", "0"))
+        device = f"cuda:{rank}" if rank < torch.cuda.device_count() else "cuda:0"
+    elif sys.platform == "darwin" and not device:
+        device = "cpu"
     solver = type(getattr(physics, "solver_cfg", None))
+    simulation = None
+    prepared = None
     visited = {}
     consumers = []
+    selected_viewers = ()
 
-    def visit(node, key=None):
+    def expand(node):
+        if scope is not None or isinstance(node, (SimulationCfg, InteractiveSceneCfg)):
+            return map_config_children(node, visit)
+        for _, child in config_items(node):
+            visit(child)
+        return node
+
+    def visit(node, _key=None):
+        nonlocal simulation, prepared
         if type(node) in _SCALARS:
             return node
+        key = id(node)
+        if key in visited:
+            return visited[key]
         if physics is not None and isinstance(node, PhysicsCfg):
             if type(node) is not type(physics) or type(getattr(node, "solver_cfg", None)) is not solver:
                 node = physics
-        if id(node) in visited:
-            return visited[id(node)]
-        visited[id(node)] = node
+        if isinstance(node, SimulationCfg):
+            if simulation is not None:
+                raise ValueError("Launch each SimulationCfg with its own scene in a separate launch_simulation scope.")
+            # Commit the selected simulation fields only after engine requirements have been checked.
+            simulation, prepared = node, copy(node)
+            consumers.append(prepared)
+            visited[key] = node
+            return node
+        if scope is None and (
+            isinstance(node, (InteractiveSceneCfg, VideoRecorderCfg))
+            or isinstance(node, VisualizerCfg)
+            and not any(node is viewer for viewer in selected_viewers)
+        ):
+            node = copy(node)
+        if isinstance(node, CameraCfg) and isinstance(node.render_settings, dict):
+            # Remove compatibility with dictionaries assigned after construction in Isaac Lab 3.3.
+            if scope is None:
+                node = copy(node)
+            node.render_settings = decode_render_settings(node.render_settings)
+        if isinstance(node, VisualizerCfg) and max_visible is not None:
+            node.max_visible_envs = max_visible
+        visited[key] = node
         if isinstance(node, _CONSUMERS):
             consumers.append(node)
         else:
-            visited[id(node)] = map_config_children(node, visit)
-        return visited[id(node)]
+            visited[key] = expand(node)
+        return visited[key]
 
     resolved = visit(cfg)
-    _declare_viewers(consumers, _parse_selection(launcher_args.get("visualizer")))
-
-    # Each consumer appends its dependencies to this queue. Backends are leaves.
+    selected_viewers = _declare_viewers(prepared, consumers, _parse_selection(launcher_args.get("visualizer")), scope)
+    # Newly discovered consumers are appended in dependency order.
     for node in consumers:
         if isinstance(node, _BACKENDS):
             continue
         if isinstance(node, SimulationCfg):
             if node.physics is None:
-                node.physics = physics
-            node.device = launcher_args.get("device") or node.device
-        elif isinstance(node, VisualizerCfg) and max_visible is not None:
-            node.max_visible_envs = max_visible
-        map_config_children(node, visit)
+                node.physics = physics or NewtonCfg()
+            device = node.device = resolve_device(device or node.device)
+        expand(node)
 
-    return resolved, tuple(consumers)
+    configs = tuple(consumers)
+    startup = ovrtx_launch.resolve(configs, prepared)
+    if scope is not None:
+        if device is not None:
+            if device.startswith("cuda") and not torch.cuda.is_available():
+                raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
+            launcher_args["device"] = resolve_device(device)
+            if launcher_args.get("distributed", False):
+                set_cuda_device(device)
+        scope.enter_context(ovrtx_launch.start(startup))
+        if simulation is not None:
+            simulation.physics = prepared.physics
+            simulation.device = prepared.device
+            simulation.visualizer_cfgs = prepared.visualizer_cfgs
+            simulation.default_visualizer_cfg = None
+    return resolved, configs
 
 
 @contextmanager
@@ -312,36 +374,14 @@ def launch_simulation(
     """
     launcher_args = {} if launcher_args is None else launcher_args
     launcher_args = vars(launcher_args) if isinstance(launcher_args, argparse.Namespace) else launcher_args
-    resolved, configs = _resolve_launch(cfg, launcher_args)
-    sim_cfg = next((node for node in configs if isinstance(node, SimulationCfg)), None)
-
     python_logging_level = resolve_python_logging_level(launcher_args)
     apply_python_logging_level(python_logging_level)
     ensure_console_handlers(python_logging_level)
 
-    device = launcher_args.get("device")
-    if launcher_args.get("distributed", False):
-        local_rank = int(os.getenv("LOCAL_RANK", "0")) + int(os.getenv("JAX_LOCAL_RANK", "0"))
-        num_visible_gpus = torch.cuda.device_count()
-        device = f"cuda:{local_rank}" if local_rank < num_visible_gpus else "cuda:0"
-        set_cuda_device(device)
-        logger.info("Distributed device resolved to %s (local_rank=%d)", device, local_rank)
-    elif sys.platform == "darwin" and not device:
-        logger.warning("No --device given; using 'cpu' because macOS has no CUDA.")
-        device = "cpu"
-    elif sim_cfg is not None:
-        device = device or sim_cfg.device
-
-    if device is not None:
-        if device.startswith("cuda") and not torch.cuda.is_available():
-            raise RuntimeError(f"Device '{device}' requires CUDA, which is not available; pass --device cpu.")
-        launcher_args["device"] = resolve_device(device)
-        if sim_cfg is not None:
-            sim_cfg.device = launcher_args["device"]
-
     from ..sim.simulation_context import SimulationContext
 
-    with ovrtx_launch.start(configs):
+    with ExitStack() as scope:
+        resolved, _ = _resolve_launch(cfg, launcher_args, scope=scope)
         previous_context = SimulationContext.instance()
         try:
             yield resolved

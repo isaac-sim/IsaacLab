@@ -1443,7 +1443,7 @@ def test_gpu_selection_cli_reaches_the_shared_xr_renderer(monkeypatch, pip_camer
     config, prepared = _run_ovxr_camera_feed_workflow(monkeypatch, "live", layout, flags, [], pip_camera=pip_camera)
 
     [(xr_cfg, renderer_cfg)] = prepared
-    assert renderer_cfg.active_cuda_gpus == "1"
+    assert renderer_cfg.active_cuda_gpus == (1,)
     assert renderer_cfg is config.isaac_teleop.xr_cfg.renderer_cfg
     # Configclasses copy their fields, so each panel holds a copy of the scene sensor configuration.
     assert [camera.camera_cfg.prim_path for camera in xr_cfg.camera_feeds] == (

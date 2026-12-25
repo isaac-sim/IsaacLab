@@ -38,6 +38,7 @@ from ..visualizers.visualizer_cfg import (
     PerspectiveCameraCfg,
     SceneCameraCfg,
     TrackingCameraCfg,
+    VisualizerBackendCfg,
 )
 from .utils import create_new_stage
 from .utils import stage as stage_utils
@@ -164,7 +165,12 @@ class SimulationContext:
         # Set as current stage in thread-local context for get_current_stage()
         stage_utils._context.stage = self.stage
 
-        select_visualizers(self.cfg)
+        if (
+            self.cfg.default_visualizer_cfg is not None
+            or not isinstance(self.cfg.visualizer_cfgs, list)
+            or any(isinstance(v, VisualizerBackendCfg) or isinstance(v.backend, list) for v in self.cfg.visualizer_cfgs)
+        ):
+            select_visualizers(self.cfg)
 
         # Initialize USD physics scene and physics manager
         self._init_usd_physics_scene()

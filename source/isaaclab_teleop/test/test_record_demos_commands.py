@@ -328,7 +328,7 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
     assert not hasattr(cfg.observations.policy, "robot_pov_cam")
     [(xr_cfg, renderer_cfg)] = prepared
     assert xr_cfg.desktop_mirror is not None and xr_cfg.desktop_mirror.max_fps == 20.0
-    assert renderer_cfg.active_cuda_gpus == "1"
+    assert renderer_cfg.active_cuda_gpus == (1,)
     assert [(camera.name, camera.max_fps) for camera in xr_cfg.camera_feeds] == (
         [("robot_pov_cam", 15.0)] if pip_camera else []
     )

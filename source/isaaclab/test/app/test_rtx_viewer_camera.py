@@ -14,7 +14,7 @@ from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.renderers import RtxRenderSettingsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
-from isaaclab.app import add_launcher_args, validate_launch
+from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
@@ -73,7 +73,10 @@ def test_viewer_camera_is_declared_only_when_requested(backend, headless, view, 
     assert bool(cameras) is expected
     if expected:
         assert cameras[0].render_settings.quality == 0
-        assert cameras[0].render_settings == viewer.backend.rtx_render_settings
+        active = next(node for node in configs if isinstance(node, VisualizerCfg))
+        assert cameras[0].render_settings is active.backend.rtx_render_settings
+        if isinstance(backend.rtx_render_settings, dict):
+            assert cameras[0].render_settings.samples_per_pixel == 2
 
 
 @pytest.mark.parametrize("selection", [None, "newton", "newton_gl", "newton_rtx"])
@@ -88,30 +91,36 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection) -> None
     if selection is None:
         cfg.sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
     configs = validate_launch(cfg, parser.parse_args(["--viz", selection] if selection else []))
-    assert bool(cfg.sim.visualizer_cfgs) == (selection is not None)
-
-    cameras = [entity for entity in vars(cfg.scene).values() if isinstance(entity, CameraCfg)]
+    viewers = [node for node in configs if isinstance(node, VisualizerCfg)]
+    assert bool(viewers) == (selection is not None)
+    cameras = [node for node in configs if isinstance(node, CameraCfg)]
+    assert not hasattr(cfg.scene, "viewer_camera_0_rtx")
     if selection == "newton_rtx":
         (camera,) = cameras
-        assert any(node is camera.renderer_cfg for node in configs)
-        viewer = cfg.sim.visualizer_cfgs[0]
-        viewer.eye = (1.0, 2.0, 3.0)
-        viewer.window.size = (320, 240)
-        old_renderer = camera.renderer_cfg
-        viewer.backend.rtx_renderer_cfg = old_renderer.replace()
-        viewer.backend.rtx_render_settings = RtxRenderSettingsCfg(quality=1)
-        configs = validate_launch(cfg)
-        (active,) = [node for node in configs if isinstance(node, CameraCfg)]
-        assert active is camera is cfg.scene.viewer_camera_0_rtx
-        assert active.offset.pos == viewer.eye
-        assert (active.width, active.height) == viewer.window.size
-        assert active.render_settings is viewer.backend.rtx_render_settings
-        assert active.render_on_demand and viewer.backend.rtx_camera_path == active.prim_path
-        assert active.renderer_cfg is viewer.backend.rtx_renderer_cfg
-        assert all(node is not old_renderer for node in configs)
-        assert any(node is active.renderer_cfg for node in configs)
-        configs = validate_launch(cfg, {"visualizer": []})
-        assert not any(isinstance(node, CameraCfg) or node is active.renderer_cfg for node in configs)
-        assert not hasattr(cfg.scene, "viewer_camera_0_rtx")
+        assert camera.renderer_cfg is viewers[0].backend.rtx_renderer_cfg
+        assert viewers[0].backend.rtx_camera_path == camera.prim_path
     else:
         assert not cameras
+
+
+def test_validation_preserves_declarations_and_launch_owns_only_its_camera(monkeypatch):
+    """A preview cannot erase the viewer, and a conflicting name cannot overwrite user sensors."""
+    monkeypatch.setitem(sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: None))
+    viewer = VisualizerCfg(
+        backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_render_settings=RtxRenderSettingsCfg(quality=1)),
+        eye=(1.0, 2.0, 3.0),
+        window=WindowCfg(size=(320, 240)),
+    )
+    sim = SimulationCfg(device="cpu", visualizer_cfgs=viewer)
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    assert not any(isinstance(c, CameraCfg) for c in validate_launch((sim, scene), {"visualizer": []}))
+    with launch_simulation((sim, scene)):
+        camera = scene.viewer_camera_0_rtx
+        assert camera.offset.pos == viewer.eye and (camera.width, camera.height) == (320, 240)
+        assert camera.render_settings.quality == 1
+        assert camera.render_on_demand and sim.visualizer_cfgs[0].backend.rtx_camera_path == camera.prim_path
+    assert not hasattr(scene, "viewer_camera_0_rtx")
+    scene.viewer_camera_0_rtx = CameraCfg(prim_path="/World/other", width=77)
+    with pytest.raises(ValueError, match="viewer_camera_0_rtx"):
+        validate_launch((sim, scene))
+    assert scene.viewer_camera_0_rtx.width == 77

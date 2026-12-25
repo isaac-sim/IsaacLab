@@ -867,9 +867,13 @@ def setup_preset_cli(
         if not selected and vars(args).get(key) == []:
             continue
         value = vars(args).pop(key, None)
-        if value and not selected:
+        if selected and value is parser.get_default(key):
+            value = None
+        if value:
             value = ",".join(value) if isinstance(value, list) else value
-            overrides.append(f"{key}={value}")
+            if value not in selected:
+                overrides.append(f"{key}={value}")
+                selected.add(value)
         if len(selected) > 1:
             parser.error(f"Conflicting {key} selections: {', '.join(sorted(selected))}.")
     return args, overrides

@@ -12,6 +12,7 @@ configuring the environment instances, viewer settings, and simulation parameter
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from dataclasses import MISSING
 from typing import Any, Literal
 
@@ -144,17 +145,23 @@ class SimulationCfg:
 
 
 def select_visualizers(
-    sim: SimulationCfg, selection: dict[str, tuple[type[VisualizerBackendCfg], dict]] | None = None
+    sim: SimulationCfg, selection: list[tuple[str, type[VisualizerBackendCfg], dict]] | None = None, *, preview=False
 ) -> list[VisualizerCfg]:
-    """Select active viewers in place and return all declarations available for recording."""
-    declarations = migrate_visualizer_cfgs(sim.visualizer_cfgs, sim.default_visualizer_cfg)
+    """Bind the selected windows and keep all configured producers available for recording."""
+    declarations = sim.visualizer_cfgs
+    if preview:
+        # Only the viewer, window and backend receive launch overrides. Keep shared image sources by identity.
+        declarations = [copy(v) for v in declarations] if isinstance(declarations, list) else [copy(declarations)]
+        for viewer in declarations:
+            if viewer is not None:
+                viewer.window = copy(viewer.window)
+                viewer.backend = copy(viewer.backend)
+    declarations = migrate_visualizer_cfgs(declarations, sim.default_visualizer_cfg)
     sim.default_visualizer_cfg = None
     configured = []
     for viewer in declarations:
         if isinstance(viewer.backend, list) and viewer.backend:
             configured.extend(viewer.replace(backend=backend) for backend in viewer.backend)
-        elif not viewer.backend and selection:
-            configured.extend(viewer.replace(backend=backend()) for backend, _ in selection.values())
         else:
             configured.append(viewer)
     if selection is None:
@@ -162,12 +169,11 @@ def select_visualizers(
         return configured
 
     sim.visualizer_cfgs = []
-    for name, (backend, options) in selection.items():
+    for name, backend, options in selection:
         matches = [v for v in configured if v.backend and v.backend.visualizer_type == name]
         if not matches:
-            matches = [v.replace(backend=backend()) for v in declarations or [VisualizerCfg()]]
-        for viewer in matches:
-            for option, value in options.items():
-                setattr(viewer.backend, option, value)
+            matches = [v.replace(backend=backend(**options)) for v in declarations or [VisualizerCfg()]]
+        elif options:
+            matches = [v.replace(backend=v.backend.replace(**options)) for v in matches]
         sim.visualizer_cfgs.extend(matches)
     return configured

@@ -356,7 +356,7 @@ def test_newton_warp_supported_output_types_key_set():
     renderer.cfg = NewtonWarpRendererCfg()
     specs = renderer.supported_output_types()
 
-    assert specs == renderer.cfg.supported_output_types()
+    assert set(specs) == set(renderer.cfg.supported_outputs)
     assert set(specs.keys()) == {
         RenderBufferKind.RGB,
         RenderBufferKind.RGBA,

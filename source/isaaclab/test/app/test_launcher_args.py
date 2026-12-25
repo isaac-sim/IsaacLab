@@ -52,8 +52,14 @@ def test_device_override_applies_only_when_given(configured, options, expected):
     add_launcher_args(parser)
     cfg = SimulationCfg(physics=PhysicsCfg(), device=configured)
 
-    sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
-    assert cfg.device == expected
+    resolved, *_ = sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
+    assert resolved.device == expected and cfg.device == configured
+
+
+def test_viewer_aliases_preserve_distinct_windows():
+    sim = SimulationCfg()
+    preview, *_ = sim_launcher.validate_launch(sim, {"visualizer": ["newton_gl", "newton_rtx"]})
+    assert [viewer.backend.initial_renderer for viewer in preview.visualizer_cfgs] == ["opengl", "rtx"]
 
 
 def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):

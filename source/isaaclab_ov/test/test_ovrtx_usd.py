@@ -663,7 +663,8 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
         samples_per_pixel=4,
         constant_color=(0.5, 0.5, 0.5),
     )
-    restored = camera_spec.cfg.replace(render_settings=camera_spec.cfg.render_settings.to_dict())
+    restored = camera_spec.cfg.replace(render_settings=None)
+    restored.from_dict({"render_settings": camera_spec.cfg.render_settings.to_dict()})
     assert restored.render_settings == camera_spec.cfg.render_settings
     assert isinstance(restored.render_settings.render_mode, RtxRenderMode)
     assert camera_spec.cfg.renderer_cfg.to_dict() == renderer_before

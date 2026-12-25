@@ -192,7 +192,7 @@ def test_remove_camera_configs_keeps_selected_sensors_but_drops_their_observatio
 
 @pytest.mark.parametrize(
     ("device", "active_cuda_gpus", "keeps_ovrtx"),
-    [("cuda:0", None, True), ("cpu", None, False), ("cuda:0", "1", False)],
+    [("cuda:0", None, True), ("cpu", None, False), ("cuda:0", (0,), True), ("cuda:0", (1,), False)],
 )
 def test_ovxr_recording_keeps_task_cameras_except_ovrtx_ones_it_cannot_render(
     device, active_cuda_gpus, keeps_ovrtx, caplog
@@ -210,8 +210,6 @@ def test_ovxr_recording_keeps_task_cameras_except_ovrtx_ones_it_cannot_render(
     import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils import parse_env_cfg
 
-    if active_cuda_gpus is not None:
-        pytest.importorskip("isaaclab_teleop.ovxr_gpu_publication")
     cfg = parse_env_cfg(
         "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", device=device, num_envs=1, overrides=["presets=rgb"]
     )

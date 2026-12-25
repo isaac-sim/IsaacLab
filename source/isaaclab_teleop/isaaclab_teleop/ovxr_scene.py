@@ -20,7 +20,7 @@ import os
 import threading
 import weakref
 from collections.abc import Sequence
-from dataclasses import MISSING
+from dataclasses import MISSING, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -35,6 +35,7 @@ os.environ["OVRTX_SKIP_USD_CHECK"] = "1"
 
 from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers.ovrtx_compat import validate_ovrtx_installation
+from isaaclab_ov.renderers.ovrtx_launch import rendering_gpus
 from isaaclab_ov.renderers.ovrtx_shader_cache import redirect_shader_cache
 from isaaclab_ov.stage import xform_tensor_from_warp
 from ovrtx import Renderer, RendererConfig, TextureStreamingMode
@@ -44,8 +45,6 @@ from pxr import Sdf, Usd, UsdGeom, UsdLux
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.sim import BackendCfg, create_new_stage, use_stage
 from isaaclab.utils import configclass
-
-from .ovxr_cfg import parse_active_cuda_gpus
 
 if TYPE_CHECKING:
     from isaaclab_ov.stage import OvstageBackend
@@ -105,19 +104,10 @@ class _OvxrEngineCfg(BackendCfg):
     """Native OVRTX engine of one OVXR renderer, which attaches to that renderer's own OVStage."""
 
     class_type: type[_OvxrEngine] | str = "{DIR}.ovxr_scene:_OvxrEngine"
-    scene_key: OvxrRendererCfg = MISSING
+    scene_key: OvxrRendererCfg = field(kw_only=True, metadata={"copy": False})
     """Configuration of the OVXR renderer that owns the engine's OVStage."""
-    log_file_path: str = MISSING
-    """Native renderer log destination."""
-    log_level: str = MISSING
-    """Native renderer log level."""
     device: str = MISSING
-    """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
-    active_cuda_gpus: str | None = None
-    """Native rendering GPUs, such as ``"0,1"``, or ``None`` to render on the simulation device.
-
-    A CPU simulation without a selection uses native GPU selection.
-    """
+    """Normalized simulation device."""
 
 
 class _OvxrEngine:
@@ -137,21 +127,12 @@ class _OvxrEngine:
         if dependency.exists():
             with contextlib.suppress(OSError):
                 ctypes.CDLL(str(dependency))
-        # Select the simulation's CUDA device for rendering, matching Kit's ``activeCudaGpus`` setting.
-        # An explicit ``active_cuda_gpus`` selection takes precedence.
-        sim_device = wp.get_device(cfg.device)
-        active_cuda_gpus = (
-            cfg.active_cuda_gpus
-            if cfg.active_cuda_gpus is not None
-            else str(sim_device.ordinal)
-            if sim_device.is_cuda
-            else None
-        )
-        selection = parse_active_cuda_gpus(active_cuda_gpus) if active_cuda_gpus is not None else ()
+        selection = cfg.scene_key.active_cuda_gpus or rendering_gpus(cfg.device)
+        active_cuda_gpus = ",".join(map(str, selection)) or None
         native_cfg = RendererConfig(
             active_cuda_gpus=active_cuda_gpus,
-            log_file_path=cfg.log_file_path,
-            log_level=cfg.log_level,
+            log_file_path=cfg.scene_key.log_file_path,
+            log_level=cfg.scene_key.log_level,
             read_gpu_transforms=True,
             keep_system_alive=True,
             suppress_deprecation_warnings=True,
@@ -163,7 +144,7 @@ class _OvxrEngine:
             if initial is not None and selection != initial:
                 source = (
                     "from active_cuda_gpus"
-                    if cfg.active_cuda_gpus is not None
+                    if cfg.scene_key.active_cuda_gpus is not None
                     else f"for simulation device {cfg.device!r}, since active_cuda_gpus is unset"
                 )
                 raise ValueError(

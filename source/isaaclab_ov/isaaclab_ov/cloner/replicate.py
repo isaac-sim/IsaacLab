@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterable, Sequence
 from functools import cache, partial
 from typing import TYPE_CHECKING
@@ -24,8 +23,6 @@ from isaaclab_ov.renderers import ovrtx_launch
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 from isaaclab_ov.stage import ovstage_replicate as ovstage_replicate
-
-from ..renderers.ovrtx_compat import requires_ovstage, validate_ovrtx_stage_route
 
 if TYPE_CHECKING:
     import ovrtx
@@ -178,26 +175,17 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             return
         if engines := sim.get_backends(OVRTXBackendCfg):
             cfg = engines[0].cfg
-            use_ovstage = cfg.use_ovstage
-            share_ovstage = use_ovstage and cfg.scene_key is None
-            minimal_only = cfg.minimal_only
+            startup = ovrtx_launch.EngineOptions(
+                cfg.minimal_only, cfg.use_ovstage, cfg.use_ovstage and cfg.scene_key is None, cfg.read_gpu_transforms
+            )
         else:
-            minimal_only = ovrtx_launch.minimal_only.get()
-            # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
-            # Keep sharing opt-in until OVPhysX cold binding and shared-stage update performance are fixed.
-            # OVRTX 1.0 only renders from an attached, independent OVStage.
-            with_ovphysx = sim.backend_manager.clone_context_type is OvPhysxReplicateContext
-            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "1" if requires_ovstage() else "0").strip()
-            if value not in {"0", "1"}:
-                raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
-            share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
-            use_ovstage = share_ovstage or value == "1"
-            validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
-            if share_ovstage and not with_ovphysx:
-                raise ValueError("Shared OVStage cloning requires OVPhysX.")
+            startup = ovrtx_launch.options.get() or ovrtx_launch.engine_options(
+                minimal_only=False, ovphysx=sim.backend_manager.clone_context_type is OvPhysxReplicateContext
+            )
+        share_ovstage = startup.share_ovstage
         if share_ovstage and sim.backend_manager.backend is not None and sim.backend_manager.backend.owns_scene:
             raise RuntimeError("Configure OVRTX cameras before the first OVPhysX reset to share its OVStage.")
-        if use_ovstage:
+        if startup.use_ovstage:
             if share_ovstage:
                 # Keep the physics route so the existing planner builds native clone recipes.
                 routing.setdefault(OvstageReplicateContext, set()).update(routing.get(OvPhysxReplicateContext, ()))
@@ -206,9 +194,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
 
         for renderer in renderers:
             if renderer.backend is None:
-                renderer.prepare_native_resources(
-                    use_ovstage=use_ovstage, share_ovstage=share_ovstage, minimal_only=minimal_only
-                )
+                renderer.prepare_native_resources(startup)
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Publish routed copies, environment paths and positions to native OVRTX scene owners.

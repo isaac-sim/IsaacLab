@@ -790,7 +790,7 @@ def test_explicit_type_matches_existing_cfg():
         assert existing_cfg.background_color == (0.4, 0.5, 0.6)
 
     sim_cfg.visualizer_cfgs = []
-    validate_launch(sim_cfg, {"visualizer": ["newton"]})
+    sim_cfg, *_ = validate_launch(sim_cfg, {"visualizer": ["newton"]})
     assert len(sim_cfg.visualizer_cfgs) == 1
     assert isinstance(sim_cfg.visualizer_cfgs[0].backend, NewtonGLBackendCfg)
 

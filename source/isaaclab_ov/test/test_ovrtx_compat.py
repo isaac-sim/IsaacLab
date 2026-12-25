@@ -12,8 +12,10 @@ from unittest.mock import Mock
 
 import pytest
 from isaaclab_ov.ovstage_compat import usd_population
-from isaaclab_ov.renderers import OVRTXRendererCfg, ovrtx_compat, ovrtx_launch
+from isaaclab_ov.renderers import OVRTXRendererCfg, ovrtx_compat
 from packaging.version import Version
+
+from isaaclab.app import launch_simulation
 
 pytestmark = pytest.mark.ov
 
@@ -65,10 +67,13 @@ def test_launcher_validates_wheel_pairing(
     ovrtx_compat.validate_ovrtx_installation.cache_clear()
     try:
         if error is None:
-            with ovrtx_launch.start((OVRTXRendererCfg(),)):
+            with launch_simulation(OVRTXRendererCfg()):
                 register_schemas.assert_called_once_with()
         else:
-            with pytest.raises(error, match=message), ovrtx_launch.start((OVRTXRendererCfg(),)):
+            with (
+                pytest.raises(error, match=message),
+                launch_simulation(OVRTXRendererCfg()),
+            ):
                 pytest.fail("Invalid installation reached user code")
             register_schemas.assert_not_called()
     finally:

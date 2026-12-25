@@ -99,8 +99,10 @@ RTX_ATTRIBUTES = {
 }
 
 
-def rtx_settings_from_dict(settings: dict) -> RtxRenderSettingsCfg:
+def decode_render_settings(settings, current=None):
     """Restore serialized RtxRenderSettingsCfg fields and their enum values."""
+    if not isinstance(settings, dict):
+        return settings
     values = dict(settings)
     # Temporary compatibility for cameras and Newton viewers using {USD name: (type, value)}.
     # Remove this block and the dataclasses.fields import in Isaac Lab 3.3.
@@ -121,7 +123,7 @@ def rtx_settings_from_dict(settings: dict) -> RtxRenderSettingsCfg:
         if not isinstance(level, int) or isinstance(level, bool):
             raise ValueError("Minimal shading mode requires an integer.")
         values["shading_mode"] = RtxMinimalShadingMode(level)
-    return RtxRenderSettingsCfg(**values)
+    return current.replace(**values) if current is not None else RtxRenderSettingsCfg(**values)
 
 
 SIMPLE_SHADING_MODES = {

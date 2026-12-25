@@ -183,7 +183,7 @@ def check_launch(cfg, args):
     assert isinstance(cfg.visualizer_cfgs.backend, NewtonGLBackendCfg)
     assert cfg.visualizer_cfgs.backend.show_particles
     assert 'isaaclab_tasks' not in sys.modules
-    isaaclab.app.validate_launch(cfg, args)
+    cfg, *_ = isaaclab.app.validate_launch(cfg, args)
     assert [view.backend.visualizer_type for view in cfg.visualizer_cfgs] == ['newton']
     raise SystemExit(0)
 
@@ -350,8 +350,9 @@ def test_sonic_viewer_and_recording_selection(monkeypatch, extra_args, expected_
         pass
 
     def launch_simulation(cfg, launcher_args):
-        validate_launch(cfg, launcher_args)
-        assert [(v.backend.visualizer_type, v.headless) for v in cfg.sim.visualizer_cfgs] == expected_viewers
+        configs = validate_launch(cfg, launcher_args)
+        sim = next(node for node in configs if isinstance(node, type(cfg.sim)))
+        assert [(v.backend.visualizer_type, v.headless) for v in sim.visualizer_cfgs] == expected_viewers
         assert bool(cfg.video_recorders) == ("--video" in extra_args)
         raise LaunchReached
 

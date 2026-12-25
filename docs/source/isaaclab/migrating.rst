@@ -2634,7 +2634,18 @@ you supplied it::
         scene = InteractiveScene(scene_cfg, sim)
 
 Bare physics launches no longer transfer viewer names through global settings.
-``validate_launch`` returns the flattened dependencies without starting any runtimes.
+``validate_launch`` previews the selected consumers without modifying the supplied configuration.
+Use the returned tuple to inspect active viewers. Pass one simulation and its scene to
+``launch_simulation`` to apply the selection and prepare the engines. A viewer camera exists only
+inside that scope.
+
+Renderer configurations now declare ``supported_outputs`` as a class variable containing a tuple of
+``RenderBufferKind`` values. Replace ``cfg.supported_output_types()`` with ``cfg.supported_outputs``
+when checking support. Use ``renderer.supported_output_types()`` for concrete channel counts and dtypes.
+
+``OvxrRendererCfg.active_cuda_gpus`` stores an ordered tuple of CUDA indices. For example, use
+``active_cuda_gpus=(1, 0)`` to render on GPUs 1 and 0 in that order. The command-line spelling
+``--ovrtx_active_cuda_gpus 1,0`` is unchanged. Omit the selection to follow the simulation device.
 
 For the full behavior of visualizer resolution with the visualizer CLI argument and visualizer configs,
 see :ref:`visualization-common-modes`.

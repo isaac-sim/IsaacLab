@@ -65,8 +65,8 @@ def test_visualizer_preset_preserves_custom_settings_and_validates_selection(mon
         assert all(viewer.focal_length == 35.0 for viewer in cfg.sim.visualizer_cfgs)
         with pytest.warns(FutureWarning, match="visualizer=none"):
             cfg, _ = resolve_task_config(task, "", play_mode=True, overrides=["visualizer=none"])
-        sim_launcher.validate_launch(cfg)
-        assert not cfg.sim.visualizer_cfgs
+        configs = sim_launcher.validate_launch(cfg)
+        assert not next(node for node in configs if isinstance(node, SimulationCfg)).visualizer_cfgs
     cfg = SimulationCfg(
         physics=NewtonCfg(),
         device="cpu",
@@ -132,8 +132,11 @@ def test_omitting_viz_keeps_configured_viewers_inactive():
     args, overrides = setup_preset_cli(parser, [])
     assert not overrides
     cfg = SimulationCfg(visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")))
-    sim_launcher.validate_launch(cfg, args)
-    assert cfg.visualizer_cfgs == []
+    preview, *_ = sim_launcher.validate_launch(cfg, args)
+    assert preview.visualizer_cfgs == []
+    assert cfg.visualizer_cfgs.backend.initial_renderer == "rtx"
+    with pytest.raises(SystemExit):
+        setup_preset_cli(parser, ["--viz", "newton", "visualizer=viser"])
 
 
 def test_launch_simulation_uses_configured_viewers(monkeypatch):

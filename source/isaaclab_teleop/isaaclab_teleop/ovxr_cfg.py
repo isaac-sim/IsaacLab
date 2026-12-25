@@ -12,14 +12,12 @@ configuration without the native OVXR, OVRTX or OVStage packages.
 from __future__ import annotations
 
 import math
-import re
-from dataclasses import MISSING
-from typing import TYPE_CHECKING, Literal
+from dataclasses import MISSING, field
+from typing import TYPE_CHECKING, ClassVar, Literal
 
-import warp as wp
 from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
-from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import RenderBufferKind
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
@@ -33,24 +31,22 @@ _DEFAULT_OVXR_CAMERA_PATHS = (
 )
 
 
-def parse_active_cuda_gpus(value: str) -> tuple[int, ...]:
-    """Parse an ``active_cuda_gpus`` selection such as ``"0"`` or ``"0,1"``.
-
-    Args:
-        value: Comma-separated CUDA device indices.
-
-    Returns:
-        The CUDA device indices in the given order.
-
-    Raises:
-        ValueError: If the value is not a comma-separated list of unique non-negative CUDA indices.
-    """
-    if re.fullmatch(r"(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*", value) is None:
-        raise ValueError(f"active_cuda_gpus must list CUDA indices such as '0' or '0,1'; got {value!r}")
-    indices = tuple(int(index) for index in value.split(","))
-    if len(set(indices)) != len(indices):
+def cuda_indices(value, current=None) -> tuple[int, ...] | None:
+    """Normalize CLI and serialized GPU selections to ordered CUDA ordinals."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        parts = value.split(",")
+        if any(
+            not part.isascii() or not part.isdecimal() or (len(part) > 1 and part.startswith("0")) for part in parts
+        ):
+            raise ValueError(f"active_cuda_gpus must list CUDA indices such as '0' or '0,1', got {value!r}")
+        value = tuple(map(int, parts))
+    if not value or any(type(index) is not int or index < 0 for index in value):
+        raise ValueError("active_cuda_gpus must list non-negative CUDA indices.")
+    if len(set(value)) != len(value):
         raise ValueError(f"active_cuda_gpus lists a CUDA index more than once: {value!r}")
-    return indices
+    return tuple(value)
 
 
 @configclass
@@ -74,8 +70,8 @@ class OvxrRendererCfg(OVRTXBaseRendererCfg):
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvstageReplicateContext",)
     """Deliver the scene copies to the renderer's own OVStage."""
 
-    active_cuda_gpus: str | None = None
-    """Comma-separated CUDA device indices that render the session (e.g. ``"1"`` or ``"0,1"``).
+    active_cuda_gpus: tuple[int, ...] | None = field(default=None, metadata={"convert": cuda_indices})
+    """Ordered CUDA device indices for rendering, for example ``(1,)`` or ``(0, 1)``.
 
     Defaults to the simulation CUDA device; CPU simulations use native GPU selection.
     The first OVXR engine fixes this selection for the process, even after renderer teardown or
@@ -91,22 +87,11 @@ class OvxrRendererCfg(OVRTXBaseRendererCfg):
     simulation, both when the session creates its engine and when the Stage is prepared.
     """
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Return the outputs a camera panel's render product may provide, with the OVRTX renderer's layouts.
-
-        The OVXR session presents a panel's colour output; ``depth`` is also accepted, for example to
-        check a panel's rendered scene directly. The renderer itself writes none of these buffers.
-        """
-        return {
-            RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.DEPTH: RenderBufferSpec(1, wp.float32),
-        }
-
-    def __post_init__(self) -> None:
-        # Reject malformed GPU selections before any environment or native resource exists.
-        if self.active_cuda_gpus is not None:
-            parse_active_cuda_gpus(self.active_cuda_gpus)
+    supported_outputs: ClassVar = (
+        RenderBufferKind.RGBA,
+        RenderBufferKind.RGB,
+        RenderBufferKind.DEPTH,
+    )
 
 
 @configclass

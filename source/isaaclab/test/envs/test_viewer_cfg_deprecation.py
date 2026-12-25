@@ -75,7 +75,7 @@ def test_combined_visualizer_configs_translate_once_before_launch():
         ],
     )  # fmt: skip
     with pytest.warns(DeprecationWarning) as caught:
-        validate_launch(cfg)
+        cfg, *_ = validate_launch(cfg)
     viser, gl = cfg.visualizer_cfgs
     assert type(viser) is type(gl) is VisualizerCfg
     assert len(caught) == 3

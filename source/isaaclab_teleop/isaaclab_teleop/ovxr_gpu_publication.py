@@ -20,8 +20,6 @@ import torch
 import warp as wp
 from isaaclab_ov.stage import points_tensor_from_warp, xform_tensor_from_warp
 
-from .ovxr_cfg import parse_active_cuda_gpus
-
 
 def _parse_cuda_device_index(value: str) -> int:
     """Return ``N`` for an explicit ``"cuda:N"`` device.
@@ -39,13 +37,6 @@ def _parse_cuda_device_index(value: str) -> int:
     if match is None:
         raise ValueError(f"Expected an explicit CUDA device such as 'cuda:0'; got {value!r}")
     return int(match.group(1))
-
-
-def _excludes_simulation_gpu(active_cuda_gpus: str | None, simulation_device: str) -> bool:
-    """Whether an explicit ``active_cuda_gpus`` selection omits a ``"cuda:N"`` simulation device."""
-    if active_cuda_gpus is None or not str(simulation_device).startswith("cuda:"):
-        return False
-    return _parse_cuda_device_index(str(simulation_device)) not in parse_active_cuda_gpus(active_cuda_gpus)
 
 
 class _GeometryPublicationBuffers:

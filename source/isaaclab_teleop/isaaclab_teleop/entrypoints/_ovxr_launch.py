@@ -12,7 +12,9 @@ import logging
 import math
 from typing import Any
 
-from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvxrRendererCfg, parse_active_cuda_gpus
+from isaaclab_ov.renderers.ovrtx_launch import rendering_gpus
+
+from ..ovxr_cfg import OvLibrariesXrCameraFeedCfg, OvxrRendererCfg, cuda_indices
 from ..xr_cfg import remove_camera_configs
 
 logger = logging.getLogger(__name__)
@@ -24,7 +26,7 @@ def prepare_teleop_launch(
     *,
     ovxr: bool,
     recording_device: str | None = None,
-    active_cuda_gpus: str | None = None,
+    active_cuda_gpus: tuple[int, ...] | None = None,
 ) -> tuple[OvLibrariesXrCameraFeedCfg, ...]:
     """Validate the selected backends before task preparation. OVXR panels must be selected before camera filtering."""
     from isaaclab.app import validate_launch
@@ -55,7 +57,7 @@ def prepare_teleop_launch(
 
 
 def _filter_cameras(
-    env_cfg: Any, keep: tuple[str, ...], recording_device: str | None, active_cuda_gpus: str | None
+    env_cfg: Any, keep: tuple[str, ...], recording_device: str | None, active_cuda_gpus: tuple[int, ...] | None
 ) -> None:
     """Keep panel cameras and, for recordings, task cameras that can share the simulation GPU."""
     if recording_device is None:
@@ -64,13 +66,10 @@ def _filter_cameras(
 
     from isaaclab.sensors import CameraCfg
 
-    on_cuda = recording_device.startswith("cuda")
-    split_gpus = False
-    if on_cuda and active_cuda_gpus is not None:
-        # The OVXR renderer rejects ordinary OVRTX cameras when it renders on other GPUs than the simulation.
-        split_gpus = parse_active_cuda_gpus(active_cuda_gpus) != (int(recording_device.partition(":")[2] or 0),)
+    devices = rendering_gpus(recording_device)
+    split_gpus = active_cuda_gpus is not None and active_cuda_gpus != devices
     unsupported = []
-    if not on_cuda or split_gpus:
+    if not devices or split_gpus:
         for name in dir(env_cfg.scene):
             camera = getattr(env_cfg.scene, name)
             if (
@@ -79,7 +78,7 @@ def _filter_cameras(
                 and getattr(camera.renderer_cfg, "renderer_type", None) == "ovrtx"
             ):
                 unsupported.append(name)
-    if unsupported and not on_cuda:
+    if unsupported and not devices:
         logger.warning(
             "OVRTX cameras need a CUDA simulation device, so --device %s records without %s. Record with"
             " --device cuda:0 to include them.",
@@ -129,13 +128,12 @@ def add_ovxr_presentation_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def cuda_index_list(value: str) -> str:
+def cuda_index_list(value: str) -> tuple[int, ...]:
     """Validate ``--ovrtx_active_cuda_gpus`` at parse time."""
     try:
-        parse_active_cuda_gpus(value)
+        return cuda_indices(value)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
-    return value
 
 
 def validate_ovxr_presentation_args(

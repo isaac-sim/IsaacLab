@@ -87,17 +87,41 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
         assert calls == []
         return
     with launch_simulation(cfg, {"visualizer": ["newton"]}):
-        assert ovrtx_launch.minimal_only.get() is minimal_only
+        assert ovrtx_launch.options.get().minimal_only is minimal_only
         assert [camera.render_settings for camera in cameras] == settings
         calls.append("user")
     assert calls == ["register", "user"]
+
+
+def test_launch_rejects_incompatible_engine_requirements_before_registration(monkeypatch):
+    from isaaclab_teleop.ovxr_cfg import OvxrRendererCfg
+
+    monkeypatch.setitem(
+        sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: pytest.fail("started"))
+    )
+    sim = SimulationCfg(device="cuda:0")
+    camera = CameraCfg(renderer_cfg=OVRTXRendererCfg(), data_types=["depth"])
+    cfg = (sim, camera, OvxrRendererCfg(active_cuda_gpus=(1,)))
+    with pytest.raises(ValueError, match="same rendering GPUs"):
+        sim_launcher.validate_launch(cfg)
+    with pytest.raises(ValueError, match="same rendering GPUs"), launch_simulation(cfg, {"device": "cpu"}):
+        pytest.fail("An incompatible combination reached user code")
+    sim_launcher.validate_launch(cfg, {"device": "cuda:1"})
+    assert sim.device == "cuda:0"
+    with pytest.raises(ValueError, match="each SimulationCfg"):
+        sim_launcher.validate_launch((sim, SimulationCfg()))
+    with pytest.raises(ValueError, match="recording requires a SimulationCfg"):
+        sim_launcher.validate_launch(VideoRecorderCfg(source="viz"))
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "bad")
+    with pytest.raises(ValueError, match="READ_GPU_TRANSFORMS"):
+        sim_launcher.validate_launch((sim, camera))
 
 
 def test_newton_rtx_selection_launches_newton_in_rtx_without_a_warning():
     cfg = SimulationCfg(physics=NewtonCfg())
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        sim_launcher.validate_launch(cfg, {"visualizer": ["newton_rtx"]})
+        cfg, *_ = sim_launcher.validate_launch(cfg, {"visualizer": ["newton_rtx"]})
     assert [viz.backend.visualizer_type for viz in cfg.visualizer_cfgs] == ["newton"]
     assert [viz.backend.initial_renderer for viz in cfg.visualizer_cfgs] == ["rtx"]
 
@@ -109,7 +133,7 @@ def test_newton_gl_alias_selects_newton_without_a_warning():
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        sim_launcher.validate_launch(cfg, {"visualizer": ["newton_gl"]})
+        cfg, *_ = sim_launcher.validate_launch(cfg, {"visualizer": ["newton_gl"]})
     assert [viewer.backend.visualizer_type for viewer in cfg.visualizer_cfgs] == ["newton"]
     assert [viewer.backend.initial_renderer for viewer in cfg.visualizer_cfgs] == ["opengl"]
 
@@ -141,15 +165,15 @@ def test_launch_requirements_are_scoped_to_the_active_simulation(monkeypatch):
     original = camera.renderer_cfg.copy()
     sim_launcher.validate_launch(camera)
     assert camera.renderer_cfg == original
-    assert not ovrtx_launch.minimal_only.get()
+    assert ovrtx_launch.options.get() is None
     with pytest.raises(KeyboardInterrupt), launch_simulation(camera):
         assert camera.renderer_cfg == original
         with launch_simulation(camera.replace(renderer_cfg=NewtonWarpRendererCfg())):
-            assert not ovrtx_launch.minimal_only.get()
-        assert ovrtx_launch.minimal_only.get()
+            assert ovrtx_launch.options.get() is None
+        assert ovrtx_launch.options.get().minimal_only
         raise KeyboardInterrupt
     assert calls == ["rtx"]
-    assert not ovrtx_launch.minimal_only.get()
+    assert ovrtx_launch.options.get() is None
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])
@@ -188,11 +212,12 @@ def test_legacy_recording_reuses_the_display_producer(visualizers, rtx):
     if rtx:
         sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
     recorders = [VideoRecorderCfg(source="viz:newton") for _ in range(2)]
-    configs = sim_launcher.validate_launch((scene, sim, recorders), {"visualizer": visualizers})
-    (viewer,) = sim.visualizer_cfgs
+    configs = sim_launcher.validate_launch((scene, sim, recorders), {"visualizer": visualizers, "max_visible_envs": 3})
+    (viewer,) = next(c for c in configs if isinstance(c, SimulationCfg)).visualizer_cfgs
+    assert viewer.max_visible_envs == 3 and any(node is viewer for node in configs)
     assert viewer.headless == (not visualizers)
     assert any(node is viewer.backend for node in configs)
     if rtx:
         (camera,) = [node for node in configs if isinstance(node, CameraCfg)]
-        assert camera is scene.viewer_camera_0_rtx
+        assert not hasattr(scene, "viewer_camera_0_rtx")
         assert any(node is camera.renderer_cfg for node in configs)
