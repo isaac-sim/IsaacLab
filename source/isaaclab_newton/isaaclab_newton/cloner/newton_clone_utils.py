@@ -10,9 +10,9 @@ from typing import Any
 
 import numpy as np
 import warp as wp
-from newton import JointType, Mesh, ModelBuilder, ShapeFlags
+from newton import GeoType, JointType, Mesh, ModelBuilder, ShapeFlags
 
-from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from isaaclab.cloner import ClonePlan
 from isaaclab.cloner import path as clone_path
@@ -96,6 +96,82 @@ def add_visual_deformables_to_sources(
             add_mesh(label=entry.vis_mesh_path, color=color, **mesh, **pose)
 
 
+def _rigid_transform_without_scale(matrix: Gf.Matrix4d) -> wp.transform:
+    """Translation and rotation of a USD matrix, with scale and shear removed."""
+    transform = Gf.Transform(matrix)
+    rotation = transform.GetRotation().GetQuat()
+    imaginary = rotation.GetImaginary()
+    return wp.transform(
+        wp.vec3(*transform.GetTranslation()),
+        wp.quat(imaginary[0], imaginary[1], imaginary[2], rotation.GetReal()),
+    )
+
+
+def refit_bounding_cube_shapes(builder: ModelBuilder, stage: Usd.Stage, import_result: dict[str, Any] | None) -> None:
+    """Refit ``boundingCube`` boxes that are larger than the mesh bounds along the mesh axes.
+
+    The pinned Newton revision fits ``physics:approximation = "boundingCube"`` around the principal
+    axes of inertia. When those axes are ambiguous, as for a cube with three equal moments of
+    inertia, the box comes out tilted and larger than the mesh. Such a box is replaced by the
+    axis-aligned bounds of the scaled mesh, placed with the mesh pose relative to its body.
+    Boxes that are already no larger than those bounds, such as a tight oriented box, are kept.
+
+    Args:
+        builder: Builder populated by :meth:`newton.ModelBuilder.add_usd`.
+        stage: Stage that was imported.
+        import_result: Import result returned by :meth:`newton.ModelBuilder.add_usd`, or ``None``.
+    """
+    if not import_result:
+        return
+    path_shape_scale = import_result.get("path_shape_scale", {})
+    xform_cache: UsdGeom.XformCache | None = None
+    for path, index in import_result.get("path_shape_map", {}).items():
+        if builder.shape_type[index] != GeoType.BOX or path not in path_shape_scale:
+            continue
+        prim = stage.GetPrimAtPath(path)
+        if not prim or not prim.IsA(UsdGeom.Mesh):
+            continue
+        approximation = prim.GetAttribute("physics:approximation")
+        if not approximation or str(approximation.Get()).lower() != "boundingcube":
+            continue
+        points = UsdGeom.Mesh(prim).GetPointsAttr().Get()
+        if points is None or len(points) == 0:
+            continue
+        vertices = np.asarray(points, dtype=np.float64).reshape(-1, 3) * np.asarray(
+            path_shape_scale[path], dtype=np.float64
+        )
+        lower, upper = vertices.min(axis=0), vertices.max(axis=0)
+        half_extents = (upper - lower) * 0.5
+        fitted = np.asarray(builder.shape_scale[index], dtype=np.float64)
+        if np.prod(fitted) <= np.prod(half_extents) * (1.0 + 1.0e-4):
+            continue
+
+        if xform_cache is None:
+            xform_cache = UsdGeom.XformCache()
+        mesh_to_frame = xform_cache.GetLocalToWorldTransform(prim)
+        body = builder.shape_body[index]
+        if body >= 0:
+            body_prim = stage.GetPrimAtPath(builder.body_label[body])
+            if body_prim and body_prim.IsValid():
+                if body_prim.GetPath() == prim.GetPath():
+                    mesh_to_frame = Gf.Matrix4d(1.0)
+                else:
+                    mesh_to_frame = mesh_to_frame * xform_cache.GetLocalToWorldTransform(body_prim).GetInverse()
+        frame = _rigid_transform_without_scale(mesh_to_frame)
+        if body < 0:
+            # Static shapes are stored in world space, rotated from the stage up axis to the builder up axis.
+            stage_up = wp.vec3(
+                *{"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}[
+                    str(UsdGeom.GetStageUpAxis(stage)).upper()
+                ]
+            )
+            builder_up = wp.vec3(*np.asarray(builder.up_vector, dtype=np.float64))
+            frame = wp.transform(wp.vec3(), wp.quat_between_vectors(stage_up, builder_up)) * frame
+        center = wp.transform(wp.vec3(*((lower + upper) * 0.5)), wp.quat_identity())
+        builder.shape_transform[index] = frame * center
+        builder.shape_scale[index] = wp.vec3(*half_extents)
+
+
 def build_source_builders(
     stage: Usd.Stage,
     sources: Sequence[str],
@@ -163,6 +239,8 @@ def build_source_builders(
                     keep_visual_shapes=load_visual_shapes,
                     raise_on_failure=True,
                 )
+        if not skip_mesh_approximation:
+            refit_bounding_cube_shapes(builder, stage, import_result)
         replace_newton_builder_shape_colors(builder, stage)
         if load_visual_shapes:
             # Newton groups all static shapes under body -1. Use imported visual paths to
