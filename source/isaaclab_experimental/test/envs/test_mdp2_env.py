@@ -747,6 +747,49 @@ def test_progress_is_logged_over_the_episodes_that_ran():
         env.close()
 
 
+def test_episode_records_keep_the_reset_samples_of_each_world():
+    """A world resets early and runs twice. Each record keeps the joint state its episode started with."""
+
+    def remember(mask, joint_pos, joint_vel, angles, speed):
+        angles.copy_(torch.where(mask[:, None], joint_pos, angles))
+        speed.copy_(torch.where(mask, joint_vel[:, 0], speed))
+
+    cfg = cartpole_cfg()
+    cfg.task.terminations["cart_out_of_bounds"] = None
+    cfg.task.events["initial"] = mdp2.Event(
+        mdp2.Term(
+            torch=remember,
+            state={"angles": mdp2.State(("worlds", "joints"), persistent=True), "speed": mdp2.State(persistent=True)},
+        ),
+        inputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
+        record_state={"angles": "initial.angles", "speed": "initial.speed"},
+    )
+    # A quantity can log under the same tag. Its episode record uses the quantity's own name.
+    cfg.task.quantities["steps"] = mdp2.Quantity(step_count, record="initial.speed")
+    cfg.episode_budget = NUM_ENVS + 1
+    env = MDP2RLEnv(cfg)
+    try:
+        first, _ = env.reset()
+        env.episode_length_buf[3] = env.max_episode_length - 2
+        action = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.step(action)
+        second, *_ = env.step(action)
+        assert env.is_captured and env.episodes_completed == 1
+        for _ in range(env.max_episode_length):
+            env.step(action)
+        records = env.episode_records()
+        assert len(records["world"]) == cfg.episode_budget
+        assert records["world"][0] == records["world"][-1] == 3
+        expected = first["policy"][records["world"].long()].double()
+        expected[-1] = second["policy"][3]
+        torch.testing.assert_close(records["initial.angles"], expected[:, :2])
+        torch.testing.assert_close(records["initial.speed"], expected[:, 2])
+        assert records["steps"][0] == 1 and env.extras["log"]["initial.speed"] == env.max_episode_length - 1
+        assert "Metrics/initial.speed" not in env.extras["log"]
+    finally:
+        env.close()
+
+
 def test_repeating_tasks_record_each_time_they_were_done():
     """Under an episode budget that runs a second episode in one world, a repeating task records a row per time it was
     done, on the first and the last step of an episode too, joined to its episode's record: as many as its count, the
