@@ -2705,9 +2705,10 @@ Manage external resources with a context manager around
 :func:`~isaaclab.app.launch_simulation`. OVRTX and OVXR register schemas automatically.
 Remove explicit references to ``isaaclab_ov.app.OvrtxLauncher``.
 
-Import ``apply_render_mode`` and ``apply_minimal_shading_mode`` from
-``isaaclab.renderers.rtx_renderer_cfg`` and call them directly with the camera config.
-The static methods on ``OVRTXRendererCfg`` have been removed.
+Replace the static mode setters on ``OVRTXRendererCfg`` with
+``CameraCfg(render_settings=RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL))``.
+Import ``RtxRenderSettingsCfg`` and the enums from ``isaaclab_ov.renderers``.
+Use the optional ``shading_mode`` keyword to select a Minimal shading level.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.

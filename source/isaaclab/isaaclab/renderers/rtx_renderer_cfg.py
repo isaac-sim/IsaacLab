@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from enum import IntEnum, StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..sensors.camera.camera_cfg import CameraCfg
+from ..utils import configclass
+from .renderer_cfg import RenderSettingsCfg
 
 
 class RtxRenderMode(StrEnum):
@@ -41,38 +42,82 @@ class RtxMinimalShadingMode(IntEnum):
     """Evaluate diffuse, glossy, and emissive MDL materials."""
 
 
-RTX_RENDER_MODE_ATTR = "omni:rtx:rendermode"
-RTX_MINIMAL_MODE_ATTR = "omni:rtx:minimal:mode"
+@configclass
+class RtxRenderSettingsCfg(RenderSettingsCfg):
+    """Per-camera RTX overrides. Unset fields retain the renderer defaults."""
+
+    render_mode: RtxRenderMode | None = None
+    """Select path tracing for color and Minimal for data-only outputs by default."""
+
+    shading_mode: RtxMinimalShadingMode | None = None
+    """Material evaluation for Minimal color rendering. Defaults to full MDL."""
+
+    constant_color: tuple[float, float, float] | None = None
+    """Linear RGB color for constant diffuse shading."""
+
+    quality: int | None = None
+    """Path tracer quality. Zero disables convergence."""
+
+    samples_per_pixel: int | None = None
+    """Path tracing samples per pixel."""
+
+    enable_reflections: bool | None = None
+    """Whether to render reflections."""
+
+    max_reflection_bounces: int | None = None
+    """Maximum number of reflection bounces."""
+
+    attributes: dict[str, tuple[str, Any]] = dict()
+    """Additional USD product attributes without a typed field."""
+
+    def validate_config(self) -> None:
+        """Reject invalid settings and duplicate ownership of typed attributes."""
+        if self.render_mode is not None and not isinstance(self.render_mode, RtxRenderMode):
+            raise ValueError("render_mode must be a RtxRenderMode member.")
+        if self.shading_mode is not None and not isinstance(self.shading_mode, RtxMinimalShadingMode):
+            raise ValueError("shading_mode must be a RtxMinimalShadingMode member.")
+        if self.samples_per_pixel is not None and (
+            type(self.samples_per_pixel) is not int or self.samples_per_pixel < 1
+        ):
+            raise ValueError("samples_per_pixel must be positive.")
+        for name, setting in self.attributes.items():
+            if name in RTX_ATTRIBUTES:
+                raise ValueError(f"Use {RTX_ATTRIBUTES[name][0]} for {name}.")
+            if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
+                raise ValueError(f"Camera render setting {name!r} requires a USD type and value pair.")
 
 
-def apply_render_mode(camera_cfg: CameraCfg, mode: RtxRenderMode) -> None:
-    """Set a camera's RTX execution mode without changing its shared renderer.
-
-    Args:
-        camera_cfg: Camera whose render-product settings are updated in place.
-        mode: Execution mode. Simple-shading outputs override this selection.
-
-    Raises:
-        ValueError: If mode is not a RtxRenderMode member.
-    """
-    if not isinstance(mode, RtxRenderMode):
-        raise ValueError("mode must be a RtxRenderMode member.")
-    camera_cfg.render_settings[RTX_RENDER_MODE_ATTR] = ("Token", mode.value)
+RTX_ATTRIBUTES = {
+    "omni:rtx:rendermode": ("render_mode", "Token"),
+    "omni:rtx:minimal:mode": ("shading_mode", "Int"),
+    "omni:rtx:minimal:constantColor": ("constant_color", "Color3f"),
+    "omni:rtx:quality": ("quality", "Int"),
+    "omni:rtx:rtpt:spp": ("samples_per_pixel", "Int"),
+    "omni:rtx:rt:reflections:enabled": ("enable_reflections", "Bool"),
+    "omni:rtx:rt:reflections:maxBounces": ("max_reflection_bounces", "Int"),
+}
 
 
-def apply_minimal_shading_mode(camera_cfg: CameraCfg, mode: RtxMinimalShadingMode) -> None:
-    """Set a camera's Minimal shading level, leaving its execution mode unchanged.
-
-    Args:
-        camera_cfg: Camera whose render-product settings are updated in place.
-        mode: Shading level. Simple-shading outputs override this selection.
-
-    Raises:
-        ValueError: If mode is not a RtxMinimalShadingMode member.
-    """
-    if not isinstance(mode, RtxMinimalShadingMode):
-        raise ValueError("mode must be a RtxMinimalShadingMode member.")
-    camera_cfg.render_settings[RTX_MINIMAL_MODE_ATTR] = ("Int", int(mode))
+def rtx_settings_from_dict(settings: dict) -> RtxRenderSettingsCfg:
+    """Decode serialized fields or legacy USD pairs at the configuration boundary."""
+    values = dict(settings)
+    if values.keys().isdisjoint(field.name for field in fields(RtxRenderSettingsCfg)):
+        attributes, values = values, {}
+        for name in RTX_ATTRIBUTES.keys() & attributes.keys():
+            field, usd_type = RTX_ATTRIBUTES[name]
+            setting = attributes.pop(name)
+            if not isinstance(setting, (tuple, list)) or len(setting) != 2 or setting[0] != usd_type:
+                raise ValueError(f"Camera render setting {name!r} requires USD type '{usd_type}' and a value.")
+            values[field] = setting[1]
+        values["attributes"] = attributes
+    if values.get("render_mode") is not None:
+        values["render_mode"] = RtxRenderMode(values["render_mode"])
+    if values.get("shading_mode") is not None:
+        level = values["shading_mode"]
+        if not isinstance(level, int) or isinstance(level, bool):
+            raise ValueError("Minimal shading mode requires an integer.")
+        values["shading_mode"] = RtxMinimalShadingMode(level)
+    return RtxRenderSettingsCfg(**values)
 
 
 SIMPLE_SHADING_MODES = {
@@ -84,7 +129,7 @@ SIMPLE_SHADING_MODES = {
 
 
 def resolve_rtx_render_mode(
-    render_settings: dict[str, tuple[str, Any]],
+    render_settings: RenderSettingsCfg | None,
     data_types: list[str],
 ) -> tuple[str, int]:
     """Resolve per-product RTX settings, including simple-shading output shortcuts.
@@ -94,7 +139,7 @@ def resolve_rtx_render_mode(
     and data-only products use Minimal with color shading disabled.
 
     Args:
-        render_settings: Per-camera render-product attributes, including serialized mode values.
+        render_settings: Per-camera overrides.
         data_types: Requested camera output names, including implicit ISP inputs.
 
     Returns:
@@ -108,24 +153,9 @@ def resolve_rtx_render_mode(
     render_mode = RtxRenderMode.REAL_TIME_PATH_TRACING if color else RtxRenderMode.MINIMAL
     # Native mode 0 writes data buffers without shading LdrColor.
     minimal_shading_mode = RtxMinimalShadingMode.FULL_MDL if color else 0
-    if RTX_RENDER_MODE_ATTR in render_settings:
-        mode_type, mode_value = render_settings[RTX_RENDER_MODE_ATTR]
-        if mode_type != "Token":
-            raise ValueError(f"{RTX_RENDER_MODE_ATTR} requires USD type 'Token'.")
-        try:
-            render_mode = RtxRenderMode(mode_value)
-        except (ValueError, TypeError) as exc:
-            raise ValueError(f"Unsupported render mode {mode_value!r}.") from exc
-    if RTX_MINIMAL_MODE_ATTR in render_settings:
-        shading_type, shading_value = render_settings[RTX_MINIMAL_MODE_ATTR]
-        if shading_type != "Int":
-            raise ValueError(f"{RTX_MINIMAL_MODE_ATTR} requires USD type 'Int'.")
-        if not isinstance(shading_value, int) or isinstance(shading_value, bool):
-            raise ValueError("Minimal shading mode must be an integer RtxMinimalShadingMode value.")
-        try:
-            minimal_shading_mode = RtxMinimalShadingMode(shading_value)
-        except ValueError as exc:
-            raise ValueError(f"Unsupported Minimal shading mode {shading_value!r}.") from exc
+    if isinstance(render_settings, RtxRenderSettingsCfg):
+        render_mode = render_settings.render_mode or render_mode
+        minimal_shading_mode = render_settings.shading_mode or minimal_shading_mode
     requested = SIMPLE_SHADING_MODES.keys() & data_types
     if len(requested) > 1:
         raise ValueError("A render product supports at most one simple shading level; use separate cameras.")

@@ -9,7 +9,7 @@ import warnings
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from ...renderers import RendererCfg
+from ...renderers import RendererCfg, RenderSettingsCfg
 from ...sim import FisheyeCameraCfg, PinholeCameraCfg
 from ...utils import configclass
 from ..sensor_base_cfg import SensorBaseCfg
@@ -122,13 +122,8 @@ class CameraCfg(SensorBaseCfg):
     height: int = MISSING
     """Height of the image in pixels."""
 
-    render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
-
-    The selected renderer defines the supported setting names, type names, and values.
-    These settings apply to this camera without changing the shared renderer configuration.
-    See the renderer's documentation for supported settings and configuration helpers.
-    """
+    render_settings: RenderSettingsCfg | None = None
+    """Per-camera overrides for the selected renderer. Other backends ignore these settings."""
 
     update_latest_camera_pose: bool = False
     """Whether to update the latest camera pose when fetching the camera's data. Defaults to False.
@@ -250,6 +245,10 @@ class CameraCfg(SensorBaseCfg):
     scene-authored lights. Defaults to the renderer's exposure."""
 
     def __post_init__(self):
+        if isinstance(self.render_settings, dict):
+            from ...renderers.rtx_renderer_cfg import rtx_settings_from_dict
+
+            self.render_settings = rtx_settings_from_dict(self.render_settings)
         self._forward_deprecated_renderer_fields()
 
     def _forward_deprecated_renderer_fields(self) -> None:
@@ -282,18 +281,8 @@ class CameraCfg(SensorBaseCfg):
 
     def validate_config(self) -> None:
         """Validate the form of the render settings, and the processors and data types against the renderer contract."""
-        for name, setting in self.render_settings.items():
-            if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
-                # a shell that strips the inner quotes of a command-line override leaves the pair as a string
-                hint = (
-                    " In a command-line override, quote the type name: \"...=['Int',100]\"."
-                    if isinstance(setting, str)
-                    else ""
-                )
-                raise ValueError(
-                    f"Camera render setting {name!r} must be a pair of a USD type name and a value, such as"
-                    f" ('Int', 100), not {setting!r}.{hint}"
-                )
+        if self.render_settings is not None and not isinstance(self.render_settings, RenderSettingsCfg):
+            raise ValueError("Camera render_settings must be a RenderSettingsCfg.")
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
             if not callable(processor_cfg.func):

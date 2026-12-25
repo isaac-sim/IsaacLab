@@ -34,6 +34,12 @@ The following classes are part of the public :mod:`isaaclab_ov.renderers` API.
 .. autoclass:: OVRTXLidarCfg
    :show-inheritance:
 
+Camera settings
+---------------
+
+.. autoclass:: RtxRenderSettingsCfg
+   :members:
+
 .. _ovrtx-sensor-poses:
 
 Updating camera and lidar poses

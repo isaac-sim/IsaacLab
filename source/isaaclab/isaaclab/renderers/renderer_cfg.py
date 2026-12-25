@@ -19,6 +19,11 @@ if TYPE_CHECKING:
 
 
 @configclass
+class RenderSettingsCfg:
+    """Backend-specific settings for one camera, independent of the shared renderer."""
+
+
+@configclass
 class RendererCfg(BackendCfg):
     """Configuration for a renderer."""
 

@@ -7,6 +7,7 @@ __all__ = [
     "OVRTXLidarCfg",
     "RtxMinimalShadingMode",
     "RtxRenderMode",
+    "RtxRenderSettingsCfg",
     "OVRTXRenderer",
     "OVRTXBaseRendererCfg",
     "OVRTXRendererCfg",
@@ -14,7 +15,7 @@ __all__ = [
     "Renderer",
 ]
 
-from isaaclab.renderers.rtx_renderer_cfg import RtxMinimalShadingMode, RtxRenderMode
+from isaaclab.renderers.rtx_renderer_cfg import RtxMinimalShadingMode, RtxRenderMode, RtxRenderSettingsCfg
 
 from .ovrtx_lidar_cfg import OVRTXLidarCfg
 from .ovrtx_renderer import OVRTXRenderer

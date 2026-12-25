@@ -11,13 +11,13 @@ import warnings
 
 import pytest
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode, ovrtx_launch
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode, RtxRenderSettingsCfg, ovrtx_launch
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import launch_simulation
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
-from isaaclab.renderers.rtx_renderer_cfg import apply_render_mode
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
@@ -29,7 +29,6 @@ from isaaclab.visualizers import ImageViewCfg, PerspectiveCameraCfg, VisualizerC
     "output, companion, minimal_only",
     [
         ("simple_shading_full_mdl", None, True),
-        ("rgb", "minimal-setting", True),
         ("rgb", "processor", True),
         ("depth", "hdr-processor", False),
         ("rgb", "invalid-processor", None),
@@ -61,8 +60,8 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
     camera = CameraCfg(data_types=[output] if output else [], renderer_cfg=OVRTXRendererCfg())
     cameras = [camera] if output else []
     cfg.scene.nested = types.SimpleNamespace(cameras=cameras)
-    if companion in ("minimal-setting", "invalid-processor"):
-        apply_render_mode(camera, RtxRenderMode.MINIMAL)
+    if companion == "invalid-processor":
+        camera.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL)
     if companion in ("processor", "hdr-processor", "invalid-processor"):
         inputs = ["depth" if companion == "processor" else "rgb_hdr"]
         camera.tensor_processors = [TensorProcessorCfg(inputs=inputs, outputs=[output])]
@@ -79,7 +78,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
         from isaaclab_teleop.ovxr_cfg import OvxrRendererCfg
 
         cfg.other = OvxrRendererCfg()
-    settings = [dict(camera.render_settings) for camera in cameras]
+    settings = [camera.render_settings.copy() if camera.render_settings else None for camera in cameras]
     if minimal_only is None:
         with pytest.raises(ValueError, match="rgb_hdr"):
             sim_launcher.validate_launch(cfg)
@@ -129,18 +128,27 @@ def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
 
 
 def test_launch_requirements_are_scoped_to_the_active_simulation(monkeypatch):
-    monkeypatch.setitem(sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: None))
-    camera = CameraCfg(data_types=["simple_shading_full_mdl"], renderer_cfg=OVRTXRendererCfg())
+    """Only the active backend interprets overrides, even across nested launches and interruptions."""
+    calls = []
+    monkeypatch.setitem(sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: calls.append("rtx")))
+    camera = CameraCfg(
+        data_types=["rgb"],
+        renderer_cfg=OVRTXRendererCfg(),
+        render_settings=RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL),
+    )
+    assert not hasattr(camera, "render_mode")
+    assert not hasattr(camera, "shading_mode")
     original = camera.renderer_cfg.copy()
     sim_launcher.validate_launch(camera)
     assert camera.renderer_cfg == original
     assert not ovrtx_launch.minimal_only.get()
     with pytest.raises(KeyboardInterrupt), launch_simulation(camera):
         assert camera.renderer_cfg == original
-        with launch_simulation(NewtonCfg()):
+        with launch_simulation(camera.replace(renderer_cfg=NewtonWarpRendererCfg())):
             assert not ovrtx_launch.minimal_only.get()
         assert ovrtx_launch.minimal_only.get()
         raise KeyboardInterrupt
+    assert calls == ["rtx"]
     assert not ovrtx_launch.minimal_only.get()
 
 

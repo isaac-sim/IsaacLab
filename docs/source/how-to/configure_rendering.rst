@@ -141,24 +141,29 @@ request Minimal explicitly to trade path-traced lighting for faster RGB renderin
 
 .. code-block:: python
 
-   from isaaclab.renderers.rtx_renderer_cfg import apply_minimal_shading_mode, apply_render_mode
-   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
+   from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode, RtxRenderSettingsCfg
 
-   camera_cfg.renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
-   camera_cfg.data_types = ["rgb", "depth"]
-   apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
-   apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
+   camera_cfg = CameraCfg(
+       width=640,
+       height=480,
+       data_types=["rgb", "depth"],
+       renderer_cfg=OVRTXRendererCfg(enable_shadows=True),
+       render_settings=RtxRenderSettingsCfg(
+           render_mode=RtxRenderMode.MINIMAL,
+           shading_mode=RtxMinimalShadingMode.DIFFUSE_MDL,
+       ),
+   )
 
-The helpers update the camera's render settings in place and preserve unrelated attributes.
-They require enum members. Selecting a shading level leaves the render mode unchanged.
+Omit ``render_settings`` for automatic selection. Newton Warp and OptiX ignore RTX overrides,
+so the same camera declaration works with a renderer preset when all backends support the requested outputs.
 
 In Minimal mode, ``rgb`` returns the image produced by the selected shading level. ``CONSTANT_DIFFUSE`` uses
 constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, and ``FULL_MDL``
 evaluates full MDL materials (the default).
 
-The helpers store native values under ``omni:rtx:rendermode`` (USD ``Token``) and
-``omni:rtx:minimal:mode`` (USD ``Int``). Serialized configurations can supply these entries in
-``render_settings`` directly. OVRTX validates these attributes before creating a product.
+Set path-tracing options directly, for example ``RtxRenderSettingsCfg(quality=100, samples_per_pixel=4)``.
+Use ``attributes`` for USD settings without a typed field. The camera constructor also accepts legacy
+dictionaries of USD attribute names and type-value pairs.
 
 Simple-shading output shortcuts
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

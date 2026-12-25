@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxRenderSettingsCfg
 
+from isaaclab.renderers.rtx_renderer_cfg import rtx_settings_from_dict
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import VisualizerBackendCfg, VisualizerCfg
 
@@ -111,8 +112,14 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
     rtx_renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg()
     """Renderer of the OVRTX viewer camera."""
 
-    rtx_render_settings: dict[str, Any] = dict()
-    """Additional RTX render settings of the OVRTX viewer camera."""
+    rtx_render_settings: RtxRenderSettingsCfg = RtxRenderSettingsCfg(quality=0)
+    """Per-camera RTX settings. The interactive viewer disables convergence by default."""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.rtx_render_settings, dict):
+            self.rtx_render_settings = rtx_settings_from_dict(self.rtx_render_settings)
+        if self.rtx_render_settings.quality is None:
+            self.rtx_render_settings = self.rtx_render_settings.replace(quality=0)
 
 
 @configclass

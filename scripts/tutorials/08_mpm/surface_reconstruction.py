@@ -26,6 +26,7 @@ import math
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+from isaaclab_ov.renderers import RtxRenderSettingsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -237,11 +238,9 @@ def create_sim_cfg():
         show_particles=SHOW_PARTICLES,
         particle_color=WATER_COLOR,
         initial_renderer=args_cli.initial_renderer,
-        rtx_render_settings={
-            "omni:rtx:quality": ("Int", args_cli.rtx_quality),
-            "omni:rtx:rt:reflections:enabled": ("Bool", True),
-            "omni:rtx:rt:reflections:maxBounces": ("Int", 2),
-        },
+        rtx_render_settings=RtxRenderSettingsCfg(
+            quality=args_cli.rtx_quality, enable_reflections=True, max_reflection_bounces=2
+        ),
     )
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,

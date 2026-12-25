@@ -11,6 +11,7 @@ import types
 
 import pytest
 from isaaclab_newton.physics import NewtonCfg
+from isaaclab_ov.renderers import RtxRenderSettingsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 from isaaclab.app import add_launcher_args, validate_launch
@@ -58,7 +59,7 @@ def test_window_size_is_unchanged_without_a_display_to_query(monkeypatch: pytest
     [
         (NewtonGLBackendCfg(), False, None, False),
         (NewtonGLBackendCfg(rtx_camera=False), False, None, False),
-        (NewtonGLBackendCfg(rtx_camera=True), False, None, True),
+        (NewtonGLBackendCfg(rtx_camera=True, rtx_render_settings={"omni:rtx:rtpt:spp": ("Int", 2)}), False, None, True),
         (NewtonGLBackendCfg(rtx_camera=True), True, None, False),
         (NewtonGLBackendCfg(initial_renderer="rtx"), True, None, True),
         (NewtonGLBackendCfg(initial_renderer="rtx"), False, ImageViewCfg(source="/World/envs/env_0/Camera"), True),
@@ -68,7 +69,11 @@ def test_viewer_camera_is_declared_only_when_requested(backend, headless, view, 
     viewer = VisualizerCfg(backend=backend, headless=headless, view=view)
     scene = InteractiveSceneCfg(num_envs=2, env_spacing=4.0)
     configs = validate_launch(types.SimpleNamespace(sim=SimulationCfg(visualizer_cfgs=viewer), scene=scene))
-    assert any(isinstance(node, CameraCfg) for node in configs) is expected
+    cameras = [node for node in configs if isinstance(node, CameraCfg)]
+    assert bool(cameras) is expected
+    if expected:
+        assert cameras[0].render_settings.quality == 0
+        assert cameras[0].render_settings == viewer.backend.rtx_render_settings
 
 
 @pytest.mark.parametrize("selection", [None, "newton", "newton_gl", "newton_rtx"])
@@ -94,13 +99,13 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection) -> None
         viewer.window.size = (320, 240)
         old_renderer = camera.renderer_cfg
         viewer.backend.rtx_renderer_cfg = old_renderer.replace()
-        viewer.backend.rtx_render_settings = {"omni:rtx:quality": ("Int", 1)}
+        viewer.backend.rtx_render_settings = RtxRenderSettingsCfg(quality=1)
         configs = validate_launch(cfg)
         (active,) = [node for node in configs if isinstance(node, CameraCfg)]
         assert active is camera is cfg.scene.viewer_camera_0_rtx
         assert active.offset.pos == viewer.eye
         assert (active.width, active.height) == viewer.window.size
-        assert active.render_settings == viewer.backend.rtx_render_settings
+        assert active.render_settings is viewer.backend.rtx_render_settings
         assert active.render_on_demand and viewer.backend.rtx_camera_path == active.prim_path
         assert active.renderer_cfg is viewer.backend.rtx_renderer_cfg
         assert all(node is not old_renderer for node in configs)

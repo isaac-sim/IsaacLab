@@ -25,7 +25,6 @@ from packaging.version import Version
 
 from isaaclab.app import launch_simulation
 from isaaclab.assets import AssetBaseCfg
-from isaaclab.renderers.rtx_renderer_cfg import apply_render_mode
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
 from isaaclab.sensors.camera.camera_data import CameraData, RenderBufferKind, RenderBufferSpec
@@ -49,6 +48,7 @@ if not _MISSING_MODULES:
         OVRTXBackendCfg,
         OVRTXRendererCfg,
         RtxRenderMode,
+        RtxRenderSettingsCfg,
         ovrtx_compat,
     )
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
@@ -447,13 +447,12 @@ def test_minimal_only_engine_rejects_incompatible_late_cameras(monkeypatch):
     renderer, _ = _make_search_cameras(monkeypatch, use_ovstage=False, num_envs=1, cameras=[])
     renderer.backend.cfg.minimal_only = True
     cfg = replace(_make_camera_cfg(["rgb"]), prim_path="/World/envs/env_.*/Late")
-    settings = dict(cfg.render_settings)
     paths = ("/World/envs/env_0/Late",)
     with pytest.raises(ValueError, match="Declare every camera in the launch configuration"):
         _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1))
-    assert cfg.render_settings == settings
+    assert cfg.render_settings is None
     assert not renderer._camera_render_data
-    apply_render_mode(cfg, RtxRenderMode.MINIMAL)
+    cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL)
     assert _register_camera(renderer, SensorRenderSpec(cfg, "cpu", 1, paths, 1)).render_product_paths
 
 
@@ -1272,7 +1271,7 @@ def test_ovrtx_failed_frame_error_names_the_render_product_split(mode, failed_fr
     unsplit = _make_ovrtx_camera_render_data()
     # The note lists the image size and the path-tracing samples per pixel of each sensor, because the buffer grows
     # with both.
-    unsplit.spec.cfg.render_settings = {"omni:rtx:rtpt:spp": ("Int", 4)}
+    unsplit.spec.cfg.render_settings = RtxRenderSettingsCfg(samples_per_pixel=4)
     wrist_paths = [f"/World/envs/env_{i}/Wrist" for i in range(2)]
     wrist_cfg = _make_camera_cfg(["rgb"])
     wrist_cfg.prim_path = "/World/envs/env_.*/Wrist"
@@ -1736,7 +1735,7 @@ def test_ovrtx_render_does_not_search_after_another_error(monkeypatch):
 def _plan_sensor(*num_envs: int, searches_split: bool = True, spp: int = 1) -> types.SimpleNamespace:
     """Stand-in with the fields that the split plan reads, with one render product per number in ``num_envs``."""
     products = [types.SimpleNamespace(num_envs=count, num_cols=count, num_rows=1) for count in num_envs]
-    cfg = types.SimpleNamespace(render_settings={"omni:rtx:rtpt:spp": ("Int", spp)})
+    cfg = types.SimpleNamespace(render_settings=RtxRenderSettingsCfg(samples_per_pixel=spp))
     return types.SimpleNamespace(
         searches_split=searches_split,
         products=products,
@@ -1816,7 +1815,7 @@ def test_ovrtx_split_search_halves_the_sensor_with_the_largest_buffer_first(
     """Each failed step halves one sensor with "auto", the highest pixels times samples per pixel first."""
     renderer, cameras = _make_search_cameras(monkeypatch, False, 16, sensors)
     for index, spp in samples.items():
-        cameras[index].spec.cfg.render_settings = {"omni:rtx:rtpt:spp": ("Int", spp)}
+        cameras[index].spec.cfg.render_settings = RtxRenderSettingsCfg(samples_per_pixel=spp)
     # A step fails while a sensor of too_large has more than 8 environments in its first and largest render product.
     submissions = _install_step(renderer, lambda products: any(cameras[i].products[0].num_envs > 8 for i in too_large))
 
@@ -2940,7 +2939,9 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
         renderer.prepare_stage(stage, num_envs)
         camera_cfg = _make_camera_cfg(["rgb"])
         camera_cfg.height = camera_cfg.width = image_size
-        camera_cfg.render_settings = {"omni:rtx:rtpt:spp": ("Int", spp), "omni:rtx:post:aa:op": ("Token", "rtxaa")}
+        camera_cfg.render_settings = RtxRenderSettingsCfg(
+            samples_per_pixel=spp, attributes={"omni:rtx:post:aa:op": ("Token", "rtxaa")}
+        )
         positions = torch.tensor([[0.0, 0.0, 5.0]] * num_envs, device=device)
         path, data = _add_live_camera(
             renderer, camera_cfg, tuple(env_template.format(i) + "/cam0" for i in range(num_envs)), positions

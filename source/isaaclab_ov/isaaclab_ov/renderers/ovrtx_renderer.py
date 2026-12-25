@@ -61,7 +61,12 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, RtxRenderMode, resolve_rtx_render_mode
+from isaaclab.renderers.rtx_renderer_cfg import (
+    SIMPLE_SHADING_MODES,
+    RtxRenderMode,
+    RtxRenderSettingsCfg,
+    resolve_rtx_render_mode,
+)
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors import CameraCfg, LidarCfg
 from isaaclab.sensors.camera.camera_data import CameraData
@@ -410,7 +415,10 @@ class OVRTXBackend:
 
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
     """Return the path-tracing samples per pixel of a camera sensor. Without the render setting, they are 1."""
-    return int(data.spec.cfg.render_settings.get("omni:rtx:rtpt:spp", ("Int", 1))[1])
+    settings = data.spec.cfg.render_settings
+    if isinstance(settings, RtxRenderSettingsCfg) and settings.samples_per_pixel is not None:
+        return settings.samples_per_pixel
+    return 1
 
 
 def _split_priority(data: OVRTXCameraRenderData) -> int:

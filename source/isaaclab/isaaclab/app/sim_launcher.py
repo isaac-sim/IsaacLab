@@ -151,7 +151,7 @@ def _declare_viewer_camera(scene: InteractiveSceneCfg, index: int, viewer: Visua
     camera.offset = CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl")
     camera.renderer_cfg = backend.rtx_renderer_cfg
     camera.background_color = viewer.background_color
-    camera.render_settings = {"omni:rtx:quality": ("Int", 0), **backend.rtx_render_settings}
+    camera.render_settings = backend.rtx_render_settings
     viewer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     backend.rtx_camera_path = camera.prim_path
     return camera.prim_path
