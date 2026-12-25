@@ -47,3 +47,10 @@ class MJWarpOverflowMonitorCfg(NewtonMonitorCfg):
     """Report exhausted MJWarp capacities, naming each buffer once per solver when warning."""
 
     class_type: type[NewtonMonitor] | str = "{DIR}.monitors:MJWarpOverflowMonitor"
+
+
+@configclass
+class SteelOverflowMonitorCfg(NewtonMonitorCfg):
+    """Report Steel constraint capacity losses. Rejected solver inputs require the native status check."""
+
+    class_type: type[NewtonMonitor] | str = "{DIR}.monitors:SteelOverflowMonitor"
