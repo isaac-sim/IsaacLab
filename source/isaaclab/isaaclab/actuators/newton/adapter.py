@@ -323,6 +323,8 @@ class NewtonActuatorAdapter:
         Raises:
             ValueError: If no authored actuator targets a name in
                 :paramref:`joint_names`.
+            NotImplementedError: If a targeted actuator contains components that
+                the PhysX/OVPhysX adapter cannot execute.
         """
         actuators = _create_actuators_from_usd(
             stage,
@@ -614,6 +616,19 @@ def _create_actuators_from_usd(
             continue
         target_name = parsed.target_path.rsplit("/", 1)[-1]
         if target_name in joint_name_to_idx:
+            unsupported = [
+                component_class.__name__
+                for component_class, _ in parsed.component_specs
+                if component_class is not CommandInterfaceDelay and not issubclass(component_class, ClampingBase)
+            ]
+            if sum(component_class is CommandInterfaceDelay for component_class, _ in parsed.component_specs) > 1:
+                unsupported.append("multiple delay components")
+            if unsupported:
+                raise NotImplementedError(
+                    f"PhysX/OVPhysX cannot execute {', '.join(unsupported)} on actuator prim '{prim.GetPath()}'. "
+                    "The adapter supports drives, one stock delay, and clamping components. "
+                    "Use the Newton backend for other component types."
+                )
             parsed_per_joint[joint_name_to_idx[target_name]] = parsed
 
     if not parsed_per_joint:
