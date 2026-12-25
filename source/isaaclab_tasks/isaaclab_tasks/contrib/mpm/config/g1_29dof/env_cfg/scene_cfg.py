@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import numpy as np
 from isaaclab_newton.assets import MPMObjectCfg, ParticleCacheCfg, StreamingCfg
 from isaaclab_newton.sensors import MultiSolverContactSensorCfg
 from isaaclab_newton.sim.spawners.mpm import (
@@ -16,7 +17,7 @@ import isaaclab.sim as sim_utils
 import isaaclab.terrains as terrain_gen
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.cloner import CloneCfg, InclusionSet
-from isaaclab.cloner.cloner_strategies import random
+from isaaclab.cloner.cloner_strategies import sequential
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import RayCasterCfg, patterns
 from isaaclab.terrains import TerrainGeneratorCfg, TerrainImporterCfg
@@ -110,6 +111,11 @@ class ParticleCfg(PresetCfg):
     default = streaming
 
 
+def _mixed_worlds(weights: np.ndarray, num_clones: int) -> np.ndarray:
+    """Balance both groups, then shuffle so the terrain columns do not determine the contact model."""
+    return np.random.permutation(sequential(weights, num_clones))
+
+
 @configclass
 class SceneCfg(InteractiveSceneCfg):
     """A G1 with box feet on rough terrain under a layer of particles.
@@ -117,13 +123,12 @@ class SceneCfg(InteractiveSceneCfg):
     The flat task replaces the terrain by a plane.
     """
 
-    # Which environments hold particles: all of them, or under ``mixed`` a random half that is drawn when the scene is
-    # built. The other half walks on the rigid ground.
+    # Put sand second so an odd batch, including a single environment, gets the extra particle world.
     clone_cfg = preset(
         default=CloneCfg(),
         mixed=CloneCfg(
-            clone_strategy=random,
-            clone_combinations=[InclusionSet(assets=["particle"]), InclusionSet(assets=[])],
+            clone_strategy=_mixed_worlds,
+            clone_combinations=[InclusionSet(assets=[]), InclusionSet(assets=["particle"])],
         ),
     )
 
