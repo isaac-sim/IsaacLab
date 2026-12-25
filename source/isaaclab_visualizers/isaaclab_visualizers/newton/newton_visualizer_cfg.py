@@ -90,7 +90,7 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
 
     The camera is added to the scene at launch because scene sensors cannot be added later, and it adds startup
     time and some frame time even while OpenGL is shown, so it is off by default. It renders only while the OVRTX
-    view is selected. Enabling it needs the ``ovrtx`` package and a physics backend other than Kit-based PhysX.
+    view is selected. Enabling it needs the ``ovrtx`` package.
     ``None`` leaves it off unless ``initial_renderer="rtx"`` asks for it (``--viz newton_rtx`` does); ``True`` adds it;
     ``False`` forbids it.
     """
@@ -104,7 +104,7 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
     initial_renderer: Literal["opengl", "rtx"] = "opengl"
     """Renderer the window opens with: the Newton OpenGL view or the OVRTX viewer camera.
 
-    ``"rtx"`` requires the OVRTX camera (see :attr:`rtx_camera`) and a kitless runtime, and starts in the RTX view
+    ``"rtx"`` requires the OVRTX camera (see :attr:`rtx_camera`) and starts in the RTX view
     that the HUD's Renderer selector otherwise switches to.
     """
 

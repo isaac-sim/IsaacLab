@@ -3,6 +3,28 @@ Changelog
 
 .. towncrier release notes start
 
+41.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Shared config field traversal with validation and the launcher. Preset discovery preserves distinct paths
+  to shared objects and stops at references back to their ancestors.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the unused ``use_fabric`` argument from ``parse_env_cfg()``. Pass overrides by keyword.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_tasks.core.lift.mdp.commands.pose_commands.ObjectUniformPoseCommand` initializing its pose command buffers with an XYZW 180-degree X rotation instead of the identity quaternion.
+* Fixed ``Isaac-Fourbar-Pole-Swingup`` resets keeping the previous episode's body velocities in environments far from the
+  world origin, where the Kamino forward-kinematics solve did not converge.
+
+
 40.0.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~~
 

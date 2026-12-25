@@ -11,10 +11,8 @@ then move training and visualization workflows.
 
 .. note::
 
-   This guide keeps the package names of the 3.0 release. In 3.1, ``isaaclab_physx`` was renamed to
-   ``isaaclab_isaacsim``, and the old name is deprecated until 3.2. Replace ``isaaclab_physx`` with
-   ``isaaclab_isaacsim`` in the imports below when you migrate directly to 3.1; see
-   :ref:`backends-and-presets` for the rename.
+   The 3.0 examples use historical package names. For current PhysX simulations,
+   install the OVPhysX extra and use ``isaaclab_ov.physics.OvPhysxCfg``. See :ref:`backends-and-presets`.
 
 **Choose your starting point:**
 
@@ -696,7 +694,6 @@ when no CLI override is given. Other fields are named presets selectable with
 .. code-block:: python
 
    from isaaclab.utils import configclass
-   from isaaclab_isaacsim.physics import PhysxCfg
    from isaaclab_newton.physics import NewtonCfg
    from isaaclab_ov.physics import OvPhysxCfg
    from isaaclab_tasks.utils import PresetCfg
@@ -704,7 +701,7 @@ when no CLI override is given. Other fields are named presets selectable with
    @configclass
    class MyPhysicsCfg(PresetCfg):
        ovphysx: OvPhysxCfg = OvPhysxCfg()
-       default: PhysxCfg = PhysxCfg(...)  # used when no override is given
+       default = ovphysx  # used when no override is given
        newton_mjwarp:  NewtonCfg = NewtonCfg(...)  # selected by physics=newton_mjwarp
 
 **Selecting a preset at launch**
@@ -889,7 +886,7 @@ replacement, prefer the Isaac Lab API** over the ``isaacsim.core.experimental.*`
    * - ``isaacsim.core.utils.semantics``
      - :mod:`isaaclab.sim.utils.semantics`
    * - ``isaacsim.core.utils.extensions.enable_extension``
-     - :func:`isaaclab.sim.utils.enable_extension`
+     - No direct equivalent. Remove the Kit extension dependency.
    * - ``isaacsim.core.utils.viewports.set_camera_view``
      - ``isaacsim.core.rendering_manager.ViewportManager.set_camera_view`` (or
        ``omni.kit.viewport.utility.camera_state.ViewportCameraState`` for lower-level control)
@@ -922,51 +919,6 @@ by the simulation context:
 
    backend_manager = SimulationContext.instance().backend_manager
    # inside an environment, use ``env.sim.backend_manager``
-
-**Isaac Sim extension modules must be explicitly enabled before direct import**
-
-Isaac Lab 3.0 no longer automatically initializes Isaac Sim extensions only to
-make their Python modules importable. Stock Isaac Lab Kit experiences now load a
-smaller set of extensions so unused Isaac Sim packages do not pull in
-unnecessary dependencies or deprecated aliases.
-
-If your project imports an Isaac Sim extension module directly, enable the
-extension after the Kit application has started and before importing from that
-module:
-
-.. code-block:: python
-
-   from isaaclab.sim.utils import enable_extension
-
-   enable_extension("isaacsim.core.experimental.prims")
-   from isaacsim.core.experimental.prims import XformPrim
-
-This is especially important for migration replacements such as
-``isaacsim.core.experimental.*`` and ``isaacsim.sensors.experimental.*``. Do not
-import ``enable_extension`` from ``isaacsim.core.experimental.utils.app`` unless
-that extension is already enabled; use :func:`isaaclab.sim.utils.enable_extension`
-from Isaac Lab instead. The helper requires a running Kit application and raises
-``RuntimeError`` if called from plain Python before Kit is launched.
-
-
-**Kit experience (``.kit``) updates**
-
-If you maintain a custom Kit experience derived from one of the Isaac Lab apps under
-``apps/``:
-
-* **Stop registering deprecated extension search paths.** The ``extsDeprecated`` search
-  path entry has been removed from all stock Isaac Lab Kit experiences (headless,
-  rendering, XR variants). Mirror that change in your own experience.
-* **Switch explicit Isaac Sim extension dependencies** to the non-deprecated equivalents
-  listed above (``isaacsim.core.experimental.*``, ``isaacsim.sensors.experimental.*``,
-  ``isaacsim.robot.experimental.wheeled_robots``).
-* **Do not rely on stock Isaac Lab apps to preload Isaac Sim extensions** that your
-  project imports directly. Either add those extensions to your custom ``.kit`` file
-  or enable them with :func:`isaaclab.sim.utils.enable_extension` before importing
-  their Python modules.
-* **Remove unused Isaac Sim extensions that pull in** ``isaacsim.core.api`` — Isaac Lab
-  no longer depends on those, and keeping them resurrects the deprecated stack.
-
 
 **``SimulationManager`` is no longer re-exported**
 
@@ -1533,8 +1485,8 @@ The concrete ``root_view`` type is backend-specific. The
 ``get_material_properties()`` call above reads each rigid shape's static friction,
 dynamic friction, and restitution through the PhysX Tensor API; Newton selections
 and OvPhysX bindings use different access methods. Read the
-:ref:`PhysX <physx-native-access>`, :ref:`Newton <newton-native-access>`,
-and :ref:`OvPhysX <ovphysx-native-access>` native-access guides before using
+:ref:`Newton <newton-native-access>` and :ref:`OvPhysX <ovphysx-native-access>`
+native-access guides before using
 ``root_view`` in backend-portable code.
 
 
@@ -3635,6 +3587,66 @@ The Kit visualizer and the Kit GUI have been removed:
 * The ``ui_window_class_type`` field of environment configs
 * The ``manager_visualizers`` attribute of environments
 
+The ``isaaclab_isaacsim`` package remains an empty stub reserved for future integration.
+A successful import no longer indicates that the Kit backend is available.
+
+The following Isaac Sim and Kit interfaces were removed.
+
+* The ``isaacsim`` extra; install ``--extra ovphysx`` for OVPhysX and ``--extra ovrtx`` for RTX rendering
+* ``isaaclab_isaacsim.physics.PhysxCfg`` and the ``physx`` backend of the asset, sensor and frame-view
+  factories; use :class:`isaaclab_ov.physics.OvPhysxCfg` or :class:`isaaclab_newton.physics.NewtonCfg`
+* The PhysX assets, sensors, cloner, views and randomization events under ``isaaclab_isaacsim``; the
+  core :mod:`isaaclab.assets` and :mod:`isaaclab.sensors` classes run on OVPhysX and Newton
+* ``AppLauncher``, ``KitLauncher`` and the ``--experience``, ``--kit_args`` and ``require_kit`` launch
+  options; use :func:`isaaclab.app.launch_simulation`
+* Remove ``--disable_fabric`` from commands and ``use_fabric`` from ``SimulationCfg`` and
+  ``parse_env_cfg()`` calls. Pass task overrides as ``overrides=[...]``. The standalone backends
+  manage scene updates directly. These options did not switch them to USD.
+* The RMPflow controller and ``RMPFlowActionCfg``. See :ref:`migrating-rmpflow`.
+* USD-to-URDF conversion in Pink IK (``PinkIKControllerCfg.usd_path`` and ``urdf_output_dir``); set
+  ``PinkIKControllerCfg.urdf_path``
+* The Kit extension helpers ``enable_extension``, ``disable_extension`` and ``get_extension_path``, and
+  ``get_isaac_sim_version``
+* The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``
+* ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
+* ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list
+  :class:`~isaaclab.cloner.UsdReplicateContext` in ``cloning_contexts``
+* The tasks that needed Isaac Sim, listed in the ``isaaclab_tasks`` and ``isaaclab_mimic`` changelogs
+
+Several tasks and tools remain available without Kit.
+
+* ``scripts/tools/check_instanceable.py`` measures clone and setup times using OVPhysX.
+* ``IsaacContrib-PickPlace-G1-InspireFTP-Abs`` uses OVPhysX at 240 Hz with the same 20 Hz control rate.
+  Its Pink action loads the packaged ``G1_inspire_kinematics.urdf``.
+* ``Isaac-G1-SteeringWheel-Locomanipulation`` uses OVPhysX for
+  :ref:`data generation <generate-the-dataset-with-manipulation-and-point-to-point-navigation>` and
+  :ref:`GR00T policy rollout <finetune-groot-n15-for-locomanipulation>`. Its Pink IK controller requires Linux.
+* For AgiBot placement on OVPhysX, use ``IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-IK-Rel`` for the toy
+  or ``IsaacContrib-Place-Mug-Agibot-Left-Arm-IK-Rel`` for the mug. Both accept relative pose commands
+  at the active gripper. Check the action mapping before replaying RMPflow demonstrations.
+* For Galbot stacking, use ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel``,
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel`` or
+  ``IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel``. These tasks use relative pose commands and
+  differential IK. Update the task ID and check the action mapping before replaying RMPflow demonstrations.
+  The right-arm task uses Newton surface grippers.
+* For Mimic dataset generation, choose the task that matches the arm and action mode.
+  AgiBot uses relative IK on OVPhysX with ``Isaac-Place-Toy2Box-Agibot-Right-Arm-IK-Rel-Mimic-v0``
+  or ``Isaac-Place-Mug-Agibot-Left-Arm-IK-Rel-Mimic-v0``.
+  Galbot supports relative and absolute IK. Use
+  ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel-Mimic-v0`` or
+  ``Isaac-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Abs-Mimic-v0`` on OVPhysX, and
+  ``Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Rel-Mimic-v0`` or
+  ``Isaac-Stack-Cube-Galbot-Right-Arm-Suction-IK-Abs-Mimic-v0`` on Newton.
+* For a Galbot policy that sends an absolute finger position with a relative wrist command, use
+  ``IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper``.
+  Values above 0.030 m open the gripper. Smaller values and the threshold itself close it.
+  The IK task commands 0.022 m on closure to maintain contact during transport.
+* The H2 Sharpa tasks ``IsaacContrib-Pick-And-Place-Apple-H2-Sharpa`` and ``IsaacContrib-Pack-AGX-Orin-H2-Sharpa``
+  keep their IDs, including the ``-Eval`` variants. They use OVPhysX for physics and OVRTX for the cameras.
+* ``scripts/tools/convert_mesh.py`` and ``scripts/tools/convert_instanceable.py`` still work without Kit.
+  Mesh conversion uses trimesh.
+* The tactile example ``examples/sensors/tacsl_sensor.py`` uses OVPhysX.
+
 
 .. _migrating-rmpflow:
 
@@ -4568,8 +4580,7 @@ engine for both Isaac Gym and Isaac Lab, albeit with different versions.
 
 .. important::
 
-   This comparison is specific to the Isaac Sim PhysX backend. Newton and OvPhysX do not use
-   the Isaac Sim OmniPVD recording workflow described on this page.
+   In Isaac Lab, OVD traces come from the OVPhysX backend.
 
 
 **Recording to PXD2 in Isaac Gym Preview Release**
@@ -4591,20 +4602,8 @@ For detailed instructions, refer to the tuning documentation included with Isaac
 
 **Recording to OVD in Isaac Lab**
 
-To record an OVD simulation trace file in Isaac Lab, run a task whose default physics is Isaac Sim
-PhysX and set the appropriate Isaac Sim Kit arguments. It is important that the ``omniPvdOvdRecordingDirectory`` variable is set **before**
-``omniPvdOutputEnabled`` is set to ``true``.
-
-.. code-block:: bash
-
-    uv run isaaclab benchmark runtime --task <task_name> \
-        --kit_args="--/persistent/physics/omniPvdOvdRecordingDirectory=/tmp/myovds/ \
-        --/physics/omniPvdOutputEnabled=true"
-
-This example outputs a series of OVD files to the ``/tmp/myovds/`` directory.
-
-Do not edit Isaac Sim's installed ``SimulationApp`` sources to set these values. Pass them through
-``--kit_args`` so the command remains reproducible across Isaac Sim installations.
+To record an OVD simulation trace file in Isaac Lab, use the OVPhysX backend as described in
+:ref:`ovphysx-live-ovd-recording`.
 
 
 **Inspecting PXD2 and OVD Files**

@@ -3,91 +3,29 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Tests for the ``require_kit`` launcher argument read by :func:`isaaclab.app.launch_simulation`.
+"""Tests for the runtime resolution done by :func:`isaaclab.app.launch_simulation`.
 
-``require_kit`` lets a tool state that it needs Kit for a reason the config cannot express --
-the URDF/MJCF converters set it because they reach a Kit-only importer extension whenever the
-standalone importer wheel is absent. The override is additive: it can turn a kitless launch into
-a Kit one, never the reverse.
-
-Dispatch tests use a fake launcher. The real launcher rejects Kit startup even when the CLI accepts Kit options.
+Runtimes are never actually started here: launchers named by configs are faked. No GPU required.
 """
 
 import argparse
 import contextlib
-import signal
 import sys
 import types
 import warnings
 
-import isaaclab_isaacsim.app as physx_app
 import pytest
-from isaaclab_ov.renderers import OVRTXLidarCfg, RtxRenderMode
+from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import SimulationLauncher, launch_simulation
-from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils.tensor_processors import TensorProcessorCfg
 from isaaclab.visualizers import VisualizerCfg
-
-
-@pytest.fixture
-def kit_branch_taken(monkeypatch: pytest.MonkeyPatch):
-    """Report whether ``launch_simulation`` entered its Kit branch, without starting Kit."""
-    taken: list[bool] = []
-
-    class FakeKitLauncher(SimulationLauncher):
-        def __init__(self, launcher_args):
-            taken.append(True)
-
-    monkeypatch.setattr(physx_app, "KitLauncher", FakeKitLauncher)
-    return taken
-
-
-@pytest.mark.parametrize(
-    "launcher_args",
-    [{"require_kit": True}, argparse.Namespace(require_kit=True), {"experience": "custom.kit", "require_kit": False}],
-    ids=["dict", "namespace", "false_preserves_kit_requirement"],
-)
-def test_require_kit_is_additive(kit_branch_taken, launcher_args):
-    with launch_simulation(cfg=SimulationCfg(physics=PhysicsCfg(), device="cpu"), launcher_args=launcher_args):
-        pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_kit_rejects_ovrtx_before_loading_runtime(monkeypatch: pytest.MonkeyPatch):
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    class CustomPhysxCfg(PhysxCfg):
-        pass
-
-    calls = []
-    monkeypatch.setitem(
-        sys.modules, "ovrtx", types.SimpleNamespace(register_schema_paths=lambda: calls.append("register"))
-    )
-    monkeypatch.setattr(physx_app, "KitLauncher", lambda _: pytest.fail("Invalid runtime reached Kit launch"))
-
-    for cfg, launcher_args in (
-        (types.SimpleNamespace(physics=PhysicsCfg(), renderer=sim_launcher.OVRTXRendererCfg()), {"require_kit": True}),
-        (
-            SimulationCfg(
-                physics=CustomPhysxCfg(),
-                visualizer_cfgs=VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx")),
-            ),
-            {"visualizer": ["newton"]},
-        ),
-    ):
-        with pytest.raises(ValueError, match="OVRTX runtime"):
-            with launch_simulation(cfg, launcher_args):
-                pass
-
-    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -122,7 +60,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
         ),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
     )
-    camera = CameraCfg(data_types=[output] if output else [], renderer_cfg=sim_launcher.OVRTXRendererCfg())
+    camera = CameraCfg(data_types=[output] if output else [], renderer_cfg=OVRTXRendererCfg())
     cameras = [camera] if output else []
     cfg.scene.nested = types.SimpleNamespace(cameras=cameras)
     if companion in ("minimal-setting", "invalid-processor"):
@@ -134,7 +72,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
         cameras.append(
             CameraCfg(
                 data_types=["rgb" if companion == "nested-camera" else "simple_shading_full_mdl"],
-                renderer_cfg=sim_launcher.OVRTXRendererCfg(enable_shadows=True),
+                renderer_cfg=OVRTXRendererCfg(enable_shadows=True),
             )
         )
     elif companion == "lidar":
@@ -143,10 +81,10 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
             renderer_cfg=camera.renderer_cfg, azimuth_deg=[0.0], elevation_deg=[0.0], fire_time_ns=[0], channel_id=[0]
         )
     elif companion == "unbound-renderer":
-        cfg.other = sim_launcher.OVRTXRendererCfg(log_level="warn")
+        cfg.other = OVRTXRendererCfg(log_level="warn")
     elif companion == "other-consumer":
         cfg.other = RendererCfg()
-        cfg.other.launcher_type = sim_launcher.OVRTXRendererCfg.launcher_type
+        cfg.other.launcher_type = OVRTXRendererCfg.launcher_type
     settings = [dict(camera.render_settings) for camera in cameras]
     if minimal_only is None:
         with pytest.raises(ValueError, match="rgb_hdr"), launch_simulation(cfg):
@@ -196,57 +134,45 @@ def test_initial_renderer_opens_in_opengl_and_rtx_needs_the_viewer_camera():
         sim_launcher.validate_launch(cfg, {})
 
 
-def test_kit_run_drops_the_implicit_ovrtx_viewer_camera(monkeypatch: pytest.MonkeyPatch):
-    """A Kit run cannot load the OVRTX runtime, so its Newton GL window keeps the OpenGL view only."""
-    from isaaclab_visualizers.newton import NewtonGLBackendCfg
-
-    from isaaclab.scene import InteractiveSceneCfg
-    from isaaclab.visualizers import VisualizerCfg, WindowCfg
-
-    monkeypatch.setattr(WindowCfg, "fit_to_display", lambda self: (640, 360))  # As on a small display.
-
-    visualizer = VisualizerCfg(window=WindowCfg(size=(5000, 3000)), backend=NewtonGLBackendCfg(rtx_camera=True))
-    cfg = types.SimpleNamespace(
-        sim=SimulationCfg(physics=sim_launcher.NewtonCfg(), visualizer_cfgs=visualizer),
-        scene=InteractiveSceneCfg(num_envs=2, env_spacing=4.0),
-    )
-
-    configs, kit_sources = sim_launcher.validate_launch(cfg, {"require_kit": True})
-
-    assert kit_sources
-    assert not [name for name in vars(cfg.scene) if name.startswith("viewer_camera_")]
-    # The camera only justified fitting the window to the display and listing scene cameras, so none of it stays.
-    launched = cfg.sim.visualizer_cfgs[0]  # The launcher may hold a copy of the declaration.
-    assert launched.window.size == (5000, 3000) and not launched.streaming_view
-    assert not [node for node in configs if isinstance(node, sim_launcher.OVRTXRendererCfg)]
-
-
-@pytest.mark.parametrize(("outcome", "exit_code"), [("ok", 0), ("interrupt", 130), ("error", 1)])
-def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome, exit_code):
-    """A config-selected launcher closes on success, interruption or failure with the matching exit status."""
+@pytest.mark.parametrize("outcome", ["ok", "interrupt", "error", "startup_error"])
+def test_config_named_launcher_starts_and_closes(monkeypatch: pytest.MonkeyPatch, outcome):
+    """A config-selected launcher closes on success, interruption or failure."""
     events = []
 
     class FakeLauncher(SimulationLauncher):
         def __init__(self, launcher_args):
             events.append("start")
 
-        def close(self, exit_code=0):
-            events.append(exit_code)
+        def close(self):
+            events.append("close")
 
     class CustomRendererCfg(RendererCfg):
         launcher_type = "fake_runtime:FakeLauncher"
 
-    monkeypatch.setitem(sys.modules, "fake_runtime", types.SimpleNamespace(FakeLauncher=FakeLauncher))
-    cfg = argparse.Namespace(physics=sim_launcher.NewtonCfg(), renderer=CustomRendererCfg())
+    class FailingLauncher(SimulationLauncher):
+        def __init__(self, launcher_args):
+            raise RuntimeError("startup failed")
 
-    with contextlib.suppress(KeyboardInterrupt, RuntimeError), launch_simulation(cfg):
+    class FailingRendererCfg(RendererCfg):
+        launcher_type = "fake_runtime:FailingLauncher"
+
+    module = types.SimpleNamespace(FakeLauncher=FakeLauncher, FailingLauncher=FailingLauncher)
+    monkeypatch.setitem(sys.modules, "fake_runtime", module)
+    cfg = argparse.Namespace(renderers=[CustomRendererCfg(), CustomRendererCfg()])
+    if outcome == "startup_error":
+        cfg.renderers.append(FailingRendererCfg())
+        with pytest.raises(RuntimeError, match="startup failed"), launch_simulation(cfg):
+            pytest.fail("User code must not run after startup failure")
+        assert events == ["start", "close"]
+        return
+
+    error = {"interrupt": KeyboardInterrupt, "error": RuntimeError}.get(outcome)
+    with pytest.raises(error) if error else contextlib.nullcontext(), launch_simulation(cfg):
         events.append("user")
-        if outcome == "interrupt":
-            signal.raise_signal(signal.SIGINT)
-        elif outcome == "error":
-            raise RuntimeError("user failure")
+        if error:
+            raise error()
 
-    assert events == ["start", "user", exit_code]
+    assert events == ["start", "user", "close"]
 
 
 @pytest.mark.parametrize("producer_count", [0, 1, 2])
@@ -287,7 +213,7 @@ def test_shared_view_recording_selects_its_producer_without_a_window(producer_co
 
 
 @pytest.mark.parametrize("visualizers", [[], ["newton"]])
-def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualizers):
+def test_legacy_recording_reuses_the_display_producer(visualizers):
     """Display and multiple legacy recorders create one producer when none was configured."""
     from types import SimpleNamespace
 
@@ -302,23 +228,3 @@ def test_legacy_recording_reuses_the_display_producer(kit_branch_taken, visualiz
     with launch_simulation(cfg, args):
         assert len(cfg.sim.visualizer_cfgs) == 1
         assert cfg.sim.visualizer_cfgs[0].headless == (not visualizers)
-    assert kit_branch_taken == []
-
-
-def test_launching_kit_warns_with_the_reason_it_is_needed(kit_branch_taken):
-    with pytest.warns(FutureWarning, match=r"Running on Isaac Sim \(Kit\) is deprecated .*explicit Kit requirement"):
-        with launch_simulation(SimulationCfg(physics=PhysicsCfg(), device="cpu"), {"require_kit": True}):
-            pass
-
-    assert kit_branch_taken == [True]
-
-
-def test_kit_options_still_parse_but_startup_is_disabled():
-    parser = argparse.ArgumentParser()
-    sim_launcher.add_launcher_args(parser)
-    args = parser.parse_args(["--experience", "custom.kit", "--kit_args=--no-window"])
-
-    assert not physx_app.KitLauncher.is_available()
-    with pytest.warns(FutureWarning), pytest.raises(RuntimeError, match="Kit startup is disabled"):
-        with launch_simulation(SimulationCfg(device="cpu"), args):
-            pytest.fail("A Kit launch reached user code")

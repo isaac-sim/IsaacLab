@@ -479,7 +479,6 @@ class LocomanipulationG1EnvCfg(ManagerBasedRLEnvCfg):
         # simulation settings
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 2
-        self.num_rerenders_on_reset = 3
 
         # The scene always contains hand contact sensors, so their target bodies must have the
         # contact reporter API even when the optional teleop package is unavailable.

@@ -62,7 +62,6 @@ def test_world_attached_source_prim_expands_from_clone_plan(repeated, source_nam
     with build_simulation_context(
         device=device, sim_cfg=OVPHYSX_SIM_CFG, auto_add_lighting=False, add_ground_plane=False
     ) as sim:
-        sim._app_control_on_stop_handle = None
         scene = InteractiveScene(InteractiveSceneCfg(num_envs=12, env_spacing=2.0), sim)
         target_env_ids = tuple(range(scene.num_envs))
         path = f"/World/envs/env_[^/]+/{expression}"
@@ -187,7 +186,6 @@ def view_factory():
         OVPHYSX_SIM_CFG.device = device
         ctx = build_simulation_context(device=device, sim_cfg=OVPHYSX_SIM_CFG, add_ground_plane=True)
         sim = ctx.__enter__()
-        sim._app_control_on_stop_handle = None
         contexts.append(ctx)
 
         scene = InteractiveScene(_OvPhysxFrameViewSceneCfg(num_envs=num_envs, env_spacing=2.0), sim)

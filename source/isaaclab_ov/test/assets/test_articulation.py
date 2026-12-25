@@ -624,14 +624,7 @@ def test_prepare_native_actuators_leaves_implicit_only_articulation_on_standard_
     assert runtime_prepare_calls == []
 
 
-@pytest.mark.parametrize(
-    "module_name",
-    [
-        "isaaclab_isaacsim.assets.articulation.actuator_control",
-        "isaaclab_ov.assets.articulation.actuator_control",
-    ],
-)
-def test_host_actuator_control_import_does_not_probe_optional_newton_runtime(monkeypatch, module_name):
+def test_host_actuator_control_import_does_not_probe_optional_newton_runtime(monkeypatch):
     """Import host controls without probing an unrequested Newton optional dependency."""
     original_find_spec = importlib.util.find_spec
 
@@ -641,12 +634,45 @@ def test_host_actuator_control_import_does_not_probe_optional_newton_runtime(mon
         return original_find_spec(name, *args, **kwargs)
 
     monkeypatch.setattr(importlib.util, "find_spec", reject_newton_probe)
-    importlib.reload(importlib.import_module(module_name))
+    importlib.reload(importlib.import_module("isaaclab_ov.assets.articulation.actuator_control"))
 
 
 ##
 # Tests that own their simulation context. Keep them above the composite scene.
 ##
+
+
+def test_repeated_body_names_follow_paths_across_orderings(tmp_path: Path) -> None:
+    """OVPhysX suffixes a second base. Its path must still identify the correct link in MJWarp order."""
+    stage = Usd.Stage.Open(Sdf.Layer.OpenAsAnonymous(str(_FIXTURE)))
+    stage.DefinePrim("/Robot/gripper", "Xform")
+    editor = Usd.NamespaceEditor(stage)
+    editor.MovePrimAtPath("/Robot/left_tip", "/Robot/gripper/base")
+    editor.ApplyEdits()
+    UsdPhysics.MassAPI(stage.GetPrimAtPath("/Robot/gripper/base")).GetMassAttr().Set(2.0)
+    asset = str(tmp_path / "robot.usda")
+    stage.GetRootLayer().Export(asset)
+    cfg = SimulationCfg(physics=OvPhysxCfg(), device="cpu", use_newton_actuators=False)
+    with build_simulation_context(device="cpu", sim_cfg=cfg) as sim:
+        robot = Articulation(
+            ArticulationCfg(
+                prim_path="/World/Robot",
+                spawn=sim_utils.UsdFileCfg(usd_path=asset),
+                actuators=_implicit(),
+                body_ordering="mjwarp",
+            ),
+            sim,
+        )
+        sim.reset()
+        assert robot.find_bodies("base") == ([0, 2], ["base", "base"])
+        assert robot.find_bodies("./base")[0] == [0]
+        assert robot.find_bodies(".*/base")[0] == [0, 2]
+        assert robot.find_bodies([".*/grip.*/base", "left_upper"], preserve_order=True)[0] == [2, 1]
+        with pytest.raises(ValueError, match="Multiple matches"):
+            robot.find_bodies(["base", "./gripper/base"])
+        selection = SceneEntityCfg("robot", body_names=["./gripper/base"], body_ids=[2])
+        selection.resolve({"robot": robot})
+        assert robot.data.body_mass.torch[0, [0, 2]].tolist() == [1.0, 2.0]
 
 
 @pytest.mark.parametrize("device", _CUDA_DEVICES)

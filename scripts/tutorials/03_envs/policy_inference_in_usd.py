@@ -52,8 +52,6 @@ def main():
     )
     # The warehouse is enclosed: start the height-scan rays below its roof so they hit the floor.
     env_cfg.scene.height_scanner.offset.pos = (0.0, 0.0, 2.0)
-    if args_cli.device == "cpu":
-        env_cfg.sim.use_fabric = False
 
     with launch_simulation(env_cfg, args_cli):
         # create environment

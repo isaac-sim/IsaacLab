@@ -331,7 +331,7 @@ saves its reset states:
 
 .. code-block:: bash
 
-   ./isaaclab.sh -p scripts/tools/generate_reset_states.py --task Isaac-Lift-KukaAllegro-MDP2 \
+   uv run python scripts/tools/generate_reset_states.py --task Isaac-Lift-KukaAllegro-MDP2 \
        --num_envs 4096 --num_states 64 --out kuka_lift_reset_states.pt physics=newton_mjwarp
 
 Reset states per world or per group fit only runs with the same number of worlds and object
