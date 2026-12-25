@@ -152,16 +152,14 @@ def _write_shape_colors(
 class VisualShapeColorWriter:
     """Write one sampled color per selected articulation body and environment."""
 
-    def __init__(self, model: Model, view: ArticulationView, body_names: tuple[str, ...]):
-        self.body_count = len(body_names)
-        body_rows = {name: row for row, name in enumerate(body_names)}
+    def __init__(self, model: Model, view: ArticulationView, body_ids: tuple[int, ...]):
+        self.body_count = len(body_ids)
         shape_ids: list[int] = []
         shape_body_rows: list[int] = []
-        for body_id, body_name in enumerate(view.body_names):
-            if body_name in body_rows:
-                shapes = view.body_shapes[body_id]
-                shape_ids.extend(shapes)
-                shape_body_rows.extend([body_rows[body_name]] * len(shapes))
+        for row, body_id in enumerate(body_ids):
+            shapes = view.body_shapes[body_id]
+            shape_ids.extend(shapes)
+            shape_body_rows.extend([row] * len(shapes))
         self.device = torch.device(wp.device_to_torch(model.device))
         self._shape_ids = wp.array(shape_ids, dtype=wp.int32, device=model.device)
         self._body_rows = wp.array(shape_body_rows, dtype=wp.int32, device=model.device)
