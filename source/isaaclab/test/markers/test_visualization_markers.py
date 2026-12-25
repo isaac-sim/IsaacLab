@@ -151,6 +151,7 @@ def test_visualizer_step_renders_markers_and_closes_frame(monkeypatch, caplog, m
     provider = SimpleNamespace(
         get_transforms=lambda output, **kwargs: False,
         get_contact_sensors=lambda: {},
+        get_interactive_scene=lambda: None,
     )
     monkeypatch.setattr(module, "render_newton_visualization_markers", render_markers)
     cfg = VisualizerCfg(backend=cfg_type())

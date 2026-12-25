@@ -353,8 +353,33 @@ Tune reconstruction independently from the simulation:
 * Anisotropic kernels preserve sheets and stretched fluid features better, but
   cost more than isotropic kernels.
 
-To render a surface in your own scene, pass the configured
-``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` after
+Set :attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` to a
+:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg` to let Newton GL or RTX reconstruct each
+material's surface on every rendered frame.
+
+.. code-block:: python
+
+   sand = MPMObjectCfg(
+       prim_path="{ENV_REGEX_NS}/Sand",
+       spawn=MPMGridCfg(
+           ...,
+           visual_surface=ParticleSurfaceCfg(voxel_size=0.05, max_grid_cells=1 << 20),
+       ),
+   )
+
+Environments register their scene automatically. In a standalone script, call
+:meth:`sim.register_interactive_scene(scene) <isaaclab.sim.SimulationContext.register_interactive_scene>`
+before ``sim.reset()`` so the viewer can find the materials. The Newton viewers control particle visibility
+globally, so set ``visual_surface`` on all visible MPM materials or on none. The granular example shows two
+sand materials with different surface colors.
+
+.. code-block:: bash
+
+   uv run isaaclab example mpm-granular --surface
+   uv run --extra ovrtx isaaclab example mpm-granular --surface --viz newton_rtx
+
+For full control over the reconstruction, pass a configured
+``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` yourself after
 ``sim.reset()``. Call ``update()`` before ``sim.step_visualization()`` to extract and stage
 the current mesh. The renderer handles CUDA graph capture, empty surfaces,
 inactive particles, and dynamic topology:
