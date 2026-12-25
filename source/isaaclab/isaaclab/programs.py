@@ -178,7 +178,7 @@ EXAMPLES = (
     ProgramSpec(
         "mpm-sleeping",
         "examples/mpm/newton_mpm_sleeping.py",
-        "Move a sphere through sand with GPU sleeping and optional evaluation pages.",
+        "Move a sphere through sand with optional sleeping and compact particle evaluation.",
     ),
     ProgramSpec(
         "mpm-streaming",
@@ -189,11 +189,6 @@ EXAMPLES = (
         "mpm-streaming-multiobject",
         "examples/mpm/newton_mpm_streaming_multiobject.py",
         "Write a word in sand with several spheres, each followed by its own sand pool.",
-    ),
-    ProgramSpec(
-        "mpm-isosurface-rendering",
-        "examples/mpm/newton_mpm_isosurface_rendering.py",
-        "Draw MPM sand as a reconstructed surface instead of particles.",
     ),
     ProgramSpec(
         "mpm-two-way-coupling",

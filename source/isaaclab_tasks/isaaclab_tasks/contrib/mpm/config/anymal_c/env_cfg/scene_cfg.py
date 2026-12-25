@@ -45,7 +45,7 @@ SNOW_CATCH_HEIGHT = -3.0
 """Height of the floor under the rough terrain that catches snow which slips through the terrain mesh [m]."""
 GROUND_SURFACE = "/World/ground/.*"
 """Collision shapes of the ground. They are outside the environments, so all pools share them as their surface."""
-TEST_BED_SURFACE = "/World/envs/env_.*/TestBed.*"
+TEST_BED_SURFACE = "{ENV_REGEX_NS}/TestBed.*"
 """Collision shapes of the test beds. They belong to the environments, so every pool has its own surface."""
 SURFACE_CELLS_PER_ENV = 1 << 19
 """Cells of the grid on which the snow surface of one environment is reconstructed for drawing."""

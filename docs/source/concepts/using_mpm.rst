@@ -260,6 +260,12 @@ source of truth for fields and defaults. The fields group as follows:
        and ``project_outside_colliders``
      - Collider velocity and normal computation, and an optional post-substep
        projection of particles out of colliders.
+   * - Particle activity
+     - ``sleeping``, ``sleep_velocity_threshold``, ``sleep_time``, and ``max_active_particle_count``
+     - :ref:`Sleep quiet patches and bound particle evaluation <newton-mpm-sleeping>` for settled beds.
+   * - Streaming
+     - ``MPMObjectCfg.streaming``
+     - :ref:`Follow moving bodies and retain tracks with a tile cache <newton-mpm-streaming>`.
 
 The implicit solve already resolves collider contact. ``project_outside_colliders``
 adds a hard post-step correction for particles that remain inside colliders;
@@ -283,38 +289,58 @@ Dense grids and unbounded grids run without capture.
 
 .. _newton-mpm-sleeping:
 
-Sleeping and bounded working sets
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Sleeping and compact evaluation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Particle sleeping omits quiet material from grid evaluation while preserving its state and constitutive
-history in GPU memory. Particle motion, applied forces and approaching colliders wake material.
-A stationary support halo surrounds the awake region. Sleeping can suppress slow creep, so validate
-thresholds against the interactions your task needs.
+Sleeping removes quiet patches from grid transfers and holds a stationary support layer
+around moving sand. A disturbance also wakes the occupied column directly above it.
+Start with settled material and compare forces against full evaluation before narrowing the wake region.
 
-Set ``grid_type="sparse"``, a positive ``max_active_cell_count`` and ``reuse_grid_topology=True`` on
-:class:`~isaaclab_newton.physics.MPMSolverCfg`. The runtime requires CUDA, PIC integration and disabled
-gradients. Point bases rebuild topology each step and retain the capacity guards.
+.. note::
 
-After settling, call :func:`~isaaclab_newton.physics.configure_mpm_sleeping` and advance the controller
-to classify quiet particles. Then call :func:`~isaaclab_newton.physics.configure_mpm_working_set` and
-step once to warm and capture the new layout. For a coupled solver, pass the particle solver explicitly
-to both helpers and pass its current entry input state when configuring the working set.
+   The pinned Newton build lacks both options. Sleeping requires
+   `Newton #6043 <https://github.com/newton-physics/newton/pull/6043>`_ and bounded
+   evaluation requires `Newton #6042 <https://github.com/newton-physics/newton/pull/6042>`_.
+   With both changes installed, run ``uv run --no-sync isaaclab example mpm-sleeping --sleeping``.
 
-With ``page_size=0``, the working set compacts individual particle IDs. A positive page size groups
-consecutive IDs and must divide ``particle_capacity``. A resident page consumes capacity for all its
-lanes. Size buffers for the largest anticipated awake region and support halo, including after resets.
+.. code-block:: python
 
-Run the moving-sphere example with ``--paging`` for pages or ``--no-sleeping`` for the full bed.
-The optional ``--streaming`` mode uses
-`Junisuke Kamohara's moving pool <https://github.com/jnskkmhr/newton/commit/7adb5be7073f980cc780195234f47a85570a422a>`_.
-Recycled sites start with fresh material. Use the full bed to keep footprints outside the pool.
+    from isaaclab_newton.physics import MPMSolverCfg
 
-.. code-block:: bash
+    solver_cfg = MPMSolverCfg(
+        sleeping=True,
+        sleep_velocity_threshold=0.01,
+        sleep_time=0.5,
+        max_active_cell_count=32768,
+        max_active_particle_count=16384,
+    )
 
-   uv run --no-sync isaaclab example mpm-sleeping
+Before each substep, overwrite ``MPMSolver.particle_wake`` in place with one boolean per particle.
+Cover the swept collider, its contact margin and any unsupported material across gaps or overhangs.
+Register a state callback with ``sim.backend_manager.register_state_force_callback`` or override
+``MPMSolver.step`` before calling ``super().step()`` as in ``examples/mpm/newton_mpm_sleeping.py``.
+Particle motion and external forces also wake patches.
+
+Sleeping requires standalone MPM with ``integration_scheme="pic"``, grid-based strain and contact
+bases, and no collider projection. The default APIC transfer works. Flags and masses are
+restored after each substep. A positive ``max_active_particle_count`` requires a rebuildable
+sparse grid. It bounds evaluation slots while keeping full particle history in memory.
+Include peak activity and support across all worlds. Without sleeping, a bed that starts
+fully active needs room for every particle. Leave the limit at ``-1`` for full evaluation.
+
+On capacity overflow, ``sim.step()`` raises. Discard the rollout and restore a valid state or
+rebuild with a larger capacity. To clear the shared error on the existing solver, call
+:func:`~isaaclab_newton.physics.reset_mpm_solver_state` for all worlds or a nonempty selection.
+An empty selection and ordinary asset resets preserve the error.
+
+.. _newton-mpm-streaming:
 
 Streaming a particle pool
-~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Install a Newton build containing the
+`streaming helper <https://github.com/newton-physics/newton/pull/6056>`_ and
+`tile cache <https://github.com/newton-physics/newton/pull/6057>`_. The pinned Newton build lacks these APIs.
 
 For terrain much larger than the region a robot disturbs, spawn only a pool of particles and let it follow
 a tracked body. Set :attr:`~isaaclab_newton.assets.MPMObjectCfg.streaming` of the material's object to a
@@ -336,7 +362,11 @@ With a :class:`~isaaclab_newton.assets.ParticleCacheCfg`, leaving tiles are save
 restored when a pool returns, and several tracked bodies per environment can share one pool store. Spawn
 the particles of a cached pool with
 :class:`~isaaclab_newton.sim.spawners.mpm.StreamingMPMGridCfg`, which also reserves the spare simulation
-slots. In a coupled solver the pool belongs to the solver's MPM entry.
+slots. A coupled MPM entry must own all particles in model order. Set ``all_particles=True`` and leave
+``particles`` empty.
+The tile cache manages the active particle slots itself, so leave sleeping disabled with a cache.
+If you change material density, set one value per environment so newly loaded sand inherits it.
+Check that the pool fits its configured capacities. ``sim.step()`` reports a cache overflow or a missing surface.
 
 The pool places its sand on the collision shapes named by
 :attr:`~isaaclab_newton.assets.StreamingCfg.surface_prim_path`. When those shapes belong to the
@@ -368,24 +398,11 @@ write a word in the sand, one letter each, every sphere followed by its own pool
 
    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
 
-Until the pins include the companion
-`Newton runtime <https://github.com/newton-physics/newton/pull/5217>`_ and
-`Warp allocation support <https://github.com/NVIDIA/warp/commit/ebc394da436cd0bbadedd5c7cabc40d4bac7e901>`_,
-select their source builds through ``PYTHONPATH``.
-
-Validating captured windows
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:func:`~isaaclab_newton.physics.defer_mpm_status_checks` replaces per-step host status checks with
-entry and exit checks for a bounded rollout on a prepared, guarded CUDA solver. Debug replay still
-checks every step. Consume the rollout after successful scope exit. A capacity fault stops the
-affected MPM update, so discard the entire rollout, including coupled state, before recovery.
-
-Keep the backend and its solvers in place throughout the scope. Run resets eagerly outside the
-scope. Replaying captured resets can clear device faults before the scope validates them.
-
 Resets
 ^^^^^^
+
+With sleeping enabled, ``MPMObject.reset()`` and ``reset_mpm_solver_state()`` mark the selected
+worlds as settled. Rigid-body and articulation writes leave the sleep timers unchanged.
 
 With the MPM solver alone, automatic asset resets leave solver history
 untouched, because worlds that share one grid cannot have their history reset
@@ -456,13 +473,9 @@ Tune reconstruction independently from the simulation:
 * Anisotropic kernels preserve sheets and stretched fluid features better, but
   cost more than isotropic kernels.
 
-To render a surface in your own scene, set
-:attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` on the material's spawner to a
-:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg`. The Newton GL and RTX visualizers then
-reconstruct the surface of the material's particles on every frame they draw and show it in place of the
-particles. They find the material through the scene: an environment registers its scene itself, and a script
-that builds its own :class:`~isaaclab.scene.InteractiveScene` calls
-:meth:`~isaaclab.sim.SimulationContext.register_interactive_scene` once:
+Set :attr:`~isaaclab_newton.sim.spawners.mpm.MPMParticleSpawnerCfg.visual_surface` to a
+:class:`~isaaclab_newton.sim.spawners.mpm.ParticleSurfaceCfg` to let Newton GL or RTX reconstruct each
+material's surface on every rendered frame.
 
 .. code-block:: python
 
@@ -474,14 +487,16 @@ that builds its own :class:`~isaaclab.scene.InteractiveScene` calls
        ),
    )
 
-Each material has its own surface, drawn with its own settings, so a scene can hold several materials of
-different colors. Set ``visual_surface`` on every MPM material of a scene or on none: the Newton visualizers
-show or hide all particles together, so a material without a surface is not drawn when another has one. The
-example drops two blocks of sand of different colors onto a box:
+Environments register their scene automatically. In a standalone script, call
+:meth:`sim.register_interactive_scene(scene) <isaaclab.sim.SimulationContext.register_interactive_scene>`
+before ``sim.reset()`` so the viewer can find the materials. The Newton viewers control particle visibility
+globally, so set ``visual_surface`` on all visible MPM materials or on none. The granular example shows two
+sand materials with different surface colors.
 
 .. code-block:: bash
 
-   uv run --no-sync isaaclab -p examples/mpm/newton_mpm_isosurface_rendering.py
+   uv run isaaclab example mpm-granular --surface
+   uv run --extra ovrtx isaaclab example mpm-granular --surface --viz newton_rtx
 
 For full control over the reconstruction, pass a configured
 ``newton.geometry.ParticleSurface`` to ``ParticleSurfaceRenderer`` yourself after
