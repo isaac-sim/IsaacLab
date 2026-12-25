@@ -11,8 +11,8 @@ tile cache, which keeps the sand they leave, so the letters stay when the sphere
 
 .. code-block:: bash
 
-    uv run isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
-    uv run isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py --particles
+    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py
+    uv run --no-sync isaaclab -p examples/mpm/newton_mpm_streaming_multiobject.py --particles
 
 By default the sand is drawn as a surface, which also shows the sand the pools have left. With ``--particles``
 only the sand inside the pools is drawn.
@@ -30,13 +30,13 @@ import warp as wp
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
-parser = argparse.ArgumentParser(description=__doc__)
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument(
     "--max_steps", type=int, default=None, help="Frames; negative runs until the viewer closes. Default: one writing."
 )
 parser.add_argument("--particles", action="store_true", help="Draw the particles of the pools instead of the surface.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_gl"])
+parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 
 FPS = 60.0
@@ -113,13 +113,12 @@ def _move_writers(
     """Place each sphere on its path and give it the velocity toward its next position."""
     writer = wp.tid()
     last = paths.shape[1] - 1
-    current = wp.min(step[0], last)
+    current = wp.min(step[writer], last)
     position = paths[writer, current]
     velocity = (paths[writer, wp.min(current + 1, last)] - position) / dt
     body_q[bodies[writer]] = wp.transform(position, wp.quat_identity())
     body_qd[bodies[writer]] = wp.spatial_vector(velocity, wp.vec3(0.0))
-    if writer == 0:
-        step[0] = step[0] + 1
+    step[writer] = wp.min(current + 1, last)
 
 
 def create_sim_cfg():
@@ -137,7 +136,7 @@ def create_sim_cfg():
             if not model.device.is_cuda:
                 raise ValueError("This example requires a CUDA device.")
             solver = super().build(model, mode, env_template)
-            self.writer_step = wp.zeros(1, dtype=int, device=model.device)
+            self.writer_step = wp.zeros(len(WORD), dtype=int, device=model.device)
             self.writer_bodies = None
             self.writer_paths = None
             return solver
@@ -278,15 +277,11 @@ def run_simulator(sim, scene, pool, frames_to_write: int):
     max_steps = frames_to_write if args_cli.max_steps is None else args_cli.max_steps
     frames = 0
     while sim.is_running() and (max_steps < 0 or frames < max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(dt)
-        # Wait for the captured step on the device. The loop would otherwise queue many steps between two
-        # displayed frames, and the view would freeze and then jump.
-        wp.synchronize_device(sim.device)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         frames += 1
-    pool.check_status()
     for values in (backend.state_0.particle_q, backend.state_0.particle_qd):
         if not np.isfinite(values.numpy()).all():
             raise RuntimeError("The rollout produced nonfinite particle state.")

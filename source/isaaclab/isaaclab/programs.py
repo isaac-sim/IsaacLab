@@ -178,7 +178,7 @@ EXAMPLES = (
     ProgramSpec(
         "mpm-sleeping",
         "examples/mpm/newton_mpm_sleeping.py",
-        "Move a sphere through sand with GPU sleeping and optional evaluation pages.",
+        "Move a sphere through sand with optional sleeping and compact particle evaluation.",
     ),
     ProgramSpec(
         "mpm-streaming",
