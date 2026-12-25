@@ -14,8 +14,7 @@ from collections import defaultdict
 import gymnasium as gym
 import pytest
 
-# Local imports should be imported last
-from env_test_utils import setup_environment  # isort: skip
+from isaaclab_tasks.testing import setup_environment
 
 _SKIPPED_TASKS = {
     "IsaacContrib-AutoMate-Assembly-Direct": "Requires CUDA support outside the standard environment test runner.",

@@ -9,7 +9,6 @@ import os
 from collections.abc import Collection
 
 import gymnasium as gym
-import pytest
 import torch
 
 import isaaclab.sim as sim_utils
@@ -123,10 +122,17 @@ def setup_environment(
 
     print(">>> All registered environments:", registered_tasks)
 
-    return [
-        pytest.param(task_id, marks=pytest.mark.skip(reason=SKIP_TASKS[task_id])) if task_id in SKIP_TASKS else task_id
-        for task_id in registered_tasks
-    ]
+    if any(task_id in SKIP_TASKS for task_id in registered_tasks):
+        import pytest
+
+        return [
+            pytest.param(task_id, marks=pytest.mark.skip(reason=SKIP_TASKS[task_id]))
+            if task_id in SKIP_TASKS
+            else task_id
+            for task_id in registered_tasks
+        ]
+
+    return registered_tasks
 
 
 def _fire_all_interval_events_once(env) -> None:
@@ -225,7 +231,7 @@ def _configure_osc_smoke_actions(env, actions: torch.Tensor) -> None:
         action_offset += term_dim
 
 
-def _run_environments(
+def run_environments(
     task_name,
     device,
     num_envs,
@@ -260,7 +266,7 @@ def _run_environments(
     if "Visuomotor" in task_name and num_envs == 32:
         return
 
-    _check_random_actions(
+    check_random_actions(
         task_name,
         device,
         num_envs,
@@ -271,7 +277,7 @@ def _run_environments(
     )
 
 
-def _check_random_actions(
+def check_random_actions(
     task_name: str,
     device: str,
     num_envs: int,
@@ -345,7 +351,7 @@ def _check_random_actions(
         obs, _ = env.reset()
 
         # check signal
-        assert _check_valid_tensor(obs)
+        assert check_valid_tensor(obs)
 
         _fire_all_interval_events_once(env)
 
@@ -371,9 +377,9 @@ def _check_random_actions(
                 for data in transition[:-1]:  # exclude info
                     if multi_agent:
                         for agent, agent_data in data.items():
-                            assert _check_valid_tensor(agent_data), f"Invalid data ('{agent}'): {agent_data}"
+                            assert check_valid_tensor(agent_data), f"Invalid data ('{agent}'): {agent_data}"
                     else:
-                        assert _check_valid_tensor(data), f"Invalid data: {data}"
+                        assert check_valid_tensor(data), f"Invalid data: {data}"
 
     finally:
         # Always ensure cleanup happens, regardless of success or failure
@@ -384,7 +390,7 @@ def _check_random_actions(
         SimulationContext.clear_instance()
 
 
-def _check_valid_tensor(data: torch.Tensor | dict) -> bool:
+def check_valid_tensor(data: torch.Tensor | dict) -> bool:
     """Checks if given data does not have corrupted values.
 
     Args:
@@ -396,8 +402,14 @@ def _check_valid_tensor(data: torch.Tensor | dict) -> bool:
     if isinstance(data, torch.Tensor):
         return not torch.any(torch.isnan(data))
     elif isinstance(data, (tuple, list)):
-        return all(_check_valid_tensor(value) for value in data)
+        return all(check_valid_tensor(value) for value in data)
     elif isinstance(data, dict):
         return all(_check_valid_tensor(value) for value in data.values())
     else:
         raise ValueError(f"Input data of invalid type: {type(data)}.")
+
+
+# Backward-compatible aliases for private names used by earlier in-tree tests.
+_run_environments = run_environments
+_check_random_actions = check_random_actions
+_check_valid_tensor = check_valid_tensor

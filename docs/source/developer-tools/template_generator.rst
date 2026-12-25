@@ -387,11 +387,12 @@ run them with:
 
    uv run pytest tests
 
-The reusable-looking helpers under ``source/isaaclab_tasks/test`` belong to the
-Isaac Lab repository test suite and are not installed with ``isaaclab_tasks``.
-External projects should build their environment harness from public APIs and
-maintain project-local fixtures. Copying ``env_test_utils.py`` into a project is
-vendoring it, so the project must track upstream changes to that copy.
+For environment smoke tests, import the shared helpers from
+``isaaclab_tasks.testing`` (for example ``setup_environment``,
+``run_environments``, and ``check_random_actions``) rather than copying
+files from the Isaac Lab repository. Test files, fixtures, and golden images
+under ``source/isaaclab_tasks/test`` remain unshipped and belong to the
+in-tree test suite.
 
 To configure VS Code or Cursor, run the generated setup task or invoke it directly:
 
