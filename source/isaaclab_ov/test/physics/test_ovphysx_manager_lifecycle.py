@@ -258,16 +258,43 @@ def test_stage_reuse_drains_bindings_before_reset(monkeypatch, manager_module, m
         stage=object(),
         ordinal=2,
         reset=lambda: events.append("destroy_stage"),
-        populate=lambda usda: events.append(("populate", usda)),
+        populate=lambda layer: events.append(("populate", layer)),
     )
     stage = manager.backend.stage
+    layer = manager_module.Sdf.Layer.CreateAnonymous()
     with pytest.raises(RuntimeError, match="detach failed") if fails else nullcontext():
-        manager.backend.load("#usda 1.0")
+        manager.backend.load(layer)
     assert events == ["destroy_view", ("close_views", physx), "reset", ("wait", detach)] + (
-        [] if fails else ["destroy_stage", ("populate", "#usda 1.0"), ("attach", scene.stage, 1), ("wait", attach)]
+        [] if fails else ["destroy_stage", ("populate", layer), ("attach", scene.stage, 1), ("wait", attach)]
     )
     assert manager.backend.rigid_body_view is None
     assert manager.backend.stage is (stage if fails else scene.stage)
+
+
+@pytest.mark.parametrize("keyword", [False, True], ids=["positional", "stage_usda"])
+def test_load_converts_deprecated_usda_text_to_layer(manager_module, manager, keyword):
+    """Existing callers that pass USDA text keep working through a deprecation warning."""
+    populated = []
+    manager.backend.stage = None
+    manager.backend.scene = SimpleNamespace(stage=object(), ordinal=2, populate=lambda layer: populated.append(layer))
+    manager.backend.physx = SimpleNamespace(
+        attach_ovstage=lambda stage, *, read_ordinal: None, wait_task=lambda task: None
+    )
+    text = '#usda 1.0\ndef Xform "World"\n{\n}\n'
+
+    with pytest.warns(DeprecationWarning, match="USDA text in OvPhysxBackend.load is deprecated"):
+        if keyword:
+            manager.backend.load(stage_usda=text)
+        else:
+            manager.backend.load(text)
+
+    (layer,) = populated
+    assert isinstance(layer, manager_module.Sdf.Layer)
+    assert layer.GetPrimAtPath("/World")
+    with pytest.raises(TypeError, match="Specify only one"):
+        manager.backend.load(layer, stage_usda=text)
+    with pytest.raises(TypeError, match="requires a USD layer"):
+        manager.backend.load()
 
 
 @pytest.mark.parametrize("failure", [None, "query", "write", "update"])
@@ -1005,7 +1032,7 @@ def test_warmup_collects_clone_receipt_before_model_init(
     sim.get_or_create_backend = lambda cfg, *, scene: backend
     monkeypatch.setattr(manager, "_device", "cuda:0")
     monkeypatch.setattr(manager, "_clone_recipes", clones)
-    monkeypatch.setattr(manager_module, "_serialize_stage", lambda *args, **kwargs: ("#usda 1.0", clones))
+    monkeypatch.setattr(manager_module, "_serialize_stage", lambda *args, **kwargs: (stage.Flatten(), clones))
     monkeypatch.setattr(
         manager, "_scene_data_backend", SimpleNamespace(_defer_setup=lambda *args: events.append("defer_bindings"))
     )
@@ -1050,10 +1077,10 @@ def test_load_scopes_compiled_stage_cache_opt_out(monkeypatch, manager_module, m
             raise RuntimeError("attach failed")
 
     backend = manager.backend
-    backend.scene = SimpleNamespace(stage=object(), ordinal=2, populate=lambda usda: None)
+    backend.scene = SimpleNamespace(stage=object(), ordinal=2, populate=lambda layer: None)
     backend.physx = SimpleNamespace(attach_ovstage=attach, wait_task=wait)
     with pytest.raises(RuntimeError, match="attach failed") if fail else nullcontext():
-        backend.load("#usda 1.0", disable_compiled_stage_cache=True)
+        backend.load(manager_module.Sdf.Layer.CreateAnonymous(), disable_compiled_stage_cache=True)
 
     assert mode == CompiledStageCacheMode.READ_ONLY
     assert backend.stage is backend.scene.stage

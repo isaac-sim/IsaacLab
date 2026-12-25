@@ -30,6 +30,8 @@ import math
 import os
 import sys
 import tempfile
+import threading
+import uuid
 import warnings
 import weakref
 from builtins import ExceptionGroup
@@ -97,15 +99,15 @@ from isaaclab_ov.renderers.ovrtx_usd import (
     render_var_prim_paths_by_source,
 )
 from isaaclab_ov.renderers.visual_materials import OVRTXVisualMaterialWriter
-from isaaclab_ov.stage import (
+
+from ..ovstage_compat import usd_population
+from ..stage import (
     OvstageBackendCfg,
-    export_stage_to_string,
+    export_stage_to_layer,
     points_tensor_from_warp,
     xform_tensor_from_numpy,
     xform_tensor_from_warp,
 )
-
-from ..ovstage_compat import usd_population
 from .ovrtx_compat import (
     SensorPoseWriter,
     ovrtx_1_0_renderer_config,
@@ -243,11 +245,15 @@ def _parse_max_envs_per_render_product(env_var: str) -> int | Literal["auto", "a
     )
 
 
-def _write_file(output_dir: Path, file_name: str, content: str) -> None:
-    """Write a UTF-8 debug dump, creating its directory if needed."""
+_WINDOWS_USD_READ_LOCK = threading.Lock()
+
+
+def _write_file(output_dir: Path, file_name: str, layer: Sdf.Layer) -> None:
+    """Write a binary USD debug dump, creating its directory if needed."""
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / file_name
-    output_path.write_text(content, encoding="utf-8")
+    if not layer.Export(str(output_path)):
+        raise RuntimeError(f"Failed to export USD diagnostic to {output_path}.")
     logger.info("Wrote USD file: %s", output_path)
 
 
@@ -277,12 +283,12 @@ def _label_map_matches(
 
 def _write_combined_stage(output_dir: Path, render_product_usd: str) -> None:
     """Write the scene and render product prims in one debug layer, preserving scene metadata."""
-    scene_layer = Sdf.Layer.OpenAsAnonymous(str(output_dir / "ovrtx_renderer_stage.usda"))
+    scene_layer = Sdf.Layer.OpenAsAnonymous(str(output_dir / "ovrtx_renderer_stage.usdc"))
     render_layer = Sdf.Layer.CreateAnonymous("render_product.usda")
     render_layer.ImportFromString(render_product_usd)
     for prim in render_layer.rootPrims:
         Sdf.CopySpec(render_layer, prim.path, scene_layer, prim.path)
-    _write_file(output_dir, "ovrtx_renderer_stage.usda", scene_layer.ExportToString())
+    _write_file(output_dir, "ovrtx_renderer_stage.usdc", scene_layer)
 
 
 def _resolve_env_light_partitions(
@@ -392,6 +398,35 @@ class OVRTXBackend:
             self.renderer = Renderer(native_cfg)
             if uses_combined_config:
                 _started_native_cfg = native_cfg
+        self._usd_files: tempfile.TemporaryDirectory | None = None
+
+    def populate(self, layer: Sdf.Layer) -> None:
+        """Load binary USD and retain its backing file until native destruction succeeds.
+
+        Args:
+            layer: Prepared scene containing the routed prototypes and their materials.
+        """
+        if self._usd_files is None:
+            self._usd_files = tempfile.TemporaryDirectory(prefix="isaaclab-ovrtx-")
+        usd_path = str(Path(self._usd_files.name) / f"scene-{uuid.uuid4().hex}.usdc")
+        if not layer.Export(usd_path):
+            raise RuntimeError(f"Failed to export the native USD scene to {usd_path}.")
+        if sys.platform != "win32":
+            self.renderer.open_usd(usd_path)
+            return
+
+        # Copied zero-copy USD arrays can retain crate mappings after their source scene closes.
+        # Windows cannot remove those mapped files. OpenUSD checks this setting per file open.
+        with _WINDOWS_USD_READ_LOCK:
+            previous_pread = os.environ.get("USDC_USE_PREAD")
+            os.environ["USDC_USE_PREAD"] = "1"
+            try:
+                self.renderer.open_usd(usd_path)
+            finally:
+                if previous_pread is None:
+                    os.environ.pop("USDC_USE_PREAD", None)
+                else:
+                    os.environ["USDC_USE_PREAD"] = previous_pread
 
     def detach(self) -> None:
         """Release the borrowed stage before it is rebuilt or destroyed."""
@@ -406,6 +441,9 @@ class OVRTXBackend:
             self.renderer.destroy()
             self.renderer = None
             self.attached = False
+        if self._usd_files is not None:
+            self._usd_files.cleanup()
+            self._usd_files = None
 
 
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
@@ -820,9 +858,16 @@ class OVRTXRenderer(BaseRenderer):
         light_partitions = _resolve_env_light_partitions(stage, env_paths, copies=self.scene.clone_copies)
         if self.cfg.temp_usd_dir is not None or not self.backend.cfg.use_ovstage or not self.scene.ordinal:
             if self.cfg.temp_usd_dir is not None:
-                _write_file(Path(self.cfg.temp_usd_dir), "pre_ovrtx_renderer_stage.usda", stage.ExportToString())
+                warnings.warn(
+                    "OVRTX diagnostic dumps now use pre_ovrtx_renderer_stage.usdc and ovrtx_renderer_stage.usdc. "
+                    "Update readers of the former .usda filenames. Binary dumps preserve oversized attributes "
+                    "that USDA cannot represent. This migration warning will be removed in Isaac Lab 4.0.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                _write_file(Path(self.cfg.temp_usd_dir), "pre_ovrtx_renderer_stage.usdc", stage.Flatten())
             # Physics population needs fully composed instance collider data.
-            usd = export_stage_to_string(
+            layer = export_stage_to_layer(
                 stage, self.scene.clone_env_paths, source_paths=tuple(source for source, _ in self.scene.clone_copies),
                 keep_env_roots=False, env_paths=self.scene.population_env_paths,
                 preserve_references=not (self.backend.cfg.use_ovstage and self.scene.cfg.populate_physics),
@@ -831,21 +876,16 @@ class OVRTXRenderer(BaseRenderer):
                 # Author the camera mode before loading the stage: changing it later
                 # leaves cached camera poses stale until another scene update.
                 settings_path = Sdf.Path(stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings")
-                layer = Sdf.Layer.CreateAnonymous()
-                layer.ImportFromString(usd)
                 attribute = layer.GetAttributeAtPath(settings_path.AppendProperty(_GPU_CAMERA_TRANSFORMS_ATTRIBUTE))
                 if attribute is None:
                     attribute = Sdf.AttributeSpec(
                         layer.GetPrimAtPath(settings_path), _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, Sdf.ValueTypeNames.Bool
                     )
                 attribute.default = False
-                usd = layer.ExportToString()
             if self.cfg.temp_usd_dir is not None:
-                _write_file(Path(self.cfg.temp_usd_dir), "ovrtx_renderer_stage.usda", usd)
-            if self.backend.cfg.use_ovstage:
-                self.scene.populate(usd)
-            else:
-                self.backend.renderer.open_usd_from_string(usd)
+                _write_file(Path(self.cfg.temp_usd_dir), "ovrtx_renderer_stage.usdc", layer)
+            self.scene.populate(layer)
+            if not self.backend.cfg.use_ovstage:
                 ovrtx_replicate(self.backend.renderer, self.scene.clone_copies, env_paths, self.scene.clone_positions)
         partition_writes = (
             (env_paths, "primvars:omni:scenePartition", [f"env_{i}" for i in range(len(env_paths))]),
