@@ -1,0 +1,1 @@
+* Fixed ``update_class_from_dict`` to exclude ``bytes``, ``bytearray``, and tensor/array types from ``Iterable`` handling so 0-D tensors/arrays do not raise ``TypeError`` and N-D tensors or byte sequences are preserved verbatim.

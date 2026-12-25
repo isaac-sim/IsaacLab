@@ -122,7 +122,7 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
                     continue
 
             # -- 2) iterable (list / tuple / etc.) ---------------------
-            elif isinstance(value, Iterable) and not isinstance(value, str):
+            elif isinstance(value, Iterable) and not isinstance(value, (str, bytes, bytearray, *TENSOR_TYPES.values())):
                 # snapshot one-shot iterators, which the mapping check below would consume
                 if isinstance(value, Iterator):
                     value = list(value)
@@ -130,7 +130,9 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
                 if all(not isinstance(el, Mapping) for el in value):
                     # class_to_dict serialized enum members as their values, so rebuild them
                     # from the member type the existing container holds.
-                    if isinstance(obj_mem, Iterable) and not isinstance(obj_mem, str):
+                    if isinstance(obj_mem, Iterable) and not isinstance(
+                        obj_mem, (str, bytes, bytearray, *TENSOR_TYPES.values())
+                    ):
                         enum_types = {type(el) for el in obj_mem if isinstance(el, Enum)}
                         if len(enum_types) == 1:
                             enum_type = enum_types.pop()
