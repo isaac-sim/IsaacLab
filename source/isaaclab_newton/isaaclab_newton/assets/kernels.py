@@ -1040,6 +1040,31 @@ def derive_body_acceleration_from_body_com_velocities(
 
 
 @wp.kernel
+def restart_body_com_velocity_history(
+    fk_mask: wp.array(dtype=wp.bool),
+    articulation_ids: wp.array2d(dtype=wp.int32),
+    body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),
+    prev_body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),
+):
+    """Restart the finite differencing of the written articulations from their current body COM velocities.
+
+    Without it, the first acceleration after a state write also contains the velocity jump of the write.
+
+    Args:
+        fk_mask: Mask of the written articulations. Shape is (num_model_articulations,).
+        articulation_ids: Model articulation of each environment, with one column for all bodies or one per body.
+            Shape is (num_envs, 1) or (num_envs, num_bodies).
+        body_com_vel: Input array of body COM linear and angular velocities in world frame [m/s, rad/s].
+            Shape is (num_envs, num_bodies).
+        prev_body_com_vel: Output array of previous body COM linear and angular velocities in world frame
+            [m/s, rad/s]. Shape is (num_envs, num_bodies).
+    """
+    i, j = wp.tid()
+    if fk_mask[articulation_ids[i, j % articulation_ids.shape[1]]]:
+        prev_body_com_vel[i, j] = body_com_vel[i, j]
+
+
+@wp.kernel
 def update_wrench_array_with_force_and_torque(
     forces: wp.array2d(dtype=wp.vec3f),
     torques: wp.array2d(dtype=wp.vec3f),

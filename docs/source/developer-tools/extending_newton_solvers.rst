@@ -152,6 +152,10 @@ queued categories and refreshes solver constants once before the next ``forward(
 and uses ``model.articulation_world`` to flag the containing worlds. A view over a subset of worlds therefore resets
 the selected worlds, while a global articulation requests FK without resetting the global world.
 
+``forward()`` runs FK for the flagged articulations and then the hooks registered with
+:meth:`~isaaclab_newton.physics.NewtonManager.register_forward_callback`, before it clears the masks. The hooks are not
+part of the captured step.
+
 
 Captured Work
 -------------
