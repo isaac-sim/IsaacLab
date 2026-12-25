@@ -13,20 +13,22 @@ import functools
 import math
 from collections import deque
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Any, ClassVar, Literal
 
 import gymnasium as gym
 import numpy as np
 import torch
 import warp as wp
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 from isaaclab.envs.utils.video_recorder import VideoRecorder
 from isaaclab.envs.utils.video_recorder_cfg import parse_video_source
-from isaaclab.scene import InteractiveScene
+from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import Camera, CameraCfg, SensorBase
-from isaaclab.sim import SimulationContext
+from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.utils import use_stage
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.warp import ProxyArray
@@ -40,6 +42,36 @@ from isaaclab_experimental.mdp2.plan import Call
 from .mdp2_env_cfg import MDP2EnvCfg, MDP2RLEnvCfg, ResetStep, Stage, Step
 from .mdp2_scene_data import InteractiveSceneData
 from .mdp2_verify import verify_capture
+
+
+@dataclasses.dataclass
+class SceneRuntime:
+    """A simulation, the scene in it, and the scene's data that a task binds to."""
+
+    sim: SimulationContext
+    scene: InteractiveScene
+    data: InteractiveSceneData
+
+    def close(self) -> None:
+        """Release the simulation after its last GPU use, without collecting garbage while another one runs."""
+        if wp.get_device(self.sim.device).is_cuda:
+            wp.synchronize_device(self.sim.device)
+        try:
+            self.sim.stop()
+            self.scene.close()
+        finally:
+            self.sim.close(collect=False)
+
+
+@dataclasses.dataclass
+class EnvBuild:
+    """A compiled task that an environment can switch to, with the started scene and state if it brings its own."""
+
+    task: mdp2.TaskCfg
+    mdp: mdp2.MDP
+    scene_cfg: InteractiveSceneCfg | None = None
+    runtime: SceneRuntime | None = None
+    state: mdp2.MDPState | None = None
 
 
 class MDP2Env:
@@ -67,100 +99,108 @@ class MDP2Env:
         if cfg.verify_capture:
             # Two throwaway runs of the task, before this one exists: there is one simulation at a time.
             verify_capture(type(self), cfg, cfg.verify_capture)
+        self._pending: Future[None] | None = None  # The edit that a worker prepares, until it is applied or discarded
+        self._prepared: EnvBuild | None = None  # What the worker built for it
+        self._posted: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next step starts
+        self._on_reset: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next full reset starts
         self.cfg = cfg
         # The MDP's random streams start from the seed that was set, also when -1 asks for a random one.
         self._seed = 0 if cfg.seed is None else configure_seed(cfg.seed)
-        self.sim = SimulationContext(cfg.sim)
+        self.common_step_counter = 0
+        self.extras: dict[str, Any] = {}
+        build = self._prepare(cfg.task, cfg.scene, cfg.sim)
         try:
-            self._init_sim()
+            self._install(build.runtime, build.mdp, build.state)
+            self._all_envs = ProxyArray(wp.ones(self.num_envs, dtype=wp.bool, device=self.device))
+            self._capturable = cfg.capture and wp.get_device(self.device).is_cuda
+            self._pool = torch.cuda.MemPool() if self._capturable else None  # Torch memory that the graphs use
+            self._bind_step()
+            self.video_recorders = [VideoRecorder(recorder, self) for recorder in cfg.video_recorders]
         except Exception:
-            self.sim.close()
+            build.runtime.sim.close()
             raise
         self._is_closed = False
 
-    def _init_sim(self) -> None:
-        """Build the scene and the MDP; on failure, the caller clears the simulation context."""
-        cfg, sim = self.cfg, self.sim
+    def _prepare(self, task: mdp2.TaskCfg, scene: InteractiveSceneCfg | None, sim_cfg: SimulationCfg) -> EnvBuild:
+        """Compile a task for the running scene or, given a scene, build that in a new simulation and start the task
+        there. Leaves the environment as it is, so that a worker can run it."""
+        if scene is None:
+            return EnvBuild(task, self._compile(task, self.scene_data))
+        sim = SimulationContext(sim_cfg)
+        try:
+            runtime = self._build_scene(scene, sim)
+            mdp = self._compile(task, runtime.data)
+            state = mdp.state(runtime.data, seed=self._seed)
+            # Startup events write scene fields in place, which the scene commits to the solver, and change the model
+            # through the assets, such as centers of mass, which the commit's refresh then reads.
+            worlds = wp.ones(runtime.scene.num_envs, dtype=wp.bool, device=sim.device)
+            mdp2.startup(mdp, state, functools.partial(runtime.data.commit, worlds))
+        except Exception:
+            sim.close()
+            raise
+        return EnvBuild(task, mdp, scene, runtime, state)
+
+    def _build_scene(self, cfg: InteractiveSceneCfg, sim: SimulationContext) -> SceneRuntime:
         # Terms read sensor data in kernels, so sensors refresh every step rather than when their data is read. A
         # shallow copy keeps the entities that were added to the config as attributes, and the caller's config.
-        scene_cfg = copy.copy(cfg.scene)
+        scene_cfg = copy.copy(cfg)
         scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
         with use_stage(sim.stage):
-            self.scene = InteractiveScene(scene_cfg, sim)
-        sim.register_interactive_scene(self.scene)
+            scene = InteractiveScene(scene_cfg, sim)
+        sim.register_interactive_scene(scene)
         with use_stage(sim.stage):
             sim.reset()
-        # The cameras render once per control step, the other sensors refresh with every physics step.
-        scene = self.scene
-        self._all_cameras = {name: sensor for name, sensor in scene.sensors.items() if isinstance(sensor, Camera)}
-        sim.backend_manager.set_decimation(cfg.decimation)
+        sim.backend_manager.set_decimation(self.cfg.decimation)
         # Newton-native actuators step all substeps in one call.
-        self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
-        self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt, cfg.decimation // self._substeps)
-        self.scene_data.update(self.physics_dt)
-        self._scene_capturable = self.scene_data.writes_capturable
-        self._reset_capturable = self.scene_data.reset_capturable
+        physics_steps = 1 if sim.backend_manager.handles_decimation() else self.cfg.decimation
+        data = InteractiveSceneData(scene, sim, self.step_dt, physics_steps)
+        data.update(self.physics_dt)
+        return SceneRuntime(sim, scene, data)
 
-        self._all_envs = ProxyArray(wp.ones(self.num_envs, dtype=wp.bool, device=self.device))
-        self.common_step_counter = 0
-        self.extras: dict[str, Any] = {}
-        self._capturable = cfg.capture and wp.get_device(self.device).is_cuda
-        self._pool = torch.cuda.MemPool() if self._capturable else None  # Torch memory that the graphs use
-        self._external: list[mdp2.ExternalWorker] = []  # The workers of the task's external terms
-        self._posted: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next step starts
-        self._build(cfg.task)
-        self.video_recorders = [VideoRecorder(recorder, self) for recorder in cfg.video_recorders]
-
-    def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
-        """Build the MDP of a task on the scene, and the step that runs it. Without a ``previous`` MDP, run its startup;
-        with one, carry its state over, see :func:`~isaaclab_experimental.mdp2.migrate`."""
-        builder = mdp2.MDPBuilder(self.scene_data.schema)
+    def _compile(self, task: mdp2.TaskCfg, scene_data: InteractiveSceneData) -> mdp2.MDP:
+        builder = mdp2.MDPBuilder(scene_data.schema)
         builder.add_task(task)
-        mdp = builder.finalize(
-            device=self.device,
+        return builder.finalize(
+            device=self.cfg.sim.device,
             backend=self.cfg.backend,
             diagnostics=self.diagnostics,
             final_observations=self.final_observations,
             episode_streams=self.cfg.episode_streams,
         )
+
+    def _install(self, runtime: SceneRuntime, mdp: mdp2.MDP, state: mdp2.MDPState) -> None:
+        """Run an MDP on a scene from now on."""
+        # The cameras render once per control step, the other sensors refresh with every physics step.
+        all_cameras = {name: sensor for name, sensor in runtime.scene.sensors.items() if isinstance(sensor, Camera)}
         # The cameras that some term reads or a video records render, once per control step, after the resets: for the
         # observations, and for the external actions of the next step.
         read = set(_recorded_cameras(self.cfg.video_recorders))
         for op in mdp.term_ops:
             for selector in op.inputs.values():
                 name = selector.name if isinstance(selector, mdp2.Entity) else selector.entity
-                if name in self._all_cameras and op.phase is not mdp2.Phase.OBSERVATIONS and not op.supplies:
+                if name in all_cameras and op.phase is not mdp2.Phase.OBSERVATIONS and not op.supplies:
                     raise ValueError(
                         f"{op.name} reads the camera '{name}': only observations and external actions may read"
                         " cameras. An external action sees the frames of the last step."
                     )
                 read.add(name)
-        cameras = [camera for name, camera in self._all_cameras.items() if name in read]
+        cameras = [camera for name, camera in all_cameras.items() if name in read]
         if cameras and Step.RENDER not in self.cfg.step:
             raise ValueError(
                 "Cameras are observed or recorded, so MDP2EnvCfg.step must hold Step.RENDER, or they never render."
             )
-        state = mdp.state(self.scene_data, seed=self._seed)
-        if previous is not None:
-            mdp2.migrate(*previous, mdp, state)
         transition = self._transition(mdp)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
-        self.mdp, self.state, self._cameras = mdp, state, cameras
-        # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
-        workers = mdp2.external_workers(mdp, state, idle=self._idle, post=self.post)
-        for worker in self._external:
-            if worker not in workers:
-                worker.shutdown()
-        self._external = workers
+        self.sim, self.scene, self.scene_data = runtime.sim, runtime.scene, runtime.data
+        self.mdp, self.state, self.transition = mdp, state, transition
+        self._all_cameras, self._cameras = all_cameras, cameras
+        self._substeps = self.cfg.decimation if self.sim.backend_manager.handles_decimation() else 1
+        self._scene_capturable = self.scene_data.writes_capturable
+        self._reset_capturable = self.scene_data.reset_capturable
         self._render_capturable = self._scene_capturable and all(
             self.sim.get_or_create_backend(camera.cfg.renderer_cfg).is_graphable for camera in self._cameras
         )
-        if previous is None:
-            # Startup events write scene fields in place, which the scene commits to the solver, and change the model
-            # through the assets, such as centers of mass, which the commit's refresh then reads.
-            mdp2.startup(self.mdp, self.state, functools.partial(self.scene_data.commit, self._all_envs.warp))
-        self.transition = transition
         self._observations = self._views(self.transition.observations)
         # The worlds that a step resets: those whose episodes ended, unless an episode budget restarts only some.
         self._resets = ProxyArray(wp.zeros_like(self.transition.done.warp)) if self._budgeted else self.transition.done
@@ -173,11 +213,15 @@ class MDP2Env:
 
         # The physics steps in the graphs where the backend captures its step and every actuator it runs.
         self._physics_capturable = self.scene_data.physics_capturable
-        self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
         self._runs: list[Callable[[], None]] | None = None  # The captured step: graph replays and the work between them
         self._step_graph: wp.Graph | None = None  # The captured step, where it is one graph
         self.num_graphs = 0  # CUDA graphs that one captured step replays
         self._stepped = False
+
+    def _bind_step(self) -> None:
+        """Bind the work of a step and the workers of the task's external terms to the installed MDP."""
+        self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
+        self._external = mdp2.external_workers(self.mdp, self.state, idle=self._idle, post=self.post)
 
     @property
     def num_envs(self) -> int:
@@ -212,6 +256,8 @@ class MDP2Env:
         ``options={"episode_number": k}`` numbers them from ``k``, so that the worlds rerun episodes ``k``, ``k + 1``,
         ... of a run with the same seed.
         """
+        while self._on_reset:
+            self._on_reset.popleft()(self)
         number = (options or {}).get("episode_number")
         if number is not None and not self.mdp.episode_streams:
             raise ValueError("Resetting to an episode number needs MDP2EnvCfg.episode_streams.")
@@ -250,11 +296,182 @@ class MDP2Env:
             raise ValueError(
                 "With an episode budget, a new task starts a new evaluation: update it with truncate=True."
             )
-        self._build(task, previous=(self.mdp, self.state))
-        self.cfg.task = task
-        self._bind()
+        self._recompose(task, None, resume=False)
         if truncate:
             self.reset()
+
+    def recompose(
+        self,
+        *,
+        task: mdp2.TaskCfg | None = None,
+        scene: InteractiveSceneCfg | None = None,
+        at: Literal["step", "reset"] = "reset",
+    ) -> None:
+        """Queue a complete task, scene, or both. Treat submitted configurations as immutable.
+
+        Any thread may submit. The simulation thread builds the replacement synchronously before the next
+        action ("step") or explicit full reset ("reset"), in submission order at each boundary. Per-world
+        automatic resets never change topology. Build errors propagate from that call. After a successful
+        edit, reacquire views and spaces. The next steps warm up and capture as for a new environment.
+
+        A step edit keeps the action width and continues episodes. On Newton a new scene runs startup and
+        inherits root and joint states by entity and joint name. Solver caches and sensor histories restart.
+        Keep the number of worlds fixed. For scalar edits use :meth:`tune` to retain the captured graph.
+        """
+        self._validate_edit(task, scene, at)
+        if self._pending is not None:
+            raise RuntimeError("Apply or discard the pending edit before recomposing.")
+        queue = self._posted if at == "step" else self._on_reset
+        queue.append(lambda env: env._recompose(task, scene, resume=at == "step"))
+
+    def _validate_edit(self, task: mdp2.TaskCfg | None, scene: InteractiveSceneCfg | None, at: str) -> None:
+        if task is None and scene is None:
+            raise ValueError("Supply a task or scene to recompose.")
+        if at not in ("step", "reset"):
+            raise ValueError(f"Unknown recomposition boundary: {at!r}")
+        if at == "step" and self._budgeted:
+            raise ValueError("An episode budget requires recomposition at reset.")
+        if scene is not None:
+            if not isinstance(self.cfg.sim.physics, NewtonCfg) or scene.num_envs != self.num_envs:
+                raise ValueError("Scene replacement requires Newton and the same number of worlds.")
+            if self.video_recorders:
+                raise ValueError("Close video recording before replacing the scene.")
+
+    def prepare(self, *, task: mdp2.TaskCfg | None = None, scene: InteractiveSceneCfg | None = None) -> Future[None]:
+        """Start building one replacement while a standalone environment continues replaying.
+
+        Call on the simulation thread after capture. Keep configs immutable and use worker-safe startup
+        hooks. Poll edit.done() and call apply or discard before preparing another edit.
+        The worker compiles a task against the current schema or builds a separate Newton scene and task.
+        Binding to live buffers, migration, graph warmup and capture stay on the simulation thread.
+        """
+        if self._is_closed or self._pending is not None:
+            raise RuntimeError("Preparation requires an open environment without a pending edit.")
+        self._validate_edit(task, scene, "reset")
+        if self._capturable and not self.is_captured:
+            raise RuntimeError("Step until capture completes before preparing an edit.")
+        if scene is not None and (
+            self.sim.needs_visualization_step
+            or self._all_cameras
+            or any(isinstance(asset, CameraCfg) for asset in vars(scene).values())
+        ):
+            raise ValueError("Background scene builds require standalone Newton without viewers or cameras.")
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mdp2")
+        try:
+            self._pending = executor.submit(self._prepare_pending, task or self.cfg.task, scene)
+        finally:
+            executor.shutdown(wait=False)
+        return self._pending
+
+    def _prepare_pending(self, task: mdp2.TaskCfg, scene: InteractiveSceneCfg | None) -> None:
+        """Prepare the pending edit on a worker, whose thread has a current simulation of its own."""
+        self._prepared = self._prepare(task, scene, copy.deepcopy(self.cfg.sim))
+        if scene is not None and wp.get_device(self.device).is_cuda:
+            wp.synchronize_device(self.device)
+
+    def apply(self, edit: Future[None], *, at: Literal["step", "reset"] = "reset") -> None:
+        """Queue a completed preparation at the requested boundary. Propagate any preparation error here."""
+        if self._pending is not edit:
+            raise ValueError("Expected this environment's pending edit.")
+        self._validate_edit(self.cfg.task, None, at)
+        if not edit.done():
+            raise RuntimeError("Preparation is still running.")
+        if edit.exception() is not None:
+            self._pending = None
+            edit.result()
+        queue = self._posted if at == "step" else self._on_reset
+        queue.append(lambda env: env._apply_pending(edit, resume=at == "step"))
+
+    def _apply_pending(self, edit: Future[None], resume: bool) -> None:
+        """Switch to an edit, unless it was discarded after it was queued."""
+        if self._pending is edit:
+            build, self._pending, self._prepared = self._prepared, None, None
+            self._replace(build, resume)
+
+    def discard(self, edit: Future[None]) -> None:
+        """Wait for a pending build, then release it without changing the running environment."""
+        if self._pending is not edit:
+            raise ValueError("Expected this environment's pending edit.")
+        wait([edit])
+        build, self._pending, self._prepared = self._prepared, None, None
+        if build is not None and build.runtime is not None:
+            build.runtime.close()
+
+    def _recompose(self, task: mdp2.TaskCfg | None, scene: InteractiveSceneCfg | None, resume: bool) -> None:
+        """Prepare a task, a scene, or both on the simulation thread, and switch to them."""
+        if self._pending is not None:
+            raise RuntimeError("Apply or discard the pending edit before replacing the task or scene.")
+        try:
+            build = self._prepare(task or self.cfg.task, scene, copy.deepcopy(self.cfg.sim))
+        finally:
+            self.sim.make_current()
+        self._replace(build, resume)
+
+    def _replace(self, build: EnvBuild, resume: bool) -> None:
+        """Switch to a build, and release the simulation that is left over: the old one, or a rejected new one."""
+        cfg, mdp, state = self.cfg, self.mdp, self.state
+        previous = SceneRuntime(self.sim, self.scene, self.scene_data)
+        runtime = build.runtime or previous
+        if wp.get_device(self.device).is_cuda:
+            wp.synchronize_device(self.device)  # The last step may still replay the graphs that are released here
+        try:
+            if resume and build.mdp.action_dim != mdp.action_dim:
+                raise ValueError("Changing the action width requires recomposition at reset.")
+            runtime.sim.make_current()
+            if build.runtime is None:
+                build.state = build.mdp.state(self.scene_data, seed=self._seed)
+                mdp2.migrate(mdp, state, build.mdp, build.state)
+            elif resume:
+                self._transfer_scene(runtime)
+                mdp2.migrate(mdp, state, build.mdp, build.state, new_scene=True)
+            self.cfg = copy.copy(cfg)
+            self.cfg.task = build.task
+            if build.runtime is not None:
+                self.cfg.scene, self.cfg.sim = build.scene_cfg, runtime.sim.cfg
+            workers = self._external
+            self._install(runtime, build.mdp, build.state)
+            self._bind()
+            self._bind_step()
+            # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
+            for worker in workers:
+                if worker not in self._external:
+                    worker.shutdown()
+        except Exception:
+            self.cfg = cfg
+            if self.mdp is not mdp:
+                self._install(previous, mdp, state)
+                self._bind()
+                self._bind_step()
+            raise
+        finally:
+            if build.runtime is not None:
+                (build.runtime if self.sim is previous.sim else previous).close()
+            self.sim.make_current()
+
+    def _transfer_scene(self, runtime: SceneRuntime) -> None:
+        """Write the physical state of the running scene to another through the same masked writes as reset events."""
+        fields = []
+        for assets, old in (
+            (runtime.scene.rigid_objects, self.scene.rigid_objects),
+            (runtime.scene.articulations, self.scene.articulations),
+        ):
+            for name in assets.keys() & old.keys():
+                for field in ("root_link_pose_w", "root_com_vel_w"):
+                    target = runtime.data.data(name, field).torch
+                    target.copy_(self.scene_data.data(name, field).torch)
+                    if field == "root_link_pose_w":
+                        target[:, :3] += runtime.scene.env_origins - self.scene.env_origins
+                    fields.append(mdp2.FieldSelector(name, field))
+                if name in runtime.scene.articulations:
+                    indices = {joint: i for i, joint in enumerate(old[name].joint_names)}
+                    for field in ("joint_pos", "joint_vel", "joint_pos_target", "joint_effort_target"):
+                        target = runtime.data.data(name, field).torch
+                        source = self.scene_data.data(name, field).torch
+                        for i, joint in enumerate(assets[name].joint_names):
+                            if joint in indices:
+                                target[:, i] = source[:, indices[joint]]
+                        fields.append(mdp2.FieldSelector(name, field))
+        runtime.data.commit(self._all_envs.warp, fields)
 
     def _bind(self) -> None:
         """Bind what an environment derives from the MDP, after it was built."""
@@ -289,6 +506,8 @@ class MDP2Env:
 
     def close(self) -> None:
         if not self._is_closed:
+            if self._pending is not None:
+                self.discard(self._pending)
             # The captured steps reference scene buffers and solver hooks.
             self._runs = self._step_graph = None
             for worker in self._external:
@@ -560,12 +779,12 @@ class MDP2RLEnv(MDP2Env, gym.Env):
         self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
         self.obs_buf: VecEnvObs = {}
         self._bind()
-        self._images = {tag: self._camera_image(view) for tag, view in cfg.images.items()}
-        self._image_step = -cfg.image_interval  # The control step of the last images, so that the first read renders
 
     def _bind(self) -> None:
         """Bind the spaces, the final observations, and the episode statistics to the MDP."""
         cfg = self.cfg
+        self._images = {tag: self._camera_image(view) for tag, view in cfg.images.items()}
+        self._image_step = -cfg.image_interval
         if cfg.compute_final_obs:
             self.extras["final_obs"] = self._views(self.transition.final_observations)
         spaces: dict[str, Any] = {}

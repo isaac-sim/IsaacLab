@@ -305,7 +305,7 @@ def test_manager_close_preserves_only_retryable_native_owners(manager, monkeypat
     cfg = OvPhysxBackendCfg(device="cpu")
     sim = SimpleNamespace(_backend_registry=[(cfg, backend)], backend_manager=manager)
     sim.close_backend = SimulationContext.close_backend.__get__(sim)
-    monkeypatch.setattr(SimulationContext, "_instance", sim)
+    monkeypatch.setattr(SimulationContext._current, "context", sim)
     monkeypatch.setattr(manager, "_sim", sim)
     monkeypatch.setattr(om_mod.OvPhysxView, "_close_all_for", lambda value: events.append("close_views"))
     with pytest.raises(RuntimeError, match="native teardown failed") as error:

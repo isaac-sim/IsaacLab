@@ -35,6 +35,6 @@ def test_get_module_name_routes_backend_to_package(monkeypatch, backend, package
 
 def test_factory_backend_falls_back_to_newton_without_simulation_context(monkeypatch):
     """Backend resolution uses Newton before a simulation context exists."""
-    monkeypatch.setattr(SimulationContext, "_instance", None)
+    monkeypatch.setattr(SimulationContext._current, "context", None)
 
     assert FactoryBase._get_backend() == "newton"

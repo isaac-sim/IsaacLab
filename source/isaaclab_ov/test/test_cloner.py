@@ -53,7 +53,7 @@ def test_nested_clone_uses_final_target_pose(monkeypatch):
     body.AddTranslateOp().Set((1, 0, 0))
     UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
 
-    monkeypatch.setattr(SimulationContext, "_instance", SimpleNamespace(backend_manager=manager))
+    monkeypatch.setattr(SimulationContext._current, "context", SimpleNamespace(backend_manager=manager))
     ovphysx_replicate(
         stage,
         sources=["/World/envs/env_0/Robot", "/World/envs/env_9/Inactive", "/World/envs/env_0/Robot"],
@@ -162,7 +162,7 @@ def test_raw_replicate_preserves_rigid_body_variants_and_env_ids(monkeypatch):
 
     recipes = []
     manager = SimpleNamespace(_clone_recipes=recipes)
-    monkeypatch.setattr(SimulationContext, "_instance", SimpleNamespace(backend_manager=manager))
+    monkeypatch.setattr(SimulationContext._current, "context", SimpleNamespace(backend_manager=manager))
     ovphysx_replicate(
         stage,
         sources=["/World/envs/env_0/Object", "/World/envs/env_1/Object"],
@@ -190,7 +190,7 @@ def test_raw_replicate_preserves_source_only_geometry_variants(monkeypatch):
 
     recipes = []
     manager = SimpleNamespace(_clone_recipes=recipes)
-    monkeypatch.setattr(SimulationContext, "_instance", SimpleNamespace(backend_manager=manager))
+    monkeypatch.setattr(SimulationContext._current, "context", SimpleNamespace(backend_manager=manager))
     ovphysx_replicate(
         stage,
         sources=["/World/envs/env_0/Object", "/World/envs/env_1/Object"],
@@ -219,7 +219,7 @@ def test_raw_replicate_preserves_articulation_geometry_variants_and_env_ids(monk
 
     recipes = []
     manager = SimpleNamespace(_clone_recipes=recipes)
-    monkeypatch.setattr(SimulationContext, "_instance", SimpleNamespace(backend_manager=manager))
+    monkeypatch.setattr(SimulationContext._current, "context", SimpleNamespace(backend_manager=manager))
     ovphysx_replicate(
         stage,
         sources=["/World/envs/env_0/Robot", "/World/envs/env_1/Robot"],

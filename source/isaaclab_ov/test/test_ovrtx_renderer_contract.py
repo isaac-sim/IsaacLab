@@ -217,7 +217,7 @@ def _simulation_registry(monkeypatch):
     sim.get_backends = SimulationContext.get_backends.__get__(sim)
     sim.get_or_create_backend = SimulationContext.get_or_create_backend.__get__(sim)
     sim.close_backend = SimulationContext.close_backend.__get__(sim)
-    monkeypatch.setattr(SimulationContext, "_instance", sim)
+    monkeypatch.setattr(SimulationContext._current, "context", sim)
 
 
 @pytest.mark.parametrize("log_to_terminal", [False, True])

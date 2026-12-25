@@ -663,6 +663,55 @@ The values and structure of a task can change while it runs, at the cost of what
 Measured on Go2 at 4096 worlds (MDP time per step, physics replaced by nothing): the plain task 64 µs, every reward
 weight and tracking width tunable 64 µs, all rewards switched 72 µs, the rewards in two stages of a sequence 74 µs.
 
+Editing a running scene
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Use :meth:`~isaaclab_experimental.envs.MDP2Env.recompose` to queue a complete replacement from any
+thread. For example, given a scene with a target and a reward that reads it, remove both together.
+
+.. code-block:: python
+
+   import copy
+
+   scene = copy.copy(env.cfg.scene)
+   scene.target = None
+   task = mdp2.compose(env.cfg.task, mdp2.TaskCfg(rewards={"inspect": None}))
+   env.recompose(scene=scene, task=task, at="step")
+
+Leave the submitted configs unchanged. The simulation thread builds the replacement synchronously
+before applying the next action. A task alone reuses the scene. A scene edit builds a second Newton
+simulation, runs startup, and transfers root and joint state by name. Keep entity names stable and
+allow GPU memory for both simulations. Sensor histories and solver caches start fresh. Reacquire
+views and spaces after an edit. An incompatible action width needs a full reset.
+
+The default, ``at="reset"``, waits for an explicit ``env.reset()``, even if individual worlds finish
+episodes. This allows a new action width and starts fresh episodes. Keep the world count fixed and
+disable video recorders for scene changes. Build errors reach the caller of ``step`` or ``reset``.
+Warmup and graph capture follow the same sequence as on a new environment.
+
+To keep stepping during a build, prepare one edit on a worker. On the simulation thread, after
+the current step has been captured, submit the replacement and poll the returned future.
+
+.. code-block:: python
+
+   edit = env.prepare(scene=scene, task=task)
+   while not edit.done():
+       env.step(actions)
+   env.apply(edit, at="step")
+   env.step(actions)  # The replacement takes this action.
+
+The worker compiles a task against the existing schema or creates a separate Newton simulation and
+builds the task on it. The original environment keeps stepping. At activation a step edit migrates
+the latest live state, including changes made during preparation. Use ``env.apply(edit)`` to wait for
+the next explicit reset instead. Warmup and CUDA graph capture still run on the simulation thread.
+Background work shares CPU and GPU resources with the active simulation and can slow its steps.
+
+Keep the configs immutable. Background scene preparation requires standalone Newton without cameras,
+viewers or recording. Startup hooks and simulation reset callbacks must be safe to run on the worker.
+Only one edit can be pending per environment. Call ``env.apply(edit)`` when ready to surface build errors
+or ``env.discard(edit)`` to withdraw the edit, including after it was queued for activation. Discard and
+close wait for outstanding preparation to finish. Use synchronous ``recompose`` for thread-affine hooks.
+
 
 Porting from Arena
 ------------------

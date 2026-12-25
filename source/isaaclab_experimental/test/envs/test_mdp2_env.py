@@ -1587,3 +1587,61 @@ def test_external_action_waits_before_the_captured_physics():
         assert (env.scene["robot"].data.joint_vel.torch[:, 0] > 0.0).all()  # The carts are pushed
     finally:
         env.close()
+
+
+def test_recompose_scene_and_task_while_running():
+    """A scene and task prepared while stepping take over mid-episode; a reset edit waits for the full reset."""
+    cfg = cartpole_cfg()
+    cfg.sim.visualizer_cfgs = []
+    scene = InteractiveSceneCfg(num_envs=NUM_ENVS, env_spacing=4.0)
+    scene.robot = cfg.scene.robot
+    scene.cube = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Cube",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.2, 0.2, 0.2),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 3.0)),
+    )
+    height = mdp2.Reward(
+        mdp.base_height_l2,
+        inputs={"root_link_pose_w": mdp2.Entity("cube").root_link_pose_w},
+        params={"target_height": 0.0},
+    )
+    task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
+
+    def joint_state(env):
+        return torch.cat([env.scene_data.data("robot", field).torch for field in ("joint_pos", "joint_vel")], dim=1)
+
+    env = MDP2RLEnv(cfg)
+    try:
+        actions = torch.zeros(NUM_ENVS, 1, device=env.device)
+        env.reset(seed=7)
+        for _ in range(3):
+            env.step(actions)
+        original = env.sim
+        edit = env.prepare(scene=scene, task=task)
+        for _ in range(3):  # The edit takes over the state of its activation, not of its submission
+            env.step(actions)
+        edit.result(timeout=60)
+        expected, transferred = joint_state(env), []
+        env.apply(edit, at="step")
+        env.post(lambda active: transferred.append(joint_state(active)))  # Before the new solver steps
+        env.step(actions)
+        assert env.sim is not original and SimulationContext.instance() is env.sim
+        assert torch.equal(transferred[0], expected)
+        assert (env.episode_length_buf == 7).all()
+        height_squared = env.scene_data.data("cube", "root_link_pose_w").torch[:, 2].square()
+        torch.testing.assert_close(env.transition.reward_terms.torch[:, -1], height_squared * env.step_dt)
+
+        env.recompose(scene=cfg.scene, task=cfg.task, at="reset")
+        env.step(actions)
+        assert "cube" in env.scene.rigid_objects
+        env.reset()
+        assert "cube" not in env.scene.rigid_objects
+        for _ in range(3):
+            env.step(actions)
+        assert env.is_captured and env.num_graphs == 1
+    finally:
+        env.close()
