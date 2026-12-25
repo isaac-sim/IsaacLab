@@ -76,52 +76,33 @@ def _with_free_view(
     return cameras
 
 
+class CurrentSimulation(threading.local):
+    """The simulation that each thread works with. A new thread has none."""
+
+    context: SimulationContext | None = None
+
+
 class SimulationContext:
     """Controls simulation lifecycle including physics stepping and rendering.
 
-    This singleton class manages:
+    This class manages:
 
     * Physics configuration (time-step, solver parameters via :class:`isaaclab.sim.SimulationCfg`)
     * Simulation state (play, pause, step, stop)
     * Rendering and visualization
 
-    Use :meth:`instance` to retrieve the current context. Construction always creates a new context and makes it the
-    current one; a process can hold several, which scenes, assets and sensors are given at construction. Call
-    :meth:`close` to close a context.
+    Use :meth:`instance` to retrieve the current context of the calling thread. Construction always creates a new
+    context and makes it the current one of its thread; a process can hold several, which scenes, assets and sensors
+    are given at construction. Call :meth:`close` to close a context.
     """
 
-    # SINGLETON PATTERN
-
-    _instance: SimulationContext | None = None
-    _local = threading.local()
+    _current: ClassVar[CurrentSimulation] = CurrentSimulation()
     _reset_callbacks: ClassVar[dict[str, Callable[[SimulationContext], None]]] = {}
 
     @classmethod
     def instance(cls) -> SimulationContext | None:
-        """Return the current simulation, respecting worker isolation."""
-        return getattr(cls._local, "current", cls._instance)
-
-    @classmethod
-    @contextmanager
-    def isolated(cls) -> Iterator[None]:
-        """Keep simulation selection local to a worker building a standalone simulation on its own stage."""
-        if hasattr(cls._local, "current"):
-            raise RuntimeError("Simulation isolation cannot be nested.")
-        previous_stage = getattr(stage_utils._context, "stage", None)
-        cls._local.current = None
-        stage_utils._context.stage = None
-        try:
-            yield
-        finally:
-            stage_utils._context.stage = previous_stage
-            del cls._local.current
-
-    @classmethod
-    def _select(cls, sim: SimulationContext | None) -> None:
-        if hasattr(cls._local, "current"):
-            cls._local.current = sim
-        else:
-            cls._instance = sim
+        """Return the current simulation of the calling thread, or None if it has none."""
+        return cls._current.context
 
     @classmethod
     def add_reset_callback(cls, name: str, fn: Callable[[SimulationContext], None]) -> None:
@@ -260,12 +241,12 @@ class SimulationContext:
         )
 
         # Publish the context before configured consumers register their clone requirements.
-        self._select(self)
+        self._current.context = self
         self._create_visualizers()
 
     def make_current(self) -> None:
-        """Restore this open simulation and its USD stage as current after building another simulation."""
-        self._select(self)
+        """Make this open simulation and its USD stage the current ones of the calling thread."""
+        self._current.context = self
         stage_utils._context.stage = self.stage
 
     def _init_usd_physics_scene(self) -> None:
@@ -869,8 +850,8 @@ class SimulationContext:
             # Discard cached name-resolution data from destroyed assets.
             run_cleanup(clear_resolve_matching_names_cache)
         finally:
-            if SimulationContext.instance() is self:
-                SimulationContext._select(None)
+            if self._current.context is self:
+                self._current.context = None
         return teardown_errors
 
     @classmethod

@@ -46,7 +46,7 @@ def test_camera_discovery_uses_clone_template_and_preserves_missing_rows(monkeyp
         hidden = UsdGeom.Camera.Define(stage, f"{root.GetPath()}/Hidden")
         hidden.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
     sim = SimpleNamespace(stage=stage, get_clone_plan=lambda: plan)
-    monkeypatch.setattr(SimulationContext, "_instance", sim)
+    monkeypatch.setattr(SimulationContext._current, "context", sim)
     provider = SceneDataProvider(_Backend())
     cameras = provider.get_camera_transforms()
     assert cameras["num_envs"] == 3

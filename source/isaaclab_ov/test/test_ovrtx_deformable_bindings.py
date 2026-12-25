@@ -39,7 +39,7 @@ if not _MISSING_MODULES:
 @pytest.fixture(autouse=True)
 def _simulation(monkeypatch):
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: None)
+        SimulationContext._current, "context", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: None)
     )
 
 

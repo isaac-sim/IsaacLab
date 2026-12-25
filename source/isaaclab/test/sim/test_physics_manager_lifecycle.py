@@ -305,7 +305,7 @@ def test_clear_instance_closes_renderers_before_native_backends(monkeypatch, ren
                 cfg_type(class_type=lambda cfg, *, sim=None, name=name, error=error: Resource(name, error))
             )
     context.get_or_create_backend(SimpleNamespace(class_type=lambda cfg: Resource("data")))
-    monkeypatch.setattr(SimulationContext, "_instance", context)
+    monkeypatch.setattr(SimulationContext._current, "context", context)
     monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: events.append("stage"))
     monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: events.append("cache"))
     monkeypatch.setattr(context_module.gc, "collect", lambda: events.append("gc"))
@@ -378,7 +378,7 @@ def test_clear_instance_drops_owned_context_references_before_garbage_collection
     context_ref = weakref.ref(context)
     context_alive_during_gc = []
 
-    monkeypatch.setattr(SimulationContext, "_instance", context)
+    monkeypatch.setattr(SimulationContext._current, "context", context)
     monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: None)
     monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: None)
     monkeypatch.setattr(

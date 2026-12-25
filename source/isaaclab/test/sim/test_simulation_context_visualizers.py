@@ -553,7 +553,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     physics_cfg = context_module.PhysicsCfg(class_type=Mock())
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(SimulationContext, "_init_usd_physics_scene", lambda self: None)
-    monkeypatch.setattr(SimulationContext, "_instance", None)
+    monkeypatch.setattr(SimulationContext._current, "context", None)
     cfgs = [cfg]
     if fail_construct:
         cfgs.append(

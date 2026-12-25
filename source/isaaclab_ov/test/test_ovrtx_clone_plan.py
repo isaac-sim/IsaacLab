@@ -84,7 +84,7 @@ def _make_multi_env_stage(num_envs: int, env_template: str = "/World/envs/env_{}
 def _simulation(monkeypatch):
     sdp = SimpleNamespace(backend=SimpleNamespace(transform_paths=[]), get_geometry_points=lambda: {})
     monkeypatch.setattr(
-        SimulationContext, "_instance", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp)
+        SimulationContext._current, "context", SimpleNamespace(device="cpu", get_scene_data_provider=lambda: sdp)
     )
 
 
@@ -420,10 +420,8 @@ def test_create_render_data_binds_camera_after_cloning(monkeypatch, global_camer
 
     renderer.backend.renderer.write_array_attribute = _write_array_attribute
     renderer.backend.renderer.bind_attribute = lambda **_kwargs: SimpleNamespace(unbind=lambda: None)
-    renderer.backend.renderer.write_attribute = (
-        lambda prim_paths=None, attribute_name=None, *args, **kwargs: call_order.append("partitions")
-        if attribute_name == "primvars:omni:scenePartition"
-        else None
+    renderer.backend.renderer.write_attribute = lambda prim_paths=None, attribute_name=None, *args, **kwargs: (
+        call_order.append("partitions") if attribute_name == "primvars:omni:scenePartition" else None
     )
     renderer.prepare_stage(stage, num_envs)
     spec = _make_camera_render_spec(num_envs=1 if global_camera else num_envs)

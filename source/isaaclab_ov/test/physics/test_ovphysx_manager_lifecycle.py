@@ -61,7 +61,7 @@ def manager(monkeypatch):
         backend = sim.get_or_create_backend(cfg)
     manager._sim = sim
     manager.backend = backend
-    monkeypatch.setattr(SimulationContext, "_instance", sim)
+    monkeypatch.setattr(SimulationContext._current, "context", sim)
     monkeypatch.setattr(module.atexit, "register", lambda callback: None)
     monkeypatch.setattr(module.OvPhysxManager, "_physx_schemas_registered", False)
     return manager
