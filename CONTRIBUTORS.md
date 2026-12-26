@@ -154,6 +154,7 @@ Guidelines for modifications:
 * Kris Wilson
 * Krishna Lakhi
 * Kunal Dabbe
+* Kyle Pendergast
 * Lin He
 * Lionel Gulich
 * Lior Ben Horin
