@@ -169,7 +169,10 @@ def resample_motion(motion: dict[str, torch.Tensor], source_fps: float, target_f
     if source_fps == target_fps:
         return {**motion, "root_quat_w": quat}
     dt = 1.0 / target_fps
-    n = int(np.floor(((len(quat) - 1) / source_fps) / dt)) + 1
+    # Allow for roundoff in fractional rates without counting a partial interval.
+    intervals = (len(quat) - 1) * target_fps / source_fps
+    nearest = round(intervals)
+    n = (nearest if math.isclose(intervals, nearest, rel_tol=1e-15) else math.floor(intervals)) + 1
     if n < 2:
         raise ValueError("Motion is shorter than one control transition.")
     t = torch.arange(n, dtype=torch.float32, device=quat.device) * dt * source_fps
