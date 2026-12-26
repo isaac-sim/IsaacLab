@@ -12,9 +12,7 @@ launch_test_simulation(cfg=NewtonCfg())
 import pytest
 
 import isaaclab_tasks  # noqa: F401
-
-# Local imports should be imported last
-from env_test_utils import _check_random_actions, setup_environment  # isort: skip
+from isaaclab_tasks.testing import check_random_actions, setup_environment
 
 pytestmark = pytest.mark.isaacsim_ci
 
@@ -31,4 +29,4 @@ pytestmark = pytest.mark.isaacsim_ci
 )
 def test_environments(task_name, num_envs, device):
     """Run all Newton multi-agent environments with random actions and check that they return valid signals."""
-    _check_random_actions(task_name, device, num_envs, multi_agent=True, physics_preset_name="newton_mjwarp")
+    check_random_actions(task_name, device, num_envs, multi_agent=True, physics_preset_name="newton_mjwarp")

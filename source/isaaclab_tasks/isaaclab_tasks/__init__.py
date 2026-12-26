@@ -13,6 +13,7 @@ The package is structured as follows:
 - ``benchmark``: Benchmark-only task families used to measure simulation and rendering
   throughput. These may depend on ``core`` and ``contrib`` tasks, but neither depends
   on ``benchmark`` tasks.
+- ``testing``: Reusable environment smoke-test helpers for in-tree and external test suites.
 - ``utils``: These include utility functions for the tasks.
 
 """
@@ -35,6 +36,6 @@ from .utils import import_packages
 
 # Keep the flag on builtins so re-importing this package does not register Gym environments twice.
 if not getattr(builtins, "_isaaclab_tasks_registered", False):
-    _BLACKLIST_PKGS = ["utils", ".mdp", "contrib.humanoid_amp.motions"]
+    _BLACKLIST_PKGS = ["utils", "testing", ".mdp", "contrib.humanoid_amp.motions"]
     import_packages(__name__, _BLACKLIST_PKGS)
     builtins._isaaclab_tasks_registered = True
