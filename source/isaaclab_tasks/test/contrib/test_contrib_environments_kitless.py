@@ -12,10 +12,10 @@ import pytest
 
 import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.nist as nist
+from isaaclab_tasks.testing import run_environments
 
 # Local imports should be imported last
 from contrib_env_test_utils import contrib_environment_params, num_envs  # isort: skip
-from isaaclab_tasks.testing import run_environments
 
 
 def test_nist_registration():

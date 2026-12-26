@@ -125,6 +125,10 @@ For environment smoke tests, import the shared helpers from `isaaclab_tasks.test
 `run_environments`, and `check_random_actions`). Test files, fixtures, and golden images under
 `source/isaaclab_tasks/test` remain unshipped; keep project-specific fixtures in this repository.
 
+By default `setup_environment()` returns only task IDs that contain `"Isaac"`. This project's tasks are registered
+under its own name, so select them with `setup_environment(task_id_substring="<project name>")`, for example
+`setup_environment(task_id_substring="MyRobotProject")` for IDs such as `MyRobotProject-Balance-Cartpole`.
+
 To configure VS Code or Cursor, run the `setup_python_env` task or invoke its command directly:
 
 ```bash

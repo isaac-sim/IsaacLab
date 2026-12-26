@@ -10,23 +10,6 @@ external projects can import the shared environment smoke-test helpers without
 manipulating ``sys.path`` or vendoring files from ``source/isaaclab_tasks/test``.
 """
 
-from .env_test_utils import (
-    SINGLE_ENVIRONMENT_TASKS,
-    SKIP_TASKS,
-    _check_random_actions,
-    _check_valid_tensor,
-    _run_environments,
-    check_random_actions,
-    check_valid_tensor,
-    run_environments,
-    setup_environment,
-)
+from isaaclab.utils.module import lazy_export
 
-__all__ = [
-    "SINGLE_ENVIRONMENT_TASKS",
-    "SKIP_TASKS",
-    "check_random_actions",
-    "check_valid_tensor",
-    "run_environments",
-    "setup_environment",
-]
+lazy_export()

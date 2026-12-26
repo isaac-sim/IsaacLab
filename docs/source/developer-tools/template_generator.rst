@@ -394,6 +394,14 @@ files from the Isaac Lab repository. Test files, fixtures, and golden images
 under ``source/isaaclab_tasks/test`` remain unshipped and belong to the
 in-tree test suite.
 
+``setup_environment()`` returns only task IDs that contain ``"Isaac"`` by
+default. A generated project registers its own IDs, such as
+``MyRobotProject-Balance-Cartpole``, so pass the project name to select them::
+
+   task_ids = setup_environment(task_id_substring="MyRobotProject")
+
+Pass ``task_id_substring=None`` to consider every registered task.
+
 To configure VS Code or Cursor, run the generated setup task or invoke it directly:
 
 .. code-block:: bash
