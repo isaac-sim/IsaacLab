@@ -60,6 +60,7 @@ Guidelines for modifications:
 * Alice Zhou
 * alltheseas
 * Amr Mousa
+* Andrea Tosi
 * Andrei Aristarkhov
 * Andrej Orsula
 * Angus Forbes

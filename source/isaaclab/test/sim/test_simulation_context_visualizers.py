@@ -405,7 +405,7 @@ class _DummyViserViewer:
     def __init__(self):
         self.calls = []
         self._server = SimpleNamespace(
-            gui=MagicMock(), get_clients=lambda: {0: SimpleNamespace(camera=SimpleNamespace())}
+            gui=MagicMock(), get_port=lambda: 8081, get_clients=lambda: {0: SimpleNamespace(camera=SimpleNamespace())}
         )
         self._share_url = None
         self.set_model = Mock()
@@ -423,6 +423,16 @@ class _DummyViserViewer:
 
     def is_running(self) -> bool:
         return True
+
+
+def test_viser_reports_bound_port_when_requested_port_is_busy(monkeypatch, web_backend, capsys):
+    monkeypatch.setattr(viser_visualizer, "NewtonViewerViser", Mock(return_value=_DummyViserViewer()))
+    visualizer = viser_visualizer.ViserVisualizer(VisualizerCfg(backend=ViserBackendCfg(port=8080)))
+
+    visualizer.initialize(web_backend, cameras=[])
+    visualizer.flush_startup_messages()
+
+    assert "http://localhost:8081" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("max_visible_envs, expected_visible", [(None, None), (0, []), (3, [0, 1, 2])])
