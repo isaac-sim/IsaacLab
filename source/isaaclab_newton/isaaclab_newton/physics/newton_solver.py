@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import warp as wp
-from newton import CollisionPipeline, Contacts, Control, Model, ModelBuilder, ModelFlags, State, eval_fk
+from newton import CollisionPipeline, Contacts, Control, Model, ModelBuilder, ModelFlags, State, StateFlags, eval_fk
 from newton.solvers import SolverBase
 
 from isaaclab.utils import to_dict
@@ -210,6 +210,10 @@ class NewtonSolver:
     def pre_step(self, state: State) -> None:
         """Refresh solver structures once per physics step, before collision."""
 
+    def supports_substep_state_flags(self) -> bool:
+        """Whether the solver accepts ``state_in_flags`` and ``state_out_flags`` to skip inner-substep sync."""
+        return False
+
     def step(
         self,
         state_in: State,
@@ -219,15 +223,21 @@ class NewtonSolver:
         dt: float,
         *,
         observables: SolverBase.Observables | None = None,
+        state_in_flags: StateFlags | None = None,
+        state_out_flags: StateFlags | None = None,
     ) -> None:
         """Advance one substep of ``dt`` [s]."""
         if self.native.collision_pipeline is not None:
             # A solver that owns its pipeline detects into its own contacts.
             contacts = None
-        if observables is None:
-            self.native.step(state_in, state_out, control, contacts, dt)
-        else:
-            self.native.step(state_in, state_out, control, contacts, dt, observables=observables)
+        kwargs: dict[str, Any] = {}
+        if observables is not None:
+            kwargs["observables"] = observables
+        if state_in_flags is not None:
+            kwargs["state_in_flags"] = state_in_flags
+        if state_out_flags is not None:
+            kwargs["state_out_flags"] = state_out_flags
+        self.native.step(state_in, state_out, control, contacts, dt, **kwargs)
 
     def post_step(self, state: State) -> None:
         """Publish derived state once per physics step, after the substeps."""

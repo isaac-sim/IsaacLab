@@ -19,12 +19,11 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 import warp as wp
-from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, ModelBuilder, ShapeFlags, State
+from newton import Axis, CollisionPipeline, Contacts, GeoType, Mesh, Model, ModelBuilder, ShapeFlags, State, StateFlags
 from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
 from isaaclab.actuators.newton.adapter import without_mathdx_gemm
-from isaaclab.physics import OwnedCallback
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
@@ -561,7 +560,6 @@ class NewtonBackend:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
         self.monitors = [instantiate(cfg, solver, outputs, step) for cfg in self.cfg.monitors]
-        self.post_solver_substep_callbacks.extend(OwnedCallback(monitor.sample) for monitor in self.monitors)
         self.contact_observables = outputs if self.contact_sensors else None
         self.select_observables(outputs, kinds)
         state_0 = self.state_0
@@ -973,6 +971,25 @@ class NewtonBackend:
         if self.staged_body_f is not None:
             wp.copy(self.staged_body_f, self.state_0.body_f)
 
+    def _can_skip_inner_substep_sync(self, observables: SolverBase.Observables | None) -> bool:
+        """Whether inner substeps may pass ``StateFlags.NONE`` to skip redundant solver state sync."""
+        if (
+            self.num_substeps <= 1
+            or not self.solver_ops.single_state
+            or not self.solver_ops.supports_substep_state_flags()
+            or self.collision_pipeline is not None
+            or self.state_force_callbacks
+            or self.post_solver_substep_callbacks
+        ):
+            return False
+        # SolverMuJoCo requires state_in joints whenever ObservableKind.QACC_SMOOTH is requested.
+        qacc_smooth = getattr(getattr(self.solver, "ObservableKind", None), "QACC_SMOOTH", None)
+        if qacc_smooth is not None:
+            for obs in (self.step_observables, observables):
+                if obs is not None and hasattr(obs, "is_requested") and obs.is_requested(qacc_smooth):
+                    return False
+        return True
+
     def _run_solver_substeps(self, contacts: Contacts | None, *, observables: SolverBase.Observables | None) -> None:
         """Run the solver substeps of one physics step, ending in :attr:`state_0`.
 
@@ -983,9 +1000,10 @@ class NewtonBackend:
         collide_every = self.cfg.collision_decimation
         # The last substep is skipped: its contacts would only feed the next physics step's collision.
         collide_mid_loop = collide_every > 0 and self.collision_pipeline is not None and contacts is not None
+        skip_inner_sync = self._can_skip_inner_substep_sync(observables)
         for i in range(num_substeps):
             state = self.state_0
-            if self.staged_body_f is not None:
+            if self.staged_body_f is not None and (not skip_inner_sync or i == 0):
                 wp.copy(state.body_f, self.staged_body_f)
             for callback in self.state_force_callbacks:
                 callback(state)
@@ -994,7 +1012,23 @@ class NewtonBackend:
             step_observables = self.step_observables
             if observables is not None and i == num_substeps - 1:
                 step_observables = observables
-            ops.step(state, state_out, control, contacts, dt, observables=step_observables)
+            if skip_inner_sync:
+                state_in_flags = StateFlags.ALL if i == 0 else StateFlags.NONE
+                state_out_flags = StateFlags.ALL if i == num_substeps - 1 else StateFlags.NONE
+                ops.step(
+                    state,
+                    state_out,
+                    control,
+                    contacts,
+                    dt,
+                    observables=step_observables,
+                    state_in_flags=state_in_flags,
+                    state_out_flags=state_out_flags,
+                )
+            else:
+                ops.step(state, state_out, control, contacts, dt, observables=step_observables)
+            for monitor in self.monitors:
+                monitor.sample(contacts, step_observables, state_out, dt)
             for callback in self.post_solver_substep_callbacks:
                 callback(contacts, step_observables, state_out, dt)
             if not ops.single_state:
@@ -1002,7 +1036,8 @@ class NewtonBackend:
                     state.assign(self.state_1)
                 else:
                     self.state_0, self.state_1 = self.state_1, self.state_0
-            self.state_0.clear_forces()
+            if not skip_inner_sync or i == num_substeps - 1:
+                self.state_0.clear_forces()
             # Derived data read by the next substep's state-force callbacks must see this substep's state.
             self.timestamp += 1
             if collide_mid_loop and (i + 1) % collide_every == 0 and i + 1 < num_substeps:
