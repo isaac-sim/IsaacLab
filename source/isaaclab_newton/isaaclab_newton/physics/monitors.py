@@ -38,6 +38,9 @@ class NewtonMonitor:
     observable_kinds: ClassVar[frozenset[str]] = frozenset()
     """Solver outputs the monitor reads, allocated alongside every other consumer's."""
 
+    supports_unsynced_substep_state: ClassVar[bool] = False
+    """Whether sampling stays correct when an inner substep does not publish its output state."""
+
     accumulate: ClassVar[Callable]
     """Warp builtin folding each world's latest value into the accumulated value, such as :func:`warp.bit_or`.
 
@@ -82,6 +85,7 @@ class MJWarpOverflowMonitor(NewtonMonitor):
 
     observable_kinds: ClassVar[frozenset[str]] = frozenset({SolverMuJoCo.ObservableKind.OVERFLOW})
     accumulate: ClassVar[Callable] = wp.bit_or
+    supports_unsynced_substep_state: ClassVar[bool] = True
 
     def __init__(
         self, cfg: MJWarpOverflowMonitorCfg, solver: SolverMuJoCo, observables: SolverBase.Observables, step: int

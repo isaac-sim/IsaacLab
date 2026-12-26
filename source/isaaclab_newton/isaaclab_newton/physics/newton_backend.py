@@ -24,6 +24,7 @@ from newton.sensors import SensorContact, SensorIMU
 from newton.solvers import SolverBase
 
 from isaaclab.actuators.newton.adapter import without_mathdx_gemm
+from isaaclab.physics import OwnedCallback
 from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
@@ -560,6 +561,7 @@ class NewtonBackend:
             requested.update(SensorContact.solver_observable_kinds)
         outputs = solver.observables(requested, contacts=self.contacts) if requested else None
         self.monitors = [instantiate(cfg, solver, outputs, step) for cfg in self.cfg.monitors]
+        self.post_solver_substep_callbacks.extend(OwnedCallback(monitor.sample) for monitor in self.monitors)
         self.contact_observables = outputs if self.contact_sensors else None
         self.select_observables(outputs, kinds)
         state_0 = self.state_0
@@ -979,21 +981,25 @@ class NewtonBackend:
             or not self.solver_ops.supports_substep_state_flags()
             or self.collision_pipeline is not None
             or self.state_force_callbacks
-            or self.post_solver_substep_callbacks
         ):
             return False
-        # SolverMuJoCo requires state_in joints whenever ObservableKind.QACC_SMOOTH is requested.
-        qacc_smooth = getattr(getattr(self.solver, "ObservableKind", None), "QACC_SMOOTH", None)
-        if qacc_smooth is not None:
-            for obs in (self.step_observables, observables):
-                if obs is not None and hasattr(obs, "is_requested") and obs.is_requested(qacc_smooth):
-                    return False
-        return True
+        # Post-solve callbacks, monitors included, were registered in order; only monitors that read solver
+        # observables rather than the output state may see unsynchronized inner-substep state.
+        unsynced_safe = [monitor.sample for monitor in self.monitors if monitor.supports_unsynced_substep_state]
+        for callback in self.post_solver_substep_callbacks:
+            fn = callback.callback if isinstance(callback, OwnedCallback) else callback
+            if not any(fn == sample for sample in unsynced_safe):
+                return False
+        if any(not monitor.supports_unsynced_substep_state for monitor in self.monitors):
+            return False
+        return self.solver_ops.substep_state_flags_support_observables(self.step_observables, observables)
 
     def _run_solver_substeps(self, contacts: Contacts | None, *, observables: SolverBase.Observables | None) -> None:
         """Run the solver substeps of one physics step, ending in :attr:`state_0`.
 
-        Each substep restores the staged body forces, then state-force callbacks add to them.
+        Each substep restores the staged body forces, then state-force callbacks add to them. When inner substeps
+        skip state sync, the staged forces are restored only on the first substep and cleared only after the last,
+        so the solver keeps applying them from its own copy.
         """
         ops = self.solver_ops
         num_substeps, control, dt = self.num_substeps, self.control, self.solver_dt
@@ -1027,8 +1033,6 @@ class NewtonBackend:
                 )
             else:
                 ops.step(state, state_out, control, contacts, dt, observables=step_observables)
-            for monitor in self.monitors:
-                monitor.sample(contacts, step_observables, state_out, dt)
             for callback in self.post_solver_substep_callbacks:
                 callback(contacts, step_observables, state_out, dt)
             if not ops.single_state:

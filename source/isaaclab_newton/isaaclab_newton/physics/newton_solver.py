@@ -186,6 +186,14 @@ class NewtonSolver:
         """
         return True
 
+    def supports_substep_state_flags(self) -> bool:
+        """Whether the solver accepts ``state_in_flags`` and ``state_out_flags`` to skip inner-substep sync."""
+        return False
+
+    def substep_state_flags_support_observables(self, *observables: SolverBase.Observables | None) -> bool:
+        """Whether the requested solver ``observables`` stay valid when inner substeps skip state sync."""
+        return True
+
     # ----- Contacts -----
 
     def uses_collision_pipeline(self) -> bool:
@@ -210,10 +218,6 @@ class NewtonSolver:
     def pre_step(self, state: State) -> None:
         """Refresh solver structures once per physics step, before collision."""
 
-    def supports_substep_state_flags(self) -> bool:
-        """Whether the solver accepts ``state_in_flags`` and ``state_out_flags`` to skip inner-substep sync."""
-        return False
-
     def step(
         self,
         state_in: State,
@@ -226,10 +230,27 @@ class NewtonSolver:
         state_in_flags: StateFlags | None = None,
         state_out_flags: StateFlags | None = None,
     ) -> None:
-        """Advance one substep of ``dt`` [s]."""
+        """Advance one substep of ``dt`` [s].
+
+        Args:
+            state_in_flags: Components of ``state_in`` the solver reads, or ``None`` to keep the solver's default,
+                which synchronizes every component.
+            state_out_flags: Components of ``state_out`` the solver writes, or ``None`` to keep the solver's default,
+                which synchronizes every component.
+
+        Passing explicit flags requires :meth:`supports_substep_state_flags`; ``StateFlags.NONE`` skips the
+        corresponding transfer so consecutive substeps can keep state inside the solver.
+        """
         if self.native.collision_pipeline is not None:
             # A solver that owns its pipeline detects into its own contacts.
             contacts = None
+        if state_in_flags is None and state_out_flags is None:
+            # Ordinary steps keep the direct native call.
+            if observables is None:
+                self.native.step(state_in, state_out, control, contacts, dt)
+            else:
+                self.native.step(state_in, state_out, control, contacts, dt, observables=observables)
+            return
         kwargs: dict[str, Any] = {}
         if observables is not None:
             kwargs["observables"] = observables
