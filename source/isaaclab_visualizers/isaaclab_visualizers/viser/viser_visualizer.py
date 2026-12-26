@@ -326,7 +326,7 @@ class ViserVisualizer(BaseVisualizer):
         self._viewer._server.gui.add_markdown(f"Physics: {_BACKEND_DISPLAY_NAMES[self.physics_backend]}")
         viewer_url = self._viewer._share_url
         if not viewer_url:
-            port = self.cfg.backend.port or self._viewer._server.get_port()
+            port = self._viewer._server.get_port()
             viewer_url = (
                 f"http://localhost:{port}"
                 if self.cfg.backend.display_address == "localhost"
