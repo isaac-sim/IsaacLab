@@ -24,7 +24,9 @@ pytestmark = pytest.mark.unit
         (1251, 20, 16.079999999, 1005, 1248.756219),
     ],
 )
-def test_resample_motion_endpoint(frames, source_fps, target_fps, expected_frames, last_pose):
+def test_resample_motion_endpoint(
+    frames: int, source_fps: float, target_fps: float, expected_frames: int, last_pose: float
+) -> None:
     """Include the final pose only when it lies on the target sampling grid."""
     motion = {
         "root_quat_w": torch.tensor([0.0, 0.0, 0.0, 1.0]).expand(frames, -1),
