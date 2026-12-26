@@ -48,7 +48,7 @@ from isaaclab_newton.physics import (
 from isaaclab_newton.physics.newton_scene_data import NewtonSceneDataBackend
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
-from newton import ModelFlags
+from newton import ModelFlags, StateFlags
 from newton.actuators import ActuatorControlPID
 from newton.geometry import HydroelasticSDF
 from newton.sensors import SensorContact
@@ -503,7 +503,15 @@ class _State:
 
 
 def _recording_backend(
-    events, *, single_state=True, num_substeps=1, device="cpu", captures=False, ignored_model_changes=None, **cfg
+    events,
+    *,
+    single_state=True,
+    num_substeps=1,
+    device="cpu",
+    captures=False,
+    supports_substep_state_flags=False,
+    ignored_model_changes=None,
+    **cfg,
 ):
     """A backend whose solver hooks and states record every operation of a step."""
 
@@ -516,14 +524,22 @@ def _recording_backend(
         def supports_capture(self):
             return captures
 
+        def supports_substep_state_flags(self):
+            return supports_substep_state_flags
+
+        def substep_state_flags_support_observables(self, *observables):
+            return not any(obs is not None and obs.is_requested("qacc_smooth") for obs in observables)
+
         def uses_collision_pipeline(self):
             return False
 
         def pre_step(self, state):
             events.append(("pre_step", state.name))
 
-        def step(self, state_in, state_out, *_args, observables=None):
+        def step(self, state_in, state_out, *_args, observables=None, state_in_flags=None, state_out_flags=None):
             events.append(("step", state_in.name, state_out.name))
+            if state_in_flags is not None or state_out_flags is not None:
+                events.append(("state_flags", state_in_flags, state_out_flags))
             if observables is not None:
                 events.append(("observables", observables))
 
@@ -1055,6 +1071,273 @@ def test_collision_decimation_recollides_between_substeps_except_after_the_last(
     assert [event[1] for event in events if event[0] == "collide"] == [
         horizon * backend.solver_dt for horizon in horizons
     ]
+
+
+@pytest.mark.parametrize(
+    ("setup", "num_substeps", "single_state", "supported", "expected_flags"),
+    [
+        (
+            "clean",
+            3,
+            True,
+            True,
+            [(StateFlags.ALL, StateFlags.NONE), (StateFlags.NONE, StateFlags.NONE), (StateFlags.NONE, StateFlags.ALL)],
+        ),
+        (
+            "monitor_only",
+            3,
+            True,
+            True,
+            [(StateFlags.ALL, StateFlags.NONE), (StateFlags.NONE, StateFlags.NONE), (StateFlags.NONE, StateFlags.ALL)],
+        ),
+        ("state_monitor", 3, True, True, []),
+        ("state_force_cb", 3, True, True, []),
+        ("post_substep_cb", 3, True, True, []),
+        ("collision_pipeline", 3, True, True, []),
+        ("qacc_smooth_step_obs", 3, True, True, []),
+        ("qacc_smooth_contact_obs", 3, True, True, []),
+        (
+            "body_qdd_obs",
+            3,
+            True,
+            True,
+            [(StateFlags.ALL, StateFlags.NONE), (StateFlags.NONE, StateFlags.NONE), (StateFlags.NONE, StateFlags.ALL)],
+        ),
+        ("clean", 1, True, True, []),
+        ("clean", 3, True, False, []),
+        ("clean", 3, False, True, []),
+    ],
+    ids=[
+        "clean",
+        "monitor_only",
+        "state_monitor",
+        "state_force_cb",
+        "post_substep_cb",
+        "collision_pipeline",
+        "qacc_smooth_step_obs",
+        "qacc_smooth_contact_obs",
+        "body_qdd_obs",
+        "single_substep",
+        "unsupported_solver",
+        "double_state",
+    ],
+)
+def test_substep_state_flags_skip_inner_sync_only_when_safe(
+    setup, num_substeps, single_state, supported, expected_flags
+):
+    events = []
+    backend = _recording_backend(
+        events,
+        single_state=single_state,
+        num_substeps=num_substeps,
+        supports_substep_state_flags=supported,
+    )
+    backend.solver.ObservableKind = SimpleNamespace(QACC_SMOOTH="qacc_smooth", BODY_QDD="body_qdd")
+    if setup in ("monitor_only", "state_monitor"):
+        monitor = SimpleNamespace(
+            sample=lambda contacts, obs, state, dt: events.append(("monitor", state.name)),
+            supports_unsynced_substep_state=setup == "monitor_only",
+        )
+        backend.monitors.append(monitor)
+        backend.post_solver_substep_callbacks.append(monitor.sample)
+    elif setup == "state_force_cb":
+        backend.state_force_callbacks.append(lambda state: events.append(("force", state.name)))
+    elif setup == "post_substep_cb":
+        backend.post_solver_substep_callbacks.append(
+            lambda contacts, obs, state, dt: events.append(("substep_cb", state.name))
+        )
+    elif setup == "collision_pipeline":
+        backend.collision_pipeline = SimpleNamespace(collide=lambda state, contacts, *, dt: None)
+        backend.contacts = object()
+    elif setup == "qacc_smooth_step_obs":
+        backend.step_observables = SimpleNamespace(is_requested=lambda kind: kind == "qacc_smooth")
+    elif setup == "qacc_smooth_contact_obs":
+        backend.contact_observables = SimpleNamespace(is_requested=lambda kind: kind == "qacc_smooth")
+    elif setup == "body_qdd_obs":
+        backend.step_observables = SimpleNamespace(is_requested=lambda kind: kind == "body_qdd")
+
+    backend.step()
+
+    recorded = [(e[1], e[2]) for e in events if e[0] == "state_flags"]
+    assert recorded == expected_flags
+    if setup == "monitor_only":
+        assert events.count(("monitor", "state_0")) == num_substeps
+    clears = [e for e in events if e[0] == "clear"]
+    assert len(clears) == (1 if expected_flags else num_substeps)
+
+
+def test_substep_state_flags_repeat_per_decimation_step():
+    events = []
+    backend = _recording_backend(events, num_substeps=2, supports_substep_state_flags=True)
+    backend.actuators = SimpleNamespace(is_all_graphable=True, step=lambda *args, **kwargs: None)
+    backend.actuators_active = True
+    backend.set_decimation(2)
+
+    backend.step()
+
+    recorded = [(e[1], e[2]) for e in events if e[0] == "state_flags"]
+    assert recorded == [(StateFlags.ALL, StateFlags.NONE), (StateFlags.NONE, StateFlags.ALL)] * 2
+    assert events.count(("clear", "state_0")) == 2
+
+
+def test_mjwarp_solver_supports_substep_state_flags_and_forwards_flags():
+    recorded = []
+
+    def native_step_with_flags(
+        state_in, state_out, control, contacts, dt, *, observables=None, state_in_flags=None, state_out_flags=None
+    ):
+        recorded.append((state_in_flags, state_out_flags, observables))
+
+    def native_step_without_flags(state_in, state_out, control, contacts, dt, *, observables=None):
+        recorded.append((None, None, observables))
+
+    def make_solver(cfg, step_fn):
+        solver = object.__new__(MJWarpSolver)
+        solver.cfg = cfg
+        solver.native = SimpleNamespace(collision_pipeline=None, step=step_fn)
+        return solver
+
+    gpu_solver = make_solver(MJWarpSolverCfg(use_mujoco_contacts=True, use_mujoco_cpu=False), native_step_with_flags)
+    assert gpu_solver.supports_substep_state_flags() is True
+    gpu_solver.step(
+        object(),
+        object(),
+        object(),
+        None,
+        0.002,
+        state_in_flags=StateFlags.ALL,
+        state_out_flags=StateFlags.NONE,
+    )
+    assert recorded == [(StateFlags.ALL, StateFlags.NONE, None)]
+
+    cpu_solver = make_solver(MJWarpSolverCfg(use_mujoco_contacts=True, use_mujoco_cpu=True), native_step_with_flags)
+    assert cpu_solver.supports_substep_state_flags() is False
+
+    no_mjc_contacts = make_solver(
+        MJWarpSolverCfg(use_mujoco_contacts=False, use_mujoco_cpu=False), native_step_with_flags
+    )
+    assert no_mjc_contacts.supports_substep_state_flags() is False
+
+    legacy_solver = make_solver(
+        MJWarpSolverCfg(use_mujoco_contacts=True, use_mujoco_cpu=False), native_step_without_flags
+    )
+    assert legacy_solver.supports_substep_state_flags() is False
+    recorded.clear()
+    legacy_solver.step(object(), object(), object(), None, 0.002)
+    assert recorded == [(None, None, None)]
+
+
+def test_substep_monitors_keep_their_order_after_earlier_post_solve_callbacks():
+    events = []
+    backend = _recording_backend(events, num_substeps=2, supports_substep_state_flags=True)
+    backend.post_solver_substep_callbacks.append(
+        lambda contacts, obs, state, dt: events.append(("substep_cb", state.name))
+    )
+    monitor = SimpleNamespace(
+        sample=lambda contacts, obs, state, dt: events.append(("monitor", state.name)),
+        supports_unsynced_substep_state=True,
+    )
+    backend.monitors.append(monitor)
+    # Solver initialization appends monitors after callbacks registered before it.
+    backend.post_solver_substep_callbacks.append(monitor.sample)
+
+    backend.step()
+
+    order = [e[0] for e in events if e[0] in ("substep_cb", "monitor")]
+    assert order == ["substep_cb", "monitor"] * 2
+    assert not [e for e in events if e[0] == "state_flags"]
+
+
+def test_mjwarp_solver_subclass_overriding_step_must_opt_in_to_state_flags():
+    def native_step(
+        state_in, state_out, control, contacts, dt, *, observables=None, state_in_flags=None, state_out_flags=None
+    ):
+        pass
+
+    class LegacyStepSolver(MJWarpSolver):
+        def step(self, state_in, state_out, control, contacts, dt, *, observables=None):
+            self.native.step(state_in, state_out, control, contacts, dt, observables=observables)
+
+    class OptInStepSolver(LegacyStepSolver):
+        def supports_substep_state_flags(self):
+            return super().supports_substep_state_flags()
+
+    def make_solver(cls):
+        solver = object.__new__(cls)
+        solver.cfg = MJWarpSolverCfg(use_mujoco_contacts=True, use_mujoco_cpu=False)
+        solver.native = SimpleNamespace(collision_pipeline=None, step=native_step)
+        return solver
+
+    assert make_solver(MJWarpSolver).supports_substep_state_flags() is True
+    assert make_solver(LegacyStepSolver).supports_substep_state_flags() is False
+    assert make_solver(OptInStepSolver).supports_substep_state_flags() is True
+
+
+def test_mjwarp_solver_qacc_smooth_requests_keep_inner_substep_sync():
+    solver = object.__new__(MJWarpSolver)
+    qacc = SimpleNamespace(is_requested=lambda kind: kind == "qacc_smooth")
+    other = SimpleNamespace(is_requested=lambda kind: kind == SolverMuJoCo.ObservableKind.OVERFLOW)
+    assert solver.substep_state_flags_support_observables(None, other) is True
+    assert solver.substep_state_flags_support_observables(other, qacc) is False
+
+
+def _force_backend(events, staged, *, supports):
+    backend = _recording_backend(events, num_substeps=3, supports_substep_state_flags=supports)
+    backend.state_0.body_f = wp.zeros(2, dtype=wp.spatial_vector, device="cpu")
+    backend.staged_body_f = wp.array(staged, dtype=wp.spatial_vector, device="cpu")
+    return backend
+
+
+def test_skipped_inner_sync_restores_staged_body_forces_on_the_first_substep_only():
+    staged = [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0, 0.0, 0.0]]
+    seen = {}
+    for supports in (False, True):
+        events = []
+        backend = _force_backend(events, staged, supports=supports)
+        copies = []
+        original = backend.solver_ops.step
+
+        def step(state_in, state_out, *args, _copies=copies, _original=original, **kwargs):
+            _copies.append(state_in.body_f.numpy().copy())
+            return _original(state_in, state_out, *args, **kwargs)
+
+        backend.solver_ops.step = step
+        backend.state_0.body_f.assign(wp.array(staged, dtype=wp.spatial_vector, device="cpu"))
+        for _ in range(2):
+            backend.step()
+        seen[supports] = copies
+        flags = [e for e in events if e[0] == "state_flags"]
+        assert len(flags) == (6 if supports else 0)
+
+    assert len(seen[True]) == len(seen[False]) == 6
+    for skipped, full in zip(seen[True], seen[False], strict=True):
+        np.testing.assert_array_equal(skipped, full)
+        np.testing.assert_array_equal(skipped, np.array(staged, dtype=np.float32))
+
+
+@pytest.mark.parametrize(
+    ("use_mujoco_cpu", "use_mujoco_contacts"),
+    [(True, True), (False, False)],
+    ids=["cpu", "external_contacts"],
+)
+def test_mjwarp_capability_exclusions_omit_state_flags_when_the_backend_steps(use_mujoco_cpu, use_mujoco_contacts):
+    events = []
+    backend = _recording_backend(events, num_substeps=3, supports_substep_state_flags=True)
+
+    def native_step(
+        state_in, state_out, control, contacts, dt, *, observables=None, state_in_flags=None, state_out_flags=None
+    ):
+        pass
+
+    solver = object.__new__(MJWarpSolver)
+    solver.cfg = MJWarpSolverCfg(use_mujoco_contacts=use_mujoco_contacts, use_mujoco_cpu=use_mujoco_cpu)
+    solver.native = SimpleNamespace(collision_pipeline=None, step=native_step)
+    backend.solver_ops.supports_substep_state_flags = solver.supports_substep_state_flags
+
+    backend.step()
+
+    assert not [e for e in events if e[0] == "state_flags"]
+    assert events.count(("clear", "state_0")) == 3
 
 
 def test_model_changes_notify_the_solver_once_per_step_and_warn_once_when_ignored(caplog):

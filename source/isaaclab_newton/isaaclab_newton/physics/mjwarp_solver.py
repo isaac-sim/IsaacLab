@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,8 @@ from newton.solvers import SolverMuJoCo
 from .newton_solver import NewtonSolver, solver_kwargs
 
 if TYPE_CHECKING:
+    from newton.solvers import SolverBase
+
     from .mjwarp_solver_cfg import MJWarpSolverCfg
     from .mjwarp_tendon_control import MjWarpTendonControl
 
@@ -72,6 +75,9 @@ class MJWarpSolver(NewtonSolver):
     _warned_overflow_bits: int = 0
     """Overflow bits already reported."""
 
+    _supports_substep_state_flags: bool | None = None
+    """Cached capability check for Newton's ``state_in_flags`` / ``state_out_flags`` support."""
+
     @classmethod
     def applied_deterministic_mode(cls, cfg: MJWarpSolverCfg, mode: wp.DeterministicMode) -> wp.DeterministicMode:
         """MuJoCo on the CPU is reproducible on its own and Warp's mode does not reach it, so none applies."""
@@ -101,6 +107,28 @@ class MJWarpSolver(NewtonSolver):
 
     def supports_capture(self) -> bool:
         return not self.cfg.use_mujoco_cpu
+
+    def supports_substep_state_flags(self) -> bool:
+        """Skip inner-substep state sync on GPU MuJoCo Warp with MuJoCo contacts when Newton supports step flags.
+
+        A subclass that overrides :meth:`step` keeps the old signature unless it opts in by overriding this method.
+        """
+        if self.cfg.use_mujoco_cpu or not self.cfg.use_mujoco_contacts:
+            return False
+        if type(self).step is not NewtonSolver.step and type(self).supports_substep_state_flags is (
+            MJWarpSolver.supports_substep_state_flags
+        ):
+            return False
+        if self._supports_substep_state_flags is None:
+            params = inspect.signature(self.native.step).parameters
+            self._supports_substep_state_flags = "state_in_flags" in params and "state_out_flags" in params
+        return self._supports_substep_state_flags
+
+    def substep_state_flags_support_observables(self, *observables: SolverBase.Observables | None) -> bool:
+        """MuJoCo converts ``QACC_SMOOTH`` from the input joint state, which inner substeps must keep synchronized."""
+        # Older pinned Newton releases do not declare QACC_SMOOTH; its name is stable.
+        kind = getattr(SolverMuJoCo.ObservableKind, "QACC_SMOOTH", "qacc_smooth")
+        return not any(obs is not None and obs.is_requested(kind) for obs in observables)
 
     def uses_collision_pipeline(self) -> bool:
         return not self.cfg.use_mujoco_contacts
