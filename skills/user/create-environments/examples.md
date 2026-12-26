@@ -43,7 +43,7 @@ uv run isaaclab random_agent --task Isaac-Cartpole-Direct --num_envs 8
 Training pattern:
 
 ```bash
-uv run isaaclab train --rl_library rl_games --task Isaac-Cartpole-Direct
+uv run --extra rl-games isaaclab train --rl_library rl_games --task Isaac-Cartpole-Direct
 ```
 
 ## Registration And Agent Configs

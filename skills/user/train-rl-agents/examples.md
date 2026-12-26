@@ -15,19 +15,19 @@ uv run isaaclab train --rl_library rsl_rl --task Isaac-Cartpole --run_name ppo
 RL-Games direct Cartpole:
 
 ```bash
-uv run isaaclab train --rl_library rl_games --task Isaac-Cartpole-Direct
+uv run --extra rl-games isaaclab train --rl_library rl_games --task Isaac-Cartpole-Direct
 ```
 
 Stable Baselines 3:
 
 ```bash
-uv run isaaclab train --rl_library sb3 --task Isaac-Cartpole --num_envs 64
+uv run --extra sb3 isaaclab train --rl_library sb3 --task Isaac-Cartpole --num_envs 64
 ```
 
 SKRL:
 
 ```bash
-uv run isaaclab train --rl_library skrl --task Isaac-Cartpole
+uv run --extra skrl isaaclab train --rl_library skrl --task Isaac-Cartpole
 ```
 
 ## Before Training
