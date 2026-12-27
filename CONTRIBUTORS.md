@@ -109,6 +109,7 @@ Guidelines for modifications:
 * Fanxing Li
 * Fatima Anes
 * Felipe Mohr
+* Felix Wang
 * Felix Yu
 * Frank Lai
 * Gary Lvov

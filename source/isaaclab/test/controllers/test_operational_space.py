@@ -876,9 +876,7 @@ def _reference_efforts(
     for target_type, target in zip(cfg.target_types, targets):
         if target_type == "wrench_abs":
             force_b = (rot_task_b @ target[:, :3].unsqueeze(-1)).squeeze(-1)
-            torque_b = (rot_task_b @ target[:, 3:].unsqueeze(-1)).squeeze(-1) + torch.cross(
-                frame_pos_b, force_b, dim=-1
-            )
+            torque_b = (rot_task_b @ target[:, 3:].unsqueeze(-1)).squeeze(-1)
             desired_ee_wrench_b = torch.cat([force_b, torque_b], dim=-1)
             continue
         if target_type == "pose_abs":
@@ -1123,6 +1121,39 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
     )
     assert not actual.requires_grad
     torch.testing.assert_close(actual, reference, atol=1e-3, rtol=1e-3)
+
+
+def test_wrench_target_is_independent_of_root_frame_origin() -> None:
+    """Moving the root-frame origin leaves the efforts of a wrench target unchanged.
+
+    The end-effector and task-frame positions shift together, while the end-effector Jacobian, the task-frame
+    orientation and the commanded wrench stay the same.
+    """
+    generator = torch.Generator().manual_seed(0)
+    cfg = OperationalSpaceControllerCfg(
+        target_types=["wrench_abs"],
+        motion_control_axes_task=(0, 0, 0, 0, 0, 0),
+        contact_wrench_control_axes_task=(1, 1, 1, 1, 1, 1),
+    )
+    jacobian_b = torch.randn(_NUM_ENVS, 6, _NUM_DOF, generator=generator)
+    ee_pose_b = torch.cat([0.4 * torch.randn(_NUM_ENVS, 3, generator=generator), _random_quat(generator)], dim=-1)
+    task_frame_pose_b = torch.cat(
+        [0.2 * torch.randn(_NUM_ENVS, 3, generator=generator), _random_quat(generator)], dim=-1
+    )
+    command = 5.0 * torch.randn(_NUM_ENVS, 6, generator=generator)
+
+    efforts = []
+    for origin_b in (torch.zeros(3), torch.tensor([0.3, -1.0, 0.5])):
+        shifted_ee_pose_b = ee_pose_b.clone()
+        shifted_task_frame_pose_b = task_frame_pose_b.clone()
+        shifted_ee_pose_b[:, :3] -= origin_b
+        shifted_task_frame_pose_b[:, :3] -= origin_b
+        controller = OperationalSpaceController(cfg, num_envs=_NUM_ENVS, device="cpu")
+        controller.set_command(
+            command, current_ee_pose_b=shifted_ee_pose_b, current_task_frame_pose_b=shifted_task_frame_pose_b
+        )
+        efforts.append(controller.compute(jacobian_b=jacobian_b))
+    torch.testing.assert_close(efforts[1], efforts[0], atol=1e-4, rtol=1e-4)
 
 
 @pytest.mark.parametrize(

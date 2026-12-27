@@ -243,7 +243,8 @@ class OperationalSpaceController:
                 non-finite) fall back to the current end-effector orientation when ``current_ee_pose_b`` is
                 provided, and to the identity orientation otherwise.
                 Relative pose: shape (``num_envs``, 6), containing delta position and rotation in axis-angle form.
-                Absolute wrench: shape (``num_envs``, 6), containing force and torque.
+                Absolute wrench: shape (``num_envs``, 6), containing the force and torque at the end-effector,
+                expressed along the task frame axes.
 
             Impedance parameters: stiffness for ``variable_kp``, or stiffness, followed by damping ratio for
             ``variable``:
@@ -353,14 +354,13 @@ class OperationalSpaceController:
                 self.desired_ee_pose_task[:, 3:],
             )
 
-        # Transform desired wrenches to root frame
+        # Rotate desired wrenches to root frame. The wrench acts at the end-effector, the point the Jacobian in
+        # compute() is defined for, so only the orientation of the task frame enters and not its position.
         if self.desired_ee_wrench_task is not None:
             if self.desired_ee_wrench_b is None:
                 self.desired_ee_wrench_b = torch.zeros_like(self.desired_ee_wrench_task)
             self.desired_ee_wrench_b[:, :3] = (R_task_b @ self.desired_ee_wrench_task[:, :3].unsqueeze(-1)).squeeze(-1)
-            self.desired_ee_wrench_b[:, 3:] = (R_task_b @ self.desired_ee_wrench_task[:, 3:].unsqueeze(-1)).squeeze(
-                -1
-            ) + torch.cross(current_task_frame_pose_b[:, :3], self.desired_ee_wrench_b[:, :3], dim=-1)
+            self.desired_ee_wrench_b[:, 3:] = (R_task_b @ self.desired_ee_wrench_task[:, 3:].unsqueeze(-1)).squeeze(-1)
 
     def compute(
         self,
