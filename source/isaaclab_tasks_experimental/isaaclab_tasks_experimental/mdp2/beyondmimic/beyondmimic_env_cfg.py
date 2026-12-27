@@ -1,0 +1,290 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Adapted from HybridRobotics/whole_body_tracking (MIT).
+# See docs/licenses/dependencies/motion-tracking-license.txt.
+
+"""BeyondMimic whole-body motion tracking on the Unitree G1."""
+
+import numpy as np
+from isaaclab_experimental import mdp2
+from isaaclab_experimental.envs import MDP2RLEnvCfg
+from isaaclab_experimental.mdp2 import mdp
+from isaaclab_newton.physics import NewtonCfg
+
+from isaaclab.sim import SimulationCfg
+from isaaclab.utils import configclass, replace
+from isaaclab.utils.assets import retrieve_file_path
+
+from isaaclab_tasks.core.motion_tracking.config.g1.env_cfg import (
+    G1_ACTION_SCALE,
+    G1CommandsCfg,
+    G1MotionTrackingEnvCfg,
+    G1SceneCfg,
+)
+from isaaclab_tasks.utils import PresetCfg
+
+from . import mdp as tracking
+
+CORE = G1MotionTrackingEnvCfg()
+MOTION = G1CommandsCfg().motion
+EE_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link", "left_wrist_yaw_link", "right_wrist_yaw_link")
+
+robot = mdp2.Entity("robot")
+self_collision = mdp2.Entity("self_collision")
+scene = mdp2.Entity("scene")
+joints = robot.joints(".*")
+bodies = robot.bodies(".*")
+torso = robot.bodies("torso_link")
+anchor = robot.bodies(MOTION.anchor_body_name)
+tracked_bodies = robot.bodies(*MOTION.body_names)
+clip = tracking.clip_fields
+
+ROOT_STATE = {"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w}
+FRAME_PROGRESS = {"start": clip["start"], "steps": mdp2.term_state("quantities.episode_steps", "steps")}
+TRACKED = {"motion_frame": mdp2.quantities.motion_frame, "body_link_pose_w": robot.body_link_pose_w}
+OBSERVED = {"motion_frame": mdp2.quantities.next_motion_frame, "body_link_pose_w": robot.body_link_pose_w}
+ANCHOR_POS = {"env_origins": scene.env_origins, "clip_body_pos": clip["clip_body_pos"], "anchor_ids": anchor}
+ANCHOR_ORI = {"clip_body_quat": clip["clip_body_quat"], "anchor_ids": anchor}
+ROBOT_BODIES = {"body_link_pose_w": robot.body_link_pose_w, "anchor_ids": anchor, "body_ids": tracked_bodies}
+SELF_CONTACTS = {
+    "force_matrix_w_history": self_collision.force_matrix_w_history,
+    "body_ids": self_collision.bodies(".*"),
+}
+REFERENCE_JOINTS = {
+    "motion_frame": mdp2.quantities.next_motion_frame,
+    "clip_joint_pos": clip["clip_joint_pos"],
+    "clip_joint_vel": clip["clip_joint_vel"],
+    "joint_ids": joints,
+}
+
+
+@configclass
+class BeyondMimicPhysicsCfg(PresetCfg):
+    newton_mjwarp: NewtonCfg = CORE.sim.physics
+    default: NewtonCfg = newton_mjwarp
+
+
+@configclass
+class ActionsCfg:
+    joint_pos = mdp2.Action(
+        tracking.joint_position,
+        inputs={"default_joint_pos": robot.default_joint_pos, "joint_ids": joints},
+        outputs={"joint_pos_target": robot.joint_pos_target},
+        params={"scale": G1_ACTION_SCALE},
+    )
+
+
+@configclass
+class QuantitiesCfg:
+    episode_steps = mdp2.Quantity(tracking.episode_steps)
+    motion_frame = mdp2.Quantity(tracking.motion_frame, inputs=FRAME_PROGRESS, params={"ahead": 0})
+    next_motion_frame = mdp2.Quantity(tracking.motion_frame, inputs=FRAME_PROGRESS, params={"ahead": 1})
+
+
+@configclass
+class PolicyCfg:
+    command = mdp2.Observation(tracking.motion_command, inputs=REFERENCE_JOINTS)
+    motion_anchor_ori_b = mdp2.Observation(
+        tracking.motion_anchor_ori_b, inputs={**OBSERVED, **ANCHOR_ORI}, noise=mdp2.UniformNoise(-0.05, 0.05)
+    )
+    base_ang_vel = mdp2.Observation(mdp.base_ang_vel, inputs=ROOT_STATE, noise=mdp2.UniformNoise(-0.2, 0.2))
+    joint_pos = mdp.joint_pos_rel(joints, noise=mdp2.UniformNoise(-0.01, 0.01))
+    joint_vel = mdp.joint_vel_rel(joints, noise=mdp2.UniformNoise(-1.5, 1.5))
+    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+
+
+@configclass
+class CriticCfg:
+    command = mdp2.Observation(tracking.motion_command, inputs=REFERENCE_JOINTS)
+    motion_anchor_pos_b = mdp2.Observation(tracking.motion_anchor_pos_b, inputs={**OBSERVED, **ANCHOR_POS})
+    motion_anchor_ori_b = mdp2.Observation(tracking.motion_anchor_ori_b, inputs={**OBSERVED, **ANCHOR_ORI})
+    base_lin_vel = mdp2.Observation(mdp.base_lin_vel, inputs=ROOT_STATE)
+    base_ang_vel = mdp2.Observation(mdp.base_ang_vel, inputs=ROOT_STATE)
+    joint_pos = mdp.joint_pos_rel(joints)
+    joint_vel = mdp.joint_vel_rel(joints)
+    actions = mdp2.Observation(mdp.last_action, inputs={"actions": mdp2.last_action})
+    body_pos = mdp2.Observation(tracking.robot_body_pos_b, inputs=ROBOT_BODIES)
+    body_ori = mdp2.Observation(tracking.robot_body_ori_b, inputs=ROBOT_BODIES)
+
+
+@configclass
+class ObservationsCfg:
+    policy: PolicyCfg = PolicyCfg()
+    critic: CriticCfg = CriticCfg()
+
+
+@configclass
+class RewardsCfg:
+    motion_global_anchor_pos = mdp2.Reward(
+        tracking.motion_global_anchor_position_error_exp,
+        inputs={**TRACKED, **ANCHOR_POS},
+        params={"std": 0.3},
+        weight=0.5,
+    )
+    motion_global_anchor_ori = mdp2.Reward(
+        tracking.motion_global_anchor_orientation_error_exp,
+        inputs={**TRACKED, **ANCHOR_ORI},
+        params={"std": 0.4},
+        weight=0.5,
+    )
+    motion_body_pos = mdp2.Reward(
+        tracking.motion_relative_body_position_error_exp,
+        inputs={**TRACKED, **ANCHOR_POS, **ANCHOR_ORI, "body_ids": tracked_bodies},
+        params={"std": 0.3},
+    )
+    motion_body_ori = mdp2.Reward(
+        tracking.motion_relative_body_orientation_error_exp,
+        inputs={**TRACKED, **ANCHOR_ORI, "body_ids": tracked_bodies},
+        params={"std": 0.4},
+    )
+    motion_body_lin_vel = mdp2.Reward(
+        tracking.motion_global_body_velocity_error_exp,
+        inputs={
+            "motion_frame": mdp2.quantities.motion_frame,
+            "body_com_vel_w": robot.body_com_vel_w,
+            "clip_body_vel": clip["clip_body_lin_vel"],
+            "body_ids": tracked_bodies,
+        },
+        params={"angular": False, "std": 1.0},
+    )
+    motion_body_ang_vel = mdp2.Reward(
+        tracking.motion_global_body_velocity_error_exp,
+        inputs={
+            "motion_frame": mdp2.quantities.motion_frame,
+            "body_com_vel_w": robot.body_com_vel_w,
+            "clip_body_vel": clip["clip_body_ang_vel"],
+            "body_ids": tracked_bodies,
+        },
+        params={"angular": True, "std": 3.14},
+    )
+    action_rate_l2 = mdp2.Reward(mdp.action_rate_l2, inputs={"actions": mdp2.last_action}, weight=-0.01)
+    joint_limit = mdp2.Reward(
+        mdp.joint_pos_limits,
+        inputs={
+            "joint_pos": robot.joint_pos,
+            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+            "joint_ids": joints,
+        },
+        weight=-10.0,
+    )
+    self_collisions = mdp2.Reward(
+        tracking.self_collision_cost, inputs=SELF_CONTACTS, params={"threshold": 10.0}, weight=-10.0
+    )
+
+
+@configclass
+class TerminationsCfg:
+    time_out = mdp2.TimeLimit(episode_length_s=CORE.episode_length_s)
+    motion_end = mdp2.Termination(
+        tracking.motion_end, inputs={"motion_frame": mdp2.quantities.motion_frame}, time_out=True
+    )
+    anchor_pos = mdp2.Termination(
+        tracking.bad_anchor_pos_z_only, inputs={**TRACKED, **ANCHOR_POS}, params={"threshold": 0.25}
+    )
+    anchor_ori = mdp2.Termination(
+        tracking.bad_anchor_ori,
+        inputs={**TRACKED, **ANCHOR_ORI, "gravity_w": scene.gravity_w},
+        params={"threshold": 0.8},
+    )
+    ee_body_pos = mdp2.Termination(
+        tracking.bad_motion_body_pos_z_only,
+        inputs={
+            **TRACKED,
+            "env_origins": scene.env_origins,
+            "clip_body_pos": clip["clip_body_pos"],
+            "body_ids": robot.bodies(*EE_BODIES),
+        },
+        params={"threshold": 0.25},
+    )
+
+
+@configclass
+class EventsCfg:
+    physics_material = mdp2.Event(
+        mdp.randomize_rigid_body_material,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "body_ids": bodies},
+        params={"friction_range": (0.4, 1.2), "restitution_range": (0.0, 0.0)},
+    )
+    base_mass = mdp2.Event(
+        mdp.randomize_rigid_body_mass,
+        mode=mdp2.EventMode.STARTUP,
+        inputs={"asset": robot, "body_ids": torso},
+        params={
+            "mass_distribution_params": (0.8, 1.25),
+            "operation": "scale",
+            "distribution": "log_uniform",
+            "recompute_inertia": True,
+        },
+    )
+    push_robot = mdp2.Event(
+        mdp.push_by_setting_velocity,
+        outputs={"root_com_vel_w": robot.root_com_vel_w},
+        mode=mdp2.EventMode.INTERVAL,
+        interval_range_s=(10.0, 15.0),
+        resample_interval_on_reset=False,
+        params={"velocity_range": ((-0.5, 0.5), (-0.5, 0.5), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0))},
+    )
+    reset_to_motion = mdp2.Event(
+        tracking.reset_to_motion,
+        inputs={
+            "env_origins": scene.env_origins,
+            "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+            "terminated": mdp2.terminated,
+            "episode_steps": mdp2.quantities.episode_steps,
+        },
+        outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel, **ROOT_STATE},
+        params={
+            "motion_file": MOTION.motion_file,
+            "pose_range": MOTION.pose_range,
+            "velocity_range": MOTION.velocity_range,
+            "joint_position_range": MOTION.joint_position_range,
+            "adaptive_kernel_size": MOTION.adaptive_kernel_size,
+            "adaptive_lambda": MOTION.adaptive_lambda,
+            "adaptive_uniform_ratio": MOTION.adaptive_uniform_ratio,
+            "adaptive_alpha": MOTION.adaptive_alpha,
+            "sampling_mode": MOTION.sampling_mode,
+        },
+    )
+
+
+@configclass
+class BeyondMimicTaskCfg(mdp2.TaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    observations: ObservationsCfg = ObservationsCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
+
+
+@configclass
+class G1BeyondMimicEnvCfg(MDP2RLEnvCfg):
+    sim: SimulationCfg = replace(CORE.sim, physics=BeyondMimicPhysicsCfg())
+    scene: G1SceneCfg = G1SceneCfg(num_envs=4096, env_spacing=2.5)
+    task: BeyondMimicTaskCfg = BeyondMimicTaskCfg()
+    decimation: int = CORE.decimation
+
+    def __post_init__(self):
+        self.use_motion(self.task.events.reset_to_motion.params["motion_file"])
+
+    def use_motion(self, motion_file: str) -> None:
+        """Track the clip ``motion_file``, an NPZ at the control rate with the states of every robot body."""
+        with np.load(retrieve_file_path(motion_file), allow_pickle=False) as data:
+            frames, num_bodies = data["body_pos_w"].shape[:2]
+        task = self.task
+        task.events.reset_to_motion.params.update(
+            motion_file=motion_file,
+            frames=frames,
+            bodies=num_bodies,
+            bins=int(frames * self.sim.dt * self.decimation) + 1,
+        )
+        for use in (task.quantities.motion_frame, task.quantities.next_motion_frame, task.terminations.motion_end):
+            use.params["frames"] = frames
+
+    def play_mode(self) -> None:
+        super().play_mode()
+        self.task.events = replace(self.task.events, push_robot=None)
