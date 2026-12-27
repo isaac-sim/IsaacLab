@@ -1123,11 +1123,10 @@ def test_compute_matches_operational_space_law(scenario_name: str) -> None:
     torch.testing.assert_close(actual, reference, atol=1e-3, rtol=1e-3)
 
 
-def test_wrench_target_is_independent_of_root_frame_origin() -> None:
-    """Moving the root-frame origin leaves the efforts of a wrench target unchanged.
+def test_wrench_target_is_independent_of_task_frame_position() -> None:
+    """Moving the task frame without rotating it leaves the efforts of a wrench target unchanged.
 
-    The end-effector and task-frame positions shift together, while the end-effector Jacobian, the task-frame
-    orientation and the commanded wrench stay the same.
+    The wrench acts at the end-effector, so only the orientation of the task frame enters.
     """
     generator = torch.Generator().manual_seed(0)
     cfg = OperationalSpaceControllerCfg(
@@ -1136,22 +1135,14 @@ def test_wrench_target_is_independent_of_root_frame_origin() -> None:
         contact_wrench_control_axes_task=(1, 1, 1, 1, 1, 1),
     )
     jacobian_b = torch.randn(_NUM_ENVS, 6, _NUM_DOF, generator=generator)
-    ee_pose_b = torch.cat([0.4 * torch.randn(_NUM_ENVS, 3, generator=generator), _random_quat(generator)], dim=-1)
-    task_frame_pose_b = torch.cat(
-        [0.2 * torch.randn(_NUM_ENVS, 3, generator=generator), _random_quat(generator)], dim=-1
-    )
+    task_frame_quat_b = _random_quat(generator)
     command = 5.0 * torch.randn(_NUM_ENVS, 6, generator=generator)
 
     efforts = []
-    for origin_b in (torch.zeros(3), torch.tensor([0.3, -1.0, 0.5])):
-        shifted_ee_pose_b = ee_pose_b.clone()
-        shifted_task_frame_pose_b = task_frame_pose_b.clone()
-        shifted_ee_pose_b[:, :3] -= origin_b
-        shifted_task_frame_pose_b[:, :3] -= origin_b
+    for task_frame_pos_b in (torch.zeros(3), torch.tensor([0.3, -1.0, 0.5])):
+        task_frame_pose_b = torch.cat([task_frame_pos_b.expand(_NUM_ENVS, 3), task_frame_quat_b], dim=-1)
         controller = OperationalSpaceController(cfg, num_envs=_NUM_ENVS, device="cpu")
-        controller.set_command(
-            command, current_ee_pose_b=shifted_ee_pose_b, current_task_frame_pose_b=shifted_task_frame_pose_b
-        )
+        controller.set_command(command, current_task_frame_pose_b=task_frame_pose_b)
         efforts.append(controller.compute(jacobian_b=jacobian_b))
     torch.testing.assert_close(efforts[1], efforts[0], atol=1e-4, rtol=1e-4)
 

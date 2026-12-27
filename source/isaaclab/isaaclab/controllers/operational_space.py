@@ -243,8 +243,8 @@ class OperationalSpaceController:
                 non-finite) fall back to the current end-effector orientation when ``current_ee_pose_b`` is
                 provided, and to the identity orientation otherwise.
                 Relative pose: shape (``num_envs``, 6), containing delta position and rotation in axis-angle form.
-                Absolute wrench: shape (``num_envs``, 6), containing the force and torque at the end-effector,
-                expressed along the task frame axes.
+                Absolute wrench: shape (``num_envs``, 6), containing the force [N] and torque [N m] at the
+                end-effector, expressed along the task frame axes.
 
             Impedance parameters: stiffness for ``variable_kp``, or stiffness, followed by damping ratio for
             ``variable``:
