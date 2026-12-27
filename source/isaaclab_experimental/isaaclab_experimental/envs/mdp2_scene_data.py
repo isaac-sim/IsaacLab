@@ -56,7 +56,8 @@ class InteractiveSceneData:
     ``net_normal_forces_w_history`` (``wp.vec3f``, most recent first), and the air and contact times
     ``current_air_time``, ``last_air_time``, ``current_contact_time``, and ``last_contact_time``, per world and body.
     Sensors with filter objects also provide ``normal_force_matrix_w`` and ``force_matrix_w``, the normal and the
-    total (normal and friction) force (``wp.vec3f``) [N] per world, body, and filter.
+    total (normal and friction) force (``wp.vec3f``) [N] per world, body, and filter, and the history of the total
+    force, ``force_matrix_w_history`` (most recent first), per world, history step, body, and filter.
 
     Ray casters provide their position ``pos_w`` [m] per world and their hit points ``ray_hits_w`` [m] (``wp.vec3f``,
     infinite for misses) per world and ray, both in the world frame.
@@ -233,6 +234,7 @@ class InteractiveSceneData:
                 "net_normal_forces_w_history": data.net_normal_forces_w_history,
                 "normal_force_matrix_w": data.normal_force_matrix_w,
                 "force_matrix_w": data.force_matrix_w,
+                "force_matrix_w_history": data.force_matrix_w_history,
             }
             times = {
                 "current_air_time": data.current_air_time,
@@ -246,6 +248,7 @@ class InteractiveSceneData:
                 "net_normal_forces_w_history": FieldSchema(("history", "bodies"), wp.vec3f),
                 "normal_force_matrix_w": FieldSchema(("bodies", "filters"), wp.vec3f),
                 "force_matrix_w": FieldSchema(("bodies", "filters"), wp.vec3f),
+                "force_matrix_w_history": FieldSchema(("history", "bodies", "filters"), wp.vec3f),
                 **dict.fromkeys(times, FieldSchema(("bodies",))),
             }
 
