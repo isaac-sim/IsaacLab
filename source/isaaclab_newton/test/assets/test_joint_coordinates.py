@@ -89,7 +89,7 @@ class _WeakNamespace(SimpleNamespace):
 
 @pytest.mark.parametrize("ball_joint", [False, True])
 def test_joint_commands_preserve_coordinate_layout(ball_joint):
-    """DOF commands reach native coordinate targets without touching either world's free root."""
+    """Captured DOF commands reach native coordinate targets without touching either world's free root."""
     source = newton.ModelBuilder()
     base, middle, tip = [source.add_link(mass=1.0, inertia=wp.mat33(np.eye(3))) for _ in range(3)]
     add_joint = source.add_joint_ball if ball_joint else source.add_joint_revolute
@@ -132,14 +132,19 @@ def test_joint_commands_preserve_coordinate_layout(ball_joint):
     collection = SimpleNamespace(
         has_implicit_actuators=True,
         _joint_pos_target_sim=wp.array(targets, device="cpu"),
-        _joint_vel_target_sim=wp.zeros((2, num_dofs), device="cpu"),
+        _joint_vel_target_sim=wp.array(-targets, device="cpu"),
         _joint_effort_target_sim=wp.zeros((2, num_dofs), device="cpu"),
     )
     articulation = _WeakNamespace(
         data=data, _backend_manager=backend_manager, _ALL_ENV_MASK=wp.array([True, True], dtype=wp.bool, device="cpu")
     )
     actuator = NewtonActuatorControl(articulation)
-    actuator.submit_commands(collection)
+    with wp.ScopedCapture(device="cpu") as capture:
+        actuator.submit_commands(collection)
+    collection._joint_effort_target_sim.assign(targets + 1)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(control.joint_f.numpy().reshape(2, -1)[:, 6:], targets + 1)
+    np.testing.assert_array_equal(control.joint_target_qd.numpy().reshape(2, -1)[:, 6:], -targets)
     np.testing.assert_allclose(control.joint_target_q.numpy().reshape(2, -1), expected, atol=1e-6)
 
     # Effort-only commands must leave externally written position targets alone.

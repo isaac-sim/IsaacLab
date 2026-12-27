@@ -37,6 +37,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+@wp.kernel(enable_backward=False)
+def _copy_joint_commands(source: wp.array2d(dtype=wp.float32), target: wp.array2d(dtype=wp.float32)):
+    env, joint = wp.tid()
+    target[env, joint] = source[env, joint]
+
+
+def _submit_cpu_target(source: wp.array, target: wp.array) -> None:
+    if (source.is_contiguous and target.is_contiguous) or source.shape != target.shape:
+        target.assign(source)
+        return
+    wp.launch(_copy_joint_commands, dim=source.shape, inputs=[source], outputs=[target], device=source.device)
+
+
 class NewtonActuatorControl(ArticulationActuatorControl):
     """Actuator control adapter for the Newton backend."""
 
@@ -192,6 +205,15 @@ class NewtonActuatorControl(ArticulationActuatorControl):
                 backend_joint_act=data._sim_bind_joint_act,
                 device=self.device,
             )
+        elif user_effort.device.is_cpu and user_effort.device.is_capturing:
+            # CPU graph capture cannot record array copies into strided joint views.
+            _submit_cpu_target(user_effort, data._sim_bind_joint_effort)
+            if write_pos_target:
+                _submit_cpu_target(user_pos_target, data._sim_bind_joint_position_target)
+            if write_vel_target:
+                _submit_cpu_target(user_vel_target, data._sim_bind_joint_velocity_target)
+            if write_joint_act:
+                _submit_cpu_target(user_effort, data._sim_bind_joint_act)
         else:
             data._sim_bind_joint_effort.assign(user_effort)
             if write_pos_target:
