@@ -425,7 +425,7 @@ class _DummyViserViewer:
         return True
 
 
-def test_viser_reports_bound_port_when_requested_port_is_busy(monkeypatch, web_backend, capsys):
+def test_viser_reports_bound_port_when_it_differs_from_requested_port(monkeypatch, web_backend, capsys):
     monkeypatch.setattr(viser_visualizer, "NewtonViewerViser", Mock(return_value=_DummyViserViewer()))
     visualizer = viser_visualizer.ViserVisualizer(VisualizerCfg(backend=ViserBackendCfg(port=8080)))
 
