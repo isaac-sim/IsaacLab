@@ -153,3 +153,21 @@ def test_haply_constructors(mock_environment, mocker):
     # Test reset functionality
     haply.reset()
     assert haply.feedback_force == {"x": 0.0, "y": 0.0, "z": 0.0}
+
+
+def test_haply_default_orientation_is_identity(mocker) -> None:
+    """The orientation is the identity until the VerseGrip reports one."""
+    device_mod = importlib.import_module("isaaclab.devices.haply.se3_haply")
+    mocker.patch.object(device_mod, "WEBSOCKETS_AVAILABLE", True)
+
+    def connect_without_orientation(device: HaplyDevice) -> None:
+        device.cached_data["inverse3_connected"] = True
+        device.cached_data["versegrip_connected"] = True
+        device.connected = True
+
+    mocker.patch.object(HaplyDevice, "_start_websocket_thread", connect_without_orientation)
+
+    command = HaplyDevice(HaplyDeviceCfg()).advance()
+
+    # The quaternion is in (x, y, z, w) order.
+    torch.testing.assert_close(command[3:7].cpu(), torch.tensor([0.0, 0.0, 0.0, 1.0]))
