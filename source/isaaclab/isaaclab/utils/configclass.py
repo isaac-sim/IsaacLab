@@ -10,8 +10,8 @@ import inspect
 import re
 import sys
 import types
-from collections.abc import Callable, Iterable, Mapping
-from copy import deepcopy
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from copy import copy, deepcopy
 from dataclasses import MISSING, Field, dataclass, field
 from enum import Enum
 from functools import partial
@@ -209,17 +209,19 @@ def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
 
 def walk_config(
     cfg: Any,
-    path: str = "",
+    path: str | tuple = "",
     *,
     children: Callable[[Any], Iterable[tuple[Any, Any]]] = config_items,
     every_path: bool = False,
-) -> Iterable[tuple[str, Any]]:
+    child_path: Callable[[Any, Any, Any], Any] | None = None,
+) -> Iterable[tuple[Any, Any]]:
     """Yield (path, value) pairs children first, skipping references back to ancestors.
 
     Args:
         cfg: Root configuration.
         path: Path of the root.
         children: Select the fields owned by the caller.
+        child_path: Custom path for a parent path, parent object and child key.
         every_path: Follow every path to shared objects. By default each object is visited once.
 
     Returns:
@@ -227,21 +229,23 @@ def walk_config(
     """
     visited = set()
 
-    def visit(node: Any, path: str) -> Iterable[tuple[str, Any]]:
+    def visit(node: Any, path: Any) -> Iterable[tuple[Any, Any]]:
         key = id(node)
         if key in visited:
             return
         visited.add(key)
         sequence = isinstance(node, (list, tuple))
         for name, child in children(node):
-            if sequence:
-                child_path = f"{path}[{name}]"
+            if child_path is not None:
+                location = child_path(path, node, name)
+            elif sequence:
+                location = f"{path}[{name}]"
             else:
-                child_path = f"{path}.{name}" if path else str(name)
+                location = f"{path}.{name}" if path else str(name)
             if type(child) in _SCALARS:
-                yield child_path, child
+                yield location, child
             else:
-                yield from visit(child, child_path)
+                yield from visit(child, location)
         if every_path:
             visited.remove(key)
         yield path, node
@@ -270,6 +274,127 @@ def map_config_children(cfg: Any, transform: Callable[[Any, Any], Any]) -> Any:
             else:
                 setattr(cfg, name, replacement)
     return cfg
+
+
+class ConfigGraph:
+    """Index a configuration for repeated substitutions without modifying the template.
+
+    A branch is an object with named alternatives. Only active branches participate
+    in a selection. Equivalent selections share a key, including the alias topology
+    of mutable nodes. Keep the template unchanged while using this index.
+    """
+
+    def __init__(self, root: Any, alternatives: Callable[[Any], Mapping | None]):
+        """Index the template. The alternatives callback returns a mapping for a branch and None otherwise."""
+        self.root = root
+        self.branches = {}
+        self._children = {}
+        self._shapes = {}
+        self._shared = set()
+        shapes, visited = {}, {}
+
+        def index(node):
+            key = id(node)
+            if key in visited:
+                if not isinstance(node, tuple):
+                    self._shared.add(key)
+                return visited[key]
+            options = alternatives(node)
+            if options is not None:
+                visited[key] = None
+                self.branches[key] = options
+                for value in options.values():
+                    self._shapes[id(value)] = index(value)
+                return None
+            if type(node) in _SCALAR_VALUES:
+                return type(node), repr(node)
+            items = config_items(node)
+            if isinstance(node, Mapping):
+                if not isinstance(node, MutableMapping):
+                    return type(node), key
+            elif not items:
+                return type(node), key
+
+            # Back edges compare by identity. Completed nodes share a structural key.
+            visited[key] = (type(node), key)
+            fields, links = [], []
+            self._children[key] = links
+            for name, value in items:
+                shape = index(value)
+                fields.append((type(name), name, shape))
+                if shape is None or id(value) in self._children:
+                    links.append((name, value))
+            if not links and isinstance(node, tuple):
+                del self._children[key]
+            # Private state may affect validation even when it isn't selectable.
+            if hasattr(node, "__dict__"):
+                for name, value in vars(node).items():
+                    if name.startswith("_") and name not in getattr(type(node), "__dataclass_fields__", ()):
+                        fields.append((name, type(value), id(value)))
+            visited[key] = shapes.setdefault((type(node), tuple(fields)), len(shapes))
+            return visited[key]
+
+        index(root)
+        # Only branch points and aliases can change the selection key.
+        self._routes = {}
+        for key, links in reversed(self._children.items()):
+            route = [
+                (k, v) for k, v in links if id(v) in self.branches or id(v) in self._shared or id(v) in self._routes
+            ]
+            if route:
+                self._routes[key] = route
+
+    def select(self, pick: Callable[[Any, str, Mapping], Any], path: str = "") -> tuple[tuple, dict[int, Any]]:
+        """Return a structural key and substitutions chosen by pick(node, path, alternatives)."""
+        choices, seen, signature = {}, {}, []
+        active = set()
+
+        def visit(value, path):
+            key = id(value)
+            if key in self.branches:
+                if key in active:
+                    raise ValueError(f"Cyclic choice at '{path}'.")
+                active.add(key)
+                choice = choices[key] = pick(value, path, self.branches[key])
+                signature.append(self._shapes[id(choice)])
+                visit(choice, path)
+                active.remove(key)
+                return
+            if key in self._shared:
+                if key in seen:
+                    signature.append((path, seen[key]))
+                    return
+                seen[key] = path
+            for name, child in self._routes.get(key, ()):
+                visit(child, f"{path}.{name}" if path else str(name))
+
+        visit(self.root, path)
+        return tuple(signature), choices
+
+    def materialize(self, choices: Mapping[int, Any]) -> Any:
+        """Isolate mutable state once per unique selection, preserving aliases."""
+        copies = {}
+
+        def build(value):
+            while id(value) in choices:
+                value = choices[id(value)]
+            key = id(value)
+            if key not in self._children:
+                return value
+            if key in copies:
+                return copies[key]
+            if isinstance(value, tuple):
+                items = tuple(build(child) for child in value)
+                return copies.setdefault(key, items)
+            result = copies[key] = copy(value)
+            for name, child in self._children[key]:
+                if isinstance(result, (MutableMapping, list)):
+                    result[name] = build(child)
+                else:  # Also sets the fields of frozen and slotted dataclasses.
+                    object.__setattr__(result, name, build(child))
+            return result
+
+        return build(self.root)
 
 
 def validate(cfg: Any) -> Any:

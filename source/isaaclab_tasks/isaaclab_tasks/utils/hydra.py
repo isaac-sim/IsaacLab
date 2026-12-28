@@ -31,8 +31,7 @@ import ast
 import enum
 import sys
 import warnings
-from collections.abc import Collection, Mapping, MutableMapping, Sequence
-from copy import copy
+from collections.abc import Collection, Mapping, Sequence
 from itertools import product
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -53,8 +52,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
-from isaaclab.utils.configclass import config_items, map_config_children, walk_config
-from isaaclab.utils.string import ResolvableString
+from isaaclab.utils.configclass import ConfigGraph, config_items, map_config_children, walk_config
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -294,141 +292,27 @@ def _has_interpolations(cfg: object) -> bool:
     return any(isinstance(value, str) and "${" in value for _, value in walk_config(cfg))
 
 
-class PresetTree:
-    """Index a fully constructed config once, after legacy post-init overrides have run."""
-
-    def __init__(self, cfg, path=""):
-        self.root = cfg
-        self.presets = {}
-        self.children = {}
-        self.interpolated = False
-        self.alternatives = {}
-        self.shared = set()
-        self.routes = {}
-        self._visit(cfg, path, {}, set())
-        # Children precede parents. Keep only paths to a preset or a shared mutable node.
-        for key, children in self.routes.items():
-            self.routes[key] = [
-                (k, v)
-                for k, v in children
-                if isinstance(v, PresetCfg) or id(v) in self.shared or self.routes.get(id(v))
-            ]
-
-    def select(self, run):
-        """Resolve active choices without constructing a candidate environment."""
-        selection = PresetSelection([name for name in run if name is not None])
-        choices, seen, signature = {}, {}, []
-
-        def visit(value, path):
-            if isinstance(value, PresetCfg):
-                if id(value) in selection.active:
-                    raise ValueError(f"Cyclic PresetCfg chain detected at '{path}'.")
-                selection.active.add(id(value))
-                choice = selection.pick(value, path)
-                choices[id(value)] = choice
-                signature.append(self.alternatives[id(choice)])
-                visit(choice, path)
-                selection.active.remove(id(value))
-                return
-            key = id(value)
-            if key in self.shared:
-                if key in seen:
-                    signature.append((path, seen[key]))
-                    return
-                seen[key] = path
-            for field, child in self.routes.get(key, ()):
-                visit(child, f"{path}.{field}")
-
-        visit(self.root, "env")
-        for name, target in zip(run, (PresetTarget.PHYSICS, PresetTarget.RENDERER)):
-            if name and target not in selection.matches.get(name, ()):
-                raise ValueError(f"Inactive preset: {target.value}={name}")
-        # Interpolations may depend on state outside the selected branches.
-        return (run if self.interpolated else tuple(signature)), choices
-
-    def materialize(self, choices):
-        """Isolate mutable state once per unique selection, preserving aliases."""
-        copies = {}
-
-        def build(value):
-            while isinstance(value, PresetCfg):
-                value = choices[id(value)]
-            key = id(value)
-            if key not in self.children:
-                return value
-            if key in copies:
-                return copies[key]
-            if isinstance(value, tuple):
-                return tuple(build(child) for child in value)
-            result = copies[key] = copy(value)
-            for field, child in self.children[key]:
-                if isinstance(result, (MutableMapping, list)):
-                    result[field] = build(child)
-                else:  # Also sets the fields of frozen and slotted dataclasses.
-                    object.__setattr__(result, field, build(child))
-            return result
-
-        return build(self.root)
-
-    def _visit(self, cfg, path, shapes, active):
-        """Intern each static subtree once. Nested selectors contribute their own choices at resolution."""
-        if path is None and not isinstance(cfg, (dict, list, tuple, str, int, float)):
-            return type(cfg), id(cfg)
-        if id(cfg) in active:
-            self.shared.add(id(cfg))
-            return type(cfg), id(cfg)
-        if isinstance(cfg, PresetCfg):
-            active.add(id(cfg))
-            choices = self.presets[path] = _preset_fields(cfg)
-            for alternative in choices.values():
-                self.alternatives[id(alternative)] = self._visit(alternative, path, shapes, active)
-            active.remove(id(cfg))
-            return PresetCfg
-        if isinstance(cfg, str):
-            self.interpolated |= "${" in cfg
-        items = config_items(cfg)
-        if isinstance(cfg, Mapping):
-            # Read-only mappings expose keys that need not correspond to writable config fields.
-            if not isinstance(cfg, MutableMapping):
-                return type(cfg), id(cfg)
-        elif not items:
-            # Never infer equivalence from the printed form of an opaque object.
-            if type(cfg) in (str, int, bool, float, ResolvableString):
-                return type(cfg), repr(cfg)
-            return type(cfg), id(cfg)
-
-        if path is None and id(cfg) in self.children:
-            return type(cfg), id(cfg)
-        if id(cfg) in self.children and not isinstance(cfg, tuple):
-            self.shared.add(id(cfg))
-        active.add(id(cfg))
-        fields, children, declared = [], [], set()
-        self.children[id(cfg)] = children
-        for key, value in items:
-            child_path = f"{path}.{key}" if path else str(key)
-            shape = self._visit(value, child_path if path is not None else None, shapes, active)
-            fields.append((type(key), key, shape))
-            declared.add(key)
-            if shape is PresetCfg or id(value) in self.children:
-                children.append((key, value))
-        if children:
-            self.routes[id(cfg)] = children
-        elif isinstance(cfg, tuple):
-            del self.children[id(cfg)]
-        # Undeclared private attributes can affect validation but never declare selectable paths.
-        if hasattr(cfg, "__dict__"):
-            fields.extend(
-                (k, self._visit(v, None, shapes, active))
-                for k, v in vars(cfg).items()
-                if k.startswith("_") and k not in declared
-            )
-        active.remove(id(cfg))
-        return shapes.setdefault((type(cfg), tuple(fields)), len(shapes))
-
-
 def collect_presets(cfg, path: str = "") -> dict:
     """Map dotted config paths to preset alternatives, including inactive branches."""
-    return PresetTree(cfg, path).presets
+    branches = {}
+
+    def children(node):
+        if isinstance(node, PresetCfg):
+            if id(node) not in branches:
+                branches[id(node)] = _preset_fields(node)
+            return branches[id(node)].items()
+        return config_items(node)
+
+    def child_path(path, node, key):
+        if isinstance(node, PresetCfg):
+            return path
+        return f"{path}.{key}" if path else str(key)
+
+    groups = {}
+    for location, node in walk_config(cfg, path, children=children, child_path=child_path, every_path=True):
+        if isinstance(node, PresetCfg):
+            groups.setdefault(location, {}).update(branches[id(node)])
+    return groups
 
 
 # ============================================================================
@@ -448,8 +332,7 @@ class PresetSelection:
         self.used = set()
         self.active = set()
 
-    def pick(self, preset_obj, path):
-        fields = _preset_fields(preset_obj)
+    def pick(self, preset_obj, path, fields):
         field_names = fields.keys()
 
         def explicit(name):
@@ -515,7 +398,7 @@ class PresetSelection:
                     f"Cyclic PresetCfg chain detected at '{path}': {type(value).__name__} was already visited."
                 )
             seen.add(id(value))
-            value = self.pick(value, path)
+            value = self.pick(value, path, _preset_fields(value))
         if id(value) in self.active:
             return value
         self.active.add(id(value))
@@ -839,7 +722,7 @@ def setup_preset_cli(
         task_parser.add_argument("--task")
         task_args, _ = task_parser.parse_known_args(args_to_parse)
         if task_args.task:
-            _, variants = _task_presets(task_args.task)
+            variants = _task_presets(task_args.task)
     if parser.formatter_class is argparse.HelpFormatter:
         parser.formatter_class = argparse.RawDescriptionHelpFormatter
     description = ["Select named PresetCfg alternatives via Hydra-style overrides (key=value, no leading dashes):"]
@@ -922,20 +805,23 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
         from every list because it is implicit, not a user-selectable name.
     """
     try:
-        _, variants = _task_presets(task_name)
-        return variants
+        return _task_presets(task_name)
     except Exception:
         return None
 
 
-def _task_presets(task_name: str) -> tuple[PresetTree, dict[PresetTarget, list[str]]]:
-    """Index the registered template and group its alternatives, including inactive branches."""
+def _task_presets(task_name: str) -> dict[PresetTarget, list[str]]:
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
-    tree = PresetTree(load_cfg_from_registry(task_name, "env_cfg_entry_point"))
+    cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    return _preset_targets(collect_presets(cfg).values())
+
+
+def _preset_targets(groups):
+    """Group the alternatives by selector type, including inactive branches."""
     typed_targets = [t for t in PresetTarget if t.base_classes]
     result: dict[PresetTarget, set[str]] = {target: set() for target in PresetTarget}
-    for path_dict in tree.presets.values():
+    for path_dict in groups:
         families = {target for target in typed_targets if any(target.matches(cfg) for cfg in path_dict.values())}
         for name, cfg in path_dict.items():
             if name == "default":
@@ -951,7 +837,7 @@ def _task_presets(task_name: str) -> tuple[PresetTree, dict[PresetTarget, list[s
         result[PresetTarget.VISUALIZER].update(
             spelling.get(name, name) for name in _preset_fields(MultiBackendVisualizerCfg()) if name != "default"
         )
-    return tree, {target: sorted(names) for target, names in result.items()}
+    return {target: sorted(names) for target, names in result.items()}
 
 
 _SELECTORS = ("physics", "renderer", "presets")
@@ -999,10 +885,25 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
         first run is the one the task uses when no names are passed, unless that run cannot launch.
         ``None`` if the task's env config cannot be loaded.
     """
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+
     try:
-        tree, preset_map = _task_presets(task_name)
+        cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
     except Exception:
         return None
+
+    interpolated = False
+
+    def alternatives(node):
+        nonlocal interpolated
+        if isinstance(node, PresetCfg):
+            return _preset_fields(node)
+        if isinstance(node, str) and "${" in node:
+            interpolated = True
+        return None
+
+    graph = ConfigGraph(cfg, alternatives)
+    preset_map = _preset_targets(graph.branches.values())
     physics, renderers = preset_map[PresetTarget.PHYSICS], preset_map[PresetTarget.RENDERER]
     domains = [name for name in preset_map[PresetTarget.DOMAIN] if name not in physics and name not in renderers]
     candidates = product([None, *physics], [None, *renderers], [None, *domains])
@@ -1011,12 +912,21 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
     outcomes = {}
     for run in candidates:
         try:
-            selection, choices = tree.select(run)
+            selector = PresetSelection([name for name in run if name is not None])
+            selection, choices = graph.select(selector.pick, "env")
+            if any(
+                name and target not in selector.matches.get(name, ())
+                for name, target in zip(run, (PresetTarget.PHYSICS, PresetTarget.RENDERER))
+            ):
+                continue
+            if interpolated:
+                # Interpolations may depend on state outside the selected branches.
+                selection = run
             fresh = selection not in outcomes
             if fresh:
                 outcomes[selection] = None
-                env_cfg = tree.materialize(choices)
-                if tree.interpolated and _has_interpolations(env_cfg):
+                env_cfg = graph.materialize(choices)
+                if interpolated and _has_interpolations(env_cfg):
                     env_cfg, _, _ = _compose_hydra(task_name, env_cfg, None, [])
                 replace_strings_with_env_cfg_spaces(env_cfg)
                 validate(env_cfg)
