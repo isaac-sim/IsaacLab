@@ -156,5 +156,5 @@ def run_microbenchmark_cli(args: list[str] | None = None) -> int:
         command = factory.build_command(physics, parsed.component, passthrough)
     except ValueError as exc:
         parser.error(str(exc))
-    run_python_command(command.script, command.args, check=True)
+    run_python_command(command.script, command.args)
     return 0
