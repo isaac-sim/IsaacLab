@@ -3177,63 +3177,48 @@ def test_converted_differential_ik_matches_mdp1():
     limits = torch.tensor([-1.0, 1.0], device=DEVICE).expand(worlds, joints, 2).clone()
     limits[:, selected[-1]] = torch.tensor([-torch.inf, torch.inf], device=DEVICE)
     target = torch.full_like(q, 42.0)
+    fields = {
+        "root_link_pose_w": (root_pose, mdp2.FieldSchema(dtype=wp.transformf)),
+        "body_link_pose_w": (body_pose, mdp2.FieldSchema(("bodies",), wp.transformf)),
+        "joint_pos": (q, mdp2.FieldSchema(("joints",))),
+        "soft_joint_pos_limits": (limits, mdp2.FieldSchema(("joints",), wp.vec2f)),
+        "joint_pos_target": (target, mdp2.FieldSchema(("joints",), writable=True)),
+    }
 
-    class IKScene:
-        """A fixed-base articulation with a transformed tool and a subset of controlled joints."""
-
-        schema = mdp2.SceneSchema(
-            num_worlds=worlds,
-            step_dt=0.02,
-            entities={
+    arrays = {name: ProxyArray(wp.from_torch(value, dtype=spec.dtype)) for name, (value, spec) in fields.items()}
+    articulation = SimpleNamespace(
+        is_fixed_base=True,
+        num_base_dofs=0,
+        data=SimpleNamespace(body_link_jacobian_w=ProxyArray(wp.from_torch(jacobian_w))),
+    )
+    scene = SimpleNamespace(
+        schema=mdp2.SceneSchema(
+            worlds,
+            0.02,
+            {
                 "robot": mdp2.EntitySchema(
-                    names={
+                    {
                         "joints": tuple(f"joint_{i}" if i in selected else "other" for i in range(joints)),
                         "bodies": ("base", "hand"),
                     },
-                    fields={
-                        "root_link_pose_w": mdp2.FieldSchema(dtype=wp.transformf),
-                        "body_link_pose_w": mdp2.FieldSchema(("bodies",), wp.transformf),
-                        "joint_pos": mdp2.FieldSchema(("joints",)),
-                        "soft_joint_pos_limits": mdp2.FieldSchema(("joints",), wp.vec2f),
-                        "joint_pos_target": mdp2.FieldSchema(("joints",), writable=True),
-                    },
+                    {name: spec for name, (_, spec) in fields.items()},
                 )
             },
-        )
-
-        def __init__(self):
-            self.articulation = SimpleNamespace(
-                is_fixed_base=True,
-                num_base_dofs=0,
-                data=SimpleNamespace(body_link_jacobian_w=ProxyArray(wp.from_torch(jacobian_w))),
-            )
-            self.fields = {
-                "root_link_pose_w": ProxyArray(wp.from_torch(root_pose, dtype=wp.transformf)),
-                "body_link_pose_w": ProxyArray(wp.from_torch(body_pose, dtype=wp.transformf)),
-                "joint_pos": ProxyArray(wp.from_torch(q)),
-                "soft_joint_pos_limits": ProxyArray(wp.from_torch(limits, dtype=wp.vec2f)),
-                "joint_pos_target": ProxyArray(wp.from_torch(target)),
-            }
-
-        def data(self, _entity, field):
-            return self.fields[field]
-
-        def entity(self, _name):
-            return self.articulation
-
-    scene = IKScene()
+        ),
+        data=lambda _entity, field: arrays[field],
+        entity=lambda _name: articulation,
+    )
+    body_offset = DifferentialInverseKinematicsActionCfg.OffsetCfg(
+        pos=tuple(offset_pos[0].tolist()), rot=tuple(offset_rot[0].tolist())
+    )
     for method, gains in (
         ("dls", {"lambda_val": 0.15}),
         ("pinv", {"k_val": 0.7}),
         ("svd", {"k_val": 0.8, "min_singular_value": 0.65}),
         ("trans", {"k_val": 0.6}),
         ("adaptive_dls", {"lambda_min": 0.1, "lambda_max": 0.35, "sigma_thresh": 1.2}),
-        ("adaptive_dls", {"lambda_min": 0.15, "lambda_max": 0.15}),
     ):
-        cases = (("pose", True), ("pose", False), ("position", method != "trans"))
-        if method == "adaptive_dls" and gains["lambda_min"] == gains["lambda_max"]:
-            cases = (("position", True),)
-        for command_type, relative in cases:
+        for command_type, relative in (("pose", True), ("pose", False), ("position", True)):
             avoidance = method == "dls" and command_type == "pose" and relative
             legacy = DifferentialIKControllerCfg(
                 command_type=command_type,
@@ -3249,23 +3234,22 @@ def test_converted_differential_ik_matches_mdp1():
             if width == 7:
                 actions[0, 3:] = -2.0 * math_utils.normalize(tool_rot[0] + 0.15 * sample(4))
                 actions[1, 3:] = 0.0  # The absolute command falls back to the current orientation.
+            elif width == 6:
+                actions[1, 3:] = 0.0
             scale = (0.5, 0.8, 1.3) + (0.75,) * (width - 3)
             offset = (0.15, -0.12, 0.08) + (0.0,) * (width - 3)
             clip = {"pos_.*": (-0.17, 0.19)}
+            command = actions * actions.new_tensor(scale) + actions.new_tensor(offset)
+            command[:, :3].clamp_(*clip["pos_.*"])
             if width == 6:
                 clip["rot_.*"] = (-0.22, 0.25)
-            command = actions * actions.new_tensor(scale) + actions.new_tensor(offset)
-            command[:, :3].clamp_(-0.17, 0.19)
-            if width == 6:
-                command[:, 3:].clamp_(-0.22, 0.25)
+                command[:, 3:].clamp_(*clip["rot_.*"])
 
             cfg = DifferentialInverseKinematicsActionCfg(
                 asset_name="robot",
                 joint_names=["joint_.*"],
                 body_name="hand",
-                body_offset=DifferentialInverseKinematicsActionCfg.OffsetCfg(
-                    pos=tuple(offset_pos[0].tolist()), rot=tuple(offset_rot[0].tolist())
-                ),
+                body_offset=body_offset,
                 controller=legacy,
                 scale=scale,
                 offset=offset,

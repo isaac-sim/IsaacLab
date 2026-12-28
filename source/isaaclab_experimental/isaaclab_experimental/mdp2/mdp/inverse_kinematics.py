@@ -116,19 +116,13 @@ def differential_ik_from_cfg(cfg: DifferentialInverseKinematicsActionCfg) -> Act
     from isaaclab.controllers import DifferentialIKController
     from isaaclab.envs.mdp.actions.task_space_actions import DifferentialInverseKinematicsAction
 
-    for configured, stock in (
-        (cfg.class_type, DifferentialInverseKinematicsAction),
-        (cfg.controller.class_type, DifferentialIKController),
-    ):
-        message = f"Differential IK conversion requires the stock {stock.__name__} class type."
-        try:
-            resolved = string_to_callable(configured) if isinstance(configured, str) else configured
-        except (AttributeError, ImportError, ValueError) as exc:
-            raise ValueError(message) from exc
-        if resolved is not stock:
-            raise ValueError(message)
-
     legacy = cfg.controller
+    action_type, controller_type = (
+        string_to_callable(value) if isinstance(value, str) else value for value in (cfg.class_type, legacy.class_type)
+    )
+    if action_type is not DifferentialInverseKinematicsAction or controller_type is not DifferentialIKController:
+        raise ValueError("Differential IK conversion requires the stock MDP1 action and controller class types.")
+
     params = legacy.ik_params
     damping = None
     match legacy.ik_method:
@@ -142,16 +136,12 @@ def differential_ik_from_cfg(cfg: DifferentialInverseKinematicsActionCfg) -> Act
         case "trans":
             method = {"ik_method": "transpose"}
         case "adaptive_dls":
-            if params["lambda_min"] == params["lambda_max"]:
-                method = {"ik_method": "damped_least_squares"}
-                damping = params["lambda_min"]
-            else:
-                method = {
-                    "ik_method": "adaptive_damping",
-                    "adaptive_damping_min": params["lambda_min"],
-                    "adaptive_damping_max": params["lambda_max"],
-                    "adaptive_damping_threshold": params["sigma_thresh"],
-                }
+            method = {
+                "ik_method": "adaptive_damping",
+                "adaptive_damping_min": params["lambda_min"],
+                "adaptive_damping_max": params["lambda_max"],
+                "adaptive_damping_threshold": params["sigma_thresh"],
+            }
         case _:
             raise ValueError(f"Unsupported differential IK method: {legacy.ik_method!r}.")
 
@@ -261,7 +251,7 @@ class _DifferentialIK:
         self.solver = controller_instance.newton_controller
         self.ports, self.out = self.solver.input(), self.solver.output()
         self.ports.desired_tool_pose_world = wp.from_torch(ctx.state["target"], dtype=wp.transformf)
-        self.dt = wp.full(1, ctx.scene_data.sim.get_physics_dt() if dt is None else dt, dtype=wp.float32, device=device)
+        self.dt = ctx.scene_data.sim.get_physics_dt() if dt is None else dt
         self.body_offset = wp.transformf(*body_offset)
         self.use_relative_mode = use_relative_mode
         self.clip_to_soft_joint_limits = clip_to_soft_joint_limits
@@ -301,27 +291,19 @@ def _apply_differential_ik(
     cache: dict,
 ) -> None:
     ik: _DifferentialIK = cache["ik"]
-    if isinstance(action, torch.Tensor):
-        action, joint_ids, body_ids, joint_pos, joint_pos_target, episode_length, last_step = map(
-            wp.from_torch, (action, joint_ids, body_ids, joint_pos, joint_pos_target, episode_length, last_step)
-        )
-        root_pose = wp.from_torch(root_pose, dtype=wp.transformf)
-        body_poses = wp.from_torch(body_poses, dtype=wp.transformf)
-        limits = wp.from_torch(limits, dtype=wp.vec2f)
-        mask = wp.from_torch(mask) if mask is not None else None
-
+    action, joint_ids, mask = _as_warp(action), _as_warp(joint_ids), _as_warp(mask)
     worlds, device = action.shape[0], action.device
     ports = ik.ports
     wp.launch(
         _update_ik_frame,
         dim=(worlds, joint_ids.shape[0]),
         inputs=[
-            root_pose,
-            body_poses,
-            joint_pos,
+            _as_warp(root_pose, wp.transformf),
+            _as_warp(body_poses, wp.transformf),
+            _as_warp(joint_pos),
             robot.data.body_link_jacobian_w.warp,
             joint_ids,
-            body_ids,
+            _as_warp(body_ids),
             ik.jacobian_body_offset,
             ik.num_base_dofs,
             ik.body_offset,
@@ -337,15 +319,15 @@ def _apply_differential_ik(
             ik.command_parameters,
             ik.use_relative_mode,
             ports.tool_pose_world,
-            episode_length,
-            last_step,
+            _as_warp(episode_length),
+            _as_warp(last_step),
             mask,
         ],
         outputs=[ports.desired_tool_pose_world],
         device=device,
     )
     ik.solver.step(inputs=ports, outputs=ik.out, dt=ik.dt)
-    wp.launch_tiled(
+    wp.launch(
         _write_ik_joints,
         dim=worlds,
         inputs=[
@@ -353,14 +335,17 @@ def _apply_differential_ik(
             ports.tool_pose_world,
             ports.joint_q,
             ik.out.joint_q_target,
-            limits,
+            _as_warp(limits, wp.vec2f),
             ik.clip_to_soft_joint_limits,
             mask,
         ],
-        outputs=[joint_pos_target],
-        block_dim=32,
+        outputs=[_as_warp(joint_pos_target)],
         device=device,
     )
+
+
+def _as_warp(value: wp.array | torch.Tensor | None, dtype: type | None = None) -> wp.array | None:
+    return wp.from_torch(value, dtype=dtype) if isinstance(value, torch.Tensor) else value
 
 
 """Differential IK kernels."""
@@ -422,6 +407,7 @@ def _latch_ik_target(
     for column in range(action.shape[1]):
         settings = parameters[column]
         value = action[world, column] * settings[0] + settings[1]
+        # Clamping NaN would turn it into a bound and move the arm.
         command[column] = value if wp.isnan(value) else wp.clamp(value, settings[2], settings[3])
 
     current = tool_pose[world]
@@ -431,10 +417,7 @@ def _latch_ik_target(
         position += wp.transform_get_translation(current)
     if action.shape[1] == 6:
         rotation = wp.vec3f(command[3], command[4], command[5])
-        angle = wp.length(rotation)
-        delta = wp.quatf(0.5 * rotation, 1.0)
-        if angle > 1.0e-6:
-            delta = wp.quat_from_axis_angle(rotation / angle, angle)
+        delta = wp.quat_from_axis_angle(wp.normalize(rotation), wp.length(rotation))
         orientation = delta * orientation
     elif action.shape[1] == 7:
         absolute = wp.quatf(command[3], command[4], command[5], command[6])
@@ -457,23 +440,21 @@ def _write_ik_joints(
     mask: wp.array(dtype=bool),
     joint_pos_target: wp.array2d(dtype=float),
 ):
-    world, lane = wp.tid()
+    world = wp.tid()
     if mask and not mask[world]:
         return
 
     count = joint_ids.shape[0]
     start = world * count
-    failed = int(0)
-    for slot in range(lane, count, wp.block_dim()):
+    hold = wp.length(wp.transform_get_rotation(tool_pose[world])) == 0.0
+    for slot in range(count):
         if not wp.isfinite(solved_q[start + slot]):
-            failed = 1
-    # A failed solve holds every joint of the world.
-    invalid = wp.tile_max(wp.tile(failed))
-    hold = invalid[0] != 0 or wp.length(wp.transform_get_rotation(tool_pose[world])) == 0.0
-    for slot in range(lane, count, wp.block_dim()):
+            hold = True
+            break
+    for slot in range(count):
         joint = joint_ids[slot]
         value = joint_q[start + slot] if hold else solved_q[start + slot]
-        if should_clamp and not wp.isnan(value):
+        if should_clamp:
             bounds = limits[world, joint]
             value = wp.clamp(value, bounds[0], bounds[1])
         joint_pos_target[world, joint] = value
