@@ -370,16 +370,18 @@ def _init_pink(ctx: TermContext, *, cfg: PinkInverseKinematicsActionCfg, action_
     scene_data = ctx.scene_data
     if not isinstance(scene_data, InteractiveSceneData):
         raise TypeError("Pink IK needs an interactive scene with an articulation.")
-    if cfg.enable_gravity_compensation and "joint_effort_target" not in ctx.outputs:
-        raise ValueError("Pink IK with gravity compensation requires a joint_effort_target output.")
+    robot_name = ctx.selectors["joint_pos_target"].entity
+    if cfg.enable_gravity_compensation and (
+        "joint_effort_target" not in ctx.outputs or ctx.selectors["joint_effort_target"].entity != robot_name
+    ):
+        raise ValueError("Pink IK with gravity compensation requires a joint_effort_target output of the same entity.")
     # Pink and its robot-specific subclasses consume this subset of the environment. They resolve
     # joint names into their config, so give each instance its own copy.
     env = SimpleNamespace(
         scene=scene_data.scene, sim=scene_data.sim, device=scene_data.scene.device, num_envs=ctx.num_worlds
     )
     bound_cfg = clone(cfg)
-    bound_cfg.asset_name = ctx.selectors["joint_pos_target"].entity
-    bound_cfg.controller.articulation_name = bound_cfg.asset_name
+    bound_cfg.asset_name = bound_cfg.controller.articulation_name = robot_name
     controller = instantiate(bound_cfg, env)
     if controller.action_dim != action_dim:
         raise ValueError(
