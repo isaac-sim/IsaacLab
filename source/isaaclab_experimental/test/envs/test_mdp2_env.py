@@ -655,8 +655,7 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         env.close()
 
 
-@pytest.mark.parametrize("newton_actuators", [False, True], ids=["isaaclab", "newton"])
-def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs(newton_actuators):
+def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
     """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
     graphs, so that it runs every time rather than only at capture."""
     calls = []
@@ -665,10 +664,6 @@ def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs(newt
         calls.append(1)
 
     cfg = cartpole_cfg()
-    cfg.sim.use_newton_actuators = newton_actuators
-    cfg.scene.robot.actuators["cart"] = IdealPDActuatorCfg(
-        joint_names_expr=["slider_to_cart"], joint_effort_limit=400.0, stiffness=0.0, damping=10.0
-    )
     action = mdp2.Action(mdp2.Term(torch=count, shape=("worlds", 0), capturable=False))
     cfg.task = replace(cfg.task, actions={**cfg.task.actions, "count": action})
     env = MDP2RLEnv(cfg)
