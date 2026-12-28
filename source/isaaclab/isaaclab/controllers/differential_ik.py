@@ -85,8 +85,7 @@ class DifferentialIKController:
             self._orientation_weight = torch.tensor(weight_tuple, device=self._device)
 
         # optional joint position limits for null-space joint-limit avoidance (set externally)
-        self._joint_pos_lower = None
-        self._joint_pos_upper = None
+        self._joint_pos_center = None
         # identity quaternion (x, y, z, w), the last-resort fallback for a degenerate command
         self._identity_quat = torch.tensor([0.0, 0.0, 0.0, 1.0], device=self._device).repeat(self.num_envs, 1)
 
@@ -186,8 +185,14 @@ class DifferentialIKController:
             lower: Lower joint-position limits [m or rad, depending on joint type] in shape (num_joints,).
             upper: Upper joint-position limits [m or rad, depending on joint type] in shape (num_joints,).
         """
-        self._joint_pos_lower = lower.to(self._device, torch.float32)
-        self._joint_pos_upper = upper.to(self._device, torch.float32)
+        lower = lower.to(self._device, torch.float32)
+        upper = upper.to(self._device, torch.float32)
+        bounded = torch.isfinite(lower) & torch.isfinite(upper)
+        # Center-seeking requires two finite bounds; an infinite range disables centering otherwise.
+        lower = torch.where(bounded, lower, 0.0)
+        upper = torch.where(bounded, upper, 0.0)
+        self._joint_pos_center = 0.5 * lower + 0.5 * upper
+        self._joint_pos_half_range = torch.where(bounded, 0.5 * upper - 0.5 * lower, torch.inf)
 
     def compute(
         self, ee_pos: torch.Tensor, ee_quat: torch.Tensor, jacobian: torch.Tensor, joint_pos: torch.Tensor
@@ -213,6 +218,8 @@ class DifferentialIKController:
         delta_joint_pos = self._compute_delta_joint_pos(delta_pose=task_error, jacobian=task_jacobian)
         # add an optional null-space joint-limit-avoidance bias (a no-op when joint_limit_avoidance_gain == 0)
         delta_joint_pos = delta_joint_pos + self._joint_limit_avoidance(joint_pos, task_jacobian)
+        # an environment whose solve failed holds its current joints
+        delta_joint_pos = torch.where(torch.isfinite(delta_joint_pos).all(dim=-1, keepdim=True), delta_joint_pos, 0.0)
         # return the desired joint positions
         return joint_pos + delta_joint_pos
 
@@ -251,7 +258,10 @@ class DifferentialIKController:
             delta_joint_pos = params["k_val"] * jacobian_T @ delta_pose
         elif self.cfg.ik_method == "dls":  # damped least squares
             lambda_matrix = (params["lambda_val"] ** 2) * torch.eye(n=jacobian.shape[1], device=self._device)
-            delta_joint_pos = jacobian_T @ torch.inverse(jacobian @ jacobian_T + lambda_matrix) @ delta_pose
+            # large Jacobian entries can swamp the damping in float32 and make the system singular; solve_ex
+            # leaves that environment's step to the hold in compute() instead of raising for the whole batch
+            system = jacobian @ jacobian_T + lambda_matrix
+            delta_joint_pos = jacobian_T @ torch.linalg.solve_ex(system, delta_pose, check_errors=False).result
         elif self.cfg.ik_method == "adaptive_dls":  # manipulability-aware damped least squares
             lambda_min, lambda_max = params["lambda_min"], params["lambda_max"]
             # per-environment squared damping: lambda_min^2 away from singularities, ramping
@@ -262,7 +272,8 @@ class DifferentialIKController:
             ratio = (sigma_min / params["sigma_thresh"]).clamp(max=1.0)
             lambda_sq = lambda_min**2 + (1.0 - ratio**2) * (lambda_max**2 - lambda_min**2)  # (N,)
             lambda_matrix = lambda_sq.view(-1, 1, 1) * torch.eye(n=jacobian.shape[1], device=self._device)
-            delta_joint_pos = jacobian_T @ torch.linalg.solve(jacobian @ jacobian_T + lambda_matrix, delta_pose)
+            system = jacobian @ jacobian_T + lambda_matrix
+            delta_joint_pos = jacobian_T @ torch.linalg.solve_ex(system, delta_pose, check_errors=False).result
         else:
             raise ValueError(f"Unsupported inverse-kinematics method: {self.cfg.ik_method}")
 
@@ -307,7 +318,8 @@ class DifferentialIKController:
         :attr:`~isaaclab.controllers.differential_ik_cfg.DifferentialIKControllerCfg.joint_limit_avoidance_margin`
         of a limit) into the null space of the position (linear) task rows, so it never perturbs
         the commanded end-effector position. Returns zeros when disabled (``joint_limit_avoidance_gain == 0``) or
-        before joint limits are provided via :meth:`set_joint_pos_limits`.
+        before joint limits are provided via :meth:`set_joint_pos_limits`. Joints with a non-finite lower or upper
+        limit get no direct centering term (they can still move through the projected corrections of other joints).
 
         Args:
             joint_pos: Current joint positions in shape (N, num_joints).
@@ -317,13 +329,12 @@ class DifferentialIKController:
         Returns:
             The joint-space correction in shape (N, num_joints).
         """
-        if self.cfg.joint_limit_avoidance_gain <= 0.0 or self._joint_pos_lower is None:
+        if self.cfg.joint_limit_avoidance_gain <= 0.0 or self._joint_pos_center is None:
             return torch.zeros_like(joint_pos)
-        lower, upper = self._joint_pos_lower, self._joint_pos_upper
-        q_mid = 0.5 * (lower + upper)
-        dist = torch.minimum(joint_pos - lower, upper - joint_pos)  # margin to nearest limit
+        offset = joint_pos - self._joint_pos_center
+        dist = self._joint_pos_half_range - offset.abs()  # margin to nearest limit
         activation = 1.0 - (dist / self.cfg.joint_limit_avoidance_margin).clamp(0.0, 1.0)  # 1 at the limit, 0 mid-range
-        dq_center = -self.cfg.joint_limit_avoidance_gain * activation * (joint_pos - q_mid)  # toward the joint center
+        dq_center = -self.cfg.joint_limit_avoidance_gain * activation * offset  # toward the joint center
         j_pos = task_jacobian[:, :3, :]
         j_pos_pinv = torch.linalg.pinv(j_pos)
         num_joints = task_jacobian.shape[2]

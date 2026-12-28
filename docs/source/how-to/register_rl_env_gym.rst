@@ -82,7 +82,7 @@ call for the cartpole environment in the ``isaaclab_tasks.core.cartpole`` sub-pa
 
 .. literalinclude:: ../../../source/isaaclab_tasks/isaaclab_tasks/core/cartpole/__init__.py
    :language: python
-   :lines: 14-16,61-75
+   :lines: 13-15,54-70
    :emphasize-lines: 5, 6, 9
 
 The ``id`` argument is the name of the environment. As a convention, we name all the environments
@@ -117,7 +117,7 @@ As an example, the following shows the registration call for the cartpole enviro
 
 .. literalinclude:: ../../../source/isaaclab_tasks/isaaclab_tasks/core/cartpole/__init__.py
    :language: python
-   :lines: 14-16,32-43
+   :lines: 13-15,21-34
    :emphasize-lines: 5, 6, 9
 
 
@@ -157,7 +157,7 @@ Now that we have gone through the code, let's run the script and see the result:
 
       .. code-block:: bash
 
-         uv run python scripts/environments/random_agent.py --task Isaac-Cartpole --num_envs 32 --viz kit
+         uv run python scripts/environments/random_agent.py --task Isaac-Cartpole --num_envs 32 --viz newton
 
 
 This should open a stage with everything similar to the :ref:`tutorial-create-manager-rl-env` tutorial.
@@ -178,7 +178,7 @@ In addition, you can also change the simulation device from GPU to CPU by settin
 
       .. code-block:: bash
 
-         uv run python scripts/environments/random_agent.py --task Isaac-Cartpole --num_envs 32 --device cpu --viz kit
+         uv run python scripts/environments/random_agent.py --task Isaac-Cartpole --num_envs 32 --device cpu --viz newton
 
 With the ``--device cpu`` flag, the simulation will run on the CPU. This is useful for debugging the simulation.
 However, the simulation will run much slower than on the GPU.

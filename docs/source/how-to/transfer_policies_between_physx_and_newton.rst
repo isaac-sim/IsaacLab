@@ -26,7 +26,7 @@ Task readiness and checkpoint compatibility
 -------------------------------------------
 
 The same registered task should describe the same Markov decision process (MDP) in both physics
-engines. Selecting ``physics=isaacsim_physx`` or ``physics=newton_mjwarp`` resolves a backend alternative
+engines. Selecting ``physics=ovphysx`` or ``physics=newton_mjwarp`` resolves a backend alternative
 through :class:`~isaaclab_tasks.utils.PresetCfg`. Use that mechanism for intentional
 backend-specific physics, asset, and control configuration. A physics preset should not silently
 change policy-facing action, observation, reward, termination, command, or reset terms. If a
@@ -218,7 +218,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 
 .. code-block:: bash
 
-   uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=isaacsim_physx \
+   uv run isaaclab train --rl_library rsl_rl --task TRAIN_TASK physics=ovphysx \
        env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 
 **PP: reproduce source baseline in PhysX**
@@ -226,7 +226,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=isaacsim_physx \
+       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=ovphysx \
        env.scene.robot.joint_ordering=physx env.scene.robot.body_ordering=physx
 
 **PN: deploy PhysX checkpoint in Newton**
@@ -255,7 +255,7 @@ The exact entry point can vary by RL library. With the unified Isaac Lab entry p
 .. code-block:: bash
 
    uv run isaaclab play --rl_library rsl_rl --task PLAY_TASK \
-       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=isaacsim_physx \
+       --checkpoint logs/rsl_rl/EXPERIMENT_DIRECTORY/RUN_DIRECTORY/model_ITERATION.pt physics=ovphysx \
        env.scene.robot.joint_ordering=mjwarp env.scene.robot.body_ordering=mjwarp
 
 Drop the two ordering overrides when the task's joint and body order already agrees across
@@ -266,7 +266,8 @@ differ from ``physx``. To replay it, record ``joint_names`` and ``body_names`` f
 without an ordering, using the same asset and Isaac Sim version, and set them as explicit
 ``joint_ordering`` and ``body_ordering`` lists. The lists must match the target backend's names
 exactly, so assets whose backends name joints or bodies differently, such as Humanoid-AMP's
-multi-axis joints, or that repeat a body name on Newton, cannot be replayed this way.
+multi-axis joints, cannot be replayed using those short names alone. For repeated body names,
+record and replay ``body_paths`` instead.
 
 
 Validated transfer examples
@@ -288,7 +289,7 @@ generic commands above.
      - No ordering override needed; joint and body order is identical in both backends. The
        ``play`` entry point applies ``play_mode`` overrides automatically.
    * - ``Isaac-Velocity-Rough-G1``
-     - ``g1_rough``
+     - ``g1_rough_teacher``
      - Branched topology: set the ordering overrides shown in the generic commands above.
    * - ``Isaac-Velocity-Rough-AnymalD``
      - ``anymal_d_rough``
@@ -410,7 +411,7 @@ Once initialized, the articulation and its
 
     * - Surface
       - Ordering contract
-    * - ``joint_names`` and ``body_names``
+    * - ``joint_names``, ``body_names``, and ``body_paths``
       - Public order
     * - :class:`~isaaclab.assets.ArticulationData` joint and body properties
       - Public order

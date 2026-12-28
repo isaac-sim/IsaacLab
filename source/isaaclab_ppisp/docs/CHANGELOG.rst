@@ -3,6 +3,33 @@ Changelog
 
 .. towncrier release notes start
 
+0.4.1 (2026-12-16)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_ppisp.PpispProcessor` to require neutral camera exposure on every renderer, not only
+  OVRTX, since Newton renderers now apply the camera's exposure to scene lights.
+
+
+0.4.0 (2026-12-03)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``PpispProcessor`` and ``PpispProcessorCfg``, which apply PPISP as a camera tensor processor. With Isaac
+  RTX and OVRTX they require ``CameraCfg.exposure = ExposureCfg(mode="neutral")`` and raise an error otherwise,
+  instead of changing the camera's exposure.
+
+Deprecated
+^^^^^^^^^^
+
+* Deprecated ``apply_rtx_exposure_overrides``; cameras neutralize their exposure with
+  ``CameraCfg.exposure = ExposureCfg(mode="neutral")``.
+
+
 0.3.2 (2026-10-18)
 ~~~~~~~~~~~~~~~~~~
 

@@ -10,7 +10,7 @@ This experimental example uses a fixed index grasp and motion.
 .. code-block:: bash
 
     # Newton GL:
-    uv run isaaclab example rizon-sharpa-teapot
+    uv run isaaclab example rizon-sharpa-teapot --viz newton
 
 
 The pinned robot USD and textures are downloaded and verified on first use.
@@ -38,12 +38,11 @@ import numpy as np
 import warp as wp
 from filelock import FileLock
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg
+from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg
 from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation
 
 from isaaclab.utils import configclass
-
-from isaaclab_contrib.coupling import CouplerEntryCfg, CouplerProxyCfg
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, ArticulationCfg, RigidObject

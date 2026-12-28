@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Warp kernels used by actuator collections."""
+"""Warp kernels used by actuators and actuator collections."""
 
 from __future__ import annotations
 
@@ -13,6 +13,10 @@ import torch
 import warp as wp
 
 from ..utils.warp.index_kernel import IndexKernelDispatcher
+
+"""
+Actuator collection kernels.
+"""
 
 
 @wp.kernel(enable_backward=False)
@@ -144,3 +148,140 @@ def compute_implicit_actuator_batch(
     computed_effort[env_id, joint_id] = effort
     applied_effort[env_id, joint_id] = clamped_effort
     soft_velocity_limit[env_id, joint_id] = velocity_limit[env_id, batch_joint_id]
+
+
+"""
+DC motor and network actuator kernels.
+"""
+
+
+@wp.func
+def dc_motor_clip(
+    effort: wp.float32,
+    joint_vel: wp.float32,
+    saturation_effort: wp.float32,
+    vel_at_effort_lim: wp.float32,
+    velocity_limit: wp.float32,
+    effort_limit: wp.float32,
+) -> wp.float32:
+    """Clip an effort to the DC motor's torque-speed limits (see :class:`~isaaclab.actuators.DCMotor`)."""
+    vel = wp.min(wp.max(joint_vel, -vel_at_effort_lim), vel_at_effort_lim)
+    max_effort = wp.min(saturation_effort * (1.0 - vel / velocity_limit), effort_limit)
+    min_effort = wp.max(saturation_effort * (-1.0 - vel / velocity_limit), -effort_limit)
+    return wp.min(wp.max(effort, min_effort), max_effort)
+
+
+@wp.kernel(enable_backward=False)
+def clip_dc_motor_effort(
+    # input
+    effort: wp.array2d(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    saturation_effort: wp.array2d(dtype=wp.float32),
+    vel_at_effort_lim: wp.array2d(dtype=wp.float32),
+    velocity_limit: wp.array2d(dtype=wp.float32),
+    effort_limit: wp.array2d(dtype=wp.float32),
+    # output
+    applied_effort: wp.array2d(dtype=wp.float32),
+):
+    """Clip the effort of each (env, joint) to the DC motor limits. Launch with ``dim=(num_envs, num_joints)``."""
+    env_id, joint = wp.tid()
+    applied_effort[env_id, joint] = dc_motor_clip(
+        effort[env_id, joint],
+        joint_vel[env_id, joint],
+        saturation_effort[env_id, joint],
+        vel_at_effort_lim[env_id, joint],
+        velocity_limit[env_id, joint],
+        effort_limit[env_id, joint],
+    )
+
+
+@wp.kernel(enable_backward=False)
+def scale_and_clip_torque(
+    # input
+    torque: wp.array(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    torque_scale: wp.float32,
+    saturation_effort: wp.array2d(dtype=wp.float32),
+    vel_at_effort_lim: wp.array2d(dtype=wp.float32),
+    velocity_limit: wp.array2d(dtype=wp.float32),
+    effort_limit: wp.array2d(dtype=wp.float32),
+    # output
+    computed_effort: wp.array2d(dtype=wp.float32),
+    applied_effort: wp.array2d(dtype=wp.float32),
+):
+    """Scale the network torque of each (env, joint) and clip it to the DC motor limits.
+
+    ``torque`` holds one value per (env, joint), row-major. Launch with ``dim=(num_envs, num_joints)``.
+    """
+    env_id, joint = wp.tid()
+    effort = torque[env_id * computed_effort.shape[1] + joint] * torque_scale
+    computed_effort[env_id, joint] = effort
+    applied_effort[env_id, joint] = dc_motor_clip(
+        effort,
+        joint_vel[env_id, joint],
+        saturation_effort[env_id, joint],
+        vel_at_effort_lim[env_id, joint],
+        velocity_limit[env_id, joint],
+        effort_limit[env_id, joint],
+    )
+
+
+@wp.kernel(enable_backward=False)
+def write_lstm_input(
+    # input
+    joint_pos_target: wp.array2d(dtype=wp.float32),
+    joint_pos: wp.array2d(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    # output
+    network_input: wp.array3d(dtype=wp.float32),
+):
+    """Write the joint position error and velocity of each (env, joint) as its network input row.
+
+    Launch with ``dim=(num_envs, num_joints)``.
+    """
+    env_id, joint = wp.tid()
+    row = env_id * joint_pos.shape[1] + joint
+    network_input[row, 0, 0] = joint_pos_target[env_id, joint] - joint_pos[env_id, joint]
+    network_input[row, 0, 1] = joint_vel[env_id, joint]
+
+
+@wp.func
+def _push_newest(history: wp.array3d(dtype=wp.float32), env_id: int, joint: int, sample: wp.float32):
+    """Move the history of one (env, joint) back by one step and write ``sample`` as its newest entry."""
+    for t in range(history.shape[1] - 1):
+        k = history.shape[1] - 1 - t
+        history[env_id, k, joint] = history[env_id, k - 1, joint]
+    history[env_id, 0, joint] = sample
+
+
+@wp.kernel(enable_backward=False)
+def update_mlp_history(
+    # input
+    joint_pos_target: wp.array2d(dtype=wp.float32),
+    joint_pos: wp.array2d(dtype=wp.float32),
+    joint_vel: wp.array2d(dtype=wp.float32),
+    history_indices: wp.array(dtype=wp.int32),
+    pos_scale: wp.float32,
+    vel_scale: wp.float32,
+    is_pos_first: bool,
+    # output
+    joint_pos_error_history: wp.array3d(dtype=wp.float32),
+    joint_vel_history: wp.array3d(dtype=wp.float32),
+    network_input: wp.array2d(dtype=wp.float32),
+):
+    """Record the newest joint position error and velocity, then write the scaled samples the network reads.
+
+    Each row of ``network_input`` belongs to one (env, joint): its position errors, then its velocities when
+    ``is_pos_first``, otherwise the reverse. Launch with ``dim=(num_envs, num_joints)``.
+    """
+    env_id, joint = wp.tid()
+    _push_newest(joint_pos_error_history, env_id, joint, joint_pos_target[env_id, joint] - joint_pos[env_id, joint])
+    _push_newest(joint_vel_history, env_id, joint, joint_vel[env_id, joint])
+    num_samples = history_indices.shape[0]
+    row = env_id * joint_pos.shape[1] + joint
+    pos_column = wp.where(is_pos_first, 0, num_samples)
+    vel_column = num_samples - pos_column
+    for i in range(num_samples):
+        index = history_indices[i]
+        network_input[row, pos_column + i] = pos_scale * joint_pos_error_history[env_id, index, joint]
+        network_input[row, vel_column + i] = vel_scale * joint_vel_history[env_id, index, joint]

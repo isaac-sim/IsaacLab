@@ -12,7 +12,7 @@ mass matricescomputed by PhysX.
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/05_controllers/run_osc.py
+    uv run --extra ov python scripts/tutorials/05_controllers/run_osc.py
 
 """
 
@@ -20,6 +20,8 @@ mass matricescomputed by PhysX.
 
 import argparse
 from typing import TYPE_CHECKING
+
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -268,7 +270,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
         goal_marker.visualize(ee_target_pose_w[:, 0:3], ee_target_pose_w[:, 3:7])
 
         # perform step
-        sim.step(render=True)
+        sim.step(visualize=True)
         # update robot buffers
         robot.update(sim_dt)
         # update buffers
@@ -307,9 +309,6 @@ def update_states(
         ee_force_b (torch.tensor): End-effector force in the body frame.
         joint_pos (torch.tensor): The joint positions.
         joint_vel (torch.tensor): The joint velocities.
-
-    Raises:
-        ValueError: Undefined target_type.
     """
     # obtain dynamics related quantities from simulation
     ee_jacobi_idx = ee_frame_idx - 1
@@ -466,16 +465,19 @@ def convert_to_task_frame(osc: OperationalSpaceController, command: torch.tensor
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(dt=0.01, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+        dt=0.01,
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = SceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
         # Design scene
-        scene_cfg = SceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

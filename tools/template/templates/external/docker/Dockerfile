@@ -6,8 +6,10 @@ FROM ${ISAACLAB_BASE_IMAGE_ARG} AS base
 ARG DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH_ARG
 ENV DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH=${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH_ARG}
 
-# Copy the Isaac Lab Extension Template directory (files to exclude are defined in .dockerignore)
-COPY --chown=isaaclab:isaaclab . ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}
+# Copy the extension and its launch scripts.
+COPY --chown=isaaclab:isaaclab LICENSE README.md ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/
+COPY --chown=isaaclab:isaaclab scripts/ ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/scripts/
+COPY --chown=isaaclab:isaaclab source/ ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/source/
 
 # # Install whatever you need as additional dependencies.
 RUN uv pip install -e ${DOCKER_ISAACLAB_EXTENSION_TEMPLATE_PATH}/source/{{ name }}

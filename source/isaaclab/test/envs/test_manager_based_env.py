@@ -8,10 +8,6 @@
 
 from __future__ import annotations
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 from unittest.mock import Mock
 
 import pytest
@@ -34,7 +30,10 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 def dummy_observation(env: ManagerBasedEnv) -> torch.Tensor:
@@ -84,6 +83,7 @@ def test_step_updates_observation_history(device, env_type, cfg_factory, monkeyp
     sim_utils.create_new_stage()
     # create environment with history length of 5
     cfg = cfg_factory(device=device, num_envs=3)
+    cfg.sim.physics = OvPhysxCfg()
     cfg.observations = EmptyObservationWithHistoryCfg()
     if env_type is ManagerBasedRLEnv:
         cfg.observations.empty_observation.enable_corruption = True

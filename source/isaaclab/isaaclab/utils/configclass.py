@@ -10,18 +10,22 @@ import inspect
 import re
 import sys
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import MISSING, Field, dataclass, field
-from typing import Any, ClassVar, TypeVar
+from enum import Enum
+from typing import Any, ClassVar, TypeVar, dataclass_transform
+
+import warp as wp
 
 from .dict import to_dict, update_from_dict
 from .string import ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
 
-_CALLABLE_STR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\\.]*:[A-Za-z_][A-Za-z0-9_]*$")
-_CALLABLE_STR_WITH_DIR_RE = re.compile(r"^\{DIR\}(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
+"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
 
 _CONFIGCLASS_METHODS = ["to_dict", "from_dict", "replace", "copy", "validate"]
 """List of class methods added at runtime to dataclass."""
@@ -31,13 +35,8 @@ Wrapper around dataclass.
 """
 
 
-def __dataclass_transform__():
-    """Add annotations decorator for PyLance."""
-    return lambda a: a
-
-
-@__dataclass_transform__()
-def configclass(cls, **kwargs):
+@dataclass_transform(field_specifiers=(field,))
+def configclass(cls: type[_ConfigT], **kwargs: Any) -> type[_ConfigT]:
     """Wrapper around `dataclass` functionality to add extra checks and utilities.
 
     As of Python 3.7, the standard dataclasses have two main issues which makes them non-generic for
@@ -99,7 +98,7 @@ def configclass(cls, **kwargs):
     """
     # snapshot field names declared in *this* class body before configclass
     # merges parent fields — used by _field_module_dir to resolve {DIR} correctly.
-    _own_ann = set(cls.__dict__.get("__annotations__", {}).keys())
+    _own_ann = set(_own_annotations(cls).keys())
     _own_body = {k for k in cls.__dict__ if not k.startswith("__")}
     cls.__configclass_own_fields__ = frozenset(_own_ann | _own_body)
     # add type annotations
@@ -167,6 +166,104 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
+_SCALARS = (str, int, float, bool, bytes, type(None), type(MISSING))
+
+
+def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
+    """Yield config children by field name, mapping key or sequence index.
+
+    Python and Warp routines are implementation references. Callable instances
+    can carry configuration just like other data objects.
+
+    Args:
+        cfg: A mapping, sequence, configuration object or leaf.
+
+    Returns:
+        An iterable of key-value pairs. Leaves have no children.
+    """
+    if type(cfg) in _SCALARS:
+        return ()
+    if isinstance(cfg, (list, tuple)):
+        return enumerate(cfg)
+    if isinstance(cfg, Mapping):
+        return cfg.items()
+    if not hasattr(cfg, "__dict__"):
+        if dataclasses.is_dataclass(cfg) and not isinstance(cfg, type):
+            return ((f.name, getattr(cfg, f.name)) for f in dataclasses.fields(cfg))
+        return ()
+    if isinstance(cfg, (type, types.ModuleType, Enum, wp.Function, wp.Kernel)) or (
+        callable(cfg) and inspect.isroutine(cfg)
+    ):
+        return ()
+    declared = getattr(type(cfg), "__dataclass_fields__", ())
+    return ((k, v) for k, v in vars(cfg).items() if not k.startswith("_") or k in declared)
+
+
+def walk_config(
+    cfg: Any,
+    path: str = "",
+    *,
+    children: Callable[[Any], Iterable[tuple[Any, Any]]] = config_items,
+    every_path: bool = False,
+) -> Iterable[tuple[str, Any]]:
+    """Yield (path, value) pairs children first, skipping references back to ancestors.
+
+    Args:
+        cfg: Root configuration.
+        path: Path of the root.
+        children: Select the fields owned by the caller.
+        every_path: Follow every path to shared objects. By default each object is visited once.
+
+    Returns:
+        An iterable of paths and values, including scalar leaves at each occurrence.
+    """
+    visited = set()
+
+    def visit(node: Any, path: str) -> Iterable[tuple[str, Any]]:
+        key = id(node)
+        if key in visited:
+            return
+        visited.add(key)
+        sequence = isinstance(node, (list, tuple))
+        for name, child in children(node):
+            if sequence:
+                child_path = f"{path}[{name}]"
+            else:
+                child_path = f"{path}.{name}" if path else str(name)
+            if type(child) in _SCALARS:
+                yield child_path, child
+            else:
+                yield from visit(child, child_path)
+        if every_path:
+            visited.remove(key)
+        yield path, node
+
+    return visit(cfg, path)
+
+
+def map_config_children(cfg: Any, transform: Callable[[Any, Any], Any]) -> Any:
+    """Replace changed children in place, rebuilding tuples only on change.
+
+    Args:
+        cfg: Configuration or container to update.
+        transform: Function accepting a child value and its key.
+
+    Returns:
+        The updated object or a replacement tuple.
+    """
+    if isinstance(cfg, tuple):
+        values = tuple(transform(value, i) for i, value in enumerate(cfg))
+        return cfg if all(a is b for a, b in zip(cfg, values)) else values
+    for name, value in config_items(cfg):
+        replacement = transform(value, name)
+        if replacement is not value:
+            if isinstance(cfg, (Mapping, list)):
+                cfg[name] = replacement
+            else:
+                setattr(cfg, name, replacement)
+    return cfg
+
+
 def validate(cfg: Any) -> Any:
     """Run configuration validation, preserving custom ``validate`` implementations.
 
@@ -208,49 +305,68 @@ def _field_module_dir(obj: Any, key: str | None = None) -> str | None:
     return module_name.rsplit(".", 1)[0] if "." in module_name else (module_name or None)
 
 
-def _wrap_resolvable_strings(value: Any, module_dir: str | None = None, _seen: set[int] | None = None) -> Any:
+def _wrap_resolvable_strings(
+    value: Any, module_dir: str | None = None, _memo: dict[tuple[int, str | None], Any] | None = None
+) -> Any:
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
-    if isinstance(value, str) and (_CALLABLE_STR_RE.match(value) or _CALLABLE_STR_WITH_DIR_RE.match(value)):
+    if isinstance(value, str) and _CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
             if module_dir is None:
                 raise ValueError(f"Cannot resolve '{{DIR}}' in '{value}' because no module context is available.")
             value = value.replace("{DIR}", module_dir)
         return ResolvableString(value)
     is_dataclass_instance = hasattr(value, "__dataclass_fields__") and hasattr(value, "__dict__")
-    is_container = isinstance(value, (list, tuple, dict))
-    if is_dataclass_instance or is_container:
-        if _seen is None:
-            _seen = set()
-        value_id = id(value)
-        if value_id in _seen:
-            return value
-        _seen.add(value_id)
+    if not is_dataclass_instance and not isinstance(value, (list, tuple, dict)):
+        return value
+    if _memo is None:
+        _memo = {}
+    memo_key = (id(value), module_dir)
+    if memo_key in _memo:
+        return _memo[memo_key]
+    _memo[memo_key] = value
+    result = value
     # containers are rebuilt only when one of their items was wrapped, so untouched values keep their identity
     if isinstance(value, (list, tuple)):
-        wrapped = [_wrap_resolvable_strings(item, module_dir=module_dir, _seen=_seen) for item in value]
-        if all(new_item is old_item for new_item, old_item in zip(wrapped, value)):
-            return value
-        return wrapped if isinstance(value, list) else tuple(wrapped)
-    if isinstance(value, dict):
-        wrapped = {
-            key: _wrap_resolvable_strings(item, module_dir=module_dir, _seen=_seen) for key, item in value.items()
-        }
-        if all(wrapped[key] is value[key] for key in value):
-            return value
-        return wrapped
-    if is_dataclass_instance:
+        wrapped = [_wrap_resolvable_strings(item, module_dir, _memo) for item in value]
+        if any(new_item is not old_item for new_item, old_item in zip(wrapped, value)):
+            result = wrapped if isinstance(value, list) else tuple(wrapped)
+    elif isinstance(value, dict):
+        wrapped = {key: _wrap_resolvable_strings(item, module_dir, _memo) for key, item in value.items()}
+        if any(wrapped[key] is not value[key] for key in value):
+            result = wrapped
+    else:
+        changes = {}
         for key, item in value.__dict__.items():
-            nested_module_dir = _field_module_dir(value, key)
-            wrapped = _wrap_resolvable_strings(item, module_dir=nested_module_dir, _seen=_seen)
-            # assign only what changed, so frozen dataclasses with nothing to wrap are accepted
+            wrapped = _wrap_resolvable_strings(item, _field_module_dir(value, key), _memo)
             if wrapped is not item:
+                changes[key] = wrapped
+        # frozen dataclasses are rebuilt and returned, so the caller keeps the replacement
+        if changes and value.__dataclass_params__.frozen:
+            result = dataclasses.replace(value, **changes)
+        else:
+            for key, wrapped in changes.items():
                 setattr(value, key, wrapped)
-    return value
+    _memo[memo_key] = result
+    return result
 
 
 """
 Private helper functions.
 """
+
+
+def _own_annotations(cls: type) -> dict[str, Any]:
+    """Return the annotations declared in the body of ``cls``, excluding its bases.
+
+    Python 3.14 evaluates annotations lazily (PEP 649), so they are no longer stored in
+    ``cls.__dict__["__annotations__"]`` and reading the class dictionary returns nothing.
+    Forward references are kept unresolved, matching the pre-3.14 behavior.
+    """
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        return annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+    return cls.__dict__.get("__annotations__", {})
 
 
 def _add_annotation_types(cls):
@@ -280,7 +396,7 @@ def _add_annotation_types(cls):
         if base is object:
             continue
         # get base class annotations
-        ann = base.__dict__.get("__annotations__", {})
+        ann = _own_annotations(base)
         # iterate over base class members
         # Note: Do not change this to dir(base) since it orders the members alphabetically.
         #   This is not desirable since the order of the members is important in some cases.
@@ -324,84 +440,37 @@ def _add_annotation_types(cls):
     cls.__annotations__ = hints
 
 
-def _validate(obj: object, prefix: str = "", _custom_validators: list[Callable[[], None]] | None = None) -> list[str]:
-    """Check the validity of configclass object.
+def _validate(obj: object, prefix: str = "") -> list[str]:
+    """Report the first path to each incomplete object before running hooks children first.
 
-    This function checks if the object is a valid configclass object. A valid configclass object contains no MISSING
-    entries. Additionally, ``validate_config`` hooks are called on the root object and every nested configclass to
-    perform domain-specific validation.
-
-    Subclasses can define ``validate_config(self)`` to add custom checks::
-
-        @configclass
-        class MyEnvCfg(ManagerBasedEnvCfg):
-            def validate_config(self):
-                if self.some_field == "bad":
-                    raise ValueError("some_field cannot be 'bad'.")
-
-    Args:
-        obj: The object to check.
-        prefix: The prefix to add to the missing fields. Defaults to ''.
-        _custom_validators: Internal post-order accumulator for custom validation hooks.
-
-    Returns:
-        A list of missing fields.
-
-    Raises:
-        TypeError: When the object is not a valid configuration object.
+    A nonempty prefix requests a list of qualified missing paths without running hooks.
     """
-    missing_fields = []
-    is_root = _custom_validators is None and prefix == ""
-    if _custom_validators is None:
-        _custom_validators = []
 
-    if type(obj).__name__ == "MeshConverterCfg":
-        return missing_fields
+    def children(node: Any) -> Iterable[tuple[Any, Any]]:
+        if isinstance(node, type):
+            return ((name, value) for name, value in vars(node).items() if not name.startswith("__"))
+        return config_items(node)
 
-    if type(obj) is type(MISSING):
-        missing_fields.append(prefix)
-        return missing_fields
-    elif isinstance(obj, (list, tuple)):
-        for index, item in enumerate(obj):
-            current_path = f"{prefix}[{index}]"
-            missing_fields.extend(_validate(item, prefix=current_path, _custom_validators=_custom_validators))
-        return missing_fields
-    elif isinstance(obj, dict):
-        # Convert any non-string keys to strings to allow validation of dict with non-string keys
-        if any(not isinstance(key, str) for key in obj.keys()):
-            obj_dict = {str(key): value for key, value in obj.items()}
-        else:
-            obj_dict = obj
-    elif hasattr(obj, "__dict__"):
-        obj_dict = obj.__dict__
-    else:
-        return missing_fields
+    missing = []
+    validators = []
+    for path, node in walk_config(obj, prefix, children=children):
+        if type(node) is type(MISSING):
+            missing.append(path)
+        elif getattr(type(node), "validate", None) is _validate:
+            hook = getattr(node, "validate_config", None)
+            if callable(hook):
+                validators.append(hook)
 
-    for key, value in obj_dict.items():
-        # disregard builtin attributes
-        if key.startswith("__"):
-            continue
-        current_path = f"{prefix}.{key}" if prefix else key
-        missing_fields.extend(_validate(value, prefix=current_path, _custom_validators=_custom_validators))
-
-    # Collect hooks in post-order so nested configs validate before their owners.
-    # Arbitrary nested objects are traversed for missing fields but do not participate in this protocol.
-    if is_root or getattr(type(obj), "validate", None) is _validate:
-        custom_validate = getattr(obj, "validate_config", None)
-        if callable(custom_validate):
-            _custom_validators.append(custom_validate)
-
-    # raise an error only once at the top-level call
-    if is_root:
-        if missing_fields:
-            formatted_message = "\n".join(f"  - {field}" for field in missing_fields)
-            raise TypeError(
-                f"Missing values detected in object {obj.__class__.__name__} for the following"
-                f" fields:\n{formatted_message}\n"
-            )
-        for custom_validate in _custom_validators:
-            custom_validate()
-    return missing_fields
+    if prefix:
+        return missing
+    if missing:
+        paths = "\n".join(f"  - {path}" for path in missing)
+        raise TypeError(
+            f"Missing values detected in object {obj.__class__.__name__} for the following fields:\n{paths}\n"
+        )
+    for hook in validators:
+        hook()
+    return []
 
 
 def _process_mutable_types(cls):
@@ -428,7 +497,7 @@ def _process_mutable_types(cls):
     """
     # note: Need to set this up in the same order as annotations. Otherwise, it
     #   complains about missing positional arguments.
-    ann = cls.__dict__.get("__annotations__", {})
+    ann = _own_annotations(cls)
 
     # iterate over all class members and store them in a dictionary
     class_members = {}
@@ -490,19 +559,13 @@ def _custom_post_init(obj):
     proxy type i.e. a read only proxy for mapping objects. The error is thrown when using hierarchical data-classes
     for configuration.
     """
-    borrowed = {name for name, field in obj.__dataclass_fields__.items() if field.metadata.get("copy") is False}
-    for key in dir(obj):
-        # skip dunder members
-        if key.startswith("__") or key in borrowed:
+    # Instance values include fields added by user hooks. Class variables and descriptors are not configuration.
+    for key, value in vars(obj).items():
+        field = obj.__dataclass_fields__.get(key)
+        if field is not None and field.metadata.get("copy") is False:
             continue
-        # get data member
-        value = getattr(obj, key)
-        # check annotation
-        ann = obj.__class__.__dict__.get(key)
-        # duplicate data members that are mutable
-        if not callable(value) and not isinstance(ann, property):
-            copied_value = deepcopy(value)
-            setattr(obj, key, _wrap_resolvable_strings(copied_value, module_dir=_field_module_dir(obj, key)))
+        if not callable(value):
+            setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), module_dir=_field_module_dir(obj, key)))
 
 
 def _combined_function(f1: Callable, f2: Callable) -> Callable:
@@ -559,7 +622,7 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
     if hints is not None and key in hints:
         return True
     # skip functions bounded to class
-    if callable(value):
+    if inspect.isroutine(value) or isinstance(value, type):
         # FIXME: This doesn't yet work for static methods because they are essentially seen as function types.
         # check for class methods
         if isinstance(value, types.MethodType):

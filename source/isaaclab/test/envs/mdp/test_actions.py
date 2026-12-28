@@ -15,9 +15,16 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
     DifferentialInverseKinematicsActionCfg,
+    FixedTendonPositionActionCfg,
+    JointEffortActionCfg,
+    JointPositionActionCfg,
+    JointPositionToLimitsActionCfg,
+    JointVelocityActionCfg,
     OperationalSpaceControllerActionCfg,
 )
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
+from isaaclab.envs.mdp.actions.joint_actions import JointEffortAction
+from isaaclab.envs.mdp.actions.joint_actions_to_limits import JointPositionToLimitsAction
 from isaaclab.envs.mdp.actions.task_space_actions import (
     DifferentialInverseKinematicsAction,
     OperationalSpaceControllerAction,
@@ -33,24 +40,32 @@ class _JointIds:
     """Stand-in for the proxy returned by ``find_joints(..., as_proxy=True)``."""
 
     def __init__(self, count: int):
-        self.warp = torch.arange(count, dtype=torch.int32)
+        self.warp = self.torch = torch.arange(count, dtype=torch.int32)
 
     def __len__(self) -> int:
         return len(self.warp)
 
 
 def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) -> SimpleNamespace:
-    """Create a minimal environment whose robot resolves every joint query to ``joint_names``."""
+    """Create a minimal environment whose robot resolves every joint query to ``joint_names``.
+
+    Tendon queries resolve to one tendon per joint, named after it with a ``_tendon`` suffix.
+    """
     if joint_names is None:
         joint_names = JOINT_NAMES
 
-    def find_joints(_names, *, as_proxy: bool = False):
+    def find_joints(_names, *, as_proxy: bool = False, **_kwargs):
         joint_ids = _JointIds(len(joint_names)) if as_proxy else list(range(len(joint_names)))
         return joint_ids, list(joint_names)
+
+    def find_fixed_tendons(_names, **kwargs):
+        tendon_ids, names = find_joints(_names, **kwargs)
+        return tendon_ids, [f"{name}_tendon" for name in names]
 
     robot = SimpleNamespace(
         num_joints=len(joint_names),
         find_joints=find_joints,
+        find_fixed_tendons=find_fixed_tendons,
         find_bodies=lambda _name: ([len(joint_names)], ["tool"]),
         num_base_dofs=0,
         is_fixed_base=True,
@@ -127,10 +142,11 @@ def test_diff_ik_action_names(command_type: str, use_relative_mode: bool, expect
     assert len(action.action_names) == action.action_dim
 
 
-def test_diff_ik_clip_matches_task_space_names(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_task_space_clip_matches_task_space_names(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clip keys select task-space components; unmatched components are left alone."""
-    cfg = _diff_ik_cfg("pose", True, clip={"pos_.*": (-0.05, 0.05), "rot_z": (-0.1, 0.1)})
-    action = DifferentialInverseKinematicsAction(cfg, _make_env())
+    action = DifferentialInverseKinematicsAction(
+        _diff_ik_cfg("pose", True, clip={"pos_.*": (-0.05, 0.05), "rot_z": (-0.1, 0.1)}), _make_env()
+    )
     assert action.action_names == ["pos_x", "pos_y", "pos_z", "rot_x", "rot_y", "rot_z"]
     assert len(action.action_names) == action.action_dim
     ee_pos = torch.zeros(NUM_ENVS, 3)
@@ -141,17 +157,30 @@ def test_diff_ik_clip_matches_task_space_names(monkeypatch: pytest.MonkeyPatch) 
     expected = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.1], [-0.01, 0.03, -0.05, -1.0, 1.0, -0.1]])
 
     action.process_actions(raw)
+    controller = action._ik_controller
+    target_pos = controller.ee_pos_des.clone()
+    target_quat = controller.ee_quat_des.clone()
 
+    # Previewing another recording must leave the active target unchanged.
+    torch.testing.assert_close(action.compute_command(-raw), -expected)
     torch.testing.assert_close(action.processed_actions, expected)
+    torch.testing.assert_close(controller.ee_pos_des, target_pos)
+    torch.testing.assert_close(controller.ee_quat_des, target_quat)
+
+    # A later step must not overwrite a clipped command retained by the caller.
+    previous = action.processed_actions
+    action.process_actions(-raw)
+    torch.testing.assert_close(previous, expected)
+    torch.testing.assert_close(action.processed_actions, -expected)
 
 
-def test_diff_ik_clip_with_joint_names_raises() -> None:
+def test_task_space_clip_with_joint_names_raises() -> None:
     """Joint-name keys do not describe task-space components and are rejected instead of mis-indexing."""
     with pytest.raises(ValueError, match="action names"):
         DifferentialInverseKinematicsAction(_diff_ik_cfg("pose", True, clip={"joint.*": (-1.0, 1.0)}), _make_env())
 
 
-def test_diff_ik_clip_quaternion_raises() -> None:
+def test_task_space_clip_quaternion_raises() -> None:
     """Clamping quaternion components does not give a valid orientation, so it is rejected."""
     with pytest.raises(ValueError, match="quaternion"):
         DifferentialInverseKinematicsAction(_diff_ik_cfg("pose", False, clip={"quat_.*": (-1.0, 1.0)}), _make_env())
@@ -231,3 +260,87 @@ def test_osc_controller_limits_bound_clip() -> None:
     action._preprocess_actions(raw)
 
     torch.testing.assert_close(action.processed_actions[:, 6:12], torch.full((NUM_ENVS, 6), 500.0))
+
+
+@pytest.mark.parametrize(
+    "cfg, expected",
+    [
+        (JointEffortActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
+        (JointPositionToLimitsActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
+        (FixedTendonPositionActionCfg(asset_name="robot", tendon_names=[".*"]), ["b_tendon", "a_tendon"]),
+    ],
+)
+def test_action_names_name_each_action_component(cfg, expected) -> None:
+    """Joint and tendon actions name each component by its resolved element."""
+    action = cfg.class_type(cfg, _make_env(["b", "a"]))
+
+    assert action.action_names == expected
+
+
+@pytest.mark.parametrize(
+    "action_cls, cfg",
+    [
+        (
+            BinaryJointPositionAction,
+            BinaryJointPositionActionCfg(open_command_expr={".*": 1.0}, close_command_expr={".*": -1.0}),
+        ),
+        (JointEffortAction, JointEffortActionCfg(scale=2.0, clip={".*": (-1.0, 1.0)})),
+        (JointPositionToLimitsAction, JointPositionToLimitsActionCfg(scale=2.0, rescale_to_limits=False)),
+    ],
+)
+def test_recordable_joint_actions_process_into_the_same_buffer(action_cls, cfg) -> None:
+    """A step that records ``apply_actions`` reads the processed buffer, so processing writes it in place."""
+    cfg.asset_name, cfg.joint_names = "robot", [".*"]
+    action = action_cls(cfg, _make_env(["a", "b"]))
+    processed = action.processed_actions
+
+    action.process_actions(torch.full((2, action.action_dim), -0.25))
+
+    assert action.processed_actions is processed
+    assert torch.all(processed < 0.0)
+
+
+def test_subclass_overriding_action_methods_does_not_inherit_is_graphable() -> None:
+    """A subclass with its own ``process_actions`` or ``apply_actions`` is not recorded unless it says so."""
+
+    class Processes(JointEffortAction):
+        def process_actions(self, actions):
+            self._processed_actions = actions.clamp(-1.0, 1.0)
+
+    class Declares(Processes):
+        is_graphable = True
+
+        def process_actions(self, actions):
+            super().process_actions(actions)
+
+    class Inherits(JointEffortAction):
+        pass
+
+    assert not Processes.is_graphable
+    assert Declares.is_graphable
+    assert Inherits.is_graphable
+
+
+@pytest.mark.parametrize(
+    ("cfg_type", "default_name", "sign"),
+    [(JointPositionActionCfg, "default_joint_pos", 1.0), (JointVelocityActionCfg, "default_joint_vel", -1.0)],
+)
+def test_reset_refreshes_default_offset(cfg_type, default_name, sign):
+    """Reset reads current asset defaults for selected environments; explicit offsets stay fixed."""
+    env = _make_env(["a", "b"])
+    env.scene["robot"].num_joints = 3
+    defaults = torch.empty(2, 3)
+    env.scene["robot"].data = SimpleNamespace(**{default_name: SimpleNamespace(torch=defaults)})
+    for use_default in (True, False):
+        defaults.fill_(-1.0)
+        cfg = cfg_type(asset_name="robot", joint_names=["a", "b"], offset=-1.0, use_default_offset=use_default)
+        action = cfg.class_type(cfg, env)
+        defaults.copy_(sign * torch.arange(6.0).reshape(2, 3))
+        expected = torch.full((2, 2), -1.0)
+        for rows in (torch.tensor([1]), (0, 1), None):
+            action.reset(rows)
+            if use_default:
+                selected = slice(None) if rows is None else torch.as_tensor(rows)
+                expected[selected] = defaults[selected, :2]
+            action.process_actions(torch.zeros(2, 2))
+            torch.testing.assert_close(action.processed_actions, expected)

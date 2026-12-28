@@ -7,23 +7,77 @@
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from pxr import Sdf, Usd
+import warp as wp
+
+from pxr import Gf, Sdf, Usd, UsdGeom
+
+from .ovrtx_renderer_cfg import (
+    RTX_ATTRIBUTES,
+    RtxRenderMode,
+    decode_render_settings,
+    resolve_rtx_render_mode,
+)
 
 if TYPE_CHECKING:
-    from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+    from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXCameraRenderData
+    from .ovrtx_renderer import OVRTXCameraRenderData, OVRTXRenderProduct
 
-logger = logging.getLogger(__name__)
+
+def environment_sensor_paths(
+    env_paths: Sequence[str], prim_paths: list[str], count: int, *, environment_order: bool = False
+) -> tuple[list[str], list[str]]:
+    """Expand a cloned sensor to one prim per environment and return its partition tokens.
+
+    Native cloning may leave only the source prim in USD. The suffix below its environment
+    root is applied to every path in the clone plan. A shorter list is completed that way.
+    ``environment_order`` also replaces a complete list with the clone-plan order when it
+    names the same prims, so tile ``i`` is environment ``i``. Otherwise a complete list keeps
+    its supplied order. Paths outside a cloned environment are unchanged and have no tokens.
+    """
+    env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(env_paths)}
+    source_root = next((root for root in Sdf.Path(prim_paths[0]).GetPrefixes() if root in env_partitions), None)
+    if source_root is None:
+        return prim_paths, []
+    suffix = prim_paths[0][len(str(source_root)) :]
+    ordered = [path + suffix for path in env_paths]
+    if len(prim_paths) < count or (environment_order and set(ordered) == set(prim_paths)):
+        prim_paths = ordered
+    partitions = [
+        next(env_partitions[root] for root in Sdf.Path(path).GetPrefixes() if root in env_partitions)
+        for path in prim_paths
+    ]
+    return prim_paths, partitions
+
+
+def object_scales(stage: Usd.Stage, copies, object_paths: Sequence[str], device: str) -> wp.array | None:
+    """Restore authored scales for world poses of original objects and their native copies."""
+    # SDP poses omit scale. Include native copies that do not exist on the authored USD stage.
+    scales_by_path = {}
+    xform_cache = UsdGeom.XformCache()
+    for root, targets in copies:
+        for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
+            if not prim.IsA(UsdGeom.Xformable):
+                continue
+            scale = tuple(map(float, Gf.Transform(xform_cache.GetLocalToWorldTransform(prim)).GetScale()))
+            if not all(math.isclose(axis, 1.0, rel_tol=1e-6, abs_tol=1e-6) for axis in scale):
+                path = str(prim.GetPath())
+                scales_by_path[path] = scale
+                scales_by_path.update((target + path[len(root) :], scale) for target in targets)
+    # No override lets renderers share SDP's publication instead of multiplying by ones.
+    if any(path in scales_by_path for path in object_paths):
+        scales = [scales_by_path.get(path, (1.0, 1.0, 1.0)) for path in object_paths]
+        return wp.array(scales, dtype=wp.vec3f, device=device)
+    return None
 
 
 # Maps camera data types to (prim name, source name). Shared sources use one config.
-# OVRTX 0.4 keys ``frame.render_vars`` by source name; 0.5+ keys them by the RenderVar prim path.
+# OVRTX keys ``frame.render_vars`` by the RenderVar prim path.
 _RENDER_VAR_BY_DATA_TYPE: dict[str, tuple[str, str]] = {
     "rgb": ("LdrColor", "LdrColor"),
     "rgba": ("LdrColor", "LdrColor"),
@@ -45,15 +99,6 @@ _RENDER_VAR_BY_DATA_TYPE: dict[str, tuple[str, str]] = {
         "NonStableInstanceSegmentation",
     ),
 }
-
-# Maps simple shading data types to the render product's ``omni:rtx:minimal:mode``.
-_RTX_MINIMAL_MODES = {
-    "simple_shading_constant_diffuse": 1,
-    "simple_shading_diffuse_mdl": 2,
-    "simple_shading_full_mdl": 3,
-}
-
-_COLOR_DATA_TYPES = frozenset({"rgb", "rgba"})
 
 # Segmentation ID-map vars are authored alongside the pixel AOVs, not as camera data types.
 _SEGMENTATION_MAP_RENDER_VARS: tuple[tuple[str, str], ...] = (
@@ -80,28 +125,13 @@ def get_render_var_configs(data_types: list[str], render_scope_name: str) -> lis
         Render-var configs as (absolute prim path, prim name, source name) tuples.
 
     Raises:
-        ValueError: If no outputs are requested, an output is unsupported, or outputs are incompatible.
+        ValueError: If no outputs are requested or an output is unsupported.
     """
     if not data_types:
         raise ValueError("OVRTX render products require at least one output.")
     unsupported = set(data_types) - _RENDER_VAR_BY_DATA_TYPE.keys()
     if unsupported:
         raise ValueError(f"Unsupported OVRTX output types: {sorted(unsupported)}.")
-    simple_shading = list(dict.fromkeys(data_type for data_type in data_types if data_type in _RTX_MINIMAL_MODES))
-    color = list(dict.fromkeys(data_type for data_type in data_types if data_type in _COLOR_DATA_TYPES))
-
-    if simple_shading and color:
-        raise ValueError(
-            f"OVRTX cannot render simple shading {simple_shading} together with {color} on one render product:"
-            " both read the 'LdrColor' render var, and simple shading additionally requires RTX Minimal mode."
-            " Request them from separate cameras."
-        )
-    if len(simple_shading) > 1:
-        raise ValueError(
-            f"OVRTX supports at most one simple shading data type per render product, got {simple_shading}."
-            " RTX Minimal mode is a per-render-product setting. Request them from separate cameras."
-        )
-
     render_vars = list(dict.fromkeys(_RENDER_VAR_BY_DATA_TYPE[data_type] for data_type in data_types))
 
     # Author the ID-to-label map render vars needed to decode the segmentation info dicts.
@@ -141,39 +171,32 @@ def render_var_prim_paths_by_source(render_scope_name: str) -> Mapping[str, str]
 
 
 def build_render_product_as_string(
-    spec: CameraRenderSpec,
+    spec: SensorRenderSpec,
     render_data: OVRTXCameraRenderData,
     *,
-    device_id: int,
+    device_id: int | None,
     enable_shadows: bool = False,
 ) -> str:
     """Build a complete render product USD layer as a string.
 
-    The layer sets the camera scope as its default prim for referencing into OVRTX.
-    The initial camera relationship targets only environment zero, whose camera is guaranteed to
-    exist in the trimmed stage. Multi-environment rendering rewrites the relationship with every
-    resolved camera path after runtime cloning.
+    The layer sets the camera scope as its default prim for referencing into OVRTX. It has one ``RenderProduct``
+    prim for each render product of ``render_data``. The initial camera relationship targets only environment zero,
+    whose camera is guaranteed to exist in the trimmed stage. Multi-environment rendering rewrites the relationships
+    with the resolved camera paths after runtime cloning.
 
     Args:
-        spec: Camera configuration, environment count, and camera paths. ISP configurations
-            automatically request the HDR render variable in addition to the configured outputs.
-        render_data: Camera's render scope and product identity.
-        device_id: CUDA device index the render product is pinned to, so its render var buffers are
-            allocated on the same device as the Warp kernels that read them.
-        enable_shadows: Whether lights cast shadows. Defaults to False. Only honored for the
-            ``simple_shading_*`` data types, which are the ones that select RTX Minimal mode.
+        spec: Camera configuration, environment count, and camera paths.
+        render_data: Camera's render scope and render products.
+        device_id: CUDA device for the product buffers. Leave unset for native GPU selection.
+        enable_shadows: Whether lights cast shadows in Minimal mode. Defaults to False.
 
     Returns:
         Render product USD layer, including the USDA header and default prim metadata.
     """
     data_types = list(spec.cfg.data_types)
-    if spec.cfg.isp_cfg is not None and "rgb_hdr" not in data_types:
-        data_types.append("rgb_hdr")
-    tiled_width, tiled_height = render_data.num_cols * render_data.width, render_data.num_rows * render_data.height
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    minimal_mode = next(
-        (_RTX_MINIMAL_MODES[data_type] for data_type in data_types if data_type in _RTX_MINIMAL_MODES), None
-    )
+    settings = decode_render_settings(spec.cfg.render_settings)
+    render_mode, minimal_mode = resolve_rtx_render_mode(settings, data_types)
 
     background_color = spec.cfg.background_color
     if background_color is None:
@@ -188,21 +211,20 @@ def build_render_product_as_string(
     # Minimal is the only OVRTX render mode with a shadow switch, so ``enable_shadows`` is authored
     # only there. The path-traced modes always trace shadows: ``omni:rtx:shadows:enabled`` exists as
     # a setting name and authors without error, but no path-tracing backend reads it.
-    if minimal_mode is None:
+    if render_mode == RtxRenderMode.REAL_TIME_PATH_TRACING:
         render_mode_lines = ['token omni:rtx:rendermode = "RealTimePathTracing"']
-    else:
+    elif render_mode == RtxRenderMode.MINIMAL:
         render_mode_lines = [
-            'token omni:rtx:rendermode = "Minimal"',
+            'token omni:rtx:rendermode = "MinimalRendering"',
             f"int omni:rtx:minimal:mode = {minimal_mode}",
             f"bool omni:rtx:minimal:castShadows = {'true' if enable_shadows else 'false'}",
         ]
+    else:
+        raise ValueError(f"Unsupported OVRTX render mode {render_mode!r}.")
 
-    # Workaround: ovrtx 0.5 misses GPU-read transform changes, so eco mode freezes output after 500 frames.
-    render_mode_lines.append("bool omni:rtx:rt:ecoMode:enabled = false")
-
-    # An ISP needs Gaussian splats tonemapped with the rest of the frame.
-    # OMPE-117939 tracks deprecation of the Gaussian skip-tonemapping setting.
-    if spec.cfg.isp_cfg is not None:
+    # A tensor processor that reads HDR color, such as PPISP, needs Gaussian splats tonemapped with the rest of the
+    # frame. OMPE-117939 tracks deprecation of the Gaussian skip-tonemapping setting.
+    if any("rgb_hdr" in cfg.inputs for cfg in spec.cfg.tensor_processors):
         render_mode_lines.append("bool omni:rtx:gaussian:skipTonemapping:enabled = false")
 
     render_mode_block = "\n        ".join(render_mode_lines)
@@ -215,22 +237,31 @@ def build_render_product_as_string(
         for _, name, source in render_var_configs
     )
 
-    layer = f'''#usda 1.0
-(defaultPrim = "{render_data.render_scope_name}")
+    device_attr = f"uint[] deviceIds = [{device_id}]" if device_id is not None else ""
 
-def Scope "{render_data.render_scope_name}"
-{{
-    def RenderProduct "RenderProduct" (
+    def product_block(product: OVRTXRenderProduct) -> str:
+        tiled_width = product.num_cols * render_data.width
+        tiled_height = product.num_rows * render_data.height
+        return f'''def RenderProduct "{Sdf.Path(product.path).name}" (
         prepend apiSchemas = ["OmniRtxSettingsCommonAdvancedAPI_1"]
     ) {{
-        rel camera = [<{render_data.camera_paths[0]}>]
-        uint[] deviceIds = [{device_id}]
+        rel camera = [<{render_data.products[0].camera_paths[0]}>]
+        {device_attr}
         {bg_type_line}
         {render_mode_block}
         token[] omni:rtx:waitForEvents = ["AllLoadingFinished", "OnlyOnFirstRequest"]
         rel orderedVars = [{ordered_vars}]
         uniform int2 resolution = ({tiled_width}, {tiled_height})
-    }}
+    }}'''
+
+    product_blocks = "\n\n    ".join(product_block(product) for product in render_data.products)
+
+    layer = f'''#usda 1.0
+(defaultPrim = "{render_data.render_scope_name}")
+
+def Scope "{render_data.render_scope_name}"
+{{
+    {product_blocks}
 
     def "Vars"
     {{
@@ -238,11 +269,68 @@ def Scope "{render_data.render_scope_name}"
     }}
 }}
 '''
-    if not spec.cfg.render_settings:
+    attributes = dict(settings.attributes)
+    for name, (field, usd_type) in RTX_ATTRIBUTES.items():
+        if field not in ("render_mode", "shading_mode") and (value := getattr(settings, field)) is not None:
+            attributes[name] = (usd_type, value)
+    if not attributes:
         return layer
     stage = Usd.Stage.CreateInMemory()
     stage.GetRootLayer().ImportFromString(layer)
-    product = stage.GetPrimAtPath(render_data.render_product_path)
-    for name, (type_name, value) in spec.cfg.render_settings.items():
-        product.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
+    for product in render_data.products:
+        prim = stage.GetPrimAtPath(product.path)
+        for name, (type_name, value) in attributes.items():
+            prim.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
     return stage.GetRootLayer().ExportToString()
+
+
+def build_lidar_render_product_as_string(
+    *,
+    render_scope_name: str,
+    source_lidar_path: str,
+    products: Sequence[OVRTXRenderProduct],
+    device_id: int,
+) -> str:
+    """Build a lidar render-product layer for one or more environment ranges.
+
+    The products have no resolution and no camera render mode. They share one point-cloud
+    variable. Every product names the source lidar, which exists in the trimmed stage. After the
+    layer is loaded, the first product's relationship is replaced with its own lidars. Each later
+    product starts with the source lidar and then lists its own lidars, in environment order.
+
+    Args:
+        render_scope_name: Root scope containing the render products and the point-cloud variable.
+        source_lidar_path: Absolute path of the source lidar prim. Every product names it.
+        products: Render products in environment order. Each has a ``path``.
+        device_id: CUDA device index the products are pinned to.
+
+    Returns:
+        USDA text for the lidar render products.
+    """
+    point_cloud = f"/{render_scope_name}/Vars/PointCloud"
+    product_blocks = "\n\n".join(
+        f'''    def RenderProduct "{Sdf.Path(product.path).name}"
+    {{
+        rel camera = [<{source_lidar_path}>]
+        uint[] deviceIds = [{device_id}]
+        rel orderedVars = [<{point_cloud}>]
+    }}'''
+        for product in products
+    )
+    return f'''#usda 1.0
+(defaultPrim = "{render_scope_name}")
+
+def Scope "{render_scope_name}"
+{{
+{product_blocks}
+
+    def "Vars"
+    {{
+        def RenderVar "PointCloud"
+        {{
+            uniform string sourceName = "PointCloud"
+            token[] channels = ["Coordinates", "Intensity", "Flags"]
+        }}
+    }}
+}}
+'''

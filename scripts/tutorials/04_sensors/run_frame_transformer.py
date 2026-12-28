@@ -9,13 +9,15 @@ This script demonstrates the FrameTransformer sensor by visualizing the frames t
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/04_sensors/run_frame_transformer.py --viz kit
+    uv run --extra ov python scripts/tutorials/04_sensors/run_frame_transformer.py --viz newton_rtx
 
 """
 
 """Parse the command-line arguments first."""
 
 import argparse
+
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -95,7 +97,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
     # We only want one visualization at a time. This visualizer will be used
     # to step through each frame so the user can verify that the correct frame
     # is being visualized as the frame names are printing to console
-    if sim.has_gui:
+    if sim.needs_visualization_step:
         cfg = replace(FRAME_MARKER_CFG, prim_path="/Visuals/FrameVisualizerFromScript")
         cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
         transform_visualizer = instantiate(cfg)
@@ -119,7 +121,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 
         # Change the frame that we are visualizing to ensure that frame names
         # are correctly associated with the frames
-        if sim.has_gui:
+        if sim.needs_visualization_step:
             if count % 50 == 0:
                 # get frame names
                 frame_names = frame_transformer.data.target_frame_names
@@ -142,16 +144,19 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+        dt=0.005,
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = FrameTransformerSceneCfg(num_envs=1, env_spacing=0.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[2.5, 2.5, 2.5], target=[0.0, 0.0, 0.0])
         # Design scene
-        scene_cfg = FrameTransformerSceneCfg(num_envs=1, env_spacing=0.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

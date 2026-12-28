@@ -13,7 +13,6 @@ isaaclab_teleop
     IsaacTeleopDevice
     XrCameraFeedCfg
     XrCameraFeedLayoutCfg
-    XrCameraFeedSession
     HapticFeedbackCfg
     ControllerHapticFeedbackCfg
     GloveHapticFeedbackCfg
@@ -21,7 +20,11 @@ isaaclab_teleop
     HapticFeedbackDriver
     XrCfg
     XrAnchorRotationMode
-    XrAnchorSynchronizer
+    OvLibrariesXrCfg
+    OvLibrariesXrCameraFeedCfg
+    OvLibrariesXrDesktopMirrorCfg
+    OvLibrariesXrSession
+    OvxrRendererCfg
 
   .. rubric:: Functions
 
@@ -58,8 +61,27 @@ XR Camera Feedback
 .. autoclass:: XrCameraFeedLayoutCfg
     :members:
 
-.. autoclass:: XrCameraFeedSession
+
+OVXR Session
+------------
+
+See :ref:`ovxr-teleoperation` for the workflow.
+
+.. autoclass:: OvLibrariesXrCfg
     :members:
+
+.. autoclass:: OvLibrariesXrCameraFeedCfg
+    :members:
+
+.. autoclass:: OvLibrariesXrDesktopMirrorCfg
+    :members:
+
+.. autoclass:: OvLibrariesXrSession
+    :members:
+
+.. autoclass:: OvxrRendererCfg
+    :members:
+    :show-inheritance:
 
 Device
 ------
@@ -116,8 +138,6 @@ Haptic Feedback
 XR Anchor
 ---------
 
-.. autoclass:: XrAnchorSynchronizer
-    :members:
 
 .. autofunction:: remove_camera_configs
 

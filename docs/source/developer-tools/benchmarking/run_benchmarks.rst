@@ -60,8 +60,7 @@ From a source installation, run:
        --num_steps 1000 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results
 
 OVRTX camera tasks can compare synchronous against asynchronous (pipelined) rendering through a
 Hydra override on the camera's renderer configuration:
@@ -102,8 +101,7 @@ For ``Isaac-RenderBenchmark-Franka-Cabinet``, an unset ``BENCHMARK_MODE`` defaul
 scope profiling. Set ``BENCHMARK_MODE=render`` to write analytic joint poses after
 physics, while ``BENCHMARK_MODE=physics_render``
 sets actuator targets before physics. Both modes still step physics. Direct posing
-requires ``scene.lazy_sensor_update=True``. With Isaac RTX, omit ``--visualizer``
-in this mode: a Kit visualizer would render before the pose write.
+requires ``scene.lazy_sensor_update=True``.
 
 Set ``ISAACLAB_PHYSICS_PROFILE=1`` to time physics steps with
 :func:`~isaaclab.benchmark.stepping.profile_physics_steps`.
@@ -163,53 +161,11 @@ these runs for diagnosis rather than throughput comparisons.
         }
       }
 
-   Rendered runtime summary (output abbreviated):
-
-   .. code-block:: text
-
-      |                                   Summary Report                                   |
-      | workflow_name: benchmark_runtime                                                   |
-      | task: Isaac-Cartpole-Camera-Direct                                                 |
-      | num_envs: 1024                                                                     |
-      |   Collection FPS (mean/std/max): 31587.33 / 2203.25 / 36188.75 FPS                 |
-      |   Total FPS (mean/std/max): 31587.33 / 2203.25 / 36188.75 FPS                      |
-      |   Environment Step Host-Return FPS (mean/std/max): 31590.46 / 2203.47 / 36192.00   |
-      | FPS                                                                                |
-      [... output abbreviated ...]
-
-   Rendered typed-schema excerpt:
-
-   .. code-block:: json
-
-      {
-        "schema_version": "1.5",
-        "run": {
-          "config": {
-            "physics_backend": "physx", "rendering_backend": "isaacsim_rtx",
-            "presets": ["physx", "isaacsim_rtx", "rgb"],
-            "physics_solvers": ["physx"], "physics_coupling": null
-          },
-          "task": "Isaac-Cartpole-Camera-Direct", "seed": 42,
-          "status": "completed", "num_envs": 1024
-        },
-        "runtime": {
-          "iterations_completed": 1000,
-          "collection_fps": {"mean": 31587.33014449644},
-          "total_fps": {"mean": 31587.33014449644},
-          "environment_step_timing": {
-            "environment_step_fps": {"mean": 31590.455581417973},
-            "environment_step_calls": 1000, "measurement_mode": "host_return"
-          }
-        }
-      }
-
    Capture provenance: Intel(R) Core(TM) i9-14900K CPU, NVIDIA GeForce RTX 5090
    GPU, Ubuntu 24.04.3, revision
-   f02ca894a91f9db3a9ab0d42fcf23a5bc5eae22d. Both runs used PhysX, seed 42,
-   50 warm-up steps, and a 1000-step measured window. The headless run used
-   Isaac-Cartpole-Direct with 4096 environments. The rendered run used
-   Isaac-Cartpole-Camera-Direct with 1024 environments, RTX rendering, and the
-   RGB preset. The approved balanced power profile used intel_pstate with
+   f02ca894a91f9db3a9ab0d42fcf23a5bc5eae22d. The run used PhysX, seed 42,
+   50 warm-up steps, and a 1000-step measured window with
+   Isaac-Cartpole-Direct and 4096 environments. The approved balanced power profile used intel_pstate with
    powersave governors and balance_performance energy preferences.
 
 ``--warmup_steps`` runs the exact number of excluded environment steps before
@@ -250,8 +206,7 @@ Run it
        --checkpoint /path/to/model.pt \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/play \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/play
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -308,8 +263,7 @@ Run it
        --warmup_steps 50 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/training \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/training
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -384,8 +338,7 @@ Run it
        --top_n 30 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/startup \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/startup
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -460,8 +413,8 @@ alone is not enough.
 Rendered workloads
 ------------------
 
-Rendering changes the workload. Use a camera task, camera enablement, renderer,
-and sensor preset explicitly:
+Rendering changes the workload. Use a camera task, renderer, and sensor preset
+explicitly:
 
 .. code-block:: bash
 
@@ -471,17 +424,13 @@ and sensor preset explicitly:
        --warmup_steps 50 \
        --num_steps 1000 \
        --seed 42 \
-       --enable_cameras \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/rendered \
-       physics=isaacsim_physx renderer=isaacsim_rtx presets=rgb
+       physics=ovphysx renderer=ovrtx presets=rgb
 
-Selecting ``summary`` enables the available Kit physics, rendering,
-application, and GPU frame-time recorders. Some recorders may be unavailable in
-a particular installation or backend combination. The camera task, 1024
-environments, RTX renderer, and RGB preset make this a different workload from
-the headless ``Isaac-Cartpole-Direct`` walkthrough. Do not compare their FPS as
-a backend-only delta.
+The camera task, 1024 environments, RTX renderer, and RGB preset make this a
+different workload from the headless ``Isaac-Cartpole-Direct`` walkthrough. Do
+not compare their FPS as a backend-only delta.
 
 Physics backends
 ----------------
@@ -490,7 +439,6 @@ Keep the command fixed and substitute one physics selector:
 
 .. code-block:: text
 
-   physics=isaacsim_physx
    physics=newton_mjwarp
    physics=ovphysx
 
@@ -507,8 +455,7 @@ different consumers:
 
 * ``schema`` writes the stable typed bundle. Use it for analysis, comparison,
   and archival evidence.
-* ``summary`` prints a terminal report and also writes flat metrics JSON. It
-  enables available Kit frame-time recorders for runtime, play, and training.
+* ``summary`` prints a terminal report and also writes flat metrics JSON.
 * ``json`` writes all legacy flat phases, measurements, and metadata.
 * ``osmo`` writes per-phase, single-value KPI documents for Osmo ingestion.
 * ``omniperf`` writes phase-grouped KPI JSON for performance tracking and
@@ -610,10 +557,9 @@ Invalid counts
    ``--num_steps`` and an explicitly supplied ``--max_iterations`` must be
    greater than zero. ``--warmup_steps`` must be non-negative.
 
-Missing resource or frame-time metrics
+Missing resource metrics
    Very short runs may finish before the periodic resource monitor samples
-   enough data. Frame-time metrics require the corresponding Kit recorder to be
-   available and are enabled by ``summary`` or ``omniperf``.
+   enough data.
 
 Incompatible renderer
    Check that the physics backend, renderer, camera task, sensor preset, and

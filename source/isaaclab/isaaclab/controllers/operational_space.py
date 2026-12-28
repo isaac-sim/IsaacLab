@@ -131,15 +131,21 @@ class OperationalSpaceController:
         self.desired_ee_pose_b = None
         self.desired_ee_wrench_task = None
         self.desired_ee_wrench_b = None
-        # -- motion control gains
-        self._motion_p_gains_task = torch.diag_embed(
-            torch.ones(self.num_envs, 6, device=self._device)
-            * torch.tensor(self.cfg.motion_stiffness_task, dtype=torch.float, device=self._device)
+        # -- motion control gains: diagonal in the task frame, written through views of their diagonals
+        self._motion_p_gains_task = torch.zeros(self.num_envs, 6, 6, device=self._device)
+        self._motion_d_gains_task = torch.zeros_like(self._motion_p_gains_task)
+        self._motion_p_gains_diag = torch.diagonal(self._motion_p_gains_task, dim1=-2, dim2=-1)
+        self._motion_d_gains_diag = torch.diagonal(self._motion_d_gains_task, dim1=-2, dim2=-1)
+        # -- -- axes that are not motion controlled get zero stiffness, as they would otherwise act through coupling
+        self._motion_axes_task = torch.diagonal(self._selection_matrix_motion_task, dim1=-2, dim2=-1)
+        # -- -- configured velocity gain per unit of sqrt(stiffness), reused by the variable_kp mode
+        self._motion_damping_scale = 2.0 * torch.tensor(
+            self.cfg.motion_damping_ratio_task, dtype=torch.float, device=self._device
         )
-        # -- -- zero out the axes that are not motion controlled, as keeping them non-zero will cause other axes
-        # -- -- to act due to coupling
-        self._motion_p_gains_task[:] = self._selection_matrix_motion_task @ self._motion_p_gains_task[:]
-        self._motion_d_gains_task = self._critically_damped_gains(self._cfg_motion_damping_ratio())
+        self._motion_p_gains_diag.copy_(self._motion_axes_task).mul_(
+            torch.tensor(self.cfg.motion_stiffness_task, dtype=torch.float, device=self._device)
+        )
+        self._motion_d_gains_diag.copy_(self._motion_p_gains_diag).sqrt_().mul_(self._motion_damping_scale)
         # -- -- motion control gains in root frame
         self._motion_p_gains_b = torch.zeros_like(self._motion_p_gains_task)
         self._motion_d_gains_b = torch.zeros_like(self._motion_d_gains_task)
@@ -167,18 +173,6 @@ class OperationalSpaceController:
         if self._contact_wrench_p_gains_task is not None:
             self._frame_matrices.append((self._contact_wrench_p_gains_task, self._contact_wrench_p_gains_b))
         self._frame_rotation = torch.zeros(self.num_envs, 1, 6, 6, device=self._device)
-        # -- position gain limits
-        self._motion_p_gains_limits = torch.zeros(self.num_envs, 6, 2, device=self._device)
-        self._motion_p_gains_limits[..., 0], self._motion_p_gains_limits[..., 1] = (
-            self.cfg.motion_stiffness_limits_task[0],
-            self.cfg.motion_stiffness_limits_task[1],
-        )
-        # -- damping ratio limits
-        self._motion_damping_ratio_limits = torch.zeros_like(self._motion_p_gains_limits)
-        self._motion_damping_ratio_limits[..., 0], self._motion_damping_ratio_limits[..., 1] = (
-            self.cfg.motion_damping_ratio_limits_task[0],
-            self.cfg.motion_damping_ratio_limits_task[1],
-        )
         # -- end-effector contact wrench
         self._ee_contact_wrench_b = torch.zeros(self.num_envs, 6, device=self._device)
 
@@ -221,6 +215,7 @@ class OperationalSpaceController:
         self.desired_ee_wrench_b = None
         self.desired_ee_wrench_task = None
 
+    @torch.no_grad()
     def set_command(
         self,
         command: torch.Tensor,
@@ -241,7 +236,7 @@ class OperationalSpaceController:
                 containing position and the quaternion ``(x, y, z, w)``. Defaults to None.
 
         Format:
-            Task-space targets, ordered according to 'command_types':
+            Task-space targets, ordered according to 'target_types':
 
                 Absolute pose: shape (``num_envs``, 7), containing position and quaternion ``(x, y, z, w)``.
                 The quaternion is normalized before use. Entries that cannot be normalized (e.g. all zeros or
@@ -270,35 +265,18 @@ class OperationalSpaceController:
 
         # Resolve the impedance parameters
         if self.cfg.impedance_mode == "fixed":
-            # task space targets (i.e., pose/wrench)
             self._task_space_target_task[:] = command
         elif self.cfg.impedance_mode == "variable_kp":
-            # split input command
             task_space_command, stiffness = torch.split(command, [self.target_dim, 6], dim=-1)
-            # format command
-            stiffness = stiffness.clip_(
-                min=self._motion_p_gains_limits[..., 0], max=self._motion_p_gains_limits[..., 1]
-            )
-            # task space targets + stiffness
-            self._task_space_target_task[:] = task_space_command.squeeze(dim=-1)
-            self._motion_p_gains_task[:] = torch.diag_embed(stiffness)
-            self._motion_p_gains_task[:] = self._selection_matrix_motion_task @ self._motion_p_gains_task[:]
-            self._motion_d_gains_task[:] = self._critically_damped_gains(self._cfg_motion_damping_ratio())
-        elif self.cfg.impedance_mode == "variable":
-            # split input command
-            task_space_command, stiffness, damping_ratio = torch.split(command, [self.target_dim, 6, 6], dim=-1)
-            # format command
-            stiffness = stiffness.clip_(
-                min=self._motion_p_gains_limits[..., 0], max=self._motion_p_gains_limits[..., 1]
-            )
-            damping_ratio = damping_ratio.clip_(
-                min=self._motion_damping_ratio_limits[..., 0], max=self._motion_damping_ratio_limits[..., 1]
-            )
-            # task space targets + stiffness + damping
             self._task_space_target_task[:] = task_space_command
-            self._motion_p_gains_task[:] = torch.diag_embed(stiffness)
-            self._motion_p_gains_task[:] = self._selection_matrix_motion_task @ self._motion_p_gains_task[:]
-            self._motion_d_gains_task[:] = self._critically_damped_gains(damping_ratio)
+            self._set_motion_stiffness(stiffness)
+            self._motion_d_gains_diag.copy_(self._motion_p_gains_diag).sqrt_().mul_(self._motion_damping_scale)
+        elif self.cfg.impedance_mode == "variable":
+            task_space_command, stiffness, damping_ratio = torch.split(command, [self.target_dim, 6, 6], dim=-1)
+            self._task_space_target_task[:] = task_space_command
+            self._set_motion_stiffness(stiffness)
+            self._motion_d_gains_diag.copy_(damping_ratio).clamp_(*self.cfg.motion_damping_ratio_limits_task)
+            self._motion_d_gains_diag.mul_(self._motion_p_gains_diag.sqrt()).mul_(2.0)
         else:
             raise ValueError(f"Invalid impedance mode: {self.cfg.impedance_mode}.")
 
@@ -421,7 +399,6 @@ class OperationalSpaceController:
         Raises:
             ValueError: When motion-control is enabled but the current end-effector pose or velocity is not provided.
             ValueError: When inertial dynamics decoupling is enabled but the mass matrix is not provided.
-            ValueError: When the current end-effector pose is not provided for the ``pose_rel`` command.
             ValueError: When closed-loop force control is enabled but the current end-effector force is not provided.
             ValueError: When gravity compensation is enabled but the gravity vector is not provided.
             ValueError: When null-space control is enabled but the system is not redundant.
@@ -574,19 +551,10 @@ class OperationalSpaceController:
     Helper functions.
     """
 
-    def _cfg_motion_damping_ratio(self) -> torch.Tensor:
-        """Return the configured task-space damping ratio in shape (1, 6)."""
-        damping_ratio = torch.as_tensor(self.cfg.motion_damping_ratio_task, dtype=torch.float, device=self._device)
-        return damping_ratio.reshape(1, -1)
+    def _set_motion_stiffness(self, stiffness: torch.Tensor) -> None:
+        """Clamp commanded stiffness of shape (N, 6) into the motion gains, zeroing uncontrolled axes.
 
-    def _critically_damped_gains(self, damping_ratio: torch.Tensor) -> torch.Tensor:
-        """Derive the diagonal damping gains from the current stiffness gains and a damping ratio.
-
-        Args:
-            damping_ratio: The damping ratio in shape (N, 6) or (1, 6).
-
-        Returns:
-            The damping gains ``2 * sqrt(kp) * damping_ratio`` as diagonal matrices in shape (N, 6, 6).
+        The command is copied before clamping, so the caller's tensor is never written through its split views.
         """
-        stiffness = torch.diagonal(self._motion_p_gains_task, dim1=-2, dim2=-1)
-        return torch.diag_embed(2 * stiffness.sqrt() * damping_ratio)
+        self._motion_p_gains_diag.copy_(stiffness).clamp_(*self.cfg.motion_stiffness_limits_task)
+        self._motion_p_gains_diag.mul_(self._motion_axes_task)

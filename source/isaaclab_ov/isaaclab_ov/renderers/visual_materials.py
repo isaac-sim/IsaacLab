@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Device-only visual-material writes for OVRTX-owned scenes."""
+"""Device-only visual-material writes for OVRTX rendering."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 import warp as wp
-from ovrtx import BindingFlag, DataAccess, PrimMode
+
+from .ovrtx_compat import requires_ovstage
+
+# These enums apply only to renderer-owned bindings. The attached OVStage uses queries.
+if TYPE_CHECKING or not requires_ovstage():
+    from ovrtx import BindingFlag, DataAccess, PrimMode
 
 if TYPE_CHECKING:
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
@@ -64,7 +69,7 @@ class OVRTXVisualMaterialWriter:
         self._event = wp.Event(device=self._device)
         with contextlib.ExitStack() as resources:
             for channel, attribute_name, shader_paths, rows, dtype, shape in groups:
-                if renderer._use_ovstage:
+                if renderer.backend.cfg.use_ovstage:
                     address = resources.enter_context(renderer.scene.query(shader_paths))
                 else:
                     address = renderer.backend.renderer.bind_attribute(
@@ -97,7 +102,7 @@ class OVRTXVisualMaterialWriter:
             for channel, address, attribute_name, rows in self._addresses:
                 if channel not in channels:
                     continue
-                if renderer._use_ovstage:
+                if renderer.backend.cfg.use_ovstage:
                     operation = renderer.scene.stage.write_attribute(
                         address,
                         attribute_name,

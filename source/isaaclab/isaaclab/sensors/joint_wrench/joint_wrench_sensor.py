@@ -16,22 +16,13 @@ if TYPE_CHECKING:
     from isaaclab_newton.sensors.joint_wrench import JointWrenchSensorData as NewtonJointWrenchSensorData
     from isaaclab_ov.sensors.joint_wrench import JointWrenchSensor as OvPhysxJointWrenchSensor
     from isaaclab_ov.sensors.joint_wrench import JointWrenchSensorData as OvPhysxJointWrenchSensorData
-    from isaaclab_physx.sensors.joint_wrench import JointWrenchSensor as PhysXJointWrenchSensor
-    from isaaclab_physx.sensors.joint_wrench import JointWrenchSensorData as PhysXJointWrenchSensorData
 
 
 class JointWrenchSensor(FactoryBase, BaseJointWrenchSensor):
     """Factory for creating joint-wrench sensor instances."""
 
-    data: (
-        BaseJointWrenchSensorData
-        | PhysXJointWrenchSensorData
-        | NewtonJointWrenchSensorData
-        | OvPhysxJointWrenchSensorData
-    )
+    data: BaseJointWrenchSensorData | NewtonJointWrenchSensorData | OvPhysxJointWrenchSensorData
 
-    def __new__(
-        cls, *args, **kwargs
-    ) -> BaseJointWrenchSensor | PhysXJointWrenchSensor | NewtonJointWrenchSensor | OvPhysxJointWrenchSensor:
+    def __new__(cls, *args, **kwargs) -> BaseJointWrenchSensor | NewtonJointWrenchSensor | OvPhysxJointWrenchSensor:
         """Create a new instance of a joint-wrench sensor based on the backend."""
         return super().__new__(cls, *args, **kwargs)

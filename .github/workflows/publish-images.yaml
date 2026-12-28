@@ -6,26 +6,22 @@
 name: Publish Docker Images
 
 on:
-  # Nightly build + publish from the default branch and release/3.0.0. No push
-  # triggers — workflow_dispatch also accepts any publishable branch.
+  # Build and publish the branches listed in CRON_BRANCHES nightly.
+  # workflow_dispatch also accepts any publishable branch.
   schedule:
     - cron: '0 2 * * *'  # 6pm PST / 7pm PDT
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to build and publish (e.g. main, release/3.0.0)'
+        description: 'Branch to build and publish (e.g. main, release/3.1.0)'
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
-# Branches the nightly cron publishes. Single source of truth — include only
-# active branches that receive new commits. Mirrors CRON_BRANCHES in
-# nightly-changelog.yml. Whitespace per entry is stripped.
 env:
   NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
-  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0
+  CRON_BRANCHES: ${{ github.event.repository.default_branch }},release/3.0.0,release/3.1.0
 
 jobs:
   resolve-branches:
@@ -52,6 +48,8 @@ jobs:
         echo "Resolved branches: $arr"
 
   build-and-push-images:
+    permissions:
+      contents: read
     name: Build and Push (${{ matrix.branch }} / ${{ matrix.image.key }})
     needs: resolve-branches
     runs-on: [self-hosted, gpu]
@@ -68,6 +66,8 @@ jobs:
           # Empty: follow whatever the Isaac Sim base image supports.
           platforms: ""
           build_args: --build-arg DOCKER_USER_HOME_ARG=/root
+          # Default-branch CI tests only the kit-less image.
+          branches: release/*
         - key: kitless
           # Same repository as the base image, distinguished by a tag suffix.
           tag_suffix: "-kitless"
@@ -77,6 +77,7 @@ jobs:
           # Ubuntu and the pinned build/runtime artifacts support both architectures.
           platforms: linux/amd64,linux/arm64
           build_args: --build-arg DOCKER_USER_HOME_ARG=/home/isaaclab
+          branches: "*"
     concurrency:
       group: publish-images-${{ matrix.branch }}-${{ matrix.image.key }}
       cancel-in-progress: true
@@ -118,6 +119,19 @@ jobs:
         echo "isaacsim_image_tag=$isaacsim_image_tag" >> "$GITHUB_OUTPUT"
         echo "isaaclab_image_name=$isaaclab_image_name" >> "$GITHUB_OUTPUT"
 
+        # Keep registry credentials local to this job, even on reused runners.
+        docker_config=$(mktemp -d "$RUNNER_TEMP/docker.XXXXXXXX")
+        echo "DOCKER_CONFIG=$docker_config" >> "$GITHUB_ENV"
+        echo "BUILDX_CONFIG=$docker_config/buildx" >> "$GITHUB_ENV"
+        if [[ "${{ matrix.image.key }}" == "kitless" || "$isaacsim_image_name" == "nvcr.io/nvidia/isaac-sim" ]]; then
+          # Public Ubuntu and Isaac Sim pulls must stay anonymous: NGC can reject
+          # an organization-scoped push credential for a public repository.
+          # Private Isaac Sim bases still need the registry-wide login below.
+          [[ "$isaaclab_image_name" =~ ^nvcr\.io/([a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*$ ]] || exit 1
+          docker_config="$docker_config/buildx/config/$isaaclab_image_name"
+        fi
+        echo "NGC_CONFIG=$docker_config" >> "$GITHUB_ENV"
+
     - name: Set up QEMU
       uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130  # v3.7.0
       with:
@@ -135,7 +149,7 @@ jobs:
         # Only attempt NGC login if API key is available
         if [ -n "$NGC_API_KEY" ]; then
           echo "🔵 Logging into NGC registry..."
-          if ! echo "$NGC_API_KEY" | docker login -u '$oauthtoken' --password-stdin nvcr.io; then
+          if ! echo "$NGC_API_KEY" | docker --config "$NGC_CONFIG" login -u '$oauthtoken' --password-stdin nvcr.io; then
             echo "🔴 Failed to log into NGC registry"
             exit 1
           fi
@@ -151,10 +165,11 @@ jobs:
         DOCKERFILE="${{ matrix.image.dockerfile }}"
         SUFFIX="${{ matrix.image.tag_suffix }}"
 
-        # Not every publishable branch carries every Dockerfile. A branch cut
-        # before an image was introduced skips it instead of failing the run.
-        if [ ! -f "$DOCKERFILE" ]; then
-          echo "🟠 $DOCKERFILE does not exist on '$BRANCH_NAME'; nothing to publish."
+        # Not every publishable branch publishes every image: a branch outside the
+        # image's branches skips it, and so does a branch cut before the image was
+        # introduced, instead of failing the run.
+        if [[ "$BRANCH_NAME" != ${{ matrix.image.branches }} ]] || [ ! -f "$DOCKERFILE" ]; then
+          echo "🟠 '$BRANCH_NAME' does not publish $DOCKERFILE; nothing to publish."
           exit 0
         fi
 
@@ -207,7 +222,7 @@ jobs:
         # Skip the (expensive) build when this exact commit was already published.
         # The immutable per-commit tag is the source of truth for "git advanced":
         # if it already exists in the registry, nothing new to build for this branch.
-        if docker manifest inspect "$IMMUTABLE_TAG" >/dev/null 2>&1; then
+        if docker --config "$NGC_CONFIG" manifest inspect "$IMMUTABLE_TAG" >/dev/null 2>&1; then
           echo "🟢 $IMMUTABLE_TAG already exists — $BRANCH_NAME has not advanced since the last publish. Skipping."
           exit 0
         fi

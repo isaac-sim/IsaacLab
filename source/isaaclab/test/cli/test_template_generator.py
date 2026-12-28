@@ -30,9 +30,7 @@ CLIHandler = _MODULE.CLIHandler
 _GENERATOR = sys.modules["generator"]
 
 
-def _external_specification(
-    tmp_path: Path, include_ui_extension: bool = False, initial_content: str = "cartpole"
-) -> dict:
+def _external_specification(tmp_path: Path, initial_content: str = "cartpole") -> dict:
     """Create a canonical external-project specification."""
     return {
         "external": True,
@@ -41,10 +39,9 @@ def _external_specification(
         "authors": ["Test Author", "Example Organization"],
         "initial_content": initial_content,
         "isaaclab_version": "3.0.0",
-        "isaaclab_optional_extras": ["all", "isaacsim", "ov", "ovphysx", "ovrtx", "rerun", "viser"],
+        "isaaclab_optional_extras": ["all", "ov", "ovphysx", "ovrtx", "rerun", "viser"],
         "task_name": "place_vial",
         "robot_name": "so101",
-        "include_ui_extension": include_ui_extension,
         "workflows": [{"name": "manager-based", "type": "single-agent"}] if initial_content != "blank" else [],
         "rl_libraries": [{"name": "rsl_rl", "algorithms": ["ppo"]}] if initial_content != "blank" else [],
     }
@@ -54,7 +51,7 @@ def test_main_collects_canonical_external_project_choices():
     """The prompts must collect project layers and list flagship choices first."""
     initial_content = "stubbed"
     handler = mock.Mock(spec=CLIHandler)
-    handler.input_select.side_effect = ["External", initial_content.title(), "No"]
+    handler.input_select.side_effect = ["External", initial_content.title()]
     handler.input_path.return_value = "/tmp"
     handler.input_text.side_effect = ["test_project", "Test Author, Example Organization", "place_vial", "so101"]
     handler.input_checkbox.side_effect = lambda message, choices: [choices[0]]
@@ -75,15 +72,11 @@ def test_main_collects_canonical_external_project_choices():
     content_prompt = handler.input_select.call_args_list[1]
     assert content_prompt.kwargs["choices"] == ["Cartpole", "Stubbed", "Blank"]
     assert content_prompt.kwargs["default"] == "Cartpole"
-    ui_prompt = handler.input_select.call_args_list[2]
-    assert ui_prompt.kwargs["choices"] == ["No", "Yes"]
-    assert ui_prompt.kwargs["default"] == "No"
     specification = generate.call_args.args[0]
     assert specification["task_name"] == "place_vial"
     assert specification["robot_name"] == "so101"
     assert specification["authors"] == ["Test Author", "Example Organization"]
     assert specification["initial_content"] == initial_content
-    assert specification["include_ui_extension"] is False
     assert specification["isaaclab_version"] == "3.0.0"
     assert specification["isaaclab_source_path"] == _MODULE.ROOT_DIR
 
@@ -91,7 +84,7 @@ def test_main_collects_canonical_external_project_choices():
 def test_main_skips_task_prompts_for_blank_project():
     """Blank projects must collect project metadata without asking for task or RL choices."""
     handler = mock.Mock(spec=CLIHandler)
-    handler.input_select.side_effect = ["External", "Blank", "No"]
+    handler.input_select.side_effect = ["External", "Blank"]
     handler.input_path.return_value = "/tmp"
     handler.input_text.side_effect = ["empty_project", "Test Author"]
 
@@ -140,12 +133,10 @@ def test_main_skips_task_prompts_for_blank_project():
                 "skrl",
                 "--rl_algorithm",
                 "skrl:ippo",
-                "--include_ui_extension",
             ],
             {
                 "workflows": [{"name": "direct", "type": "multi-agent"}],
                 "rl_libraries": [{"name": "skrl", "algorithms": ["ippo"]}],
-                "include_ui_extension": True,
             },
         ),
         (
@@ -240,8 +231,7 @@ def test_generated_project_matches_canonical_uv_layout(tmp_path):
     ]
     assert project_config["project"]["entry-points"]["isaaclab.tasks"] == {"test_project": "test_project.tasks"}
     assert project_config["project"]["optional-dependencies"] == {
-        extra: [f"isaaclab[{extra}]~=3.0.0"]
-        for extra in ("all", "isaacsim", "ov", "ovphysx", "ovrtx", "rerun", "viser")
+        extra: [f"isaaclab[{extra}]~=3.0.0"] for extra in ("all", "ov", "ovphysx", "ovrtx", "rerun", "viser")
     }
     assert project_config["dependency-groups"]["dev"] == [
         "codespell>=2.4",
@@ -255,7 +245,6 @@ def test_generated_project_matches_canonical_uv_layout(tmp_path):
         "unit: test exercises isolated logic and does not launch the simulator",
         "integration: test drives the simulator/scene/environment end-to-end",
         "smoke: tests for core installation, task, and RL functionality",
-        "kitless: test must pass inside the Kit-less container, which has no Isaac Sim runtime",
     ]
 
     module_dir = project_dir / "src" / "test_project"
@@ -269,8 +258,6 @@ def test_generated_project_matches_canonical_uv_layout(tmp_path):
     assert not (task_dir / "env.py").exists()
     assert (task_dir / "agents" / "rsl_rl_ppo_cfg.py").is_file()
     assert not (project_dir / "source").exists()
-    assert not (project_dir / "config" / "extension.toml").exists()
-    assert not (module_dir / "ui_extension_example.py").exists()
     assert "from .tasks import" not in (module_dir / "__init__.py").read_text()
     assets_module = (module_dir / "assets" / "__init__.py").read_text()
     assert 'TEST_PROJECT_ASSETS_DIR = Path(__file__).resolve().parent / "data"' in assets_module
@@ -391,10 +378,9 @@ def test_source_path_falls_back_to_absolute_path_across_windows_drives(monkeypat
     assert _GENERATOR._project_source_path(r"D:\IsaacLab", r"C:\projects\robot") == "D:/IsaacLab"
 
 
-def test_generated_project_can_opt_into_ui_extension(tmp_path):
-    """Direct tasks and UI extension files must follow the canonical project layout."""
-    specification = _external_specification(tmp_path, include_ui_extension=True)
-    specification["authors"] = ['Test "Quoted" Author']
+def test_generated_direct_project_follows_canonical_layout(tmp_path):
+    """Direct tasks must follow the canonical project layout."""
+    specification = _external_specification(tmp_path)
     specification["workflows"] = [{"name": "direct", "type": "single-agent"}]
 
     with mock.patch.object(_GENERATOR, "_setup_git_repo"):
@@ -403,15 +389,10 @@ def test_generated_project_can_opt_into_ui_extension(tmp_path):
     project_dir = tmp_path / "test_project"
     task_dir = project_dir / "src" / "test_project" / "tasks" / "place_vial_direct" / "config" / "so101"
     registration_test = (project_dir / "tests" / "test_registration.py").read_text()
-    with (project_dir / "config" / "extension.toml").open("rb") as file:
-        extension_config = tomllib.load(file)
     assert (task_dir / "env.py").is_file()
     assert (task_dir / "env_cfg.py").is_file()
     assert "replicate_physics" not in (task_dir / "env_cfg.py").read_text()
     assert "test_project.tasks.place_vial_direct.config.so101.env:PlaceVialEnv" in registration_test
-    assert extension_config["package"]["author"] == 'Test "Quoted" Author'
-    assert extension_config["python"]["module"] == [{"name": "test_project.ui_extension_example"}]
-    assert (project_dir / "src" / "test_project" / "ui_extension_example.py").is_file()
 
 
 def test_internal_task_keeps_repository_layout(tmp_path):

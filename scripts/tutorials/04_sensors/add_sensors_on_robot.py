@@ -15,7 +15,7 @@ We add the following sensors on the quadruped robot, ANYmal-C (ANYbotics):
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/04_sensors/add_sensors_on_robot.py --viz kit
+    uv run --extra ov python scripts/tutorials/04_sensors/add_sensors_on_robot.py --viz newton_rtx
 
 """
 
@@ -23,6 +23,9 @@ We add the following sensors on the quadruped robot, ANYmal-C (ANYbotics):
 
 import argparse
 from typing import TYPE_CHECKING
+
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -33,8 +36,6 @@ parser.add_argument("--num_envs", type=int, default=2, help="Number of environme
 add_launcher_args(parser)
 # parse the arguments
 args_cli = parser.parse_args()
-# The scene has a camera sensor, which requires the rendering extensions in headless launches.
-args_cli.enable_cameras = True
 
 """Rest everything follows."""
 
@@ -72,6 +73,7 @@ class SensorsSceneCfg(InteractiveSceneCfg):
 
     # sensors
     camera = CameraCfg(
+        renderer_cfg=OVRTXRendererCfg(),
         prim_path="{ENV_REGEX_NS}/Robot/base/front_cam",
         update_period=0.1,
         height=480,
@@ -164,16 +166,19 @@ def main():
     """Main function."""
 
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(dt=0.005, device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+        dt=0.005,
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])
         # Design scene
-        scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

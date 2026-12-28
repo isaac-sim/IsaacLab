@@ -13,21 +13,20 @@ diagnosis (pipeline error vs. external XR teardown) and the restart
 cooldown that prevents a persistent pipeline error from churning
 teardown/restart cycles every frame.
 
-All heavy dependencies (isaacteleop, carb, omni.kit, isaacsim) are stubbed
-out via ``sys.modules`` so these tests run in a plain Python environment.
+``isaacteleop`` is stubbed out via ``sys.modules`` so these tests run in a
+plain Python environment.
 """
 
 from __future__ import annotations
 
 import sys
-import time
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 # ---------------------------------------------------------------------------
-# Stub out isaacteleop and Kit modules before any isaaclab_teleop imports.
+# Stub out isaacteleop before any isaaclab_teleop imports.
 # ---------------------------------------------------------------------------
 
 _MODULES_TO_STUB = [
@@ -46,20 +45,6 @@ _MODULES_TO_STUB = [
     "isaacteleop.teleop_session_manager",
     "isaacteleop.teleop_session_manager.teleop_state_manager_retargeter",
     "isaacteleop.teleop_session_manager.teleop_state_manager_types",
-    "isaacsim",
-    "isaacsim.kit",
-    "isaacsim.kit.xr",
-    "isaacsim.kit.xr.teleop",
-    "isaacsim.kit.xr.teleop.bridge",
-    "carb",
-    "carb.settings",
-    "carb.eventdispatcher",
-    "omni",
-    "omni.kit",
-    "omni.kit.app",
-    "omni.kit.xr",
-    "omni.kit.xr.system",
-    "omni.kit.xr.system.openxr",
 ]
 
 _stubs_installed: dict[str, ModuleType | MagicMock] = {}
@@ -122,9 +107,9 @@ def _make_lifecycle(**kwargs) -> TeleopSessionLifecycle:
     return TeleopSessionLifecycle(cfg, **kwargs)
 
 
-def _make_failing_lifecycle(error: Exception) -> TeleopSessionLifecycle:
+def _make_failing_lifecycle(error: Exception, **kwargs) -> TeleopSessionLifecycle:
     """Lifecycle with a live session mock whose step raises *error*."""
-    lifecycle = _make_lifecycle()
+    lifecycle = _make_lifecycle(**kwargs)
     lifecycle._pipeline = object()
     session = MagicMock()
     session.step.side_effect = error
@@ -133,45 +118,150 @@ def _make_failing_lifecycle(error: Exception) -> TeleopSessionLifecycle:
 
 
 class TestStepFailureDiagnosis:
-    def test_pipeline_error_with_active_xr_sets_holdoff(self):
-        lifecycle = _make_failing_lifecycle(ValueError("Found zero norm quaternions in `quat`."))
+    @pytest.mark.parametrize(
+        "error_type,replay", [(RuntimeError, False), (KeyboardInterrupt, False), (RuntimeError, True)]
+    )
+    def test_failed_drain_retains_owner_and_original_step_error(self, error_type, replay):
+        step_error = ValueError("retarget worker failed")
+        drain_error = error_type("input cleanup failed")
+        lifecycle = _make_failing_lifecycle(
+            step_error,
+            external_oxr_handles_provider=None if replay else lambda: object(),
+            ovxr_session=replay,
+            mcap_replay_path="recording.mcap" if replay else None,
+        )
+        session = lifecycle._session
+        session.__exit__.side_effect = drain_error
+        with (
+            patch.object(lifecycle, "_build_external_inputs", return_value=None),
+            pytest.raises(ValueError, match="retarget worker failed") as raised,
+        ):
+            lifecycle.step()
+        assert raised.value is step_error
+        assert raised.value.__cause__ is drain_error
+        assert lifecycle._session is session
+        assert any("input cleanup failed" in note for note in step_error.__notes__)
+        notes = tuple(step_error.__notes__)
+        lifecycle.stop(type(step_error), step_error, step_error.__traceback__)
+        assert tuple(step_error.__notes__) == notes
+
+    def test_replay_step_failure_is_not_restarted_from_the_beginning(self):
+        error = ValueError("invalid recorded input")
+        lifecycle = _make_failing_lifecycle(error)
+        lifecycle._is_replay = True
         session = lifecycle._session
         with (
-            patch.object(TeleopSessionLifecycle, "_kit_xr_session_is_active", return_value=True),
+            patch.object(lifecycle, "_build_external_inputs", return_value=None),
+            pytest.raises(ValueError, match="invalid recorded input") as raised,
+        ):
+            lifecycle.step()
+        assert raised.value is error
+        session.__exit__.assert_called_once()
+        assert lifecycle._session is None
+
+    def test_replay_exit_error_is_suppressed_without_latching(self):
+        """A replay suppresses the teardown error; only the step failure ends the replay."""
+        error = ValueError("invalid recorded input")
+        lifecycle = _make_failing_lifecycle(error, mcap_replay_path="recording.mcap")
+        session = lifecycle._session
+        session.__exit__.side_effect = RuntimeError("XR_ERROR_HANDLE_INVALID")
+        with (
+            patch.object(lifecycle, "_build_external_inputs", return_value=None),
+            pytest.raises(ValueError, match="invalid recorded input") as raised,
+        ):
+            lifecycle.step()
+        assert raised.value is error
+        assert raised.value.__cause__ is None
+        session.__exit__.assert_called_once()
+        assert lifecycle._session is None
+        assert not lifecycle.session_cleanup_failed
+
+    def test_external_teardown_exit_error_without_borrowed_handles_allows_restart(self):
+        """An externally torn-down session invalidates the handles; a failed exit is suppressed so it can restart."""
+        lifecycle = _make_failing_lifecycle(RuntimeError("XR_ERROR_INSTANCE_LOST"))
+        session = lifecycle._session
+        session.__exit__.side_effect = RuntimeError("XR_ERROR_HANDLE_INVALID")
+        with (
             patch.object(lifecycle, "_build_external_inputs", return_value=None),
         ):
             assert lifecycle.step() is None
         session.__exit__.assert_called_once()
         assert lifecycle._session is None
-        assert lifecycle._restart_holdoff_until > time.monotonic()
+        assert not lifecycle.session_cleanup_failed
+        with patch.object(lifecycle, "_try_start_session", return_value=False) as try_start:
+            assert lifecycle.step() is None
+        try_start.assert_called_once()
+
+    @pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+    def test_terminal_exit_failure_is_latched_across_callbacks_and_restart(self, error_type):
+        lifecycle = _make_lifecycle(external_oxr_handles_provider=lambda: object())
+        lifecycle._pipeline = object()
+        error = error_type("terminal native cleanup failed")
+
+        class TerminalSession:
+            def __init__(self):
+                self.entered = True
+                self.steps = 0
+                self.exits = 0
+
+            def __exit__(self, *_exc):
+                self.exits += 1
+                if self.entered:
+                    self.entered = False
+                    raise error
+
+            def step(self, **_kwargs):
+                self.steps += 1
+                raise AssertionError("must not step a terminal session")
+
+        session = TerminalSession()
+        lifecycle._session = session
+        with pytest.raises(error_type) as raised:
+            lifecycle._teardown_dead_session()
+        assert raised.value is error
+        assert lifecycle.session_cleanup_failed
+        for operation in (lifecycle.step, lifecycle.step, lifecycle.try_start_session, lifecycle.start, lifecycle.stop):
+            with pytest.raises(error_type) as raised:
+                operation()
+            assert raised.value is error
+        assert session.exits == 1
+        assert session.steps == 0
+        assert lifecycle.session_cleanup_failed
+        assert lifecycle._session is session
+
+    def test_failed_submission_keeps_pending_host_reset_for_reentry(self):
+        lifecycle = _make_failing_lifecycle(ValueError("persistent pipeline error"))
+        lifecycle._pending_reset = True
+        with (
+            patch.object(lifecycle, "_build_external_inputs", return_value=None),
+        ):
+            assert lifecycle.step() is None
+        assert lifecycle._pending_reset
+
+    def test_ovxr_pipeline_failure_is_terminal_on_borrowed_handles(self):
+        """A borrowed OVXR XrSession keeps its attached action sets, so the failure ends the session."""
+        error = ValueError("persistent pipeline error")
+        lifecycle = _make_failing_lifecycle(error)
+        lifecycle._external_oxr_handles_provider = lambda: object()
+        session = lifecycle._session
+        with (
+            patch.object(lifecycle, "_build_external_inputs", return_value=None),
+            patch.object(lifecycle, "_try_start_session") as try_start,
+            pytest.raises(ValueError, match="persistent pipeline error") as raised,
+        ):
+            lifecycle.step()
+        assert raised.value is error
+        session.__exit__.assert_called_once()
+        assert lifecycle._session is None
+        try_start.assert_not_called()
 
     def test_external_xr_teardown_has_no_holdoff(self):
         lifecycle = _make_failing_lifecycle(RuntimeError("XR_ERROR_INSTANCE_LOST"))
         session = lifecycle._session
         with (
-            patch.object(TeleopSessionLifecycle, "_kit_xr_session_is_active", return_value=False),
             patch.object(lifecycle, "_build_external_inputs", return_value=None),
         ):
             assert lifecycle.step() is None
         session.__exit__.assert_called_once()
         assert lifecycle._session is None
         # Stop-AR -> Start-AR recovery latency must stay unchanged.
-        assert lifecycle._restart_holdoff_until == 0.0
-
-
-class TestRestartHoldoff:
-    def test_holdoff_blocks_session_restart(self):
-        lifecycle = _make_lifecycle()
-        lifecycle._pipeline = object()
-        lifecycle._restart_holdoff_until = time.monotonic() + 60.0
-        with patch.object(lifecycle, "_try_start_session") as try_start:
-            assert lifecycle.step() is None
-        try_start.assert_not_called()
-
-    def test_expired_holdoff_allows_restart(self):
-        lifecycle = _make_lifecycle()
-        lifecycle._pipeline = object()
-        lifecycle._restart_holdoff_until = time.monotonic() - 1.0
-        with patch.object(lifecycle, "_try_start_session", return_value=False) as try_start:
-            assert lifecycle.step() is None
-        try_start.assert_called_once()

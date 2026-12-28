@@ -7,109 +7,74 @@
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 
 import torch
 from rsl_rl.algorithms import Distillation
+from rsl_rl.utils import resolve_callable
 from tensordict import TensorDict
 from torch import nn
-
-from isaaclab_tasks.core.velocity.mdp.symmetry.g1 import _action_joint_map, _mirror_group
 
 if TYPE_CHECKING:
     from rsl_rl.env import VecEnv
 
 
-class Mirror:
-    """Reflect G1 proprioception, paired depth cameras, and joint-position actions.
-
-    Args:
-        env: Wrapped G1 environment supplying joint and observation layouts.
-    """
-
-    def __init__(self, env: VecEnv) -> None:
-        self.env = env.unwrapped
-        self.perm, self.sign = _action_joint_map(self.env)
-
-    @torch.no_grad()
-    def observations(self, obs: TensorDict) -> TensorDict:
-        """Return reflected observations without modifying the input.
-
-        Args:
-            obs: Batched proprioception, height scan, history, and paired depth images.
-
-        Returns:
-            The same observation groups and batch shape. Depth images swap camera sides
-            and flip horizontally; joint and vector terms reflect across the sagittal plane.
-        """
-        assert set(obs.keys()) == {"proprio", "height_scan", "proprio_history", "depth", "depth_mirror"}
-        return TensorDict(
-            {
-                "proprio": _mirror_group(self.env, "proprio", obs["proprio"]),
-                "height_scan": _mirror_group(self.env, "height_scan", obs["height_scan"]),
-                "proprio_history": _mirror_group(self.env, "proprio_history", obs["proprio_history"]),
-                "depth": obs["depth_mirror"].flip(-1),
-                "depth_mirror": obs["depth"].flip(-1),
-            },
-            batch_size=obs.batch_size,
-        )
-
-    @torch.no_grad()
-    def actions(self, actions: torch.Tensor) -> torch.Tensor:
-        """Reflect joint-position actions in the environment's action order.
-
-        Args:
-            actions: Actions with the joint dimension last.
-
-        Returns:
-            Reflected actions with the same shape, dtype, and device.
-        """
-        return actions[..., self.perm] * self.sign
-
-
 class MirrorDistillation(Distillation):
     """Train a feed-forward student on original and sagittally reflected teacher targets.
 
-    Each rollout batch is doubled during the update; stored transitions remain unchanged.
-    Gradients accumulate over ``gradient_length`` batches before each optimizer step.
+    Each rollout batch is augmented by its symmetry configuration during the update; stored transitions remain
+    unchanged. Gradients accumulate over ``gradient_length`` batches before each optimizer step.
     """
 
     @staticmethod
     def construct_algorithm(obs: TensorDict, env: VecEnv, cfg: dict, device: str) -> MirrorDistillation:
-        """Construct the RSL-RL algorithm and its environment-specific reflection maps.
+        """Construct the RSL-RL algorithm with the augmentation function of its symmetry configuration.
 
         Args:
             obs: Initial observations used to determine model input shapes.
             env: Wrapped G1 environment.
-            cfg: RSL-RL runner configuration selecting this algorithm class.
+            cfg: RSL-RL runner configuration selecting this algorithm class. Its symmetry configuration is the one the
+                runner resolved, None for a runner that only loads a policy.
             device: Device for models and rollout storage.
 
         Returns:
-            Configured distillation algorithm. Both models must be feed-forward.
+            Configured distillation algorithm.
+
+        Raises:
+            ValueError: If the symmetry configuration does not ask for data augmentation alone, or a model is
+                recurrent.
         """
+        # RSL-RL's Distillation rejects the symmetry configuration, which this class applies itself
+        symmetry = cfg["algorithm"].pop("symmetry_cfg")
+        if symmetry is not None and (symmetry["use_mirror_loss"] or not symmetry["use_data_augmentation"]):
+            raise ValueError("MirrorDistillation trains on symmetry data augmentation, without the mirror loss.")
         alg = Distillation.construct_algorithm(obs, env, cfg, device)
-        assert not alg.student.is_recurrent and not alg.teacher.is_recurrent
-        alg.mirror = Mirror(env)
+        if alg.student.is_recurrent or alg.teacher.is_recurrent:
+            raise ValueError("MirrorDistillation needs feed-forward student and teacher models.")
+        # a runner that only loads a policy passes no symmetry, and never updates
+        alg.mirror = (
+            None if symmetry is None else functools.partial(resolve_callable(symmetry["data_augmentation_func"]), env)
+        )
         return alg
 
     def process_env_step(
         self, obs: TensorDict, rewards: torch.Tensor, dones: torch.Tensor, extras: dict[str, torch.Tensor]
-    ) -> None:
-        """Record the transition and update normalization with both observation orientations.
+    ) -> dict[str, torch.Tensor]:
+        """Record the transition and update normalization with the augmented observations.
 
         Args:
             obs: Observations after the environment step.
             rewards: Per-environment rewards.
             dones: Per-environment termination flags.
             extras: Additional environment information passed to RSL-RL.
+
+        Returns:
+            Per-environment values that RSL-RL's logger sums over each episode.
         """
-        mirrored = TensorDict(
-            {"proprio_history": _mirror_group(self.mirror.env, "proprio_history", obs["proprio_history"])},
-            batch_size=obs.batch_size,
-        )
-        self.student.update_normalization(mirrored)
-        self.student.update_normalization(obs)
-        super().process_env_step(obs, rewards, dones, extras)
+        augmented, _ = self.mirror(obs=obs.select("proprio_history"))
+        self.student.update_normalization(augmented)
+        return super().process_env_step(obs, rewards, dones, extras)
 
     def load(self, loaded_dict: dict, load_cfg: dict | None = None, strict: bool = True) -> bool:
         """Load a distillation checkpoint, or only the teacher from a PPO checkpoint.
@@ -126,11 +91,11 @@ class MirrorDistillation(Distillation):
             load_cfg = {"teacher": True, "student": False, "optimizer": False, "iteration": False}
         return super().load(loaded_dict, load_cfg, strict)
 
-    def update(self) -> dict[str, float]:
-        """Optimize paired rollout samples, then clear storage.
+    def update(self) -> tuple[dict[str, float], dict[str, float]]:
+        """Optimize augmented rollout samples, then clear storage.
 
         Returns:
-            Mean behavior-cloning loss across rollout steps and learning epochs.
+            Mean behavior-cloning loss across rollout steps and learning epochs, and optimizer and policy statistics.
         """
         self.num_updates += 1
         mean_loss = 0.0
@@ -138,8 +103,7 @@ class MirrorDistillation(Distillation):
         count = 0
         for _ in range(self.num_learning_epochs):
             for batch in self.storage.generator():
-                observations = torch.cat([batch.observations, self.mirror.observations(batch.observations)], dim=0)
-                targets = torch.cat([batch.privileged_actions, self.mirror.actions(batch.privileged_actions)])
+                observations, targets = self.mirror(obs=batch.observations, actions=batch.privileged_actions)
                 behavior_loss = self.loss_fn(self.student(observations), targets)
                 loss = loss + behavior_loss
                 mean_loss += behavior_loss.item()
@@ -154,4 +118,7 @@ class MirrorDistillation(Distillation):
                     self.optimizer.step()
                     loss = 0.0
         self.storage.clear()
-        return {"behavior": mean_loss / count}
+        stats = {"Optimizer/learning_rate": self.learning_rate}
+        if self.student.distribution is not None:
+            stats["Model/mean_policy_std"] = self.student.output_std.mean().item()
+        return {"behavior": mean_loss / count}, stats

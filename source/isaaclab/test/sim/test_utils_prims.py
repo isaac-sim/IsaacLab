@@ -3,18 +3,13 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# note: need to enable cameras to be able to make replicator core available
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import math
 
 import numpy as np
 import pytest
 import torch
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim.utils.prims import _to_tuple  # type: ignore[reportPrivateUsage]
@@ -132,6 +127,98 @@ def test_create_prim_retries_after_missing_usd(tmp_path):
 
     usd_path.write_text('#usda 1.0\n(defaultPrim = "Asset")\ndef Xform "Asset" {}\n', encoding="utf-8")
     assert sim_utils.create_prim(prim_path, usd_path=str(usd_path), stage=stage).IsValid()
+
+
+@pytest.mark.parametrize(
+    "file_units, stage_units, scale, translation, expected_size, expected_x, expected_inertia, expected_limit",
+    [
+        (0.001, 1.0, None, None, 1.0, 1.0, 0.08, 0.1),
+        (0.001, 0.01, (2.0, 2.0, 2.0), (5.0, 0.0, 0.0), 200.0, 5.0, 800.0, 10.0),
+        (None, 1.0, None, None, 1000.0, 1000.0, 80000000.0, 100.0),
+    ],
+    ids=["millimeters", "scaled_with_explicit_placement", "unauthored"],
+)
+def test_usd_reference_units(
+    tmp_path, file_units, stage_units, scale, translation, expected_size, expected_x, expected_inertia, expected_limit
+):
+    """Convert the selected variant's size, placement and physics to stage units, referencing the unchanged file."""
+    usd_path = str(tmp_path / "cube.usda")
+    file_stage = Usd.Stage.CreateNew(usd_path)
+    if file_units is not None:
+        UsdGeom.SetStageMetersPerUnit(file_stage, file_units)
+        UsdPhysics.SetStageKilogramsPerUnit(file_stage, 0.001)
+    root = UsdGeom.Xform.Define(file_stage, "/Asset")
+    root.AddTranslateOp().Set(Gf.Vec3d(1000.0, 0.0, 0.0))
+    file_stage.SetDefaultPrim(root.GetPrim())
+    body = UsdGeom.Cube.Define(file_stage, "/Asset/Cube")
+    UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+    properties = UsdPhysics.MassAPI.Apply(body.GetPrim())
+    properties.CreateMassAttr(2000.0)
+    properties.CreateDiagonalInertiaAttr((80000000.0,) * 3)
+    # shipped assets carry backend schemas, which pass through unconverted
+    body.GetPrim().AddAppliedSchema("PhysxRigidBodyAPI")
+    body.GetPrim().CreateAttribute("physxRigidBody:maxDepenetrationVelocity", Sdf.ValueTypeNames.Float).Set(1000.0)
+    variants = root.GetPrim().GetVariantSets().AddVariantSet("size")
+    for name, size in (("small", 500.0), ("large", 1000.0)):
+        variants.AddVariant(name)
+        variants.SetVariantSelection(name)
+        with variants.GetVariantEditContext():
+            body.CreateSizeAttr(size)
+    variants.SetVariantSelection("small")
+    joint = UsdPhysics.PrismaticJoint.Define(file_stage, "/Asset/Slider")
+    joint.CreateUpperLimitAttr(100.0)
+    # without bodies, the joint is anchored in world space, outside the asset's transform
+    joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 100.0))
+    drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "linear")
+    drive.CreateStiffnessAttr(100000.0)
+    file_stage.Save()
+    stage = sim_utils.get_current_stage()
+    UsdGeom.SetStageMetersPerUnit(stage, stage_units)
+    cfg = sim_utils.UsdFileCfg(usd_path=usd_path, scale=scale, variants={"size": "large"})
+    prim = cfg.func("/World/Asset", cfg, translation=translation)
+
+    bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+    np.testing.assert_allclose(bound.ComputeAlignedRange().GetSize(), (expected_size,) * 3, rtol=1e-6)
+    np.testing.assert_allclose(bound.ComputeAlignedRange().GetMidpoint(), (expected_x, 0, 0), atol=1e-9)
+    imported = stage.GetPrimAtPath("/World/Asset/Cube")
+    assert imported.GetAttribute("physics:mass").Get() == pytest.approx(2000.0 if file_units is None else 2.0)
+    np.testing.assert_allclose(imported.GetAttribute("physics:diagonalInertia").Get(), (expected_inertia,) * 3)
+    assert stage.GetAttributeAtPath("/World/Asset/Slider.physics:upperLimit").Get() == pytest.approx(expected_limit)
+    anchor = stage.GetAttributeAtPath("/World/Asset/Slider.physics:localPos0").Get()
+    np.testing.assert_allclose(anchor, (0.0, 0.0, expected_limit), rtol=1e-6)
+    assert stage.GetAttributeAtPath("/World/Asset/Slider.drive:linear:physics:stiffness").Get() == pytest.approx(
+        100000.0 if file_units is None else 100.0
+    )
+    assert imported.GetAttribute("physxRigidBody:maxDepenetrationVelocity").Get() == 1000.0
+    # the scene references the file itself, so it can be exported and the file edited
+    assert sim_utils.get_usd_references("/World/Asset") == [usd_path]
+    assert body.GetSizeAttr().Get() == 500.0
+    assert properties.GetMassAttr().Get() == 2000.0
+
+
+def test_usd_reference_into_stage_without_units(tmp_path):
+    """Refuse a metre file in a stage without authored units, which USD reads as centimeters; keep unitless files."""
+    metre_path, unitless_path = str(tmp_path / "marker.usda"), str(tmp_path / "unitless.usda")
+    for usd_path in (metre_path, unitless_path):
+        file_stage = Usd.Stage.CreateNew(usd_path)
+        if usd_path == metre_path:
+            UsdGeom.SetStageMetersPerUnit(file_stage, 1.0)
+        file_stage.SetDefaultPrim(UsdGeom.Xform.Define(file_stage, "/Marker").GetPrim())
+        UsdGeom.Cube.Define(file_stage, "/Marker/Arrow")
+        file_stage.Save()
+
+    def size(prim):
+        bound = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_]).ComputeWorldBound(prim)
+        return bound.ComputeAlignedRange().GetSize()[0]
+
+    bare_stage, private_stage = Usd.Stage.CreateInMemory(), sim_utils.create_new_stage(set_current=False)
+    with pytest.raises(ValueError, match="centimeters"):
+        sim_utils.add_usd_reference("/Marker", metre_path, stage=bare_stage)
+    assert size(sim_utils.add_usd_reference("/Unitless", unitless_path, stage=bare_stage)) == pytest.approx(2.0)
+    # the refusal leaves no prim behind, so the error's remedy works on the same stage
+    UsdGeom.SetStageMetersPerUnit(bare_stage, 1.0)
+    assert size(sim_utils.create_prim("/Marker", usd_path=metre_path, stage=bare_stage)) == pytest.approx(2.0)
+    assert size(sim_utils.add_usd_reference("/Marker", metre_path, stage=private_stage)) == pytest.approx(2.0)
 
 
 @pytest.mark.parametrize(
@@ -504,6 +591,25 @@ def test_change_prim_property_error_missing_type():
     assert result is False
     # property should not have been created
     assert prim.GetAttribute("nonExistentProperty").Get() is None
+
+
+def test_make_ancestors_uninstanceable_expands_only_enclosing_instances():
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.Cube.Define(stage, "/Inner/shape")
+    stage.DefinePrim("/Asset/Inner").GetReferences().AddInternalReference("/Inner")
+    stage.GetPrimAtPath("/Asset/Inner").SetInstanceable(True)
+    for name in ("A", "B"):
+        stage.DefinePrim(f"/World/{name}").GetReferences().AddInternalReference("/Asset")
+        stage.GetPrimAtPath(f"/World/{name}").SetInstanceable(True)
+
+    sim_utils.make_ancestors_uninstanceable("/World/A/Inner/shape", stage)
+
+    assert not stage.GetPrimAtPath("/World/A/Inner/shape").IsInstanceProxy()
+    assert stage.GetPrimAtPath("/World/B").IsInstance()
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        stage.GetPrimAtPath("/World/B").SetInstanceable(True)
+    with pytest.raises(RuntimeError, match="Stronger source opinion"):
+        sim_utils.make_ancestors_uninstanceable("/World/B/Inner", stage)
 
 
 """

@@ -3,10 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import shutil
 import tempfile
 import uuid
@@ -15,20 +11,16 @@ import pytest
 import torch
 
 import isaaclab.sim as sim_utils
-from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
 from isaaclab.test.env_cfgs import make_empty_manager_based_env_cfg
 from isaaclab.test.integration_scene_cfgs import ArticulationRigidObjectSceneCfg
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 
-
-@pytest.fixture(scope="session", autouse=True)
-def setup_carb_settings():
-    """Set up settings to prevent simulation getting stuck."""
-    get_settings_manager().set("/physics/cooking/ujitsoCollisionCooking", False)
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
@@ -91,6 +83,7 @@ def test_action_state_recorder_terms(device, temp_dir):
 
     # create a core-only environment with articulation and rigid-object state
     env_cfg = make_empty_manager_based_env_cfg(device=device, num_envs=num_envs)
+    env_cfg.sim.physics = OvPhysxCfg()
     env_cfg.scene = ArticulationRigidObjectSceneCfg(num_envs=num_envs, env_spacing=2.5)
     # set recorder configurations for this test
     env_cfg.recorders = ActionStateRecorderManagerCfg()
@@ -111,7 +104,7 @@ def test_action_state_recorder_terms(device, temp_dir):
     root_pose = rigid_object.data.root_pose_w.torch.clone()
     root_pose[0, 2] += 0.5
     rigid_object.write_root_pose_to_sim_index(root_pose=root_pose)
-    env.sim.step(render=False)
+    env.sim.step(visualize=False)
     env.scene.update(dt=env.physics_dt)
     moved_state = env.scene.get_state(is_relative=True)
     assert not compare_states(env.recorder_manager.get_episode(0).get_initial_state(), moved_state, 0)[0]

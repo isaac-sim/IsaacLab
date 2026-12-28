@@ -15,10 +15,13 @@ import posixpath
 import sys
 from collections.abc import Sequence
 
+import gymnasium as gym
+
 from isaaclab.envs import DirectMARLEnvCfg, DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, NUCLEUS_ASSET_ROOT_DIR, retrieve_file_path
+from isaaclab.utils.configclass import config_items, walk_config
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry  # noqa: F401
@@ -67,7 +70,7 @@ WORKFLOW_EXPERIMENT_NAME_VARIABLE = {
 
 
 def has_pretrained_checkpoints_asset_root_dir() -> bool:
-    """Returns True if and only if the asset root directory is configured in the app kit file."""
+    """Returns True if and only if the asset root directory is configured."""
     return bool(NUCLEUS_ASSET_ROOT_DIR)
 
 
@@ -78,11 +81,12 @@ def get_pretrained_checkpoint_filename(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
+    agent_variant: str | None = None,
 ) -> str:
     """Return the published checkpoint filename.
 
     Backend-aware checkpoints use
-    ``<task_name>[_<preset_names>]_<physics_backend>_<render_backend>_<rl_library><extension>``.
+    ``<task_name>[_<preset_names>]_<physics_backend>_<render_backend>[_<agent_variant>]_<rl_library><extension>``.
     Omitting both backend names returns the legacy workflow-specific filename.
 
     Args:
@@ -92,6 +96,8 @@ def get_pretrained_checkpoint_filename(
             ``"newtonmjwarp"``, or ``"newtonmjwarpvbdproxy"`` for a coupled solver.
         render_backend: Render backend name, such as ``"rtx"``, ``"newton"``, or ``"none"``.
         preset_names: Non-default domain presets that affect policy compatibility.
+        agent_variant: Agent configuration other than the published one, as returned by
+            :func:`get_pretrained_checkpoint_agent_variant`.
 
     Returns:
         The checkpoint filename.
@@ -103,8 +109,8 @@ def get_pretrained_checkpoint_filename(
         raise ValueError(f"Unsupported workflow: {workflow!r}")
     preset_names = _normalize_pretrained_checkpoint_preset_names(preset_names)
     if physics_backend is None and render_backend is None:
-        if preset_names:
-            raise ValueError("preset_names require backend-aware checkpoint naming")
+        if preset_names or agent_variant:
+            raise ValueError("preset_names and agent_variant require backend-aware checkpoint naming")
         return WORKFLOW_PRETRAINED_CHECKPOINT_FILENAMES[workflow]
     if physics_backend is None or render_backend is None:
         raise ValueError("physics_backend and render_backend must be provided together")
@@ -113,10 +119,54 @@ def get_pretrained_checkpoint_filename(
     if render_backend not in {"newton", "none", "rtx"}:
         raise ValueError(f"Unsupported render backend: {render_backend!r}")
     preset_suffix = "" if not preset_names else f"_{'_'.join(preset_names)}"
+    agent_suffix = "" if agent_variant is None else f"_{agent_variant}"
     return (
-        f"{task_name}{preset_suffix}_{physics_backend}_{render_backend}_{workflow}"
+        f"{task_name}{preset_suffix}_{physics_backend}_{render_backend}{agent_suffix}_{workflow}"
         f"{WORKFLOW_PRETRAINED_CHECKPOINT_EXTENSIONS[workflow]}"
     )
+
+
+def get_pretrained_checkpoint_agent_entry_point(
+    workflow: str, env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg
+) -> str:
+    """Return the agent configuration entry point that published checkpoints are trained with.
+
+    Multi-agent environments publish SKRL MAPPO policies. Every other checkpoint uses the workflow's
+    canonical ``<workflow>_cfg_entry_point``.
+
+    Args:
+        workflow: RL workflow name.
+        env_cfg: Resolved environment configuration.
+
+    Returns:
+        The agent configuration entry point.
+    """
+    if workflow == "skrl" and isinstance(env_cfg, DirectMARLEnvCfg):
+        return "skrl_mappo_cfg_entry_point"
+    return f"{workflow}_cfg_entry_point"
+
+
+def get_pretrained_checkpoint_agent_variant(
+    workflow: str, agent_entry_point: str, env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg
+) -> str | None:
+    """Return the name that distinguishes an agent configuration's checkpoint, or None for the published one.
+
+    The name is the entry point without its ``<workflow>_`` prefix and ``_cfg_entry_point`` suffix, such as
+    ``sac`` for ``rsl_rl_sac_cfg_entry_point``. An empty name means the canonical algorithm, ``ppo``, which
+    names ``<workflow>_cfg_entry_point`` when the published checkpoint uses another configuration.
+
+    Args:
+        workflow: RL workflow name.
+        agent_entry_point: Agent configuration entry point the policy is trained or played with.
+        env_cfg: Resolved environment configuration.
+
+    Returns:
+        The agent variant name, or None for the entry point published checkpoints are trained with.
+    """
+    if agent_entry_point == get_pretrained_checkpoint_agent_entry_point(workflow, env_cfg):
+        return None
+    variant = agent_entry_point.removesuffix("_cfg_entry_point").removeprefix(workflow).removeprefix("_")
+    return variant or "ppo"
 
 
 def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[str] | None = None) -> tuple[str, ...]:
@@ -165,6 +215,29 @@ def get_pretrained_checkpoint_preset_names(task_name: str, overrides: Sequence[s
     )
 
 
+def get_pretrained_checkpoint_task(task_name: str) -> str:
+    """Return the task whose published checkpoints a task plays.
+
+    An MDP2 task, registered as ``<task>-MDP2``, plays the checkpoints of ``<task>``, the task it migrates, when that
+    task is registered; no checkpoint is published under an MDP2 task's own name, so that name is not looked up.
+    Every other task plays its own. A registration overrides this with its ``pretrained_checkpoint_task`` keyword,
+    set to its own name when the migrated task's checkpoints do not fit it.
+
+    Args:
+        task_name: Registered task name.
+
+    Returns:
+        The task name to look published checkpoints up with.
+    """
+    spec = gym.registry.get(task_name)
+    if spec is not None and "pretrained_checkpoint_task" in spec.kwargs:
+        return spec.kwargs["pretrained_checkpoint_task"]
+    migrated_task_name = task_name.removesuffix("-MDP2")
+    if migrated_task_name != task_name and migrated_task_name in gym.registry:
+        return migrated_task_name
+    return task_name
+
+
 def get_pretrained_checkpoint_backend_names(
     env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg,
 ) -> tuple[str, str]:
@@ -185,8 +258,20 @@ def get_pretrained_checkpoint_backend_names(
     physics_cfg = getattr(sim_cfg, "physics", None)
     physics_backend = _get_physics_backend_name(physics_cfg)
 
-    renderer_types = {cfg.renderer_type for cfg in _find_renderer_cfgs(env_cfg)}
-    render_backends = {_normalize_render_backend_name(name) for name in renderer_types}
+    def children(node):
+        # Streaming-camera renderers do not produce policy observations.
+        if isinstance(node, (VisualizerCfg, RendererCfg)):
+            return ()
+        # Launchers can attach viewer cameras to the scene after the task is configured.
+        if dataclasses.is_dataclass(node) and not isinstance(node, type):
+            return ((f.name, getattr(node, f.name)) for f in dataclasses.fields(node))
+        return config_items(node) if isinstance(node, (dict, list, tuple)) else ()
+
+    render_backends = {
+        _normalize_render_backend_name(node.renderer_type)
+        for _, node in walk_config(env_cfg, children=children)
+        if isinstance(node, RendererCfg)
+    }
     if not render_backends:
         render_backend = "none"
     elif len(render_backends) == 1:
@@ -282,10 +367,11 @@ def get_published_pretrained_checkpoint_path(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] = (),
+    agent_variant: str | None = None,
 ) -> str:
     """Return the path from which a published checkpoint is fetched."""
     filename = get_pretrained_checkpoint_filename(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, agent_variant=agent_variant
     )
     path_parts = [ISAACLAB_NUCLEUS_DIR, "PretrainedCheckpoints", workflow]
     if physics_backend is None:
@@ -300,6 +386,7 @@ def get_published_pretrained_checkpoint(
     render_backend: str | None = None,
     *,
     preset_names: Sequence[str] | None = None,
+    agent_variant: str | None = None,
 ) -> str | None:
     """Gets the path for the pre-trained checkpoint.
 
@@ -316,6 +403,8 @@ def get_published_pretrained_checkpoint(
         preset_names: Non-default domain presets that affect policy compatibility.
             For backend-aware checkpoints, defaults to resolving ``presets=`` selectors
             from :data:`sys.argv`. Legacy checkpoints do not use preset-qualified names.
+        agent_variant: Agent configuration other than the published one, as returned by
+            :func:`get_pretrained_checkpoint_agent_variant`.
 
     Returns:
         The path, or None when the asset server does not report a checkpoint for this task
@@ -334,10 +423,10 @@ def get_published_pretrained_checkpoint(
     elif preset_names is None:
         preset_names = ()
     filename = get_pretrained_checkpoint_filename(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, agent_variant=agent_variant
     )
     ov_path = get_published_pretrained_checkpoint_path(
-        workflow, task_name, physics_backend, render_backend, preset_names=preset_names
+        workflow, task_name, physics_backend, render_backend, preset_names=preset_names, agent_variant=agent_variant
     )
     download_dir = os.path.join(".pretrained_checkpoints", workflow)
     if physics_backend is None:
@@ -468,13 +557,16 @@ def _get_physics_backend_name(physics_cfg: PhysicsCfg | None) -> str:
 def _get_newton_solver_name(solver_cfg) -> str | None:
     """Return the checkpoint name of a Newton solver config, or ``None`` without one.
 
-    A solver is named by its config class without ``SolverCfg``, so ``KaminoPADMMSolverCfg``
+    A solver is generally named by its config class without ``SolverCfg``, so ``KaminoPADMMSolverCfg``
     gives ``kaminopadmm``. A coupled solver is named by its entry solvers in order followed by
     its coupling scheme, so a proxy coupler over MJWarp and VBD entries gives ``mjwarpvbdproxy``.
     """
     if solver_cfg is None:
         return None
     class_name = type(solver_cfg).__name__
+    if class_name == "KaminoSCCSolverCfg":
+        # Keep existing checkpoint paths after the Kamino solver config rename.
+        return "kaminodvi"
     entries = getattr(solver_cfg, "entries", None)
     if entries is None:
         return class_name.removesuffix("SolverCfg").lower()
@@ -484,43 +576,11 @@ def _get_newton_solver_name(solver_cfg) -> str | None:
 
 def _normalize_render_backend_name(renderer_type: str) -> str:
     """Return the normalized render backend name for a renderer type identifier."""
-    if renderer_type == "newton_warp":
+    if renderer_type in {"newton_warp", "newton_optix"}:
         return "newton"
-    if renderer_type in {"auto_rtx", "default", "isaac_rtx", "ovrtx", "rtx"}:
+    if renderer_type in {"default", "ovrtx", "rtx"}:
         return "rtx"
     raise ValueError(f"Unable to identify render backend from renderer type {renderer_type!r}")
-
-
-def _find_renderer_cfgs(value, visited: set[int] | None = None) -> list[RendererCfg]:
-    """Find renderer configs nested in a resolved environment config."""
-    if visited is None:
-        visited = set()
-    value_id = id(value)
-    if value_id in visited:
-        return []
-    visited.add(value_id)
-
-    if isinstance(value, RendererCfg):
-        return [value]
-    # a visualizer's streaming-camera renderer does not produce policy observations
-    if isinstance(value, VisualizerCfg):
-        return []
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        configs = []
-        for field in dataclasses.fields(value):
-            configs.extend(_find_renderer_cfgs(getattr(value, field.name), visited))
-        return configs
-    if isinstance(value, dict):
-        configs = []
-        for item in value.values():
-            configs.extend(_find_renderer_cfgs(item, visited))
-        return configs
-    if isinstance(value, (list, tuple)):
-        configs = []
-        for item in value:
-            configs.extend(_find_renderer_cfgs(item, visited))
-        return configs
-    return []
 
 
 def _get_pretrained_checkpoint_stem(

@@ -14,6 +14,7 @@ from isaaclab_newton.physics import (
     NewtonShapeCfg,
     VBDSolverCfg,
 )
+from isaaclab_newton.physics.coupling import CouplerAdmmCfg, CouplerEntryCfg
 from isaaclab_newton.sim.schemas import MujocoRigidBodyCfg
 
 import isaaclab.envs.mdp as env_mdp
@@ -30,8 +31,6 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils.configclass import configclass
-
-from isaaclab_contrib.coupling import CouplerAdmmCfg, CouplerEntryCfg
 
 from isaaclab_tasks.core.lift.config.franka_soft.franka_soft_env_cfg import FrankaSoftSceneCfg
 
@@ -131,7 +130,6 @@ class ShoelaceSceneCfg(InteractiveSceneCfg):
     ground = AssetBaseCfg(
         prim_path="/World/Ground",
         spawn=sim_utils.GroundPlaneCfg(color=(0.08, 0.08, 0.08), size=(10.0, 10.0)),
-        collision_group=-1,
     )
     light = AssetBaseCfg(
         prim_path="/World/Light",
@@ -348,7 +346,6 @@ class ShoelaceEnvCfg(ManagerBasedRLEnvCfg):
                         name="shoelace",
                         solver_cfg=VBDSolverCfg(
                             iterations=physics.VBD_ITERATIONS,
-                            rigid_compliant_alm=True,
                             rigid_body_contact_buffer_size=physics.VBD_CONTACT_BUFFER,
                         ),
                         bodies=[r"{ENV_REGEX_NS}/ShoelaceScene/Shoelace(Left|Right)"],
@@ -383,7 +380,6 @@ class ShoelaceEnvCfg(ManagerBasedRLEnvCfg):
     events: EventsCfg = EventsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
-    ui_window_class_type = None
 
     cable_inertia_regularization: float = physics.CABLE_INERTIA_REGULARIZATION
     """Isotropic inertia added to each dynamic cable segment [kg*m^2], without changing its mass."""

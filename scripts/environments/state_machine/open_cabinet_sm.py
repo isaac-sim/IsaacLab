@@ -11,7 +11,7 @@ It uses the `warp` library to run the state machine in parallel on the GPU.
 
 .. code-block:: bash
 
-    uv run python scripts/environments/state_machine/open_cabinet_sm.py --num_envs 32 --viz kit
+    uv run python scripts/environments/state_machine/open_cabinet_sm.py --num_envs 32 --viz newton
 
 """
 
@@ -20,9 +20,6 @@ import argparse
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Pick and lift state machine for cabinet environments.")
-parser.add_argument(
-    "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-)
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 add_launcher_args(parser)
 # parse the arguments, forwarding unrecognized ones as Hydra-style task config overrides
@@ -169,10 +166,11 @@ class OpenDrawerSm:
     machine with the following states:
 
     1. REST: The robot is at rest.
-    2. APPROACH_HANDLE: The robot moves towards the handle of the drawer.
-    3. GRASP_HANDLE: The robot grasps the handle of the drawer.
-    4. OPEN_DRAWER: The robot opens the drawer.
-    5. RELEASE_HANDLE: The robot releases the handle of the drawer. This is the final state.
+    2. APPROACH_INFRONT_HANDLE: The robot moves to a pose in front of the handle of the drawer.
+    3. APPROACH_HANDLE: The robot moves towards the handle of the drawer.
+    4. GRASP_HANDLE: The robot grasps the handle of the drawer.
+    5. OPEN_DRAWER: The robot opens the drawer.
+    6. RELEASE_HANDLE: The robot releases the handle of the drawer. This is the final state.
     """
 
     def __init__(self, dt: float, num_envs: int, device: torch.device | str = "cpu", position_threshold=0.01):
@@ -182,6 +180,8 @@ class OpenDrawerSm:
             dt: The environment time step.
             num_envs: The number of environments to simulate.
             device: The device to run the state machine on.
+            position_threshold: Distance [m] between the end-effector and its target below which a state is
+                considered reached. Defaults to 0.01.
         """
         # save parameters
         self.dt = float(dt)
@@ -264,7 +264,6 @@ def main():
         "IsaacContrib-Open-Drawer-Franka-IK-Abs",
         device=args_cli.device,
         num_envs=args_cli.num_envs,
-        use_fabric=not args_cli.disable_fabric,
         overrides=hydra_overrides,
     )
     with launch_simulation(env_cfg, args_cli):

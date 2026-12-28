@@ -187,7 +187,7 @@ at submission time:
      - Description
    * - image
      - The Isaac Lab container image to run. Defaults to the released
-       ``nvcr.io/nvidia/isaac-lab:3.0.0`` image. Note that the repository does not publish a
+       ``nvcr.io/nvidia/isaac-lab:3.1.0`` image. Note that the repository does not publish a
        ``latest`` tag, so this must name an explicit version.
    * - rl_library
      - The RL library used for training. Defaults to ``rsl_rl``.
@@ -218,7 +218,7 @@ To submit a job, use the ``osmo`` CLI:
       --set args="--task Isaac-Reorient-KukaAllegro --num_envs 4096"
 
 .. _Singularity: https://docs.sylabs.io/guides/2.6/user-guide/index.html
-.. _ETH Zurich Euler: https://www.gdc-docs.ethz.ch/EulerManual/site/overview/
+.. _ETH Zurich Euler: https://docs.hpc.ethz.ch/#what-is-euler
 .. _PBS Official Site: https://openpbs.org/
 .. _apptainer: https://apptainer.org/
 .. _documentation: https://www.apptainer.org/docs/admin/main/installation.html#install-ubuntu-packages

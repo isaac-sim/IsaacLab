@@ -22,9 +22,6 @@ import argparse
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Evaluate robomimic policy for Isaac Lab environment.")
-parser.add_argument(
-    "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-)
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 parser.add_argument("--checkpoint", type=str, default=None, help="Pytorch model checkpoint to load.")
 parser.add_argument("--horizon", type=int, default=800, help="Step horizon of each rollout.")
@@ -64,11 +61,12 @@ def rollout(policy, env, success_term, horizon, device):
     Args:
         policy: The robomimicpolicy to play.
         env: The environment to play in.
+        success_term: The success termination term, evaluated each step to detect task success.
         horizon: The step horizon of each rollout.
         device: The device to run the policy on.
 
     Returns:
-        terminated: Whether the rollout terminated.
+        success: Whether the success termination term was satisfied during the rollout.
         traj: The trajectory of the rollout.
     """
     policy.start_episode()
@@ -86,7 +84,7 @@ def rollout(policy, env, success_term, horizon, device):
             # Process image observations for robomimic inference
             for image_name in env.cfg.image_obs_list:
                 if image_name in obs_dict["policy"].keys():
-                    # Convert from chw uint8 to hwc normalized float
+                    # Convert from hwc uint8 to chw normalized float
                     image = torch.squeeze(obs_dict["policy"][image_name])
                     image = image.permute(2, 0, 1).clone().float()
                     image = image / 255.0
@@ -130,7 +128,6 @@ def main():
         args_cli.task,
         device=args_cli.device,
         num_envs=1,
-        use_fabric=not args_cli.disable_fabric,
         overrides=hydra_overrides,
     )
 
@@ -146,8 +143,6 @@ def main():
     # Extract success checking function
     success_term = _prepare_success_term(env_cfg)
 
-    # Launch the runtime the task needs. Camera rendering is only enabled for tasks that declare Kit
-    # camera sensors, so policies trained on low-dimensional observations do not pay for the RTX renderer.
     with launch_simulation(env_cfg, args_cli):
         run_policy(env_cfg, success_term)
 

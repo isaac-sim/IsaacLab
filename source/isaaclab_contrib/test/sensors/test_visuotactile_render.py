@@ -5,17 +5,13 @@
 
 """Tests for GelSight utility functions - primarily focused on GelsightRender."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation(enable_cameras=True)
-
 import os
 import tempfile
 
-import cv2
 import numpy as np
 import pytest
 import torch
+from PIL import Image
 
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_render import GelsightRender
 from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSightRenderCfg
@@ -58,7 +54,8 @@ def test_gelsight_render_custom_path_success():
         # 1. Create dummy background image
         bg_path = os.path.join(full_dir, cfg.background_path)
         dummy_img = np.zeros((height, width, 3), dtype=np.uint8)
-        cv2.imwrite(bg_path, dummy_img)
+        dummy_img[:] = (19, 80, 142)
+        Image.fromarray(dummy_img).save(bg_path, format="PNG")
 
         # 2. Create dummy calibration file
         calib_path = os.path.join(full_dir, cfg.calib_path)
@@ -73,7 +70,7 @@ def test_gelsight_render_custom_path_success():
             assert render is not None
             assert render.device == device
             # Verify loaded background dimensions
-            assert render.background.shape == (height, width, 3)
+            np.testing.assert_array_equal(render.background, dummy_img)
         except Exception as e:
             pytest.fail(f"GelsightRender initialization failed with valid custom files: {e}")
 

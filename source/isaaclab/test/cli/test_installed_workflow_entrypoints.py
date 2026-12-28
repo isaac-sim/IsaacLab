@@ -48,7 +48,6 @@ def test_resolves_partial_source_checkout_root(tmp_path):
 
 def test_top_level_compatibility_api_is_preserved():
     """The flattened package must retain the aggregate wheel's public shims."""
-    assert callable(isaaclab.bootstrap_kernel)
     with mock.patch.object(package_main, "main", return_value=0) as main, pytest.raises(SystemExit, match="0"):
         isaaclab.main()
 
@@ -58,12 +57,12 @@ def test_top_level_compatibility_api_is_preserved():
 def test_editor_option_uses_cli_dispatcher():
     """The installed CLI must forward editor-specific arguments to the editor command."""
     with (
-        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--isaac_path", "/sim", "--verbose"]),
+        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--verbose"]),
         mock.patch.object(cli, "command_editor") as editor,
     ):
         cli.cli()
 
-    editor.assert_called_once_with(["--isaac_path", "/sim", "--verbose"])
+    editor.assert_called_once_with(["--verbose"])
 
 
 _RL_ENTRYPOINTS = "isaaclab_rl.entrypoints"
@@ -152,11 +151,6 @@ def test_demo_catalog_lists_packaged_demos(capsys):
     assert "bin-packing" not in output
 
 
-def test_program_uvx_command_selects_cuda_torch_backend():
-    """A base-package uvx command must select CUDA PyTorch without wheel URLs."""
-    assert programs.DEMOS[0].uvx_command("demo") == "uvx --torch-backend cu130 isaaclab demo zoo"
-
-
 def test_example_catalog_lists_packaged_examples(capsys):
     """The example command must distinguish focused programs from showcases."""
     cli.example(["list"])
@@ -165,8 +159,9 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "bin-packing" in output
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim,rsl-rl]' isaaclab example mpm-g1-coupling" in output
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab example camera" in output
+    lines = dict(line.split(maxsplit=1) for line in output.splitlines())
+    assert lines["mpm-g1-coupling"].endswith("[extras: ovrtx, rsl-rl]")
+    assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 
 
@@ -179,9 +174,9 @@ def _visualizer(visualizer_type: str) -> mock.Mock:
 
 def test_newton_gl_selector_omits_incompatible_programs():
     """The selector must feature GL-compatible showcases and omit Kit-only programs."""
-    gl_visualizer = _visualizer("newton_gl")
-    kit_visualizer = _visualizer("kit")
-    sim = mock.Mock(visualizers=[gl_visualizer, kit_visualizer])
+    gl_visualizer = _visualizer("newton")
+    rerun_visualizer = _visualizer("rerun")
+    sim = mock.Mock(visualizers=[gl_visualizer, rerun_visualizer])
     imgui = mock.Mock()
     imgui.collapsing_header.return_value = True
     imgui.tree_node.return_value = True
@@ -195,7 +190,7 @@ def test_newton_gl_selector_omits_incompatible_programs():
     labels = {call.args[0] for call in imgui.selectable.call_args_list}
     gl_visualizer.register_ui_callback.assert_called_once()
     assert gl_visualizer.register_ui_callback.call_args.kwargs == {"position": "panel"}
-    kit_visualizer.register_ui_callback.assert_not_called()
+    rerun_visualizer.register_ui_callback.assert_not_called()
     assert "Zoo##demo:zoo" in labels
     assert "Cables##example:cables" in labels
     assert "G1 Terrain##example:g1-terrain" in labels
@@ -223,7 +218,7 @@ def test_programs_run_without_warp_backward_kernels(monkeypatch):
 
 def test_newton_gl_selector_switches_programs_after_script_returns(monkeypatch):
     """A GL selection must restart with GL after the current program finishes."""
-    visualizer = _visualizer("newton_gl")
+    visualizer = _visualizer("newton")
     imgui = mock.Mock()
     imgui.collapsing_header.return_value = True
     imgui.tree_node.return_value = True
@@ -238,12 +233,12 @@ def test_newton_gl_selector_switches_programs_after_script_returns(monkeypatch):
 
     monkeypatch.setattr(programs, "_run_script", run_script)
     with mock.patch.object(programs.os, "execv") as execv:
-        cli.demo(["zoo", "--viz", "newton_gl"])
+        cli.demo(["zoo", "--viz", "newton"])
 
     visualizer.request_close.assert_called_once_with()
     assert not SimulationContext._reset_callbacks
     execv.assert_called_once_with(
-        sys.executable, [sys.executable, "-m", "isaaclab", "example", "cables", "--viz", "newton_gl"]
+        sys.executable, [sys.executable, "-m", "isaaclab", "example", "cables", "--viz", "newton"]
     )
 
 
@@ -265,11 +260,18 @@ def test_program_catalog_names_are_unique(catalog):
 
 @pytest.mark.parametrize(
     ("command", "command_name", "program_name"),
-    [(cli.demo, "demo", "zoo"), (cli.example, "example", "cables")],
+    [(cli.demo, "demo", "zoo"), (cli.example, "example", "cables"), (cli.demo, "demo", "pick-and-place")],
 )
 def test_program_command_dispatches_to_packaged_script(command, command_name, program_name):
     """Program commands must forward all remaining arguments to the selected script."""
-    with mock.patch.object(programs, "run_program") as run_program:
+    with (
+        mock.patch.object(
+            programs,
+            "find_spec",
+            side_effect=lambda name: object() if name in ("isaaclab_teleop", "websockets") else None,
+        ),
+        mock.patch.object(programs, "run_program") as run_program,
+    ):
         command([program_name, "--physics", "newton_mjwarp"])
 
     catalog = programs.DEMOS if command_name == "demo" else programs.EXAMPLES
@@ -306,11 +308,11 @@ def test_program_command_rejects_unknown_name(command):
 
 
 def test_program_command_reports_missing_optional_dependencies(capsys):
-    """A program with missing extras must print its complete uvx installation command."""
+    """A program with missing modules must name every extra it needs."""
     with mock.patch.object(programs, "find_spec", return_value=None), pytest.raises(SystemExit, match="2"):
-        cli.example(["camera"])
+        cli.demo(["pick-and-place"])
 
-    assert "uvx --torch-backend cu130 --from 'isaaclab[isaacsim]' isaaclab example camera" in capsys.readouterr().err
+    assert "Install the extras: teleop." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("command_name", "args"), [("demo", ["zoo", "--headless"]), ("example", ["cables"])])

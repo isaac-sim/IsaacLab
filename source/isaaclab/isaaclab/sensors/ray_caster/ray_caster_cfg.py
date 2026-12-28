@@ -22,7 +22,11 @@ if TYPE_CHECKING:
 
 @configclass
 class RayCasterCfg(SensorBaseCfg):
-    """Configuration for a ray caster tracking an existing body or frame."""
+    """Configuration for a ray caster tracking an existing body or frame.
+
+    ``prim_path`` names the existing mount frame; ``offset`` places the sensor relative to it.
+    Ray casters do not spawn that frame or infer a missing mount from a sensor name.
+    """
 
     @configclass
     class OffsetCfg:

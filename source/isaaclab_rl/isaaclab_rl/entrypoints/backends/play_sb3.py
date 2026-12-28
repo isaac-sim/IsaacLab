@@ -31,7 +31,6 @@ from ..common import (
     apply_video_recording,
     close_env,
     create_isaaclab_env,
-    enable_cameras_for_video,
     normalize_task_name,
     pre_launch_video_config,
     resolve_checkpoint_selector,
@@ -67,7 +66,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     )
     add_launcher_args(parser)
     args_cli, hydra_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     set_hydra_args(hydra_args)
     return args_cli
 
@@ -75,7 +73,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 def _resolve_checkpoint(args_cli: argparse.Namespace, env_cfg: object, log_root_path: str) -> str | None:
     """Resolve the checkpoint to play, or None when no published checkpoint exists."""
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("sb3", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("sb3", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(
             log_root_path,

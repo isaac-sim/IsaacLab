@@ -18,7 +18,6 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.hydra import resolve_task_config
 
 from ...app import add_launcher_args, launch_simulation
-from ...app.sim_launcher import fuse_kit_args
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +42,7 @@ def command_deploy_leapp(argv: list[str] | None = None) -> int:
 
     if argv is None:
         argv = sys.argv[1:]
-    args_cli, hydra_args = parser.parse_known_args(fuse_kit_args(argv))
+    args_cli, hydra_args = parser.parse_known_args(argv)
 
     original_argv = sys.argv
     sys.argv = [original_argv[0]] + hydra_args
@@ -53,8 +52,6 @@ def command_deploy_leapp(argv: list[str] | None = None) -> int:
 
         if args_cli.seed is not None:
             env_cfg.seed = args_cli.seed
-        if args_cli.device is not None:
-            env_cfg.sim.device = args_cli.device
 
         with launch_simulation(env_cfg, args_cli):
             # Runtime environment classes load simulation modules and must only be

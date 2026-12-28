@@ -99,9 +99,11 @@ Set ``delay_hold_prob`` below 1.0 to vary latency within an episode:
 
     joint_pos = ObservationTermCfg(func=mdp.joint_pos_rel, delay_min_lag=1, delay_max_lag=3, delay_hold_prob=0.8)
 
-On each recorded sample, each environment retains its lag with probability 0.8 and otherwise draws a new
-one. Zero redraws on every sample. Holding the lag keeps the latency constant while frames continue to
-advance; it does not freeze the returned frame. Reset always redraws the selected environments' lags.
+On each recorded sample, each environment keeps its lag with probability 0.8 and otherwise draws a new
+one. Zero redraws on every sample. Reads follow the lag but rise by at most one per sample, so an observation
+is never older than the previous one: while the read lag rises the previous frame repeats, and a lower lag
+applies at once. Holding a reached lag keeps the latency constant while frames continue to advance.
+Reset always redraws the selected environments' lags.
 
 The processing order is observation function, tensor processors, noise, clipping, scaling, delay, then history.
 The ``delay_min_lag`` and ``delay_max_lag`` field names and delay placement follow
@@ -114,6 +116,30 @@ reset-based delay policy.
 For a delay buffer with no recorded sample after initialization or reset, the current input is returned
 without recording it. Once recording starts, delays exceeding the available history return the oldest
 sample. Partial resets invalidate only the selected environments' histories.
+
+Sharing a delay across values
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each term samples its own lag, even when the delay settings match. Values that must stay the same age,
+such as joint positions and velocities measured together, belong in one term:
+
+.. code-block:: python
+
+    import torch
+
+    from isaaclab.envs import mdp
+    from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
+
+
+    def joint_pos_vel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+        return torch.cat((mdp.joint_pos_rel(env, asset_cfg), mdp.joint_vel_rel(env, asset_cfg)), dim=-1)
+
+
+    joint_state = ObservationTermCfg(func=joint_pos_vel, delay_max_lag=2)
+
+Processing can still differ per value within the term: ``scale`` accepts a tuple, and noise parameters accept
+tensors. To use the values separately, split the term's output, for example
+``pos, vel = obs["policy"]["joint_state"].chunk(2, dim=-1)`` with ``concatenate_terms=False`` and no history.
 
 Observation outputs are independent snapshots: later simulation steps, processor updates, and resets
 do not overwrite previously returned tensors. The manager automatically copies borrowed storage before

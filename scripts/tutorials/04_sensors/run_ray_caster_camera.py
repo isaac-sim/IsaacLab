@@ -10,8 +10,14 @@ The camera sensor is based on using Warp kernels which do ray-casting against st
 
 .. code-block:: bash
 
-    # Usage
-    uv run python scripts/tutorials/04_sensors/run_ray_caster_camera.py --viz kit
+    # RTX scene view without the dense ray-hit overlay
+    uv run --extra ov python scripts/tutorials/04_sensors/run_ray_caster_camera.py --viz newton_rtx --disable_debug_vis
+
+    # OpenGL scene view with the full ray-hit overlay
+    uv run --extra ov python scripts/tutorials/04_sensors/run_ray_caster_camera.py --viz newton_gl
+
+Dense ray-hit overlays currently slow the RTX viewer. ``--disable_debug_vis`` hides
+only that overlay; the camera's resolution and depth outputs remain unchanged.
 
 """
 
@@ -19,11 +25,14 @@ The camera sensor is based on using Warp kernels which do ray-casting against st
 
 import argparse
 
+from isaaclab_ov.physics import OvPhysxCfg
+
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils import instantiate
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="This script demonstrates how to use the ray-cast camera sensor.")
+parser.add_argument("--disable_debug_vis", action="store_true", help="Hide the dense ray-hit point overlay.")
 parser.add_argument("--num_envs", type=int, default=16, help="Number of environments to generate.")
 parser.add_argument("--save", action="store_true", default=False, help="Save the obtained data to disk.")
 # append simulation launcher cli args
@@ -39,6 +48,8 @@ from typing import TYPE_CHECKING
 import torch
 
 import isaaclab.sim as sim_utils
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors.camera.utils import save_images_to_file
 from isaaclab.sensors.ray_caster import RayCasterCameraCfg, patterns
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
@@ -48,7 +59,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.ray_caster import RayCasterCamera
 
 
-def define_sensor() -> "RayCasterCamera":
+def define_sensor(sim: sim_utils.SimulationContext) -> "RayCasterCamera":
     """Defines the ray-cast camera sensor to add to the scene."""
     # Camera base frames
     # In contras to the USD camera, we associate the sensor to the prims at these locations.
@@ -63,7 +74,7 @@ def define_sensor() -> "RayCasterCamera":
         update_period=0.1,
         offset=RayCasterCameraCfg.OffsetCfg(pos=(0.0, 0.0, 0.0), rot=(1.0, 0.0, 0.0, 0.0)),
         data_types=["distance_to_image_plane", "normals", "distance_to_camera"],
-        debug_vis=True,
+        debug_vis=not args_cli.disable_debug_vis,
         pattern_cfg=patterns.PinholeCameraPatternCfg(
             focal_length=24.0,
             horizontal_aperture=20.955,
@@ -72,12 +83,12 @@ def define_sensor() -> "RayCasterCamera":
         ),
     )
     # Create camera
-    camera = instantiate(camera_cfg)
+    camera = instantiate(camera_cfg, sim)
 
     return camera
 
 
-def design_scene():
+def design_scene(sim: sim_utils.SimulationContext):
     # Populate scene
     # -- Rough terrain
     cfg = sim_utils.UsdFileCfg(usd_path=f"{ISAAC_NUCLEUS_DIR}/Environments/Terrains/rough_plane.usd")
@@ -86,7 +97,7 @@ def design_scene():
     cfg = sim_utils.DistantLightCfg(intensity=600.0, color=(0.75, 0.75, 0.75))
     cfg.func("/World/Light", cfg)
     # -- Sensors
-    camera = define_sensor()
+    camera = define_sensor(sim)
 
     # return the scene information
     scene_entities = {"camera": camera}
@@ -109,8 +120,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
     camera.set_world_poses_from_view(eyes, targets)
     # -- Option-2: Set pose using ROS
     # position = torch.tensor([[2.5, 2.5, 2.5]], device=sim.device)
-    # orientation = torch.tensor([[-0.17591989, 0.33985114, 0.82047325, -0.42470819]], device=sim.device)
-    # camera.set_world_poses(position, orientation, indices=[0], convention="ros")
+    # orientation = torch.tensor([[0.33985114, 0.82047325, -0.42470819, -0.17591989]], device=sim.device)
+    # camera.set_world_poses(position, orientation, env_ids=[0], convention="ros")
 
     # Simulate physics
     while sim.is_running():
@@ -150,21 +161,27 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg()
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
+    scene_cfg.world = AssetBaseCfg(prim_path="/World")
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.5, 2.5, 3.5], [0.0, 0.0, 0.0])
         # Design scene
-        scene_entities = design_scene()
+        scene_entities = design_scene(sim)
         # Play simulator
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")
         # Run simulator
         run_simulator(sim=sim, scene_entities=scene_entities)
+        del scene
 
 
 if __name__ == "__main__":

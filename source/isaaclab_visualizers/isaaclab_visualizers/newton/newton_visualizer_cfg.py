@@ -3,27 +3,36 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Configuration classes for Newton GL and RTX visualizer backends."""
+"""Configuration classes for the Newton visualizer backend."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
-from isaaclab_ov.renderers import OVRTXRendererCfg
+import torch
+from isaaclab_ov.renderers import OVRTXRendererCfg, RtxRenderSettingsCfg
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import decode_render_settings
 
+from isaaclab.sensors.camera.camera_cfg import CameraCfg
+from isaaclab.sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from isaaclab.utils import configclass
+from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from isaaclab.visualizers.visualizer_cfg import VisualizerBackendCfg, VisualizerCfg
 
 if TYPE_CHECKING:
-    from .newton_visualizer import NewtonGLVisualizer, NewtonRTXVisualizer
+    from contextlib import ExitStack
+
+    from isaaclab.scene import InteractiveSceneCfg
+
+    from .newton_visualizer import NewtonGLVisualizer
 
 
 @configclass
 class NewtonGLBackendCfg(VisualizerBackendCfg):
-    """Newton OpenGL rendering and model display options."""
+    """Newton visualizer options: OpenGL rendering and model display, and the optional OVRTX view."""
 
     class_type: type[NewtonGLVisualizer] | str = "{DIR}.newton_visualizer:NewtonGLVisualizer"
-    visualizer_type: str = "newton_gl"
+    visualizer_type: str = "newton"
     cloning_contexts: ClassVar[tuple[type | str, ...]] = ("isaaclab_newton.cloner:NewtonReplicateContext",)
 
     world_spacing: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -52,6 +61,9 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
 
     show_particles: bool = True
     """Show simulation particles. Set to False to hide them, for example in a surface-only view."""
+
+    show_lidar_hits: bool = False
+    """Show lidar hit visualization. Set to True to copy and draw hits; a dense scan is expensive to upload."""
 
     particle_color: tuple[float, float, float] | None = None
     """Optional particle color RGB [0, 1]. Uses Newton viewer defaults when ``None``."""
@@ -82,40 +94,34 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
     light_color: tuple[float, float, float] = (1.0, 1.0, 1.0)
     """Light color RGB [0, 1]."""
 
+    rtx_camera: bool | None = None
+    """Declare an OVRTX viewer camera so the HUD can switch the main view between Newton GL and OVRTX.
 
-@configclass
-class NewtonRTXBackendCfg(VisualizerBackendCfg):
-    """Simulation-owned OVRTX rendering displayed in a Newton GL window.
-
-    Launch preparation expands perspective sources into ordinary scene CameraCfg entries.
-    All views borrow camera output. Scripts without a SceneCfg declare cameras through ReplicateSession,
-    construct them with instantiate(camera_cfg), and select them with SceneCameraCfg.
-    Window resizing scales the displayed image without changing either source's resolution.
-    Scene USD owns lighting, materials, and environment placement. Newton-model overlays,
-    rigid-body dragging, and viewer-only lighting or world offsets are not supported.
-    Environment selection controls tiled sensor views; the perspective camera sees the full scene.
+    The camera is added to the scene at launch because scene sensors cannot be added later, and it adds startup
+    time and some frame time even while OpenGL is shown, so it is off by default. It renders only while the OVRTX
+    view is selected. Enabling it needs the ``ovrtx`` package.
+    ``None`` leaves it off unless ``initial_renderer="rtx"`` asks for it (``--viz newton_rtx`` does); ``True`` adds it;
+    ``False`` forbids it.
     """
 
-    class_type: type[NewtonRTXVisualizer] | str = "{DIR}.newton_visualizer:NewtonRTXVisualizer"
-    """Visualizer implementation class."""
+    rtx_camera_path: str | None = None
+    """Prim path of the OVRTX viewer camera that launch declared for this window; launch sets it, not users.
 
-    launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
-
-    visualizer_type: str = "newton_rtx"
-    """Visualizer selector identifier. Do not change."""
-
-    render_settings: dict[str, Any] = dict()
-    """RTX attributes to author on the OVRTX render product, as ``{name: (usd_type_name, value)}``.
-
-    ``usd_type_name`` names an ``Sdf.ValueTypeNames`` member, as a string so the config stays
-    copyable. For example, ``{"omni:rtx:quality": ("Int", 100)}`` re-enables the path tracer's
-    quality convergence loop, disabled by default to keep interactive latency down."""
-
-    renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg()
-    """Shared scene renderer. Use the same configuration as scene cameras to share their instance.
-
-    Used when declaring perspective CameraCfg entries. SceneCameraCfg retains its sensor's renderer.
+    None means the window shows the first scene camera whose prim path starts with ``/World/viewer_camera_``.
     """
+
+    initial_renderer: Literal["opengl", "rtx"] = "opengl"
+    """Renderer the window opens with: the Newton OpenGL view or the OVRTX viewer camera.
+
+    ``"rtx"`` requires the OVRTX camera (see :attr:`rtx_camera`) and starts in the RTX view
+    that the HUD's Renderer selector otherwise switches to.
+    """
+
+    rtx_renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg()
+    """Renderer of the OVRTX viewer camera."""
+
+    rtx_render_settings: RtxRenderSettingsCfg = RtxRenderSettingsCfg()
+    """Per-camera RTX settings. The interactive viewer disables convergence by default."""
 
 
 @configclass
@@ -130,16 +136,60 @@ class NewtonGLVisualizerCfg(NewtonGLBackendCfg, VisualizerCfg):
 
 
 @configclass
-class NewtonRTXVisualizerCfg(NewtonRTXBackendCfg, VisualizerCfg):
-    """Deprecated combined configuration; use ``VisualizerCfg(backend=NewtonRTXBackendCfg())``.
-
-    Simulation launch translates this declaration before constructing visualizers.
-    """
-
-    backend: NewtonRTXBackendCfg = NewtonRTXBackendCfg()
-    streaming_view: bool = True
-
-
-@configclass
 class NewtonVisualizerCfg(NewtonGLVisualizerCfg):
     """Deprecated Newton GL configuration; use ``VisualizerCfg(backend=NewtonGLBackendCfg())``."""
+
+
+def declare_viewer_camera(
+    scenes: list[InteractiveSceneCfg], index: int, viewer: VisualizerCfg, scope: ExitStack | None
+) -> None:
+    """Declare the viewer's RTX camera when starting in RTX or offering the interactive switch."""
+    backend = viewer.backend
+    if backend.initial_renderer == "rtx":
+        if backend.rtx_camera is False:
+            raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
+    elif not backend.rtx_camera or viewer.headless or viewer.view is not None:
+        return
+
+    if len(scenes) > 1:
+        raise ValueError("An RTX viewer camera requires an unambiguous InteractiveSceneCfg.")
+    scene = scenes[0]
+    name = f"viewer_camera_{index}_rtx"
+    if hasattr(scene, name):
+        raise ValueError(f"Scene already declares {name!r}, which the selected RTX viewer requires.")
+    # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
+    viewer.window.size = viewer.window.fit_to_display()
+    width, height = viewer.window.size
+    rotation = quat_from_matrix(create_rotation_matrix_from_view(
+        torch.tensor([viewer.eye]), torch.tensor([viewer.lookat]), "Z", device="cpu"
+    ))[0].tolist()  # fmt: skip
+    settings = decode_render_settings(backend.rtx_render_settings)
+    if settings.quality is None:
+        settings = settings.replace(quality=0)
+    backend.rtx_render_settings = settings
+    camera = CameraCfg(
+        prim_path=f"/World/{name}",
+        width=width,
+        height=height,
+        data_types=["rgba"],
+        render_on_demand=True,
+        spawn=PinholeCameraCfg(
+            focal_length=viewer.focal_length, vertical_aperture=15.2908, horizontal_aperture=15.2908 * width / height
+        ),
+        offset=CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl"),
+        background_color=viewer.background_color,
+    )
+    # The camera and the viewer must reference the same renderer declaration.
+    camera.renderer_cfg = backend.rtx_renderer_cfg
+    camera.render_settings = settings
+    setattr(scene, name, camera)
+    if scope is not None:
+
+        @scope.callback
+        def release_camera():
+            if vars(scene).get(name) is camera:
+                delattr(scene, name)
+            backend.rtx_camera_path = None
+
+    viewer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
+    backend.rtx_camera_path = camera.prim_path

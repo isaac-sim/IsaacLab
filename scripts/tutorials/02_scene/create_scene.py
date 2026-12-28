@@ -8,7 +8,7 @@
 .. code-block:: bash
 
     # Usage
-    uv run python scripts/tutorials/02_scene/create_scene.py --num_envs 32
+    uv run --extra ov python scripts/tutorials/02_scene/create_scene.py --num_envs 32
 
 """
 
@@ -17,6 +17,8 @@
 
 import argparse
 from typing import TYPE_CHECKING
+
+from isaaclab_ov.physics import OvPhysxCfg
 
 from isaaclab.app import add_launcher_args, launch_simulation
 
@@ -115,16 +117,18 @@ def run_simulator(sim: sim_utils.SimulationContext, scene: "InteractiveScene"):
 def main():
     """Main function."""
     # Configure the simulation
-    sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
+    sim_cfg = sim_utils.SimulationCfg(
+        physics=OvPhysxCfg(),
+    )
     # Launch the simulator runtime that the configuration needs
-    with launch_simulation(sim_cfg, args_cli):
+    scene_cfg = CartpoleSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.5, 0.0, 4.0], [0.0, 0.0, 2.0])
         # Design scene
-        scene_cfg = CartpoleSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

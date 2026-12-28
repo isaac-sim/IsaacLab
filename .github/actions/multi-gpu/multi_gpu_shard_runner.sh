@@ -8,6 +8,7 @@
 # Container expectations (set by the host launcher):
 #   --gpus all
 #   --user $host_uid:$host_gid
+#   --group-add 1000                   (the image's isaaclab group; owns the venv)
 #   -v <workspace>:/workspace/isaaclab:rw
 #   -v <queue_root>:/mgpu:rw           (subdirs queue/, inflight/, done/)
 #   -v <logs_dir>:/shard-logs:rw       (per-shard tee target)
@@ -15,7 +16,6 @@
 #   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase   (shared site-packages across shards)
 #   -e ISAACLAB_TEST_QUEUE=/mgpu       (conftest queue root)
 #   -e TEST_INCLUDE_FILES="<comma-sep basenames>"
-#   -e ISAACLAB_FABRIC_USE_GPU_INTEROP=0  (temporary Kit/PhysX CI workaround)
 #   -e CUDA_VISIBLE_DEVICES="<MIG-UUID,...>"  (MIG hosts only; discrete = --gpus all)
 #
 # Behavior:
@@ -35,7 +35,7 @@
 
 set +e  # keep going on errors; per-shard exit codes are aggregated at the end
 cd /workspace/isaaclab
-unset DISPLAY  # clear the var that would force Kit into headed (X11) mode
+unset DISPLAY  # prevent headless runs from connecting to an X11 display
 
 # Container-level HOME + PYTHONUSERBASE. The image runs as
 # --user $host_uid:$host_gid with no matching /etc/passwd entry, so HOME
@@ -61,7 +61,7 @@ fi
 # Cross-check with torch and cap shard count to what torch can actually
 # address. Guards against a CUDA_VISIBLE_DEVICES misconfig silently fanning
 # out shards that crash on device access.
-# torch lives in the image's venv, not Kit's bundled Python, so resolve it the way the shards do.
+# torch lives in the image's venv, so resolve it the way the shards do.
 TORCH_COUNT=$(uv run --no-sync isaaclab -p -c "import torch; print(torch.cuda.device_count())" | tail -n1)
 if ! [[ "$TORCH_COUNT" =~ ^[0-9]+$ ]]; then
   echo "::error::Could not read torch.cuda.device_count(); got '$TORCH_COUNT'"
@@ -105,10 +105,10 @@ launch_shard() {
 
     # Full pytest output captures to $shard_log; live stdout is filtered
     # down to high-signal lines (test boundaries, failures, summary stats,
-    # tracebacks). Kit init chatter, plugin registration, omni.usd Transfer
-    # logs, etc. only end up in the shard logfile, NOT on the live workflow
-    # log. The workflow's grouped re-print at end of run still shows the
-    # full $shard_log under a collapsible ``::group::shard cuda:N log``.
+    # tracebacks). Runtime init chatter, plugin registration, etc. only end up
+    # in the shard logfile, NOT on the live workflow log. The workflow's grouped
+    # re-print at end of run still shows the full $shard_log under a collapsible
+    # ``::group::shard cuda:N log``.
     # (tee = full output to the log file; stdbuf -oL = flush per line so the
     # filtered grep/sed stream appears live, not in delayed chunks.)
     uv run --no-sync isaaclab -p -m pytest \

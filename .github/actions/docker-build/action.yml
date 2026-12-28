@@ -4,17 +4,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 name: 'Build Docker Image'
-description: 'Builds a Docker image with IsaacSim and IsaacLab dependencies'
+description: 'Builds an Isaac Lab CI image and installs the pytest harness'
 
 inputs:
   image-tag:
     description: 'Docker image tag to use'
     required: true
   isaacsim-base-image:
-    description: 'IsaacSim base image'
+    description: 'Base image repository'
     required: true
   isaacsim-version:
-    description: 'IsaacSim version'
+    description: 'Base image tag, optionally pinned by digest'
     required: true
   dockerfile-path:
     description: 'Path to Dockerfile'
@@ -150,15 +150,15 @@ runs:
         steps.local-deps.outputs.hit != 'true'
       shell: bash
       run: |
+        # Dockerfile.kitless and Dockerfile.curobo use BASE_IMAGE_ARG. Dockerfile.base
+        # uses ISAACSIM_BASE_IMAGE_ARG and ISAACSIM_VERSION_ARG separately.
         BUILD_ARGS=(
           --progress=plain
           --platform "${{ inputs.platform }}"
           -f "${{ inputs.dockerfile-path }}"
+          --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}"
           --build-arg "ISAACSIM_BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}"
           --build-arg "ISAACSIM_VERSION_ARG=${{ inputs.isaacsim-version }}"
-          --build-arg "ISAACSIM_ROOT_PATH_ARG=/isaac-sim"
-          --build-arg "ISAACLAB_PATH_ARG=/workspace/isaaclab"
-          --build-arg "DOCKER_USER_HOME_ARG=/root"
           -t "${{ inputs.image-tag }}"
         )
         if [ -n "${{ inputs.cache-from }}" ]; then

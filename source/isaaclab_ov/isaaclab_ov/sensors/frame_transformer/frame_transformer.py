@@ -28,6 +28,7 @@ from .kernels import gather_body_pose_kernel
 
 if TYPE_CHECKING:
     from isaaclab.sensors.frame_transformer import FrameTransformerCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +52,14 @@ class FrameTransformer(BaseFrameTransformer):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the frame transformer sensor."""
 
-    def __init__(self, cfg: FrameTransformerCfg):
+    def __init__(self, cfg: FrameTransformerCfg, sim: SimulationContext):
         """Initializes the frame transformer object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._data: FrameTransformerData = FrameTransformerData()
         self._physx_instance: Any = None
         self._body_views: list[OvPhysxView] = []

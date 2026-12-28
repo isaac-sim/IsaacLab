@@ -9,10 +9,10 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-import cv2
 import numpy as np
 import scipy
 import torch
+from PIL import Image
 
 from isaaclab.utils.assets import retrieve_file_path
 
@@ -33,7 +33,7 @@ def compute_tactile_shear_image(
     """Visualize the tactile shear field.
 
     This function creates a visualization of tactile forces using arrows to represent shear forces
-    and color coding to represent normal forces. The thresholds are used to normalize forces for
+    and color coding to represent compression. The thresholds are used to normalize forces for
     visualization, chosen empirically to provide clear visual representation.
 
     Args:
@@ -46,6 +46,8 @@ def compute_tactile_shear_image(
     Returns:
         Image visualizing the tactile shear forces. Shape: (H * resolution, W * resolution, 3).
     """
+    import cv2
+
     nrows = tactile_normal_force.shape[0]
     ncols = tactile_normal_force.shape[1]
 
@@ -57,12 +59,9 @@ def compute_tactile_shear_image(
             loc0_y = col * resolution + resolution // 2
             loc1_x = loc0_x + tactile_shear_force[row, col][0] / shear_force_threshold * resolution
             loc1_y = loc0_y + tactile_shear_force[row, col][1] / shear_force_threshold * resolution
-            normalized_normal_force = float(tactile_normal_force[row][col]) / normal_force_threshold
-            color = (
-                0.0,
-                max(0.0, 1.0 - normalized_normal_force),
-                min(1.0, normalized_normal_force),
-            )
+            compression = max(0.0, float(tactile_normal_force[row, col]))
+            intensity = min(1.0, compression / normal_force_threshold)
+            color = (0.0, 1.0 - intensity, intensity)
 
             cv2.arrowedLine(
                 imgs_tactile, (int(loc0_y), int(loc0_x)), (int(loc1_y), int(loc1_x)), color, 6, tipLength=0.4
@@ -131,7 +130,8 @@ class GelsightRender:
                 f"Data dir: {self.cfg.sensor_data_dir_name}"
             )
 
-        self.background = cv2.cvtColor(cv2.imread(bg_path), cv2.COLOR_BGR2RGB)
+        with Image.open(bg_path) as image:
+            self.background = np.array(image.convert("RGB"))
 
         # Load calibration data directly
         calib_data = np.load(calib_path)

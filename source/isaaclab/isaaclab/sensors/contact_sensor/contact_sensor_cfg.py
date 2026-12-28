@@ -3,8 +3,10 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import re
 from typing import TYPE_CHECKING, cast
 
+from ...cloner import expand_env_regex_ns
 from ...markers import VisualizationMarkersCfg
 from ...markers.config import BLUE_ARROW_X_MARKER_CFG, CONTACT_SENSOR_MARKER_CFG, RED_ARROW_X_MARKER_CFG
 from ...utils import configclass, replace
@@ -37,11 +39,9 @@ class ContactSensorCfg(SensorBaseCfg):
     track_friction_forces: bool = False
     """Whether to track friction contact forces. Defaults to False.
 
-    Newton, OVPhysX, and Isaac Sim PhysX 6.2 or later report aggregate friction forces without
-    requiring filters and additionally report per-filter friction when
-    :attr:`filter_prim_paths_expr` is configured. Their total-force buffers include friction
-    regardless of this option. Isaac Sim PhysX 6.1 reports per-filter friction forces only and
-    therefore requires filters.
+    Aggregate friction forces are reported without requiring filters, and per-filter friction is
+    additionally reported when :attr:`filter_prim_paths_expr` is configured. The total-force buffers
+    include friction regardless of this option.
     """
 
     max_contact_data_count_per_prim: int | None = None
@@ -50,9 +50,8 @@ class ContactSensorCfg(SensorBaseCfg):
     This parameter sets the total maximum counts of the simulation across all bodies and environments. The total number
     of contacts allowed is max_contact_data_count_per_prim*num_envs*num_sensor_bodies.
 
-    OVPhysX and Isaac Sim PhysX 6.2 or later require a positive capacity only for
-    :attr:`track_contact_points`; aggregate and filtered force reporting do not depend on this
-    capacity. Isaac Sim PhysX 6.1 also uses this capacity for filtered friction data.
+    OVPhysX requires a positive capacity only for :attr:`track_contact_points`; aggregate and
+    filtered force reporting do not depend on this capacity.
 
     .. note::
 
@@ -85,8 +84,17 @@ class ContactSensorCfg(SensorBaseCfg):
     meaning contacts with all bodies are aggregated into the net force.
 
     If provided, a per-partner force matrix (:attr:`ContactSensorData.normal_force_matrix_w`) is
-    reported in addition to the net force. Each expression is matched against body prim paths
-    in the scene.
+    reported in addition to the net force. Expressions are whole-path Python regular expressions.
+    A container path such as ``/World/Robot`` does not select its children; use
+    ``/World/Robot/.*`` to select bodies below it.
+
+    PhysX backends resolve each expression to rigid bodies or static colliders before creating
+    views. Collider shapes belonging to a rigid body do not create separate columns. Each unique
+    resolved body expression contributes one column, in configuration and source traversal order.
+    An expression that selects no physical body raises an initialization error. Cloned assets
+    are resolved from their source instance; the selected bodies must exist in each target instance.
+    Combining an explicit ``env_0`` selector with an ``{ENV_REGEX_NS}`` selector for the same body
+    gives two columns that both report that body in environment 0.
 
     For shape-level filtering, see ``NewtonContactSensorCfg`` in ``isaaclab_newton``.
 
@@ -95,11 +103,6 @@ class ContactSensorCfg(SensorBaseCfg):
         is replaced with the environment namespace.
 
         Example: ``{ENV_REGEX_NS}/Object`` becomes ``/World/envs/env_[^/]+/Object``.
-
-    .. attention::
-        Filtered contact reporting only works when :attr:`SensorBaseCfg.prim_path` matches a
-        single primitive per environment. For many-to-many filtering, see
-        ``NewtonContactSensorCfg`` in ``isaaclab_newton``.
     """
 
     sensor_shape_prim_expr: list[str] = []
@@ -145,3 +148,11 @@ class ContactSensorCfg(SensorBaseCfg):
 
     force_visualization_scale: float = 0.01
     """Arrow length per force magnitude [m/N]."""
+
+    def validate_config(self) -> None:
+        """Require absolute regexes; physical targets are resolved once the scene exists."""
+        for expr in self.filter_prim_paths_expr:
+            expr = expand_env_regex_ns(expr)
+            if not expr.startswith("/"):
+                raise ValueError(f"filter_prim_paths_expr must contain absolute path regexes: {expr!r}.")
+            re.compile(expr)

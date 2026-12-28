@@ -10,6 +10,7 @@ __all__ = [
     "DIGIT_V4_CFG",
     "ALLEGRO_HAND_CFG",
     "ANT_CFG",
+    "ASIMOV_1_CFG",
     "ANYDRIVE_3_SIMPLE_ACTUATOR_CFG",
     "ANYDRIVE_3_LSTM_ACTUATOR_CFG",
     "ANYMAL_B_CFG",
@@ -41,7 +42,6 @@ __all__ = [
     "MICRODUCK_BACKLASH_CFG",
     "MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG",
     "PICK_AND_PLACE_CFG",
-    "CRAZYFLIE_CFG",
     "RIDGEBACK_FRANKA_PANDA_CFG",
     "SAWYER_CFG",
     "SHADOW_HAND_CFG",
@@ -57,6 +57,8 @@ __all__ = [
     "UNITREE_GO2_CFG",
     "H1_CFG",
     "H1_MINIMAL_CFG",
+    "H2_CFG",
+    "H2_SHARPA_CFG",
     "G1_CFG",
     "G1_MINIMAL_CFG",
     "G1_29DOF_CFG",
@@ -75,6 +77,7 @@ from .agibot import AGIBOT_A2D_CFG
 from .agility import LEG_JOINT_NAMES, ARM_JOINT_NAMES, DIGIT_V4_CFG
 from .allegro import ALLEGRO_HAND_CFG
 from .ant import ANT_CFG
+from .asimov_1 import ASIMOV_1_CFG
 from .anymal import (
     ANYDRIVE_3_SIMPLE_ACTUATOR_CFG,
     ANYDRIVE_3_LSTM_ACTUATOR_CFG,
@@ -109,7 +112,6 @@ from .microduck import (
     MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG,
 )
 from .pick_and_place import PICK_AND_PLACE_CFG
-from .quadcopter import CRAZYFLIE_CFG
 from .ridgeback_franka import RIDGEBACK_FRANKA_PANDA_CFG
 from .sawyer import SAWYER_CFG
 from .shadow_hand import SHADOW_HAND_CFG, SHADOW_HAND_NEWTON_CFG, SHADOW_HAND_PHYSX_CFG
@@ -122,6 +124,8 @@ from .unitree import (
     UNITREE_GO2_CFG,
     H1_CFG,
     H1_MINIMAL_CFG,
+    H2_CFG,
+    H2_SHARPA_CFG,
     G1_CFG,
     G1_MINIMAL_CFG,
     G1_29DOF_CFG,

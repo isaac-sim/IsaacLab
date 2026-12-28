@@ -76,8 +76,8 @@ class ObjectUniformPoseCommand(CommandTerm):
         # create buffers
         # -- commands: (x, y, z, qx, qy, qz, qw) in root frame
         self.pose_command_b = torch.zeros(self.num_envs, 7, device=self.device)
-        self.pose_command_b[:, 3] = 1.0
-        self.pose_command_w = torch.zeros_like(self.pose_command_b)
+        self.pose_command_b[:, 6] = 1.0
+        self.pose_command_w = self.pose_command_b.clone()
         # -- metrics
         self.metrics["position_error"] = torch.zeros(self.num_envs, device=self.device)
         if not self.cfg.position_only:
@@ -92,8 +92,8 @@ class ObjectUniformPoseCommand(CommandTerm):
 
         # adds (optional) cmd kind and element names for leapp export
         # during export, semantic data about this command will be used to annotate the command input
-        self.cfg.cmd_kind = self.cfg.cmd_kind or "command/body/pose"
-        self.cfg.element_names = self.cfg.element_names or POSE7_ELEMENT_NAMES
+        self.cfg.cmd_kind = self.cfg.cmd_kind or "frame/pose"
+        self.cfg.element_names = self.cfg.element_names or POSE7_ELEMENT_NAMES.copy()
 
     def __str__(self) -> str:
         msg = "ObjectUniformPoseCommand:\n"

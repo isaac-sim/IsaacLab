@@ -8,7 +8,7 @@ import pytest
 import torch
 import warp as wp
 
-from isaaclab.utils.array import index_fill_
+from isaaclab.utils.array import convert_to_torch, index_fill_
 from isaaclab.utils.dict import convert_dict_to_backend
 
 pytestmark = pytest.mark.unit
@@ -56,3 +56,24 @@ def test_index_fill(device, dim, dtype, value, indices):
         if previous is not None:
             torch.cuda.set_sync_debug_mode(previous)
     torch.testing.assert_close(data.cpu(), expected)
+
+
+@pytest.mark.parametrize(("indices", "error"), [([True], ValueError), ([1.9], TypeError)])
+def test_index_fill_rejects_invalid_indices(indices: list, error: type[Exception]) -> None:
+    """A short mask would broadcast and float indices would truncate."""
+    data = torch.zeros(3, 2)
+    with pytest.raises(error):
+        index_fill_(data, indices, 1.0)
+    assert not data.any()
+
+
+def test_convert_to_torch_sequence_dtype() -> None:
+    """Sequences use the requested dtype without first inferring a floating-point representation."""
+    with torch.device("meta"):
+        tensor = convert_to_torch([1, 2])
+    assert tensor.device.type == "cpu"
+    assert tensor.dtype == torch.get_default_dtype()
+    assert convert_to_torch([2**63 - 1, 0.0], dtype=torch.long).tolist() == [2**63 - 1, 0]
+    assert convert_to_torch([1.0 + 2**-40], dtype=torch.float64).tolist() == [1.0 + 2**-40]
+    with pytest.raises(RuntimeError, match="overflow"):
+        convert_to_torch([128], dtype=torch.int8)

@@ -7,12 +7,10 @@
 
 """Real-backend tests for the OVPhysX FrameTransformer.
 
-Mirrors :mod:`isaaclab_physx.test.sensors.test_frame_transformer` 1-to-1 for the
-test cases that already exist in PhysX. One additional case exercises the
-OVPhysX-specific multi-binding gather path that combines an articulation link
-target and a standalone RigidObject target.
+One case exercises the OVPhysX-specific multi-binding gather path that combines an
+articulation link target and a standalone RigidObject target.
 
-Run via ``uv run python -m pytest`` (the standard Kit Python entrypoint).
+Run via ``uv run python -m pytest``.
 """
 
 from __future__ import annotations
@@ -40,7 +38,7 @@ if not hasattr(_TT_module, "RIGID_BODY_POSE"):
     )
 
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 import isaaclab.utils.math as math_utils  # noqa: E402
@@ -140,13 +138,12 @@ class _SceneCfg(InteractiveSceneCfg):
 def test_frame_transformer_debug_vis_callback_noops_before_init(device):
     """Test debug visualization callback is safe before physics initialization."""
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _SceneCfg(num_envs=1, env_spacing=2.0, lazy_sensor_update=False)
         scene_cfg.frame_transformer = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base",
             target_frames=[FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/LF_SHANK")],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         scene.sensors["frame_transformer"]._debug_vis_callback(None)
 
@@ -164,7 +161,6 @@ def test_frame_transformer_feet_wrt_base(device):
     * ``ft_all``: every robot body via a regex target, checking the target reordering.
     """
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
         # Spawn things into stage
         scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
         lf_foot = FrameTransformerCfg.FrameCfg(
@@ -233,7 +229,7 @@ def test_frame_transformer_feet_wrt_base(device):
             prim_path="{ENV_REGEX_NS}/Robot/base",
             target_frames=[FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/[^/]*")],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         # Play the simulator
         sim.reset()
@@ -443,8 +439,6 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
         path_prefix: The path prefix to use ("{ENV_REGEX_NS}" for env patterns or "/World" for direct paths).
     """
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
-
         # Create a custom scene config with two robots
         @configclass
         class MultiRobotSceneCfg(InteractiveSceneCfg):
@@ -493,7 +487,7 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
                 ),
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
 
         # Play the simulator
         sim.reset()
@@ -655,7 +649,6 @@ def test_frame_transformer_duplicate_body_names(device, source_robot, path_prefi
 def test_frame_transformer_nested_rigid_bodies(device):
     """Nested link selection and sensor-first reads honor articulation state writes."""
     with _ovphysx_sim_context(device=device) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _SceneCfg(num_envs=2, env_spacing=5.0, lazy_sensor_update=False)
         scene_cfg.clone_cfg.clone_template = "/Lab/Cells/Cell{}"
         scene_cfg.robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
@@ -666,14 +659,14 @@ def test_frame_transformer_nested_rigid_bodies(device):
                 FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_(hand|.*finger)"),
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         hand_prim, hand_path = sim_utils.resolve_matching_prims_from_source(
             f"{scene.env_regex_ns}/Robot/(Geometry/.*/)?panda_hand"
         )[0]
         sim_utils.create_prim(f"{hand_prim.GetPath()}/SensorFrame", translation=(0.1, 0.0, 0.0))
-        scene.sensors["pva"] = instantiate(PvaCfg(prim_path=hand_path))
-        scene.sensors["imu"] = instantiate(ImuCfg(prim_path=hand_path))
-        scene.sensors["contact"] = instantiate(ContactSensorCfg(prim_path=hand_path, track_pose=True))
+        scene.sensors["pva"] = instantiate(PvaCfg(prim_path=hand_path), sim)
+        scene.sensors["imu"] = instantiate(ImuCfg(prim_path=hand_path), sim)
+        scene.sensors["contact"] = instantiate(ContactSensorCfg(prim_path=hand_path, track_pose=True), sim)
 
         sim.reset()
         scene.update(sim.get_physics_dt())

@@ -56,10 +56,9 @@ def _parse_args(argv: list[str]):
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent",
-        type=str,
-        default=None,
+    common.add_agent_arg(
+        parser,
+        agent_default=None,
         help="Agent configuration entry point (default: the task's canonical SKRL configuration).",
     )
     parser.add_argument(
@@ -102,7 +101,6 @@ def _parse_args(argv: list[str]):
     common.add_frontend_args(parser)
 
     args_cli, remaining_args = setup_preset_cli(parser, argv)
-    common.enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + remaining_args
 
     return args_cli, remaining_args
@@ -177,7 +175,9 @@ def run(argv: list[str]) -> BenchmarkResult:
                     },
                 )
             else:
-                resume_path = common.resolve_play_checkpoint(args_cli.checkpoint, "skrl", args_cli.task, env_cfg)
+                resume_path = common.resolve_play_checkpoint(
+                    args_cli.checkpoint, "skrl", args_cli.task, env_cfg, agent_cfg_entry_point
+                )
 
             cfg = capture.run_config_from_env_cfg(env_cfg)
             formatter_types = [value.strip() for value in args_cli.benchmark_formatter.split(",") if value.strip()]
@@ -188,7 +188,6 @@ def run(argv: list[str]) -> BenchmarkResult:
                 formatter_type=formatter_types,
                 output_path=args_cli.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_play_{args_cli.task}",
                 workflow_metadata={
                     "metadata": [
@@ -312,7 +311,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 video_path=env_cfg.video_recorders[0].output_dir if args_cli.video else None,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
 
             output_paths = benchmark.finalize()
             result = BenchmarkResult(bundle=bundle, output_paths=output_paths)

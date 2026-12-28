@@ -3,24 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import importlib.util
-from pathlib import Path
-
 import pytest
 import torch
 
+from isaaclab.app import validate_launch
+from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils.math import quat_from_matrix
 
-pytestmark = pytest.mark.unit
-
-
-def _load_forge_utils_module():
-    module_path = Path(__file__).parents[2] / "isaaclab_tasks" / "contrib" / "forge" / "forge_utils.py"
-    spec = importlib.util.spec_from_file_location("forge_utils_under_test", module_path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+from isaaclab_tasks.contrib.forge import forge_utils
+from isaaclab_tasks.contrib.forge.forge_env import ForgeEnv
+from isaaclab_tasks.contrib.forge.forge_env_cfg import ForgeTaskPegInsertCfg
 
 
 def _random_rotation_matrices(num: int, generator: torch.Generator) -> torch.Tensor:
@@ -39,8 +31,8 @@ def _wrench_in_frame(points, forces, rot, pos):
     return (rot_t @ force.unsqueeze(-1)).squeeze(-1), (rot_t @ torque.unsqueeze(-1)).squeeze(-1)
 
 
+@pytest.mark.unit
 def test_change_FT_frame_matches_point_force_reference():
-    forge_utils = _load_forge_utils_module()
     generator = torch.Generator().manual_seed(0)
     num = 64
 
@@ -65,3 +57,36 @@ def test_change_FT_frame_matches_point_force_reference():
 
     torch.testing.assert_close(target_F, expected_F)
     torch.testing.assert_close(target_T, expected_T)
+
+
+@pytest.mark.ov
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
+def test_noisy_pose_velocity(device):
+    """Policy velocities follow noisy poses across real resets; critic velocities stay physical."""
+    cfg = ForgeTaskPegInsertCfg()
+    cfg.scene.num_envs = 2
+    cfg.sim.device = device
+    cfg.sim.render_interval = cfg.decimation
+    cfg.seed = 42
+    validate_launch(cfg, {"visualizer": []})
+    with ForgeEnv(cfg) as env, torch.inference_mode():
+        for pos_noise, rot_noise in ((0.0, 0.0), (0.001, 10.0)):
+            cfg.obs_rand.fingertip_pos, cfg.obs_rand.fingertip_rot_deg = pos_noise, rot_noise
+            env.reset()
+            torch.testing.assert_close(env.ee_linvel_fd, torch.zeros_like(env.ee_linvel_fd))
+            torch.testing.assert_close(env.ee_angvel_fd, torch.zeros_like(env.ee_angvel_fd))
+            for _ in range(2):
+                previous_pos = env.noisy_fingertip_pos.clone()
+                previous_quat = env.noisy_fingertip_quat.clone()
+                env.flip_quats *= -1
+                env.step_sim_no_action()
+                torch.testing.assert_close(env.ee_linvel_fd, (env.noisy_fingertip_pos - previous_pos) / env.physics_dt)
+                yaw = 2 * torch.atan2(env.noisy_fingertip_quat[:, 1], env.noisy_fingertip_quat[:, 0])
+                previous_yaw = 2 * torch.atan2(previous_quat[:, 1], previous_quat[:, 0])
+                delta_yaw = yaw - previous_yaw
+                expected_yaw_rate = torch.atan2(torch.sin(delta_yaw), torch.cos(delta_yaw)) / env.physics_dt
+                torch.testing.assert_close(env.ee_angvel_fd[:, 2], expected_yaw_rate, rtol=1e-3, atol=1e-4)
+                torch.testing.assert_close(env.noisy_fingertip_quat.norm(dim=-1), torch.ones_like(env.flip_quats))
+                _, critic = env._get_factory_obs_state_dict()
+                torch.testing.assert_close(critic["ee_linvel"], env.fingertip_midpoint_linvel)
+                torch.testing.assert_close(critic["ee_angvel"], env.fingertip_midpoint_angvel)

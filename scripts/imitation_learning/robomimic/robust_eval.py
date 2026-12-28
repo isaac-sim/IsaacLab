@@ -6,7 +6,7 @@
 """Script to evaluate a trained policy from robomimic across multiple evaluation settings.
 
 This script loads a trained robomimic policy and evaluates it in an Isaac Lab environment
-across multiple evaluation settings (lighting, textures, etc.) and seeds. It saves the results
+across multiple lighting evaluation settings and seeds. It saves the results
 to a specified output directory.
 
 Args:
@@ -21,7 +21,6 @@ Args:
     output_vis_file: File path to export recorded episodes.
     norm_factor_min: If provided, minimum value of the action space normalization factor.
     norm_factor_max: If provided, maximum value of the action space normalization factor.
-    disable_fabric: Whether to disable fabric and use USD I/O operations.
 """
 
 import argparse
@@ -29,9 +28,6 @@ import argparse
 from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Evaluate robomimic policy for Isaac Lab environment.")
-parser.add_argument(
-    "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
-)
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 parser.add_argument("--input_dir", type=str, default=None, help="Directory containing models to evaluate.")
 parser.add_argument(
@@ -74,6 +70,7 @@ import torch
 
 from isaaclab.envs.utils._manual_success import _prepare_success_term
 
+from isaaclab_tasks.contrib.stack.mdp.stack_events import LIGHTING_SETTINGS
 from isaaclab_tasks.utils import parse_env_cfg
 
 
@@ -83,9 +80,9 @@ def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.devi
     Args:
         policy: The robomimic policy to evaluate.
         env: The environment to evaluate in.
+        success_term: The success termination term, evaluated each step to detect task success.
         horizon: The step horizon of each rollout.
         device: The device to run the policy on.
-        args_cli: Command line arguments containing normalization factors.
 
     Returns:
         terminated: Whether the rollout terminated successfully.
@@ -106,7 +103,7 @@ def rollout(policy, env: gym.Env, success_term, horizon: int, device: torch.devi
             # Process image observations for robomimic inference
             for image_name in env.cfg.image_obs_list:
                 if image_name in obs_dict["policy"].keys():
-                    # Convert from chw uint8 to hwc normalized float
+                    # Convert from hwc uint8 to chw normalized float
                     image = torch.squeeze(obs_dict["policy"][image_name])
                     image = image.permute(2, 0, 1).clone().float()
                     image = image / 255.0
@@ -158,6 +155,7 @@ def evaluate_model(
         model_path: Path to the model checkpoint.
         env: The environment to evaluate in.
         device: The device to run the policy on.
+        success_term: The success termination term, evaluated each step to detect task success.
         num_rollouts: Number of rollouts to perform.
         horizon: Step horizon of each rollout.
         seed: Random seed to use.
@@ -212,7 +210,6 @@ def main() -> None:
         args_cli.task,
         device=args_cli.device,
         num_envs=1,
-        use_fabric=not args_cli.disable_fabric,
         overrides=hydra_overrides,
     )
 
@@ -231,8 +228,6 @@ def main() -> None:
     # Set evaluation settings
     env_cfg.eval_mode = True
 
-    # Launch the runtime the task needs. Camera rendering is only enabled for tasks that declare Kit
-    # camera sensors, so policies trained on low-dimensional observations do not pay for the RTX renderer.
     with launch_simulation(env_cfg, args_cli):
         evaluate_models(env_cfg, success_term)
 
@@ -251,9 +246,6 @@ def evaluate_models(env_cfg, success_term) -> None:
     # Set up seeds
     seeds = random.sample(range(0, 10000), args_cli.num_seeds) if args_cli.seeds is None else args_cli.seeds
 
-    # Define evaluation settings
-    settings = ["vanilla", "light_intensity", "light_color", "light_texture", "table_texture", "robot_texture", "all"]
-
     # Create log directory if it doesn't exist
     os.makedirs(args_cli.log_dir, exist_ok=True)
 
@@ -266,12 +258,12 @@ def evaluate_models(env_cfg, success_term) -> None:
         # Initialize results summary
         results_summary = dict()
         results_summary["overall"] = {}
-        for setting in settings:
+        for setting in LIGHTING_SETTINGS:
             results_summary[setting] = {}
 
         with open(output_path, "w") as file:
             # Evaluate each setting
-            for setting in settings:
+            for setting in LIGHTING_SETTINGS:
                 env.cfg.eval_type = setting
 
                 file.write(f"Evaluation setting: {setting}\n")
@@ -312,7 +304,7 @@ def evaluate_models(env_cfg, success_term) -> None:
 
             # Calculate overall success rates
             for model in results_summary["overall"].keys():
-                results_summary["overall"][model] /= len(settings)
+                results_summary["overall"][model] /= len(LIGHTING_SETTINGS)
 
             # Write final summary
             file.write("\nResults Summary (success rate):\n")

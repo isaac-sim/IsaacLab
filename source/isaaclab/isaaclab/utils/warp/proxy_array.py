@@ -36,7 +36,7 @@ class ProxyArray:
     * Convenience properties (``shape``, ``dtype``, ``device``) delegated to the warp array.
     * A deprecation bridge for common torch functions, indexing, and arithmetic/comparison
       operators while emitting a one-time :class:`DeprecationWarning`. Tensor instance methods
-      such as ``clone()`` are not forwarded; use explicit ``.torch`` access for those.
+      such as ``clone()`` are also forwarded to the ``.torch`` view through this bridge.
 
     Example:
 
@@ -83,6 +83,21 @@ class ProxyArray:
         # Cached once at construction so the .torch read path stays a constant-time
         # check; only used when the WARN_ON_TORCH_QUATF_ACCESS env var is set.
         object.__setattr__(self, "_is_quatf", wp_array.dtype is wp.quatf)
+
+    @classmethod
+    def from_torch(cls, tensor: torch.Tensor, dtype: type | None = None) -> ProxyArray:
+        """Wrap a tensor, which :attr:`torch` then returns itself, so that autograd follows writes through either.
+
+        Args:
+            tensor: The tensor to wrap.
+            dtype: The Warp data type of the array. Defaults to the one matching the tensor's.
+
+        Returns:
+            The wrapper around the tensor's memory.
+        """
+        array = cls(wp.from_torch(tensor, dtype=dtype))
+        array._torch_cache = tensor
+        return array
 
     def __setattr__(self, name: str, value) -> None:
         """Forbid mutation of ProxyArray instances except for the internal torch cache.

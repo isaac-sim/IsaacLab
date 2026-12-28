@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime
-from typing import Literal
+from typing import IO, Literal
 
 
 def configure_logging(
@@ -39,15 +39,17 @@ def configure_logging(
 ) -> logging.Logger:
     """Setup the logger with a colored formatter and a rate limit filter.
 
-    This function defines the default logger for IsaacLab. It adds a stream handler with a colored formatter
-    and a rate limit filter. If :attr:`save_logs_to_file` is True, it also adds a file handler to save the logs
-    to a file. The log directory can be specified using :attr:`log_dir`. If not provided, the logs will be saved
+    This function defines the default logger for IsaacLab. It adds a stream handler with a rate limit filter,
+    which prints in color only on a terminal.
+    If :attr:`save_logs_to_file` is True, it also adds a file handler to save the logs to a file.
+    The log directory can be specified using :attr:`log_dir`. If not provided, the logs will be saved
     to the temp directory with the sub-directory "isaaclab/logs".
 
     Existing handlers on the root logger are removed and closed, as :func:`logging.basicConfig` does with
     ``force=True``, so a log file opened by a previous call is released.
 
     The log file name is formatted as "isaaclab_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log".
+    If the timestamped file already exists, new records are appended to preserve its contents.
     The log record format is "%(asctime)s [%(filename)s:%(lineno)d] %(levelname)s: %(message)s".
     The date format is "%Y-%m-%d %H:%M:%S".
 
@@ -75,8 +77,9 @@ def configure_logging(
     handler = logging.StreamHandler(sys.stdout)
     handler.setLevel(logging_level)
 
-    # add a colored formatter
-    formatter = ColoredFormatter(fmt="%(asctime)s [%(filename)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S")
+    # add a colored formatter on a terminal
+    formatter_class = ColoredFormatter if _supports_color(handler.stream) else logging.Formatter
+    formatter = formatter_class(fmt="%(asctime)s [%(filename)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S")
     handler.setFormatter(formatter)
     handler.addFilter(RateLimitFilter(interval_seconds=5))
     root_logger.addHandler(handler)
@@ -92,7 +95,7 @@ def configure_logging(
         log_file_path = os.path.join(log_dir, f"isaaclab_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.log")
 
         # create the file handler
-        file_handler = logging.FileHandler(log_file_path, mode="w", encoding="utf-8")
+        file_handler = logging.FileHandler(log_file_path, mode="a", encoding="utf-8")
         file_handler.setLevel(logging.DEBUG)
         file_formatter = logging.Formatter(
             fmt="%(asctime)s [%(filename)s:%(lineno)d] %(levelname)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
@@ -101,9 +104,10 @@ def configure_logging(
         root_logger.addHandler(file_handler)
 
         # print the log file path once at startup with nice formatting
-        cyan = "\033[36m"  # cyan color
-        bold = "\033[1m"  # bold text
-        reset = "\033[0m"  # reset formatting
+        colored = _supports_color(sys.stdout)
+        cyan = "\033[36m" if colored else ""
+        bold = "\033[1m" if colored else ""
+        reset = "\033[0m" if colored else ""
         message = f"[INFO][IsaacLab]: Logging to file: {log_file_path}"
         border = "=" * len(message)
         print(f"\n{cyan}{border}{reset}")
@@ -121,9 +125,10 @@ class ColoredFormatter(logging.Formatter):
     """
 
     COLORS = {
-        "WARNING": "\033[33m",  # orange/yellow
-        "ERROR": "\033[31m",  # red
-        "CRITICAL": "\033[1;31m",  # bold red
+        # the bold bright colors of the native Omniverse logs, so that Python warnings and errors stand out as much
+        "WARNING": "\033[1;93m",  # bold bright yellow
+        "ERROR": "\033[1;91m",  # bold bright red
+        "CRITICAL": "\033[1;91m",  # bold bright red
         "INFO": "\033[0m",  # reset
         "DEBUG": "\033[0m",
     }
@@ -185,3 +190,17 @@ class RateLimitFilter(logging.Filter):
             return True
         # if the message has been logged in the last interval, do not log it
         return False
+
+
+def _supports_color(stream: IO[str]) -> bool:
+    """Return whether text written to a stream can use ANSI colors.
+
+    ``NO_COLOR`` turns the colors off. ``FORCE_COLOR`` turns them on for output that is not a terminal but shows
+    colors, such as CI logs. Otherwise, only a terminal other than ``TERM=dumb`` gets colors, so that files and
+    pipes get no escape codes.
+    """
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    return os.environ.get("TERM") != "dumb" and hasattr(stream, "isatty") and stream.isatty()

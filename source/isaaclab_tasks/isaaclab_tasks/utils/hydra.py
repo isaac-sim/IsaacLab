@@ -19,7 +19,7 @@ Override categories (applied in order):
        global preset, but must resolve against a config of that type or it errors
     3. Path presets: ``env.backend=newton_mjwarp`` -- REPLACE specific section
     4. Preset-path scalars: ``env.backend.dt=0.001`` -- handled by us
-    5. Global scalars: ``env.decimation=10`` -- handled by Hydra
+    5. Global scalars: ``env.decimation=10`` -- handled by us; other keys are passed to Hydra
 
 Example usage::
 
@@ -31,10 +31,8 @@ import ast
 import enum
 import sys
 import warnings
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import is_dataclass
-from types import SimpleNamespace
-from typing import ClassVar
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
 from hydra.core.config_store import ConfigStore
@@ -53,6 +51,7 @@ from isaaclab.utils import (
     update_from_dict,
     validate,
 )
+from isaaclab.utils.configclass import config_items, map_config_children, walk_config
 from isaaclab.visualizers import VisualizerBackendCfg, VisualizerCfg
 from isaaclab.visualizers.visualizer_cfg import migrate_visualizer_cfgs
 
@@ -63,7 +62,7 @@ _LEGACY_PRESET_ALIASES = {
     "newton": "newton_mjwarp",
     "kamino": "newton_kamino",
     "ovrtx_renderer": "ovrtx",
-    "isaacsim_rtx_renderer": "isaacsim_rtx",
+    "newton_renderer": "newton_warp",
 }
 
 
@@ -120,7 +119,13 @@ def user_stacklevel() -> int:
     return level
 
 
-def _normalize_preset_name(name: str, known_names: set[str], aliases: Mapping[str, str] | None = None) -> str:
+def _normalize_preset_name(
+    name: str,
+    known_names: set[str],
+    aliases: Mapping[str, str] | None = None,
+    quiet: Collection[str] = (),
+    messages: Mapping[str, str] | None = None,
+) -> str:
     """Map a deprecated preset name to its replacement and emit a warning.
 
     Returns ``name`` unchanged when:
@@ -129,20 +134,31 @@ def _normalize_preset_name(name: str, known_names: set[str], aliases: Mapping[st
           value can flow into the unknown-preset error), or
         * ``name`` is itself a real field in ``known_names`` (a user-defined preset
           legitimately reusing the deprecated spelling shadows the alias).
+
+    No warning is emitted for names in ``quiet``, which are alternative spellings rather than deprecated ones.
+    ``messages`` replaces the default warning text of the names it lists.
     """
     replacement = (aliases or {}).get(name, _LEGACY_PRESET_ALIASES.get(name))
     if replacement is None or replacement not in known_names or name in known_names:
         return name
-    warnings.warn(
-        f"Preset '{name}' is deprecated. Use '{replacement}' instead.",
-        FutureWarning,
-        stacklevel=user_stacklevel(),
-    )
+    if name not in quiet:
+        warnings.warn(
+            (messages or {}).get(name) or f"Preset '{name}' is deprecated. Use '{replacement}' instead.",
+            FutureWarning,
+            stacklevel=user_stacklevel(),
+        )
     return replacement
 
 
+# Type checkers take a preset for the config that it resolves to, such as ``physics=ReachPhysicsCfg()``.
+if TYPE_CHECKING:
+    _Resolved = Any
+else:
+    _Resolved = object
+
+
 @configclass
-class PresetCfg:
+class PresetCfg(_Resolved):
     """Base class for declarative preset definitions.
 
     Subclass this and define fields as preset options.
@@ -154,7 +170,7 @@ class PresetCfg:
 
         @configclass
         class PhysicsCfg(PresetCfg):
-            default: PhysxCfg = PhysxCfg()
+            default: OvPhysxCfg = OvPhysxCfg()
             newton_mjwarp: NewtonCfg = NewtonCfg()
 
     The preset *name* (``newton_mjwarp``) is decoupled from the config class
@@ -177,7 +193,21 @@ class PresetCfg:
             default = rgb
     """
 
-    _aliases: ClassVar[dict[str, str]] = {}
+    _aliases: ClassVar[dict[str, str]] = {"physx": "ovphysx"}
+    """Names that select another field when the preset does not declare them. Subclasses extend this mapping."""
+
+    _quiet_aliases: ClassVar[frozenset[str]] = frozenset({"physx"})
+    """Names in :attr:`_aliases` that are alternative spellings, so selecting them does not warn."""
+
+    _explicit_aliases: ClassVar[dict[str, str]] = {}
+    """Names that select a field only when chosen explicitly, e.g. ``visualizer=NAME``, never by a global preset such
+    as ``physics=NAME`` or ``presets=NAME``."""
+
+    _alias_messages: ClassVar[dict[str, str]] = {}
+    """Warning texts that replace the default one for deprecated names in :attr:`_aliases`."""
+
+    _removed: ClassVar[dict[str, str]] = {}
+    """Names that were removed from this preset, each with a message that says what to use instead."""
 
     def __getattr__(self, name: str):
         """Alias a deprecated preset name to its replacement field.
@@ -191,11 +221,12 @@ class PresetCfg:
         replacement = self._aliases.get(name, _LEGACY_PRESET_ALIASES.get(name))
         fields = self.__dataclass_fields__
         if replacement is not None and replacement in fields and name not in fields:
-            warnings.warn(
-                f"Preset '{name}' is deprecated. Use '{replacement}' instead.",
-                FutureWarning,
-                stacklevel=user_stacklevel(),
-            )
+            if name not in self._quiet_aliases:
+                warnings.warn(
+                    self._alias_messages.get(name) or f"Preset '{name}' is deprecated. Use '{replacement}' instead.",
+                    FutureWarning,
+                    stacklevel=user_stacklevel(),
+                )
             return getattr(self, replacement)
         raise AttributeError(f"{type(self).__name__!s} object has no attribute {name!r}")
 
@@ -255,24 +286,6 @@ def _preset_fields(preset_obj) -> dict:
     return d
 
 
-def _iter_cfg_items(cfg):
-    """Iterate declared config fields and container entries without inspecting properties."""
-    if is_dataclass(cfg) and not isinstance(cfg, type) or isinstance(cfg, (argparse.Namespace, SimpleNamespace)):
-        return ((name, value) for name, value in vars(cfg).items() if not name.startswith("_"))
-    if isinstance(cfg, Mapping):
-        return cfg.items()
-    if isinstance(cfg, (list, tuple)):
-        return enumerate(cfg)
-    return ()
-
-
-def _has_interpolations(cfg: object) -> bool:
-    """Check whether the active configuration contains OmegaConf interpolations."""
-    if isinstance(cfg, str):
-        return "${" in cfg
-    return any(_has_interpolations(value) for _, value in _iter_cfg_items(cfg))
-
-
 def collect_presets(cfg, path: str = "") -> dict:
     """Discover preset alternatives, including those inside inactive branches.
 
@@ -284,13 +297,22 @@ def collect_presets(cfg, path: str = "") -> dict:
         A mapping from config paths to named alternatives.
     """
     result = {}
-    if isinstance(cfg, PresetCfg):
-        result[path] = _preset_fields(cfg)
-        for alternative in result[path].values():
-            result.update(collect_presets(alternative, path))
-    else:
-        for key, value in _iter_cfg_items(cfg):
-            result.update(collect_presets(value, f"{path}.{key}" if path else str(key)))
+    active = set()
+
+    def visit(node, path):
+        if id(node) in active:
+            return
+        active.add(id(node))
+        if isinstance(node, PresetCfg):
+            result[path] = _preset_fields(node)
+            for alternative in result[path].values():
+                visit(alternative, path)
+        else:
+            for key, child in config_items(node):
+                visit(child, f"{path}.{key}" if path else str(key))
+        active.remove(id(node))
+
+    visit(cfg, path)
     return result
 
 
@@ -326,9 +348,17 @@ def _pick_alternative(
     fields = _preset_fields(preset_obj)
     field_names = set(fields)
     if explicit_name is not None:
-        explicit_name = _normalize_preset_name(explicit_name, field_names, preset_obj._aliases)
+        explicit_name = _normalize_preset_name(
+            explicit_name,
+            field_names,
+            {**preset_obj._aliases, **preset_obj._explicit_aliases},
+            preset_obj._quiet_aliases | preset_obj._explicit_aliases.keys(),
+            preset_obj._alias_messages,
+        )
         if explicit_name in fields:
             return fields[explicit_name]
+        if explicit_name in preset_obj._removed:
+            raise ValueError(f"Unknown preset '{explicit_name}' for {path}. {preset_obj._removed[explicit_name]}")
         avail = list(fields)
         hint = ""
         if explicit_name in _LEGACY_PRESET_ALIASES:
@@ -342,7 +372,9 @@ def _pick_alternative(
     match_value = None
     for name in selected:
         raw_name = name
-        name = _normalize_preset_name(raw_name, field_names)
+        name = _normalize_preset_name(
+            raw_name, field_names, preset_obj._aliases, preset_obj._quiet_aliases, preset_obj._alias_messages
+        )
         if name not in fields or name == match_name:
             continue
         val = fields[name]
@@ -389,6 +421,8 @@ def _resolve_active_presets(
     consumed_explicit = consumed_explicit if consumed_explicit is not None else set()
     consumed_selectors = consumed_selectors if consumed_selectors is not None else set()
 
+    active = set()
+
     def resolve(value, path):
         seen = set()
         while isinstance(value, PresetCfg):
@@ -406,17 +440,12 @@ def _resolve_active_presets(
                         choice = names
                     consumed_selectors.add(matches)
             value = _pick_alternative(value, selected, path or "<root>", choice, consumed_selected, on_selected)
-        if isinstance(value, tuple):
-            return tuple(resolve(child, f"{path}.{key}" if path else str(key)) for key, child in enumerate(value))
-        for key, child in _iter_cfg_items(value):
-            resolved = resolve(child, f"{path}.{key}" if path else str(key))
-            if resolved is child:
-                continue
-            if isinstance(value, (dict, list)):
-                value[key] = resolved
-            else:
-                setattr(value, key, resolved)
-        return value
+        if id(value) in active:
+            return value
+        active.add(id(value))
+        resolved = map_config_children(value, lambda v, k: resolve(v, f"{path}.{k}" if path else str(k)))
+        active.remove(id(value))
+        return resolved
 
     cfg = resolve(cfg, "")
     missing = sorted(set(explicit) - consumed_explicit)
@@ -463,10 +492,11 @@ def resolve_task_config(
     agent_cfg_entry_point: str | None,
     play_mode: bool = False,
     overrides: Sequence[str] | None = None,
+    env_cfg_entry_point: str = "env_cfg_entry_point",
 ):
     """Resolve env and agent configs with Hydra overrides, presets, scalars, and interpolations applied.
 
-    Safe to call before Kit is launched -- callable config values are stored as
+    Safe to call before launching a runtime -- callable config values are stored as
     :class:`~isaaclab.utils.string.ResolvableString` and resolved lazily on
     first use, so no implementation modules are imported eagerly.
 
@@ -478,13 +508,14 @@ def resolve_task_config(
         overrides: Optional Hydra arguments to use instead of reading them from
             :data:`sys.argv`. This keeps programmatic task composition on the same
             path as command-line composition. Defaults to None.
+        env_cfg_entry_point: Registered environment configuration for this workflow.
 
     Returns:
         Tuple of (env_cfg, agent_cfg) fully resolved.
     """
     task = task_name.split(":")[-1]
     env_cfg, agent_cfg, hydra_args = register_task(
-        task, agent_cfg_entry_point, play_mode=play_mode, overrides=overrides
+        task, agent_cfg_entry_point, play_mode=play_mode, overrides=overrides, env_cfg_entry_point=env_cfg_entry_point
     )
     if not hydra_args:
         return replace_strings_with_env_cfg_spaces(env_cfg), agent_cfg
@@ -509,6 +540,7 @@ def register_task(
     agent_entry: str | None,
     play_mode: bool = False,
     overrides: Sequence[str] | None = None,
+    env_cfg_entry_point: str = "env_cfg_entry_point",
 ) -> tuple:
     """Load configs, collect presets recursively, register base config to Hydra.
 
@@ -522,6 +554,7 @@ def register_task(
             configuration's ``play_mode`` method after loading. Defaults to False.
         overrides: Optional Hydra arguments to compose instead of :data:`sys.argv`.
             Non-string literals replace resolved preset values; strings at preset paths select alternatives.
+        env_cfg_entry_point: Registered environment configuration for this workflow.
 
     Returns:
         Tuple of ``(env_cfg, agent_cfg, hydra_args)`` where presets have been
@@ -530,7 +563,7 @@ def register_task(
     """
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    env_cfg = load_cfg_from_registry(task_name, env_cfg_entry_point)
     agent_cfg = load_cfg_from_registry(task_name, agent_entry) if agent_entry else None
 
     # CLI preset tokens: ``presets=NAME[,...]`` broadcasts (no typing claim),
@@ -553,8 +586,11 @@ def register_task(
             global_presets.extend(v.strip() for v in val.split(",") if v.strip())
         elif token == PresetTarget.VISUALIZER.value:
             names = [name.strip() for name in val.split(",") if name.strip()]
+            if names == ["none"]:
+                warnings.warn("Omit visualizer=none to run headlessly.", FutureWarning, stacklevel=2)
+                names = ["default"]
             if not names:
-                raise ValueError("visualizer= requires a preset name; use visualizer=none to disable viewers.")
+                raise ValueError("visualizer= requires a preset name.")
             selectors[PresetTarget.VISUALIZER.matches] = names if len(names) > 1 else names[0]
         elif token in typed_labels:
             for name in (v.strip() for v in val.split(",") if v.strip()):
@@ -602,7 +638,10 @@ def register_task(
             for path, fields in presets.items()
         }
         known_names = {name for fields in available.values() for name in fields}
-        normalized_names = {name: _normalize_preset_name(name, known_names) for name in unknown_presets}
+        normalized_names = {
+            name: _normalize_preset_name(name, known_names, PresetCfg._aliases, PresetCfg._quiet_aliases)
+            for name in unknown_presets
+        }
         unknown = set(normalized_names.values()) - known_names
         unavailable_typed_names = {
             normalized_names[name]
@@ -632,7 +671,7 @@ def register_task(
         f"{target.value}={name}"
         for target, names in requested_targets.items()
         for name in sorted(names)
-        if target not in typed_hits.get(_LEGACY_PRESET_ALIASES.get(name, name), ())
+        if target not in typed_hits.get(name, ())
     ]
     if missing:
         raise ValueError(
@@ -641,7 +680,7 @@ def register_task(
             "configuration."
         )
     if PresetTarget.VISUALIZER.matches in selectors.keys() - consumed_selectors:
-        from .presets import MultiBackendVisualizerCfg
+        from .presets import VISUALIZER_PRESET_FIELDS, MultiBackendVisualizerCfg
 
         env_cfg.sim.visualizer_cfgs = migrate_visualizer_cfgs(
             env_cfg.sim.visualizer_cfgs, env_cfg.sim.default_visualizer_cfg
@@ -654,7 +693,7 @@ def register_task(
             choices = MultiBackendVisualizerCfg()
             backends = viewer.backend if isinstance(viewer.backend, list) else [viewer.backend]
             for backend in backends:
-                vars(choices)[backend.visualizer_type] = backend
+                vars(choices)[VISUALIZER_PRESET_FIELDS.get(backend.visualizer_type, backend.visualizer_type)] = backend
             viewer.backend = resolve_presets(choices, overrides={"": selectors[PresetTarget.VISUALIZER.matches]})
         env_cfg.sim.visualizer_cfgs = viewers
 
@@ -673,7 +712,7 @@ def register_task(
         else:
             hydra_args.append(arg)
 
-    if not hydra_args and not _has_interpolations(cfgs):
+    if not hydra_args and not any(isinstance(v, str) and "${" in v for _, v in walk_config(cfgs)):
         return env_cfg, agent_cfg, hydra_args
 
     # Convert to dict for Hydra (handle gym spaces and slices)
@@ -741,7 +780,7 @@ def setup_preset_cli(
     ``parse_known_args``'s remainder.
 
     The remainder contains canonical preset selectors, Hydra path overrides,
-    and unknown flags. Launcher arguments, including ``--kit_args``, are parsed
+    and unknown flags. Launcher arguments are parsed
     first so their values are never interpreted as task selectors.
 
     Does not mutate ``sys.argv``; the caller assigns
@@ -824,11 +863,15 @@ def setup_preset_cli(
 
     for key in ("physics", "renderer", "visualizer"):
         selected = {token[len(key) + 1 :] for token in overrides if token.startswith(f"{key}=")}
+        # An empty selection suppresses configured windows at launch without overriding task presets.
+        if not selected and vars(args).get(key) == []:
+            continue
         value = vars(args).pop(key, None)
-        explicit = vars(args).pop(f"{key}_explicit", False)
-        if value is not None or explicit:
-            value = (",".join(value) if isinstance(value, list) else value) or "none"
-            if (explicit or not selected) and value not in selected:
+        if selected and value is parser.get_default(key):
+            value = None
+        if value:
+            value = ",".join(value) if isinstance(value, list) else value
+            if value not in selected:
                 overrides.append(f"{key}={value}")
                 selected.add(value)
         if len(selected) > 1:
@@ -842,9 +885,6 @@ def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | No
     Loads the env config registered under *task_name* and walks its preset tree
     using the same logic that the CLI help-text renderer uses, so the returned
     view matches what ``--task=<name> --help`` shows at the command line.
-
-    This function is safe to call after :class:`~isaaclab_physx.app.KitLauncher` has
-    booted (i.e. inside a running Isaac Sim session).
 
     Args:
         task_name: Gymnasium task ID (e.g. ``"Isaac-Cartpole"``).
@@ -866,7 +906,7 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
 
     Uses the same walker hydra's resolver runs so help and resolve see one
     view of the cfg tree. The env_cfg load is safe before the simulation runtime starts
-    because ``test_env_cfg_no_forbidden_imports`` blocks Kit-only imports at
+    because ``test_env_cfg_no_forbidden_imports`` blocks heavyweight imports at
     the top level of cfg modules. Exceptions from the loader propagate
     verbatim -- they surface as the natural error, not a buried help string.
     """
@@ -885,10 +925,11 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, list[str]]:
                 matched = next(iter(families))
             result[matched].add(name)
     if not result[PresetTarget.VISUALIZER]:
-        from .presets import MultiBackendVisualizerCfg
+        from .presets import VISUALIZER_PRESET_FIELDS, MultiBackendVisualizerCfg
 
+        spelling = {field: name for name, field in VISUALIZER_PRESET_FIELDS.items()}
         result[PresetTarget.VISUALIZER].update(
-            name for name in collect_presets(MultiBackendVisualizerCfg())[""] if name != "default"
+            spelling.get(name, name) for name in collect_presets(MultiBackendVisualizerCfg())[""] if name != "default"
         )
     return {target: sorted(names) for target, names in result.items()}
 
@@ -906,7 +947,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
     try:
         env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg, {"livestream": 0})
+        validate_launch(env_cfg, {"visualizer": []})
     except ValueError:
         return None
     return env_cfg
@@ -927,7 +968,7 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
 
     Each physics and renderer preset, or leaving that axis to the config, is crossed with each domain
     preset in turn. Every combination is resolved, validated with the env config's own checks, and
-    checked with :func:`~isaaclab.app.validate_launch` for a headless launch without livestreaming. Combinations
+    checked with :func:`~isaaclab.app.validate_launch` for a headless launch. Combinations
     that resolve to the same config, such as ``physics=physx`` and the backend it selects, are
     reported once, by their most explicit spelling.
 

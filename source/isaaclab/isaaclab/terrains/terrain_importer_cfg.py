@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, Literal
 
@@ -27,8 +28,8 @@ class TerrainImporterCfg:
     Defaults to :class:`isaaclab.terrains.terrain_importer.TerrainImporter`.
     """
 
-    collision_group: int = -1
-    """The collision group of the terrain. Defaults to -1."""
+    collision_group: int | None = None
+    """Deprecated and ignored. The terrain collides with every cloned world."""
 
     prim_path: str = MISSING
     """The absolute path of the USD terrain prim.
@@ -128,3 +129,12 @@ class TerrainImporterCfg:
                 self.visual_material = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 0.0))
             else:
                 self.visual_material = None
+
+    def validate_config(self) -> None:
+        """Report the deprecated :attr:`collision_group`."""
+        if self.collision_group is not None:
+            warnings.warn(
+                "TerrainImporterCfg.collision_group is deprecated and ignored; the terrain collides with every world.",
+                FutureWarning,
+                stacklevel=2,
+            )

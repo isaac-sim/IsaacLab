@@ -13,8 +13,8 @@ total mass.
 
 .. code-block:: bash
 
-    uv run --extra isaacsim python scripts/tutorials/08_mpm/rigid_body_equivalence.py \
-      --visualizer kit
+    uv run --extra ovrtx python scripts/tutorials/08_mpm/rigid_body_equivalence.py \
+      --visualizer newton_rtx
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import logging
 import math
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -114,7 +113,6 @@ parser.add_argument("--mpm_substeps", type=int, default=8, help="Implicit MPM su
 parser.add_argument("--rigid_substeps", type=int, default=4, help="MJWarp substeps per simulation step.")
 parser.add_argument("--disable_cuda_graph", action="store_true", help="Disable Newton CUDA graphs for debugging.")
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["kit"])
 args_cli = parser.parse_args()
 
 if not np.isfinite(args_cli.voxel_size) or args_cli.voxel_size <= 0.0:
@@ -212,10 +210,9 @@ def initial_center_height(shape: ShapeSpec) -> float:
 def create_sim_cfg():
     """Create independent MJWarp and implicit-MPM entries in one Newton model."""
     from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg
+    from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 
     import isaaclab.sim as sim_utils
-
-    from isaaclab_contrib.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
 
     solver_cfg = CouplerProxyCfg(
         entries=[
@@ -262,7 +259,6 @@ def create_sim_cfg():
     )
     return sim_utils.SimulationCfg(
         dt=1.0 / SIMULATION_HZ,
-        device=args_cli.device,
         gravity=(0.0, 0.0, -9.81),
         visualizer_cfgs=VisualizerCfg(
             eye=CAMERA_EYE,
@@ -423,10 +419,10 @@ def run_simulator(sim, scene) -> None:
     sim_dt = sim.get_physics_dt()
     step_count = 0
     while sim.is_running() and (args_cli.max_steps < 0 or step_count < args_cli.max_steps):
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(sim_dt)
-        if sim.is_rendering:
-            sim.render()
+        if sim.needs_visualization_step:
+            sim.step_visualization()
         step_count += 1
 
 
@@ -435,11 +431,11 @@ def main() -> None:
     configure_console_logging(vars(args_cli))
     sim_cfg = resolve_presets(create_sim_cfg(), overrides={"visualizer_cfgs.backend": args_cli.visualizer})
     scene_cfg = create_scene_cfg()
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         import isaaclab.sim as sim_utils
 
         sim = sim_utils.SimulationContext(sim_cfg)
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         sim.set_camera_view(eye=CAMERA_EYE, target=CAMERA_TARGET)
         particle_count = sum(len(points) for points in SHAPE_POINTS.values())

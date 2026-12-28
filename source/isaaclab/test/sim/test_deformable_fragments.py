@@ -5,10 +5,6 @@
 
 """Deformable creation, tuning, and spawner targeting."""
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import pytest
 
 from pxr import Usd, UsdGeom, UsdPhysics
@@ -18,13 +14,16 @@ from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.sim.schemas import OmniPhysicsDeformableBodyCfg, UsdPhysicsCollisionCfg
 from isaaclab.sim.spawners.materials import OmniPhysicsSurfaceDeformableMaterialCfg
 
-pytestmark = pytest.mark.integration
+pytest.importorskip("ovphysx")
+from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ov]
 
 
 @pytest.fixture
 def stage():
     sim_utils.create_new_stage()
-    SimulationContext(SimulationCfg(device="cpu"))
+    SimulationContext(SimulationCfg(device="cpu", physics=OvPhysxCfg()))
     yield sim_utils.get_current_stage()
     SimulationContext.clear_instance()
 
@@ -59,6 +58,13 @@ def test_create_and_modify_deformable(stage, caplog):
         "/World/Missing", [OmniPhysicsDeformableBodyCfg()], stage=stage
     )
     assert "No deformable-body targets matched" in caplog.text
+    # An authored but empty visual mesh takes the TetMesh surface.
+    _volume_asset(stage, "/World/EmptyVisual")
+    visual = UsdGeom.Mesh.Define(stage, "/World/EmptyVisual/visual")
+    assert sim_utils.apply_volume_deformable_properties(
+        "/World/EmptyVisual", [OmniPhysicsDeformableBodyCfg()], create_if_missing=True, stage=stage
+    )
+    assert len(visual.GetFaceVertexIndicesAttr().Get()) == 12
 
 
 def test_deformable_type_respects_nested_bodies(stage, caplog):

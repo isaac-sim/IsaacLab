@@ -23,6 +23,8 @@ from . import kernels as ray_caster_kernels
 from .base_ray_caster import BaseRayCaster
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .ray_caster_camera_cfg import RayCasterCameraCfg
 
 logger = logging.getLogger(__name__)
@@ -68,11 +70,12 @@ class BaseRayCasterCamera(BaseRayCaster):
     }
     """A set of sensor types that are not supported by the ray-caster camera."""
 
-    def __init__(self, cfg: RayCasterCameraCfg):
+    def __init__(self, cfg: RayCasterCameraCfg, sim: SimulationContext):
         """Initializes the camera object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
 
         Raises:
             ValueError: If the provided data types are not supported by the ray-caster camera.
@@ -80,7 +83,7 @@ class BaseRayCasterCamera(BaseRayCaster):
         # perform check on supported data types
         self._check_supported_data_types(cfg)
         # initialize base class
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         # create empty variables for storing output data
         self._data = CameraData()
 
@@ -175,6 +178,9 @@ class BaseRayCasterCamera(BaseRayCaster):
         See :meth:`isaaclab.utils.math.convert_camera_frame_orientation_convention` for more details
         on the conventions.
 
+        Call this method after simulation initialization, for example after resetting the simulation,
+        so the sensor's physics-ready callback has run.
+
         Args:
             positions: The cartesian coordinates (in meters). Shape is (N, 3).
                 Defaults to None, in which case the camera position in not changed.
@@ -182,9 +188,6 @@ class BaseRayCasterCamera(BaseRayCaster):
                 Defaults to None, in which case the camera orientation in not changed.
             env_ids: A sensor ids to manipulate. Defaults to None, which means all sensor indices.
             convention: The convention in which the poses are fed. Defaults to "ros".
-
-        Raises:
-            RuntimeError: If the camera prim is not set. Need to call :meth:`initialize` method first.
         """
         # resolve env_ids for compact source arrays and env mask for output refresh
         if env_ids is None or isinstance(env_ids, slice):
@@ -250,14 +253,16 @@ class BaseRayCasterCamera(BaseRayCaster):
     ):
         """Set the poses of the camera from the eye position and look-at target position.
 
+        Call this method after simulation initialization, for example after resetting the simulation,
+        so the sensor's physics-ready callback has run.
+
         Args:
             eyes: The positions of the camera's eye. Shape is (N, 3).
             targets: The target locations to look at. Shape is (N, 3).
             env_ids: A sensor ids to manipulate. Defaults to None, which means all sensor indices.
 
         Raises:
-            RuntimeError: If the camera prim is not set. Need to call :meth:`initialize` method first.
-            NotImplementedError: If the stage up-axis is not "Y" or "Z".
+            ValueError: If the stage up-axis is not "Y" or "Z".
         """
         # get up axis of current stage
         up_axis = UsdGeom.GetStageUpAxis(self.stage)

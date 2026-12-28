@@ -24,6 +24,7 @@ from .imu_data import ImuData
 
 if TYPE_CHECKING:
     from isaaclab.sensors.imu import ImuCfg
+    from isaaclab.sim import SimulationContext
 
 
 class Imu(BaseImu):
@@ -35,8 +36,8 @@ class Imu(BaseImu):
     projected gravity.
 
     Like a real accelerometer, the linear acceleration readings always include the
-    contribution of gravity. The gravity vector is queried from the simulation at
-    initialization.
+    contribution of gravity. The gravity vector is queried from the simulation on
+    every update.
 
     The sensor can be attached to any prim path with a rigid ancestor in its tree.
     If the provided path is not a rigid body, the closest rigid-body ancestor is
@@ -56,13 +57,14 @@ class Imu(BaseImu):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the IMU sensor."""
 
-    def __init__(self, cfg: ImuCfg):
+    def __init__(self, cfg: ImuCfg, sim: SimulationContext):
         """Initializes the IMU sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._data = ImuData()
         self._rigid_parent_expr: str | None = None
 

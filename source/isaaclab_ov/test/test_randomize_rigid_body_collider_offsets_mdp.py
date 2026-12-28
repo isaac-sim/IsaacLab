@@ -70,7 +70,7 @@ def _make_env_from_scene(sim, scene: _SceneStub) -> SimpleNamespace:
     return SimpleNamespace(sim=sim, scene=scene, num_envs=scene.num_envs, device=sim.device)
 
 
-def _make_cubes(num_cubes: int) -> RigidObject:
+def _make_cubes(sim: sim_utils.SimulationContext, num_cubes: int) -> RigidObject:
     """Spawn ``num_cubes`` rigid-body cubes as a single RigidObject."""
     for i in range(num_cubes):
         sim_utils.create_prim(f"/World/Env_{i}", "Xform", translation=(i * 1.0, 0.0, 1.0))
@@ -79,14 +79,14 @@ def _make_cubes(num_cubes: int) -> RigidObject:
         spawn=sim_utils.UsdFileCfg(usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/DexCube/dex_cube_instanceable.usd"),
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
     )
-    return RigidObject(cfg=cfg)
+    return RigidObject(cfg=cfg, sim=sim)
 
 
-def _make_cartpoles(num_envs: int) -> Articulation:
+def _make_cartpoles(sim: sim_utils.SimulationContext, num_envs: int) -> Articulation:
     """Spawn ``num_envs`` cartpoles as a single Articulation."""
     for i in range(num_envs):
         sim_utils.create_prim(f"/World/Env_{i}", "Xform", translation=(i * 2.5, 0.0, 0.0))
-    return Articulation(cfg=replace(CARTPOLE_CFG, prim_path="/World/Env_[^/]+/Robot"))
+    return Articulation(cfg=replace(CARTPOLE_CFG, prim_path="/World/Env_[^/]+/Robot"), sim=sim)
 
 
 def _read_offsets(asset, rest_type, contact_type) -> tuple[torch.Tensor, torch.Tensor]:
@@ -109,7 +109,7 @@ def test_rigid_object_offsets_randomized_for_selected_envs(device):
     """The term must dispatch to an OVPhysX implementation and write rigid-body rest/contact offsets."""
     num_cubes = 3
     with _ovphysx_sim_context(device=device, auto_add_lighting=True) as sim:
-        cube_object = _make_cubes(num_cubes)
+        cube_object = _make_cubes(sim, num_cubes)
         sim.reset()
 
         asset_cfg = SimpleNamespace(name="cube", body_ids=slice(None))
@@ -143,7 +143,7 @@ def test_articulation_offsets_randomized_for_all_envs(device):
     """The articulation path writes per-shape rest/contact offsets on every env when ``env_ids`` is None."""
     num_envs = 2
     with _ovphysx_sim_context(device=device, auto_add_lighting=True) as sim:
-        articulation = _make_cartpoles(num_envs)
+        articulation = _make_cartpoles(sim, num_envs)
         sim.reset()
 
         asset_cfg = SimpleNamespace(name="robot", body_ids=slice(None))

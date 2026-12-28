@@ -33,13 +33,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAVING = os.environ.get("CACHE_MODE") == "save"
-# warp: Warp kernels. kit: driver shaders Kit's RTX renderer compiles into its default directory.
-# kitless: driver shaders the OVRTX renderer compiles, redirected by OVRTX_SHADER_CACHE_PATH.
+# warp: Warp kernels. kitless: driver shaders the OVRTX renderer compiles,
+# redirected by OVRTX_SHADER_CACHE_PATH.
 CACHES = {
     "warp": Path(os.environ["RUNNER_TOOL_CACHE"], "isaaclab-warp-cache"),
-    "kit": Path(
-        os.environ["UV_PROJECT_ENVIRONMENT"], "Lib", "site-packages", "isaacsim", "kit", "cache", "nv_shadercache"
-    ),
     "kitless": Path(os.environ["RUNNER_TOOL_CACHE"], "isaaclab-ovrtx-shader-cache"),
 }
 
@@ -101,7 +98,6 @@ def keys() -> None:
     gpu = f"v1-{os.environ['RUNNER_OS']}-{os.environ['RUNNER_ARCH']}-sm{arch}-drv{_key_part(driver)}"
     collections = {
         "warp": f"warp-v2-{os.environ['RUNNER_OS']}-{os.environ['RUNNER_ARCH']}-{warp_versions}",
-        "kit": f"ovrtx-kit-{gpu}-isaacsim{_key_part(version('isaacsim'))}",
         "kitless": f"ovrtx-kitless-{gpu}-ovrtx{_key_part(version('ovrtx'))}",
     }
     run = f"{os.environ['GITHUB_SHA']}-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
@@ -125,7 +121,6 @@ def keys() -> None:
         [
             f"WARP_CACHE_PATH={CACHES['warp']}",
             f"OVRTX_SHADER_CACHE_PATH={CACHES['kitless']}",
-            f"OVRTX_KIT_SHADER_CACHE_PATH={CACHES['kit']}",
         ],
     )
 

@@ -85,7 +85,7 @@ def _validate_skrl_recurrent_support(agent: Any) -> None:
 def _resolve_checkpoint(args_cli: argparse.Namespace, env_cfg: Any, log_root_path: str, algorithm: str) -> str | None:
     """Resolve the checkpoint to export, or None when no published checkpoint exists."""
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("skrl", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("skrl", args_cli.task, env_cfg, args_cli.agent)
     if args_cli.checkpoint:
         return retrieve_file_path(args_cli.checkpoint)
     return get_checkpoint_path(log_root_path, run_dir=f".*_{algorithm}_torch", other_dirs=["checkpoints"])

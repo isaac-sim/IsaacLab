@@ -11,7 +11,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import warp as wp
-from newton import Model, State
+from newton import CollisionPipeline, Model, State
 from newton.solvers import SolverKamino
 
 from .newton_solver import NewtonSolver
@@ -28,11 +28,6 @@ class KaminoSolver(NewtonSolver):
     cfg: _KaminoSolverCfgBase
 
     solver_class = SolverKamino
-
-    @classmethod
-    def shares_materials(cls, cfg: _KaminoSolverCfgBase) -> bool:
-        """Kamino's own collision detector reads one material table; Newton's pipeline reads each shape."""
-        return cfg.use_collision_detector
 
     @classmethod
     def coupling_error(cls, cfg: _KaminoSolverCfgBase, in_place: bool) -> str | None:
@@ -55,7 +50,13 @@ class KaminoSolver(NewtonSolver):
             loop_closing = loop_closing and bool((start.numpy()[1:] > end.numpy()).any())
             cfg = cfg.replace(use_fk_solver=loop_closing)
         if cfg.max_contacts_per_world is not None:
-            model.rigid_contact_max = int(cfg.max_contacts_per_world) * model.world_count
+            contact_max = int(cfg.max_contacts_per_world) * model.world_count
+            if model.rigid_contact_max is not None and model.rigid_contact_max != contact_max:
+                raise ValueError(
+                    f"Kamino max_contacts_per_world requests {contact_max} contacts, but the model already"
+                    f" requests {model.rigid_contact_max}. Set one consistent contact capacity."
+                )
+            model.rigid_contact_max = contact_max
             logger.info(
                 "[KAMINO] Capping rigid_contact_max to %d (%d/world * %d worlds)",
                 model.rigid_contact_max,
@@ -68,14 +69,24 @@ class KaminoSolver(NewtonSolver):
                 f" has {model.articulation_count} articulations across {model.world_count} environments."
                 " Multiple articulations per environment are not yet supported in Kamino's FK solver."
             )
-        return self.solver_class(model, cfg.to_solver_config())
+        # Moreau detects contacts at the mid-point of every step, so Kamino owns and drives the pipeline.
+        pipeline = CollisionPipeline(model, **self.collision_args) if cfg.integrator == "moreau" else None
+        return self.solver_class(model, cfg.to_solver_config(), collision_pipeline=pipeline)
 
     def init_state(self, state: State) -> None:
         """Initialize the output state's persistent Kamino buffers; FK initializes the input state."""
         self.native.reset(state, config=self.native.ResetConfig.preserve())
 
-    def uses_collision_pipeline(self) -> bool:
-        return not self.cfg.use_collision_detector
+    def supports_capture(self) -> bool:
+        """On the CPU, P-ADMM captures only with a direct linear solver.
+
+        Kamino's iterative linear solvers (selected explicitly or by sparse dynamics) copy strided views on the CPU,
+        which Warp's CPU graph capture rejects.
+        """
+        config = self.native._config
+        if self.native.model.device.is_cuda or config.dynamics_solver != "padmm":
+            return True
+        return not config.sparse_dynamics and config.dynamics.linear_solver_type in ("LLTB", "LLTBRCM", "LLTS")
 
     def reset(self, state: State, world_mask: wp.array) -> None:
         """Skip the generic reset; :meth:`eval_fk` performs the masked Kamino reset."""

@@ -6,9 +6,8 @@ Welcome to Isaac Lab!
    :alt: H1 Humanoid example using Isaac Lab
 
 **Isaac Lab** is a unified and modular framework for robot learning that aims to simplify common workflows
-in robotics research (such as reinforcement learning, learning from demonstrations, and motion planning). It supports
-`NVIDIA Isaac Sim`_ for photo-realistic scenes and RTX rendering, and can also run standalone with the Newton physics backend
-for fast and efficient simulation without requiring a full Isaac Sim installation.
+in robotics research (such as reinforcement learning, learning from demonstrations, and motion planning). It runs
+with the Newton and OvPhysX physics backends and uses OvRTX for photo-realistic RTX rendering.
 
 Isaac Lab 3.0 introduces a :doc:`multi-backend architecture <source/concepts/backends_and_presets>`
 with shared asset, sensor, and scene APIs. Task presets let you select supported physics and rendering
@@ -44,7 +43,6 @@ Isaac Lab is developed with specific robot assets that are now **Batteries-inclu
 - **Fixed-Arm and Hands**: UR10, Franka, Allegro, Shadow Hand
 - **Quadrupeds**: Anybotics AnymalB, AnymalC, AnymalD, Unitree A1, Unitree Go1, Unitree Go2, Boston Dynamics Spot
 - **Humanoids**: Unitree H1, Unitree G1
-- **Quadcopter**: Crazyflie
 
 The platform is also designed so that you can add your own robots! Please refer to the
 :ref:`how-to` section for details.
@@ -125,6 +123,7 @@ Table of Contents
    source/concepts/actuators
    source/concepts/motion_generators
    source/concepts/sensors/index
+   source/concepts/trail_terrains
    source/concepts/renderers
    source/concepts/visualization
    source/concepts/deformables
@@ -160,16 +159,11 @@ Table of Contents
 
 
 .. toctree::
-   :maxdepth: 1
+   :maxdepth: 2
    :titlesonly:
    :caption: Experimental Features
 
    source/experimental-features/bleeding-edge
-   source/concepts/warp_environments
-   source/experimental-features/ray
-   source/experimental-features/visuo_tactile_sensor
-   source/experimental-features/rlinf_vla_posttraining
-   source/features/imitation-learning/index
 
 .. toctree::
    :maxdepth: 1
@@ -188,7 +182,6 @@ Table of Contents
    source/refs/contributing
    source/refs/troubleshooting
    source/refs/issues
-   source/refs/release_notes
    source/refs/changelog
    source/refs/license
    source/refs/bibliography
@@ -208,5 +201,3 @@ Indices and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
-
-.. _NVIDIA Isaac Sim: https://docs.isaacsim.omniverse.nvidia.com/latest/index.html

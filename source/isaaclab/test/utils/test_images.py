@@ -226,11 +226,21 @@ class TestNormalizeDepth:
         torch.testing.assert_close(out, torch.tensor([-0.5, math.tanh(1.0) - 0.5, 0.5], device=device))
 
     @cpu_only
-    def test_rejects_both_rescalings(self, device):
+    @pytest.mark.parametrize(
+        ("params", "message"),
+        [
+            ({"max_depth": 0.0}, "max_depth"),
+            ({"max_depth": float("nan")}, "max_depth"),
+            ({"tanh_scale": -1.0}, "tanh_scale"),
+            ({"tanh_scale": math.inf}, "tanh_scale"),
+            ({"max_depth": 1.0, "tanh_scale": 1.0}, "at most one"),
+        ],
+    )
+    def test_rejects_invalid_rescaling(self, device, params, message):
         from isaaclab.utils.images import normalize_depth
 
-        with pytest.raises(ValueError, match="at most one"):
-            normalize_depth(torch.zeros(1, device=device), max_depth=1.0, tanh_scale=1.0)
+        with pytest.raises(ValueError, match=message):
+            normalize_depth(torch.ones(2, device=device), **params)
 
 
 class TestNormalizeCameraImageNormals:
@@ -271,15 +281,36 @@ class TestNormalizeCameraOutputForDisplay:
         expected = torch.tensor([[[[0.0, 127.0 / 255.0, 1.0]]]], device=device)
         torch.testing.assert_close(out, expected)
 
-    @pytest.mark.parametrize("data_type", ["depth", "distance_to_camera", "distance_to_image_plane"])
-    def test_depth_scales_by_max_and_ignores_nonfinite_values(self, device, data_type):
+    @pytest.mark.parametrize(
+        "data_type", ["depth", "distance_to_camera", "distance_to_image_plane", "rgb_hdr", "depth_custom"]
+    )
+    def test_depth_hdr_reference_bounds_and_default_display(self, device: str, data_type: str) -> None:
         from isaaclab.utils.images import normalize_camera_output_for_display
 
         src = torch.tensor([0.0, 2.0, float("inf"), 4.0, float("nan")], device=device)
+        finite_src = torch.tensor([0.0, 2.0, 0.0, 4.0, 0.0], device=device)
+        prepared = normalize_camera_output_for_display(finite_src, data_type, value_range=(0.0, 1.0))
+        torch.testing.assert_close(prepared, finite_src)
         out = normalize_camera_output_for_display(src, data_type)
-        expected = torch.tensor([0.0, 0.5, 0.0, 1.0, 0.0], device=device)
-        torch.testing.assert_close(out, expected)
-        assert torch.isfinite(out).all()
+        expected = (
+            src / 255.0
+            if data_type in ("rgb_hdr", "depth_custom")
+            else torch.tensor([0.0, 0.5, 0.0, 1.0, 0.0], device=device)
+        )
+        torch.testing.assert_close(out, expected, equal_nan=True)
+        torch.testing.assert_close(
+            normalize_camera_output_for_display(finite_src, data_type, value_range=(0.0, 4.0)),
+            torch.tensor([0.0, 0.5, 0.0, 1.0, 0.0], device=device),
+        )
+
+    @pytest.mark.parametrize("value_range", [(float("nan"), 1.0), (0.0, float("inf")), (3.0, 2.0), (2.0, 2.0)])
+    def test_invalid_reference_bounds_use_default_display(self, device: str, value_range: tuple[float, float]) -> None:
+        from isaaclab.utils.images import normalize_camera_output_for_display
+
+        output = normalize_camera_output_for_display(
+            torch.tensor([2.0, 4.0], device=device), "depth", value_range=value_range
+        )
+        torch.testing.assert_close(output, torch.tensor([0.5, 1.0], device=device))
 
     def test_depth_handles_all_nonfinite_values(self, device):
         from isaaclab.utils.images import normalize_camera_output_for_display
@@ -318,3 +349,20 @@ class TestMakeCameraOutputGrid:
         images = torch.ones((1, 2, 3, 3), device=device)
         grid = make_camera_output_grid(images)
         assert grid.shape == (3, 2, 3)
+
+
+def test_resize_preserves_dtype_device_and_storage_ownership() -> None:
+    """No-op resizing borrows input storage; resizing allocates and rounds integer pixels."""
+    image = torch.arange(16, dtype=torch.uint8).reshape(1, 4, 4, 1)
+    assert images_utils.resize_images(image) is image
+    resized = images_utils.resize_images(image, height=2, width=3)
+    assert resized.shape == (1, 2, 3, 1)
+    assert resized.dtype == image.dtype and resized.device == image.device
+    original = image.clone()
+    resized.zero_()
+    torch.testing.assert_close(image, original)
+
+    # Integer pixels round to nearest; floating images keep their fractional values.
+    pixels = torch.tensor([0, 3], dtype=torch.uint8).reshape(1, 1, 2, 1)
+    assert images_utils.resize_images(pixels, width=3).flatten().tolist() == [0, 2, 3]
+    assert images_utils.resize_images(pixels.float(), width=3).flatten().tolist() == [0, 1.5, 3]

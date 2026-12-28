@@ -13,7 +13,6 @@ from .base_pva_data import BasePvaData
 
 if TYPE_CHECKING:
     from isaaclab_newton.sensors.pva import Pva as NewtonPva
-    from isaaclab_physx.sensors.pva import Pva as PhysXPva
 
 
 class Pva(FactoryBase, BasePva):
@@ -21,6 +20,6 @@ class Pva(FactoryBase, BasePva):
 
     data: BasePvaData
 
-    def __new__(cls, *args, **kwargs) -> BasePva | NewtonPva | PhysXPva:
+    def __new__(cls, *args, **kwargs) -> BasePva | NewtonPva:
         """Create a new instance of a PVA sensor based on the backend."""
         return super().__new__(cls, *args, **kwargs)

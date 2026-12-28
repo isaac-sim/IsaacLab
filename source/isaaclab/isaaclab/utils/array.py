@@ -59,21 +59,31 @@ def index_fill_(
             None fills the entire array.
         value: Scalar value to write.
         dim: Dimension selected by ``indices``. Defaults to zero.
+
+    Raises:
+        ValueError: If a Boolean mask is not one-dimensional or does not match the selected dimension.
+        TypeError: If nonempty indices have a floating-point or complex dtype.
     """
     if indices is None:
         data.fill_(value)
-    elif isinstance(indices, slice):
+        return
+    if isinstance(indices, slice):
         selection = [slice(None)] * data.ndim
         selection[dim] = indices
         data[tuple(selection)].fill_(value)
-    else:
-        indices = torch.as_tensor(indices, device=data.device)
-        if indices.dtype == torch.bool:
-            shape = [1] * data.ndim
-            shape[dim] = -1
-            data.masked_fill_(indices.reshape(shape), value)
-        else:
-            data.index_fill_(dim, indices.to(dtype=torch.long), value)
+        return
+    indices = torch.as_tensor(indices, device=data.device)
+    if indices.dtype == torch.bool:
+        if indices.shape != (data.shape[dim],):
+            raise ValueError("Boolean mask must be one-dimensional and match the selected dimension.")
+        shape = [1] * data.ndim
+        shape[dim] = -1
+        data.masked_fill_(indices.reshape(shape), value)
+        return
+    # an empty Python sequence is inferred as floating point
+    if indices.numel() and (indices.dtype.is_floating_point or indices.dtype.is_complex):
+        raise TypeError(f"Expected integer indices or a boolean mask, received {indices.dtype}.")
+    data.index_fill_(dim, indices.to(dtype=torch.long), value)
 
 
 def convert_to_torch(
@@ -85,10 +95,12 @@ def convert_to_torch(
 
     The function tries to convert the array to a torch tensor. If the array is a numpy/warp arrays, or python
     list/tuples, it is converted to a torch tensor. If the array is already a torch tensor, it is returned
-    directly.
+    directly. Python sequences and scalars use :func:`torch.as_tensor` with the requested dtype,
+    defaulting to :func:`torch.get_default_dtype`. They follow PyTorch's construction rules,
+    including rejecting integer values that overflow the requested dtype.
 
-    If ``device`` is None, then the function deduces the current device of the data. For numpy arrays,
-    this defaults to "cpu", for torch tensors it is "cpu" or "cuda", and for warp arrays it is "cuda".
+    If ``device`` is None, NumPy arrays, Python sequences and scalars use CPU. Torch tensors and Warp arrays
+    retain their existing device.
 
     Note:
         Since PyTorch does not support unsigned integer types, unsigned integer arrays are converted to
@@ -117,7 +129,11 @@ def convert_to_torch(
             array = array.view(wp.int32)
         tensor = wp.to_torch(array)
     else:
-        tensor = torch.Tensor(array)
+        return torch.as_tensor(
+            array,
+            dtype=torch.get_default_dtype() if dtype is None else dtype,
+            device="cpu" if device is None else device,
+        )
     # Convert tensor to the right device
     if device is not None and str(tensor.device) != str(device):
         tensor = tensor.to(device)

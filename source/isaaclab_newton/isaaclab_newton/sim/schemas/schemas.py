@@ -56,11 +56,9 @@ def apply_mujoco_collision(cfg: MujocoCollisionCfg, prim_path: str, stage: Usd.S
         raise ValueError(f"'group' must be between 0 and 5. Received: {cfg.group}.")
     if cfg.priority is not None and cfg.priority < 0:
         raise ValueError(f"'priority' must be non-negative. Received: {cfg.priority}.")
-    if cfg.solmix is not None and cfg.solmix < 0.0:
-        raise ValueError(f"'solmix' must be non-negative. Received: {cfg.solmix}.")
 
     success = True
-    for attr_name in ("condim", "group", "priority", "solmix"):
+    for attr_name in ("condim", "group", "priority"):
         value = getattr(cfg, attr_name)
         if value is not None:
             safe_set_attribute_on_usd_prim(prim, f"mjc:{attr_name}", value, camel_case=False)

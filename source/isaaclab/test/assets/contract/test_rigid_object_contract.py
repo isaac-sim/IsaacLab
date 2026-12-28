@@ -10,11 +10,11 @@
 
 Both asset families run on mocked backend views, so these cases need neither Isaac Sim nor a GPU simulation. A rigid
 object exposes root quantities of shape ``(N,)`` and body quantities of shape ``(N, 1)``; a collection exposes body
-quantities of shape ``(N, B)``. Bookkeeping runs on CPU; getters and writers run on every test device because PhysX
+quantities of shape ``(N, B)``. Bookkeeping runs on CPU; getters and writers run on every test device because OVPhysX
 stages writes through pinned CPU buffers on CUDA.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -24,6 +24,7 @@ import warp as wp
 from isaaclab.assets import BaseRigidObjectCollectionData, BaseRigidObjectData
 from isaaclab.utils.warp import ProxyArray
 
+from .backends import backends
 from .rigid_object_factory import get_rigid_object, get_rigid_object_collection
 
 # The ovphysx cases carry pytest.mark.ov from backends(); CI selects test files by that text.
@@ -98,17 +99,10 @@ def test_counts_names_finders_and_index_resolution(monkeypatch, backend, asset):
     if asset == "collection":
         with pytest.warns(DeprecationWarning):
             assert obj.find_objects(".*", as_proxy=True)[0] is proxy
-        assert obj._resolve_body_ids(torch.arange(3, dtype=torch.int32)[:2]).shape[0] == 2
 
-    # Environment selections resolve to strided views of the cached indices without copying.
-    env_ids = torch.arange(4, dtype=torch.int32)
-    assert obj._resolve_env_ids(env_ids[:2]).shape[0] == 2
-    cached = wp.to_torch(obj._ALL_INDICES if asset == "object" else obj._ALL_ENV_INDICES)
-    for selection in (slice(None), slice(1, None, 2), slice(0, 0)):
-        resolved = wp.to_torch(obj._resolve_env_ids(selection))
-        torch.testing.assert_close(resolved, cached[selection])
-        assert resolved.data_ptr() == cached[selection].data_ptr()
-        assert resolved.stride() == cached[selection].stride()
+    # Each resolver returns its own cached indices for a selection of every element.
+    assert obj._resolve_env_ids(slice(None)) is (obj._ALL_INDICES if asset == "object" else obj._ALL_ENV_INDICES)
+    assert obj._resolve_body_ids(slice(None)) is obj._ALL_BODY_INDICES
 
 
 def _expected_properties(top: str) -> dict[str, type]:
@@ -240,6 +234,41 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         assert buffer.timestamp < data._sim_timestamp, name
 
 
+def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
+    obj, _, _, _ = _create("object", backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    names = ["root_link_vel_w", "projected_gravity_b", "root_com_lin_vel_b", "root_link_ang_vel_b"]
+    obj.write_root_link_pose_to_sim_mask(root_pose=_payload((_NUM_INSTANCES,), (7,)), skip_forward=True)
+    buffers = {}
+    for name in names:
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    obj.invalidate_state_mask()
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
+@pytest.mark.parametrize("backend", backends("ovphysx"))
+@pytest.mark.parametrize("selection", ["index", "mask"])
+@pytest.mark.parametrize("asset", _ASSETS)
+def test_inertia_writes_invalidate_com_caches(monkeypatch, backend, asset, selection):
+    obj, _, top, num_bodies = _create(asset, backend, monkeypatch)
+    data = obj.data
+    data.update(dt=0.01)
+    # PhysX re-derives the principal axes from the inertia, which rotates the body-frame center of mass.
+    buffers = {}
+    for name in ("body_com_pose_b", f"{top}_com_pose_w"):
+        getattr(data, name)
+        buffers[name] = getattr(data, "_" + name)
+        buffers[name].timestamp = data._sim_timestamp
+    method, kwarg = _writer(obj, asset, "inertias", selection)
+    method(**{kwarg: _payload((_NUM_INSTANCES, num_bodies), (9,))})
+    for name, buffer in buffers.items():
+        assert buffer.timestamp < data._sim_timestamp, name
+
+
 # ---------------------------------------------------------------------------
 # Writers
 # ---------------------------------------------------------------------------
@@ -296,6 +325,30 @@ def test_writer_reads_back_full_and_partial_writes(monkeypatch, backend, device,
     expected[last] = update[last]
     torch.testing.assert_close(getattr(obj.data, getter).torch, expected, atol=1e-5, rtol=1e-5)
 
+    if (
+        asset == "collection"
+        and selection == "mask"
+        and quantity.endswith(("pose", "velocity"))
+        and backend != "ovphysx"
+    ):
+        # Collection mask writers given ``body_ids`` write only those bodies of the masked environments.
+        last_body = num_bodies - 1
+        for offset, body_ids in enumerate(
+            ([last_body], wp.array([last_body], dtype=wp.int64, device=device), slice(None, last_body - 1, -2)),
+            start=2,
+        ):
+            update = _payload(shape, trailing, offset=100.0 * offset, device=device)
+            method(**{kwarg: update}, env_mask=selectors["env_mask"], body_ids=body_ids)
+            expected[-1, -1] = update[-1, -1]
+            torch.testing.assert_close(getattr(obj.data, getter).torch, expected, atol=1e-5, rtol=1e-5)
+        if backend == "newton":
+            # A short mask writes only the rows it covers, even when the memory past its end selects more rows.
+            update = _payload(shape, trailing, offset=500.0, device=device)
+            short_mask = wp.ones(_NUM_INSTANCES, dtype=wp.bool, device=device)[: _NUM_INSTANCES - 1]
+            method(**{kwarg: update[: _NUM_INSTANCES - 1]}, env_mask=short_mask)
+            expected[: _NUM_INSTANCES - 1] = update[: _NUM_INSTANCES - 1]
+            torch.testing.assert_close(getattr(obj.data, getter).torch, expected, atol=1e-5, rtol=1e-5)
+
     # Data with an extra environment is rejected for torch and warp inputs.
     bad = _payload((_NUM_INSTANCES + 1, *shape[1:]), trailing, device=device)
     for value in (bad, wp.from_torch(bad.contiguous(), dtype=wp_dtype)):
@@ -321,13 +374,7 @@ _PARTIAL_WRITES = {"pose": ("link_pose", (7,)), "velocity": ("com_velocity", (6,
 
 def _read_backend(backend: str, asset: str, raw, quantity: str, num_bodies: int) -> torch.Tensor:
     """Read one quantity from backend storage as an ``(env, body, -1)`` tensor."""
-    if backend == "physx":
-        values = {"pose": raw.get_transforms, "velocity": raw.get_velocities, "mass": raw.get_masses}[quantity]()
-        values = wp.to_torch(values)
-        if asset == "collection":
-            # PhysX collection views are body-major.
-            values = values.reshape(num_bodies, _NUM_INSTANCES, -1).transpose(0, 1)
-    elif backend == "newton":
+    if backend == "newton":
         if quantity == "mass":
             values = wp.to_torch(raw.get_attribute("body_mass", None))
         else:
@@ -389,8 +436,6 @@ def test_rigid_object_external_wrench_frames(monkeypatch, backend):
     if backend == "newton":
         # Seed the body pose the native forward kinematics would publish.
         obj.data._sim_bind_body_link_pose_w.assign(wp.from_torch(root_pose, dtype=wp.transformf))
-    if backend == "physx":
-        raw.apply_forces_and_torques_at_position = MagicMock()
     composer = obj.permanent_wrench_composer
     forces = torch.arange(1.0, 7.0).reshape(2, 1, 3)
     torques = forces + 10.0
@@ -403,24 +448,18 @@ def test_rigid_object_external_wrench_frames(monkeypatch, backend):
         assert compose.call_count == int(is_global and backend == "newton")
 
         expected_force, expected_torque = forces, torques
-        if backend == "physx":
-            call = raw.apply_forces_and_torques_at_position.call_args.kwargs
-            assert call["is_global"] is is_global
-            assert call["position_data"] is None
-            actual_force, actual_torque = call["force_data"].numpy(), call["torque_data"].numpy()
+        if not is_global:
+            # A 90-degree Z rotation maps body (x, y, z) to world (-y, x, z).
+            expected_force = torch.stack((-forces[..., 1], forces[..., 0], forces[..., 2]), dim=-1)
+            expected_torque = torch.stack((-torques[..., 1], torques[..., 0], torques[..., 2]), dim=-1)
+        if backend == "newton":
+            packed = obj.data._sim_bind_body_external_wrench.numpy()
         else:
-            if not is_global:
-                # A 90-degree Z rotation maps body (x, y, z) to world (-y, x, z).
-                expected_force = torch.stack((-forces[..., 1], forces[..., 0], forces[..., 2]), dim=-1)
-                expected_torque = torch.stack((-torques[..., 1], torques[..., 0], torques[..., 2]), dim=-1)
-            if backend == "newton":
-                packed = obj.data._sim_bind_body_external_wrench.numpy()
-            else:
-                from isaaclab_ov import tensor_types as TT
+            from isaaclab_ov import tensor_types as TT
 
-                packed = raw.bindings[TT.RIGID_BODY_WRENCH]._data.reshape(2, 1, 9)
-                np.testing.assert_allclose(packed[..., 6:9], root_pose[:, None, :3].numpy())
-            actual_force, actual_torque = packed[..., :3], packed[..., 3:6]
+            packed = raw.bindings[TT.RIGID_BODY_WRENCH]._data.reshape(2, 1, 9)
+            np.testing.assert_allclose(packed[..., 6:9], root_pose[:, None, :3].numpy())
+        actual_force, actual_torque = packed[..., :3], packed[..., 3:6]
         np.testing.assert_allclose(actual_force.reshape(2, 1, 3), expected_force.numpy(), atol=1e-5, rtol=1e-5)
         np.testing.assert_allclose(actual_torque.reshape(2, 1, 3), expected_torque.numpy(), atol=1e-5, rtol=1e-5)
 

@@ -3,10 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab.test.utils import launch_test_simulation
-
-launch_test_simulation()
-
 import math
 
 import numpy as np
@@ -119,86 +115,46 @@ def test_standardize_xform_ops_with_rotation_xyz():
 
 
 def test_standardize_xform_ops_with_transform_matrix():
-    """Test standardize_xform_ops removes transform matrix operations."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
+    """Preserve matrix-authored pose and scale while replacing the suffixed transform op."""
+    prim = sim_utils.get_current_stage().DefinePrim("/World/TestTransformMatrix", "Xform")
+    matrix = Gf.Matrix4d().SetScale(Gf.Vec3d(3.0)).SetTranslateOnly(Gf.Vec3d(5.0, 10.0, 15.0))
+    UsdGeom.Xformable(prim).AddTransformOp(UsdGeom.XformOp.PrecisionDouble, "authored").Set(matrix)
 
-    # Create a prim with a transform matrix
-    prim_path = "/World/TestTransformMatrix"
-    prim = stage.DefinePrim(prim_path, "Xform")
+    assert sim_utils.standardize_xform_ops(prim) is True
+    pos, quat = sim_utils.resolve_prim_pose(prim)
+    assert_vec3_close(Gf.Vec3d(*pos), (5.0, 10.0, 15.0))
+    assert_quat_close(quat, (0.0, 0.0, 0.0, 1.0))
+    assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (3.0, 3.0, 3.0))
+    assert "xformOp:transform:authored" not in prim.GetPropertyNames()
+    assert get_xform_ops(prim) == ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+
+@pytest.mark.parametrize("units_op, expected_scale", [("attribute", 2.0), ("inner", 0.002), ("reference", 0.01)])
+def test_standardize_xform_ops_with_units_resolve(units_op, expected_scale):
+    """Ignore unordered attributes and apply local or referenced unit ops once, even on repeated normalization."""
+    prim = sim_utils.get_current_stage().DefinePrim("/World/TestUnitsResolve", "Xform")
     xformable = UsdGeom.Xformable(prim)
+    if units_op == "reference":
+        asset = Usd.Stage.CreateInMemory()
+        root = UsdGeom.Xform.Define(asset, "/Root")
+        root.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 2.0, 3.0))
+        root.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.01))
+        prim.GetReferences().AddReference(asset.GetRootLayer().identifier, "/Root")
+    else:
+        xformable.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 2.0, 3.0))
+        xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(2.0))
+        if units_op == "inner":
+            xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble, "unitsResolve").Set(Gf.Vec3d(0.001))
+        else:
+            prim.CreateAttribute("xformOp:scale:unitsResolve", Sdf.ValueTypeNames.Double3).Set(Gf.Vec3d(0.001))
 
-    # Add transform matrix operation
-    transform_op = xformable.AddTransformOp(UsdGeom.XformOp.PrecisionDouble)
-    # Create a simple translation matrix
-    matrix = Gf.Matrix4d().SetTranslate(Gf.Vec3d(5.0, 10.0, 15.0))
-    transform_op.Set(matrix)
-
-    # Verify the transform operation exists
-    assert "xformOp:transform" in prim.GetPropertyNames()
-
-    # Get pose before standardization
-    pos_before, quat_before = sim_utils.resolve_prim_pose(prim)
-
-    # Apply standardize_xform_ops
-    result = sim_utils.standardize_xform_ops(prim)
-    assert result is True
-
-    # Get pose after standardization
-    pos_after, quat_after = sim_utils.resolve_prim_pose(prim)
-    # Verify world pose is preserved
-    assert_vec3_close(Gf.Vec3d(*pos_before), pos_after, eps=1e-5)
-    assert_quat_close(quat_before, quat_after, eps=1e-5)
-
-    # Verify the transform operation is removed
-    assert "xformOp:transform" not in prim.GetPropertyNames()
-    # Verify standard operations exist
-    assert "xformOp:translate" in prim.GetPropertyNames()
-    assert "xformOp:orient" in prim.GetPropertyNames()
-    assert "xformOp:scale" in prim.GetPropertyNames()
-
-
-def test_standardize_xform_ops_with_units_resolve():
-    """Test standardize_xform_ops handles scale:unitsResolve attribute."""
-    # obtain stage handle
-    stage = sim_utils.get_current_stage()
-
-    # Create a prim
-    prim_path = "/World/TestUnitsResolve"
-    prim = stage.DefinePrim(prim_path, "Xform")
-    xformable = UsdGeom.Xformable(prim)
-
-    # Add scale operation
-    scale_op = xformable.AddScaleOp(UsdGeom.XformOp.PrecisionDouble)
-    scale_op.Set(Gf.Vec3d(1.0, 1.0, 1.0))
-
-    # Manually add a unitsResolve scale attribute (simulating imported asset with different units)
-    units_resolve_attr = prim.CreateAttribute("xformOp:scale:unitsResolve", Sdf.ValueTypeNames.Double3)
-    units_resolve_attr.Set(Gf.Vec3d(100.0, 100.0, 100.0))  # e.g., cm to m conversion
-
-    # Verify both attributes exist
-    assert "xformOp:scale" in prim.GetPropertyNames()
-    assert "xformOp:scale:unitsResolve" in prim.GetPropertyNames()
-
-    # Get pose before standardization
-    pos_before, quat_before = sim_utils.resolve_prim_pose(prim)
-
-    # Apply standardize_xform_ops
-    result = sim_utils.standardize_xform_ops(prim)
-    assert result is True
-
-    # Get pose after standardization
-    pos_after, quat_after = sim_utils.resolve_prim_pose(prim)
-    # Verify pose is preserved
-    assert_vec3_close(Gf.Vec3d(*pos_before), pos_after, eps=1e-5)
-    assert_quat_close(quat_before, quat_after, eps=1e-5)
-
-    # Verify unitsResolve is removed
-    assert "xformOp:scale:unitsResolve" not in prim.GetPropertyNames()
-
-    # Verify scale is updated (1.0 * 100.0 = 100.0)
-    scale = prim.GetAttribute("xformOp:scale").Get()
-    assert_vec3_close(scale, (100.0, 100.0, 100.0))
+    # Spawning and views both normalize the prim; a weaker reference still contributes its original attributes.
+    for _ in range(2):
+        assert sim_utils.standardize_xform_ops(prim) is True
+        assert_vec3_close(prim.GetAttribute("xformOp:translate").Get(), (1.0, 2.0, 3.0))
+        assert_vec3_close(prim.GetAttribute("xformOp:scale").Get(), (expected_scale,) * 3)
+        if units_op != "reference":
+            assert "xformOp:scale:unitsResolve" not in prim.GetPropertyNames()
 
 
 def test_standardize_xform_ops_with_hierarchy():

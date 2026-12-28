@@ -3,39 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Test that env_cfg construction does not import forbidden backend modules.
-
-``load_cfg_from_registry`` runs BEFORE SimulationApp is launched to inspect
-the physics backend and decide whether Kit is needed at all.  Config classes
-are pure data — they must be constructable without any runtime dependencies
-that conflict with Kit's internal ``fork()`` or that require a running
-simulator.
-
-Forbidden categories
---------------------
-1. **Backend / simulator runtime** (``pxr``, ``omni``, ``carb``, ``isaacsim``)
-   — require SimulationApp / Kit to be initialized first.
-2. **SciPy** — loads OpenBLAS which registers ``atfork`` handlers that crash
-   Kit's internal ``fork()`` during startup.
-
-Remediation patterns
---------------------
-* Use ``lazy_loader.attach_stub`` in ``__init__.py`` files with a
-  corresponding ``.pyi`` stub so that implementation modules are only
-  imported when first accessed.
-* Guard annotation-only imports with ``TYPE_CHECKING``.
-* Store ``class_type`` / ``func`` fields as fully-qualified strings
-  (e.g. ``"isaaclab.assets.articulation:Articulation"``); ``cfg.validate()``
-  resolves them to callables after Kit has launched.
-* Use local ``# noqa: PLC0415`` imports inside functions for Kit-dependent
-  symbols that cannot be imported at module level before Kit is running.
-
-Performance note
-----------------
-All task checks are batched into a **single subprocess** so that
-``import isaaclab_tasks`` (~1.6 s) is paid only once instead of once per test.
-Results are returned as JSON and cached for the parametrized test functions.
-"""
+"""Check lightweight config imports and standalone launch resolution in fresh processes."""
 
 import json
 import subprocess
@@ -48,22 +16,11 @@ import pytest
 
 import isaaclab_tasks  # noqa: F401 -- triggers task registration
 
-# Forbidden module prefixes -- these must NOT appear in sys.modules after
-# config loading because they require SimulationApp / a specific physics
-# backend to be started first, or because they are heavyweight runtime
-# libraries that should never be needed to construct pure-data config objects.
-_FORBIDDEN_PREFIXES = (
-    # Backend / simulator runtime (require SimulationApp / Kit)
-    "pxr",  # USD Python bindings
-    "omni",  # Omniverse runtime
-    "carb",  # Carbonite framework
-    "isaacsim",  # Isaac Sim modules
-    # SciPy loads OpenBLAS which crashes Kit's fork()
-    "scipy",
-)
+# Lightweight config construction is stricter than full launch resolution.
+_FORBIDDEN_PREFIXES = ("pxr", "omni", "carb", "isaacsim", "isaaclab_isaacsim", "scipy")
 
 _ALL_ISAAC_TASKS = sorted(
-    name for name in gymnasium.registry if name.startswith("Isaac-") or name == "IsaacContrib-Factory-Franka"
+    name for name in gymnasium.registry if name.startswith("Isaac-") or name == "IsaacContrib-NIST-Franka"
 )
 
 # ---------------------------------------------------------------------------
@@ -193,6 +150,49 @@ def test_config_load_does_not_import_backend_modules(task_name: str, all_cfg_che
     )
 
 
+def test_registered_defaults_resolve_without_kit():
+    """Resolve every registered default, including contrib tasks, before any runtime starts."""
+    script = textwrap.dedent("""\
+        import sys
+
+        forbidden = set()
+
+        class RejectKit:
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname in {"isaaclab_isaacsim", "isaacsim.core", "omni.kit", "isaaclab.app.settings_manager"}:
+                    forbidden.add(fullname)
+                    raise AssertionError(f"Standalone task resolution imported {fullname}")
+
+        sys.meta_path.insert(0, RejectKit())
+        import gymnasium
+        import isaaclab_tasks
+        import isaaclab_tasks_experimental
+        from isaaclab.cli import load_external_tasks
+        from isaaclab.app import validate_launch
+        from isaaclab_tasks.utils import parse_env_cfg
+
+        load_external_tasks()
+        tasks = [spec.id for spec in gymnasium.registry.values() if "env_cfg_entry_point" in spec.kwargs]
+        assert tasks
+        for task in tasks:
+            try:
+                cfg = parse_env_cfg(task)
+                cfg.validate()
+                validate_launch(cfg, {"visualizer": []})
+            except ImportError as exc:
+                missing = exc.__cause__
+                if sys.platform == "linux" or not isinstance(missing, ModuleNotFoundError):
+                    raise
+                if missing.name not in {"pinocchio", "pink", "qpsolvers", "daqp"}:
+                    raise
+            except Exception as exc:
+                raise AssertionError(f"Cannot resolve {task}") from exc
+        assert not forbidden, f"Optional task imports attempted to load {forbidden}"
+    """)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_teleop_configs_resolve_and_validate_without_teleop():
     """Configs with optional Isaac Teleop integrations must resolve and validate without the package."""
     script = textwrap.dedent("""\
@@ -252,6 +252,77 @@ def test_teleop_configs_resolve_and_validate_without_teleop():
                 assert cfg.scene.left_hand_contact is not None
                 assert cfg.scene.right_hand_contact is not None
                 assert cfg.scene.robot.spawn.activate_contact_sensors
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, (
+        f"Subprocess failed:\n--- stdout ---\n{result.stdout}\n--- stderr ---\n{result.stderr}"
+    )
+
+
+def test_humanoid_standalone_preparation_without_teleop():
+    """Registered humanoid tasks must prepare standalone physics without the Isaac Teleop package."""
+    script = textwrap.dedent("""\
+        import builtins
+        import importlib.util
+
+        original_import = builtins.__import__
+        original_find_spec = importlib.util.find_spec
+
+        def block_teleop(name, *args, **kwargs):
+            if name == "isaaclab_teleop" or name.startswith("isaaclab_teleop."):
+                raise ModuleNotFoundError("No module named 'isaaclab_teleop'", name="isaaclab_teleop")
+            return original_import(name, *args, **kwargs)
+
+        def hide_teleop(name, *args, **kwargs):
+            if name == "isaaclab_teleop" or name.startswith("isaaclab_teleop."):
+                return None
+            return original_find_spec(name, *args, **kwargs)
+
+        builtins.__import__ = block_teleop
+        importlib.util.find_spec = hide_teleop
+
+        import gymnasium
+        import isaaclab_tasks  # noqa: F401
+        from isaaclab.envs import ManagerBasedRLEnv
+        from isaaclab.utils import validate
+        from isaaclab_tasks.utils import resolve_task_config
+
+        class ConstructionReached(Exception):
+            pass
+
+        def stop_before_simulation(self, cfg, *args, **kwargs):
+            self._is_closed = True
+            raise ConstructionReached
+
+        ManagerBasedRLEnv.__init__ = stop_before_simulation
+
+        standalone_tasks = (
+            ("IsaacContrib-PickPlace-GR1T2-Abs", "ovphysx"),
+            ("IsaacContrib-PickPlace-GR1T2-Abs", "newton_mjwarp"),
+            ("IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "ovphysx"),
+            ("IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "newton_mjwarp"),
+            ("IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "newton_mjwarp"),
+        )
+        for task_name, physics in standalone_tasks:
+            cfg, _ = resolve_task_config(task_name, "", overrides=[f"physics={physics}"])
+            try:
+                gymnasium.make(task_name, cfg=cfg)
+            except ConstructionReached:
+                pass
+            else:
+                raise AssertionError("Registered constructor did not reach the simulation boundary")
+            validate(cfg)
+            assert cfg.isaac_teleop is None
+            assert cfg._prepared_physics_backend == physics
+        # Launchers prepare before simulator startup, where these imports are unsafe.
+        import sys
+        loaded = sorted({name.split(".")[0] for name in sys.modules} & {"scipy", "pinocchio", "pink", "qpsolvers"})
+        assert not loaded, f"preparation imported {loaded}"
     """)
     result = subprocess.run(
         [sys.executable, "-c", script],

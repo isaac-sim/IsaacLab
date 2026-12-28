@@ -12,9 +12,7 @@ on:
   push:
     branches:
       - main
-      - develop
       - 'release/**'
-      - 'feature/isaacsim-6-0'
   # Allow manual trigger
   workflow_dispatch:
   # Run weekly to catch external links that break over time
@@ -76,6 +74,7 @@ jobs:
         # PR and push runs accept them like 429; the weekly and manual runs stay strict so a persistent
         # gateway failure still fails. They are kept out of the shared cache so later runs re-check.
         # Remove the SO-101 exclusion once NVIDIA/so101-typing-task is public.
+        # The SuperMimic asset base URL is an S3 prefix, not a browsable directory.
         args: >-
           --verbose
           --no-progress
@@ -83,12 +82,12 @@ jobs:
           --max-cache-age 1d
           --cache-exclude-status 429,502,503,504
           --exclude-path './docs/_build'
-          --exclude-path './apps/warp-*'
           --exclude-path './logs'
           --exclude-path './outputs'
           --exclude-loopback
           --exclude '^file://'
           --exclude '^mailto:'
+          --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.3/Isaac/IsaacLab$'
           --exclude '^https://github\.com/NVIDIA/so101-typing-task(?:\.git)?(?:[/?#]|$)'
           --exclude 'localhost'
           --exclude 'www\.tensorflow\.org/tensorboard'

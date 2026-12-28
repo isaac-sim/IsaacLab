@@ -117,20 +117,9 @@ parser.add_argument(
     default=None,
     help="Random seed for reproducibility.",
 )
-parser.add_argument(
-    "--sensor_camera_view",
-    action="store_true",
-    default=False,
-    help="Set the Sim GUI viewport to the robot_pov_cam sensor view at the start of each episode.",
-)
-
 add_launcher_args(parser)
 # forward unrecognized args as Hydra-style task config overrides
 args_cli, hydra_overrides = parser.parse_known_args()
-
-args_cli.enable_cameras = True
-# The script uses Kit APIs directly, so it always requires the Kit runtime.
-args_cli.require_kit = True
 
 import enum
 import random
@@ -138,9 +127,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
-import numpy as np
 import torch
-import warp as wp
 
 from isaaclab.managers import DatasetExportMode
 from isaaclab.utils import configclass
@@ -152,10 +139,6 @@ import isaaclab_mimic.locomanipulation_sdg.envs  # noqa: F401
 from isaaclab_mimic.locomanipulation_sdg.data_classes import (
     LocomanipulationSDGOutputData,
 )
-
-if args_cli.seed is not None:
-    configure_seed(args_cli.seed)
-
 from isaaclab_mimic.locomanipulation_sdg.transform_utils import transform_inv, transform_mul, transform_relative_pose
 
 from isaaclab_tasks.utils import parse_env_cfg
@@ -296,14 +279,12 @@ def load_and_transform_recording_data(
 
 
 def sync_simulation_state(env: LocomanipulationSDGEnv):
-    """Push USD pose updates into physics, advance the sim, and sync back
+    """Refresh projected poses without advancing physics before the first recorded action.
 
     Args:
         env: The locomanipulation SDG environment
     """
-    env.scene.write_data_to_sim()
-    env.sim.step(render=False)
-    env.scene.update(dt=env.physics_dt)
+    env.sim.forward()
 
 
 def project_robot_state_into_env(env: LocomanipulationSDGEnv, input_episode_data: EpisodeData) -> torch.Tensor:
@@ -340,29 +321,10 @@ def project_robot_state_into_env(env: LocomanipulationSDGEnv, input_episode_data
     env.scene["robot"].write_root_velocity_to_sim_index(
         root_velocity=torch.zeros((1, 6), device=env.device), env_ids=[0]
     )
-    # Update default root pose and velocity for correct state on reset
-    default_pose = env.scene["robot"].data.default_root_pose.torch.clone()
-    default_pose[0] = new_robot_pose[0]
-    env.scene["robot"].data.default_root_pose.warp.assign(
-        wp.from_torch(default_pose.to(env.device).contiguous()).view(wp.transformf)
-    )
-    default_vel = env.scene["robot"].data.default_root_vel.torch.clone()
-    default_vel[0] = torch.zeros(6, device=env.device)
-    env.scene["robot"].data.default_root_vel.warp.assign(
-        wp.from_torch(default_vel.to(env.device).contiguous()).view(wp.spatial_vectorf)
-    )
-
     robot_state = recording_initial_state["articulation"]["robot"]
     joint_position = robot_state["joint_position"][0].to(env.device)
     joint_velocity = robot_state["joint_velocity"][0].to(env.device)
 
-    # Update default joint positions and velocities for correct state on reset
-    default_joint_pos = env.scene["robot"].data.default_joint_pos.torch.clone()
-    default_joint_pos[0] = joint_position
-    env.scene["robot"].data.default_joint_pos.warp.assign(wp.from_torch(default_joint_pos.to(env.device).contiguous()))
-    default_joint_vel = env.scene["robot"].data.default_joint_vel.torch.clone()
-    default_joint_vel[0] = joint_velocity
-    env.scene["robot"].data.default_joint_vel.warp.assign(wp.from_torch(default_joint_vel.to(env.device).contiguous()))
     env.scene["robot"].write_joint_position_to_sim_index(position=joint_position[None, :], env_ids=[0])
     env.scene["robot"].write_joint_velocity_to_sim_index(velocity=joint_velocity[None, :], env_ids=[0])
 
@@ -393,17 +355,6 @@ def project_object_state_into_env(env: LocomanipulationSDGEnv, input_episode_dat
     env.scene["object"].write_root_velocity_to_sim_index(
         root_velocity=torch.zeros((1, 6), device=env.device), env_ids=[0]
     )
-    # Update default root pose and velocity for correct state on reset
-    default_pose = env.scene["object"].data.default_root_pose.torch.clone()
-    default_pose[0] = new_object_pose[0]
-    env.scene["object"].data.default_root_pose.warp.assign(
-        wp.from_torch(default_pose.to(env.device).contiguous()).view(wp.transformf)
-    )
-    default_vel = env.scene["object"].data.default_root_vel.torch.clone()
-    default_vel[0] = torch.zeros(6, device=env.device)
-    env.scene["object"].data.default_root_vel.warp.assign(
-        wp.from_torch(default_vel.to(env.device).contiguous()).view(wp.spatial_vectorf)
-    )
 
     return new_object_pose
 
@@ -429,7 +380,6 @@ def setup_navigation_scene(
     """
     from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
         OccupancyMap,
-        OccupancyMapDataValue,
         merge_occupancy_maps,
         occupancy_map_add_to_stage,
     )
@@ -481,35 +431,12 @@ def setup_navigation_scene(
     # Flush physics writes so scene data buffers reflect the projected poses before path planning.
     # Without this, env.get_base() would return the stale pre-projection position.
     sync_simulation_state(env)
-    env.sim.render()
-    env.obs_buf = env.observation_manager.compute(update_history=True)
 
-    nav_map = occupancy_map.buffered_meters(0.15)
-
-    def clear_nav_map_buffer(world_xy: torch.Tensor | np.ndarray):
-        nav_fs = nav_map.freespace_mask()
-        pixel_xy = nav_map.world_to_pixel_numpy(np.asarray(world_xy)[None])[0].astype(int)
-        x_px, y_px = int(pixel_xy[0]), int(pixel_xy[1])
-        if not (0 <= y_px < nav_fs.shape[0] and 0 <= x_px < nav_fs.shape[1]) or nav_fs[y_px, x_px]:
-            return
-        clear_r = int(0.15 / nav_map.resolution)
-        yy, xx = np.ogrid[: nav_map.data.shape[0], : nav_map.data.shape[1]]
-        nav_map.data[(xx - x_px) ** 2 + (yy - y_px) ** 2 <= clear_r**2] = OccupancyMapDataValue.FREESPACE
-
-    # The robot start and approach goal can sit adjacent to their tables, inside the 0.15 m buffer.
-    clear_nav_map_buffer(env.get_base().get_pose()[0, :2].detach().cpu().numpy())
-    clear_nav_map_buffer(base_goal_approach.get_pose()[0, :2].detach().cpu().numpy())
-
-    base_path = plan_path(start=env.get_base(), end=base_goal_approach, occupancy_map=nav_map)
-
+    base_path = plan_path(env.get_base(), base_goal_approach, occupancy_map, clearance=0.15)
     if base_path is None:
         return None
 
     base_path_helper = ParameterizedPath(base_path)
-    if len(base_path_helper.points) <= 2:
-        print(f"Base path does not have enough points: {len(base_path_helper.points)} points", flush=True)
-        return None
-
     sync_simulation_state(env)
 
     if draw_visualization:
@@ -651,8 +578,7 @@ def handle_navigate_state(
     current_pose = env.get_base().get_pose_2d()[0]
 
     # Find target point along path using pure pursuit algorithm
-    _, nearest_path_length, _, _ = base_path_helper.find_nearest(current_pose[:2])
-    target_xy = base_path_helper.get_point_by_distance(distance=nearest_path_length + config.following_offset)
+    target_xy = base_path_helper.lookahead_point(current_pose[:2], config.following_offset)
 
     # Compute navigation velocities
     linear_velocity, angular_velocity = compute_navigation_velocity(current_pose, target_xy, config)
@@ -660,7 +586,9 @@ def handle_navigate_state(
     # Set control targets
     output_data.data_generation_state = int(LocomanipulationSDGDataGenerationState.NAVIGATE)
     output_data.recording_step = recording_step
-    output_data.base_velocity_target = torch.tensor([linear_velocity, 0.0, angular_velocity], device=env.device)
+    output_data.base_velocity_target = torch.stack(
+        (linear_velocity, torch.zeros_like(angular_velocity), angular_velocity)
+    )
 
     # Transform hand poses relative to base
     output_data.left_hand_pose_target = transform_relative_pose(
@@ -708,13 +636,26 @@ def handle_approach_state(
     current_pose = env.get_base().get_pose_2d()[0]
 
     # Navigate directly to final goal position
-    goal_xy = base_goal.get_pose_2d()[0, :2]
+    goal_pose = base_goal.get_pose_2d()[0]
+    goal_xy = goal_pose[:2]
     linear_velocity, angular_velocity = compute_navigation_velocity(current_pose, goal_xy, config)
+
+    # Aiming at the goal position alone can drive a shoulder into the table on an oblique approach.
+    # Once pointed at the goal, turn toward the table if still outside the heading tolerance.
+    yaw_error = (goal_pose[2] - current_pose[2] + torch.pi) % (2 * torch.pi) - torch.pi
+    table_turn = config.angular_gain * yaw_error
+    tolerance = config.angular_gain * config.angle_threshold
+    aligned = torch.abs(angular_velocity) < tolerance
+    oblique = torch.abs(table_turn - angular_velocity) > tolerance
+    needs_turn = torch.abs(yaw_error) > config.angle_threshold
+    angular_velocity = torch.where(aligned & oblique & needs_turn, table_turn, angular_velocity)
 
     # Set control targets
     output_data.data_generation_state = int(LocomanipulationSDGDataGenerationState.APPROACH)
     output_data.recording_step = recording_step
-    output_data.base_velocity_target = torch.tensor([linear_velocity, 0.0, angular_velocity], device=env.device)
+    output_data.base_velocity_target = torch.stack(
+        (linear_velocity, torch.zeros_like(angular_velocity), angular_velocity)
+    )
 
     # Transform hand poses relative to base
     output_data.left_hand_pose_target = transform_relative_pose(
@@ -770,12 +711,18 @@ def handle_drop_off_state(
     delta_yaw = (delta_yaw + torch.pi) % (2 * torch.pi) - torch.pi
 
     angular_velocity = config.angular_gain * delta_yaw
-    linear_velocity = 0.0  # Stay in place while orienting
+    # Keep the target within reach if the base drifts back while turning to the table.
+    delta_xy = target_pose[:2] - current_pose[:2]
+    forward = torch.stack((torch.cos(current_yaw), torch.sin(current_yaw)))
+    drift = torch.dot(delta_xy, forward) - config.distance_threshold
+    linear_velocity = torch.clamp(config.linear_gain * drift, min=0.0, max=config.linear_max)
 
     # Set control targets
     output_data.data_generation_state = int(LocomanipulationSDGDataGenerationState.DROP_OFF_OBJECT)
     output_data.recording_step = recording_step
-    output_data.base_velocity_target = torch.tensor([linear_velocity, 0.0, angular_velocity], device=env.device)
+    output_data.base_velocity_target = torch.stack(
+        (linear_velocity, torch.zeros_like(angular_velocity), angular_velocity)
+    )
 
     # Transform hand poses relative to end fixture
     output_data.left_hand_pose_target = transform_relative_pose(
@@ -828,7 +775,7 @@ def populate_output_data(
     if obstacle_poses:
         output_data.obstacle_fixture_poses = torch.cat(obstacle_poses, dim=0)[None, :]
     else:
-        output_data.obstacle_fixture_poses = torch.empty((1, 0, 7))  # Empty tensor with correct shape
+        output_data.obstacle_fixture_poses = torch.empty((1, 0, 7), device=env.device)
 
 
 def replay(
@@ -845,7 +792,6 @@ def replay(
     angle_threshold: float = 0.2,
     approach_distance: float = 0.5,
     randomize_placement: bool = True,
-    sensor_camera_view: bool = False,
 ) -> bool:
     """Replay a locomanipulation SDG episode with state machine control.
 
@@ -870,7 +816,6 @@ def replay(
         angle_threshold: Angular threshold for orientation control (rad)
         approach_distance: Buffer distance from final goal (m)
         randomize_placement: Whether to randomize obstacle placement
-        sensor_camera_view: Whether to set the Sim GUI viewport to the robot_pov_cam sensor view
 
     Returns:
         True if the episode ended with success termination, False otherwise.
@@ -881,9 +826,7 @@ def replay(
     env.recorder_manager.reset(env_ids=[0])
 
     # Initialize environment to starting state
-    env.reset_to(
-        state=input_episode_data.get_initial_state(), env_ids=torch.tensor([0], device=env.device), is_relative=True
-    )
+    env.reset_to_recording(input_episode_data)
 
     # Create navigation control configuration
     config = LocomanipulationSDGControlConfig(
@@ -903,17 +846,12 @@ def replay(
         print("Failed to setup navigation scene", flush=True)
         return False
 
-    # Background placement can move fixtures and re-project robot/object root poses
-    # after reset_to records initial_state. Re-record from the projected scene.
+    # Initialize controller history and joint targets from the same projected poses that replay will load.
+    # Discard the recorder entry from before fixture randomization. reset_to records the new initial state.
     env.recorder_manager.reset(env_ids=[0])
-    env.recorder_manager.record_post_reset(env_ids=[0])
-
-    if sensor_camera_view:
-        import omni.kit.viewport.utility
-
-        viewport = omni.kit.viewport.utility.get_active_viewport()
-        if viewport is not None:
-            viewport.set_active_camera(str(env.scene["robot_pov_cam"]._view.prims[0].GetPath()))
+    projected = env.scene.get_state(is_relative=True)
+    env.reset_to(projected, is_relative=True)
+    env.sim.step_visualization()
 
     # Initialize state machine
     output_data = LocomanipulationSDGOutputData()
@@ -1000,13 +938,16 @@ def replay(
 
 
 if __name__ == "__main__":
-    if args_cli.task is not None:
-        env_name = args_cli.task.split(":")[-1]
-    if env_name is None:
+    if args_cli.seed is not None:
+        configure_seed(args_cli.seed)
+    if not args_cli.task:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
+    env_name = args_cli.task.split(":")[-1]
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)
+    env_cfg.env_name = env_name
+    if args_cli.seed is not None:
+        env_cfg.seed = args_cli.seed
     with torch.no_grad(), launch_simulation(env_cfg, args_cli):
-        env_cfg.sim.device = "cpu"
         env_cfg.recorders.dataset_export_dir_path = os.path.dirname(args_cli.output_file)
         env_cfg.recorders.dataset_filename = os.path.basename(args_cli.output_file)
         env_cfg.recorders.dataset_export_mode = DatasetExportMode.EXPORT_SUCCEEDED_ONLY
@@ -1044,7 +985,7 @@ if __name__ == "__main__":
             else:
                 demo = args_cli.demo
 
-            input_episode_data = input_dataset_file_handler.load_episode(demo, args_cli.device)
+            input_episode_data = input_dataset_file_handler.load_episode(demo, env.device)
 
             assert input_episode_data is not None
             assert "actions" in input_episode_data.data
@@ -1070,7 +1011,6 @@ if __name__ == "__main__":
                 angle_threshold=args_cli.angle_threshold,
                 approach_distance=args_cli.approach_distance,
                 randomize_placement=args_cli.randomize_placement or nurec_scene_used,
-                sensor_camera_view=args_cli.sensor_camera_view,
             )
 
             run_id += 1
@@ -1082,6 +1022,4 @@ if __name__ == "__main__":
                 print(f"Run {run_id} failed (demo={demo}), retrying...", flush=True)
 
         env.recorder_manager.close()
-        if getattr(env, "viewport_camera_controller", None) is not None:
-            env.viewport_camera_controller.update_view_to_world()
         env.close()

@@ -11,13 +11,14 @@ import inspect
 import re
 from abc import abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 from prettytable import PrettyTable
 
 from ..envs.utils.io_descriptors import GenericActionIODescriptor, _warn_io_descriptors_deprecated
 from ..utils import index_fill_, instantiate
+from ..utils.configclass import config_items
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import ActionTermCfg
 
@@ -39,6 +40,15 @@ class ActionTerm(ManagerTermBase):
       responsible for applying the processed actions to the asset managed by the term.
     """
 
+    is_graphable: ClassVar[bool] = False
+    """Whether :meth:`apply_actions` can be recorded into a CUDA graph: it writes from buffers updated in place."""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # A subclass that overrides how actions are processed or applied declares its own flag; it does not inherit it.
+        if "apply_actions" in cls.__dict__ or "process_actions" in cls.__dict__:
+            cls.is_graphable = cls.__dict__.get("is_graphable", False)
+
     def __init__(self, cfg: ActionTermCfg, env: ManagerBasedEnv):
         """Initialize the action term.
 
@@ -53,18 +63,8 @@ class ActionTerm(ManagerTermBase):
         self._IO_descriptor = GenericActionIODescriptor()
         self._export_IO_descriptor = True
 
-        # add handle for debug visualization (this is set to a valid handle inside set_debug_vis)
-        self._debug_vis_handle = None
         # set initial state of debug visualization
         self.set_debug_vis(self.cfg.debug_vis)
-
-    def __del__(self):
-        """Unsubscribe from the callbacks."""
-        env = getattr(self, "_env", None)
-        sim = getattr(env, "sim", None)
-        registry = getattr(sim, "vis_marker_registry", None)
-        if registry is not None:
-            registry.clear_debug_vis_callback(self)
 
     """
     Properties.
@@ -77,6 +77,15 @@ class ActionTerm(ManagerTermBase):
         raise NotImplementedError
 
     @property
+    def action_names(self) -> list[str] | None:
+        """Names of the action components, in the order of the action vector, or None if the term leaves them unnamed.
+
+        Joint and tendon action terms name each component by its resolved joint or tendon, and task-space terms by its
+        coordinate, such as ``pos_x``.
+        """
+        return None
+
+    @property
     @abstractmethod
     def raw_actions(self) -> torch.Tensor:
         """The input/raw actions sent to the term."""
@@ -85,7 +94,10 @@ class ActionTerm(ManagerTermBase):
     @property
     @abstractmethod
     def processed_actions(self) -> torch.Tensor:
-        """The actions computed by the term after applying any processing."""
+        """The actions computed by the term after applying any processing.
+
+        Terms that support graph capture update this tensor in place, so a held reference sees later commands.
+        """
         raise NotImplementedError
 
     @property
@@ -135,13 +147,10 @@ class ActionTerm(ManagerTermBase):
 
         # toggle debug visualization objects
         self._set_debug_vis_impl(debug_vis)
-        # toggle debug visualization handles
+        # toggle the debug visualization callback
         if debug_vis:
-            # create a subscriber for the post update event if it doesn't exist
-            if self._debug_vis_handle is None:
-                self._debug_vis_handle = self._env.sim.vis_marker_registry.add_debug_vis_callback(self)
+            self._env.sim.vis_marker_registry.add_debug_vis_callback(self)
         else:
-            # remove the subscriber if it exists
             self._env.sim.vis_marker_registry.clear_debug_vis_callback(self)
         # return success
         return True
@@ -213,6 +222,7 @@ class ActionManager(ManagerBase):
 
         # call the base class constructor (this prepares the terms)
         super().__init__(cfg, env)
+        self._graphable = True
         # fixed once the terms are built
         self._action_term_dim = [term.action_dim for term in self._terms.values()]
         self._total_action_dim = sum(self._action_term_dim)
@@ -275,6 +285,19 @@ class ActionManager(ManagerBase):
         return self._prev_action
 
     @property
+    def is_graphable(self) -> bool:
+        """Whether :meth:`apply_action` can be recorded into a CUDA graph.
+
+        True when all terms are. Set it to False before the environment's first step to keep :meth:`apply_action` in
+        the environment's loop, for example when wrapping it in Python.
+        """
+        return self._graphable and all(term.is_graphable for term in self._terms.values())
+
+    @is_graphable.setter
+    def is_graphable(self, value: bool):
+        self._graphable = value
+
+    @property
     def has_debug_vis_implementation(self) -> bool:
         """Whether the command terms have debug visualization implemented."""
         # check if function raises NotImplementedError
@@ -291,7 +314,7 @@ class ActionManager(ManagerBase):
            IO descriptors will be removed in Isaac Lab 3.2.
 
         Returns:
-            A dictionary with keys as the term names and values as the IO descriptors.
+            A list of dictionaries, one per exported action term, each holding the term's name and IO descriptor.
         """
         _warn_io_descriptors_deprecated(stacklevel=3)
         return self._collect_io_descriptors()
@@ -351,9 +374,6 @@ class ActionManager(ManagerBase):
         """Sets whether to visualize the action data.
         Args:
             debug_vis: Whether to visualize the action data.
-        Returns:
-            Whether the debug visualization was successfully set. False if the action
-            does not support debug visualization.
         """
         for term in self._terms.values():
             term.set_debug_vis(debug_vis)
@@ -437,13 +457,7 @@ class ActionManager(ManagerBase):
         self._term_names: list[str] = []
         self._terms: dict[str, ActionTerm] = {}
 
-        # check if config is dict already
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-        # parse action terms from the config
-        for term_name, term_cfg in cfg_items:
+        for term_name, term_cfg in config_items(self.cfg):
             # check if term config is None
             if term_cfg is None:
                 continue

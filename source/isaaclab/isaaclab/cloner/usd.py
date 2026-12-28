@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..sim.utils.queries import resolve_prim_path_mapping
 from .clone_plan import path as cloner_path
-from .fabric_notices import disabled_fabric_change_notifies
 from .replicate_context import ReplicateContext
 
 if TYPE_CHECKING:
@@ -42,12 +42,11 @@ def usd_replicate(
         quaternions: Optional xyzw orientations, shape ``[num_envs, 4]``. Authored only
             for environment-root destinations.
     """
-    # pxr must bind to Kit's USD runtime when Kit is active.
     from pxr import Gf, Sdf, UsdGeom, Vt  # noqa: PLC0415
 
     layer = stage.GetRootLayer()
     # Parents must be copied before independently declared descendants.
-    with disabled_fabric_change_notifies(stage), Sdf.ChangeBlock():
+    with Sdf.ChangeBlock():
         for source_index in sorted(range(len(sources)), key=lambda index: destinations[index].count("/")):
             source, template = sources[source_index], destinations[source_index]
             if mask is None:
@@ -117,14 +116,27 @@ class UsdReplicateContext(ReplicateContext):
                     suffix = cloner_path.relative_to(template, templates[ancestor])
                     if source == sources[assets[ancestor]] + suffix:
                         continue
-                copies.setdefault((source, template), []).append(targets)
+                for _, source_path, destination in resolve_prim_path_mapping(source, template, self._sim.stage):
+                    copies.setdefault((source_path, destination), []).append(targets)
         env_ids = range(len(plan.topology.world_prototype_layout))
-        with disabled_fabric_change_notifies(self._sim.stage), Sdf.ChangeBlock():
+        layer = self._sim.stage.GetRootLayer()
+        # Order the segment containing the environment index, even when the world root is below it.
+        prefix, _, suffix = plan.env_template.partition("{}")
+        parent_path, _, stem = prefix.rpartition("/")
+        parent_path = parent_path or "/"
+        names = [f"{stem}{env_id}{suffix.split('/', 1)[0]}" for env_id in env_ids]
+        parent = self._sim.stage.GetPrimAtPath(parent_path)
+        order = list(parent.GetChildrenReorder()) if parent else []
+        env_names, ordered_envs = set(names), iter(names)
+        order = [next(ordered_envs) if name in env_names else name for name in order]
+        order.extend(ordered_envs)
+        with Sdf.ChangeBlock():
+            # Declare the plan's environment order before copying; USD accepts not-yet-authored child names.
+            Sdf.CreatePrimInLayer(layer, parent_path).nameChildrenOrder = order
             for source, template in sorted(copies, key=lambda copy: copy[1].count("/")):
                 usd_replicate(self._sim.stage, (source,), (template,), np.concatenate(copies[source, template]))
             if plan.positions is not None:
                 # Environment frames come from the plan, not copies of an undeclared USD subtree.
-                layer = self._sim.stage.GetRootLayer()
                 for env_id, position in zip(env_ids, plan.positions, strict=True):
                     path = plan.env_template.format(env_id)
                     spec = Sdf.CreatePrimInLayer(layer, path)

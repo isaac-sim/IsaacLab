@@ -30,8 +30,8 @@ articulation's existing body map, so indices from ``robot.find_bodies()`` select
 in the wrench and other articulation data. No separate sensor is required.
 
 Set ``robot_cfg.enable_joint_wrench = True`` before constructing the articulation when using
-Newton. This requests the extended solver state; it is opt-in because wrench computation adds
-solver work and is incompatible with MJWarp's sensor-disabled deterministic mode. PhysX and
+Newton. This requests a solver observable; it is opt-in because wrench computation adds
+solver work. PhysX and
 OVPhysX provide the data on demand without this flag.
 
 .. code-block:: python
