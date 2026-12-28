@@ -260,6 +260,17 @@ class BeyondMimicTaskCfg(mdp2.TaskCfg):
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventsCfg = EventsCfg()
 
+    def to_task_cfg(self) -> mdp2.TaskCfg:
+        """Size the task for the clip that ``reset_to_motion`` tracks, which launch overrides can choose."""
+        params = self.events.reset_to_motion.params
+        with np.load(retrieve_file_path(params["motion_file"]), allow_pickle=False) as data:
+            frames, num_bodies = data["body_pos_w"].shape[:2]
+            seconds = frames / data["fps"].item()
+        params.update(frames=frames, bodies=num_bodies, bins=int(seconds) + 1)
+        for use in (self.quantities.motion_frame, self.quantities.next_motion_frame, self.terminations.motion_end):
+            use.params["frames"] = frames
+        return super().to_task_cfg()
+
 
 @configclass
 class G1BeyondMimicEnvCfg(MDP2RLEnvCfg):
@@ -267,23 +278,6 @@ class G1BeyondMimicEnvCfg(MDP2RLEnvCfg):
     scene: G1SceneCfg = G1SceneCfg(num_envs=4096, env_spacing=2.5)
     task: BeyondMimicTaskCfg = BeyondMimicTaskCfg()
     decimation: int = CORE.decimation
-
-    def __post_init__(self):
-        self.use_motion(self.task.events.reset_to_motion.params["motion_file"])
-
-    def use_motion(self, motion_file: str) -> None:
-        """Track the clip ``motion_file``, an NPZ at the control rate with the states of every robot body."""
-        with np.load(retrieve_file_path(motion_file), allow_pickle=False) as data:
-            frames, num_bodies = data["body_pos_w"].shape[:2]
-        task = self.task
-        task.events.reset_to_motion.params.update(
-            motion_file=motion_file,
-            frames=frames,
-            bodies=num_bodies,
-            bins=int(frames * self.sim.dt * self.decimation) + 1,
-        )
-        for use in (task.quantities.motion_frame, task.quantities.next_motion_frame, task.terminations.motion_end):
-            use.params["frames"] = frames
 
     def play_mode(self) -> None:
         super().play_mode()
