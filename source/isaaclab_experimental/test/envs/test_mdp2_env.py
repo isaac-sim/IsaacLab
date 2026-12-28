@@ -32,6 +32,7 @@ from isaaclab_experimental.envs import (
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
+from isaaclab_newton.controllers import NewtonDifferentialIKControllerCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
 
@@ -128,27 +129,32 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
 @pytest.mark.parametrize("rate", [mdp2.ActionRate.CONTROL, mdp2.ActionRate.PHYSICS])
 def test_differential_ik_holds_a_relative_cart_target(backend, rate):
     """Two subtasks move their own carts in opposite directions, once per command even with decimation."""
-    from isaaclab.controllers import DifferentialIKControllerCfg
-    from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
-
     cfg = cartpole_cfg(backend)
+    cfg.sim.use_newton_actuators = False  # Exercise multiple action calls in PHYSICS mode.
     cfg.scene.robot.actuators["cart"].stiffness = 100.0
     cfg.task.events.clear()
 
+    controller = NewtonDifferentialIKControllerCfg(
+        ik_method="pseudo_inverse", bandwidth=1.0 / cfg.sim.dt, damping=None, axis_weight=(1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    )
+    arm = mdp2.Entity("arm")
+
     def drive(scale):
-        command = DifferentialInverseKinematicsActionCfg(
-            asset_name="arm",
-            joint_names=["slider_to_cart"],
-            body_name="cart",
+        action = mdp.differential_ik(
+            arm.joints("slider_to_cart"),
+            arm.bodies("cart"),
+            controller,
+            command_type="position",
+            use_relative_mode=True,
             scale=scale,
-            controller=DifferentialIKControllerCfg(command_type="position", use_relative_mode=True, ik_method="pinv"),
         )
-        task = replace(cfg.task, actions={"cart": replace(mdp.differential_ik(command), rate=rate)})
+        task = replace(cfg.task, actions={"cart": replace(action, rate=rate)})
         return mdp2.rename(task, arm="robot")
 
     cfg.task = mdp2.split(forward=drive(1.0), reverse=drive(-1.0))
     env = MDP2RLEnv(cfg)
     try:
+        assert mdp2.actions_capturable(env.mdp)
         env.reset()
         actions = torch.zeros(env.num_envs, 3, device=env.device)
         data = env.scene["robot"].data
@@ -162,6 +168,7 @@ def test_differential_ik_holds_a_relative_cart_target(backend, rate):
             torch.testing.assert_close(
                 env.scene["robot"].actuators.target_command.position.torch[:, 0], expected, atol=1e-5, rtol=1e-5
             )
+        assert env.is_captured and env.num_graphs == 1
     finally:
         env.close()
 

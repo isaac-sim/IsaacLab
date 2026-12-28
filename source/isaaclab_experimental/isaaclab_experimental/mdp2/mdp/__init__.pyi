@@ -14,6 +14,7 @@ __all__ = [
     "binary_joint_position",
     "signed_binary_joint_position",
     "differential_ik",
+    "differential_ik_from_cfg",
     "pink_ik",
     "heading_velocity_command",
     "heading_velocity_command_steered_on_resample",
@@ -108,7 +109,7 @@ __all__ = [
 ]
 
 from .actions import binary_joint_position, signed_binary_joint_position
-from .inverse_kinematics import differential_ik, pink_ik
+from .inverse_kinematics import differential_ik, differential_ik_from_cfg, pink_ik
 from .commands import (
     heading_velocity_command,
     heading_velocity_command_steered_on_resample,

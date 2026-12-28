@@ -10,6 +10,7 @@ import math
 import threading
 import time
 from collections.abc import Collection
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -3134,6 +3135,161 @@ def test_action_terms_fill_their_cache_at_startup_and_cannot_be_random():
     builder.add_task(mdp2.TaskCfg(actions={"act": dataclasses.replace(random, params={"value": 3.0})}))
     with pytest.raises(ValueError, match="action terms cannot be random"):
         builder.finalize(device=DEVICE, backend="warp")
+
+
+def test_converted_differential_ik_matches_mdp1():
+    """Compare joint targets from the public MDP2 action with the stock Torch controller in the root frame."""
+    from isaaclab_experimental.mdp2 import mdp
+
+    from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
+    from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
+    from isaaclab.utils import math as math_utils
+
+    worlds, joints = 2, 8
+    generator = torch.Generator(device=DEVICE).manual_seed(81)
+
+    def sample(*shape):
+        return torch.randn(*shape, generator=generator, device=DEVICE)
+
+    selected = [0, 1, 3, 4, 5, 6, 7]
+    root_pos, root_rot = sample(worlds, 3), math_utils.normalize(sample(worlds, 4))
+    tool_pos, tool_rot = 0.2 * sample(worlds, 3), math_utils.normalize(sample(worlds, 4))
+    offset_pos = torch.tensor([0.08, -0.04, 0.13], device=DEVICE).expand(worlds, -1)
+    offset_rot = math_utils.normalize(torch.tensor([0.0, 0.2, -0.1, 1.0], device=DEVICE)).expand(worlds, -1)
+    inverse_offset_rot = math_utils.quat_inv(offset_rot)
+    tool_pos_w, tool_rot_w = math_utils.combine_frame_transforms(root_pos, root_rot, tool_pos, tool_rot)
+    body_pos_w, body_rot_w = math_utils.combine_frame_transforms(
+        tool_pos_w, tool_rot_w, -math_utils.quat_apply(inverse_offset_rot, offset_pos), inverse_offset_rot
+    )
+
+    # Start with a well-conditioned tool Jacobian and express it at the simulated body's origin in world axes.
+    jacobian = torch.eye(6, len(selected), device=DEVICE) + 0.12 * sample(worlds, 6, len(selected))
+    rotation = math_utils.matrix_from_quat(root_rot)
+    angular_w = rotation @ jacobian[:, 3:]
+    arm_w = (tool_pos_w - body_pos_w).unsqueeze(-1)
+    linear_w = rotation @ jacobian[:, :3] - torch.linalg.cross(angular_w, arm_w, dim=1)
+    jacobian_w = sample(worlds, 1, 6, joints)
+    jacobian_w[:, 0, :, selected] = torch.cat((linear_w, angular_w), dim=1)
+    root_pose = torch.cat((root_pos, root_rot), dim=-1)
+    body_pose = torch.stack((root_pose, torch.cat((body_pos_w, body_rot_w), dim=-1)), dim=1)
+    q = 0.2 * sample(worlds, joints)
+    q[0, 0] = 0.94
+    limits = torch.tensor([-1.0, 1.0], device=DEVICE).expand(worlds, joints, 2).clone()
+    limits[:, selected[-1]] = torch.tensor([-torch.inf, torch.inf], device=DEVICE)
+    target = torch.full_like(q, 42.0)
+
+    class IKScene:
+        """A fixed-base articulation with a transformed tool and a subset of controlled joints."""
+
+        schema = mdp2.SceneSchema(
+            num_worlds=worlds,
+            step_dt=0.02,
+            entities={
+                "robot": mdp2.EntitySchema(
+                    names={
+                        "joints": tuple(f"joint_{i}" if i in selected else "other" for i in range(joints)),
+                        "bodies": ("base", "hand"),
+                    },
+                    fields={
+                        "root_link_pose_w": mdp2.FieldSchema(dtype=wp.transformf),
+                        "body_link_pose_w": mdp2.FieldSchema(("bodies",), wp.transformf),
+                        "joint_pos": mdp2.FieldSchema(("joints",)),
+                        "soft_joint_pos_limits": mdp2.FieldSchema(("joints",), wp.vec2f),
+                        "joint_pos_target": mdp2.FieldSchema(("joints",), writable=True),
+                    },
+                )
+            },
+        )
+
+        def __init__(self):
+            self.articulation = SimpleNamespace(
+                is_fixed_base=True,
+                num_base_dofs=0,
+                data=SimpleNamespace(body_link_jacobian_w=ProxyArray(wp.from_torch(jacobian_w))),
+            )
+            self.fields = {
+                "root_link_pose_w": ProxyArray(wp.from_torch(root_pose, dtype=wp.transformf)),
+                "body_link_pose_w": ProxyArray(wp.from_torch(body_pose, dtype=wp.transformf)),
+                "joint_pos": ProxyArray(wp.from_torch(q)),
+                "soft_joint_pos_limits": ProxyArray(wp.from_torch(limits, dtype=wp.vec2f)),
+                "joint_pos_target": ProxyArray(wp.from_torch(target)),
+            }
+
+        def data(self, _entity, field):
+            return self.fields[field]
+
+        def entity(self, _name):
+            return self.articulation
+
+    scene = IKScene()
+    for method, gains in (
+        ("dls", {"lambda_val": 0.15}),
+        ("pinv", {"k_val": 0.7}),
+        ("svd", {"k_val": 0.8, "min_singular_value": 0.65}),
+        ("trans", {"k_val": 0.6}),
+        ("adaptive_dls", {"lambda_min": 0.1, "lambda_max": 0.35, "sigma_thresh": 1.2}),
+        ("adaptive_dls", {"lambda_min": 0.15, "lambda_max": 0.15}),
+    ):
+        cases = (("pose", True), ("pose", False), ("position", method != "trans"))
+        if method == "adaptive_dls" and gains["lambda_min"] == gains["lambda_max"]:
+            cases = (("position", True),)
+        for command_type, relative in cases:
+            avoidance = method == "dls" and command_type == "pose" and relative
+            legacy = DifferentialIKControllerCfg(
+                command_type=command_type,
+                use_relative_mode=relative,
+                ik_method=method,
+                ik_params=gains,
+                orientation_weight=(0.8, 0.65, 0.9),
+                joint_limit_avoidance_gain=0.4 if avoidance else 0.0,
+            )
+            reference = DifferentialIKController(legacy, worlds, DEVICE)
+            width = reference.action_dim
+            actions = 0.4 * sample(worlds, width)
+            if width == 7:
+                actions[0, 3:] = -2.0 * math_utils.normalize(tool_rot[0] + 0.15 * sample(4))
+                actions[1, 3:] = 0.0  # The absolute command falls back to the current orientation.
+            scale = (0.5, 0.8, 1.3) + (0.75,) * (width - 3)
+            offset = (0.15, -0.12, 0.08) + (0.0,) * (width - 3)
+            clip = {"pos_.*": (-0.17, 0.19)}
+            if width == 6:
+                clip["rot_.*"] = (-0.22, 0.25)
+            command = actions * actions.new_tensor(scale) + actions.new_tensor(offset)
+            command[:, :3].clamp_(-0.17, 0.19)
+            if width == 6:
+                command[:, 3:].clamp_(-0.22, 0.25)
+
+            cfg = DifferentialInverseKinematicsActionCfg(
+                asset_name="robot",
+                joint_names=["joint_.*"],
+                body_name="hand",
+                body_offset=DifferentialInverseKinematicsActionCfg.OffsetCfg(
+                    pos=tuple(offset_pos[0].tolist()), rot=tuple(offset_rot[0].tolist())
+                ),
+                controller=legacy,
+                scale=scale,
+                offset=offset,
+                clip=clip,
+                clip_to_soft_joint_limits=True,
+            )
+            builder = mdp2.MDPBuilder(scene.schema)
+            builder.add_task(mdp2.TaskCfg(actions={"arm": mdp.differential_ik_from_cfg(cfg)}))
+            built = builder.finalize(device=DEVICE, backend="warp" if relative else "torch")
+            state = built.state(scene)
+            mdp2.startup(built, state)
+
+            if avoidance:
+                reference.set_joint_pos_limits(limits[0, selected, 0], limits[0, selected, 1])
+            reference.set_command(command, tool_pos, tool_rot)
+            expected = q.new_full(q.shape, 42.0)
+            expected[:, selected] = reference.compute(tool_pos, tool_rot, jacobian, q[:, selected]).clamp(
+                limits[:, selected, 0], limits[:, selected, 1]
+            )
+            mdp2.apply_actions(built, state, ProxyArray(wp.from_torch(actions)))
+            # Warp's Jacobi SVD and Torch's solver round differently in float32.
+            torch.testing.assert_close(
+                target, expected, atol=2e-5, rtol=2e-5, msg=lambda msg: f"{method=} {command_type=} {relative=}\n{msg}"
+            )
 
 
 def test_choice_draws_one_subtask_per_episode_and_world():
