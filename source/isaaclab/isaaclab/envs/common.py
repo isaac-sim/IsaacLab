@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import MISSING, fields
 from typing import Dict, Literal, TypeVar  # noqa: UP035
@@ -89,6 +90,26 @@ def _apply_deprecated_viewer_cfg(env_cfg: object) -> None:
             continue
         cfg.eye, cfg.lookat = tuple(viewer.eye), tuple(viewer.lookat)
         cfg.window.size = tuple(viewer.resolution)
+
+
+def _episode_length_in_steps(episode_length_s: float, step_dt: float) -> int:
+    """Convert an episode length [s] into a whole number of environment steps.
+
+    The quotient is rounded up, except when it lies within a relative tolerance of 1e-9 of an integer (the
+    :func:`math.isclose` default), in which case it snaps to that integer. A plain :func:`math.ceil` adds a whole
+    step for lengths that are multiples of the step time but do not divide exactly in floating point, such as
+    ``math.ceil(3.6 / 0.03) == 121``.
+
+    Args:
+        episode_length_s: The episode length [s].
+        step_dt: The environment step time [s].
+
+    Returns:
+        The number of environment steps in the episode.
+    """
+    quotient = float(episode_length_s / step_dt)
+    nearest = round(quotient)
+    return nearest if math.isclose(quotient, nearest) else math.ceil(quotient)
 
 
 ##
