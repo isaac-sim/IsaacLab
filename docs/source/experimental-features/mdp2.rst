@@ -381,6 +381,9 @@ episode ended.
   :data:`~isaaclab_experimental.mdp2.mdp.binary_joint_position` for a gripper, which closes on either side of a
   threshold, as MDP1's binary joint actions do. A Python hook takes ``mask``, the worlds where the action applies,
   such as those that drew its task of a choice, and writes only there.
+  :func:`~isaaclab_experimental.mdp2.mdp.differential_ik` uses Newton's differential IK controller in the robot
+  root frame and supports CUDA graph capture while holding the tool target for the control step.
+  Use :func:`~isaaclab_experimental.mdp2.mdp.differential_ik_from_cfg` to convert a stock MDP1 action config.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
   by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it
