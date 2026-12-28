@@ -557,8 +557,8 @@ def register_task(
 
     unknown_presets = set(global_presets) - selection.matches.keys()
     if unknown_presets:
-        # Include inactive alternatives from the original template.
-        available = collect_presets(load_cfg_from_registry(task_name, env_cfg_entry_point), "env")
+        # Alternate entry points (e.g. recording) can leave task presets inactive.
+        available = collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point"), "env")
         if agent_entry:
             available.update(collect_presets(load_cfg_from_registry(task_name, agent_entry), "agent"))
         known_names = {name for fields in available.values() for name in fields}
