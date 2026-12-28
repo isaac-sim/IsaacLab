@@ -96,11 +96,12 @@ def parallel_ramps(
     lane = width / count
     heights = np.array([sample(cfg.relative_height) for _ in range(count)])
     heights[np.argmax(heights)] = 1.0
+    heights *= sample(cfg.height)
     lanes = []
-    for i, relative_height in enumerate(heights):
+    for i, height in enumerate(heights):
         path = _across(lane, cfg.resolution)
         path[:, 1] += (i + 0.5) * lane - 0.5 * width
-        profile = _ramp_profile(length, relative_height * sample(cfg.height), cfg.resolution, sample(cfg.elevation))
+        profile = _ramp_profile(length, height, cfg.resolution, sample(cfg.elevation))
         lanes.append(sweep(profile, path))
     return TrailSegment(mesh=trimesh.util.concatenate(lanes))
 
