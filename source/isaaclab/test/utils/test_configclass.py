@@ -20,6 +20,7 @@ import pytest
 import torch
 
 from isaaclab.utils import clone, configclass, instantiate, replace, to_dict, update_from_dict, validate
+from isaaclab.utils.configclass import ConfigGraph
 from isaaclab.utils.io import dump_yaml, load_yaml
 from isaaclab.utils.string import ResolvableString
 
@@ -999,6 +1000,36 @@ def test_config_inheritance_independence():
     assert cfg_a.b != cfg_b.b
 
 
+def test_inherited_hook_isolates_input_once():
+    """Adding config subclasses must not repeatedly copy an already isolated input."""
+
+    class Payload:
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            result = Payload()
+            result.copies = self.copies + 1
+            return result
+
+    class Base:
+        def __post_init__(self):
+            self.callback = "math:sqrt"
+
+    @configclass
+    class Parent(Base):
+        payload: Payload = None
+
+    @configclass
+    class Child(Parent):
+        pass
+
+    original = Payload()
+    cfg = Child(payload=original)
+    assert cfg.payload is not original
+    assert cfg.payload.copies == 1
+    assert cfg.callback(9) == 3
+
+
 def test_config_double_inheritance():
     """Tests that inheritance works properly when inheriting twice."""
     # check variables
@@ -1195,6 +1226,29 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
         validate(cfg)
     assert "node.children.left[1]" in str(error.value)
     assert "node.children.right[1]" not in str(error.value)
+
+
+def test_config_graph_preserves_aliases_and_cycles_across_selections():
+    """Equal values with different sharing must not reuse a validation result."""
+    branch = object()
+    shared = []
+    options = {"shared": [shared, shared], "distinct": [[], []], "same": [[], []]}
+    root = {"values": branch}
+    root["back"] = root
+    graph = ConfigGraph(root, lambda node: options if node is branch else None)
+
+    def select(name):
+        return graph.select(lambda node, path, fields: fields[name])
+
+    key, choices = select("shared")
+    assert key != select("distinct")[0] == select("same")[0]
+    first = graph.materialize(choices)
+    second = graph.materialize(choices)
+    first["values"][0].append(1)
+    assert first["back"] is first
+    assert first["values"][1] == [1]
+    assert second["values"] == [[], []]
+    assert shared == []
 
 
 def test_validation_does_not_expand_aliases_of_complete_subgraphs():

@@ -9,7 +9,6 @@ import os
 from typing import TYPE_CHECKING
 
 import torch
-from torchvision.utils import save_image
 
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
@@ -81,6 +80,8 @@ def image(
         images = normalize_camera_image(images, data_type)
 
     if save_image_to_file:
+        from torchvision.utils import save_image
+
         dir_path, _ = os.path.split(image_path)
         if dir_path:
             os.makedirs(dir_path, exist_ok=True)

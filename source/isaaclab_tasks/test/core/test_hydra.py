@@ -586,6 +586,13 @@ def test_root_presetcfg_global_preset():
 # =============================================================================
 
 
+def test_chained_presets_keep_all_names_at_the_same_path():
+    """Both the outer and inner selector can be reached through a global override."""
+    cfg = {"mode": preset(default=preset(default=1, inner=2), outer=3)}
+    assert set(collect_presets(cfg)["mode"]) == {"default", "inner", "outer"}
+    assert resolve_presets(cfg, selected=["inner"]) == {"mode": 2}
+
+
 def test_collect_nested_presetcfg():
     """PresetCfg inside another PresetCfg's alternatives is discovered."""
     presets = collect_presets(NestedPresetEnvCfg())
