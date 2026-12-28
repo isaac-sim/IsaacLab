@@ -10,7 +10,6 @@ import warnings
 import warp as wp
 
 wp.config.quiet = True
-wp.init()
 
 from ..module import lazy_export
 

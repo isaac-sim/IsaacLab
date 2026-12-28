@@ -5,6 +5,8 @@
 
 """Tests for the ProxyArray class."""
 
+import subprocess
+import sys
 import warnings
 
 import pytest
@@ -17,6 +19,18 @@ pytestmark = pytest.mark.unit
 
 wp.config.quiet = True
 wp.init()
+
+
+def test_import_does_not_initialize_warp():
+    """Task configuration modules can import Warp utilities before launch selects a device."""
+    code = """
+from unittest.mock import patch
+import warp as wp
+
+with patch.object(wp, "init", side_effect=AssertionError("unexpected Warp initialization")):
+    from isaaclab.utils.warp import ProxyArray
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @pytest.fixture(params=test_devices())
