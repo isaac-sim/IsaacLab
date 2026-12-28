@@ -275,7 +275,7 @@ Visualizer Overview
 
       **RTX rendering**
 
-      The **Renderer** selector under **Rendering Mode** at the top of the Camera section switches the main view to
+      The **Renderer** selector under **Rendering Mode** in the Camera section switches the main view to
       the OVRTX path tracer for photorealistic rendering. It is available when the scene has the OVRTX viewer camera,
       which is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
       ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed); without it

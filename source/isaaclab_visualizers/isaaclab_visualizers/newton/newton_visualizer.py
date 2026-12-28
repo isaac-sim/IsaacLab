@@ -1163,7 +1163,7 @@ class NewtonVisualizerBase(BaseVisualizer):
     rtx_rendering: bool = False
     sensor_view_selected: bool = False
     _sensor_ui_callbacks: tuple[Callable[[Any, Camera], None], ...] = ()
-    """Callbacks that draw a scene sensor's own controls in the Camera Properties section; see
+    """Callbacks that draw a scene sensor's own controls in the Camera card's Settings part; see
     :meth:`register_sensor_ui_callback`."""
 
     _track_env_only = False
@@ -1353,11 +1353,14 @@ class NewtonVisualizerBase(BaseVisualizer):
         hud_note(imgui, "Launch with --viz newton_rtx for RTX.")
 
     def _draw_streaming_view_controls(self, imgui) -> None:
-        """Choose the rendering mode, then one declared display source without reading the other sensors."""
-        if not self._borrowing_view:
-            imgui.separator_text("Rendering Mode")
-            self._draw_renderer_controls(imgui)
-        self._draw_camera_controls(imgui)
+        """Draw the Camera card: the source, then the rendering mode, then the settings of the chosen camera."""
+        if self._borrowing_view:  # an off-screen capture swapped the view; the window controls must not act on it
+            return
+        self._draw_camera_source(imgui)
+        imgui.separator_text("Rendering Mode")
+        self._draw_renderer_controls(imgui)
+        imgui.separator_text("Settings")
+        self._draw_camera_settings(imgui)
 
     def _draw_renderer_controls(self, imgui) -> None:
         """Choose the renderer and its appearance."""
@@ -1397,10 +1400,8 @@ class NewtonVisualizerBase(BaseVisualizer):
             self._draw_rtx_unavailable(imgui)
         self._draw_appearance(imgui)
 
-    def _draw_camera_controls(self, imgui) -> None:
-        """Choose the camera source and show the lens, tracking and sensor controls."""
-        if self._borrowing_view:
-            return
+    def _draw_camera_source(self, imgui) -> None:
+        """Choose which declared source the window displays."""
         rtx_index = getattr(self, "rtx_view_index", None)
         # The OVRTX camera is chosen with the Renderer toggle, so the list holds only the other sources.
         indices = sorted(
@@ -1429,7 +1430,9 @@ class NewtonVisualizerBase(BaseVisualizer):
             self._choose_camera_source(indices[chosen])
         if imgui.is_item_hovered():
             imgui.set_tooltip(labels[position])
-        imgui.separator_text("Camera Properties")
+
+    def _draw_camera_settings(self, imgui) -> None:
+        """Show the lens and speed, then the tracking camera or sensor controls, then the camera's current pose."""
         self._draw_focal_length(imgui)
         self._draw_camera_speed(imgui)
         follower = self._followers.get(self._pose_source_view())
@@ -1443,11 +1446,13 @@ class NewtonVisualizerBase(BaseVisualizer):
         self._draw_camera_info(imgui)
 
     def _draw_camera_info(self, imgui) -> None:
-        """Draw the navigation camera's position, field of view, and orientation."""
+        """Draw the navigation camera's position, field of view, and orientation in a collapsed, read-only group."""
         camera = getattr(self._viewer, "camera", None)
         if camera is None or self.sensor_view_selected:  # A sensor draws its own image, not this camera's view.
             return
-        imgui.separator()
+        imgui.set_next_item_open(False, imgui.Cond_.appearing)
+        if not imgui.tree_node("Current Pose###camera_pose"):
+            return
         pos = camera.pos
         imgui.text_disabled(f"Position: ({pos[0]:.2f}, {pos[1]:.2f}, {pos[2]:.2f})")
         hover_tooltip(imgui, "World position of the camera [m]")
@@ -1455,6 +1460,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         hover_tooltip(imgui, "Look direction: pitch up or down, yaw around the vertical axis")
         imgui.text_disabled(f"FOV: {camera.fov:.1f} deg")
         hover_tooltip(imgui, "Vertical field of view; the Focal Length slider changes it")
+        imgui.tree_pop()
 
     def _rtx_appearance_controller(self) -> RtxAppearance | None:
         """Create the OVRTX appearance controller on first use.
@@ -1644,7 +1650,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         return 1 if self._is_tracking_view(view) else 0
 
     def register_sensor_ui_callback(self, callback: Callable[[Any, Camera], None]) -> None:
-        """Draw a scene sensor's own controls in the Camera Properties section, below the Camera Source selector.
+        """Draw a scene sensor's own controls in the Camera card's Settings part, below the Camera Source selector.
 
         While a scene sensor is the camera source, ``callback`` is invoked every UI frame with the ``imgui`` module and
         that sensor, after the section's channel and environment controls. It draws only for the sensors it handles.
