@@ -49,14 +49,15 @@ if not _MISSING_MODULES:
         OVRTXRendererCfg,
         RtxRenderMode,
         RtxRenderSettingsCfg,
+        ovrtx_backend,
         ovrtx_compat,
     )
     from isaaclab_ov.renderers import ovrtx_renderer as ovrtx_renderer_module  # noqa: E402
+    from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
     from isaaclab_ov.renderers.ovrtx_renderer import (  # noqa: E402
         _DISABLE_LINUX_CUDA_CPU_SYNC_ENV,
         _MAX_CAMERAS_PER_RENDER_PRODUCT_ENV,
         _MAX_LIDARS_PER_RENDER_PRODUCT_ENV,
-        OVRTXBackend,
         OVRTXCameraRenderData,
         OVRTXRenderer,
         _AsyncWriteBuffers,
@@ -226,10 +227,11 @@ def _simulation_registry(monkeypatch):
 def test_ovrtx_backend_limits_the_terminal_before_the_renderer_starts(monkeypatch, log_to_terminal):
     """OVRTX reads its terminal level once, when its first renderer starts, so the backend sets it before the start."""
     calls = []
-    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda config: calls.append("redirect"))
-    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda config: calls.append)
-    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", lambda config: calls.append("start"))
+    monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+    monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda config: calls.append("redirect"))
+    monkeypatch.setattr(ovrtx_backend, "acquire_settings_applier", lambda config: calls.append)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda config: calls.append("start"))
     cfg = OVRTXBackendCfg(log_to_terminal=log_to_terminal, use_ovstage=True, read_gpu_transforms=True, device="cpu")
 
     OVRTXBackend(cfg)
@@ -261,7 +263,8 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
 
     monkeypatch.setenv("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1")
     # Recorded configurations must not become the process's retained native configuration for later tests.
-    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+    monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
     config_kwargs: dict[str, object] = {}
     destroyed, redirected, stage_releases = [], [], []
     dependency = tmp_path / "bin/plugins/libosdCPU.so.3.6.0"
@@ -272,18 +275,18 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setattr(ctypes, "CDLL", lambda path: loaded.append(path))
     # Cache redirection can load the SDK too; isolate it with the other native entry points.
     monkeypatch.setenv("OVRTX_SHADER_CACHE_PATH", str(tmp_path / "shader-cache"))
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", redirected.append)
-    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda config: lambda setting: True)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", redirected.append)
+    monkeypatch.setattr(ovrtx_backend, "acquire_settings_applier", lambda config: lambda setting: True)
 
-    class RecordingRendererConfig(ovrtx_renderer_module.RendererConfig):
+    class RecordingRendererConfig(ovrtx_backend.RendererConfig):
         def __init__(self, **kwargs):
             assert loaded, "The renderer must load its native dependencies without viewer setup."
             config_kwargs.update(kwargs)
             super().__init__(**kwargs)
 
-    monkeypatch.setattr(ovrtx_renderer_module, "RendererConfig", RecordingRendererConfig)
+    monkeypatch.setattr(ovrtx_backend, "RendererConfig", RecordingRendererConfig)
     monkeypatch.setattr(
-        ovrtx_renderer_module, "Renderer", lambda cfg: types.SimpleNamespace(destroy=lambda: destroyed.append(cfg))
+        ovrtx_backend, "Renderer", lambda cfg: types.SimpleNamespace(destroy=lambda: destroyed.append(cfg))
     )
     SimulationContext.instance().device = "cuda:1" if use_ovstage else "cpu"
     devices = {
@@ -353,7 +356,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     # including when simulation tensors originate on the CPU.
     assert config_kwargs["read_gpu_transforms"] is True
     assert config_kwargs["suppress_deprecation_warnings"] is True
-    assert config_kwargs["texture_streaming_mode"] is ovrtx_renderer_module.TextureStreamingMode.SYNCHRONOUS
+    assert config_kwargs["texture_streaming_mode"] is ovrtx_backend.TextureStreamingMode.SYNCHRONOUS
     # The scene camera's mode reaches native startup on every route.
     assert config_kwargs["enable_minimal"] is True
     assert config_kwargs["enable_realtimepathtracing"] is (not minimal_only)
@@ -415,10 +418,11 @@ def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
         events.append(("create", native_cfg))
         return types.SimpleNamespace(destroy=lambda: events.append(("destroy", native_cfg)))
 
-    monkeypatch.setattr(ovrtx_renderer_module, "_started_native_cfg", None)
-    monkeypatch.setattr(ovrtx_renderer_module, "Renderer", create)
-    monkeypatch.setattr(ovrtx_renderer_module, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
-    monkeypatch.setattr(ovrtx_renderer_module, "acquire_settings_applier", lambda cfg: lambda setting: True)
+    monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+    monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", create)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda cfg: events.append(("redirect", cfg)))
+    monkeypatch.setattr(ovrtx_backend, "acquire_settings_applier", lambda cfg: lambda setting: True)
     all_modes = OVRTXBackendCfg(use_ovstage=False, read_gpu_transforms=True, device="cpu")
     minimal = replace(all_modes, minimal_only=True)
 

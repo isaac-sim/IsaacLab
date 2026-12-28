@@ -33,16 +33,16 @@ from isaaclab_ov.cloner import ovstage_replicate
 from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_launch import rendering_gpus
-from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string
+from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string, environment_sensor_paths, object_scales
 from isaaclab_ov.stage import (
     OvstageBackendCfg,
+    bind_world_space,
     export_stage_to_string,
     points_tensor_from_warp,
-    xform_tensor_from_numpy,
     xform_tensor_from_warp,
 )
 
-from pxr import Gf, Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd
 
 from isaaclab.renderers import BaseRenderer
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
@@ -54,15 +54,13 @@ from .ovxr_cfg import OvxrRendererCfg
 from .ovxr_gpu_publication import _GeometryPublicationBuffers
 from .ovxr_scene import (
     _camera_transforms_kernel,
-    _OvxrEngineCfg,
     _OvxrMarkers,
     _OvxrPanelRenderData,
     _OvxrVisualMaterialWriter,
-    _remove_usd_reference,
-    _resolve_env_light_partitions,
 )
 
 if TYPE_CHECKING:
+    from isaaclab_ov.renderers import ovrtx_backend
     from isaaclab_ov.stage import OvstageBackend
     from ovrtx import Renderer
     from ovstage import Stage as OvStage
@@ -70,12 +68,9 @@ if TYPE_CHECKING:
     from isaaclab.renderers.base_renderer import VisualMaterialBatch
     from isaaclab.utils.warp import ProxyArray
 
-    from .ovxr_scene import _OvxrEngine
-
 logger = logging.getLogger(__name__)
 
 _NO_PHYSICS_STEP_ID = object()
-_GPU_CAMERA_TRANSFORMS_ATTRIBUTE = "omni:rtx:scene:hydra:readGPUCameraTransformsFromFabricInRenderDelegate"
 
 
 class _OvxrLeaseState(Enum):
@@ -498,7 +493,17 @@ class _OvxrLeaseController:
         renderer._reject_ordinary_ovrtx_renderers()
         sim = renderer._sim
         scene = sim.get_or_create_backend(OvstageBackendCfg(scene_key=renderer.cfg))
-        renderer.backend = sim.get_or_create_backend(_OvxrEngineCfg(scene_key=renderer.cfg, device=sim.device))
+        renderer.backend = sim.get_or_create_backend(
+            OVRTXBackendCfg(
+                scene_key=renderer.cfg,
+                device=sim.device,
+                use_ovstage=True,
+                read_gpu_transforms=True,
+                log_level=renderer.cfg.log_level,
+                log_file_path=renderer.cfg.log_file_path,
+                log_to_terminal=True,
+            )
+        )
         renderer.scene = scene
         self._created_pair = True
 
@@ -979,7 +984,7 @@ class OvxrRenderer(BaseRenderer):
         self._visual_material_writer_ref: weakref.ReferenceType[_OvxrVisualMaterialWriter] | None = None
         self.scene: OvstageBackend | None = None
         """The renderer's own OVStage, registered with the simulation when the lease creates the pair."""
-        self.backend: _OvxrEngine | None = None
+        self.backend: ovrtx_backend.OVRTXBackend | None = None
         """Native engine that attaches to :attr:`scene`, registered with the simulation after it."""
         self._object_xform_binding: ovstage.Query | None = None
         self._geometry_points_binding: ovstage.Query | None = None
@@ -1038,7 +1043,9 @@ class OvxrRenderer(BaseRenderer):
         """
         if self.cfg.active_cuda_gpus is None or self.cfg.active_cuda_gpus == rendering_gpus(self._device):
             return
-        if self._sim.get_backends(OVRTXBackendCfg) or self._sim.get_backends(OVRTXRendererCfg):
+        if self._sim.get_backends(OVRTXRendererCfg) or any(
+            not isinstance(b.cfg.scene_key, OvxrRendererCfg) for b in self._sim.get_backends(OVRTXBackendCfg)
+        ):
             raise ValueError(
                 "An ordinary OVRTX camera cannot share a simulation with an OVXR session that renders on other"
                 f" GPUs: active_cuda_gpus={self.cfg.active_cuda_gpus!r}, simulation device {self._device!r}."
@@ -1172,132 +1179,32 @@ class OvxrRenderer(BaseRenderer):
         scene = self.scene
         logger.info("Preparing the OVXR Stage...")
         env_paths = scene.clone_env_paths
-        light_partitions = _resolve_env_light_partitions(stage, env_paths, copies=scene.clone_copies)
         usd = export_stage_to_string(
             stage, env_paths, source_paths=tuple(source for source, _ in scene.clone_copies),
             keep_env_roots=False, env_paths=scene.population_env_paths, preserve_references=True,
         )  # fmt: skip
         self._panels.populate(usd)
-        partition_writes = (
-            (env_paths, "primvars:omni:scenePartition", [f"env_{i}" for i in range(len(env_paths))]),
-            (list(light_partitions), "omni:scenePartition", list(light_partitions.values())),
-        )
-        for paths, attribute_name, tokens in partition_writes:
-            if not paths:
-                continue
-            with scene.query(paths) as query:
-                scene.stage.write_attribute(
-                    query, attribute_name, ordinal=scene.ordinal,
-                    tensors=np.array([scene.paths.intern_token(token).raw_id for token in tokens], dtype=np.uint64),
-                    is_array=False, semantic=ovstage.AttributeSemantic.TOKEN_ID,
-                ).wait()  # fmt: skip
-        self._setup_xform_bindings(stage)
-        self._setup_geometry_bindings()
-        # OVRTX 0.7's GPU camera cache mixes tiled views and misses pose updates. Disable only camera
-        # reads before attaching the OVStage, retaining GPU instance transforms for large articulated scenes.
-        settings_path = str(stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings")
-        with scene.query([settings_path]) as query:
-            scene.stage.write_attribute(
-                query, _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, ordinal=scene.ordinal,
-                tensors=np.array([False], dtype=np.bool_), is_array=False,
-            ).wait()  # fmt: skip
-        scene.commit()
-        if not self.backend.attached:
-            self.backend.renderer.attach_ovstage(scene.stage)
-            self.backend.attached = True
-            scene.resources.callback(self.backend.detach)
+        self.backend.partition_scene(stage, scene)
+        paths = self._sdp.backend.transform_paths
+        if paths:
+            self._object_scales = object_scales(stage, scene.clone_copies, paths, self._device)
+            self._object_xform_binding = bind_world_space(scene, self._bindings, paths)
+        self._geometry_paths = list(self._sdp.get_geometry_points())
+        if self._geometry_paths:
+            self._geometry_points_binding = bind_world_space(scene, self._bindings, self._geometry_paths, points=True)
+        self.backend.attach(stage, scene)
         scene.resources.callback(self._sim.render_context.reset_stage_prepare_flag)
         scene.resources.callback(self.close)
         self._initialized_scene = True
 
-    def _setup_xform_bindings(self, stage: Usd.Stage) -> None:
-        """Bind SDP body paths and preserve their authored scales when writing world poses."""
-        object_paths = self._sdp.backend.transform_paths
-        if not object_paths:
-            return
-        # SDP poses omit scale. Include native copies that do not exist on the authored USD stage.
-        scales_by_path = {}
-        xform_cache = UsdGeom.XformCache()
-        for root, targets in self.scene.clone_copies:
-            for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
-                if not prim.IsA(UsdGeom.Xformable):
-                    continue
-                scale = tuple(map(float, Gf.Transform(xform_cache.GetLocalToWorldTransform(prim)).GetScale()))
-                if not all(math.isclose(axis, 1.0, rel_tol=1e-6, abs_tol=1e-6) for axis in scale):
-                    path = str(prim.GetPath())
-                    scales_by_path[path] = scale
-                    scales_by_path.update((target + path[len(root) :], scale) for target in targets)
-        self._object_scales = None
-        # No override lets renderers share SDP's publication instead of multiplying by ones.
-        if any(path in scales_by_path for path in object_paths):
-            scales = [scales_by_path.get(path, (1.0, 1.0, 1.0)) for path in object_paths]
-            self._object_scales = wp.array(scales, dtype=wp.vec3f, device=self._device)
-        self._object_xform_binding = self._bindings.enter_context(self.scene.query(object_paths))
-        self.scene.stage.write_attribute(
-            self._object_xform_binding,
-            "omni:resetXformStack",
-            ordinal=self.scene.ordinal,
-            tensors=np.ones(len(object_paths), dtype=np.bool_),
-            is_array=False,
-        ).wait()
-
-    def _setup_geometry_bindings(self) -> None:
-        """Bind SDP's world-space point prims without applying inherited transforms again."""
-        self._geometry_paths = list(self._sdp.get_geometry_points())
-        if not self._geometry_paths:
-            return
-        prim_count = len(self._geometry_paths)
-        self._geometry_points_binding = self._bindings.enter_context(self.scene.query(self._geometry_paths))
-        self.scene.stage.write_attribute(
-            self._geometry_points_binding,
-            "omni:resetXformStack",
-            ordinal=self.scene.ordinal,
-            tensors=np.ones(prim_count, dtype=np.bool_),
-            is_array=False,
-        ).wait()
-        self.scene.stage.write_attribute(
-            self._geometry_points_binding,
-            "omni:xform",
-            ordinal=self.scene.ordinal,
-            tensors=xform_tensor_from_numpy(np.tile(np.eye(4, dtype=np.float64), (prim_count, 1, 1))),
-            is_array=False,
-            semantic=ovstage.AttributeSemantic.MATRIX,
-        ).wait()
-
     def _register_panel(self, spec: SensorRenderSpec, render_data: _OvxrPanelRenderData) -> None:
         """Add a camera panel's render product and pose binding to the populated Stage on the render owner."""
         scene = self.scene
-        camera_paths = render_data.camera_paths
-        env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(scene.clone_env_paths)}
-        source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)
-        camera_partitions = []
-        if source_root is not None:
-            camera_partitions = [
-                next(env_partitions[root] for root in Sdf.Path(path).GetPrefixes() if root in env_partitions)
-                for path in camera_paths
-            ]
-        scope, product_path = render_data.render_scope_name, render_data.render_product_path
+        camera_paths, camera_partitions = environment_sensor_paths(scene.clone_env_paths, render_data.camera_paths, 1)
         usd = self._panel_product_usd(spec, render_data)
         try:
-            population = usd_population()
-            reference = population.add_usd_reference_from_string(scene.stage, usd, f"/{scope}")
-            render_data.resources.callback(_remove_usd_reference, scene, reference)
-            population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
-            with scene.query([product_path]) as query:
-                # USD references drop external camera targets; author the relationship in Fabric.
-                scene.stage.write_attribute(
-                    query, "camera", ordinal=scene.ordinal,
-                    tensors=np.array([scene.paths.intern_path(p).raw_id for p in camera_paths], dtype=np.uint64),
-                    is_array=True, semantic=ovstage.AttributeSemantic.RELATIONSHIP_PATH_ID,
-                ).wait()  # fmt: skip
-            render_data.camera_xform_binding = render_data.resources.enter_context(scene.query(camera_paths))
-            scene.stage.write_attribute(
-                render_data.camera_xform_binding,
-                "omni:resetXformStack",
-                ordinal=scene.ordinal,
-                tensors=np.full(len(camera_paths), True, dtype=np.bool_),
-                is_array=False,
-            ).wait()
+            self.backend.add_camera_products(scene, usd, render_data)
+            render_data.camera_xform_binding = bind_world_space(scene, render_data.resources, camera_paths)
             if camera_partitions:
                 scene.stage.write_attribute(
                     render_data.camera_xform_binding, "omni:scenePartition", ordinal=scene.ordinal,
@@ -1309,25 +1216,11 @@ class OvxrRenderer(BaseRenderer):
         except Exception:
             render_data.cleanup()
             raise
-        self.backend.render_products.add(product_path)
-        render_data.resources.callback(self.backend.render_products.discard, product_path)
 
     def _panel_product_usd(self, spec: SensorRenderSpec, render_data: _OvxrPanelRenderData) -> str:
-        """Build a panel's render product, pinned to the simulation GPU when that GPU renders.
-
-        A CPU simulation, or rendering GPUs that exclude the simulation GPU, leave the product's GPU choice
-        to OVRTX, which would otherwise skip a product request for a GPU outside the rendering set on every
-        frame.
-        """
-        device_id = self._warp_device.ordinal if self._warp_device.is_cuda else 0
-        usd = build_render_product_as_string(spec, render_data, device_id=device_id)
-        if self._warp_device.is_cuda and self._geometry_publication_device() is None:
-            return usd
-        # The device index above is removed with the product's only device pin.
-        usd, removed = re.subn(r"^[ \t]*uint\[\] deviceIds = \[[^\]\n]*\]\n", "", usd, flags=re.MULTILINE)
-        if removed != 1:
-            raise RuntimeError(f"Expected one deviceIds line in the camera panel's render product; found {removed}")
-        return usd
+        """Pin a panel only when the simulation GPU participates in rendering."""
+        pin = self._warp_device.is_cuda and self._geometry_publication_device() is None
+        return build_render_product_as_string(spec, render_data, device_id=self._warp_device.ordinal if pin else None)
 
     # Scene writes for the session's publisher, at the ordinal it reserved.
 

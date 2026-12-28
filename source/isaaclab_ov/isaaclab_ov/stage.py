@@ -86,6 +86,42 @@ def create_ovstage(name: str) -> ovstage.Stage:
     return ovstage.Stage(name, config=config)
 
 
+def add_usd_reference(scene: OvstageBackend, resources: contextlib.ExitStack, usd: str, path: str) -> None:
+    """Publish a private reference and release it at the stage's then-current ordinal."""
+    population = _ovstage_compat.usd_population()
+    reference = population.add_usd_reference_from_string(scene.stage, usd, path)
+
+    @resources.callback
+    def remove():
+        population.remove_usd(scene.stage, reference)
+        population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+
+    population.apply_usd_changes(scene.stage, ordinal=scene.ordinal)
+
+
+def bind_world_space(scene: OvstageBackend, resources: contextlib.ExitStack, paths: Sequence[str], *, points=False):
+    """Bind world-space data without applying inherited transforms or a point mesh's local transform."""
+    query = resources.enter_context(scene.query(paths))
+    scene.stage.write_attribute(
+        query,
+        "omni:resetXformStack",
+        ordinal=scene.ordinal,
+        tensors=np.ones(len(paths), dtype=np.bool_),
+        is_array=False,
+    ).wait()
+    if points:
+        identity = np.tile(np.eye(4, dtype=np.float64), (len(paths), 1, 1))
+        scene.stage.write_attribute(
+            query,
+            "omni:xform",
+            ordinal=scene.ordinal,
+            tensors=xform_tensor_from_numpy(identity),
+            is_array=False,
+            semantic=ovstage.AttributeSemantic.MATRIX,
+        ).wait()
+    return query
+
+
 def xform_tensor_from_numpy(xforms: np.ndarray) -> ovstage.DLTensor:
     """Wrap a ``(N, 4, 4)`` float64 host array as a 16-lane DLTensor for ``omni:xform`` writes.
 
