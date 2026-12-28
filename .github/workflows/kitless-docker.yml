@@ -218,7 +218,8 @@ jobs:
     name: Docker Dependency Licenses Check
     runs-on: [self-hosted, gpu]
     timeout-minutes: 30
-    needs: [changes]
+    # Wait for the build so this job pulls the image instead of building it a second time.
+    needs: [changes, build-kitless]
     if: needs.changes.outputs.run_kitless_tests == 'true'
 
     steps:
