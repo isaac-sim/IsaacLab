@@ -693,13 +693,13 @@ class NewtonViewerGL(ViewerGL):
         return self.gui is not None and self.gui.workspace_enabled
 
     def _install_workspace_layout(self, ws) -> None:
-        """Rearrange Newton's workspace panes.
+        """Put the whole workspace in one right-hand panel with three tabs.
 
-        Left pane: Controls (selected first) and Live Plots. Right pane: Scene on top, Properties below. This matches
-        the Isaac Sim viewer's layout. The Environment and Solver tabs are not shown. Newton hard-codes the panes (the
-        explorer on the left and the inspector on the right), so this swaps in replacements built from Newton's own
-        panel methods and puts the tabbed controls in the left slot and the scene tree in the right one. It also
-        keeps the docked Plots window closed.
+        **Controls** (selected first) holds the Isaac Lab cards, **Scene** the scene tree with Properties below it, and
+        **Live Plots** the plots. The left pane is hidden, which gives the viewport its width. Newton's Environment and
+        Solver tabs are not shown. Selecting an object in the viewport switches to **Scene** so its Properties show.
+        Newton draws the right pane with its ``_inspector``, so this replaces that with a panel built from Newton's own
+        panel methods. It also keeps the docked Plots window closed.
         """
         if getattr(ws, "_isaaclab_layout", False):
             return
@@ -718,21 +718,20 @@ class NewtonViewerGL(ViewerGL):
         dockspace, widgets, plot_logger = ws.dockspace, ws.widgets, ws.viewer._plot_logger
         explorer, dock_draw = ws._explorer, dockspace.draw
 
-        def draw_explorer():
+        def draw_scene():
             imgui = ws.gui.ui.imgui
             height = imgui.get_content_region_avail().y
-            if imgui.begin_child("##explorer_scene", imgui.ImVec2(0, height * 0.55)):
+            if imgui.begin_child("##panel_scene", imgui.ImVec2(0, height * 0.55)):
                 explorer()
             imgui.end_child()
-            if imgui.begin_child("##explorer_properties", imgui.ImVec2(0, 0)):
-                ws._focus_properties = False
+            if imgui.begin_child("##panel_properties", imgui.ImVec2(0, 0)):
                 imgui.separator_text("Properties")
                 ws._properties()
             imgui.end_child()
 
-        def draw_inspector():
+        def draw_panel():
             imgui = ws.gui.ui.imgui
-            if not imgui.begin_tab_bar("##inspector_tabs"):
+            if not imgui.begin_tab_bar("##panel_tabs"):
                 return
             callbacks = ws._custom_callbacks()
             focus = bool(callbacks) and not ws._custom_tab_shown
@@ -746,6 +745,12 @@ class NewtonViewerGL(ViewerGL):
                     callback(imgui)
                 imgui.end_disabled()
                 imgui.end_tab_item()
+            # A pick in the viewport (or a jump from elsewhere) raises this flag; show the object's Properties.
+            show_scene = imgui.TabItemFlags_.set_selected if getattr(ws, "_focus_properties", False) else 0
+            if widgets.tab_item("Scene", flags=show_scene)[0]:
+                ws._focus_properties = False
+                draw_scene()
+                imgui.end_tab_item()
             if (plot_logger._scalar_buffers or plot_logger._array_buffers) and widgets.tab_item("Live Plots")[0]:
                 ws.gui.ui.draw_section("Plots", lambda: self._draw_workspace_plots(imgui))
                 imgui.end_tab_item()
@@ -755,9 +760,8 @@ class NewtonViewerGL(ViewerGL):
             dockspace._open[dockspace.plots_name] = False
             return dock_draw(rect)
 
-        # Newton draws ``_explorer`` on the left and ``_inspector`` on the right, so the two are swapped.
-        ws._explorer = draw_inspector
-        ws._inspector = draw_explorer
+        ws._inspector = draw_panel
+        ws.show_left = False
         dockspace.draw = draw_dockspace
 
     def _plot_signals(self, imgui, plot_id: str, title: str, signals: list[tuple[str, str]], y_label: str) -> None:
