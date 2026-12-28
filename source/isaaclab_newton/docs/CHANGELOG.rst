@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+28.0.1 (2026-12-25)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Resolved repeated articulation link names by their asset-relative paths during cross-backend ordering.
+
+
 28.0.0 (2026-12-24)
 ~~~~~~~~~~~~~~~~~~~
 
