@@ -1353,11 +1353,11 @@ class NewtonVisualizerBase(BaseVisualizer):
         hud_note(imgui, "Launch with --viz newton_rtx for RTX.")
 
     def _draw_streaming_view_controls(self, imgui) -> None:
-        """Choose one declared display source without reading the other sensors, then the renderer."""
-        self._draw_camera_controls(imgui)
+        """Choose the rendering mode, then one declared display source without reading the other sensors."""
         if not self._borrowing_view:
-            imgui.separator_text("Renderer")
+            imgui.separator_text("Rendering Mode")
             self._draw_renderer_controls(imgui)
+        self._draw_camera_controls(imgui)
 
     def _draw_renderer_controls(self, imgui) -> None:
         """Choose the renderer and its appearance."""
