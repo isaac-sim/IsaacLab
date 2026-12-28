@@ -204,21 +204,11 @@ class OvxrSessionBootstrap:
         self._lease.validate_live()
         import ovstage
 
-        from .ovxr_scene import _resolve_env_light_partitions
-
         renderer = self._sim.get_or_create_backend(self._renderer_cfg)
         scene = renderer.scene
         usd_stage = self._sim.stage
-        light_paths = list(_resolve_env_light_partitions(usd_stage, scene.clone_env_paths, copies=scene.clone_copies))
         settings_path = str(usd_stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings")
-        # OVStage TOKEN_ID uses zero for the empty token (common, unpartitioned geometry).
         writes = [
-            (
-                scene.clone_env_paths,
-                "primvars:omni:scenePartition",
-                np.zeros(len(scene.clone_env_paths), dtype=np.uint64),
-            ),
-            (light_paths, "omni:scenePartition", np.zeros(len(light_paths), dtype=np.uint64)),
             (
                 camera_paths,
                 "omni:scenePartition",

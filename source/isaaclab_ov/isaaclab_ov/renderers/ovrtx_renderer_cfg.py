@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import tempfile
 import warnings
-from dataclasses import MISSING
+from dataclasses import MISSING, field
 from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -20,7 +20,8 @@ from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
-    from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
+    from .ovrtx_backend import OVRTXBackend
+    from .ovrtx_renderer import OVRTXRenderer
 
 
 class RtxRenderMode(StrEnum):
@@ -163,8 +164,8 @@ def resolve_rtx_render_mode(render_settings: RtxRenderSettingsCfg, data_types: l
 class OVRTXBackendCfg(BackendCfg):
     """Native engine settings and the configuration identifying its scene resource."""
 
-    class_type: type[OVRTXBackend] | str = "{DIR}.ovrtx_renderer:OVRTXBackend"
-    scene_key: OVRTXRendererCfg | None = None
+    class_type: type[OVRTXBackend] | str = "{DIR}.ovrtx_backend:OVRTXBackend"
+    scene_key: OVRTXBaseRendererCfg | None = field(default=None, metadata={"copy": False})
     """None shares the simulation scene; standalone renderers retain their own scene policy."""
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
     """Native renderer log destination."""
