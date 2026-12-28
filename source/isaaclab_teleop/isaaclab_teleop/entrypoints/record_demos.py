@@ -963,7 +963,7 @@ def _record_ovxr_demos(
             camera_feeds=selected_cameras,
         )
         try:
-            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+            env = gym.make(args_cli.task, cfg=env_cfg, sim=presentation.session.simulation_context).unwrapped
         except Exception:
             # Cleanup below keeps this error; the command must not report success.
             logger.exception("Failed to create environment")

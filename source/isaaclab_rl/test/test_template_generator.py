@@ -253,8 +253,6 @@ def test_generated_manager_amp_environment_preserves_terminal_observations(tmp_p
         extras={},
         step_dt=0.1,
         physics_dt=0.1,
-        render_enabled=False,
-        has_rtx_sensors=False,
         video_recorders=[],
         _physics_handles_actions=True,
         _physics_handles_decimation=True,

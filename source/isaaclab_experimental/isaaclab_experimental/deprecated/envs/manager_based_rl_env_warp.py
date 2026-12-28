@@ -341,11 +341,6 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             ):
                 self._reset_idx(env_ids=reset_env_ids, env_mask=self.reset_mask_wp)
 
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
-
         # -- update command
         self.command_manager.compute(dt=float(self.step_dt))
 

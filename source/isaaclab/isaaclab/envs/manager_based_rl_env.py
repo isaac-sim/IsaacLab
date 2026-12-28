@@ -65,13 +65,21 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     cfg: ManagerBasedRLEnvCfg
     """Configuration for the environment."""
 
-    def __init__(self, cfg: ManagerBasedRLEnvCfg, render_mode: str | None = None, **kwargs):
+    def __init__(
+        self,
+        cfg: ManagerBasedRLEnvCfg,
+        render_mode: str | None = None,
+        *,
+        sim: SimulationContext | None = None,
+        **kwargs,
+    ):
         """Initialize the environment.
 
         Args:
             cfg: The configuration for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
+            sim: Optional active simulation context prepared with ``cfg.sim``.
         """
         # -- counter for curriculum
         self.common_step_counter = 0
@@ -89,7 +97,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- set the framerate of the gym video recorder wrapper so that the playback speed of the
         #    produced video matches the simulation
         self.metadata = {**self.metadata, "render_fps": 1 / self.step_dt}
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
         if self.cfg.step_fn is not None:
             self.step = MethodType(self.cfg.step_fn, self)
             # A custom step owns resets; the default step's Gym metadata no longer applies.
@@ -211,9 +218,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
                 self.action_manager.apply_action()
                 self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            # render_enabled=False skips Kit (camera/GUI); standalone visualizers still update
             if self._sim_step_counter % self.cfg.sim.render_interval == 0 and needs_visualization_step:
-                self.sim.step_visualization(skip_app_pumping=not self.render_enabled)
+                self.sim.step_visualization()
             self.scene.update(dt=self.physics_dt * steps_per_call)
 
         # post-step:
@@ -236,9 +242,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         if len(reset_env_ids) > 0:
             self._reset_idx(reset_env_ids)
             self.sim.forward()
-            if self.render_enabled and needs_visualization_step and self.has_rtx_sensors:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
 
         self.command_manager.compute(dt=self.step_dt)
         if "interval" in self.event_manager.active_terms:

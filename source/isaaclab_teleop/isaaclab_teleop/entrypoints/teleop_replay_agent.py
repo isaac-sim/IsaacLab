@@ -1098,30 +1098,16 @@ def _prepare_env_cfg(
     return env_cfg, success_term, selected_cameras
 
 
-def _reset_replay_environment(env: gym.Env, *, hard_sim_reset: bool) -> None:
-    """Reset replay-owned environment state in backend-safe order."""
-    if hard_sim_reset:
-        env.sim.reset()
-    env.reset()
-
-
 def _handle_reset(env: gym.Env, teleop_interface: "IsaacTeleopDevice") -> None:
     """Run the full env+teleop reset cycle used by ``record_demos.py``.
 
-    Mirrors :func:`isaaclab_teleop.entrypoints.record_demos.handle_reset` (sans the
-    instruction-display update, which the headless replay agent doesn't
-    own). ``env.sim.reset()`` does the hard physics reinit that keeps Pink
-    IK seeded against fresh articulation views; see the initial-reset note
-    in :func:`main`.
-    With ``hard_sim_reset=False`` (Newton or OvPhysX), the hard reinit is skipped
-    so the solver and any stage leased to the XR worker stay alive.
     A recorded RESET has already been processed by the control channel, so
     :meth:`~isaaclab_teleop.IsaacTeleopDevice.reset` cannot reset retargeters here.
     :meth:`~isaaclab_teleop.IsaacTeleopDevice.notify_reset` does, and withholds
     actions computed before the environment reset, as in the live agent.
     """
     print("Resetting environment...")
-    _reset_replay_environment(env, hard_sim_reset=hard_sim_reset)
+    env.reset()
     teleop_interface.reset()
     teleop_interface.notify_reset()
 
@@ -1342,18 +1328,8 @@ def _run_single_replay(  # noqa: C901
             env.sim.step_visualization = _orig_sim_render
 
     with _patched_sim_render(), teleop_interface:
-        # Mirror the reset sequence used by ``record_demos.py``: ``sim.reset()``
-        # does a hard physics reinit (re-binds articulation views, plays the
-        # timeline) that ``env.reset()`` alone does not perform. Pink IK reads
-        # ``data.joint_pos.torch`` every step to seed Pinocchio's configuration
-        # and to compute ``target = curr + delta``; if the articulation view is
-        # stale, every IK call produces zero-delta arm targets while the
-        # hand-finger path (which bypasses IK) keeps tracking. See PR #5507.
-        # Kitless backends retain the constructed solver and leased stage.
-        _reset_replay_environment(
-            env,
-            hard_sim_reset=requires_hard_sim_reset(env.scene.physics_backend),
-        )
+        # Retain the constructed solver and any stage leased to the XR worker.
+        env.reset()
         teleop_interface.reset()
         # Locally started legacy captures have no recorded START message.
         if args_cli.start_on_replay:

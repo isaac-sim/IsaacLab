@@ -42,7 +42,7 @@ def recording_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepRe
             env.scene.write_data_to_sim()
         env.sim.step(visualize=False)
         if env._sim_step_counter % env.cfg.sim.render_interval == 0 and needs_visualization_step:
-            env.sim.step_visualization(skip_app_pumping=not env.render_enabled)
+            env.sim.step_visualization()
         env.scene.update(dt=env.physics_dt * steps_per_call)
 
     env.episode_length_buf += 1

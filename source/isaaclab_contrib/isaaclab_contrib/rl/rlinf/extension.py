@@ -468,7 +468,7 @@ def _final_obs_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepR
             env.scene.write_data_to_sim()
         env.sim.step(visualize=False)
         if env._sim_step_counter % env.cfg.sim.render_interval == 0 and needs_visualization_step:
-            env.sim.step_visualization(skip_app_pumping=not env.render_enabled)
+            env.sim.step_visualization()
         env.scene.update(dt=env.physics_dt * steps_per_call)
 
     env.episode_length_buf += 1
@@ -483,9 +483,6 @@ def _final_obs_step(env: ManagerBasedRLEnv, action: torch.Tensor) -> VecEnvStepR
         env.extras["final_obs"] = env.observation_manager.compute()
         env._reset_idx(env_ids)
         env.sim.forward()
-        if env.render_enabled and needs_visualization_step and env.has_rtx_sensors:
-            for _ in range(env.cfg.num_rerenders_on_reset):
-                env.sim.step_visualization()
 
     env.command_manager.compute(dt=env.step_dt)
     if "interval" in env.event_manager.active_terms:

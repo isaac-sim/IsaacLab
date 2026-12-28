@@ -30,10 +30,9 @@ def configured_step(self, action):
 def test_configured_step_owns_execution_per_environment(monkeypatch):
     """A configured step receives its environment and bypasses the default stepping pipeline."""
 
-    def initialize_base(env, cfg):
+    def initialize_base(env, cfg, *, sim=None):
         env.cfg = cfg
         env._is_closed = True
-        env.sim = SimpleNamespace(get_setting=lambda path: False)
 
     monkeypatch.setattr(ManagerBasedEnv, "__init__", initialize_base)
 

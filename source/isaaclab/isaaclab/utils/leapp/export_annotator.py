@@ -734,7 +734,7 @@ def step_for_export(env: ManagerBasedRLEnv, action: torch.Tensor):
         env._sim_step_counter += 1
         env.sim.step(visualize=False)
         if env._sim_step_counter % env.cfg.sim.render_interval == 0 and env.sim.needs_visualization_step:
-            env.sim.step_visualization(skip_app_pumping=not env.render_enabled)
+            env.sim.step_visualization()
         env.scene.update(dt=env.physics_dt)
         env.export_patcher._annotated_tensor_cache.clear()
 

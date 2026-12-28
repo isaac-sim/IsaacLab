@@ -448,11 +448,6 @@ class ManagerBasedEnv:
         # update articulation kinematics
         self.sim.forward()
 
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-            for _ in range(self.cfg.num_rerenders_on_reset):
-                self.sim.step_visualization()
-
         # compute observations
         self.obs_buf = self.observation_manager.compute(update_history=True)
 
