@@ -929,13 +929,19 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
 @pytest.mark.parametrize("num_substeps", [1, 4])
-def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(device: str, num_substeps: int) -> None:
+@pytest.mark.parametrize("permanent", [True, False])
+def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(
+    device: str, num_substeps: int, permanent: bool
+) -> None:
     """A body-frame wrench that has no moment about the center of mass leaves a spin unchanged.
 
     The two links are pulled apart along their own x axis, which is the line through both centers of mass,
     while the articulation spins about z. The pull has no net force and no moment, so the spin holds. A pull
     that kept the direction of the start of the physics step on later substeps would act across that line
     and slow the spin by about a third within the simulated second.
+
+    The instantaneous pull lasts one physics step. Anything of it that still acted on the later steps, while
+    the links turn on, would be a couple on the two links and change the spin.
     """
     spin, pull, duration = 2.0, 40.0, 1.0
     articulation_cfg = ArticulationCfg(
@@ -955,9 +961,8 @@ def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(device:
         forces = torch.zeros(1, articulation.num_bodies, 3, device=device)
         forces[:, articulation.find_bodies("Child")[0][0], 0] = pull
         forces[:, articulation.find_bodies("Root")[0][0], 0] = -pull
-        articulation.permanent_wrench_composer.set_forces_and_torques_index(
-            forces=forces, torques=torch.zeros_like(forces), is_global=False
-        )
+        composer = articulation.permanent_wrench_composer if permanent else articulation.instantaneous_wrench_composer
+        composer.set_forces_and_torques_index(forces=forces, torques=torch.zeros_like(forces), is_global=False)
         for _ in range(round(duration / sim.cfg.dt)):
             articulation.write_data_to_sim()
             sim.step()
