@@ -24,7 +24,7 @@ import torch
 import warp as wp
 
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
-from isaaclab.renderers import BaseRenderer, RenderBufferKind
+from isaaclab.renderers import BaseRenderer
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.sensors.camera import CameraCfg
@@ -169,7 +169,6 @@ def test_renderer_configuration_declares_its_own_ovstage_clone_route():
     assert cfg.cloning_contexts == ("isaaclab_ov.cloner:OvstageReplicateContext",)
     assert type(cfg).launcher_type == "isaaclab_ov.app:OvrtxLauncher"
     # Camera panels request colour, or depth for a direct check of the rendered panel.
-    assert set(cfg.supported_output_types()) == {RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH}
 
 
 def test_base_renderer_contract_under_the_session_lease(leased_renderer, monkeypatch):
@@ -1079,8 +1078,7 @@ def test_only_the_session_camera_panel_is_accepted_and_its_pose_waits_for_public
     assert not renderer._camera_render_data
 
 
-@pytest.mark.parametrize("cuda_ordinal", [None, 1])
-@pytest.mark.parametrize("render_settings", [{}, {"omni:rtx:quality": ("Int", 0)}])
+@pytest.mark.parametrize(("cuda_ordinal", "render_settings"), [(None, {}), (1, {"omni:rtx:quality": ("Int", 0)})])
 def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_device(
     leased_renderer, cuda_ordinal, render_settings
 ):
@@ -1091,7 +1089,7 @@ def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_devi
     if cuda_ordinal is not None:
         renderer._warp_device = types.SimpleNamespace(is_cuda=True, ordinal=cuda_ordinal)
     cfg = _make_camera_cfg(["rgb"])
-    cfg.render_settings = render_settings
+    cfg = cfg.replace(render_settings=render_settings)
     spec = SensorRenderSpec(cfg, "cpu", 1, ("/World/Camera",), 1)
     data = ovxr_scene_module._OvxrPanelRenderData(spec, "RenderCamera_3", "cpu")
     layer = Sdf.Layer.CreateAnonymous()

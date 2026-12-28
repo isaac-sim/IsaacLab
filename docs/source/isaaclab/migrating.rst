@@ -2631,6 +2631,10 @@ Bare physics launches no longer transfer viewer names through global settings.
 ``validate_launch`` remains available for checking a configuration without starting runtimes;
 it returns the resolved configuration objects and Kit requirements instead of a ``Scan`` object.
 
+Renderer configurations now declare ``supported_outputs`` as a class variable containing a tuple of
+``RenderBufferKind`` values. Replace ``cfg.supported_output_types()`` with ``cfg.supported_outputs``
+when checking support. Use ``renderer.supported_output_types()`` for concrete channel counts and dtypes.
+
 For the full behavior of visualizer resolution with the visualizer CLI argument and visualizer configs,
 see :ref:`visualization-common-modes`.
 
@@ -2695,6 +2699,11 @@ Core launch does not resolve presets. A list of concrete backend configs activat
 Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive the complete
 ``VisualizerCfg`` and read implementation options from ``cfg.backend``. ``launcher_type`` and
 ``cloning_contexts`` are class-level framework requirements, rather than per-instance user options.
+
+Replace the static mode setters on ``OVRTXRendererCfg`` with
+``CameraCfg(render_settings=RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL))``.
+Import ``RtxRenderSettingsCfg`` and the enums from ``isaaclab_ov.renderers``.
+Use the optional ``shading_mode`` keyword to select a Minimal shading level.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.

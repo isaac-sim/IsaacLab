@@ -11,12 +11,16 @@ from typing import Any
 
 from isaaclab.app.sim_launcher import SimulationLauncher
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
 from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 
 from ..renderers.ovrtx_compat import validate_ovrtx_installation
-from ..renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
+from ..renderers.ovrtx_renderer_cfg import (
+    OVRTXRendererCfg,
+    RtxRenderMode,
+    decode_render_settings,
+    resolve_rtx_render_mode,
+)
 
 
 class OvrtxLauncher(SimulationLauncher):
@@ -55,11 +59,11 @@ class OvrtxLauncher(SimulationLauncher):
             for cfg in configs
             if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
         ]
-        camera_modes = {
-            resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
-            for sensor in ovrtx_sensors
-            if isinstance(sensor, CameraCfg)
-        }
+        camera_modes = set()
+        for sensor in ovrtx_sensors:
+            if isinstance(sensor, CameraCfg):
+                sensor.render_settings = decode_render_settings(sensor.render_settings)
+                camera_modes.add(resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0])
         minimal_only = (
             camera_modes == {RtxRenderMode.MINIMAL}
             and all(isinstance(sensor, CameraCfg) for sensor in ovrtx_sensors)
