@@ -89,6 +89,8 @@ def main():
 
     # For each file and subsequent sub-directory
     for root, dirs, files in os.walk(args_cli.input):
+        # Mirror the input folders so that files with the same name do not overwrite each other.
+        output_dir = os.path.normpath(os.path.join(args_cli.output, os.path.relpath(root, args_cli.input)))
         # For each file
         for filename in files:
             # Check for URDF extensions
@@ -96,7 +98,7 @@ def main():
                 # URDF converter call
                 urdf_converter_cfg = UrdfConverterCfg(
                     asset_path=f"{root}/{filename}",
-                    usd_dir=f"{args_cli.output}/{filename[:-5]}",
+                    usd_dir=f"{output_dir}/{filename[:-5]}",
                     usd_file_name=f"{filename[:-5]}.usd",
                     fix_base=args_cli.fix_base,
                     merge_fixed_joints=args_cli.merge_joints,
@@ -129,7 +131,7 @@ def main():
                     collision_props=collision_props,
                     asset_path=f"{root}/{filename}",
                     force_usd_conversion=True,
-                    usd_dir=f"{args_cli.output}/{os.path.splitext(filename)[0]}",
+                    usd_dir=f"{output_dir}/{os.path.splitext(filename)[0]}",
                     usd_file_name=f"{os.path.splitext(filename)[0]}.usd",
                     make_instanceable=args_cli.make_instanceable,
                     mesh_collision_props=(
