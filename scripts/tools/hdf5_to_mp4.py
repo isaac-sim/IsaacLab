@@ -174,7 +174,8 @@ def write_demo_to_mp4(
             else:
                 frame = (frame[..., 0] - MIN_DEPTH) / (MAX_DEPTH - MIN_DEPTH)
                 frame = np.where(frame < 0.01, 1.0, frame)
-                frame = 1.0 - frame
+                # Depths beyond ``MAX_DEPTH`` would be negative here and wrap around in the uint8 cast.
+                frame = np.clip(1.0 - frame, 0.0, 1.0)
                 frame = (frame * 255.0).astype(np.uint8)
 
             # Resize to video resolution

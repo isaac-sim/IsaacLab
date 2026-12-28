@@ -141,6 +141,21 @@ class TestHDF5ToMP4:
         assert os.path.exists(output_file)
         assert os.path.getsize(output_file) > 0
 
+    def test_write_demo_to_mp4_depth_beyond_range(self, tmp_path) -> None:
+        """Depths beyond the video range are written as the farthest value."""
+        hdf5_file = tmp_path / "depth.h5"
+        depths = np.array([1.0, 1.8], dtype=np.float32)
+        with h5py.File(hdf5_file, "w") as h5f:
+            h5f["data/demo_0/obs/table_cam_depth"] = np.broadcast_to(depths[:, None, None, None], (2, 64, 64, 1))
+
+        write_demo_to_mp4(hdf5_file, 0, "data/demo_0/obs", "table_cam_depth", tmp_path, 64, 64)
+
+        video = cv2.VideoCapture(str(tmp_path / "demo_0_table_cam_depth.mp4"))
+        near, far = (video.read()[1].mean() for _ in depths)
+        video.release()
+        assert near == pytest.approx(85.0, abs=5.0)
+        assert far == pytest.approx(0.0, abs=5.0)
+
     def test_write_demo_to_mp4_invalid_demo(self, temp_hdf5_file, temp_output_dir):
         """Test writing with invalid demo ID."""
         with pytest.raises(KeyError):
