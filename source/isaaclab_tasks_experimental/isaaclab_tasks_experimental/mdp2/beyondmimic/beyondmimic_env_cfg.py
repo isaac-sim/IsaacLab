@@ -12,24 +12,39 @@ import numpy as np
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import NewtonCfg
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 
-from isaaclab.sim import SimulationCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sim import DomeLightCfg, PhysxRigidBodyMaterialCfg, SimulationCfg
+from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
-from isaaclab.utils.assets import retrieve_file_path
+from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 
-from isaaclab_tasks.core.motion_tracking.config.g1.env_cfg import (
-    G1_ACTION_SCALE,
-    G1CommandsCfg,
-    G1MotionTrackingEnvCfg,
-    G1SceneCfg,
-)
 from isaaclab_tasks.utils import PresetCfg
 
 from . import mdp as tracking
+from .g1 import G1_ACTION_SCALE, G1_CFG
 
-CORE = G1MotionTrackingEnvCfg()
-MOTION = G1CommandsCfg().motion
+ANCHOR_BODY = "torso_link"
+TRACKED_BODIES = (
+    "pelvis",
+    "left_hip_roll_link",
+    "left_knee_link",
+    "left_ankle_roll_link",
+    "right_hip_roll_link",
+    "right_knee_link",
+    "right_ankle_roll_link",
+    "torso_link",
+    "left_shoulder_roll_link",
+    "left_elbow_link",
+    "left_wrist_yaw_link",
+    "right_shoulder_roll_link",
+    "right_elbow_link",
+    "right_wrist_yaw_link",
+)
+COLLIDING_BODIES = "(pelvis|torso_link|.*_knee_link|.*_ankle_roll_link|.*_wrist_yaw_link)"
 EE_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link", "left_wrist_yaw_link", "right_wrist_yaw_link")
 
 robot = mdp2.Entity("robot")
@@ -38,8 +53,8 @@ scene = mdp2.Entity("scene")
 joints = robot.joints(".*")
 bodies = robot.bodies(".*")
 torso = robot.bodies("torso_link")
-anchor = robot.bodies(MOTION.anchor_body_name)
-tracked_bodies = robot.bodies(*MOTION.body_names)
+anchor = robot.bodies(ANCHOR_BODY)
+tracked_bodies = robot.bodies(*TRACKED_BODIES)
 clip = tracking.clip_fields
 
 ROOT_STATE = {"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w}
@@ -62,8 +77,31 @@ REFERENCE_JOINTS = {
 
 
 @configclass
+class G1SceneCfg(InteractiveSceneCfg):
+    terrain = TerrainImporterCfg(
+        prim_path="/World/ground",
+        terrain_type="plane",
+        # Stay below every robot sample while respecting MuJoCo's positive friction floor.
+        physics_material=PhysxRigidBodyMaterialCfg(static_friction=1.0e-4, dynamic_friction=1.0e-4),
+    )
+    robot: ArticulationCfg = replace(G1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    # The other bodies have no colliders, so they never report a contact.
+    self_collision = ContactSensorCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/Robot/{COLLIDING_BODIES}",
+        filter_prim_paths_expr=[f"{{ENV_REGEX_NS}}/Robot/{COLLIDING_BODIES}"],
+        history_length=4,
+    )
+    light = AssetBaseCfg(prim_path="/World/light", spawn=DomeLightCfg(intensity=1000.0))
+
+
+@configclass
 class BeyondMimicPhysicsCfg(PresetCfg):
-    newton_mjwarp: NewtonCfg = CORE.sim.physics
+    newton_mjwarp: NewtonCfg = NewtonCfg(
+        solver_cfg=MJWarpSolverCfg(
+            njmax=256, nconmax=64, cone="pyramidal", integrator="implicitfast", use_mujoco_contacts=True
+        ),
+        num_substeps=1,
+    )
     default: NewtonCfg = newton_mjwarp
 
 
@@ -177,7 +215,7 @@ class RewardsCfg:
 
 @configclass
 class TerminationsCfg:
-    time_out = mdp2.TimeLimit(episode_length_s=CORE.episode_length_s)
+    time_out = mdp2.TimeLimit(episode_length_s=10.0)
     motion_end = mdp2.Termination(
         tracking.motion_end, inputs={"motion_frame": mdp2.quantities.motion_frame}, time_out=True
     )
@@ -238,15 +276,29 @@ class EventsCfg:
         },
         outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel, **ROOT_STATE},
         params={
-            "motion_file": MOTION.motion_file,
-            "pose_range": MOTION.pose_range,
-            "velocity_range": MOTION.velocity_range,
-            "joint_position_range": MOTION.joint_position_range,
-            "adaptive_kernel_size": MOTION.adaptive_kernel_size,
-            "adaptive_lambda": MOTION.adaptive_lambda,
-            "adaptive_uniform_ratio": MOTION.adaptive_uniform_ratio,
-            "adaptive_alpha": MOTION.adaptive_alpha,
-            "sampling_mode": MOTION.sampling_mode,
+            "motion_file": f"{ISAACLAB_NUCLEUS_DIR}/Motions/G1/v1/g1_jump_and_turn.npz",
+            "pose_range": {
+                "x": (-0.05, 0.05),
+                "y": (-0.05, 0.05),
+                "z": (-0.01, 0.01),
+                "roll": (-0.1, 0.1),
+                "pitch": (-0.1, 0.1),
+                "yaw": (-0.2, 0.2),
+            },
+            "velocity_range": {
+                "x": (-0.5, 0.5),
+                "y": (-0.5, 0.5),
+                "z": (-0.2, 0.2),
+                "roll": (-0.52, 0.52),
+                "pitch": (-0.52, 0.52),
+                "yaw": (-0.78, 0.78),
+            },
+            "joint_position_range": (-0.1, 0.1),
+            "adaptive_kernel_size": 1,
+            "adaptive_lambda": 0.8,
+            "adaptive_uniform_ratio": 0.1,
+            "adaptive_alpha": 0.001,
+            "sampling_mode": "adaptive",
         },
     )
 
@@ -274,10 +326,15 @@ class BeyondMimicTaskCfg(mdp2.TaskCfg):
 
 @configclass
 class G1BeyondMimicEnvCfg(MDP2RLEnvCfg):
-    sim: SimulationCfg = replace(CORE.sim, physics=BeyondMimicPhysicsCfg())
     scene: G1SceneCfg = G1SceneCfg(num_envs=4096, env_spacing=2.5)
+    sim: SimulationCfg = SimulationCfg(
+        dt=0.005,
+        render_interval=4,
+        physics=BeyondMimicPhysicsCfg(),
+        physics_material=G1SceneCfg().terrain.physics_material,
+    )
     task: BeyondMimicTaskCfg = BeyondMimicTaskCfg()
-    decimation: int = CORE.decimation
+    decimation: int = 4
 
     def play_mode(self) -> None:
         super().play_mode()

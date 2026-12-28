@@ -7,9 +7,15 @@
 
 from isaaclab.utils import configclass
 
-from isaaclab_rl.rsl_rl.supermimic_cfg import RslRlSuperMimicTaskCfg
-
-from isaaclab_tasks.core.motion_tracking.config.g1.agents.rsl_rl_supermimic_cfg import G1MotionSuperMimicRunnerCfg
+from isaaclab_rl.rsl_rl import RslRlResidualMLPModelCfg
+from isaaclab_rl.rsl_rl.supermimic_cfg import (
+    RslRlLearnedDynamicsCfg,
+    RslRlSuperMimicActorCfg,
+    RslRlSuperMimicAlgorithmCfg,
+    RslRlSuperMimicRunnerCfg,
+    RslRlSuperMimicTaskCfg,
+    RslRlWorldModelCfg,
+)
 
 
 @configclass
@@ -25,12 +31,54 @@ class SuperMimicTaskCfg(RslRlSuperMimicTaskCfg):
 
 
 @configclass
-class G1SuperMimicRunnerCfg(G1MotionSuperMimicRunnerCfg):
+class G1SuperMimicRunnerCfg(RslRlSuperMimicRunnerCfg):
+    class_name = "OffPolicyRunner"
     experiment_name = "g1_supermimic"
+    num_steps_per_env = 1
+    init_at_random_ep_len = False
     max_iterations = 10000
+    save_interval = 1000
     # The task's policy group already leaves the reference command to the actor_goal group
     separate_goal_terms = ()
+    replay_ratio: int = 16
+    obs_groups = {
+        "actor": ["policy", "actor_goal"],
+        "state": ["state"],
+        "goal": ["goal"],
+        "context": ["context"],
+        "labels": ["labels"],
+    }
+    actor = RslRlSuperMimicActorCfg(activation="gelu", norm="layer", output_gain=1.0)
+    critic = RslRlResidualMLPModelCfg(hidden_dims=[256, 128], activation="gelu", obs_normalization=False)
+    algorithm = RslRlSuperMimicAlgorithmCfg(
+        task_cfg=SuperMimicTaskCfg(),
+        history_length=1,
+        update_schedule="from_start",
+        normalize_before_action=False,
+        use_cuda_graph=True,
+        max_step_reward=0.1,
+        final_learning_rate_ratio=1.0,
+        critic_survival_weighting=False,
+        critic_bootstrap_clipping=False,
+        critic_shuffle_each_epoch=False,
+        muon_models=("actor", "world_model"),
+        world_model_cfg=RslRlLearnedDynamicsCfg(
+            model=RslRlWorldModelCfg(
+                activation="gelu", normalize_output=False, normalize_context=False, zero_initialize_output=False
+            ),
+            num_warmup_steps=8,
+            num_warmup_iterations=0,
+            window_length=7,
+            batch_size=2048,
+            loss_reduction="mean",
+            full_windows=True,
+        ),
+    )
 
     def __post_init__(self):
-        super().__post_init__()
-        self.algorithm.task_cfg = SuperMimicTaskCfg()
+        self.critic.network_cfg = {
+            "class_name": "MLP",
+            "hidden_dims": [256, 128],
+            "activation": "gelu",
+            "norm": "layer",
+        }
