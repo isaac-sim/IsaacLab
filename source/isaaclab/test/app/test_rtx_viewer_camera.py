@@ -86,21 +86,10 @@ def test_starting_in_rtx_without_the_viewer_camera_is_rejected() -> None:
         sim_launcher._wants_rtx_viewer_camera(visualizer)
 
 
-def test_the_declared_viewer_camera_renders_only_when_its_view_is_shown() -> None:
-    from isaaclab.scene import InteractiveSceneCfg
-
-    scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg())
-
-    name, *_ = sim_launcher._declare_viewer_camera(scene_cfg, 0, visualizer)
-
-    assert vars(scene_cfg)[name].render_on_demand
-    assert visualizer.backend.rtx_camera_path == f"/World/{name}"
-
-
 @pytest.mark.parametrize(("selection", "declared"), [("newton", False), ("newton_gl", False), ("newton_rtx", True)])
 def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection, declared) -> None:
     from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sensors import CameraCfg
     from isaaclab.sim import SimulationCfg
 
     cfg = types.SimpleNamespace(
@@ -110,4 +99,10 @@ def test_only_the_newton_rtx_selection_adds_the_viewer_camera(selection, declare
 
     sim_launcher.validate_launch(cfg, {"visualizer": [selection]})
 
-    assert bool([name for name in vars(cfg.scene) if name.startswith("viewer_camera_")]) is declared
+    cameras = [entity for entity in vars(cfg.scene).values() if isinstance(entity, CameraCfg)]
+    if declared:
+        (camera,) = cameras
+        assert camera.render_on_demand
+        assert cfg.sim.visualizer_cfgs[0].backend.rtx_camera_path == camera.prim_path
+    else:
+        assert not cameras

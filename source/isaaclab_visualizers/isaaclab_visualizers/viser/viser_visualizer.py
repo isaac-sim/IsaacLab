@@ -71,7 +71,6 @@ def _scalar_base_name(name: str) -> str:
 
 
 _BACKEND_DISPLAY_NAMES = {
-    "physx": "PhysX",
     "ovphysx": "OVPhysX",
     "newton": "Newton MJWarp",
 }

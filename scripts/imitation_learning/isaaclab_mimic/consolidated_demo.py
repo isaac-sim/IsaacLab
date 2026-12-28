@@ -7,8 +7,6 @@
 Script to record teleoperated demos and run mimic dataset generation in real-time.
 """
 
-# Parse CLI first so we can decide whether to launch Isaac Sim Kit.
-
 import argparse
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -62,8 +60,6 @@ parser.add_argument(
 add_launcher_args(parser)
 # parse the arguments, forwarding unrecognized ones as Hydra-style task config overrides
 args_cli, hydra_overrides = parser.parse_known_args()
-# The environment and data generation use the Kit runtime.
-args_cli.require_kit = True
 
 import asyncio
 import contextlib
@@ -360,6 +356,11 @@ def main():
 
     teleop_cfg = None
     if args_cli.teleop_env_index is not None and args_cli.teleop_env_index >= 0:
+        if getattr(env_cfg, "recording_task", None):
+            raise ValueError(
+                f"{env_name} is for generation only. Record and annotate on {env_cfg.recording_task}, or pass"
+                " --teleop_env_index -1 for generation only."
+            )
         from isaaclab_teleop import se3_keyboard_teleop_cfg, se3_spacemouse_teleop_cfg
 
         builders = {"keyboard": se3_keyboard_teleop_cfg, "spacemouse": se3_spacemouse_teleop_cfg}

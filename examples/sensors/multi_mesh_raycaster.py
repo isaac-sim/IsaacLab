@@ -199,7 +199,6 @@ class RaycasterSensorSceneCfg(InteractiveSceneCfg):
 
 def randomize_shape_color(prim_path_expr: str):
     """Randomize the color of the geometry."""
-    # Import pxr only after launch_simulation has started Kit for PhysX runs.
     from pxr import Gf, Sdf
 
     stage = sim_utils.get_current_stage()

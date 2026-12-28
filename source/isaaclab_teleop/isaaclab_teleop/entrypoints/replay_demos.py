@@ -283,8 +283,6 @@ def main():
         raise ValueError("Task/env name was not specified nor found in the dataset.")
     env_name = args_cli.task.split(":")[-1]
 
-    env_name = args_cli.task.split(":")[-1]
-
     num_envs = args_cli.num_envs
     if args_cli.reset_sim_buffer_each_episode and num_envs != 1:
         raise ValueError(

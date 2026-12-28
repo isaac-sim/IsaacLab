@@ -350,9 +350,6 @@ class NutPourGR1T2BaseEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 100
         self.sim.render_interval = 2
 
-        # Set settings for camera rendering
-        self.num_rerenders_on_reset = 3
-
         # List of image observations in policy observations
         self.image_obs_list = ["robot_pov_cam"]
 

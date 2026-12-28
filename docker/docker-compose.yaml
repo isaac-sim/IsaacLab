@@ -48,9 +48,6 @@ x-default-isaac-lab-volumes: &default-isaac-lab-volumes
   - type: bind
     source: ../scripts
     target: ${DOCKER_ISAACLAB_PATH}/scripts
-  - type: bind
-    source: ../apps
-    target: ${DOCKER_ISAACLAB_PATH}/apps
   - type: volume
     source: isaac-cache-uv
     target: ${DOCKER_USER_HOME}/.cache/uv
@@ -97,9 +94,6 @@ x-kitless-isaac-lab-volumes: &kitless-isaac-lab-volumes
   - type: bind
     source: ../scripts
     target: ${DOCKER_ISAACLAB_PATH}/scripts
-  - type: bind
-    source: ../apps
-    target: ${DOCKER_ISAACLAB_PATH}/apps
   - type: bind
     source: ../tools
     target: ${DOCKER_ISAACLAB_PATH}/tools

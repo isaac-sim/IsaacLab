@@ -17,6 +17,7 @@ from isaaclab_tasks.utils import preset
 
 from isaaclab_assets.robots import SO101_CFG
 
+from ... import reach_env_cfg as shared
 from ...reach_env_cfg import REACH_TASK, ReachEnvCfg, ReachSceneCfg, robot
 
 so101_arm = robot.joints("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
@@ -34,81 +35,82 @@ SO101_ROBOT_CFG = replace(
     ),
 )
 
-TASK = replace(
-    REACH_TASK,
-    actions={
-        "arm_action": mdp2.DirectAction(
-            robot.joint_pos_target, scale=0.5, offset=robot.default_joint_pos, subset=so101_arm
-        ),
-    },
-    commands={
-        "ee_pose": mdp2.Command(
-            mdp.uniform_pose_command,
-            resampling_time_range=(4.0, 4.0),
-            params={
-                "pose_range": ((-0.12, 0.12), (-0.28, -0.12), (0.08, 0.3), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
-                "make_quat_unique": False,
-            },
-        ),
-    },
-    quantities={
-        **REACH_TASK.quantities,
-        "position_error": mdp2.Quantity(
-            mdp.position_command_error,
-            inputs={
-                "command": mdp2.commands.ee_pose,
-                "root_link_pose_w": robot.root_link_pose_w,
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": gripper,
-            },
-            record="Metrics/ee_pose/position_error",
-        ),
-        "orientation_error": mdp2.Quantity(
-            mdp.orientation_command_error,
-            inputs={
-                "command": mdp2.commands.ee_pose,
-                "root_link_pose_w": robot.root_link_pose_w,
-                "body_link_pose_w": robot.body_link_pose_w,
-                "body_ids": gripper,
-            },
-            record="Metrics/ee_pose/orientation_error",
-        ),
-    },
-    rewards={
-        **REACH_TASK.rewards,
-        "end_effector_orientation_tracking": None,
-        "joint_vel": mdp2.Reward(
-            mdp.joint_vel_l2,
-            inputs={"joint_vel": robot.joint_vel, "joint_ids": so101_arm},
-            weight=1.0,
-            scale=mdp2.quantities.joint_vel_weight,
-        ),
-    },
-    terminations={
-        **REACH_TASK.terminations,
-        "success": replace(
-            REACH_TASK.terminations["success"], params={"position_threshold": 0.02, "orientation_threshold": math.inf}
-        ),
-    },
-    events={
-        **REACH_TASK.events,
-        "reset_robot_joints": mdp2.Event(
-            mdp.reset_joints,
-            inputs={
-                "default_joint_pos": robot.default_joint_pos,
-                "default_joint_vel": robot.default_joint_vel,
-                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
-                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-                "joint_ids": so101_arm,
-            },
-            outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
-            params={"offset": ((-0.1, 0.1), (0.0, 0.0))},
-        ),
-    },
-)
+
+@configclass
+class ActionsCfg:
+    arm_action = mdp2.DirectAction(robot.joint_pos_target, scale=0.5, offset=robot.default_joint_pos, subset=so101_arm)
+
+
+@configclass
+class CommandsCfg:
+    ee_pose = mdp2.Command(
+        mdp.uniform_pose_command,
+        resampling_time_range=(4.0, 4.0),
+        params={
+            "pose_range": ((-0.12, 0.12), (-0.28, -0.12), (0.08, 0.3), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
+            "make_quat_unique": False,
+        },
+    )
+
+
+@configclass
+class QuantitiesCfg(shared.QuantitiesCfg):
+    position_error = mdp2.Quantity(
+        mdp.position_command_error,
+        inputs={
+            "command": mdp2.commands.ee_pose,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "body_link_pose_w": robot.body_link_pose_w,
+            "body_ids": gripper,
+        },
+        record="Metrics/ee_pose/position_error",
+    )
+    orientation_error = mdp2.Quantity(
+        mdp.orientation_command_error,
+        inputs={
+            "command": mdp2.commands.ee_pose,
+            "root_link_pose_w": robot.root_link_pose_w,
+            "body_link_pose_w": robot.body_link_pose_w,
+            "body_ids": gripper,
+        },
+        record="Metrics/ee_pose/orientation_error",
+    )
+
+
+@configclass
+class RewardsCfg(shared.RewardsCfg):
+    end_effector_orientation_tracking = None
+    joint_vel = mdp2.Reward(
+        mdp.joint_vel_l2,
+        inputs={"joint_vel": robot.joint_vel, "joint_ids": so101_arm},
+        weight=1.0,
+        scale=mdp2.quantities.joint_vel_weight,
+    )
+
+
+@configclass
+class TerminationsCfg(shared.TerminationsCfg):
+    success = replace(
+        REACH_TASK.terminations.success, params={"position_threshold": 0.02, "orientation_threshold": math.inf}
+    )
+
+
+@configclass
+class EventsCfg(shared.EventsCfg):
+    reset_robot_joints = mdp.reset_joints(so101_arm, offset=((-0.1, 0.1), (0.0, 0.0)))
+
+
+@configclass
+class SO101ReachTaskCfg(shared.ReachTaskCfg):
+    actions: ActionsCfg = ActionsCfg()
+    commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
+    rewards: RewardsCfg = RewardsCfg()
+    terminations: TerminationsCfg = TerminationsCfg()
+    events: EventsCfg = EventsCfg()
 
 
 @configclass
 class SO101ReachEnvCfg(ReachEnvCfg):
     scene: ReachSceneCfg = ReachSceneCfg(num_envs=4096, env_spacing=1.5, robot=SO101_ROBOT_CFG)
-    task: mdp2.TaskCfg = TASK
+    task: SO101ReachTaskCfg = SO101ReachTaskCfg()

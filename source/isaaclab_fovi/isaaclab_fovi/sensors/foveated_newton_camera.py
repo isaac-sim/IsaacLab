@@ -133,7 +133,7 @@ class FoveatedNewtonCamera(FoveatedCamera):
         for name, value in self._render_output.items():
             tensor = value.torch
             flat = tensor.view(tensor.shape[0], render_samples, 1, tensor.shape[-1])
-            self._flat_render_output[name] = ProxyArray(wp.from_torch(flat[:, : self._num_ray_samples]))
+            self._flat_render_output[name] = ProxyArray.from_torch(flat[:, : self._num_ray_samples])
         source = self._flat_render_output
         if self._pooler is not None:
             self._pooled_output = allocate_outputs(source, self._num_valid_samples, 1)

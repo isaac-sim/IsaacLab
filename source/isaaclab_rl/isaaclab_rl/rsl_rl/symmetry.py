@@ -255,12 +255,11 @@ def _screw_axes(asset) -> torch.Tensor:
     """
     from pxr import Gf, Usd, UsdPhysics  # noqa: PLC0415
 
-    from isaaclab.assets.articulation.ordering_resolvers import _BODY_KIND, _JOINT_KIND  # noqa: PLC0415
+    from isaaclab.assets.articulation.ordering_resolvers import _schema_name  # noqa: PLC0415
     from isaaclab.sim.utils.queries import resolve_matching_prims_from_source  # noqa: PLC0415
 
     root = resolve_matching_prims_from_source(asset.cfg.prim_path, expected_num_matches=1)[0][0]
-    stage = root.GetStage()
-    # every joint's frame in each of its bodies: the body's name and the frame's position and orientation in it
+    # Keep USD targets intact: two bodies can have the same leaf name.
     frames, joints = [], {}
     for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):
         if prim.IsA(UsdPhysics.Joint):
@@ -271,12 +270,13 @@ def _screw_axes(asset) -> torch.Tensor:
                 (joint.GetBody1Rel(), joint.GetLocalPos1Attr(), joint.GetLocalRot1Attr()),
             ):
                 targets = rel.GetTargets()
-                body = _BODY_KIND.resolve_target_name(stage.GetPrimAtPath(targets[0])) if targets else None
+                body = targets[0] if targets else None
                 sides.append((body, Gf.Vec3d(position.Get()), Gf.Quatd(rotation.Get()).GetNormalized()))
             frames.append(sides)
-            joints[_JOINT_KIND.resolve_target_name(prim)] = prim, sides
+            joints[_schema_name(prim, "joint")] = prim, sides
     # place the bodies in the root body frame, where both frames of each joint coincide at zero
-    poses = {asset.backend_body_names[0]: (Gf.Vec3d(0.0), Gf.Quatd(1.0))}
+    root_path = root.GetPath().AppendPath(asset.backend_body_paths[0].removeprefix("./"))
+    poses = {root_path: (Gf.Vec3d(0.0), Gf.Quatd(1.0))}
     for _ in frames:
         for sides in frames:
             for (body, position, rotation), (other, other_position, other_rotation) in (sides, sides[::-1]):

@@ -23,6 +23,7 @@ from docutils.statemachine import StringList
 from sphinx.application import Sphinx
 from sphinx.builders.html import StandaloneHTMLBuilder
 from sphinx.config import Config
+from sphinx.ext.autodoc import FunctionDocumenter, ModuleDocumenter
 from sphinx.util.docutils import SphinxDirective, SphinxRole
 from sphinx.util.nodes import split_explicit_title
 
@@ -208,6 +209,19 @@ class IsaacLabCloneCommands(SphinxDirective):
         return _parse_rst(self, content)
 
 
+class WrappedCallableDocumenter(FunctionDocumenter):
+    """Document a module's callable objects that wrap a function, such as MDP2 typed terms, as that function."""
+
+    objtype = "wrappedcallable"
+    directivetype = "function"
+    priority = FunctionDocumenter.priority + 1
+
+    @classmethod
+    def can_document_member(cls, member, membername, isattr, parent) -> bool:
+        wrapped = getattr(member, "__wrapped__", None)
+        return isinstance(parent, ModuleDocumenter) and not inspect.isroutine(member) and inspect.isfunction(wrapped)
+
+
 class IsaacLabSourceLink(SphinxRole):
     """Link to a source file on the GitHub branch or tag for the current docs version."""
 
@@ -374,6 +388,7 @@ def setup(app):
     app.add_config_value("torchvision_version", "", "env")
     app.add_config_value("ovrtx_spec", "", "env")
     app.add_role("isaaclab-source", IsaacLabSourceLink())
+    app.add_autodocumenter(WrappedCallableDocumenter)
     app.add_directive("isaaclab-benchmark-data", IsaacLabBenchmarkData)
     app.add_directive("isaaclab-demos", IsaacLabDemos)
     app.add_directive("isaaclab-clone-commands", IsaacLabCloneCommands)

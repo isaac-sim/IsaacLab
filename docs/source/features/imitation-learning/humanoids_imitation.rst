@@ -688,29 +688,20 @@ The compiled PyTorch3D extension is intentionally disabled here because GR00T N1
 ``pytorch3d.transforms``. This avoids compiling unused CUDA renderers and supports systems where
 the extension cannot be linked, including aarch64 Blackwell systems.
 
-Convert dataset to LeRobot format
-"""""""""""""""""""""""""""""""""
+Convert recordings to LeRobot format
+""""""""""""""""""""""""""""""""""""
 
-GR00T N1.5 expects data in LeRobot format. From the **IsaacLab** repository root, run the conversion script. ``<input_dir>`` is a directory containing one or more SDG ``.hdf5`` files produced by ``generate_data.py`` (and **no other HDF5 files**). ``<output_path>`` is the LeRobot-format output directory (e.g. ``./datasets/datasets_train_200_lerobot``). Episodes with very low object displacement are skipped.
+Put only the SDG recordings in the input directory. The converter skips episodes with very
+little object movement. Use the same camera resolution for all recordings in a directory.
+Keep recordings made with ``--high_res_video`` separate. The converter uses PyAV from
+Isaac-GR00T to encode H.264 video and repeats the final row or column for odd image dimensions.
 
-The converter uses PyAV from Isaac-GR00T to encode H.264 video. Use the same camera resolution
-for all recordings in the input directory. Keep recordings made with ``--high_res_video`` separate.
-The encoder repeats the final row or column for odd image dimensions.
-
-Re-exporting replaces the ``data``, ``videos`` and ``meta`` folders, including old episodes and the
-cached GR00T normalization file ``meta/stats.json``. Files outside those folders are preserved.
-
-.. code:: bash
-
-   uv run --no-project --python "$GR00T_PYTHON" \
-       "$GR00T_SCRIPTS/convert_dataset.py" <input_dir> <output_path>
-
-Example — move the SDG output into its own directory first so the converter only sees SDG files:
+Allow enough free space to stage a full export. Re-exporting replaces the ``data``, ``videos`` and
+``meta`` folders, including old episodes and the cached GR00T normalization file ``meta/stats.json``.
+Files outside those folders are preserved.
 
 .. code:: bash
 
-   mkdir -p ./datasets/locomanip_sdg
-   mv ./datasets/generated_dataset_g1_locomanipulation_sdg.hdf5 ./datasets/locomanip_sdg/
    uv run --no-project --python "$GR00T_PYTHON" \
        "$GR00T_SCRIPTS/convert_dataset.py" ./datasets/locomanip_sdg ./datasets/datasets_train_200_lerobot
 
@@ -763,6 +754,25 @@ finetuned checkpoint. Wait for ``Server is ready and listening`` before starting
    uv run --no-project --python "$GR00T_PYTHON" \
        "$GR00T_SCRIPTS/serve_policy.py" \
        --model_path <absolute_checkpoint_directory> --embodiment_tag new_embodiment
+
+The server listens on localhost port 5555 by default. Use it only on a trusted local
+connection. In a second terminal at the Isaac Lab repository root, check the server
+with the standalone client. The client needs NumPy, msgpack and pyzmq.
+
+.. code:: bash
+
+   cd scripts/imitation_learning/locomanipulation_sdg/gr00t
+   uv run --no-project --with numpy --with msgpack==1.2.3 --with pyzmq==27.2.0 \
+       python - <<'PY'
+   from policy_client import PolicyClient
+
+   with PolicyClient() as client:
+       client.ping()
+       print("G1 policy server is ready")
+   PY
+
+Use ``PolicyClient`` as a context manager for repeated calls to ``get_action``.
+The G1 data configuration in ``data_config.py`` defines the state, camera and action keys.
 
 In a **second terminal**, from the **IsaacLab repository root**, run the simulator with
 the static manipulation dataset (used for scene/demo setup) and the task name. The two

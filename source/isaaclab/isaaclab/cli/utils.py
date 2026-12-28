@@ -6,7 +6,6 @@
 import glob
 import os
 import platform
-import site
 import subprocess
 import sys
 from pathlib import Path
@@ -16,9 +15,6 @@ from ..paths import ISAACLAB_ROOT
 
 # Default path to look for Isaac Sim is _isaac_sim symlink.
 DEFAULT_ISAAC_SIM_PATH = ISAACLAB_ROOT / "_isaac_sim"
-
-# Marker written into live Isaac Sim source builds linked by ``--isaacsim_source``.
-ISAAC_SIM_SOURCE_BUILD_MARKER = ".isaaclab_source_build"
 
 # Short script names supported by ``isaaclab -p``.
 _PYTHON_SCRIPT_ALIASES = {
@@ -40,94 +36,13 @@ def is_windows() -> bool:
     return platform.system().lower() == "windows"
 
 
-def is_arm() -> bool:
-    """Check if the architecture is ARM (likely Mac)."""
-    machine = platform.machine().lower()
-    return "aarch64" in machine or "arm64" in machine
-
-
-def is_isaac_sim_source_build(isaac_sim_path: Path = DEFAULT_ISAAC_SIM_PATH) -> bool:
-    """Check whether an Isaac Sim directory is a live source build managed by Isaac Lab.
-
-    Args:
-        isaac_sim_path: Isaac Sim installation directory.
-
-    Returns:
-        Whether the source-build marker exists in the directory.
-    """
-    return (isaac_sim_path / ISAAC_SIM_SOURCE_BUILD_MARKER).is_file()
-
-
-def _pyvenv_home(venv_path: Path) -> Path | None:
-    """Return the interpreter directory a virtual environment was created from.
-
-    Args:
-        venv_path: Virtual environment root.
-
-    Returns:
-        The ``home`` directory recorded in ``pyvenv.cfg``, or ``None`` when it cannot be read.
-    """
-    config = venv_path / "pyvenv.cfg"
-    if not config.is_file():
-        return None
-    for line in config.read_text(encoding="utf-8").splitlines():
-        key, separator, value = line.partition("=")
-        if separator and key.strip() == "home":
-            return Path(value.strip())
-    return None
-
-
-def _is_within(path: Path, root: Path) -> bool:
-    """Check whether a path resolves inside a directory."""
-    try:
-        resolved = path.resolve()
-    except OSError:
-        return False
-    return resolved == root or root in resolved.parents
-
-
-def runs_isaac_sim_python(
-    isaac_sim_path: Path = DEFAULT_ISAAC_SIM_PATH, python_exe: str | None = None, venv_path: str | None = None
-) -> bool:
-    """Check whether the interpreter about to run Isaac Sim is the package's own Python.
-
-    A virtual environment adds a ``site-packages`` directory but reuses the interpreter it was
-    created from, so one created on the Isaac Sim package's Python runs that exact binary and loads
-    Kit's extension modules unchanged. Environments that supply their own interpreter and native
-    libraries do not qualify: their executable and ``pyvenv.cfg`` point outside the Kit tree.
-
-    Args:
-        isaac_sim_path: Isaac Sim installation directory.
-        python_exe: Interpreter that will be launched, if known.
-        venv_path: Virtual environment root, usually ``VIRTUAL_ENV``.
-
-    Returns:
-        Whether the interpreter resolves inside ``isaac_sim_path``. Anything unproven is ``False``
-        so the caller keeps rejecting environments it cannot verify.
-    """
-    try:
-        root = isaac_sim_path.resolve()
-    except OSError:
-        return False
-
-    # ``uv venv`` symlinks ``bin/python`` at its base interpreter; resolving it is the direct answer.
-    if python_exe and _is_within(Path(python_exe), root):
-        return True
-    # Fall back to the recorded base for environments whose interpreter is a copy, not a symlink.
-    if venv_path:
-        home = _pyvenv_home(Path(venv_path))
-        if home is not None and _is_within(home, root):
-            return True
-    return False
-
-
 def _colorize(text: str, color: str, stream: IO[str]) -> str:
     """Colorize bit of text, if the stream supports colors or colors aren't disabled.
 
     Args:
         text: Text to colorize.
         color: ANSI color code prefix.
-        stream: Output stream used to detectcolor support.
+        stream: Output stream used to detect color support.
 
     Returns:
         Colorized text when supported; otherwise the original text.
@@ -189,124 +104,18 @@ def print_debug(message: str, stream: IO[str] = sys.stdout) -> None:
     print(f"{label} {message}", file=stream)
 
 
-def _print_debug_env(prefix: str, env: dict[str, str] | None) -> None:
-    """
-    Print the environment for debugging purpose.
-    Only prints the vars that are added, changed or removed vs the os.environ.
-
-    Args:
-        prefix: Prefix identifying the caller function in debug output.
-        env: Environment to compare against os.environ.
-    """
-
-    if env is None:
-        print_debug(f"{prefix}: ENV: <os.environ>")
-        return
-
-    current_env = os.environ
-    env_added = {key: value for key, value in env.items() if key not in current_env}
-    env_changed = {
-        key: {"from": current_env[key], "to": value}
-        for key, value in env.items()
-        if key in current_env and current_env[key] != value
-    }
-    env_removed = [key for key in current_env if key not in env]
-
-    if not env_added and not env_changed and not env_removed:
-        print_debug(f"{prefix}: ENV: <os.environ>")
-        return
-
-    if env_added:
-        print_debug(f"{prefix}: ENV added: {env_added}")
-    if env_changed:
-        print_debug(f"{prefix}: ENV changed: {env_changed}")
-    if env_removed:
-        print_debug(f"{prefix}: ENV removed: {env_removed}")
-
-
-_CMD_METACHARACTERS = frozenset("<>|&^")
-
-
-def _escape_for_cmd_exe(cmd: list[str] | tuple[str, ...]) -> str | list[str]:
-    """Build the ``cmd.exe`` command line for a .bat/.cmd call; return other commands unchanged.
-
-    The line is returned as a string because :func:`subprocess.list2cmdline` would escape its quotes
-    as ``\\"``, which cmd.exe does not understand. ``/s`` makes cmd.exe strip only the outer quote pair.
-
-    Args with whitespace or ``"`` are double-quoted with inner quotes doubled, which keeps
-    cmd.exe's quote state in step and reaches the program as one argument. Metacharacters
-    ``< > | & ^`` in other args are caret-escaped rather than quoted, so pip receives
-    ``setuptools<82.0.0`` without literal quotes.
-    """
-    exe = str(cmd[0]).lower()
-    if not (exe.endswith(".bat") or exe.endswith(".cmd")):
-        return list(cmd)
-
-    parts: list[str] = []
-    for arg in cmd:
-        s = str(arg)
-        if " " in s or "\t" in s or '"' in s:
-            parts.append('"' + s.replace('"', '""') + '"')
-        else:
-            parts.append("".join(f"^{c}" if c in _CMD_METACHARACTERS else c for c in s))
-    return f'cmd.exe /s /c "{" ".join(parts)}"'
-
-
 def run_command(
-    cmd: str | list[str] | tuple[str, ...],
-    cwd: str | Path | None = None,
-    env: dict[str, str] | None = None,
-    shell: bool = False,
-    check: bool = True,
-    stdout: int | IO[str] | None = None,
-    stderr: int | IO[str] | None = None,
-    **kwargs: Any,
-) -> subprocess.CompletedProcess[Any]:
-    """Run a command in a subprocess.
-
-    Args:
-        cmd: Command to execute.
-        cwd: Working directory for the subprocess.
-        env: Environment variables for the subprocess.
-        shell: Whether to run the command through the shell.
-        check: Whether to raise on non-zero exit code.
-        stdout: Standard output stream or redirection target.
-        stderr: Standard error stream or redirection target.
-        **kwargs: Additional keyword arguments forwarded to ``subprocess.run``.
-
-    Returns:
-        Result object returned by ``subprocess.run``.
-    """
-
-    if cwd is None:
-        cwd = ISAACLAB_ROOT
-
-    command_str = " ".join(str(part) for part in cmd) if isinstance(cmd, (list, tuple)) else str(cmd)
-
-    print_debug(f'run_command(): CWD: "{cwd}"')
-    print_debug(f'run_command(): CMD: "{command_str}"')
-    _print_debug_env("run_command()", env)
-
-    # On Windows, .bat/.cmd files run through one prebuilt cmd.exe command line.
-    if isinstance(cmd, (list, tuple)) and is_windows():
-        cmd = _escape_for_cmd_exe(cmd)
-
+    cmd: list[str], *, cwd: Path = ISAACLAB_ROOT, check: bool = True, **kwargs: Any
+) -> subprocess.CompletedProcess:
+    """Run an argument vector and propagate the child process status to the CLI."""
+    print_debug(f"Running in {cwd}: {' '.join(cmd)}")
     try:
-        return subprocess.run(
-            cmd,
-            cwd=cwd,
-            env=env,
-            shell=shell,
-            check=check,
-            stdout=stdout,
-            stderr=stderr,
-            **kwargs,
-        )
+        return subprocess.run(cmd, cwd=cwd, check=check, **kwargs)
     except subprocess.CalledProcessError as error:
-        print_error(f'Command failed with code {error.returncode}: "{command_str}"')
-        sys.exit(error.returncode)
+        print_error(f"Command failed with code {error.returncode}: {' '.join(cmd)}")
+        raise SystemExit(error.returncode) from error
     except KeyboardInterrupt:
-        sys.exit(130)
+        raise SystemExit(130) from None
 
 
 def extract_python_exe() -> str:
@@ -367,149 +176,14 @@ def extract_isaacsim_path(*, required: bool = True) -> Path | None:
     return isaacsim_path
 
 
-def extract_isaacsim_exe() -> list[str]:
-    """
-    Find the Isaac Sim executable.
-    """
-    # Obtain the isaac sim path.
-    isaacsim_path = extract_isaacsim_path()
-
-    # Isaac Sim executable to use.
-    if is_windows():
-        isaacsim_exe = isaacsim_path / "isaac-sim.bat"
-    else:
-        isaacsim_exe = isaacsim_path / "isaac-sim.sh"
-
-    # Check if there is a python path available.
-    if not isaacsim_exe.exists():
-        # Check for installation using Isaac Sim pip.
-        # Note: pip installed Isaac Sim can only come from a direct
-        # python environment, so we can directly use 'python' here.
-        python_exe = sys.executable
-        try:
-            result = run_command(
-                [python_exe, "-c", "import isaacsim"],
-                capture_output=True,
-                text=True,
-                check=False,
-                # avoid EULA prompt
-                stdin=subprocess.DEVNULL,
-            )
-            if result.returncode == 0:
-                # Isaac Sim - Python packages entry point.
-                return ["isaacsim", "isaacsim.exp.full"]
-        except Exception:
-            pass
-        print_error(f"No Isaac Sim executable found at path: {isaacsim_path}")
-        sys.exit(1)
-
-    return [str(isaacsim_exe)]
-
-
-def _aarch64_libgomp_env(env: dict[str, str] | None) -> dict[str, str] | None:
-    """Preload the system OpenMP runtime for python subprocesses on Linux aarch64.
-
-    The torch wheel bundles its own libgomp, which loads first and conflicts with the
-    library Isaac Sim expects, so isaacsim refuses to start unless the system libgomp is
-    preloaded. The pip installation docs tell users to export LD_PRELOAD by hand; doing it
-    here makes first runs through the CLI work out of the box. isaacsim only accepts the
-    system ``/lib/*/libgomp.so.1`` paths listed verbatim, so those full paths are prepended.
-    Returns the env unchanged on other platforms, without a system libgomp, or when every
-    such path is already preloaded.
-    """
-    if platform.system() != "Linux" or platform.machine().lower() not in ("aarch64", "arm64"):
-        return env
-    merged = dict(os.environ if env is None else env)
-    preload = [entry for entry in merged.get("LD_PRELOAD", "").split(":") if entry]
-    missing = [path for path in sorted(glob.glob("/lib/*/libgomp.so.1")) if path not in preload]
-    if not missing:
-        return env
-    merged["LD_PRELOAD"] = ":".join(missing + preload)
-    return merged
-
-
-def run_python_command(
-    script_or_module: str | Path,
-    args: list[str],
-    is_module: bool = False,
-    env: dict[str, str] | None = None,
-    check: bool = False,
-) -> subprocess.CompletedProcess[Any]:
-    """Run a python script or module using the resolved Python executable.
-
-    Args:
-        script_or_module: Script path or module name to execute.
-        args: Additional arguments.
-        is_module: Whether to execute script_or_module as a module (``python -m``).
-        env: Environment for the subprocess. Uses current environment if ``None``.
-        check: Whether to raise ``CalledProcessError`` on non-zero exit codes.
-
-    Returns:
-        [subprocess.CompletedProcess] Result returned by ``subprocess.run``.
-    """
-
-    python_exe = extract_python_exe()
-    cmd = [python_exe]
-
-    # A source build linked at ``_isaac_sim`` must load its live Kit and extension paths, but the
-    # dependencies managed by uv should still come from the active environment. Isaac Sim's Python
-    # launcher supports this through its ``PYTHONEXE`` override. Already configured
-    # environments must not source the same runtime twice.
-    command_env = os.environ if env is None else env
-    configured_isaac_path = command_env.get("ISAAC_PATH")
-    local_sim = DEFAULT_ISAAC_SIM_PATH
-    python_launcher = local_sim / ("python.bat" if is_windows() else "python.sh")
-    using_virtual_environment = bool(command_env.get("VIRTUAL_ENV") or sys.prefix != sys.base_prefix)
-    if (
-        local_sim.is_dir()
-        and python_launcher.is_file()
-        and not is_isaac_sim_source_build(local_sim)
-        and using_virtual_environment
-        and not runs_isaac_sim_python(local_sim, python_exe, command_env.get("VIRTUAL_ENV"))
-    ):
-        print_error("Downloaded Isaac Sim packages cannot be combined with a Python virtual environment.")
-        print_error(
-            "Create the uv environment on "
-            f"that Python ('uv venv --python {local_sim / 'kit' / 'python' / 'bin' / 'python3'}'), or "
-            "remove '_isaac_sim' and install Isaac Sim from pip in the virtual environment."
-        )
-        raise SystemExit(1)
-    isaac_env_active = (
-        configured_isaac_path is not None and Path(configured_isaac_path).resolve() == local_sim.resolve()
-    )
-    if local_sim.is_dir() and python_launcher.is_file() and not isaac_env_active:
-        env = dict(command_env)
-        env["PYTHONEXE"] = python_exe
-        source_paths = [
-            local_sim / "python_packages",
-            local_sim / "exts" / "isaacsim.simulation_app",
-            local_sim / "kit" / "kernel" / "py",
-            local_sim / "kit" / "plugins" / "bindings-python",
-            Path(site.getsitepackages()[0]),
-        ]
-        existing_pythonpath = env.get("PYTHONPATH")
-        python_paths = [str(path) for path in source_paths if path.is_dir()]
-        if existing_pythonpath:
-            python_paths.append(existing_pythonpath)
-        env["PYTHONPATH"] = os.pathsep.join(python_paths)
-        cmd = [str(python_launcher)]
-
-    if is_module:
-        cmd.append("-m")
-    else:
-        script_or_module = _PYTHON_SCRIPT_ALIASES.get(str(script_or_module), script_or_module)
-
-    cmd.append(str(script_or_module))
-    cmd.extend(args)
-
-    command_str = " ".join(str(part) for part in cmd)
-
-    print_debug(f'run_python_command(): CWD: "{os.getcwd()}"')
-    print_debug(f'run_python_command(): CMD: "{command_str}"')
-
-    return run_command(
-        cmd,
-        cwd=os.getcwd(),
-        env=_aarch64_libgomp_env(env),
-        check=check,
-    )
+def run_python_command(script_or_module: str | Path, args: list[str]) -> None:
+    """Run Python in the caller's working directory using the active interpreter."""
+    script = _PYTHON_SCRIPT_ALIASES.get(str(script_or_module), script_or_module)
+    env = None
+    # Torch bundles libgomp. Load the system copy first on Linux ARM to avoid conflicting runtimes.
+    if platform.system() == "Linux" and platform.machine().lower() in ("aarch64", "arm64"):
+        preload = os.environ.get("LD_PRELOAD", "").split(":")
+        missing = [path for path in sorted(glob.glob("/lib/*/libgomp.so.1")) if path not in preload]
+        if missing:
+            env = dict(os.environ, LD_PRELOAD=":".join(filter(None, missing + preload)))
+    run_command([sys.executable, str(script), *args], cwd=Path.cwd(), env=env)

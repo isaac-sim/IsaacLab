@@ -9,10 +9,9 @@ Utility to bulk convert URDFs or mesh files into instanceable USD format.
 Unified Robot Description Format (URDF) is an XML file format used in ROS to describe all elements of
 a robot. For more information, see: http://wiki.ros.org/urdf
 
-This script uses the URDF importer extension from Isaac Sim (``omni.isaac.urdf_importer``) to convert a
-URDF asset into USD format. It is designed as a convenience script for command-line use. For more
-information on the URDF importer, see the documentation for the extension:
-https://docs.omniverse.nvidia.com/app_isaacsim/app_isaacsim/ext_omni_isaac_urdf.html
+URDF conversion uses the standalone URDF importer from the importers extra.
+Mesh conversion uses trimesh and can run without the importers extra.
+
 
 
 positional arguments:
@@ -74,8 +73,8 @@ parser.add_argument(
 
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-# Only URDF conversion without the standalone importers needs Kit.
-args_cli.require_kit = args_cli.conversion_type.lower() != "mesh" and not standalone_importers_available()
+if args_cli.conversion_type.lower() != "mesh" and not standalone_importers_available():
+    raise SystemExit("URDF conversion requires the importers extra. Run with uv run --extra importers.")
 
 
 def main():

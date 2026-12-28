@@ -76,10 +76,7 @@ def _simulation_registry(monkeypatch):
     registry = []
     sim = types.SimpleNamespace(
         device="cpu",
-        has_gui=False,
-        has_offscreen_render=False,
         visualizers=[],
-        get_setting=lambda _key: False,
         vis_marker_registry=VisMarkerRegistry(),
         _backend_registry=registry,
         _render_context=RenderContext(registry),

@@ -227,20 +227,14 @@ def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
 def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     """No extra is forked: every combination resolves into a single environment.
 
-    ``[tool.uv].conflicts`` used to fork ``isaacsim`` / ``teleop`` away from the OV runtimes,
-    and briefly away from the standalone importers. The remaining dependency overrides reconcile
-    packages whose Isaac Sim pins lag the standalone stack. The importers install beside Isaac Sim
-    without displacing it: the two distributions share no files, and Kit serves ``isaacsim.asset``
-    from its extension roots either way.
+    ``[tool.uv].conflicts`` used to fork ``teleop`` away from the OV runtimes, and briefly away
+    from the standalone importers.
     """
     tool_uv = _root_pyproject(source_checkout_root)["tool"]["uv"]
 
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
-    assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
     assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
-    assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
-    assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
 
 def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):

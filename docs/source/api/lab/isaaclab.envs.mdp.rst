@@ -217,7 +217,7 @@ Configure physics randomization through the shared ``isaaclab.envs.mdp`` terms:
 
 Material, collider-offset, and gravity terms select the backend at construction from
 the simulation's resolved physics configuration, including the ``physx`` auto selector.
-Use the same terms for Newton, Isaac Sim PhysX, and OVPhysX; parameter translation is
+Use the same terms for Newton and OVPhysX; parameter translation is
 handled internally.
 
 See the shared terms for backend limits: scene-wide versus per-environment gravity,
@@ -226,10 +226,6 @@ PhysX material buckets, Newton's single friction coefficient, and Kamino's share
 Backend handling in other terms
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* ``randomize_visual_color`` and ``randomize_visual_texture_material`` use the
-  Isaac Sim Replicator implementation independently of the physics configuration.
-  They require Kit and update all matched USD prims; ``env_ids`` does not restrict
-  these updates. Kitless runtimes report this requirement at construction.
 * ``randomize_visual_shape`` selects its implementation from the active renderers
   and visualizers. ``randomize_visual_material`` writes through ``RenderContext``.
 * ``randomize_actuator_gains`` follows each actuator group's owner. Newton

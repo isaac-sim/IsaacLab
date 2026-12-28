@@ -53,7 +53,12 @@ after stepping. The scene also handles selected-environment resets. Manager-base
 use :class:`~isaaclab.envs.mdp.actions.SurfaceGripperBinaryActionCfg`, where negative policy
 actions close the gripper and nonnegative actions open it.
 
-For a runnable Newton MJWarp example, see :ref:`tutorial-conveyor-suction`.
+For a runnable Newton MJWarp example, see :ref:`tutorial-conveyor-suction`. The interactive
+pick-and-place demo also uses the gripper:
+
+.. code-block:: bash
+
+   uv run --extra teleop isaaclab demo pick-and-place --viz newton
 
 Managed environments close the scene grippers automatically. In a standalone scene, call
 ``scene.close()`` before destroying the simulation. If the scene is inside an enclosing CUDA graph,

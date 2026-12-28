@@ -12,13 +12,11 @@ on:
   push:
     branches:
       - main
-      - develop
       - 'release/**'
   pull_request:
     types: [labeled, synchronize]
     branches:
       - main
-      - develop
       - 'release/**'
   workflow_dispatch:
   workflow_call:
@@ -102,7 +100,6 @@ jobs:
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
           ^tools/ :: Build tooling
-          ^apps/ :: Standalone apps
           ^scripts/ :: Standalone scripts
           ^\.dockerignore$ :: Docker build context filter
           ^conftest\.py$ :: Root pytest configuration

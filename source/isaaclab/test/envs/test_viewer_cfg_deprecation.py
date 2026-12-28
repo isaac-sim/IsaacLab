@@ -23,7 +23,7 @@ def test_viewer_cfg_default_no_warning():
     """ViewerCfg() with all defaults must not emit a DeprecationWarning."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        ViewerCfg()  # must not raise
+        ViewerCfg()
         ViewerCfg(eye=(7.5, 7.5, 7.5))
 
 
@@ -33,16 +33,6 @@ def test_viewer_cfg_custom_eye_warns(field_value):
     """ViewerCfg with a non-default field value must emit DeprecationWarning."""
     with pytest.warns(DeprecationWarning, match="ViewerCfg is deprecated"):
         ViewerCfg(**field_value)
-
-
-def test_deprecated_viewer_camera_path_alone_is_not_forwarded():
-    """A camera-path-only override leaves the configured visualizer untouched."""
-    view = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="newton"))
-    original_view = view.copy()
-    viewer = ViewerCfg()
-    viewer.cam_prim_path = "/World/CustomCamera"
-    _apply_deprecated_viewer_cfg(SimpleNamespace(viewer=viewer, sim=SimpleNamespace(visualizer_cfgs=view)))
-    assert view == original_view
 
 
 @pytest.mark.parametrize("case", ["forwarded", "defaults", "configured"])

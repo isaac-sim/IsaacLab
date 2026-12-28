@@ -575,6 +575,55 @@ def test_lidar_and_camera_captures_use_separate_steps(monkeypatch):
     publish.assert_called_once_with(lidar, native.step.return_value, data, env_mask=env_mask)
 
 
+def test_lidar_capture_commits_latest_mount_pose_and_discards_removed_lidar(monkeypatch):
+    """Only the live lidar's latest world transform reaches the stage before the capture commits."""
+    from isaaclab_ov import stage as ovstage_support
+
+    from isaaclab.sensors import LidarData
+
+    monkeypatch.setattr(ovrtx_compat, "requires_ovstage", lambda: True)
+    renderer = _make_mocked_scene_renderer(monkeypatch, use_ovstage=True, clone_env_paths=[])
+    paths = []
+    for prim in ("/Lidar", "/RemovedLidar"):
+        renderer._sim.stage.DefinePrim(prim)
+        paths.append(_register_lidar(renderer, _lidar_cfg(prim), [prim], 1))
+    live, removed = paths
+
+    # Run the pose kernel on CPU. Only the native stage and its CUDA stream boundary are simulated.
+    stream = types.SimpleNamespace(cuda_stream=1)
+    renderer._warp_device = types.SimpleNamespace(stream=stream)
+    synchronize = MagicMock()
+    monkeypatch.setattr(wp, "synchronize_stream", synchronize)
+    monkeypatch.setattr(ovstage_support, "xform_tensor_from_warp", lambda matrices: matrices.numpy().copy())
+    stage = renderer.scene.stage
+    stage.reset_mock()
+    positions = ProxyArray(wp.array([(1, 2, 3)], dtype=wp.vec3f, device="cpu"))
+    rotation = ProxyArray(wp.array([(0, 0, 1, 0)], dtype=wp.quatf, device="cpu"))
+    renderer.update_sensor_pose(live, positions, rotation)
+    renderer.update_sensor_pose(removed, positions, rotation)
+    renderer.cleanup(removed)
+    synchronize.assert_called_once_with(stream)
+    positions.warp.assign([[4, 5, 6]])
+    renderer.update_sensor_pose(live, positions, rotation)
+    stage.write_attribute.assert_not_called()
+
+    def check_commit(*, ordinal):
+        stage.write_attribute.assert_called_once()
+        write = stage.write_attribute.call_args
+        assert write.args == (renderer._lidar_render_data[live].xform_binding, "omni:xform")
+        assert write.kwargs["ordinal"] == ordinal
+        # A half turn about Z leaves the lidar's Z axis up. Translation occupies the last row.
+        np.testing.assert_array_equal(
+            write.kwargs["tensors"][0], [[-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 1, 0], [4, 5, 6, 1]]
+        )
+        return MagicMock()
+
+    stage.advance_write_floor.side_effect = check_commit
+    monkeypatch.setattr(renderer, "_publish_lidar_output", MagicMock())
+    renderer.render_lidar(live, LidarData(1, 1, "cpu"), env_mask=wp.ones(1, dtype=wp.bool, device="cpu"))
+    stage.advance_write_floor.assert_called_once()
+
+
 def test_lidar_output_readback(monkeypatch):
     """Test the lidar output readback - OVRTXRenderer._publish_lidar_output."""
     from isaaclab.sensors import LidarData
@@ -3468,12 +3517,12 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     render_data.warp_buffers = {"rgba": wp.zeros((8, 16, 4), dtype=wp.uint8, device="cpu")}
     render_data.renderer_info = {"semantic_segmentation": {"idToLabels": {}}}
     if use_ovstage:
-        render_data.camera_xform_binding = "to_remove"
+        render_data.xform_binding = "to_remove"
         render_data.resources.callback(renderer.scene.paths.destroy_path_list, "to_remove")
         render_data.resources.enter_context(renderer.scene.stage.query_from_path_list("to_remove"))
     else:
-        render_data.camera_xform_binding = _RecordingBinding(events, "pose")
-        render_data.resources.callback(render_data.camera_xform_binding.unbind)
+        render_data.xform_binding = _RecordingBinding(events, "pose")
+        render_data.resources.callback(render_data.xform_binding.unbind)
         render_data.intrinsic_bindings = [_RecordingBinding(events, "intrinsics")]
         render_data.resources.callback(render_data.intrinsic_bindings[0].unbind)
 
@@ -3482,12 +3531,12 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     if failure == "render":
         render_data.pending = (operations[-1], {})
     elif failure == "write":
-        render_data.camera_writes = _AsyncWriteBuffers((object(), object()))
+        render_data.pose_writes = _AsyncWriteBuffers((object(), object()))
         binding = MagicMock()
         binding.write_async.side_effect = operations
         stream = types.SimpleNamespace(cuda_stream=0)
         for _ in operations:
-            render_data.camera_writes.submit(binding, object(), stream)
+            render_data.pose_writes.submit(binding, object(), stream)
         monkeypatch.setattr(wp, "synchronize_stream", lambda _stream: None)
     if failure:
         with pytest.raises(ExceptionGroup if failure == "render" else RuntimeError):
@@ -3507,7 +3556,7 @@ def test_ovrtx_cleanup_releases_only_the_given_render_data(monkeypatch, cleanup_
     )
     assert events == expected
     assert list(renderer._camera_render_data.values()) == [other_camera]
-    assert render_data.camera_xform_binding is None
+    assert render_data.xform_binding is None
     assert render_data.intrinsic_bindings == []
     assert render_data.warp_buffers == {}
     assert render_data.renderer_info == {}
@@ -3607,11 +3656,11 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
     renderer.update_sensor_pose(second_path, positions, wp.array(rotations, dtype=wp.quatf, device="cpu"))
     if ovstage_1_0:
         renderer.scene.stage.write_attribute.assert_not_called()
-        renderer._camera_poses.flush(renderer.scene)
+        renderer._sensor_poses.flush(renderer.scene)
     matrices = (
         renderer.scene.stage.write_attribute.call_args.kwargs["tensors"]
         if use_ovstage
-        else cameras[1].camera_xform_binding.write_async.call_args.args[0]
+        else cameras[1].xform_binding.write_async.call_args.args[0]
     )
     from pxr import Gf
 
@@ -3629,7 +3678,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         )
     if use_ovstage:
         if not ovstage_1_0:
-            assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].camera_xform_binding
+            assert renderer.scene.stage.write_attributes.call_args.args[0] is cameras[1].xform_binding
         bound_paths = [call.args[0] for call in renderer.scene.paths.create_path_list_from_strings.call_args_list]
         assert bound_paths == [
             entry
@@ -3669,7 +3718,7 @@ def test_ovstage_camera_captures_share_a_prim():
 
     device = wp.get_device("cuda:0")
     orientations = ProxyArray(wp.array([(0, 0, 0, 1)] * 2, dtype=wp.quatf, device=device))
-    writer = ovrtx_compat.CameraPoseWriter()
+    writer = ovrtx_compat.SensorPoseWriter()
     with contextlib.closing(OvstageBackend(OvstageBackendCfg())) as scene, contextlib.ExitStack() as captures:
         scene.populate(authored.ExportToString())
         data = []
@@ -3677,8 +3726,8 @@ def test_ovstage_camera_captures_share_a_prim():
             spec = SensorRenderSpec(_make_camera_cfg(["depth"]), "cuda:0", 2, tuple(camera_paths), 2)
             capture = OVRTXCameraRenderData(spec, f"Capture{index}", camera_paths, "all")
             captures.callback(capture.cleanup)
-            capture.camera_xform_binding = capture.resources.enter_context(scene.query(camera_paths))
-            capture.camera_writes = _AsyncWriteBuffers([wp.empty(2, dtype=wp.mat44d, device=device)])
+            capture.xform_binding = capture.resources.enter_context(scene.query(camera_paths))
+            capture.pose_writes = _AsyncWriteBuffers([wp.empty(2, dtype=wp.mat44d, device=device)])
             captures.callback(writer.discard, capture)
             writer.initialize_binding(scene, capture, ["env_0", "env_0"])
             data.append(capture)
@@ -3747,10 +3796,10 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
         renderer.scene.resources.callback(events.append, "close_stage")
         renderer.scene.ordinal = 7
         render_data.resources.callback(renderer.scene.paths.destroy_path_list, "camera")
-        render_data.camera_xform_binding = render_data.resources.enter_context(query("camera"))
+        render_data.xform_binding = render_data.resources.enter_context(query("camera"))
     else:
-        render_data.camera_xform_binding = _RecordingBinding(events, "camera")
-        render_data.resources.callback(render_data.camera_xform_binding.unbind)
+        render_data.xform_binding = _RecordingBinding(events, "camera")
+        render_data.resources.callback(render_data.xform_binding.unbind)
     renderer.scene.clone_copies = []
     renderer._setup_xform_bindings(SimulationContext.instance().stage)
     renderer._setup_geometry_bindings()

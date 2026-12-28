@@ -14,12 +14,10 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - main
-      - develop
       - 'release/**'
   push:
     branches:
       - main
-      - develop
       - 'release/**'
   workflow_dispatch:
 
@@ -56,7 +54,6 @@ jobs:
           patterns: |
             ^source/ :: Library source code
             ^tools/ :: Build tooling
-            ^apps/ :: Standalone apps
             ^scripts/ :: Standalone scripts
             (^|/)pyproject\.toml$ :: Python project metadata
             ^uv\.lock$ :: Locked dependency graph

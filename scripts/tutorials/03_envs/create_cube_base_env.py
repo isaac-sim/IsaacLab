@@ -193,7 +193,7 @@ class MySceneCfg(InteractiveSceneCfg):
         init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 5)),
     )
 
-    # Wrap the material spawned with each cube so events can update it without Kit.
+    # Wrap the material spawned with each cube so events can update it.
     cube_material = VisualMaterialCfg(prim_path="{ENV_REGEX_NS}/cube/geometry/material", spawn=None)
 
     # lights

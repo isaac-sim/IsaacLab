@@ -16,6 +16,7 @@ import warp as wp
 
 from isaaclab.utils import math as math_utils
 
+from ..config import Entity, Observation, SubsetSelector, UniformNoise, typed_term
 from ..terms import Term
 
 # Joint state.
@@ -48,12 +49,21 @@ def _joint_pos_rel(
     return joint_pos[world, j] - default_joint_pos[world, j]
 
 
-joint_pos_rel = Term(
+@typed_term(
     torch=lambda joint_pos, default_joint_pos, joint_ids: joint_pos[:, joint_ids] - default_joint_pos[:, joint_ids],
     warp=_joint_pos_rel,
     shape=("worlds", "joint_ids"),
 )
-"""Joint positions relative to the default joint positions."""
+def joint_pos_rel(
+    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Joint positions relative to the default joint positions.
+
+    Args:
+        joints: The joints to observe, or an entity for all of its joints.
+        noise: Noise added to the observation [rad or m].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func
@@ -83,12 +93,21 @@ def _joint_vel_rel(
     return joint_vel[world, j] - default_joint_vel[world, j]
 
 
-joint_vel_rel = Term(
+@typed_term(
     torch=lambda joint_vel, default_joint_vel, joint_ids: joint_vel[:, joint_ids] - default_joint_vel[:, joint_ids],
     warp=_joint_vel_rel,
     shape=("worlds", "joint_ids"),
 )
-"""Joint velocities relative to the default joint velocities."""
+def joint_vel_rel(
+    joints: Entity | SubsetSelector, *, noise: UniformNoise | None = None, scale: float | None = None
+) -> Observation:
+    """Joint velocities relative to the default joint velocities.
+
+    Args:
+        joints: The joints to observe, or an entity for all of its joints.
+        noise: Noise added to the observation [rad/s or m/s].
+        scale: Factor applied after the noise.
+    """
 
 
 @wp.func

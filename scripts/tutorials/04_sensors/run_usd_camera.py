@@ -197,7 +197,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
     camera_index = args_cli.camera_id
 
     # Create the markers for the --draw option outside of the simulation loop
-    if sim.get_setting("/isaaclab/has_gui") and args_cli.draw:
+    if sim.needs_visualization_step and args_cli.draw:
         cfg = replace(RAY_CASTER_MARKER_CFG, prim_path="/Visuals/CameraPointCloud")
         cfg.markers["hit"].radius = 0.002
         pc_markers = VisualizationMarkers(cfg)
@@ -234,11 +234,7 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
                     np.save(f"{file_stem}.npy", data.torch[camera_index].cpu().numpy())
 
         # Draw pointcloud if there is a GUI and --draw has been passed
-        if (
-            sim.get_setting("/isaaclab/has_gui")
-            and args_cli.draw
-            and "distance_to_image_plane" in camera.data.output.keys()
-        ):
+        if sim.needs_visualization_step and args_cli.draw and "distance_to_image_plane" in camera.data.output.keys():
             # Derive pointcloud from camera at camera_index
             pointcloud = create_pointcloud_from_depth(
                 intrinsic_matrix=camera.data.intrinsic_matrices[camera_index],
