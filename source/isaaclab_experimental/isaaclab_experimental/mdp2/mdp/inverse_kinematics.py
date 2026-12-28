@@ -16,7 +16,6 @@ import warp as wp
 from isaaclab.utils import clone, instantiate, replace
 from isaaclab.utils.warp.math import velocity_at_offset
 
-from ..config import Action, Entity, episode_length
 from ..terms import Implementation, State, Term
 from .reset_states import _as_warp
 
@@ -27,31 +26,6 @@ if TYPE_CHECKING:
     from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 
     from ..eager import TermContext
-
-
-def pink_ik(cfg: PinkInverseKinematicsActionCfg) -> Action:
-    """Control end effectors and hands with Pink on the root task of an interactive scene.
-
-    Each frame takes XYZ in metres relative to the environment origin and an XYZW quaternion, both
-    in world axes. Hand joint positions in radians follow the poses. Pink runs on the host.
-    """
-    width = 7 * len(cfg.target_eef_link_names) + cfg.controller.num_hand_joints
-    robot = Entity(cfg.asset_name)
-    outputs = {"joint_pos_target": robot.joint_pos_target}
-    if cfg.enable_gravity_compensation:
-        outputs["joint_effort_target"] = robot.joint_effort_target
-    return Action(
-        Term(
-            init=_init_pink,
-            torch=Implementation(compute=_apply_pink, reset=_reset_pink),
-            shape=("worlds", width),
-            capturable=False,
-            state={"last_step": State(initial=-1.0)},
-        ),
-        inputs={"episode_length": episode_length},
-        outputs=outputs,
-        params={"cfg": cfg, "width": width},
-    )
 
 
 def _init_differential_ik(ctx: TermContext, **params) -> None:
@@ -390,12 +364,14 @@ or the ``"center"`` of the soft joint limits.
 """
 
 
-def _init_pink(ctx: TermContext, *, cfg: PinkInverseKinematicsActionCfg, width: int) -> None:
+def _init_pink(ctx: TermContext, *, cfg: PinkInverseKinematicsActionCfg, action_dim: int) -> None:
     from ...envs.mdp2_scene_data import InteractiveSceneData
 
     scene_data = ctx.scene_data
     if not isinstance(scene_data, InteractiveSceneData):
         raise TypeError("Pink IK needs an interactive scene with an articulation.")
+    if cfg.enable_gravity_compensation and "joint_effort_target" not in ctx.outputs:
+        raise ValueError("Pink IK with gravity compensation requires a joint_effort_target output.")
     # Pink and its robot-specific subclasses consume this subset of the environment. They resolve
     # joint names into their config, so give each instance its own copy.
     env = SimpleNamespace(
@@ -405,8 +381,10 @@ def _init_pink(ctx: TermContext, *, cfg: PinkInverseKinematicsActionCfg, width: 
     bound_cfg.asset_name = ctx.selectors["joint_pos_target"].entity
     bound_cfg.controller.articulation_name = bound_cfg.asset_name
     controller = instantiate(bound_cfg, env)
-    if controller.action_dim != width:
-        raise ValueError(f"Expected {width} Pink command columns, but the controller takes {controller.action_dim}.")
+    if controller.action_dim != action_dim:
+        raise ValueError(
+            f"Expected {action_dim} Pink command columns, but the controller takes {controller.action_dim}."
+        )
     ctx.cache["controller"] = controller
 
 
@@ -432,3 +410,19 @@ def _apply_pink(
         controller.process_actions(action)
         last_step.copy_(episode_length)
     controller.apply_actions()
+
+
+pink_ik = Term(
+    init=_init_pink,
+    torch=Implementation(compute=_apply_pink, reset=_reset_pink),
+    shape=("worlds", "action_dim"),
+    capturable=False,
+    state={"last_step": State(initial=-1.0)},
+)
+"""Control end effectors and hands with Pink on the root task of an interactive scene.
+
+Pass the Pink action configuration as ``cfg`` and the number of command columns as ``action_dim``.
+Each end effector takes XYZ [m] relative to the environment origin and an XYZW quaternion in world axes.
+Hand joint positions [rad] follow the poses. Bind ``episode_length`` and output ``joint_pos_target``
+plus ``joint_effort_target`` when gravity compensation is enabled. Pink runs on the host.
+"""

@@ -194,6 +194,68 @@ def test_differential_ik_holds_a_relative_cart_target(backend, rate):
         env.close()
 
 
+def test_pink_ik_applies_at_each_physics_step():
+    """Bind a Pink action with a stub to exercise the MDP2 lifecycle without Pink installed."""
+    calls = []
+
+    class StubAction:
+        action_dim = 7
+
+        def __init__(self, cfg, env):
+            self.asset = env.scene[cfg.asset_name]
+            self.joint_ids, _ = self.asset.find_joints("slider_to_cart")
+
+        def reset(self, _env_ids):
+            pass
+
+        def process_actions(self, action):
+            calls.append("process")
+            self.target = action[:, :1].clone()
+
+        def apply_actions(self):
+            calls.append("apply")
+            self.asset.actuators.target_command.set_position_index(value=self.target, joint_ids=self.joint_ids)
+
+    @configclass
+    class StubCfg:
+        class_type: type = StubAction
+        asset_name: str = "robot"
+        controller: SimpleNamespace = SimpleNamespace(articulation_name="robot")
+        enable_gravity_compensation: bool = True
+
+    cfg = cartpole_cfg(capture=False)
+    cfg.sim.use_newton_actuators = False
+    cfg.task.events.clear()
+    action = mdp2.Action(
+        mdp.pink_ik,
+        inputs={"episode_length": mdp2.episode_length},
+        outputs={"joint_pos_target": robot.joint_pos_target, "joint_effort_target": robot.joint_effort_target},
+        params={"cfg": StubCfg(), "action_dim": 7},
+    )
+    cfg.task = replace(cfg.task, actions={"cart": action})
+    env = MDP2RLEnv(cfg)
+    try:
+        assert not mdp2.actions_capturable(env.mdp)
+        env.reset()
+        actions = torch.zeros(env.num_envs, 7, device=env.device)
+        actions[:, 6] = 1.0
+        for position in (0.07, -0.03):
+            actions[:, 0] = position
+            env.step(actions)
+            target = env.scene["robot"].actuators.target_command.position.torch
+            torch.testing.assert_close(target[:, 0], actions[:, 0])
+        assert calls == (["process"] + ["apply"] * cfg.decimation) * 2
+
+        wrong_dim = replace(action, params={**action.params, "action_dim": 6})
+        with pytest.raises(ValueError, match="Expected 6 Pink command columns, but the controller takes 7"):
+            env.update_task(replace(cfg.task, actions={"cart": wrong_dim}), truncate=False)
+        missing_effort = replace(action, outputs={"joint_pos_target": robot.joint_pos_target})
+        with pytest.raises(ValueError, match="gravity compensation requires a joint_effort_target output"):
+            env.update_task(replace(cfg.task, actions={"cart": missing_effort}), truncate=False)
+    finally:
+        env.close()
+
+
 def rollout(cfg: MDP2RLEnvCfg, num_steps: int) -> tuple[int, list[dict[str, torch.Tensor]]]:
     """Reset, step random actions, and close; return the graphs that a captured step replays and the step results."""
     env = MDP2RLEnv(cfg)
