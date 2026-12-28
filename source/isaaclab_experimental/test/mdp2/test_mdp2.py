@@ -3217,16 +3217,28 @@ def test_differential_ik_matches_mdp1():
     )
     body_offset = (*offset_pos[0].tolist(), *offset_rot[0].tolist())
 
-    def apply(controller, actions, command_type, relative, **kwargs):
-        action = mdp.differential_ik(
-            robot.joints("joint_.*"),
-            robot.bodies("hand"),
-            controller,
-            command_type=command_type,
-            use_relative_mode=relative,
-            body_offset=body_offset,
-            clip_to_soft_joint_limits=True,
-            **kwargs,
+    def apply(controller, actions, relative, joint_ids=robot.joints("joint_.*"), **kwargs):
+        action = mdp2.Action(
+            mdp.differential_ik,
+            inputs={
+                "robot": robot,
+                "joint_ids": joint_ids,
+                "body_ids": robot.bodies("hand"),
+                "joint_pos": robot.joint_pos,
+                "root_link_pose_w": robot.root_link_pose_w,
+                "body_link_pose_w": robot.body_link_pose_w,
+                "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                "episode_length": mdp2.episode_length,
+            },
+            outputs={"joint_pos_target": robot.joint_pos_target},
+            params={
+                "controller": controller,
+                "action_dim": actions.shape[1],
+                "use_relative_mode": relative,
+                "body_offset": body_offset,
+                "clip_to_soft_joint_limits": True,
+                **kwargs,
+            },
         )
         builder = mdp2.MDPBuilder(scene.schema)
         builder.add_task(mdp2.TaskCfg(actions={"arm": action}))
@@ -3301,7 +3313,7 @@ def test_differential_ik_matches_mdp1():
             expected[:, selected] = reference.compute(tool_pos, tool_rot, jacobian, q[:, selected]).clamp(
                 limits[:, selected, 0], limits[:, selected, 1]
             )
-            apply(controller, actions, command_type, relative, scale=scale, offset=offset, clip=clip)
+            apply(controller, actions, relative, scale=scale, offset=offset, clip=clip)
             # Warp's Jacobi SVD and Torch's solver round differently in float32.
             torch.testing.assert_close(
                 target, expected, atol=2e-5, rtol=2e-5, msg=lambda msg: f"{method=} {command_type=} {relative=}\n{msg}"
@@ -3316,7 +3328,7 @@ def test_differential_ik_matches_mdp1():
         null_space_damping=0.0,
     )
     actions = q.new_zeros(worlds, 3)
-    apply(posture, actions, "position", True)
+    apply(posture, actions, True)
     newton = NewtonDifferentialIKController(posture, worlds, len(selected), DEVICE)
     tool_pose = torch.cat((tool_pos, tool_rot), dim=-1)
     expected = newton.compute(
@@ -3330,7 +3342,13 @@ def test_differential_ik_matches_mdp1():
     torch.testing.assert_close(target[:, selected], expected, atol=2e-5, rtol=2e-5)
 
     with pytest.raises(ValueError, match="fixed controller gains for bandwidth, null_space_stiffness"):
-        apply(dataclasses.replace(posture, bandwidth=None, null_space_stiffness=None), actions, "position", True)
+        apply(dataclasses.replace(posture, bandwidth=None, null_space_stiffness=None), actions, True)
+    for action_dim, relative in ((6, False), (7, True), (4, False)):
+        with pytest.raises(ValueError, match="Set action_dim=3 for position"):
+            apply(posture, q.new_zeros(worlds, action_dim), relative)
+    scene.schema.entities["other"] = scene.schema.entities["robot"]
+    with pytest.raises(ValueError, match="selectors of the same entity"):
+        apply(posture, actions, True, joint_ids=mdp2.Entity("other").joints("joint_.*"))
 
 
 def test_choice_draws_one_subtask_per_episode_and_world():

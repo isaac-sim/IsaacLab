@@ -140,15 +140,23 @@ def test_differential_ik_holds_a_relative_cart_target(backend, rate):
     arm = mdp2.Entity("arm")
 
     def drive(scale):
-        action = mdp.differential_ik(
-            arm.joints("slider_to_cart"),
-            arm.bodies("cart"),
-            controller,
-            command_type="position",
-            use_relative_mode=True,
-            scale=scale,
+        action = mdp2.Action(
+            mdp.differential_ik,
+            inputs={
+                "robot": arm,
+                "joint_ids": arm.joints("slider_to_cart"),
+                "body_ids": arm.bodies("cart"),
+                "joint_pos": arm.joint_pos,
+                "root_link_pose_w": arm.root_link_pose_w,
+                "body_link_pose_w": arm.body_link_pose_w,
+                "soft_joint_pos_limits": arm.soft_joint_pos_limits,
+                "episode_length": mdp2.episode_length,
+            },
+            outputs={"joint_pos_target": arm.joint_pos_target},
+            params={"controller": controller, "action_dim": 3, "use_relative_mode": True, "scale": scale},
+            rate=rate,
         )
-        task = replace(cfg.task, actions={"cart": replace(action, rate=rate)})
+        task = replace(cfg.task, actions={"cart": action})
         return mdp2.rename(task, arm="robot")
 
     cfg.task = mdp2.split(forward=drive(1.0), reverse=drive(-1.0))
