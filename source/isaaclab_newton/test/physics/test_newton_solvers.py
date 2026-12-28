@@ -417,7 +417,7 @@ def test_kamino_scc_cfg_forwards_its_fields():
 
 _KAMINO_TOP_LEVEL_FIELD_VALUES = [
     ("integrator", "moreau"),
-    ("use_fk_solver", False),
+    ("use_fk_solver", True),
     ("rotation_correction", "continuous"),
     ("angular_velocity_damping", 0.25),
     ("collect_solver_info", True),
@@ -426,7 +426,7 @@ _KAMINO_TOP_LEVEL_FIELD_VALUES = [
 
 _KAMINO_CONSTRAINTS_FIELD_VALUES = [("alpha", 0.2), ("beta", 0.02), ("gamma", 0.03), ("delta", 1.0e-5)]
 
-_KAMINO_FK_FIELD_VALUES = [("use_regularization", False), ("regularization_weight", 1.0e-4), ("tolerance", 1.0e-4)]
+_KAMINO_FK_FIELD_VALUES = [("use_regularization", True), ("regularization_weight", 1.0e-4), ("tolerance", 1.0e-4)]
 
 _KAMINO_MATERIALS_FIELD_VALUES = [("friction_mix_mode", "max"), ("restitution_mix_mode", "multiply")]
 
