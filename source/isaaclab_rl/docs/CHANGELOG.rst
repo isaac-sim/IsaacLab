@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.1 (2026-12-25)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed symmetry compilation for articulations with repeated body names.
+
+
 7.0.0 (2026-12-24)
 ~~~~~~~~~~~~~~~~~~
 
