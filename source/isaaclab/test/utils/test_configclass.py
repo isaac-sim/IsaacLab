@@ -999,6 +999,36 @@ def test_config_inheritance_independence():
     assert cfg_a.b != cfg_b.b
 
 
+def test_inherited_hook_isolates_input_once():
+    """Adding config subclasses must not repeatedly copy an already isolated input."""
+
+    class Payload:
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            result = Payload()
+            result.copies = self.copies + 1
+            return result
+
+    class Base:
+        def __post_init__(self):
+            self.callback = "math:sqrt"
+
+    @configclass
+    class Parent(Base):
+        payload: Payload = None
+
+    @configclass
+    class Child(Parent):
+        pass
+
+    original = Payload()
+    cfg = Child(payload=original)
+    assert cfg.payload is not original
+    assert cfg.payload.copies == 1
+    assert cfg.callback(9) == 3
+
+
 def test_config_double_inheritance():
     """Tests that inheritance works properly when inheriting twice."""
     # check variables

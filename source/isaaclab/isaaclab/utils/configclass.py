@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import MISSING, Field, dataclass, field
 from enum import Enum
+from functools import partial
 from typing import Any, ClassVar, TypeVar, dataclass_transform
 
 import warp as wp
@@ -105,12 +106,18 @@ def configclass(cls: type[_ConfigT], **kwargs: Any) -> type[_ConfigT]:
     _add_annotation_types(cls)
     # add field factory
     _process_mutable_types(cls)
-    # copy mutable members
-    # note: we check if user defined __post_init__ function exists and augment it with our own
-    if hasattr(cls, "__post_init__"):
-        setattr(cls, "__post_init__", _combined_function(cls.__post_init__, _custom_post_init))
-    else:
-        setattr(cls, "__post_init__", _custom_post_init)
+    # An inherited configclass hook already finalizes all fields, including subclass fields.
+    owner = next((base for base in cls.__mro__ if "__post_init__" in vars(base)), None)
+    if owner is None:
+        cls.__post_init__ = _custom_post_init
+    elif owner is cls or "__configclass_own_fields__" not in vars(owner):
+        hook = cls.__post_init__
+
+        def __post_init__(self):
+            hook(self)
+            _custom_post_init(self)
+
+        cls.__post_init__ = __post_init__
     # add helper functions for dictionary conversion
     setattr(cls, "to_dict", to_dict)
     setattr(cls, "from_dict", update_from_dict)
@@ -166,7 +173,8 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
-_SCALARS = (str, int, float, bool, bytes, type(None), type(MISSING))
+_SCALAR_VALUES = (str, int, float, bool, bytes, type(None), ResolvableString)
+_SCALARS = (*_SCALAR_VALUES, type(MISSING))
 
 
 def config_items(cfg: Any) -> Iterable[tuple[Any, Any]]:
@@ -280,64 +288,55 @@ def validate(cfg: Any) -> Any:
     return cfg.validate()
 
 
-def _field_module_dir(obj: Any, key: str | None = None) -> str | None:
-    """Return module parent package path for an object or one of its declared fields."""
+def _field_module_dir(obj: Any, key: str) -> str | None:
+    """Resolve {DIR} relative to the nearest declaration, before inherited fields were copied."""
     cls = type(obj)
-    if key is not None:
-        # Use nearest declaration in MRO (subclass override wins).
-        # We prefer __configclass_own_fields__ (the snapshot taken before
-        # _process_mutable_types copies parent fields into every subclass's
-        # __dict__) so that {DIR} resolves relative to the class that
-        # *originally* declared the field, not the subclass that inherited it.
-        for mro_cls in cls.__mro__:
-            if mro_cls is object:
-                continue
-            # read the class's own snapshot; an undecorated subclass must not inherit its parent's
-            own_fields = mro_cls.__dict__.get("__configclass_own_fields__")
-            if own_fields is not None:
-                if key in own_fields:
-                    cls = mro_cls
-                    break
-            elif key in mro_cls.__dict__:
-                cls = mro_cls
-                break
+    for base in cls.__mro__:
+        namespace = vars(base)
+        if key in namespace.get("__configclass_own_fields__", namespace):
+            cls = base
+            break
     module_name = getattr(cls, "__module__", "")
     return module_name.rsplit(".", 1)[0] if "." in module_name else (module_name or None)
 
 
-def _wrap_resolvable_strings(
-    value: Any, module_dir: str | None = None, _memo: dict[tuple[int, str | None], Any] | None = None
-) -> Any:
+def _wrap_resolvable_strings(value: Any, owner: Any, field_name: str, _memo: dict | None = None) -> Any:
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
-    if isinstance(value, str) and _CALLABLE_STR_RE.match(value):
+    if type(value) is ResolvableString:
+        return value
+    if isinstance(value, str) and ":" in value and _CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
+            module_dir = _field_module_dir(owner, field_name)
             if module_dir is None:
                 raise ValueError(f"Cannot resolve '{{DIR}}' in '{value}' because no module context is available.")
             value = value.replace("{DIR}", module_dir)
         return ResolvableString(value)
-    is_dataclass_instance = hasattr(value, "__dataclass_fields__") and hasattr(value, "__dict__")
-    if not is_dataclass_instance and not isinstance(value, (list, tuple, dict)):
+    if type(value) in _SCALARS:
+        return value
+    container = isinstance(value, (list, tuple, dict))
+    if not container and not (hasattr(value, "__dataclass_fields__") and hasattr(value, "__dict__")):
         return value
     if _memo is None:
         _memo = {}
-    memo_key = (id(value), module_dir)
+    # Containers inherit the declaring module. A nested dataclass owns its own fields.
+    memo_key = (id(value), _field_module_dir(owner, field_name)) if container else id(value)
     if memo_key in _memo:
         return _memo[memo_key]
     _memo[memo_key] = value
     result = value
     # containers are rebuilt only when one of their items was wrapped, so untouched values keep their identity
     if isinstance(value, (list, tuple)):
-        wrapped = [_wrap_resolvable_strings(item, module_dir, _memo) for item in value]
+        wrapped = [_wrap_resolvable_strings(item, owner, field_name, _memo) for item in value]
         if any(new_item is not old_item for new_item, old_item in zip(wrapped, value)):
             result = wrapped if isinstance(value, list) else tuple(wrapped)
     elif isinstance(value, dict):
-        wrapped = {key: _wrap_resolvable_strings(item, module_dir, _memo) for key, item in value.items()}
+        wrapped = {key: _wrap_resolvable_strings(item, owner, field_name, _memo) for key, item in value.items()}
         if any(wrapped[key] is not value[key] for key in value):
             result = wrapped
     else:
         changes = {}
         for key, item in value.__dict__.items():
-            wrapped = _wrap_resolvable_strings(item, _field_module_dir(value, key), _memo)
+            wrapped = _wrap_resolvable_strings(item, value, key, _memo)
             if wrapped is not item:
                 changes[key] = wrapped
         # frozen dataclasses are rebuilt and returned, so the caller keeps the replacement
@@ -449,7 +448,7 @@ def _validate(obj: object, prefix: str = "") -> list[str]:
     def children(node: Any) -> Iterable[tuple[Any, Any]]:
         if isinstance(node, type):
             return ((name, value) for name, value in vars(node).items() if not name.startswith("__"))
-        return config_items(node)
+        return ((key, value) for key, value in config_items(node) if type(value) not in _SCALAR_VALUES)
 
     missing = []
     validators = []
@@ -548,7 +547,7 @@ def _process_mutable_types(cls):
             setattr(cls, key, value)
         elif not isinstance(value, type):
             # create field factory for mutable types
-            value = field(default_factory=_return_f(value))
+            value = field(default_factory=partial(deepcopy, value))
             setattr(cls, key, value)
 
 
@@ -564,27 +563,9 @@ def _custom_post_init(obj):
         field = obj.__dataclass_fields__.get(key)
         if field is not None and field.metadata.get("copy") is False:
             continue
-        if not callable(value):
-            setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), module_dir=_field_module_dir(obj, key)))
-
-
-def _combined_function(f1: Callable, f2: Callable) -> Callable:
-    """Combine two functions into one.
-
-    Args:
-        f1: The first function.
-        f2: The second function.
-
-    Returns:
-        The combined function.
-    """
-
-    def _combined(*args, **kwargs):
-        # call both functions
-        f1(*args, **kwargs)
-        f2(*args, **kwargs)
-
-    return _combined
+        if callable(value) or (type(value) in _SCALARS and type(value) is not str):
+            continue
+        setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), obj, key))
 
 
 """
@@ -641,31 +622,6 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
         return True
     # Otherwise, don't skip
     return False
-
-
-def _return_f(f: Any) -> Callable[[], Any]:
-    """Returns default factory function for creating mutable/immutable variables.
-
-    This function should be used to create default factory functions for variables.
-
-    Example:
-
-        .. code-block:: python
-
-            value = field(default_factory=_return_f(value))
-            setattr(cls, key, value)
-    """
-
-    def _wrap():
-        if isinstance(f, Field):
-            if f.default_factory is MISSING:
-                return deepcopy(f.default)
-            else:
-                return f.default_factory
-        else:
-            return deepcopy(f)
-
-    return _wrap
 
 
 def checked_apply(src: Any, target: Any) -> None:
