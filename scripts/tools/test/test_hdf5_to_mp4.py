@@ -7,6 +7,7 @@
 
 import os
 import tempfile
+from pathlib import Path
 
 import cv2
 import h5py
@@ -141,7 +142,7 @@ class TestHDF5ToMP4:
         assert os.path.exists(output_file)
         assert os.path.getsize(output_file) > 0
 
-    def test_write_demo_to_mp4_depth_beyond_range(self, tmp_path) -> None:
+    def test_write_demo_to_mp4_depth_beyond_range(self, tmp_path: Path) -> None:
         """Depths beyond the video range are written as the farthest value."""
         hdf5_file = tmp_path / "depth.h5"
         depths = np.array([1.0, 1.8], dtype=np.float32)
