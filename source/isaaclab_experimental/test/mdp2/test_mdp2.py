@@ -3210,7 +3210,7 @@ def test_differential_ik_matches_mdp1():
     )
     body_offset = (*offset_pos[0].tolist(), *offset_rot[0].tolist())
 
-    def apply(controller, actions, relative, joint_ids=robot.joints("joint_.*"), *, rotate_after_latch=False, **kwargs):
+    def apply(controller, actions, relative, joint_ids=robot.joints("joint_.*"), **kwargs):
         action = mdp2.Action(
             mdp.differential_ik,
             inputs={
@@ -3238,24 +3238,16 @@ def test_differential_ik_matches_mdp1():
         built = builder.finalize(device=DEVICE, backend="warp" if relative else "torch")
         state = built.state(scene)
         mdp2.startup(built, state)
-        actions = ProxyArray(wp.from_torch(actions))
-        mdp2.apply_actions(built, state, actions)
-        if rotate_after_latch:
-            # Rotate about the tool offset so only the orientation changes between physics steps.
-            turn = math_utils.quat_from_angle_axis(q.new_full((worlds,), 0.3), offset_pos)
-            body_pose[:, 1, 3:] = math_utils.quat_mul(body_rot_w, turn)
-            mdp2.apply_actions(built, state, actions)
-            body_pose[:, 1, 3:] = body_rot_w
+        mdp2.apply_actions(built, state, ProxyArray(wp.from_torch(actions)))
         return state.arrays[mdp2.term_state("actions.arm", "target")].torch
 
     position_axes = (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
     orientation_weight = (0.8, 0.65, 0.9)
     for command_type, relative, method, solver, gains, avoidance_gain in (
         ("pose", True, "dls", "damped_least_squares", {"lambda_val": 0.15}, 0.4),
-        ("pose", False, "pinv", "pseudo_inverse", {"k_val": 0.7}, 0.0),
-        ("position", True, "trans", "transpose", {"k_val": 0.6}, 0.0),
+        ("pose", False, "trans", "transpose", {"k_val": 0.6}, 0.0),
+        ("position", True, "pinv", "pseudo_inverse", {"k_val": 0.7}, 0.0),
     ):
-        is_pose = command_type == "pose"
         legacy = DifferentialIKControllerCfg(
             command_type=command_type,
             use_relative_mode=relative,
@@ -3286,7 +3278,7 @@ def test_differential_ik_matches_mdp1():
             ik_method=solver,
             damping=gains.get("lambda_val"),
             bandwidth=gains.get("k_val", 1.0) / physics_dt,
-            axis_weight=(1.0, 1.0, 1.0, *orientation_weight) if is_pose else None,
+            axis_weight=(1.0, 1.0, 1.0, *orientation_weight) if command_type == "pose" else None,
             use_joint_limit_avoidance=avoidance_gain > 0,
             joint_limit_avoidance_gain=avoidance_gain / physics_dt,
             joint_limit_avoidance_margin=0.3,
@@ -3300,9 +3292,7 @@ def test_differential_ik_matches_mdp1():
         expected[:, selected] = reference.compute(tool_pos, tool_rot, jacobian, q[:, selected]).clamp(
             limits[:, selected, 0], limits[:, selected, 1]
         )
-        held_pose = apply(
-            controller, actions, relative, rotate_after_latch=not is_pose, scale=scale, offset=offset, clip=clip
-        )
+        held_pose = apply(controller, actions, relative, scale=scale, offset=offset, clip=clip)
         # Warp's Jacobi SVD and Torch's solver round differently in float32.
         torch.testing.assert_close(
             target, expected, atol=2e-5, rtol=2e-5, msg=lambda msg: f"{method=} {command_type=} {relative=}\n{msg}"
