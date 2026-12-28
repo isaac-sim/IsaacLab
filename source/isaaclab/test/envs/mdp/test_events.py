@@ -104,13 +104,17 @@ def test_randomize_joint_armature_starts_from_cached_default() -> None:
     limits = SOFT_JOINT_POS_LIMITS.repeat(2, 1, 1)
     data = SimpleNamespace(
         joint_armature=SimpleNamespace(torch=armature),
+        default_joint_armature=SimpleNamespace(torch=armature),
         joint_friction_coeff=SimpleNamespace(torch=torch.zeros(2, 4)),
         joint_viscous_friction_coeff=SimpleNamespace(torch=torch.zeros(2, 4)),
         joint_pos_limits=SimpleNamespace(torch=limits),
     )
     written = {}
     robot = SimpleNamespace(
-        device="cpu", data=data, write_joint_armature_to_sim_index=lambda **kwargs: written.update(kwargs)
+        device="cpu",
+        data=data,
+        write_joint_armature_to_sim=lambda armature, **kwargs: written.update(armature=armature),
+        write_joint_armature_to_sim_index=lambda **kwargs: written.update(kwargs),
     )
     env = SimpleNamespace(num_envs=2, device="cpu", scene={"robot": robot})
     params = {
