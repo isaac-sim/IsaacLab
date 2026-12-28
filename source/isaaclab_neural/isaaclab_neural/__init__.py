@@ -3,11 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Neural dynamics model definitions, independent optimizer settings and Newton solver integration.
+"""Learned models that run Isaac Lab tasks: neural robot dynamics in the Newton backend, and world models that
+replace the physics backend.
 
-NeRDCfg describes a model. NeRDTrainingCfg describes optimization. Recording environments declare their own
-exploration actions, reset events and RecorderManager terms. The recording and training scripts own task composition
-and import the optional newton-neural library only when executed; configuration imports remain independent of it.
+NeRDCfg describes a neural robot dynamics model. NeRDTrainingCfg describes optimization. Recording environments
+declare their own exploration actions, reset events and RecorderManager terms. The recording and training scripts own
+task composition and import the optional newton-neural library only when executed; configuration imports remain
+independent of it.
+
+The world-model backend (:mod:`isaaclab_neural.physics`, ``NeuralCfg``) replaces physics with a learned model that
+generates camera frames from joint targets; it does not use Newton.
 """
 
 import importlib.metadata

@@ -1,4 +1,14 @@
-# Isaac Lab Neural Robot Dynamics
+# Isaac Lab Neural
+
+Learned models that run Isaac Lab tasks, in two independent parts:
+
+- **Neural robot dynamics (NeRD):** a learned solver inside the Newton backend. Newton keeps the scene, and the model
+  predicts the robot's next state.
+- **World models:** a physics backend of its own. A learned model generates camera frames from joint targets in place
+  of a physics engine; it does not use Newton. See the "Neural (World Models)" page under Physics Backends in the
+  Isaac Lab documentation.
+
+## Neural robot dynamics
 
 `NeRDCfg` defines the model architecture and physical inputs. Task-specific definitions such as
 `AnymalCNeRDCfg` do not contain recording, optimization or inference workflows.
