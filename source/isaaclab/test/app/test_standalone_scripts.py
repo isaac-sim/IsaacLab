@@ -12,7 +12,7 @@ GUI cases additionally require ``DISPLAY`` or ``WAYLAND_DISPLAY``.
 ``ISAACLAB_STANDALONE_SOAK_TIME`` and ``ISAACLAB_STANDALONE_STARTUP_TIMEOUT``
 may be used to tune the default five-second soak and five-minute time limit.
 Set ``ISAACLAB_STANDALONE_VISUALIZER`` to run one visualizer slice of the matrix, ``default`` for the
-launches without ``--viz``, or ``none`` for the launches that pass ``--viz none``.
+launches without ``--viz``.
 ``ISAACLAB_STANDALONE_SCREENSHOT_DIR`` captures a screenshot of soaked visual
 launches; ``ISAACLAB_STANDALONE_SCREENSHOT_DELAY`` controls when.
 """
@@ -50,7 +50,7 @@ CASES = build_cases(SELECTED_SPECS)
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
-    if selected_visualizer not in (*script_cases.VISUALIZERS, "none"):
+    if selected_visualizer not in script_cases.VISUALIZERS:
         raise ValueError(f"unsupported ISAACLAB_STANDALONE_VISUALIZER: {VISUALIZER!r}")
     CASES = [case for case in CASES if case.visualizer == selected_visualizer]
 PPISP_CASES = [case for case in CASES if case.spec.relative_path == "examples/sensors/ppisp_camera.py"]
@@ -91,7 +91,7 @@ import sys
 from isaaclab.assets import ArticulationCfg
 
 script = sys.argv[1]
-sys.argv = [script, '--physics', 'newton_mjwarp', '--visualizer', 'none']
+sys.argv = [script, '--physics', 'newton_mjwarp']
 namespace = runpy.run_path(script)
 scene_cfg = namespace['FrankaHaplySceneCfg'](num_envs=1, env_spacing=2.0)
 assert isinstance(scene_cfg.robot, ArticulationCfg)
@@ -130,13 +130,15 @@ import runpy
 import sys
 
 import isaaclab.app
+from isaaclab.sensors import CameraCfg
 from isaaclab.sim import SimulationCfg
+from isaaclab.utils.configclass import walk_config
 from isaaclab.visualizers import VisualizerCfg
 from isaaclab_tasks.utils.hydra import collect_presets
 
 def check_launch(cfg, args):
     assert not collect_presets(cfg), "Preset composition must finish before core launch"
-    simulation = cfg if isinstance(cfg, SimulationCfg) else cfg.sim
+    simulation, = (node for _, node in walk_config(cfg) if isinstance(node, SimulationCfg))
     shared = simulation.visualizer_cfgs
     if isinstance(shared, list):
         shared, = shared
@@ -147,11 +149,13 @@ def check_launch(cfg, args):
     assert [cfg.backend.visualizer_type for cfg in viewers] == ['newton', 'rerun']
     assert all(viewer.eye == shared.eye and viewer.focal_length == shared.focal_length for viewer in viewers)
     assert viewers[0].backend.show_particles
+    camera_path = viewers[0].backend.rtx_camera_path
+    assert camera_path and any(isinstance(node, CameraCfg) and node.prim_path == camera_path for node in configs)
     raise SystemExit(0)
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton_gl,rerun']
+sys.argv = [script, '--visualizer', 'newton_rtx,rerun']
 if script.endswith('surface_reconstruction.py'):
     sys.argv.extend(['--fluid_render_mode', 'both', '--rtx_quality', '2'])
 else:
@@ -179,26 +183,24 @@ def check_launch(cfg, args):
     assert isinstance(cfg.visualizer_cfgs.backend, NewtonGLBackendCfg)
     assert cfg.visualizer_cfgs.backend.show_particles
     assert 'isaaclab_tasks' not in sys.modules
-    isaaclab.app.validate_launch(cfg, args)
+    cfg, *_ = isaaclab.app.validate_launch(cfg, args)
     assert [view.backend.visualizer_type for view in cfg.visualizer_cfgs] == ['newton']
     raise SystemExit(0)
 
 isaaclab.app.launch_simulation = check_launch
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'newton', '--fluid_render_mode', 'both']
-namespace = runpy.run_path(script)
-parser = namespace['parser']
-for option, value in (
-    ('--visualizer', 'newton_rtx'), ('--viz', 'kit'), ('--viz', 'newton_gl,rerun'), ('--viz', 'none')
-):
+for value in ('rtx', 'newton_rtx', 'kit', 'newton_gl,rerun'):
+    sys.argv = [script, '--viz', value]
     try:
-        parser.parse_args([option, value])
+        runpy.run_path(script)
     except SystemExit as error:
         assert error.code == 2
     else:
         raise AssertionError(f'Teapot accepted unsupported visualizer: {value}')
-assert parser.parse_args([]).visualizer == 'newton'
-assert parser.parse_args(['--viz', 'newton']).visualizer == 'newton'
+sys.argv = [script]
+assert not runpy.run_path(script)['SHOW_FLUID_SURFACE']
+sys.argv = [script, '--viz', 'newton', '--fluid_render_mode', 'both']
+namespace = runpy.run_path(script)
 namespace['main']()
 raise AssertionError('The demo did not reach launch_simulation')
 """
@@ -208,8 +210,8 @@ raise AssertionError('The demo did not reach launch_simulation')
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_mpm_surface_reconstruction_defaults_to_newton():
-    """The surface example must launch with base Newton dependencies by default."""
+def test_mpm_surface_reconstruction_without_a_viewer():
+    """Surface extraction needs a viewer and must stay off in a headless simulation."""
     script = script_cases.ROOT / "scripts" / "tutorials" / "08_mpm" / "surface_reconstruction.py"
     code = """
 import runpy
@@ -218,7 +220,8 @@ import sys
 script = sys.argv[1]
 sys.argv = [script]
 namespace = runpy.run_path(script)
-assert namespace['args_cli'].visualizer == ['newton']
+assert namespace['args_cli'].visualizer == []
+assert not namespace['SHOW_SURFACE']
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False
@@ -243,7 +246,7 @@ import runpy
 import sys
 
 script = sys.argv[1]
-sys.argv = [script, '--visualizer', 'none']
+sys.argv = [script]
 if script.endswith('surface_reconstruction.py'):
     sys.argv.extend(['--fluid_render_mode', 'particles'])
 namespace = runpy.run_path(script)
@@ -258,6 +261,9 @@ assert config.physics.solver_cfg.project_outside_colliders is False
 
 def test_every_standalone_script_has_a_launch_contract_or_exemption():
     """Packaged programs must stop themselves; other scripts must be runnable or explicitly exempted."""
+    for spec in SPECS:
+        source = spec.path.read_text()
+        assert "set_defaults(visualizer=" not in source and "args_cli.visualizer = [" not in source, spec.path
     missing_step_limit = [spec.relative_path for spec in SPECS if spec.program is not None and not spec.has_step_limit]
     assert not missing_step_limit, f"packaged programs need a --max_steps option: {missing_step_limit}"
     missing = [
@@ -283,13 +289,13 @@ def test_every_packaged_script_is_registered_for_cli_launch():
 @pytest.mark.parametrize(
     ("extra_args", "expected_visualizers", "expected_overrides"),
     [
-        ((), ["newton"], ["presets=platforms"]),
-        (("--viz", "none"), [], ["presets=platforms", "visualizer=none"]),
+        ((), [], ["presets=platforms"]),
+        (("--viz", "newton"), ["newton"], ["presets=platforms", "visualizer=newton"]),
     ],
-    ids=("newton-default", "explicit-none"),
+    ids=("headless", "newton"),
 )
 def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expected_visualizers, expected_overrides):
-    """The G1 example must choose its backend default without overriding explicit visualizer intent."""
+    """The G1 example opens only the requested viewer."""
     script = script_cases.ROOT / "examples" / "g1_terrain.py"
     namespace = runpy.run_path(str(script))
     main = namespace["main"]
@@ -325,75 +331,40 @@ def test_g1_terrain_forwards_visualizer_selection(monkeypatch, extra_args, expec
 
 
 @pytest.mark.parametrize(
-    ("extra_args", "expected_visualizers", "expected_overrides", "expected_video_source", "expected_renderers"),
+    ("extra_args", "expected_viewers"),
     [
-        ((), ["newton"], ["presets=granular"], "viz:newton", ["rtx"]),
-        (("--viz", "newton"), ["newton"], ["presets=granular", "visualizer=newton"], None, ["opengl"]),
-        (("--viz", "none"), [], ["presets=granular", "visualizer=none"], None, []),
-        (("--viz", "rerun", "--video"), ["rerun"], ["presets=granular", "visualizer=rerun"], "viz", [None]),
+        ((), []),
+        (("--viz", "newton"), [("newton", False)]),
+        (("--video",), [("newton", True)]),
+        (("--viz", "rerun", "--video"), [("rerun", False), ("newton", True)]),
+        (("visualizer=viser",), [("viser", False)]),
     ],
-    ids=(
-        "newton-default",
-        "explicit-gl",
-        "explicit-none",
-        "streaming-viz-video",
-    ),
 )
-def test_sonic_defaults_to_offscreen_recording_and_preserves_explicit_visualizers(
-    monkeypatch, extra_args, expected_visualizers, expected_overrides, expected_video_source, expected_renderers
-):
-    """Newton records RTX offscreen by default; explicit viewers keep recording opt-in."""
-    script = script_cases.ROOT / "examples" / "demos" / "sonic.py"
-    namespace = runpy.run_path(str(script))
-    main = namespace["main"]
-    resolve_config = main.__globals__["resolve_task_config"]
-    captured = {}
+def test_sonic_viewer_and_recording_selection(monkeypatch, extra_args, expected_viewers):
+    """SONIC selects windows and recording independently."""
+    from isaaclab.app import validate_launch
 
-    def resolve_task_config(_task, _agent, *, overrides):
-        captured["overrides"] = overrides
-        return resolve_config(_task, _agent, overrides=overrides)
+    main = runpy.run_path(str(script_cases.ROOT / "examples/demos/sonic.py"))["main"]
 
     class LaunchReached(Exception):
         pass
 
-    @contextmanager
-    def launch_simulation(_cfg, launcher_args):
-        captured["visualizers"] = [
-            backend.visualizer_type
-            for viewer in _cfg.sim.visualizer_cfgs
-            for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
-        ]
-        captured["launch_physics"] = getattr(launcher_args, "physics", None)
-        captured["video_sources"] = [recorder.source for recorder in _cfg.video_recorders]
-        captured["renderers"] = [
-            getattr(backend, "initial_renderer", None)
-            for viewer in _cfg.sim.visualizer_cfgs
-            for backend in (viewer.backend if isinstance(viewer.backend, list) else [viewer.backend])
-        ]
-        if not extra_args:
-            assert all(viewer.headless for viewer in _cfg.sim.visualizer_cfgs)
+    def launch_simulation(cfg, launcher_args):
+        configs = validate_launch(cfg, launcher_args)
+        sim = next(node for node in configs if isinstance(node, type(cfg.sim)))
+        assert [(v.backend.visualizer_type, v.headless) for v in sim.visualizer_cfgs] == expected_viewers
+        assert bool(cfg.video_recorders) == ("--video" in extra_args)
         raise LaunchReached
-        yield
 
     huggingface_hub = ModuleType("huggingface_hub")
     huggingface_hub.snapshot_download = lambda **_kwargs: "models"
     monkeypatch.setitem(sys.modules, "huggingface_hub", huggingface_hub)
-    monkeypatch.setitem(main.__globals__, "resolve_task_config", resolve_task_config)
     monkeypatch.setitem(main.__globals__, "launch_simulation", launch_simulation)
     monkeypatch.setattr(main.__globals__["torch"], "set_num_threads", lambda _count: None)
-    monkeypatch.setattr(sys, "argv", [str(script), *extra_args])
+    monkeypatch.setattr(sys, "argv", ["sonic", *extra_args])
 
     with pytest.raises(LaunchReached):
         main()
-
-    expected_video_sources = [] if expected_video_source is None else [expected_video_source]
-    assert captured == {
-        "overrides": expected_overrides,
-        "visualizers": expected_visualizers,
-        "launch_physics": None,
-        "video_sources": expected_video_sources,
-        "renderers": expected_renderers,
-    }
 
 
 def test_demo_browser_documents_options_for_each_demo():

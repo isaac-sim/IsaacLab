@@ -559,16 +559,13 @@ def _custom_post_init(obj):
     proxy type i.e. a read only proxy for mapping objects. The error is thrown when using hierarchical data-classes
     for configuration.
     """
-    borrowed = {name for name, field in obj.__dataclass_fields__.items() if field.metadata.get("copy") is False}
-    for key in dir(obj):
-        # check properties on the class so getters never run and inherited read-only ones are not assigned
-        if key.startswith("__") or key in borrowed or isinstance(getattr(type(obj), key, None), property):
+    # Instance values include fields added by user hooks. Class variables and descriptors are not configuration.
+    for key, value in vars(obj).items():
+        field = obj.__dataclass_fields__.get(key)
+        if field is not None and field.metadata.get("copy") is False:
             continue
-        # duplicate data members that are mutable
-        value = getattr(obj, key)
         if not callable(value):
-            copied_value = deepcopy(value)
-            setattr(obj, key, _wrap_resolvable_strings(copied_value, module_dir=_field_module_dir(obj, key)))
+            setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), module_dir=_field_module_dir(obj, key)))
 
 
 def _combined_function(f1: Callable, f2: Callable) -> Callable:

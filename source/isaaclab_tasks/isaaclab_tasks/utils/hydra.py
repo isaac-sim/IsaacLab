@@ -586,8 +586,11 @@ def register_task(
             global_presets.extend(v.strip() for v in val.split(",") if v.strip())
         elif token == PresetTarget.VISUALIZER.value:
             names = [name.strip() for name in val.split(",") if name.strip()]
+            if names == ["none"]:
+                warnings.warn("Omit visualizer=none to run headlessly.", FutureWarning, stacklevel=2)
+                names = ["default"]
             if not names:
-                raise ValueError("visualizer= requires a preset name; use visualizer=none to disable viewers.")
+                raise ValueError("visualizer= requires a preset name.")
             selectors[PresetTarget.VISUALIZER.matches] = names if len(names) > 1 else names[0]
         elif token in typed_labels:
             for name in (v.strip() for v in val.split(",") if v.strip()):
@@ -860,11 +863,15 @@ def setup_preset_cli(
 
     for key in ("physics", "renderer", "visualizer"):
         selected = {token[len(key) + 1 :] for token in overrides if token.startswith(f"{key}=")}
+        # An empty selection suppresses configured windows at launch without overriding task presets.
+        if not selected and vars(args).get(key) == []:
+            continue
         value = vars(args).pop(key, None)
-        explicit = vars(args).pop(f"{key}_explicit", False)
-        if value is not None or explicit:
-            value = (",".join(value) if isinstance(value, list) else value) or "none"
-            if (explicit or not selected) and value not in selected:
+        if selected and value is parser.get_default(key):
+            value = None
+        if value:
+            value = ",".join(value) if isinstance(value, list) else value
+            if value not in selected:
                 overrides.append(f"{key}={value}")
                 selected.add(value)
         if len(selected) > 1:
@@ -940,7 +947,7 @@ def _launchable_env_cfg(task_name: str, run: tuple[str | None, str | None, str |
     try:
         env_cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(env_cfg)
-        validate_launch(env_cfg)
+        validate_launch(env_cfg, {"visualizer": []})
     except ValueError:
         return None
     return env_cfg

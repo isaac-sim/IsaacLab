@@ -504,8 +504,8 @@ def test_resolve_task_config_replaces_task_without_migration_warnings(monkeypatc
                         f"env.decimation={decimation}",
                         f"hydra.run.dir={tmp_path.as_posix()}",
                         "hydra.output_subdir=null",
-                        "hydra/job_logging=disabled",
-                        "hydra/hydra_logging=disabled",
+                        "hydra/job_logging=none",
+                        "hydra/hydra_logging=none",
                     ],
                 )
             assert env_cfg.decimation == decimation

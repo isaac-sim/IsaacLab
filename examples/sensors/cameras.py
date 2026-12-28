@@ -14,7 +14,6 @@
 
 import argparse
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
@@ -34,8 +33,6 @@ parser.add_argument("--save_interval", type=int, default=100, help="Steps betwee
 parser.add_argument("--output_dir", type=Path, default=Path("output/camera"), help="Directory for saved images.")
 add_launcher_args(parser)
 args_cli = parser.parse_args()
-if args_cli.visualizer is None:
-    args_cli.visualizer = ["newton_rtx"]
 if args_cli.log_interval < 1:
     parser.error("--log_interval must be at least 1.")
 if args_cli.save_interval < 1:
@@ -230,7 +227,7 @@ def main() -> None:
     """Run the camera example."""
     sim_cfg = sim_utils.SimulationCfg(dt=0.005, physics=OvPhysxCfg())
     scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[3.5, 3.5, 3.5], target=[0.0, 0.0, 0.0])

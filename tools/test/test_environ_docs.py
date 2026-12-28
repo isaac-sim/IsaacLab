@@ -246,8 +246,8 @@ def test_cartpole_browser_viewers_follow_validated_runs_and_install_extras():
     browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
     visualizer_runs = {run: choices for runs, choices in browser_row[11] for run in runs}
 
-    assert visualizer_runs["||"] == {"newton": [], "none": [], "rerun": ["rerun"], "viser": ["viser"]}
-    assert visualizer_runs["ovphysx||"]["none"] == ["ovphysx"]
+    assert visualizer_runs["||"] == {"newton": [], "rerun": ["rerun"], "viser": ["viser"]}
+    assert visualizer_runs["ovphysx||"]["newton"] == ["ovphysx"]
     assert visualizer_runs["ovphysx||"]["rerun"] == ["ovphysx", "rerun"]
 
 
@@ -256,7 +256,7 @@ def test_camera_browser_viewers_include_optix_install_extra():
     browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
     visualizer_runs = {run: choices for runs, choices in browser_row[11] for run in runs}
 
-    assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["none"] == ["optix"]
+    assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["newton"] == ["optix"]
     assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["rerun"] == ["optix", "rerun"]
 
 
@@ -320,6 +320,15 @@ def test_collect_environment_doc_rows_includes_required_extras(task_name: str, e
     rendered = render_environment_browser_task_rows([row])
     browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
     assert expected.items() <= browser_row[8].items()
+
+
+def test_xr_requires_ovrtx_without_camera_panels():
+    from environ_docs import _launch_extras
+    from isaaclab_teleop.ovxr_cfg import OvxrRendererCfg
+
+    from isaaclab.app import validate_launch
+
+    assert _launch_extras("Test", validate_launch(OvxrRendererCfg()), frozenset()) == ("ovrtx",)
 
 
 def test_collect_environment_doc_rows_excludes_deprecated_task_aliases():
