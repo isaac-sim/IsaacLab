@@ -27,11 +27,20 @@ def test_results_file_keeps_every_trial(monkeypatch: pytest.MonkeyPatch, tmp_pat
     spec.loader.exec_module(robust_eval)
     robust_eval.FileUtils.policy_from_checkpoint.return_value = (None, None)
     monkeypatch.setattr(robust_eval.gym, "make", MagicMock())
-    monkeypatch.setattr(robust_eval, "rollout", lambda *args: (True, {}))
+    results_file = tmp_path / "results_seed_0"
+    trials_on_disk = []
+
+    def rollout(*args) -> tuple[bool, dict]:
+        trials_on_disk.append(results_file.read_text().count("] Trial "))
+        return True, {}
+
+    monkeypatch.setattr(robust_eval, "rollout", rollout)
 
     robust_eval.evaluate_models(None, None)
 
-    lines = (tmp_path / "results_seed_0").read_text().splitlines()
+    # Finished trials are readable while the evaluation is still running.
+    assert trials_on_disk == list(range(2 * len(robust_eval.LIGHTING_SETTINGS)))
+    lines = results_file.read_text().splitlines()
     logged = [line for line in lines if line.startswith("Evaluation setting") or "] Trial " in line]
     expected = []
     for setting in robust_eval.LIGHTING_SETTINGS:
