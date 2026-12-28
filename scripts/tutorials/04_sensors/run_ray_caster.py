@@ -44,6 +44,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.utils.timer import Timer
 
 if TYPE_CHECKING:
+    from isaaclab.scene import InteractiveScene
     from isaaclab.sensors.ray_caster import RayCaster
 
 
@@ -98,7 +99,7 @@ def design_scene(sim: sim_utils.SimulationContext) -> dict:
     return scene_entities
 
 
-def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
+def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict, scene: "InteractiveScene") -> None:
     """Run the simulator."""
     # Extract scene_entities for simplified notation
     ray_caster: RayCaster = scene_entities["ray_caster"]
@@ -109,6 +110,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
     ball_default_pose[:, :3] = torch.rand_like(ball_default_pose[:, :3]) * 10
     ball_default_vel = balls.data.default_root_vel.torch.clone()
 
+    # Define simulation stepping
+    sim_dt = sim.get_physics_dt()
     # Create a counter for resetting the scene
     step_count = 0
     # Simulate physics
@@ -131,7 +134,9 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
             synchronize="both",
             device=sim.device,
         ):
-            ray_caster.update(dt=sim.get_physics_dt(), force_recompute=True)
+            ray_caster.update(dt=sim_dt, force_recompute=True)
+        # Update the scene's sensors, such as the RTX camera that the newton_rtx viewer displays
+        scene.update(sim_dt)
         # Update counter
         step_count += 1
 
@@ -158,7 +163,7 @@ def main():
         # Now we are ready!
         print("[INFO]: Setup complete...")
         # Run simulator
-        run_simulator(sim=sim, scene_entities=scene_entities)
+        run_simulator(sim=sim, scene_entities=scene_entities, scene=scene)
         del scene
 
 

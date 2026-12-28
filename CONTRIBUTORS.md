@@ -105,6 +105,7 @@ Guidelines for modifications:
 * Elle Miller
 * Emily Sturman
 * Emmanuel Ferdman
+* Ephson Guakro
 * Fabian Jenelten
 * Fanxing Li
 * Fatima Anes

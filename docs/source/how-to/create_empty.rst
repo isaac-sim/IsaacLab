@@ -23,7 +23,7 @@ The tutorial corresponds to the ``create_empty.py`` script in the ``scripts/tuto
 
    .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
       :language: python
-      :emphasize-lines: 18-34, 38, 44-56, 59-60, 64-67
+      :emphasize-lines: 18-34, 38, 44-56, 59-60, 64-71
       :linenos:
 
 
@@ -118,11 +118,12 @@ The loop condition :meth:`sim.SimulationContext.is_running` keeps it running
 forever when no visualizer is open, and until the last visualizer window is closed otherwise.
 The method :meth:`sim.SimulationContext.step` takes in as argument :attr:`render`, which dictates whether
 the step includes updating the rendering-related events or not. By default, this flag is set to True.
+After each step, :meth:`scene.InteractiveScene.update` updates the assets and sensors held by the scene.
 
 .. literalinclude:: ../../../scripts/tutorials/00_sim/create_empty.py
    :language: python
    :start-at: # Play the simulator
-   :end-at: sim.step()
+   :end-at: scene.update(sim_dt)
 
 Exiting the simulation
 ----------------------

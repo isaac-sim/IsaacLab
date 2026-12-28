@@ -156,7 +156,8 @@ Updating the state
 """"""""""""""""""
 
 After stepping the simulation, we update the internal buffers of the deformable object prims to reflect their new state
-inside the :class:`assets.DeformableObject.data` attribute. This is done using the :meth:`assets.DeformableObject.update` method.
+inside the :class:`assets.DeformableObject.data` attribute. The object is part of the scene, so we call
+:meth:`scene.InteractiveScene.update`, which calls :meth:`assets.DeformableObject.update` for it.
 
 Once per simulated second, we call ``cube_object.data.get_root_pos_vel_w()`` and print each cube's root position
 and velocity in the world frame. These values are the averages of the positions and velocities of all nodes
