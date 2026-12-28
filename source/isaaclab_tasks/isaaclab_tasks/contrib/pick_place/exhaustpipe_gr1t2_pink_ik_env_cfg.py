@@ -3,8 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import os
-
 from isaaclab.controllers.pink_ik import DampingTaskCfg, FrameTaskCfg, NullSpacePostureTaskCfg, PinkIKControllerCfg
 from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 from isaaclab.utils import configclass
@@ -14,6 +12,7 @@ from isaaclab_tasks.contrib.pick_place.exhaustpipe_gr1t2_base_env_cfg import (
     ExhaustPipeGR1T2BaseEnvCfg,
 )
 from isaaclab_tasks.contrib.pick_place.pickplace_gr1t2_env_cfg import (
+    GR1T2_KINEMATICS_URDF,
     build_gr1t2_pickplace_pipeline,
 )
 
@@ -73,8 +72,8 @@ class ExhaustPipeGR1T2PinkIKEnvCfg(ExhaustPipeGR1T2BaseEnvCfg):
             asset_name="robot",
             # Configuration for the IK controller
             # The frames names are the ones present in the URDF file
-            # The urdf has to be generated from the USD that is being used in the scene
             controller=PinkIKControllerCfg(
+                urdf_path=GR1T2_KINEMATICS_URDF,
                 articulation_name="robot",
                 base_link_name="base_link",
                 num_hand_joints=22,
@@ -123,10 +122,6 @@ class ExhaustPipeGR1T2PinkIKEnvCfg(ExhaustPipeGR1T2BaseEnvCfg):
                 ],
                 fixed_input_tasks=[],
             ),
-        )
-        # Kinematics URDF exported from the spawned GR1T2 USD.
-        self.actions.gr1_action.controller.urdf_path = os.path.join(
-            os.path.dirname(__file__), "assets", "GR1T2_fourier_hand_6dof_kinematics.urdf"
         )
 
         if ISAACLAB_TELEOP_AVAILABLE:

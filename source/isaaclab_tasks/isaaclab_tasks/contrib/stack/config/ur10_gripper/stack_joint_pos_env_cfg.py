@@ -14,7 +14,7 @@ from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.utils import clone, configclass, replace
 
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 from isaaclab_tasks.contrib.stack.stack_env_cfg import PhysicsCfg, StackEnvCfg
 
 from isaaclab_assets.robots.universal_robots import (  # isort: skip
@@ -34,7 +34,7 @@ class EventCfgLongSuction:
 
     # FIXME: Let's not do that and initialize the arm pose correctly in the environment constructor instead.
     init_franka_arm_pose = EventTerm(
-        func=franka_stack_events.set_default_joint_pose,
+        func=stack_events.set_default_joint_pose,
         mode="reset",
         params={
             "default_pose": [0.0, -1.5707, 1.5707, -1.5707, -1.5707, 0.0],
@@ -42,7 +42,7 @@ class EventCfgLongSuction:
     )
 
     randomize_franka_joint_state = EventTerm(
-        func=franka_stack_events.randomize_joint_by_gaussian_offset,
+        func=stack_events.randomize_joint_by_gaussian_offset,
         mode="reset",
         params={
             "mean": 0.0,
@@ -52,7 +52,7 @@ class EventCfgLongSuction:
     )
 
     randomize_cube_positions = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {"x": (0.4, 0.6), "y": (-0.10, 0.10), "z": (0.0203, 0.0203), "yaw": (-1.0, 1.0, 0)},

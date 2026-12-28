@@ -12,7 +12,7 @@
     uv run python scripts/benchmarks/benchmark_load_robot.py --physics newton_mjwarp --robot h1
 
 The simulation app is launched through :func:`isaaclab.app.launch_simulation`, which selects the requested
-physics backend while the benchmark uses the full ``isaaclab.python.kit`` experience for consistent services.
+physics backend.
 
 """
 
@@ -26,7 +26,12 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Benchmark loading different robots.")
 parser.add_argument("--num_envs", type=int, default=32, help="Number of robots to simulate.")
-parser.add_argument("--physics", default="physx", choices=["physx", "newton_mjwarp"], help="Physics backend.")
+parser.add_argument(
+    "--physics",
+    default="ovphysx",
+    choices=["ovphysx", "newton_mjwarp", "physx"],
+    help="Physics backend (default: ovphysx). The legacy name 'physx' selects ovphysx.",
+)
 parser.add_argument(
     "--robot",
     type=str,
@@ -44,6 +49,8 @@ parser.add_argument(
 parser.add_argument("--output_path", type=str, default=".", help="Path to output benchmark results.")
 add_launcher_args(parser)
 args_cli, _ = parser.parse_known_args()
+if args_cli.physics == "physx":
+    args_cli.physics = "ovphysx"
 
 # Start the timer for imports
 imports_time_begin = time.perf_counter_ns()
@@ -234,23 +241,16 @@ if __name__ == "__main__":
 
     # Start the timer for app start
     app_start_time_begin = time.perf_counter_ns()
-    # Launch the selected physics backend in the benchmark's Kit experience.
     with launch_simulation(sim_cfg, args_cli):
         # End the timer for app start
         app_start_time_end = time.perf_counter_ns()
         app_start_time_ms = (app_start_time_end - app_start_time_begin) / 1e6
-        # Create the benchmark after Kit startup, matching the runtime benchmark lifecycle.
-        formatter_types = [value.strip() for value in args_cli.benchmark_formatter.split(",") if value.strip()]
-        formatter_types = formatter_types or ["omniperf"]
+        # Create the benchmark after startup, matching the runtime benchmark lifecycle.
         benchmark = BaseIsaacLabBenchmark(
             benchmark_name="benchmark_load_robot",
             formatter_type=args_cli.benchmark_formatter,
             output_path=args_cli.output_path,
             use_recorders=True,
-            # Isaac Sim's frametime recorder extension activates its bundled Warp, which conflicts with
-            # the newer Warp version required by Newton. Other benchmark recorders remain backend-independent.
-            frametime_recorders=args_cli.physics == "physx"
-            and any(t in ("summary", "omniperf") for t in formatter_types),
             output_prefix="benchmark_load_robot",
             workflow_metadata={
                 "metadata": [

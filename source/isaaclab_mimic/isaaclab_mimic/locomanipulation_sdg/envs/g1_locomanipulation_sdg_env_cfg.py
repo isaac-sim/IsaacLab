@@ -14,7 +14,7 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 from isaaclab.utils import configclass
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.locomanip_pick_place import mdp as locomanip_mdp
@@ -137,12 +137,6 @@ class G1LocomanipulationSDGEnvCfg(LocomanipulationG1EnvCfg, LocomanipulationSDGE
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 6
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(0.0, 3.0, 1.25), lookat=(0.0, 0.0, 0.5))
-
-        # The IK controller retrieves the URDF when it initializes.
-        self.actions.upper_body_ik.controller.urdf_path = (
-            f"{ISAACLAB_NUCLEUS_DIR}/Controllers/LocomanipulationAssets/unitree_g1_kinematics_asset/"
-            "g1_29dof_with_hand_only_kinematics.urdf"
-        )
 
         # Override success condition: check placement relative to the drop-off table (packing_table_2),
         # since this env has two tables: packing_table (pick-up) and packing_table_2 (drop-off).

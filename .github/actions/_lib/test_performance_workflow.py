@@ -323,8 +323,7 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
         "CI_IMAGE_TAG": "fixture-image",
     }
     expected_mounts = {
-        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}"
-        for path, mode in (("source", "rw"), ("scripts", "ro"), ("apps", "ro"))
+        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}" for path, mode in (("source", "rw"), ("scripts", "ro"))
     }
     for path in ("source/isaaclab/isaaclab/benchmark", "source/isaaclab/isaaclab/utils/timer.py"):
         expected_mounts.add(f"{controller}/measurement/{path}:/workspace/isaaclab/{path}:ro")

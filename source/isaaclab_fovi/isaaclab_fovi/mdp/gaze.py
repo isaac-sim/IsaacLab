@@ -478,7 +478,7 @@ class GazeAction(ActionTerm):
         if not self.tracked_mount:
             # The fixed-mount teacher keeps the camera's mount as it is now; only later turns invalidate it.
             mount = camera.ungazed_quat_w_ros()
-            self._fixed_mount = ProxyArray(wp.from_torch(mount.contiguous(), dtype=wp.quatf))
+            self._fixed_mount = ProxyArray.from_torch(mount.contiguous(), dtype=wp.quatf)
             self._mount_turns = camera.mount_turns
         self._raw: torch.Tensor | None = None
         """Gaze actions of the last step, as supplied to :meth:`process_actions`."""
@@ -688,7 +688,7 @@ class GazeAction(ActionTerm):
         self._mode_code = RIG_MODES[self.cfg.mode]
         default = self.rig.data.default_joint_pos.torch[:, self._joint_ids]
         # Indexing the selected joints copies them, so the targets own their storage.
-        self._targets = ProxyArray(wp.from_torch(default.contiguous()))
+        self._targets = ProxyArray.from_torch(default.contiguous())
         """Joint position targets (pan, tilt) [rad] the rig drives to."""
         # Only hybrid gaze holds a fixation; the other modes' kernels never touch these, so they stay empty.
         held = self.num_envs if self._mode_code == HYBRID else 0

@@ -10,7 +10,6 @@ import math
 import threading
 import time
 from collections.abc import Collection
-from functools import partial
 
 import pytest
 import torch
@@ -463,7 +462,7 @@ def make_builder(
 
 def env_step(mdp, state, scene, actions, transition) -> None:
     """Step in the phase order of ``MDP2RLEnv.step``, with the analytic scene standing in for the simulation."""
-    mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
+    mdp2.apply_actions(mdp, state, ProxyArray.from_torch(actions))
     scene.step()
     mdp2.evaluate(mdp, state, transition)
     scene.reset(transition.done.torch)
@@ -474,8 +473,8 @@ def env_step(mdp, state, scene, actions, transition) -> None:
 def env_reset(mdp, state, scene, observations, mask):
     """Reset in the phase order of ``MDP2RLEnv.reset``."""
     scene.reset(mask)
-    mdp2.reset(mdp, state, ProxyArray(wp.from_torch(mask)))
-    mdp2.observe(mdp, state, observations, ProxyArray(wp.from_torch(mask)))
+    mdp2.reset(mdp, state, ProxyArray.from_torch(mask))
+    mdp2.observe(mdp, state, observations, ProxyArray.from_torch(mask))
 
 
 def test_finalize_reports_all_errors():
@@ -723,7 +722,7 @@ def test_mdp_fields_subsets_weights_and_diagnostics():
         env_reset(mdp, state, scene, transition.observations, torch.ones(2, dtype=torch.bool, device=DEVICE))
 
         actions = torch.tensor([[0.1, 0.2, 0.3], [100.0, 0.0, 0.0]], device=DEVICE)
-        mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
+        mdp2.apply_actions(mdp, state, ProxyArray.from_torch(actions))
         scene.step()
         mdp2.evaluate(mdp, state, transition)
         mdp2.observe(mdp, state, transition.observations, transition.done)
@@ -1084,7 +1083,7 @@ def test_world_configs_with_fewer_actions_read_their_own_actions():
             torch.tensor([[0.0, 2.0], [0.5, 1.0], [1.0, -4.0], [2.0, 5.0]], device=DEVICE),
         ]
         for step_actions in steps:
-            mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(step_actions)))
+            mdp2.apply_actions(mdp, state, ProxyArray.from_torch(step_actions))
             scene.step()
             mdp2.evaluate(mdp, state, transition)
             mdp2.observe(mdp, state, transition.observations, transition.done)
@@ -1145,7 +1144,7 @@ def test_direct_actions_scale_and_clip_by_element_name():
         mdp = builder.finalize(device=DEVICE, backend=backend)
         state = mdp.state(scene)
 
-        mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
+        mdp2.apply_actions(mdp, state, ProxyArray.from_torch(actions))
 
         torch.testing.assert_close(scene.data("robot", "joint_effort_target").torch, expected)
 
@@ -1183,7 +1182,7 @@ def test_library_action_and_termination_terms():
         ]
         before_time_out = []
         for step_actions in steps:
-            mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(step_actions)))
+            mdp2.apply_actions(mdp, state, ProxyArray.from_torch(step_actions))
             scene.step()
             mdp2.evaluate(mdp, state, transition)
             mdp2.observe(mdp, state, transition.observations, transition.done)
@@ -1256,8 +1255,8 @@ def test_observation_history():
         reset = torch.tensor([False, True], device=DEVICE)
         scene.reset(reset)
         joint_positions[1] = 0.25
-        mdp2.reset(mdp, state, ProxyArray(wp.from_torch(reset)))
-        mdp2.observe(mdp, state, transition.observations, ProxyArray(wp.from_torch(reset)))
+        mdp2.reset(mdp, state, ProxyArray.from_torch(reset))
+        mdp2.observe(mdp, state, transition.observations, ProxyArray.from_torch(reset))
 
         # The new episode fills every slot with its first value.
         assert transition.observations["policy"].torch[1].tolist() == [0.25, 0.25, 0.25]
@@ -1740,7 +1739,7 @@ def test_world_configs_keep_python_hooks_in_their_worlds():
         mdp2.evaluate(mdp, state, transition)
         assert total.tolist() == [2.0, 2.0, 4.0, 4.0]
 
-        mdp2.reset(mdp, state, ProxyArray(wp.from_torch(torch.tensor([True, False, True, False], device=DEVICE))))
+        mdp2.reset(mdp, state, ProxyArray.from_torch(torch.tensor([True, False, True, False], device=DEVICE)))
         assert total.tolist() == [12.0, 2.0, 24.0, 4.0]
         assert state.arrays[mdp2.commands.count].torch.tolist() == [1.0, 0.0, 1.0, 0.0]
 
@@ -1783,7 +1782,7 @@ def test_reset_commits_before_events_that_ask_for_it():
         joint_velocities = scene.data("robot", "joint_vel").torch
 
         committed = []
-        mask = ProxyArray(wp.from_torch(torch.ones(2, dtype=torch.bool, device=DEVICE)))
+        mask = ProxyArray.from_torch(torch.ones(2, dtype=torch.bool, device=DEVICE))
         commit = lambda writes: committed.append((writes, joint_velocities.clone()))  # noqa: E731
         mdp2.reset(mdp, state, mask, commit=commit)
 
@@ -1875,7 +1874,7 @@ def test_action_terms_take_their_columns_after_direct_actions(close_above: bool)
         state = mdp.state(scene)
 
         actions = torch.tensor([[0.5, 0.9], [-1.0, 0.2]], device=DEVICE)
-        mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
+        mdp2.apply_actions(mdp, state, ProxyArray.from_torch(actions))
         assert mdp.action_dim == 2
         gripper_targets = [1.0, -1.0] if close_above else [-1.0, 1.0]
         assert scene.data("robot", "joint_effort_target").torch.tolist() == [
@@ -1893,7 +1892,7 @@ def image_scene(num_worlds: int) -> PointMassScene:
     camera = mdp2.EntitySchema(names=names, fields={"rgb": rgb})
     scene.schema = dataclasses.replace(scene.schema, entities={**scene.schema.entities, "camera": camera})
     images = torch.arange(num_worlds * 18, device=DEVICE).reshape(num_worlds, 2, 3, 3).to(torch.uint8)
-    scene._data["camera"] = {"rgb": ProxyArray(wp.from_torch(images, dtype=wp.uint8))}
+    scene._data["camera"] = {"rgb": ProxyArray.from_torch(images, dtype=wp.uint8)}
     return scene
 
 
@@ -2047,21 +2046,91 @@ def test_declarative_task_observation_layout():
 
 
 @pytest.mark.parametrize(
-    "use",
+    ("use", "explicit"),
     [
-        mdp2.uses.joint_pos_rel,
-        mdp2.uses.joint_vel_rel,
-        partial(mdp2.uses.joint_pos_target_l2, target=0.0),
-        mdp2.uses.joint_vel_l1,
-        partial(mdp2.uses.joint_pos_out_of_bounds, bounds=(-1.0, 1.0)),
-        partial(mdp2.uses.reset_joints, position_range=(0.0, 0.0), velocity_range=(0.0, 0.0)),
+        (
+            mdp2.mdp.joint_pos_rel(robot, scale=2.0),
+            mdp2.Observation(
+                mdp2.mdp.joint_pos_rel,
+                inputs={
+                    "joint_pos": robot.joint_pos,
+                    "default_joint_pos": robot.default_joint_pos,
+                    "joint_ids": robot.joints(".*"),
+                },
+                scale=2.0,
+            ),
+        ),
+        (
+            mdp2.mdp.is_alive(weight=0.5),
+            mdp2.Reward(mdp2.mdp.is_alive, inputs={"terminated": mdp2.terminated}, weight=0.5),
+        ),
+        (
+            mdp2.mdp.joint_pos_target_l2(robot.joints("a"), 0.3, weight=-1.0),
+            mdp2.Reward(
+                mdp2.mdp.joint_pos_target_l2,
+                inputs={"joint_pos": robot.joint_pos, "joint_ids": robot.joints("a")},
+                params={"target": 0.3},
+                weight=-1.0,
+            ),
+        ),
+        (
+            mdp2.mdp.reset_joints(robot.joints("a"), offset=((0.1, 0.1), (0.0, 0.0))),
+            mdp2.Event(
+                mdp2.mdp.reset_joints,
+                inputs={
+                    "default_joint_pos": robot.default_joint_pos,
+                    "default_joint_vel": robot.default_joint_vel,
+                    "soft_joint_pos_limits": robot.soft_joint_pos_limits,
+                    "soft_joint_vel_limits": robot.soft_joint_vel_limits,
+                    "joint_ids": robot.joints("a"),
+                },
+                outputs={"joint_pos": robot.joint_pos, "joint_vel": robot.joint_vel},
+                params={"offset": ((0.1, 0.1), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
+            ),
+        ),
     ],
 )
-def test_uses_select_every_joint_of_an_entity(use):
-    """A use constructor given an entity binds the same fields as given all of its joints, and rejects bodies."""
-    assert use(robot) == use(robot.joints(".*"))
-    with pytest.raises(ValueError, match="Expected joints"):
-        use(robot.bodies(".*"))
+def test_typed_terms_bind_as_explicit_uses(use, explicit):
+    """Calling a typed term gives the use that binds its inputs explicitly: an entity selects all of its joints, MDP
+    fields bind by name, other arguments set the use or the term's params, and an event writes its outputs."""
+    assert use == explicit
+
+
+def test_typed_terms_reject_wrong_selections_and_arguments():
+    """A typed term rejects a selection of another dimension, a second selection, and an argument it has no use for."""
+    with pytest.raises(ValueError, match="expects joints"):
+        mdp2.mdp.joint_vel_l1(robot.bodies(".*"))
+
+    @mdp2.typed_term(torch=lambda root_link_pose_w, root_com_vel_w: root_link_pose_w[:, 2] - root_com_vel_w[:, 2])
+    def lift(drone: mdp2.Entity, payload: mdp2.Entity) -> mdp2.Reward: ...
+
+    with pytest.raises(TypeError, match="selects one entity"):
+        lift(mdp2.Entity("drone"), mdp2.Entity("payload"))
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        mdp2.mdp.joint_vel_l1(robot, noise=mdp2.UniformNoise(-1.0, 1.0))
+
+
+def test_typed_term_signature_holds_the_defaults():
+    """The defaults of a typed term's signature apply when its arguments are left out, and to explicit uses."""
+
+    @mdp2.typed_term(torch=lambda joint_vel, threshold: (joint_vel.abs() > threshold).float().sum(-1))
+    def fast(entity: mdp2.Entity, threshold: float = 1.0, *, weight: float = 2.0) -> mdp2.Reward: ...
+
+    assert fast(robot) == mdp2.Reward(
+        fast, inputs={"joint_vel": robot.joint_vel}, params={"threshold": 1.0}, weight=2.0
+    )
+    assert fast.params == {"threshold": 1.0}
+
+
+def test_typed_term_rejects_a_subset_its_hook_ignores():
+    """A subset needs a hook that takes the indices of its elements; otherwise the term reads every element."""
+
+    @mdp2.typed_term(torch=lambda joint_vel: joint_vel.abs().sum(-1))
+    def speed(joints: mdp2.Entity | mdp2.SubsetSelector) -> mdp2.Reward: ...
+
+    assert speed(robot).inputs == {"joint_vel": robot.joint_vel}
+    with pytest.raises(TypeError, match="reads every element"):
+        speed(robot.joints("left"))
 
 
 def test_compose_merges_tasks_in_order():
@@ -2837,7 +2906,7 @@ def test_tasks_of_a_sequence_take_their_own_actions():
         builder.add_task(task)
         mdp = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp.state(scene), mdp.transition()
-        actions = ProxyArray(wp.from_torch(torch.tensor([[0.5, 0.25]], device=DEVICE)))
+        actions = ProxyArray.from_torch(torch.tensor([[0.5, 0.25]], device=DEVICE))
         captured = mdp2.CapturedMDP(mdp, state, transition, actions, transition.done) if capture else None
         env_reset(mdp, state, scene, transition.observations, torch.ones(1, dtype=torch.bool, device=DEVICE))
         spec = mdp.spec().actions
@@ -2908,7 +2977,7 @@ def test_actions_apply_once_per_control_step_or_before_every_physics_step():
             builder.add_task(task)
             mdp = builder.finalize(device=DEVICE, backend=backend)
             state, transition = mdp.state(scene), mdp.transition()
-            actions = ProxyArray(wp.from_torch(torch.tensor([[1.0, 0.5], [2.0, 0.25]], device=DEVICE)))
+            actions = ProxyArray.from_torch(torch.tensor([[1.0, 0.5], [2.0, 0.25]], device=DEVICE))
             captured = mdp2.CapturedMDP(mdp, state, transition, actions, transition.done) if capture else None
             target = scene.data("robot", "joint_effort_target").torch
             tracked = 0
@@ -2978,7 +3047,7 @@ def test_quantities_that_only_actions_read_are_computed_again_after_a_reset():
         mdp = builder.finalize(device=DEVICE, backend=backend)
         state, transition = mdp.state(scene), mdp.transition()
         env_reset(mdp, state, scene, transition.observations, torch.ones(2, dtype=torch.bool, device=DEVICE))
-        mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(torch.zeros(2, mdp.action_dim, device=DEVICE))))
+        mdp2.apply_actions(mdp, state, ProxyArray.from_torch(torch.zeros(2, mdp.action_dim, device=DEVICE)))
         assert scene.data("robot", "joint_effort_target").torch[:, 0].tolist() == [4.0, 4.0], backend
 
 
@@ -3012,7 +3081,7 @@ def test_python_action_hooks_write_only_where_their_action_applies():
         scene, mdp = build(write(1.0), write(2.0), backend)
         state, transition = mdp.state(scene), mdp.transition()
         env_reset(mdp, state, scene, transition.observations, torch.ones(4, dtype=torch.bool, device=DEVICE))
-        mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(torch.zeros(4, mdp.action_dim, device=DEVICE))))
+        mdp2.apply_actions(mdp, state, ProxyArray.from_torch(torch.zeros(4, mdp.action_dim, device=DEVICE)))
         assert scene.data("robot", "joint_effort_target").torch[:, 0].tolist() == [1.0] * 4, backend
 
     with pytest.raises(ValueError, match="unexpected keyword argument 'mask'"):
@@ -3037,7 +3106,7 @@ def test_action_terms_fill_their_cache_at_startup_and_cannot_be_random():
     mdp = builder.finalize(device=DEVICE, backend="warp")
     state = mdp.state(scene)
     mdp2.startup(mdp, state)
-    mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(torch.zeros(2, mdp.action_dim, device=DEVICE))))
+    mdp2.apply_actions(mdp, state, ProxyArray.from_torch(torch.zeros(2, mdp.action_dim, device=DEVICE)))
     assert scene.data("robot", "joint_effort_target").torch[:, 0].tolist() == [3.0, 3.0]
 
     random = mdp2.Action(dataclasses.replace(term, random=True), outputs={"target": robot.joint_effort_target})
@@ -3101,7 +3170,7 @@ def test_parts_renamed_to_other_entities_run_together_in_columns_of_their_own():
 
     state = mdp.state(scene)
     actions = torch.tensor([[1.0, 2.0, 3.0, 4.0]] * 2, device=DEVICE)
-    mdp2.apply_actions(mdp, state, ProxyArray(wp.from_torch(actions)))
+    mdp2.apply_actions(mdp, state, ProxyArray.from_torch(actions))
     assert scene.data("left", "joint_effort_target").torch.tolist() == [[1.0, 2.0]] * 2
     assert scene.data("right", "joint_effort_target").torch.tolist() == [[3.0, 4.0]] * 2
 

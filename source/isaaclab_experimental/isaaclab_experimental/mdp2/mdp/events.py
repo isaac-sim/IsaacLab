@@ -22,6 +22,7 @@ from isaaclab.actuators import ActuatorBase
 from isaaclab.envs.mdp.events import actuator_gain_groups, actuator_group_gains, get_backend_events
 from isaaclab.utils import math as math_utils
 
+from ..config import Entity, Event, SubsetSelector, typed_term
 from ..eager import TermContext
 from ..rng import uniform
 from ..terms import State, Term
@@ -88,16 +89,24 @@ def _reset_joints_torch(
     joint_vel[:, joint_ids] = torch.where(mask[:, None], velocity, joint_vel[:, joint_ids])
 
 
-reset_joints = Term(
+@typed_term(
     torch=_reset_joints_torch,
     warp=_reset_joints,
-    params={"offset": ((0.0, 0.0), (0.0, 0.0)), "scale": ((1.0, 1.0), (1.0, 1.0))},
     random=True,
+    outputs=("joint_pos", "joint_vel"),
 )
-"""Set the joint state to its default times a uniform ``scale`` plus a uniform ``offset``, within the soft limits.
+def reset_joints(
+    joints: Entity | SubsetSelector,
+    offset: tuple[tuple[float, float], tuple[float, float]] = ((0.0, 0.0), (0.0, 0.0)),
+    scale: tuple[tuple[float, float], tuple[float, float]] = ((1.0, 1.0), (1.0, 1.0)),
+) -> Event:
+    """Set the joint state to its default times a uniform ``scale`` plus a uniform ``offset``, within the soft limits.
 
-``offset`` and ``scale`` are (position, velocity) pairs of ``(low, high)`` ranges; unset, they leave the default.
-"""
+    Args:
+        joints: The joints to reset, or an entity for all of its joints.
+        offset: Ranges ``(low, high)`` of the position [rad or m] and velocity [rad/s or m/s] offsets.
+        scale: Ranges ``(low, high)`` of the factors of the default position and velocity.
+    """
 
 
 # Root state.

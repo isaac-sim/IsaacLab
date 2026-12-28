@@ -30,7 +30,7 @@ def buffer_tensor(value: torch.Tensor | ProxyArray) -> torch.Tensor:
 def proxy_outputs(outputs: Mapping[str, torch.Tensor | ProxyArray]) -> dict[str, ProxyArray]:
     """Wrap output buffers as zero-copy :class:`ProxyArray` values, as :class:`CameraData` publishes them."""
     return {
-        name: ProxyArray(wp.from_torch(value)) if isinstance(value, torch.Tensor) else value
+        name: ProxyArray.from_torch(value) if isinstance(value, torch.Tensor) else value
         for name, value in outputs.items()
     }
 

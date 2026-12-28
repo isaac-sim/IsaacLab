@@ -335,7 +335,6 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
         )
         self.solver: DifferentialInverseKinematicsAction = None  # type: ignore
         self.grasp_angle_range = (0.3, 0.7)
-        self.is_physx = env.sim.backend_manager.backend_name == "physx"
         self.is_valid = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
         """Whether the last solve for each env reached its target within ``pose_tolerance``."""
 
@@ -446,6 +445,3 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
             pos_error = torch.norm(reached_pos_b[env_ids] - pos_b[env_ids], dim=-1)
             rot_error = math_utils.quat_error_magnitude(reached_quat_b[env_ids], quat_b[env_ids])
             self.is_valid[env_ids] = (pos_error < pose_tolerance[0]) & (rot_error < pose_tolerance[1])
-
-        if self.is_physx:
-            self.robot.root_physx_view.get_jacobians()

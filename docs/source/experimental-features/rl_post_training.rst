@@ -63,10 +63,6 @@ For the GR00T N1.5 trocar example, run the following from the Isaac Lab root dir
 
 .. code-block:: bash
 
-   # If running Isaac Sim headless for the first time, accept the EULA via env var
-   # (interactive sessions prompt automatically; headless mode requires this)
-   export OMNI_KIT_ACCEPT_EULA=yes
-
    # Step 1: Install dependencies and RLinf for GR00T N1.5
    # --inexact retains packages outside the resolved dependency set while adding
    # the rlinf, video and standalone OV dependencies from the root pyproject.
@@ -99,8 +95,7 @@ Existing RLinf 0.2 installations must rerun Step 1 to use the pinned RLinf revis
 
 The ``assemble_trocar`` task defaults to standalone OvPhysX physics and OVRTX camera
 rendering. The ``ov`` extra installs both backends, their stage dependency and the
-PhysX USD schemas. Installing Isaac Sim alone does not provide these standalone
-backends. Installing only the ``ovrtx`` extra leaves ``ovphysx`` missing.
+PhysX USD schemas. Installing only the ``ovrtx`` extra leaves ``ovphysx`` missing.
 
 If you already completed installation without this extra, rerun the updated Step 1,
 then reapply Steps 2–4. In Step 3,
@@ -363,7 +358,7 @@ The ``train_multigpu --nnodes`` launcher does not apply to RLinf.
 Physics Backend
 ^^^^^^^^^^^^^^^
 
-The ``assemble_trocar`` task runs on PhysX by default. To use Newton (MuJoCo-Warp) instead,
+The ``assemble_trocar`` task runs on OvPhysX by default. To use Newton (MuJoCo-Warp) instead,
 append ``physics=newton_mjwarp`` to the training or evaluation command:
 
 .. code-block:: bash
@@ -380,7 +375,7 @@ environment worker, for training and evaluation alike. For example,
 .. note::
 
    Contact dynamics differ between the backends, so the published ``Assemble_Trocar`` checkpoint
-   succeeds less often on Newton than on PhysX until it is RL fine-tuned on Newton.
+   succeeds less often on Newton than on OvPhysX until it is RL fine-tuned on Newton.
 
 Checkpoints
 ~~~~~~~~~~~

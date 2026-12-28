@@ -268,7 +268,6 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     viewer: ViewerCfg = ViewerCfg(
         eye=(0.2, -0.2, 2.2),
         lookat=(-0.40, 0.0, 1.10),
-        cam_prim_path="/OmniverseKit_Persp",
     )
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
@@ -281,5 +280,3 @@ class PackAgxOrinEnvCfg(ManagerBasedRLEnvCfg):
     sim = sim_utils.SimulationCfg(dt=1 / 120, render_interval=4, physics=OvPhysxCfg(gpu_max_num_partitions=32))
     decimation = 4
     episode_length_s = 15.0
-    # Return camera observations from the reset episode, not the previous one.
-    num_rerenders_on_reset = 2

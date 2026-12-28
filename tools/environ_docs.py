@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import copy
 import itertools
 import json
 import multiprocessing
@@ -31,11 +30,11 @@ import gymnasium as gym
 import tomllib
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
-from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
 from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
@@ -139,12 +138,9 @@ _NEWTON_MJWARP_EXCLUSIONS = frozenset(
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor",
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow",
-        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow",
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
@@ -260,39 +256,11 @@ def format_rl_libraries(agents: dict[str, list[str]]) -> str:
     return ", ".join(parts)
 
 
-def _infer_implicit_physics_names(task_name: str) -> set[str]:
-    """Return physics preset names implied by ``PresetCfg.default`` fields.
-
-    Many env cfgs set ``default = PhysxCfg(...)`` without an explicit ``physx``
-    alias. The preset CLI excludes ``default`` from help listings, but users
-    still select PhysX via ``physics=physx`` (or by falling back to default).
-    """
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    from isaaclab.physics import PhysicsCfg
-
-    from isaaclab_tasks.utils.hydra import collect_presets
-
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-    names: set[str] = set()
-    for fields in collect_presets(env_cfg).values():
-        default = fields.get("default")
-        if default is None or not isinstance(default, PhysxCfg):
-            continue
-        has_physics_variant = any(name != "default" and isinstance(value, PhysicsCfg) for name, value in fields.items())
-        if has_physics_variant:
-            names.add("physx")
-    return names
-
-
-def _physics_names_for_docs(task_name: str, preset_map: dict[PresetTarget, list[str]] | None) -> list[str]:
-    """Return sorted physics preset names for documentation, with implicit PhysX."""
+def _physics_names_for_docs(preset_map: dict[PresetTarget, list[str]] | None) -> list[str]:
+    """Return sorted physics preset names for documentation."""
     if preset_map is None:
         return []
-    names = set(preset_map.get(PresetTarget.PHYSICS, []))
-    with contextlib.suppress(Exception):
-        names |= _infer_implicit_physics_names(task_name)
-    return sorted(names)
+    return sorted(preset_map.get(PresetTarget.PHYSICS, []))
 
 
 def _apply_preset_exclusions(
@@ -604,20 +572,16 @@ def _task_sort_key(row) -> tuple:
     return (base, is_vision, not is_direct)
 
 
-def _launch_extras(task_name: str, launch: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
-    """Return installation extras for the runtime configs returned by :func:`~isaaclab.app.validate_launch`."""
-    configs, kit_sources = launch
+def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
+    """Collect installation extras from active backends."""
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
-    if kit_sources:
-        extras.add("isaacsim")
     for node in configs:
-        for config_type, extra in (
-            (OvPhysxCfg, "ovphysx"),
-            (OVRTXRendererCfg, "ovrtx"),
-            (NewtonOptixRendererCfg, "optix"),
-        ):
-            if isinstance(node, config_type):
-                extras.add(extra)
+        if isinstance(node, OvPhysxCfg):
+            extras.add("ovphysx")
+        if isinstance(node, NewtonOptixRendererCfg):
+            extras.add("optix")
+        if isinstance(node, OVRTXBaseRendererCfg):
+            extras.add("ovrtx")
         if (visualizer_type := getattr(node, "visualizer_type", None)) in optional_extras:
             extras.add(visualizer_type)
     return tuple(sorted(extras))
@@ -633,13 +597,14 @@ def _task_run_extras(
     try:
         cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(cfg)
-        extras = _launch_extras(task_name, validate_launch(copy.deepcopy(cfg)), optional_extras)
+        launch = validate_launch(cfg, {"visualizer": []})
+        extras = _launch_extras(task_name, launch, optional_extras)
     except ValueError:
         return None
     visualizers = {}
     for name in visualizer_names:
         try:
-            launch = validate_launch(copy.deepcopy(cfg), {"visualizer": name})
+            launch = validate_launch(cfg, {"visualizer": name})
         except ValueError:
             continue
         visualizers[name] = _launch_extras(task_name, launch, optional_extras)
@@ -681,16 +646,13 @@ def collect_environment_doc_rows(
         visualizer_runs = {}
         if preset_map is not None:
             preset_map = dict(preset_map)
-            preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(spec.id, preset_map)
+            preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(preset_map)
             preset_map = _apply_preset_exclusions(spec.id, preset_map)
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            visualizer_names = tuple(
-                name
-                for name in sorted(preset_map.get(PresetTarget.VISUALIZER, []))
-                if (name in VISUALIZER_TYPES or name == "none") and name not in VISUALIZER_ALIASES
-            )
+            viewers = preset_map.get(PresetTarget.VISUALIZER, ())
+            visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
             combinations = list(itertools.product(*([None, *names] for names in options)))
             checked_runs = pool.map(
                 partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),

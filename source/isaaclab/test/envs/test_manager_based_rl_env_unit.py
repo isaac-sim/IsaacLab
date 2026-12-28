@@ -120,13 +120,11 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         compute_final_obs=True,
         action_noise_model=None,
         observation_noise_model=None,
-        num_rerenders_on_reset=2,
-        wait_for_textures=False,
         events=True,
     )
     agents = ["a", "b"] if env_kind == "marl" else [None]
     state = torch.tensor([[10.0], [20.0]])
-    poses, image = state.clone(), state.clone()
+    poses = state.clone()
     calls = []
     manual_reset_requested = []
     reset_reasons = []
@@ -152,7 +150,6 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         calls.append("forward")
 
     def render(**kwargs) -> None:
-        image.copy_(poses)
         calls.append("render")
 
     env.sim = SimpleNamespace(
@@ -170,7 +167,6 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         update=lambda **kwargs: None,
         reset_to=lambda *args, **kwargs: None,
     )
-    env.render_enabled = env.has_rtx_sensors = rendering
     env.video_recorders = []
     env._physics_handles_decimation = False
     env._physics_handles_actions = False
@@ -201,7 +197,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
             record_post_step=lambda: None,
             record_post_physics_decimation_step=lambda: None,
             record_pre_reset=lambda ids: None,
-            record_post_reset=lambda ids: torch.testing.assert_close((image if rendering else poses)[ids], state[ids]),
+            record_post_reset=lambda ids: torch.testing.assert_close(poses[ids], state[ids]),
         )
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
@@ -224,8 +220,6 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
 
     def terminal(agent):
         torch.testing.assert_close(poses, state)
-        if rendering:
-            torch.testing.assert_close(image, state)
         obs = extras_of(agent)["final_obs"]
         return obs if env_kind == "marl" else obs["policy"]
 
@@ -236,7 +230,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         torch.testing.assert_close(terminal(agent), torch.tensor([[11.0], [21.0]]))
     assert calls.count("write") == 1
     assert calls.count("reset") == calls.count("forward") == 1
-    assert calls.count("render") == (3 if rendering else 0)  # one physics render, two configured reset renders
+    assert calls.count("render") == int(rendering)  # Reset never advances the viewer.
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
     if env_kind != "marl":
@@ -280,7 +274,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         assert env.reset_buf.tolist() == [task_terminated or task_timeout, False]
         assert calls.count("write") == 1
         assert calls.count("reset") == calls.count("forward") == 1
-        assert calls.count("render") == (3 if rendering else 0)
+        assert calls.count("render") == int(rendering)
     # reset_to does the same for manager-based environments
     if env_kind == "manager":
         env.step(actions)

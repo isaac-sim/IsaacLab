@@ -34,13 +34,11 @@ on:
   push:
     branches:
       - main
-      - develop
       - 'release/**'
   pull_request:
     types: [opened, synchronize, reopened]
     branches:
       - main
-      - develop
       - 'release/**'
   workflow_dispatch:
 
@@ -85,7 +83,6 @@ jobs:
           ^source/ :: Library source code
           ^docker/ :: Container build inputs
           ^tools/ :: Build tooling
-          ^apps/ :: Standalone apps
           ^scripts/ :: Standalone scripts
           ^\.dockerignore$ :: Docker build context filter
           ^uv\.lock$ :: Dependency lockfile

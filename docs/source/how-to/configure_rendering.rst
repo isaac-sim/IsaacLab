@@ -103,12 +103,10 @@ training that only needs simplified color, select a ``simple_shading_*`` preset 
       physics=newton_mjwarp renderer=ovrtx \
       presets=simple_shading_diffuse_mdl
 
-When every OVRTX consumer declared in the configuration passed to ``launch_simulation`` is a
-camera that renders in Minimal mode, OVRTX starts with only Minimal available. This avoids the memory that real-time path
-tracing and path tracing reserve even when no camera uses them. A scene with a camera that uses
-real-time path tracing keeps every mode, without this saving. A camera created after a
-Minimal-only start that requests real-time path tracing is rejected; declare it in the launch
-configuration so its required mode is available at startup.
+When all declared OVRTX outputs can use Minimal, the engine skips allocating path-tracing
+resources at startup. A lidar, an XR session, or a renderer without a declared camera keeps
+all modes available. Declare every camera before launch. A later camera cannot request
+path tracing if the engine started with only Minimal available.
 A later simulation in the same process can use other modes after the earlier one closes.
 See OVRTX's :ovrtx-docs:`startup render mode availability <core/renderer_configuration.rst#startup-render-mode-availability>`
 for the native rules.
@@ -126,30 +124,47 @@ OVRTX outputs always cast shadows, so this option does not affect regular ``rgb`
 RTX render modes
 ~~~~~~~~~~~~~~~~
 
-Each camera selects the render mode and shading level for its render product through
-``CameraCfg.render_settings``. Cameras that share a renderer can use different settings.
-``isaaclab_ov.renderers`` exports the enums. Use the static methods on ``OVRTXRendererCfg``.
+OVRTX selects a mode for each camera from the outputs the renderer must supply, including
+tensor processor inputs. For example, a camera requesting only depth uses Minimal with
+color shading disabled. Adding RGB selects real-time path tracing to preserve lighting.
+Newton Warp accepts the same camera outputs without any RTX settings.
 
 .. code-block:: python
 
-   from isaaclab_ov.renderers import OVRTXRendererCfg, RtxMinimalShadingMode, RtxRenderMode
+   from isaaclab.sensors import CameraCfg
+   from isaaclab_ov.renderers import OVRTXRendererCfg
 
-   camera_cfg.renderer_cfg = OVRTXRendererCfg(enable_shadows=True)
-   camera_cfg.data_types = ["rgb", "depth"]
-   OVRTXRendererCfg.apply_render_mode(camera_cfg, RtxRenderMode.MINIMAL)
-   OVRTXRendererCfg.apply_minimal_shading_mode(camera_cfg, RtxMinimalShadingMode.DIFFUSE_MDL)
+   camera_cfg = CameraCfg(width=640, height=480, data_types=["depth"], renderer_cfg=OVRTXRendererCfg())
 
-The helpers update the camera's render settings in place and preserve unrelated attributes.
-They require enum members. Selecting a shading level leaves the render mode unchanged.
+Cameras sharing a renderer can override their own render modes independently. For example,
+request Minimal explicitly to trade path-traced lighting for faster RGB rendering.
 
-The default render mode is ``RtxRenderMode.REAL_TIME_PATH_TRACING``. In Minimal mode,
-``rgb`` returns the image produced by the selected shading level: ``CONSTANT_DIFFUSE`` uses
+.. code-block:: python
+
+   from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode, RtxRenderSettingsCfg
+
+   camera_cfg = CameraCfg(
+       width=640,
+       height=480,
+       data_types=["rgb", "depth"],
+       renderer_cfg=OVRTXRendererCfg(enable_shadows=True),
+       render_settings=RtxRenderSettingsCfg(
+           render_mode=RtxRenderMode.MINIMAL,
+           shading_mode=RtxMinimalShadingMode.DIFFUSE_MDL,
+       ),
+   )
+
+Omit ``render_settings`` for automatic selection. Newton Warp and OptiX ignore RTX overrides,
+so the same camera declaration works with a renderer preset when all backends support the requested outputs.
+
+In Minimal mode, ``rgb`` returns the image produced by the selected shading level. ``CONSTANT_DIFFUSE`` uses
 constant diffuse shading, ``DIFFUSE_MDL`` evaluates textured diffuse materials, and ``FULL_MDL``
 evaluates full MDL materials (the default).
 
-The helpers store native values under ``omni:rtx:rendermode`` (USD ``Token``) and
-``omni:rtx:minimal:mode`` (USD ``Int``). Serialized configurations can supply these entries in
-``render_settings`` directly. OVRTX validates these attributes before creating a product.
+Set path-tracing options directly, for example ``RtxRenderSettingsCfg(quality=100, samples_per_pixel=4)``.
+Use ``attributes`` for USD settings without a typed field. Isaac Lab 3.3 will remove support for legacy
+dictionaries of USD attribute names and type-value pairs in camera and Newton viewer constructors.
+Migrate these dictionaries to ``RtxRenderSettingsCfg`` before upgrading.
 
 Simple-shading output shortcuts
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -182,147 +197,3 @@ Render a foveated camera
 
 The experimental :doc:`foveated camera </source/experimental-features/foveated_camera>` (``fovi`` extra) uses the
 same renderer configurations as a regular camera.
-
-Overriding Specific Rendering Settings
---------------------------------------
-
-RTX rendering settings can be overridden via
-:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`.
-
-There are 2 ways to provide settings that override the defaults.
-
-1. :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`
-   supports overriding specific settings via user-friendly setting names that
-   map to underlying RTX settings.
-   For example:
-
-   .. code-block:: python
-
-      global_settings = IsaacRtxRendererGlobalSettingsCfg(
-         # user-friendly setting overrides
-         enable_translucency=True,  # render glass / transmissive surfaces
-         enable_reflections=True,  # render reflections
-         dlss_mode=3,  # 0 (Performance), 1 (Balanced), 2 (Quality, the default), 3 (Auto)
-      )
-
-   List of user-friendly settings.
-
-   .. table::
-      :widths: 25 75
-
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_translucency        | Bool. Enables translucency for specular transmissive surfaces such as    |
-      |                            | glass at the cost of some performance.                                   |
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_reflections         | Bool. Enables reflections at the cost of some performance.               |
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_global_illumination | Bool. Enables Diffused Global Illumination at the cost of some           |
-      |                            | performance.                                                             |
-      +----------------------------+--------------------------------------------------------------------------+
-      | antialiasing_mode          | Literal["Off", "FXAA", "DLSS", "TAA", "DLAA"].                           |
-      |                            |                                                                          |
-      |                            | DLSS: Boosts performance by using AI to output higher resolution frames  |
-      |                            | from a lower resolution input. DLSS samples multiple lower resolution    |
-      |                            | images and uses motion data and feedback from prior frames to reconstruct|
-      |                            | native quality images.                                                   |
-      |                            | DLAA: Provides higher image quality with an AI-based anti-aliasing       |
-      |                            | technique. DLAA uses the same Super Resolution technology developed for  |
-      |                            | DLSS, reconstructing a native resolution image to maximize image quality.|
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_dlssg               | Bool. Enables the use of DLSS-G. DLSS Frame Generation boosts performance|
-      |                            | by using AI to generate more frames. This feature requires an Ada        |
-      |                            | Lovelace architecture GPU and can hurt performance due to additional     |
-      |                            | thread-related activities.                                               |
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_dl_denoiser         | Bool. Enables the use of a DL denoiser, which improves the quality of    |
-      |                            | renders at the cost of performance.                                      |
-      +----------------------------+--------------------------------------------------------------------------+
-      | dlss_mode                  | Literal[0, 1, 2, 3]. For DLSS anti-aliasing, selects the performance/    |
-      |                            | quality tradeoff mode. Valid values are 0 (Performance), 1 (Balanced),   |
-      |                            | 2 (Quality), or 3 (Auto).                                                |
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_direct_lighting     | Bool. Enable direct light contributions from lights.                     |
-      +----------------------------+--------------------------------------------------------------------------+
-      | samples_per_pixel          | Int. Defines the Direct Lighting samples per pixel. Higher values        |
-      |                            | increase the direct lighting quality at the cost of performance.         |
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_shadows             | Bool. Enables shadows at the cost of performance. When disabled, lights  |
-      |                            | will not cast shadows.                                                   |
-      +----------------------------+--------------------------------------------------------------------------+
-      | enable_ambient_occlusion   | Bool. Enables ambient occlusion at the cost of some performance.         |
-      +----------------------------+--------------------------------------------------------------------------+
-
-
-2. For more control,
-   :class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`
-   allows you to override any RTX setting by using the ``carb_settings``
-   argument.
-
-   The full NVIDIA RTX renderer documentation can be found at
-   https://docs.omniverse.nvidia.com/materials-and-rendering/latest/rtx-renderer.html.
-
-   An example usage of ``carb_settings``.
-
-   .. code-block:: python
-
-      global_settings = IsaacRtxRendererGlobalSettingsCfg(
-         # raw carb setting overrides
-         carb_settings={
-            "rtx.translucency.enabled": False,
-            "rtx.reflections.enabled": False,
-            "rtx.domeLight.upperLowerStrategy": 3,
-         }
-      )
-
-
-Current Limitations
--------------------
-
-For performance reasons, we default to using DLSS for denoising, which generally provides better performance.
-This may result in renders of lower quality, which may be especially evident at lower resolutions.
-Due to this, we recommend using per-tile or per-camera resolution of at least 100 x 100.
-For renders at lower resolutions, we advise setting the ``antialiasing_mode`` attribute in
-:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg` to
-``DLAA``, and also potentially enabling ``enable_dl_denoiser``. Both of these settings should help improve render
-quality, but also comes at a cost of performance. Additional rendering parameters can also be specified in
-:class:`~isaaclab_isaacsim.renderers.IsaacRtxRendererGlobalSettingsCfg`.
-
-
-If you observe visual artifacts such as ghosting or disocclusion issues when using tiled rendering, you can try
-adjusting the ``disocclusionScale`` parameter. This setting controls how aggressively the renderer handles
-areas that become newly visible between frames:
-
-.. code-block:: python
-
-   global_settings = IsaacRtxRendererGlobalSettingsCfg(
-      carb_settings={
-         "/rtx/aovConverter/disocclusionScale": 10000,
-      }
-   )
-
-.. note::
-
-   This parameter is not commonly exposed as it may have side effects in certain scenarios.
-   Only use it as a last resort if other quality settings do not resolve the visual artifacts.
-   The value can be adjusted to a very high value to reduce disocclusion artifacts.
-
-
-Rendering UsdVol 3D Gaussian Scenes in Multiple Environments
-------------------------------------------------------------
-
-When using UsdVol volumes with 3D Gaussian particles (e.g. exported from
-`3DGRUT <https://github.com/nv-tlabs/3dgrut?tab=readme-ov-file#exporting-usdz-for-use-in-omniverse-and-isaac-sim>`_)
-in **multiple environments**, you must set the following so the renderer uses the correct compositing path:
-
-.. code-block:: python
-
-   global_settings = IsaacRtxRendererGlobalSettingsCfg(
-      carb_settings={
-         "omni.rtx.nre.compositing.rendererHints": 3,
-      }
-   )
-
-.. warning::
-
-   With multiple environments, each environment holds its own copy of the scene, increasing device memory use,
-   and environments are rendered one after another, which can substantially slow down rendering.
