@@ -447,11 +447,15 @@ class ViserVisualizer(BaseVisualizer):
         self._camera_views.clear()
         if self.cfg.streaming_view:  # the camera already replaces the 3D scene
             return
+        first_env = self._env_ids[0] if self._env_ids else 0  # start on an environment the 3D scene shows
         for name, camera in self._sim.get_scene_data_provider().get_camera_sensors().items():
             channels = resolve_display_channels(self.cfg.streaming_gt_types, camera.cfg.data_types)
             if channels:
                 depth_range = (self.cfg.streaming_depth_min, self.cfg.streaming_depth_max)
-                view_cfg = ImageViewCfg(source=camera.cfg.prim_path, channels=channels, depth_range=depth_range)
+                envs = (min(first_env, camera.num_instances - 1),)
+                view_cfg = ImageViewCfg(
+                    source=camera.cfg.prim_path, envs=envs, channels=channels, depth_range=depth_range
+                )
                 self._camera_views[name] = ImageView(view_cfg, camera=camera)
                 self._viewer._register_image_name(name)
         if not self._camera_views:
@@ -461,7 +465,9 @@ class ViserVisualizer(BaseVisualizer):
         last_env = max(view.camera.num_instances for view in self._camera_views.values()) - 1
         if last_env > 0:
             with folder:
-                slider = self._viewer._server.gui.add_slider("Environment", 0, last_env, step=1, initial_value=0)
+                slider = self._viewer._server.gui.add_slider(
+                    "Environment", 0, last_env, step=1, initial_value=min(first_env, last_env)
+                )
 
             @slider.on_update
             def _(_):
@@ -470,12 +476,16 @@ class ViserVisualizer(BaseVisualizer):
 
     def _update_camera_panel(self) -> None:
         """Push the selected camera's image to the sidebar; the other cameras are not read."""
+        if not self._camera_views:
+            return
         now = time.monotonic()
-        if not self._camera_views or now - self._camera_panel_time < _CAMERA_PANEL_PERIOD:
+        if now - self._camera_panel_time < _CAMERA_PANEL_PERIOD:
             return
         self._camera_panel_time = now
         name = self._viewer._selected_image_name
-        self._viewer.log_image(name, self._camera_views[name].read_rgb(self._sim.get_physics_step_count()))
+        view = self._camera_views[name]
+        view.invalidate()  # a reset or a render can change the image without a physics step
+        self._viewer.log_image(name, view.read_rgb(self._sim.get_physics_step_count()))
 
     def _log_lidar_hits(self) -> None:
         """Log lidar hits into the Viser scene when the overlay is enabled."""

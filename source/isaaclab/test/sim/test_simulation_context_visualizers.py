@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, Mock, call
 import isaaclab_visualizers.rerun.rerun_visualizer as rerun_visualizer
 import isaaclab_visualizers.viser.viser_visualizer as viser_visualizer
 import pytest
+import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonBackendCfg
 from isaaclab_visualizers.newton.newton_visualizer_cfg import (
@@ -29,6 +30,7 @@ from isaaclab.physics import PhysicsCfg
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL
 from isaaclab.sim import SimulationCfg
 from isaaclab.sim.simulation_context import SimulationContext
+from isaaclab.utils.warp import ProxyArray
 from isaaclab.visualizers import WindowCfg
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import (
@@ -377,7 +379,7 @@ class _DummyViserSceneDataProvider:
     def get_interactive_scene(self):
         return None
 
-    def get_camera_sensors(self):
+    def get_camera_sensors(self) -> dict[str, SimpleNamespace]:
         return {}
 
     def get_transforms(self, output, **kwargs):
@@ -470,6 +472,35 @@ def test_viser_visualizer_reads_sdp_and_rebinds_native_resource(
     web_backend.get_or_create_backend.assert_called_with(cfg)
     visualizer.step(0.25)
     assert viewer.calls[-2] == ("log_state", replacement.state_0)
+
+
+def test_viser_camera_panel_starts_on_visible_env_and_rereads_image(monkeypatch, web_backend):
+    """The panel opens on an environment the 3D scene shows and refreshes without a physics step."""
+    pixels = torch.zeros((4, 2, 2, 3), dtype=torch.uint8)
+    pixels[2] = 20
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/World/envs/env_.*/Camera", data_types=["rgb"]),
+        num_instances=4,
+        data=SimpleNamespace(output={"rgb": ProxyArray(wp.from_torch(pixels))}),
+    )
+    monkeypatch.setattr(_DummyViserSceneDataProvider, "get_camera_sensors", lambda self: {"camera": camera})
+    monkeypatch.setattr(viser_visualizer, "_CAMERA_PANEL_PERIOD", 0.0)
+    web_backend.get_physics_step_count = lambda: 0
+    viewer = _DummyViserViewer()
+    viewer._register_image_name = Mock()
+    viewer._image_folder = MagicMock()
+    viewer._selected_image_name = "camera"
+    viewer.log_image = Mock()
+    monkeypatch.setattr(viser_visualizer, "NewtonViewerViser", Mock(return_value=viewer))
+
+    visualizer = viser_visualizer.ViserVisualizer(VisualizerCfg(visible_env_indices=[2, 3], backend=ViserBackendCfg()))
+    visualizer.initialize(web_backend, cameras=[])
+    assert viewer._server.gui.add_slider.call_args.kwargs["initial_value"] == 2
+    visualizer.step(0.25)
+    assert (viewer.log_image.call_args.args[1] == 20).all()
+    pixels[2] = 30
+    visualizer.step(0.25)
+    assert (viewer.log_image.call_args.args[1] == 30).all()
 
 
 @pytest.mark.parametrize(
