@@ -29,6 +29,7 @@ optional arguments:
 
 import argparse
 import os
+from collections import Counter
 
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.sim.converters import MeshConverter, MeshConverterCfg, UrdfConverter, UrdfConverterCfg
@@ -87,18 +88,29 @@ def main():
     if not os.path.exists(args_cli.input):
         print(f"Error: The directory {args_cli.input} does not exist.")
 
+    mesh_extensions = (".dae", ".glb", ".gltf", ".obj", ".ply", ".stl")
+    extensions = {"urdf": ".urdf", "mesh": mesh_extensions, "both": (".urdf", *mesh_extensions)}[conversion_type]
+    # Count in how many folders each name is used.
+    folder_counts = Counter(
+        name
+        for _, _, files in os.walk(args_cli.input)
+        for name in {os.path.splitext(filename)[0] for filename in files if filename.lower().endswith(extensions)}
+    )
+
     # For each file and subsequent sub-directory
     for root, dirs, files in os.walk(args_cli.input):
-        # Mirror the input folders so that files with the same name do not overwrite each other.
-        output_dir = os.path.normpath(os.path.join(args_cli.output, os.path.relpath(root, args_cli.input)))
         # For each file
         for filename in files:
+            name = os.path.splitext(filename)[0]
+            # Keep the input folder for names used in several folders, so that they do not overwrite each other.
+            folder = os.path.relpath(root, args_cli.input) if folder_counts[name] > 1 else ""
+            usd_dir = os.path.normpath(os.path.join(args_cli.output, folder, name))
             # Check for URDF extensions
             if (conversion_type == "urdf" or conversion_type == "both") and filename.lower().endswith(".urdf"):
                 # URDF converter call
                 urdf_converter_cfg = UrdfConverterCfg(
                     asset_path=f"{root}/{filename}",
-                    usd_dir=f"{output_dir}/{filename[:-5]}",
+                    usd_dir=usd_dir,
                     usd_file_name=f"{filename[:-5]}.usd",
                     fix_base=args_cli.fix_base,
                     merge_fixed_joints=args_cli.merge_joints,
@@ -110,7 +122,7 @@ def main():
                 print(f"Generated USD file: {urdf_converter.usd_path}")
 
             elif (conversion_type == "mesh" or conversion_type == "both") and (
-                filename.lower().endswith((".dae", ".glb", ".gltf", ".obj", ".ply", ".stl"))
+                filename.lower().endswith(mesh_extensions)
             ):
                 # Mass properties
                 if args_cli.mass is not None:
@@ -131,7 +143,7 @@ def main():
                     collision_props=collision_props,
                     asset_path=f"{root}/{filename}",
                     force_usd_conversion=True,
-                    usd_dir=f"{output_dir}/{os.path.splitext(filename)[0]}",
+                    usd_dir=usd_dir,
                     usd_file_name=f"{os.path.splitext(filename)[0]}.usd",
                     make_instanceable=args_cli.make_instanceable,
                     mesh_collision_props=(
