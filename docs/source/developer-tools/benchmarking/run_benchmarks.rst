@@ -616,11 +616,13 @@ for the MPM rheology solve. A ``--task`` override must preserve the case's scene
   waits and device-to-host copies per call. Copies can block without a separate CUPTI
   synchronization record. Stream waits between GPU operations do not count as host waits.
 
-Use ``training`` separately for end-to-end throughput with the task's normal capture settings.
-The command divides completed frames by the total collection and policy update time.
-When at least two iterations have timings, it also reports the rate excluding the first
-iteration to separate startup costs. The standard RSL-RL bundle retains the arithmetic
-mean of the per-iteration rates in ``runtime.total_fps.mean``.
+Use ``training`` separately to measure RSL-RL throughput with the task's normal capture settings.
+The command divides completed frames by recorded rollout collection and policy update time.
+This excludes setup and logging or checkpoint work outside those timings. When at least two
+iterations have timings, the console also reports the rate excluding the first iteration.
+The standard RSL-RL bundle retains the arithmetic mean in ``runtime.total_fps.mean``.
+To reproduce the console's overall rate from the bundle, multiply ``runtime.iterations_completed``
+by ``runtime.steps_per_iteration`` and divide by ``runtime.total_wall_time_s``.
 
 .. code-block:: bash
 

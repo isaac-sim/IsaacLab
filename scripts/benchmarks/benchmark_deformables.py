@@ -272,7 +272,7 @@ def main() -> None:
             )
         )
         overall, after_first = training_throughput(result.bundle.runtime)
-        print(f"End-to-end training throughput {overall:.1f} frames/s")
+        print(f"Training throughput for collection and policy updates {overall:.1f} frames/s")
         if after_first is not None:
             print(f"Training throughput after the first iteration {after_first:.1f} frames/s")
         return
