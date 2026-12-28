@@ -3,6 +3,16 @@ Changelog
 
 .. towncrier release notes start
 
+17.0.0 (2026-12-25)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* **Breaking:** Exposed repeated authored body names in public articulation queries. Use asset-relative paths such as
+  ``./gripper/base_link`` in place of generated suffixes. Raw names remained available in ``backend_body_names``.
+
+
 16.0.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~~
 
