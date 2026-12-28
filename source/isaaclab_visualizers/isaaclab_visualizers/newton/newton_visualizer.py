@@ -1400,8 +1400,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         if self._borrowing_view:
             return
         rtx_index = getattr(self, "rtx_view_index", None)
-        self._draw_focal_length(imgui)
-        self._draw_camera_speed(imgui)
         # The OVRTX camera is chosen with the Renderer toggle, so the list holds only the other sources.
         indices = sorted(
             (i for i in range(len(self._image_views)) if i != rtx_index),
@@ -1429,6 +1427,8 @@ class NewtonVisualizerBase(BaseVisualizer):
             self._choose_camera_source(indices[chosen])
         if imgui.is_item_hovered():
             imgui.set_tooltip(labels[position])
+        self._draw_focal_length(imgui)
+        self._draw_camera_speed(imgui)
         follower = self._followers.get(self._pose_source_view())
         if follower is None and self._track_env_only:
             self._track_env_only = False  # Only a Tracking Camera can restrict the visible environments.
