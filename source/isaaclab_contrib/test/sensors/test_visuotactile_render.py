@@ -18,7 +18,6 @@ from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSig
 
 
 def test_compute_penetration_depth_saturates_at_one() -> None:
-    """Test that scaled penetration depths are limited to the displayable range."""
     depth = np.array([[0.0, 0.001, 0.005]])
 
     image = compute_penetration_depth(depth, resolution=1, depth_multiplier=300.0)
