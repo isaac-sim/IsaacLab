@@ -214,6 +214,23 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
 
 
+def test_stepping_stones_heights_are_symmetric_and_reach_maximum():
+    """Stone tops take every vertical step from ``-stone_height_max`` to ``stone_height_max``, both included."""
+    cfg = HfSteppingStonesTerrainCfg(
+        size=(8.0, 8.0),
+        horizontal_scale=0.1,
+        vertical_scale=0.005,
+        stone_height_max=0.01,
+        stone_width_range=(0.3, 0.3),
+        stone_distance_range=(0.1, 0.1),
+        holes_depth=-1.0,
+    )
+    np.random.seed(0)
+    meshes, _ = cfg.function(0.5, cfg)
+
+    np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [-1.0, -0.01, -0.005, 0.0, 0.005, 0.01])
+
+
 def test_height_field_generator_without_origin_raises_type_error():
     """A height-field generator that returns no origin raises a TypeError and leaves the terrain size unchanged."""
 

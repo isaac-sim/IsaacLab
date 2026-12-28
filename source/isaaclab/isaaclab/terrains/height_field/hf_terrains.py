@@ -391,7 +391,7 @@ def stepping_stones_terrain(
     # -- platform
     platform_width = to_discrete_units(cfg.platform_width, cfg.horizontal_scale)
     # create range of heights
-    stone_height_range = np.arange(-stone_height_max - 1, stone_height_max, step=1)
+    stone_height_range = np.arange(-stone_height_max, stone_height_max + 1)
 
     # create a terrain with a flat platform at the center
     hf_raw = np.full((width_pixels, length_pixels), holes_depth)
