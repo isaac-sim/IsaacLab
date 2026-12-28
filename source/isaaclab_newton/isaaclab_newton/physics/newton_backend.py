@@ -613,6 +613,8 @@ class NewtonBackend:
             graph = capture_graph(self.device, fn)
             self._replay_kinematics |= self.kinematics_dirty
             self._replay_particles |= self.particles_dirty
+            # A write-only graph can publish state without advancing the host timestamp.
+            self.transforms_may_change_on_graph_replay |= self.kinematics_dirty or self.particles_dirty
             return graph
         finally:
             self._recording_graph = False

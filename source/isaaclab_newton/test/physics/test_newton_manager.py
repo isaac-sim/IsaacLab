@@ -1316,18 +1316,26 @@ def test_solver_fault_tracks_joint_and_body_writes_on_replay(device):
     def publish():
         wp.copy(target, source)
         invalidate()
-        manager.forward()
+        if not separate_forward:
+            manager.forward()
 
-    for target, invalidate in ((state.joint_q, manager.invalidate_fk), (state.body_q, manager.invalidate_body_state)):
+    for target, invalidate, separate_forward in (
+        (state.joint_q, manager.backend.invalidate_fk, True),
+        (state.joint_q, manager.invalidate_fk, False),
+        (state.body_q, manager.invalidate_body_state, False),
+    ):
         source = wp.clone(target)
         initial = source.numpy().copy()
         graph = manager.capture(publish)
+        forward = manager.capture(manager.forward) if separate_forward else None
         for fault in (False, True, False):
             values = initial.copy()
             if fault:
                 values[0] = float("nan")
             source.assign(values)
             wp.capture_launch(graph)
+            if forward is not None:
+                wp.capture_launch(forward)
             assert manager.get_non_finite_worlds().numpy().tolist() == [fault, False, False, False]
 
 
