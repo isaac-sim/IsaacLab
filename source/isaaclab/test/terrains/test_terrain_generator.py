@@ -214,6 +214,18 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
 
 
+def test_random_uniform_terrain_stays_below_maximum_noise():
+    """Heights stop at the last noise step inside the range when the range is not a multiple of the step."""
+    # The flat border around the generated heights is at zero.
+    cfg = HfRandomUniformTerrainCfg(
+        size=(4.0, 4.0), horizontal_scale=0.1, vertical_scale=0.005, noise_range=(-0.05, 0.05), noise_step=0.03
+    )
+    np.random.seed(0)
+    meshes, _ = cfg.function(0.5, cfg)
+
+    np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [-0.05, -0.02, 0.0, 0.01, 0.04])
+
+
 def test_height_field_generator_without_origin_raises_type_error():
     """A height-field generator that returns no origin raises a TypeError and leaves the terrain size unchanged."""
 

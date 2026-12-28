@@ -64,7 +64,7 @@ def random_uniform_terrain(
     height_step = to_discrete_units(cfg.noise_step, cfg.vertical_scale)
 
     # create range of heights possible
-    height_range = np.arange(height_min, height_max + height_step, height_step)
+    height_range = np.arange(height_min, height_max + 1, height_step)
     # sample heights randomly from the range along a grid
     height_field_downsampled = np.random.choice(height_range, size=(width_downsampled, length_downsampled))
     # create interpolation function for the sampled heights
