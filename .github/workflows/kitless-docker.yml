@@ -74,7 +74,6 @@ jobs:
           ^\.github/actions/validate-kitless-image/ :: Kit-less image validation action
           ^tools/check_bundled_ffmpeg\.py$ :: FFmpeg/libav image scanner
           ^\.github/workflows/license-exceptions\.json$ :: Container license policy exceptions
-          ^docker/test/test_image_no_bundled_ffmpeg\.py$ :: Image FFmpeg/libav verification
 
     - name: Set up uv
       if: steps.detect.outputs.should_run == 'true'
@@ -119,12 +118,6 @@ jobs:
         fetch-depth: 1
         lfs: true
 
-    # The build action's verify-test-path step runs pytest through uv.
-    - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        enable-cache: false
-
     # Mirrors the per-commit tag scheme of build.yaml's config job so the
     # ECR tags stay in the same family as the other CI images.
     - name: Compute image tag
@@ -161,11 +154,6 @@ jobs:
         # ECR login only exists while the action runs, so the action itself
         # must pull on a deps-cache hit.
         pull-on-deps-hit: "true"
-        # Rejects FFmpeg/libav payloads in any layer before the image is tagged or pushed, so a bad
-        # image is never published or served from the dependency cache and the failure shows up in
-        # this build step. Runs only on a fresh build: an exact-tag or deps-cache hit was already
-        # verified when it was built. The base is plain ubuntu:24.04, so no baseline is needed.
-        verify-test-path: docker/test/test_image_no_bundled_ffmpeg.py
 
     # Every action path (full build --load, exact-tag pull, deps-hit pull)
     # leaves the image local; fail fast with a clear message if not, instead
@@ -179,6 +167,32 @@ jobs:
           echo "::error::Image ${IMAGE_TAG} is not available locally after the build action."
           exit 1
         fi
+
+    # Reject FFmpeg/libav payloads in any layer of the image this PR builds. Package-license
+    # metadata cannot see statically linked or vendored libav (e.g. wheels that bundle it), so
+    # inspect the files themselves. The base is plain ubuntu:24.04, so every layer is ours and
+    # no baseline is needed. The scanner runs no image code on the host; with overlay2 it reads
+    # the layer store through a network-less read-only helper container.
+    # Keep this out of the build action's verify-test-path: that runs only on a fresh build, and other
+    # workflows publish this image to the same dependency cache without scanning it.
+    - name: Check image for bundled FFmpeg/libav
+      shell: bash
+      env:
+        IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
+      run: |
+        set -euo pipefail
+        python3 tools/check_bundled_ffmpeg.py \
+          --image "${IMAGE_TAG}" \
+          --output "${RUNNER_TEMP}/ffmpeg-scan-report.json"
+
+    - name: Upload FFmpeg scan report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: kitless-ffmpeg-scan-report
+        path: ${{ runner.temp }}/ffmpeg-scan-report.json
+        if-no-files-found: ignore
+        retention-days: 14
 
     # A deps-cached image contains the dependency graph but not necessarily this
     # PR's source. Read-only mounts make validation exercise the current checkout
@@ -237,12 +251,6 @@ jobs:
         echo "base_image_tag=24.04" >> "$GITHUB_OUTPUT"
         echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-kitless" >> "$GITHUB_OUTPUT"
 
-    - name: Set up uv
-      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      with:
-        # As above, a pull request's uv cache cannot serve any other pull request.
-        enable-cache: false
-
     # Same image and ECR cache as build-kitless; on a dependency-cache hit this only pulls it.
     - name: Build or fetch Isaac Lab image
       uses: ./.github/actions/ecr-build-push-pull
@@ -252,8 +260,6 @@ jobs:
         isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless
-        # Both jobs may build and publish this image; each must verify before it does.
-        verify-test-path: docker/test/test_image_no_bundled_ffmpeg.py
 
     - name: Log in to NGC for the base image
       uses: ./.github/actions/_lib/setup-docker-config
@@ -333,7 +339,7 @@ jobs:
         severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
         timeout: 30m
 
-    # FFmpeg/libav is rejected before publication by verify-test-path on the image builds above.
+    # build-kitless scans the same image for FFmpeg/libav.
     # The policy step reads this file for loose components that Trivy does not inventory; none are recorded.
     - name: Record bundled components
       shell: bash
