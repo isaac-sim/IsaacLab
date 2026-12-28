@@ -17,6 +17,7 @@ pytest.importorskip("pxr", reason="requires optional USD bindings")
 pytestmark = pytest.mark.ov
 
 from isaaclab_ov.renderers import (  # noqa: E402
+    OVRTXRendererCfg,
     RtxMinimalShadingMode,
     RtxRenderMode,
     RtxRenderSettingsCfg,
@@ -41,6 +42,7 @@ def camera_spec():
     cfg = CameraCfg(
         prim_path="/World/envs/env_.*/Robot/head_cam",
         spawn=None,
+        renderer_cfg=OVRTXRendererCfg(),
         width=16,
         height=8,
         data_types=["rgb"],
@@ -134,7 +136,7 @@ def test_data_outputs_skip_color_shading_unless_path_tracing_is_requested(camera
     usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
     assert 'token omni:rtx:rendermode = "MinimalRendering"' in usd
     assert "int omni:rtx:minimal:mode = 0" in usd
-    assert not camera_spec.cfg.render_settings
+    assert camera_spec.cfg.render_settings.render_mode is None
 
     camera_spec.cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.REAL_TIME_PATH_TRACING)
     usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
@@ -663,10 +665,6 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
         samples_per_pixel=4,
         constant_color=(0.5, 0.5, 0.5),
     )
-    restored = camera_spec.cfg.replace(render_settings=None)
-    restored.from_dict({"render_settings": camera_spec.cfg.render_settings.to_dict()})
-    assert restored.render_settings == camera_spec.cfg.render_settings
-    assert isinstance(restored.render_settings.render_mode, RtxRenderMode)
     assert camera_spec.cfg.renderer_cfg.to_dict() == renderer_before
     minimal = build_render_product_as_string(camera_spec, render_data, device_id=0)
     camera_spec.cfg.data_types = ["rgb"]
@@ -694,24 +692,37 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
     assert not color_product.HasAttribute("omni:rtx:minimal:mode")
 
 
-@pytest.mark.parametrize(
-    "settings", [{"render_mode": "Minimal"}, {"render_mode": RtxRenderMode.MINIMAL, "shading_mode": 2}]
-)
-def test_settings_require_enum_members(settings):
-    with pytest.raises(ValueError, match="must be a"):
-        RtxRenderSettingsCfg(**settings).validate_config()
+def test_camera_settings_round_trip_and_partial_update(camera_spec):
+    settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL, shading_mode=RtxMinimalShadingMode.DIFFUSE_MDL)
+    camera_spec.cfg.from_dict({"render_settings": settings.to_dict()})
+    assert camera_spec.cfg.render_settings == settings
+    camera_spec.cfg.from_dict({"render_settings": {"quality": 0}})
+    assert camera_spec.cfg.render_settings == settings.replace(quality=0)
+
+
+@pytest.mark.parametrize("setting", [("Int", 100), ["Int", 100]])
+def test_legacy_camera_settings_at_launch(camera_spec, setting):
+    from isaaclab_ov.app.ovrtx_launcher import OvrtxLauncher
+
+    camera = camera_spec.cfg
+    camera.render_settings = {"omni:rtx:rtpt:spp": setting}
+    with pytest.warns(DeprecationWarning, match="RtxRenderSettingsCfg"):
+        OvrtxLauncher.resolve_configs((camera, camera.renderer_cfg))
+    assert camera.render_settings.samples_per_pixel == 100
 
 
 @pytest.mark.parametrize(
     ("name", "setting", "message"),
     [
+        ("omni:rtx:rtpt:spp", "[Int,100]", "requires USD type 'Int'"),
         ("omni:rtx:rendermode", ("String", "Minimal"), "requires USD type 'Token'"),
         ("omni:rtx:minimal:mode", ("Float", 2), "requires USD type 'Int'"),
     ],
 )
-def test_raw_mode_settings_require_native_usd_types(camera_spec, name, setting, message):
-    with pytest.raises(ValueError, match=message):
-        camera_spec.cfg.replace(render_settings={name: setting})
+def test_raw_mode_settings_require_native_usd_types(camera_spec, render_data, name, setting, message):
+    camera_spec.cfg.render_settings = {name: setting}
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match=message):
+        build_render_product_as_string(camera_spec, render_data, device_id=0)
     with pytest.raises(ValueError, match="Use .* for"):
         RtxRenderSettingsCfg(attributes={name: setting}).validate_config()
 

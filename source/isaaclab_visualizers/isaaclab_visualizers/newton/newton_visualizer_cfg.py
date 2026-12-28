@@ -7,16 +7,21 @@
 
 from __future__ import annotations
 
-from dataclasses import field
 from typing import TYPE_CHECKING, ClassVar, Literal
 
+import torch
 from isaaclab_ov.renderers import OVRTXRendererCfg, RtxRenderSettingsCfg
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import decode_render_settings
 
-from isaaclab.renderers.rtx_renderer_cfg import decode_render_settings
+from isaaclab.sensors.camera.camera_cfg import CameraCfg
+from isaaclab.sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from isaaclab.utils import configclass
+from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from isaaclab.visualizers.visualizer_cfg import VisualizerBackendCfg, VisualizerCfg
 
 if TYPE_CHECKING:
+    from isaaclab.scene import InteractiveSceneCfg
+
     from .newton_visualizer import NewtonGLVisualizer
 
 
@@ -113,9 +118,7 @@ class NewtonGLBackendCfg(VisualizerBackendCfg):
     rtx_renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg()
     """Renderer of the OVRTX viewer camera."""
 
-    rtx_render_settings: RtxRenderSettingsCfg = field(
-        default_factory=lambda: RtxRenderSettingsCfg(quality=0), metadata={"convert": decode_render_settings}
-    )
+    rtx_render_settings: RtxRenderSettingsCfg = RtxRenderSettingsCfg()
     """Per-camera RTX settings. The interactive viewer disables convergence by default."""
 
 
@@ -133,3 +136,36 @@ class NewtonGLVisualizerCfg(NewtonGLBackendCfg, VisualizerCfg):
 @configclass
 class NewtonVisualizerCfg(NewtonGLVisualizerCfg):
     """Deprecated Newton GL configuration; use ``VisualizerCfg(backend=NewtonGLBackendCfg())``."""
+
+
+def declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
+    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene."""
+    backend = visualizer.backend
+    if backend.initial_renderer == "rtx":
+        if backend.rtx_camera is False:
+            raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
+    elif visualizer.headless or visualizer.view is not None or not backend.rtx_camera:
+        return
+    name = f"viewer_camera_{viewer_index}_rtx"
+    # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
+    visualizer.window.size = visualizer.window.fit_to_display()
+    width, height = visualizer.window.size
+    rotation = quat_from_matrix(create_rotation_matrix_from_view(
+        torch.tensor([visualizer.eye]), torch.tensor([visualizer.lookat]), "Z", device="cpu"
+    ))[0].tolist()  # fmt: skip
+    settings = decode_render_settings(backend.rtx_render_settings)
+    if settings.quality is None:
+        settings = settings.replace(quality=0)
+    vars(scene_cfg)[name] = CameraCfg(
+        prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
+        spawn=PinholeCameraCfg(
+            focal_length=visualizer.focal_length, vertical_aperture=15.2908,
+            horizontal_aperture=15.2908 * width / height,
+        ),
+        offset=CameraCfg.OffsetCfg(pos=visualizer.eye, rot=tuple(rotation), convention="opengl"),
+        renderer_cfg=backend.rtx_renderer_cfg, background_color=visualizer.background_color,
+        render_on_demand=True,
+        render_settings=settings,
+    )  # fmt: skip
+    visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
+    backend.rtx_camera_path = f"/World/{name}"

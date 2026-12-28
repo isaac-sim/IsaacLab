@@ -61,12 +61,6 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
 from isaaclab.renderers import BaseRenderer, RenderBufferKind
-from isaaclab.renderers.rtx_renderer_cfg import (
-    SIMPLE_SHADING_MODES,
-    RtxRenderMode,
-    RtxRenderSettingsCfg,
-    resolve_rtx_render_mode,
-)
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors import CameraCfg, LidarCfg
 from isaaclab.sensors.camera.camera_data import CameraData
@@ -85,7 +79,14 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_semantic_id_map,
 )
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import (
+    SIMPLE_SHADING_MODES,
+    OVRTXBackendCfg,
+    OVRTXRendererCfg,
+    RtxRenderMode,
+    decode_render_settings,
+    resolve_rtx_render_mode,
+)
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_marker_transforms_kernel,
@@ -415,10 +416,7 @@ class OVRTXBackend:
 
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
     """Return the path-tracing samples per pixel of a camera sensor. Without the render setting, they are 1."""
-    settings = data.spec.cfg.render_settings
-    if isinstance(settings, RtxRenderSettingsCfg) and settings.samples_per_pixel is not None:
-        return settings.samples_per_pixel
-    return 1
+    return data.spec.cfg.render_settings.samples_per_pixel or 1
 
 
 def _split_priority(data: OVRTXCameraRenderData) -> int:
@@ -1400,13 +1398,16 @@ class OVRTXRenderer(BaseRenderer):
 
     def _create_camera_render_data(self, spec: SensorRenderSpec, *, data_path: str) -> None:
         """Register the render products and bindings for a tiled camera."""
-        if self.backend.cfg._minimal_only and (
-            resolve_rtx_render_mode(spec.cfg.render_settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
+        settings = decode_render_settings(spec.cfg.render_settings)
+        if (
+            self.backend.cfg._minimal_only
+            and resolve_rtx_render_mode(settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
             raise ValueError(
                 f"Camera {spec.cfg.prim_path!r} requires a mode unavailable in the Minimal-only OVRTX engine."
                 " Declare every camera in the launch configuration before starting the simulation."
             )
+        spec.cfg.render_settings = settings
         camera_paths = list(spec.prim_paths)
         env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(self.scene.clone_env_paths)}
         source_root = next((root for root in Sdf.Path(camera_paths[0]).GetPrefixes() if root in env_partitions), None)

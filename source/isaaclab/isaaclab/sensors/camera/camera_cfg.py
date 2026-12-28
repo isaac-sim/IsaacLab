@@ -10,7 +10,6 @@ from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ...renderers import RendererCfg, RenderSettingsCfg
-from ...renderers.rtx_renderer_cfg import decode_render_settings
 from ...sim import FisheyeCameraCfg, PinholeCameraCfg
 from ...utils import configclass
 from ..sensor_base_cfg import SensorBaseCfg
@@ -123,7 +122,7 @@ class CameraCfg(SensorBaseCfg):
     height: int = MISSING
     """Height of the image in pixels."""
 
-    render_settings: RenderSettingsCfg | None = field(default=None, metadata={"convert": decode_render_settings})
+    render_settings: RenderSettingsCfg | None = None
     """Per-camera overrides for the selected renderer. Other backends ignore these settings."""
 
     update_latest_camera_pose: bool = False
@@ -251,6 +250,8 @@ class CameraCfg(SensorBaseCfg):
             from ...utils.backend_utils import get_default_renderer_cfg
 
             self.renderer_cfg = get_default_renderer_cfg()
+        if self.render_settings is None and self.renderer_cfg is not None and self.renderer_cfg.render_settings_type:
+            self.render_settings = self.renderer_cfg.render_settings_type()
         # Forwarded by name: any same-named field on ``renderer_cfg`` will receive the value.
         for field_name, default in _DEPRECATED_RENDERER_FIELD_DEFAULTS.items():
             value = getattr(self, field_name)
@@ -270,7 +271,7 @@ class CameraCfg(SensorBaseCfg):
 
     def validate_config(self) -> None:
         """Validate the form of the render settings, and the processors and data types against the renderer contract."""
-        if self.render_settings is not None and not isinstance(self.render_settings, RenderSettingsCfg):
+        if self.render_settings is not None and not isinstance(self.render_settings, (RenderSettingsCfg, dict)):
             raise ValueError("Camera render_settings must be a RenderSettingsCfg.")
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.

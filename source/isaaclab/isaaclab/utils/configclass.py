@@ -53,10 +53,6 @@ def configclass(cls: type[_ConfigT], **kwargs: Any) -> type[_ConfigT]:
     during construction, :func:`clone`, and :func:`replace`. Use this for borrowed native inputs that
     must not be duplicated; ordinary configuration fields remain independently copied.
 
-    A field with ``metadata={"convert": fn}`` normalizes a supplied value at construction. For a
-    dictionary update, ``fn(value, current)`` can preserve unspecified fields of the current value.
-    Converters must accept an already normalized value.
-
     Usage:
 
     .. code-block:: python
@@ -566,11 +562,8 @@ def _custom_post_init(obj):
     # Instance values include fields added by user hooks. Class variables and descriptors are not configuration.
     for key, value in vars(obj).items():
         field = obj.__dataclass_fields__.get(key)
-        if field is not None:
-            if field.metadata.get("copy") is False:
-                continue
-            if convert := field.metadata.get("convert"):
-                value = convert(value)
+        if field is not None and field.metadata.get("copy") is False:
+            continue
         if not callable(value):
             setattr(obj, key, _wrap_resolvable_strings(deepcopy(value), module_dir=_field_module_dir(obj, key)))
 

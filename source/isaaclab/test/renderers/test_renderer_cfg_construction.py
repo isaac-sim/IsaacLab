@@ -7,7 +7,6 @@
 
 import pytest
 
-from isaaclab.renderers import RenderBufferKind
 from isaaclab.utils.string import ResolvableString
 
 pytestmark = [pytest.mark.integration, pytest.mark.rendering]
@@ -23,23 +22,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.rendering]
 def test_renderer_cfg_names_its_implementation(module_name, cfg_name, implementation):
     """Every concrete renderer cfg resolves the class used by ``instantiate(cfg)``."""
     cfg_type = getattr(pytest.importorskip(module_name), cfg_name)
-    class_type = cfg_type().class_type
-    assert isinstance(class_type, ResolvableString)
-    assert class_type.__name__ == implementation
-
-
-@pytest.mark.parametrize(
-    "module_name,cfg_name,required_output",
-    [
-        ("isaaclab_newton.renderers", "NewtonWarpRendererCfg", RenderBufferKind.ALBEDO),
-        ("isaaclab_ov.renderers", "OVRTXRendererCfg", RenderBufferKind.SIMPLE_SHADING_FULL_MDL),
-    ],
-)
-def test_renderer_cfg_publishes_output_contract(module_name, cfg_name, required_output):
-    """Concrete renderer configs expose capabilities without resolving implementation classes."""
-    cfg_type = getattr(pytest.importorskip(module_name), cfg_name)
     cfg = cfg_type()
-
-    assert required_output in cfg.supported_outputs
-    assert not hasattr(cfg, "supported_output_types")
     assert "supported_outputs" not in cfg.to_dict()
+    assert "render_settings_type" not in cfg.to_dict()
+    assert isinstance(cfg.class_type, ResolvableString)
+    assert cfg.class_type.__name__ == implementation

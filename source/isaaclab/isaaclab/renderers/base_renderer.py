@@ -11,8 +11,6 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-import warp as wp
-
 from .output_contract import BUFFER_LAYOUTS, RenderBufferKind, RenderBufferSpec
 from .sensor_render_spec import SensorRenderSpec
 
@@ -71,16 +69,11 @@ class BaseRenderer(ABC):
 
     def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
         """Return buffer layouts for the outputs declared by this renderer."""
-        specs = {}
-        for kind in self.cfg.supported_outputs or ():
-            if kind == RenderBufferKind.SEMANTIC_SEGMENTATION:
-                colorize = self.cfg.colorize_semantic_segmentation
-            elif kind == RenderBufferKind.INSTANCE_SEGMENTATION:
-                colorize = self.cfg.colorize_instance_segmentation
-            else:
-                specs[kind] = BUFFER_LAYOUTS[kind]
-                continue
-            specs[kind] = RenderBufferSpec(4, wp.uint8) if colorize else RenderBufferSpec(1, wp.int32)
+        specs = {kind: BUFFER_LAYOUTS[kind] for kind in self.cfg.supported_outputs or ()}
+        if RenderBufferKind.SEMANTIC_SEGMENTATION in specs and self.cfg.colorize_semantic_segmentation:
+            specs[RenderBufferKind.SEMANTIC_SEGMENTATION] = BUFFER_LAYOUTS[RenderBufferKind.RGBA]
+        if RenderBufferKind.INSTANCE_SEGMENTATION in specs and self.cfg.colorize_instance_segmentation:
+            specs[RenderBufferKind.INSTANCE_SEGMENTATION] = BUFFER_LAYOUTS[RenderBufferKind.RGBA]
         return specs
 
     @abstractmethod

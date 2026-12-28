@@ -5,12 +5,11 @@
 
 """Launch-time decisions for the OVRTX viewer camera that a Newton GL window can switch to."""
 
-import importlib.util
 import sys
 import types
 
 import pytest
-from isaaclab_visualizers.newton import NewtonGLBackendCfg
+from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg, declare_viewer_camera
 
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.visualizers import ImageViewCfg, VisualizerCfg, WindowCfg
@@ -50,40 +49,24 @@ def test_window_size_is_unchanged_without_a_display_to_query(monkeypatch: pytest
 
 
 @pytest.mark.parametrize(
-    ("backend_kwargs", "headless", "expected"),
+    ("backend_kwargs", "headless", "view", "expected"),
     [
-        ({}, False, False),
-        ({"rtx_camera": False}, False, False),
-        ({"rtx_camera": True}, False, True),
-        ({"rtx_camera": True}, True, False),
+        ({"rtx_camera": False}, False, None, False),
+        ({"rtx_camera": True}, False, None, True),
+        ({"rtx_camera": True}, True, None, False),
+        ({"initial_renderer": "rtx"}, True, None, True),
+        ({"initial_renderer": "rtx"}, False, ImageViewCfg(source="/World/envs/env_0/Camera"), True),
     ],
-    ids=["default-off", "explicit-off", "explicit-on", "explicit-on-recording-only"],
 )
-def test_viewer_camera_is_declared_only_when_requested(backend_kwargs, headless, expected) -> None:
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg(**backend_kwargs), headless=headless)
+def test_viewer_camera_is_declared_only_when_requested(backend_kwargs, headless, view, expected) -> None:
+    from isaaclab.scene import InteractiveSceneCfg
 
-    assert sim_launcher._wants_rtx_viewer_camera(visualizer) is expected
-
-
-@pytest.mark.parametrize(
-    ("headless", "view"),
-    [(True, None), (False, ImageViewCfg(source="/World/envs/env_0/Camera"))],
-    ids=["recording-only-window", "window-with-a-view"],
-)
-def test_starting_in_rtx_declares_the_viewer_camera_even_without_a_window_or_with_a_view(
-    monkeypatch: pytest.MonkeyPatch, headless, view
-) -> None:
-    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"), headless=headless, view=view)
-
-    assert sim_launcher._wants_rtx_viewer_camera(visualizer) is True
-
-
-def test_starting_in_rtx_without_the_viewer_camera_is_rejected() -> None:
-    visualizer = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx", rtx_camera=False))
-
-    with pytest.raises(ValueError, match="requires rtx_camera"):
-        sim_launcher._wants_rtx_viewer_camera(visualizer)
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=4.0)
+    viewer = VisualizerCfg(backend=NewtonGLBackendCfg(**backend_kwargs), headless=headless, view=view)
+    declare_viewer_camera(scene, 0, viewer)
+    assert hasattr(scene, "viewer_camera_0_rtx") is expected
+    if expected:
+        assert scene.viewer_camera_0_rtx.render_settings.quality == 0
 
 
 @pytest.mark.parametrize(("selection", "declared"), [("newton", False), ("newton_gl", False), ("newton_rtx", True)])

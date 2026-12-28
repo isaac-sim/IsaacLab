@@ -18,22 +18,18 @@ from typing import Any
 import torch
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_visualizers.newton import NewtonGLBackendCfg
+from isaaclab_visualizers.newton.newton_visualizer_cfg import NewtonGLBackendCfg, declare_viewer_camera
 from isaaclab_visualizers.rerun import RerunBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
-from ..renderers.rtx_renderer_cfg import decode_render_settings
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
-from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
 from ..sim.simulation_cfg import SimulationCfg
-from ..sim.spawners.sensors.sensors_cfg import PinholeCameraCfg
 from ..utils.configclass import map_config_children
 from ..utils.device import resolve_device, set_cuda_device
-from ..utils.math import create_rotation_matrix_from_view, quat_from_matrix
 from ..utils.string import string_to_callable
 from ..visualizers import ImageViewCfg, VisualizerBackendCfg, VisualizerCfg
 from ..visualizers.visualizer_cfg import (
@@ -162,48 +158,6 @@ def _walk_runtime_configs(cfg: Any, replacements: dict[int, Any] | None = None) 
 
     visit(cfg)
     return tuple(configs)
-
-
-def _wants_rtx_viewer_camera(visualizer: VisualizerCfg) -> bool:
-    """Return whether a Newton GL window should get an OVRTX viewer camera in its scene."""
-    backend = visualizer.backend
-    if not isinstance(backend, NewtonGLBackendCfg):
-        return False
-    if backend.initial_renderer == "rtx":
-        if backend.rtx_camera is False:
-            raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
-        return True  # Starting in RTX needs the camera for a recording-only window or one with a view as well.
-    if visualizer.headless or visualizer.view is not None:
-        return False
-    # opt-in: the camera costs startup time and frame rate even while OpenGL is shown
-    return bool(backend.rtx_camera)
-
-
-def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
-    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene."""
-    name = f"viewer_camera_{viewer_index}_rtx"
-    # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
-    visualizer.window.size = visualizer.window.fit_to_display()
-    width, height = visualizer.window.size
-    rotation = quat_from_matrix(create_rotation_matrix_from_view(
-        torch.tensor([visualizer.eye]), torch.tensor([visualizer.lookat]), "Z", device="cpu"
-    ))[0].tolist()  # fmt: skip
-    settings = decode_render_settings(visualizer.backend.rtx_render_settings)
-    if settings.quality is None:
-        settings = settings.replace(quality=0)
-    vars(scene_cfg)[name] = CameraCfg(
-        prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
-        spawn=PinholeCameraCfg(
-            focal_length=visualizer.focal_length, vertical_aperture=15.2908,
-            horizontal_aperture=15.2908 * width / height,
-        ),
-        offset=CameraCfg.OffsetCfg(pos=visualizer.eye, rot=tuple(rotation), convention="opengl"),
-        renderer_cfg=visualizer.backend.rtx_renderer_cfg, background_color=visualizer.background_color,
-        render_on_demand=True,
-        render_settings=settings,
-    )  # fmt: skip
-    visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
-    visualizer.backend.rtx_camera_path = f"/World/{name}"
 
 
 def validate_launch(  # noqa: C901
@@ -340,12 +294,12 @@ def validate_launch(  # noqa: C901
             simulations[0].visualizer_cfgs.append(producer)
             viewers.append(producer)
 
-    # Declare RTX perspective cameras before scene construction; runtime viewers only borrow their output.
+    # Declare viewer cameras before collecting the renderers required by the scene.
     scene_cfg = next((node for node in configs if isinstance(node, InteractiveSceneCfg)), None)
-    # A Newton window can switch its main view to an OVRTX camera, which must already exist in the scene.
-    for viewer_index, visualizer in enumerate(viewers):
-        if scene_cfg is not None and _wants_rtx_viewer_camera(visualizer):
-            _declare_viewer_camera(scene_cfg, viewer_index, visualizer)
+    if scene_cfg is not None:
+        for index, viewer in enumerate(viewers):
+            if isinstance(viewer.backend, NewtonGLBackendCfg):
+                declare_viewer_camera(scene_cfg, index, viewer)
     configs = _walk_runtime_configs(cfg)
     # A config already of the selected backend and solver keeps the caller's settings.
     selected = physics and (type(physics), type(getattr(physics, "solver_cfg", None)))

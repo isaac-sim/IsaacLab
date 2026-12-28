@@ -1,3 +1,3 @@
-* **Breaking:** Replaced ``apply_render_mode`` and ``apply_minimal_shading_mode`` with ``RtxRenderSettingsCfg``.
+* Camera settings use the nested configuration type declared by the selected renderer.
 * **Breaking:** Renderer configs declare ``supported_outputs``. Query layouts on the renderer instance.
-* Keep class variables out of serialized configuration and normalize declared field values on dictionary updates.
+* Keep class variables out of serialized configuration.

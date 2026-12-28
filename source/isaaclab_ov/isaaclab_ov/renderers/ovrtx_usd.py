@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING
 
 from pxr import Sdf, Usd
 
-from isaaclab.renderers.rtx_renderer_cfg import (
+from .ovrtx_renderer_cfg import (
     RTX_ATTRIBUTES,
     RtxRenderMode,
-    RtxRenderSettingsCfg,
+    decode_render_settings,
     resolve_rtx_render_mode,
 )
 
@@ -149,7 +149,8 @@ def build_render_product_as_string(
     """
     data_types = list(spec.cfg.data_types)
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    render_mode, minimal_mode = resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
+    settings = decode_render_settings(spec.cfg.render_settings)
+    render_mode, minimal_mode = resolve_rtx_render_mode(settings, data_types)
 
     background_color = spec.cfg.background_color
     if background_color is None:
@@ -220,9 +221,6 @@ def Scope "{render_data.render_scope_name}"
     }}
 }}
 '''
-    settings = spec.cfg.render_settings
-    if not isinstance(settings, RtxRenderSettingsCfg):
-        return layer
     attributes = dict(settings.attributes)
     for name, (field, usd_type) in RTX_ATTRIBUTES.items():
         if field not in ("render_mode", "shading_mode") and (value := getattr(settings, field)) is not None:

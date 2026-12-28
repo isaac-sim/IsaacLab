@@ -122,7 +122,7 @@ class NewtonWarpRendererCfg(RendererCfg):
     kernel_block_dim: int = 64
     """Thread block dimension forwarded to Newton."""
 
-    supported_outputs: ClassVar = (
+    supported_outputs: ClassVar[tuple[RenderBufferKind, ...]] = (
         RenderBufferKind.RGBA,
         RenderBufferKind.RGB,
         RenderBufferKind.RGB_HDR,

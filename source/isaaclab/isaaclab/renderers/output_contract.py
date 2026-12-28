@@ -54,6 +54,8 @@ class RenderBufferSpec:
 
 
 BUFFER_LAYOUTS = {
+    RenderBufferKind.SEMANTIC_SEGMENTATION: RenderBufferSpec(1, wp.int32),
+    RenderBufferKind.INSTANCE_SEGMENTATION: RenderBufferSpec(1, wp.int32),
     RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
     RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
     RenderBufferKind.RGB_HDR: RenderBufferSpec(3, wp.float32),
@@ -67,4 +69,4 @@ BUFFER_LAYOUTS = {
     RenderBufferKind.SIMPLE_SHADING_FULL_MDL: RenderBufferSpec(3, wp.uint8),
     RenderBufferKind.MOTION_VECTORS: RenderBufferSpec(2, wp.float32),
 }
-"""Fixed layouts shared by all renderers. Segmentation depends on the requested colorization."""
+"""Default layouts shared by all renderers. Colorized segmentation uses RGBA."""

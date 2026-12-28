@@ -1006,7 +1006,11 @@ class OvxrRendererCfg(RendererCfg):
     simulation, both when the session creates its engine and when the Stage is prepared.
     """
 
-    supported_outputs: ClassVar = (RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH)
+    supported_outputs: ClassVar[tuple[RenderBufferKind, ...]] = (
+        RenderBufferKind.RGBA,
+        RenderBufferKind.RGB,
+        RenderBufferKind.DEPTH,
+    )
 
     def __post_init__(self) -> None:
         # Reject malformed GPU selections before any environment or native resource exists.

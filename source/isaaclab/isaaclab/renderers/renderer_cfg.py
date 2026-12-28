@@ -38,5 +38,8 @@ class RendererCfg(BackendCfg):
     cloning_contexts: tuple[type[ReplicateContext] | str, ...] = ()
     """Clone contexts that build this renderer's scene representation from the asset plan."""
 
+    render_settings_type: ClassVar[type[RenderSettingsCfg] | None] = None
+    """Per-camera settings to construct when the camera supplies no overrides."""
+
     supported_outputs: ClassVar[tuple[RenderBufferKind, ...] | None] = None
     """Output kinds available before construction. Dynamic renderers defer validation until creation."""
