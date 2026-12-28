@@ -71,6 +71,7 @@ Guidelines for modifications:
 * Asier Arranz
 * Ashwin Varghese Kuruttukulam
 * Asier Arranz
+* BasuHela
 * Bikram Pandit
 * Bingjie Tang
 * Bocheng Zou
@@ -188,6 +189,7 @@ Guidelines for modifications:
 * Norbert Cygiert
 * Nuoyan Chen (Alvin)
 * Nuralem Abizov
+* Oke Iyanuoluwa E.
 * Ori Gadot
 * Oyindamola Omotuyi
 * Özhan Özen

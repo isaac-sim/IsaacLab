@@ -207,11 +207,56 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     """Without a downsampled scale, random uniform terrain samples every pixel and keeps heights on noise steps."""
     # The 0.4 m border hands the generator 91 * 0.1 m; resampling one sample short would interpolate between steps.
     cfg = HfRandomUniformTerrainCfg(
-        size=(10.0, 10.0), horizontal_scale=0.1, border_width=0.4, noise_range=(0.02, 0.1), noise_step=0.02
+        size=(10.0, 10.0), horizontal_scale=0.1, border_width=0.4, noise_range=(0.02, 0.11), noise_step=0.02
     )
     meshes, _ = cfg.function(0.5, cfg)
 
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
+
+
+@pytest.mark.parametrize("size, maximum", [((4.0, 8.0), 0.0), ((8.0, 4.0), 0.01)])
+def test_stepping_stone_heights(size, maximum):
+    """The stone tops span the symmetric vertical grid, including a flat course at zero maximum."""
+    cfg = HfSteppingStonesTerrainCfg(
+        size=size,
+        horizontal_scale=0.1,
+        vertical_scale=0.005,
+        stone_height_max=maximum,
+        stone_width_range=(0.3, 0.3),
+        stone_distance_range=(0.1, 0.1),
+        platform_width=0.0,
+    )
+    np.random.seed(42)
+    meshes, _ = cfg.function(0.5, cfg)
+    heights = meshes[0].vertices[:, 2]
+    np.testing.assert_allclose(
+        np.unique(heights[heights > cfg.holes_depth]),
+        [-0.01, -0.005, 0.0, 0.005, 0.01] if maximum else [0.0],
+        atol=1e-7,
+    )
+
+
+@pytest.mark.parametrize("maximum", [3, 5])
+def test_obstacle_side_lengths(maximum):
+    """Both sides can take every pixel width, including a fixed width."""
+    cfg = HfDiscreteObstaclesTerrainCfg(
+        size=(2.0, 2.0),
+        horizontal_scale=0.1,
+        obstacle_height_mode="fixed",
+        obstacle_width_range=(0.3, maximum / 10),
+        obstacle_height_range=(0.1, 0.1),
+        num_obstacles=1,
+        platform_width=0.0,
+    )
+    widths, lengths = set(), set()
+    np.random.seed(42)
+    for _ in range(24):
+        meshes, _ = cfg.function(0.5, cfg)
+        vertices = meshes[0].vertices
+        raised = vertices[vertices[:, 2] > 0]
+        widths.add(len(np.unique(raised[:, 0])))
+        lengths.add(len(np.unique(raised[:, 1])))
+    assert widths == lengths == set(range(3, maximum + 1))
 
 
 def test_height_field_generator_without_origin_raises_type_error():
