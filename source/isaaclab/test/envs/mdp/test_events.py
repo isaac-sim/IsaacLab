@@ -11,7 +11,11 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from isaaclab.envs.mdp import randomize_rigid_body_inertia, reset_joints_within_limits_range
+from isaaclab.envs.mdp import (
+    randomize_joint_parameters,
+    randomize_rigid_body_inertia,
+    reset_joints_within_limits_range,
+)
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 
 JOINT_NAMES = ["j0", "j1", "j2", "j3"]
@@ -92,3 +96,31 @@ def test_randomize_rigid_body_inertia_keeps_defaults(monkeypatch) -> None:
     term(env, None, **params)
 
     torch.testing.assert_close(term.default_inertia, default_inertia)
+
+
+def test_randomize_joint_armature_starts_from_cached_default() -> None:
+    """Armature written after the term is created does not change the value that gets scaled."""
+    armature = torch.full((2, 4), 0.1)
+    limits = SOFT_JOINT_POS_LIMITS.repeat(2, 1, 1)
+    data = SimpleNamespace(
+        joint_armature=SimpleNamespace(torch=armature),
+        joint_friction_coeff=SimpleNamespace(torch=torch.zeros(2, 4)),
+        joint_viscous_friction_coeff=SimpleNamespace(torch=torch.zeros(2, 4)),
+        joint_pos_limits=SimpleNamespace(torch=limits),
+    )
+    written = {}
+    robot = SimpleNamespace(
+        device="cpu", data=data, write_joint_armature_to_sim_index=lambda **kwargs: written.update(kwargs)
+    )
+    env = SimpleNamespace(num_envs=2, device="cpu", scene={"robot": robot})
+    params = {
+        "asset_cfg": SceneEntityCfg("robot"),
+        "armature_distribution_params": (2.0, 2.0),
+        "operation": "scale",
+    }
+    term = randomize_joint_parameters(EventTermCfg(func=randomize_joint_parameters, params=params), env)
+    armature.fill_(0.5)
+
+    term(env, None, **params)
+
+    torch.testing.assert_close(written["armature"], torch.full((2, 4), 0.2))

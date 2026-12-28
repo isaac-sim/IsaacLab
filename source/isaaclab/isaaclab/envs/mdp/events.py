@@ -998,15 +998,15 @@ class randomize_joint_parameters(ManagerTermBase):
 
         if armature_distribution_params is not None:
             armature = _randomize_prop_by_op(
-                self.asset.data.default_joint_armature.torch.clone(),
+                self.default_joint_armature.clone(),
                 armature_distribution_params,
                 env_ids,
                 joint_ids,
                 operation=operation,
                 distribution=distribution,
             )
-            self.asset.write_joint_armature_to_sim(
-                armature[env_ids_for_slice, joint_ids], joint_ids=joint_ids, env_ids=env_ids
+            self.asset.write_joint_armature_to_sim_index(
+                armature=armature[env_ids_for_slice, joint_ids], joint_ids=joint_ids, env_ids=env_ids
             )
 
         if lower_limit_distribution_params is not None or upper_limit_distribution_params is not None:
