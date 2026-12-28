@@ -5,8 +5,8 @@
 
 """Internal helpers for generating environment documentation from the Gym registry.
 
-These utilities collect RL-library entry points, preset selectors, workflow
-types, and inference-task mappings for each registered Isaac Lab task. They
+These utilities collect RL-library entry points, preset selectors, and
+inference-task mappings for each registered Isaac Lab task. They
 are used by :mod:`tools.update_environments_rst` to keep
 the environment browser in sync with the codebase.
 """
@@ -20,21 +20,31 @@ import json
 import multiprocessing
 import os
 import re
-from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gymnasium as gym
+import tomllib
+from isaaclab_newton.renderers import NewtonOptixRendererCfg
+from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.renderers import OVRTXBaseRendererCfg
+
+from isaaclab.app import validate_launch
+from isaaclab.utils import validate
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
+from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
 
 from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
     PresetTarget,
     enumerate_task_presets,
-    is_task_run_launchable,
+    resolve_task_config,
+    task_run_overrides,
 )
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
@@ -46,7 +56,6 @@ if TYPE_CHECKING:
 # under their typed ``physics=`` or ``renderer=`` selectors, never ``presets=``.
 _BACKEND_MIRROR_NAMES = frozenset(
     {
-        "isaacsim_physx",
         "newton_kamino",
         "newton_mjwarp",
         "newton_mjwarp_nerd",
@@ -118,8 +127,6 @@ _SELECTOR_LABELS = {
 _NEWTON_MJWARP_EXCLUSIONS = frozenset(
     {
         "IsaacContrib-NIST-Franka",
-        "IsaacContrib-Place-Mug-Agibot-Left-Arm-RmpFlow",
-        "IsaacContrib-Place-Toy2Box-Agibot-Right-Arm-RmpFlow",
         "IsaacContrib-Stack-Cube-Bin-Franka-IK-Rel-Mimic",
         "IsaacContrib-Stack-Cube-BlueGreen-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-BlueGreenRed-Franka-IK-Rel",
@@ -130,18 +137,15 @@ _NEWTON_MJWARP_EXCLUSIONS = frozenset(
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Skillgen",
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor",
         "IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-RmpFlow",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-IK-Rel",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel",
+        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-IK-Rel-Abs-Gripper",
         "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position",
-        "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-RmpFlow",
-        "IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow",
         "IsaacContrib-Stack-Cube-RedGreen-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-RedGreenBlue-Franka-IK-Rel",
         "IsaacContrib-Stack-Cube-SO101-IK-Abs-v0",
         "IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0",
         "IsaacContrib-Stack-Cube-SO101-v0",
-        "IsaacContrib-Stack-Cube-UR10-Long-Suction-IK-Rel",
-        "IsaacContrib-Stack-Cube-UR10-Short-Suction-IK-Rel",
     }
 )
 
@@ -151,48 +155,18 @@ class EnvironmentDocRow:
     """One task row in the generated environment browser."""
 
     task_name: str
-    workflow: str
     rl_libraries: dict[str, list[str]]
     presets: dict[PresetTarget, list[str]] | None
-    supports_warp_frontend: bool = False
     pretrained_checkpoint_preset_compatibility: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    required_extras: tuple[str, ...] = ()
-    # None reuses all domain presets; an empty tuple allows only the default.
-    warp_presets: tuple[str, ...] | None = None
-    # Launchable (physics, renderer, presets) combinations of the displayed names, ``None`` leaving an
-    # axis to the config. Empty for tasks with nothing to select.
-    launchable_runs: tuple[tuple[str | None, str | None, str | None], ...] = ()
+    # Each launchable selector combination carries the extras required by its resolved config.
+    run_extras: dict[tuple[str | None, str | None, str | None], tuple[str, ...]] = field(default_factory=dict)
     training_checkpoint_libraries: tuple[str, ...] = ()
-
-
-def _supports_warp_frontend(
-    task_name: str,
-    workflow: str,
-    presets: dict[PresetTarget, list[str]] | None,
-    domain_preset: str | None = None,
-) -> bool:
-    """Return whether a task configuration can run through ``--frontend warp``."""
-    # MDP2 environments compile their own Warp step; the frontend builds manager-based and direct environments.
-    if workflow == "MDP2" or presets is None or "newton_mjwarp" not in presets.get(PresetTarget.PHYSICS, []):
-        return False
-
-    try:
-        from isaaclab_experimental.deprecated.envs.frontend import FrontendIncompatibleError, WarpFrontend
-
-        from isaaclab_tasks.utils import resolve_task_config
-
-        overrides = ("physics=newton_mjwarp",)
-        if domain_preset is not None:
-            overrides += (f"presets={domain_preset}",)
-        cfg, _ = resolve_task_config(task_name, "", overrides=overrides)
-        if workflow == "Direct":
-            try:
-                return WarpFrontend._resolve_direct_warp_class(task_name, cfg) is not None
-            except FrontendIncompatibleError:
-                return False
-        return WarpFrontend.check_compatibility(cfg) is None
-    except (ImportError, gym.error.Error):
-        return False
+    # The task whose published checkpoints this one plays, when not its own.
+    pretrained_checkpoint_task: str = ""
+    # Viewer choices of each launchable run and the extras each one requires.
+    visualizer_runs: dict[tuple[str | None, str | None, str | None], dict[str, tuple[str, ...]]] = field(
+        default_factory=dict
+    )
 
 
 def is_training_task(task_id: str) -> bool:
@@ -282,39 +256,11 @@ def format_rl_libraries(agents: dict[str, list[str]]) -> str:
     return ", ".join(parts)
 
 
-def _infer_implicit_physics_names(task_name: str) -> set[str]:
-    """Return physics preset names implied by ``PresetCfg.default`` fields.
-
-    Many env cfgs set ``default = PhysxCfg(...)`` without an explicit ``physx``
-    alias. The preset CLI excludes ``default`` from help listings, but users
-    still select PhysX via ``physics=physx`` (or by falling back to default).
-    """
-    from isaaclab_isaacsim.physics import PhysxCfg
-
-    from isaaclab.physics import PhysicsCfg
-
-    from isaaclab_tasks.utils.hydra import collect_presets
-
-    env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-    names: set[str] = set()
-    for fields in collect_presets(env_cfg).values():
-        default = fields.get("default")
-        if default is None or not isinstance(default, PhysxCfg):
-            continue
-        has_physics_variant = any(name != "default" and isinstance(value, PhysicsCfg) for name, value in fields.items())
-        if has_physics_variant:
-            names.add("physx")
-    return names
-
-
-def _physics_names_for_docs(task_name: str, preset_map: dict[PresetTarget, list[str]] | None) -> list[str]:
-    """Return sorted physics preset names for documentation, with implicit PhysX."""
+def _physics_names_for_docs(preset_map: dict[PresetTarget, list[str]] | None) -> list[str]:
+    """Return sorted physics preset names for documentation."""
     if preset_map is None:
         return []
-    names = set(preset_map.get(PresetTarget.PHYSICS, []))
-    with contextlib.suppress(Exception):
-        names |= _infer_implicit_physics_names(task_name)
-    return sorted(names)
+    return sorted(preset_map.get(PresetTarget.PHYSICS, []))
 
 
 def _apply_preset_exclusions(
@@ -608,28 +554,6 @@ def _render_grid_row(cells: list[list[str]], widths: list[int], indent: str) -> 
     return output
 
 
-def get_workflow(entry_point: str | Callable[..., object]) -> str:
-    """Return the human-readable workflow label for a Gym entry point."""
-    if isinstance(entry_point, str) and "ManagerBasedRLEnv" in entry_point:
-        return "Manager Based"
-
-    env_creator = entry_point
-    if isinstance(entry_point, str):
-        with contextlib.suppress(ImportError, AttributeError, ValueError):
-            env_creator = gym.envs.registration.load_env_creator(entry_point)
-
-    if isinstance(env_creator, type):
-        from isaaclab_experimental.envs import MDP2Env
-
-        from isaaclab.envs import ManagerBasedRLEnv
-
-        if issubclass(env_creator, ManagerBasedRLEnv):
-            return "Manager Based"
-        if issubclass(env_creator, MDP2Env):
-            return "MDP2"
-    return "Direct"
-
-
 def _task_sort_key(row) -> tuple:
     """Order tasks by base name, then state before vision, then Direct before manager.
 
@@ -648,6 +572,45 @@ def _task_sort_key(row) -> tuple:
     return (base, is_vision, not is_direct)
 
 
+def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
+    """Collect installation extras from active backends."""
+    extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
+    for node in configs:
+        if isinstance(node, OvPhysxCfg):
+            extras.add("ovphysx")
+        if isinstance(node, NewtonOptixRendererCfg):
+            extras.add("optix")
+        if isinstance(node, OVRTXBaseRendererCfg):
+            extras.add("ovrtx")
+        if (visualizer_type := getattr(node, "visualizer_type", None)) in optional_extras:
+            extras.add(visualizer_type)
+    return tuple(sorted(extras))
+
+
+def _task_run_extras(
+    task_name: str,
+    run: tuple[str | None, str | None, str | None],
+    visualizer_names: tuple[str, ...],
+    optional_extras: frozenset[str],
+) -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]] | None:
+    """Return a resolved run's extras and its launchable viewers' extras, or ``None`` for an invalid combination."""
+    try:
+        cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
+        validate(cfg)
+        launch = validate_launch(cfg, {"visualizer": []})
+        extras = _launch_extras(task_name, launch, optional_extras)
+    except ValueError:
+        return None
+    visualizers = {}
+    for name in visualizer_names:
+        try:
+            launch = validate_launch(cfg, {"visualizer": name})
+        except ValueError:
+            continue
+        visualizers[name] = _launch_extras(task_name, launch, optional_extras)
+    return extras, visualizers
+
+
 def collect_environment_doc_rows(
     specs: list[EnvSpec] | None = None,
 ) -> list[EnvironmentDocRow]:
@@ -661,6 +624,9 @@ def collect_environment_doc_rows(
     """
     if specs is None:
         specs = list(gym.registry.values())
+
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as pyproject_file:
+        optional_extras = frozenset(tomllib.load(pyproject_file)["project"]["optional-dependencies"])
 
     rows: list[EnvironmentDocRow] = []
     # Each launch check resolves a full env config; workers spread them out. Each worker imports Isaac Lab,
@@ -676,24 +642,31 @@ def collect_environment_doc_rows(
             continue
 
         preset_map = enumerate_task_presets(spec.id)
-        launchable_runs = ()
+        run_extras = {}
+        visualizer_runs = {}
         if preset_map is not None:
             preset_map = dict(preset_map)
-            preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(spec.id, preset_map)
+            preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(preset_map)
             preset_map = _apply_preset_exclusions(spec.id, preset_map)
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            if any(options):
-                combinations = list(itertools.product(*([None, *names] for names in options)))
-                launchable = pool.map(partial(is_task_run_launchable, spec.id), combinations)
-                launchable_runs = tuple(run for run, ok in zip(combinations, launchable) if ok)
-                if not launchable_runs:
-                    raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
-                # A displayed name no launchable combination uses can never produce a working command.
-                for axis, (target, names) in enumerate(zip(targets, options)):
-                    unreachable = {name for name in names if all(run[axis] != name for run in launchable_runs)}
-                    preset_map[target] = [name for name in preset_map[target] if name not in unreachable]
+            viewers = preset_map.get(PresetTarget.VISUALIZER, ())
+            visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
+            combinations = list(itertools.product(*([None, *names] for names in options)))
+            checked_runs = pool.map(
+                partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),
+                combinations,
+            )
+            launchable = [(run, checked) for run, checked in zip(combinations, checked_runs) if checked is not None]
+            run_extras = {run: extras for run, (extras, _) in launchable}
+            visualizer_runs = {run: visualizers for run, (_, visualizers) in launchable}
+            if not run_extras:
+                raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
+            # A displayed name no launchable combination uses can never produce a working command.
+            for axis, (target, names) in enumerate(zip(targets, options)):
+                unreachable = {name for name in names if all(run[axis] != name for run in run_extras)}
+                preset_map[target] = [name for name in preset_map[target] if name not in unreachable]
         agents = apply_rl_library_overrides(spec.id, parse_rl_libraries_from_kwargs(spec.kwargs))
         training_checkpoint_libraries = ()
         if "rsl_rl_cfg_entry_point" in spec.kwargs:
@@ -714,67 +687,24 @@ def collect_environment_doc_rows(
         }
         if default_checkpoint_presets:
             checkpoint_preset_compatibility["*"] = default_checkpoint_presets
+        checkpoint_task = get_pretrained_checkpoint_task(spec.id)
 
-        workflow = get_workflow(spec.entry_point)
-        supports_warp_frontend = _supports_warp_frontend(spec.id, workflow, preset_map)
-        warp_presets = None
-        if supports_warp_frontend and visible_domain_presets:
-            domain_presets = tuple(sorted(visible_domain_presets))
-            compatible_presets = tuple(
-                name for name in domain_presets if _supports_warp_frontend(spec.id, workflow, preset_map, name)
-            )
-            if compatible_presets != domain_presets:
-                warp_presets = compatible_presets
         rows.append(
             EnvironmentDocRow(
                 task_name=spec.id,
-                workflow=workflow,
                 rl_libraries=agents,
                 presets=preset_map,
-                supports_warp_frontend=supports_warp_frontend,
                 pretrained_checkpoint_preset_compatibility=checkpoint_preset_compatibility,
-                required_extras=TASK_REQUIRED_EXTRAS.get(spec.id, ()),
-                warp_presets=warp_presets,
-                launchable_runs=launchable_runs,
+                run_extras=run_extras,
                 training_checkpoint_libraries=training_checkpoint_libraries,
+                pretrained_checkpoint_task=checkpoint_task if checkpoint_task != spec.id else "",
+                visualizer_runs=visualizer_runs,
             )
         )
 
     pool.shutdown()
     rows.sort(key=_task_sort_key)
     return rows
-
-
-def _render_list_table_cell(value: str, indent: str = "      ") -> str:
-    """Render one ``list-table`` cell, using a blank cell instead of a dash placeholder."""
-    if not value:
-        return f"{indent}-"
-    return f"{indent}- {value}"
-
-
-def render_comprehensive_list_table(rows: list[EnvironmentDocRow]) -> str:
-    """Render the comprehensive environment ``list-table`` block as RST."""
-    lines = [
-        ".. list-table::",
-        "    :widths: 22 12 30 36",
-        "",
-        "    * - **Task Name**",
-        "      - **Workflow**",
-        "      - **RL Library**",
-        "      - **Presets**",
-    ]
-
-    for row in rows:
-        lines.extend(
-            [
-                f"    * - {row.task_name}",
-                _render_list_table_cell(row.workflow),
-                _render_list_table_cell(format_rl_libraries(row.rl_libraries)),
-                _render_list_table_cell(format_presets_rst(row.presets)),
-            ]
-        )
-
-    return "\n".join(lines)
 
 
 def collect_environment_browser_preview_images(content: str) -> dict[str, str]:
@@ -823,17 +753,20 @@ def render_environment_browser_task_rows(
             if aliases:
                 preview_image = max(aliases, key=lambda item: len(item[0]))[1]
         default_algorithms = {"skrl": "MAPPO"} if "MAPPO" in row.rl_libraries.get("skrl", []) else {}
+        visualizer_groups: dict[tuple[tuple[str, tuple[str, ...]], ...], list[str]] = {}
+        for run, choices in row.visualizer_runs.items():
+            choice_key = tuple(sorted(choices.items()))
+            visualizer_groups.setdefault(choice_key, []).append("|".join(name or "" for name in run))
         optional_values = [
             preview_image,
-            row.supports_warp_frontend,
             row.pretrained_checkpoint_preset_compatibility,
             default_algorithms,
-            ",".join(row.required_extras),
-            row.warp_presets,
-            ["|".join(name or "" for name in run) for run in row.launchable_runs],
+            {"|".join(name or "" for name in run): extras for run, extras in row.run_extras.items()},
             row.training_checkpoint_libraries,
+            row.pretrained_checkpoint_task,
+            [[runs, dict(choices)] for choices, runs in visualizer_groups.items()],
         ]
-        optional_defaults = ["", False, {}, {}, "", None, [], ()]
+        optional_defaults = ["", {}, {}, {}, (), "", []]
         last_value = next(
             (
                 index

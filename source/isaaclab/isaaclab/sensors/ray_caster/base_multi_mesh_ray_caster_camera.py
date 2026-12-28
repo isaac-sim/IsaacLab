@@ -17,6 +17,8 @@ from .base_ray_caster_camera import BaseRayCasterCamera
 from .multi_mesh_ray_caster_camera_data import MultiMeshRayCasterCameraData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .multi_mesh_ray_caster_camera_cfg import MultiMeshRayCasterCameraCfg
 
 
@@ -40,18 +42,19 @@ class BaseMultiMeshRayCasterCamera(BaseRayCasterCamera, BaseMultiMeshRayCaster):
     cfg: MultiMeshRayCasterCameraCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: MultiMeshRayCasterCameraCfg):
+    def __init__(self, cfg: MultiMeshRayCasterCameraCfg, sim: SimulationContext):
         """Initializes the camera object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
 
         Raises:
             ValueError: If the provided data types are not supported by the ray-caster camera.
         """
         self._check_supported_data_types(cfg)
         # initialize base class
-        BaseMultiMeshRayCaster.__init__(self, cfg)
+        BaseMultiMeshRayCaster.__init__(self, cfg, sim)
         # create empty variables for storing output data
         self._data = MultiMeshRayCasterCameraData()
 

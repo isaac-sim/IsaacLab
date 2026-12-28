@@ -15,7 +15,7 @@ import torch
 import warp as wp
 
 import isaaclab.utils.math as math_utils
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -28,6 +28,8 @@ def set_default_joint_pose(
     default_pose: torch.Tensor,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ):
+    from isaaclab_newton.assets.articulation.kernels import update_default_joint_values
+
     # Set the default pose for robots in all envs
     asset = env.scene[asset_cfg.name]
     # Convert default_pose to 1D array and create joint indices
@@ -35,8 +37,6 @@ def set_default_joint_pose(
     num_joints = len(default_pose)
     joint_ids = torch.arange(num_joints, device=env.device, dtype=torch.int32)
     # Use update_default_joint_values kernel to update all joints for all environments
-    from isaaclab_isaacsim.assets.articulation.kernels import update_default_joint_values
-
     wp.launch(
         update_default_joint_values,
         dim=(env.num_envs, num_joints),
@@ -94,6 +94,9 @@ def randomize_joint_by_gaussian_offset(
     asset.set_joint_velocity_target_index(target=joint_vel, env_ids=env_ids)
     asset.write_joint_position_to_sim_index(position=joint_pos, env_ids=env_ids)
     asset.write_joint_velocity_to_sim_index(velocity=joint_vel, env_ids=env_ids)
+
+
+LIGHTING_SETTINGS = ("vanilla", "light_intensity", "light_color", "light_texture", "all")
 
 
 def sample_random_color(base=(0.75, 0.75, 0.75), variation=0.1):
@@ -231,120 +234,62 @@ def randomize_object_pose(
             )
 
 
-def randomize_rigid_objects_in_focus(
-    env: ManagerBasedEnv,
-    env_ids: torch.Tensor,
-    asset_cfgs: list[SceneEntityCfg],
-    out_focus_state: torch.Tensor,
-    min_separation: float = 0.0,
-    pose_range: dict[str, tuple[float, float]] = {},
-    max_sample_tries: int = 5000,
-):
-    if env_ids is None:
-        return
+class randomize_rigid_objects_in_focus(ManagerTermBase):
+    """Bring one random body of each rigid object collection into focus at a sampled pose.
 
-    # List of rigid objects in focus for each env (dim = [num_envs, num_rigid_objects])
-    env.rigid_objects_in_focus = []
-
-    for cur_env in range(env.num_envs)[env_ids] if isinstance(env_ids, slice) else env_ids.tolist():
-        # Sample in focus object poses
-        pose_list = sample_object_poses(
-            num_objects=len(asset_cfgs),
-            min_separation=min_separation,
-            pose_range=pose_range,
-            max_sample_tries=max_sample_tries,
-        )
-
-        selected_ids = []
-        for asset_idx in range(len(asset_cfgs)):
-            asset_cfg = asset_cfgs[asset_idx]
-            asset = env.scene[asset_cfg.name]
-
-            # Randomly select an object to bring into focus
-            object_id = random.randint(0, asset.num_bodies - 1)
-            selected_ids.append(object_id)
-
-            # Create object state tensor with shape (num_envs, num_objects, state_dim)
-            # Since we're updating one environment, we need shape (1, num_objects, state_dim)
-            object_states = torch.stack([out_focus_state] * asset.num_bodies).to(device=env.device).unsqueeze(0)
-            pose_tensor = torch.tensor([pose_list[asset_idx]], device=env.device)
-            positions = pose_tensor[:, 0:3] + env.scene.env_origins[cur_env, 0:3]
-            orientations = math_utils.quat_from_euler_xyz(pose_tensor[:, 3], pose_tensor[:, 4], pose_tensor[:, 5])
-            object_states[0, object_id, 0:3] = positions.squeeze(0)
-            object_states[0, object_id, 3:7] = orientations.squeeze(0)
-
-            asset.write_body_pose_to_sim_index(
-                body_poses=object_states[:, :, :7], env_ids=torch.tensor([cur_env], device=env.device)
-            )
-            asset.write_body_link_velocity_to_sim_index(
-                body_velocities=object_states[:, :, 7:], env_ids=torch.tensor([cur_env], device=env.device)
-            )
-
-        env.rigid_objects_in_focus.append(selected_ids)
-
-
-def randomize_visual_texture_material(
-    env: ManagerBasedEnv,
-    env_ids: torch.Tensor,
-    asset_cfg: SceneEntityCfg,
-    textures: list[str],
-    default_texture: str = "",
-    texture_rotation: tuple[float, float] = (0.0, 0.0),
-):
-    """Randomize the visual texture of bodies on an asset using Replicator API.
-
-    This function randomizes the visual texture of the bodies of the asset using the Replicator API.
-    The function samples random textures from the given texture paths and applies them to the bodies
-    of the asset. The textures are projected onto the bodies and rotated by the given angles.
-
-    .. note::
-        The function assumes that the asset follows the prim naming convention as:
-        "{asset_prim_path}/{body_name}/visuals" where the body name is the name of the body to
-        which the texture is applied. This is the default prim ordering when importing assets
-        from the asset converters in Isaac Lab.
-
+    The other bodies are parked at ``out_focus_state``. The focused body index of each collection is stored per
+    environment in ``env.rigid_objects_in_focus`` with shape ``(num_envs, len(asset_cfgs))``. The term creates it
+    at construction, before the observation manager sizes the ``instance_randomize_*`` observations that read it.
     """
-    if hasattr(env.cfg, "eval_mode") and (
-        not env.cfg.eval_mode or env.cfg.eval_type not in [f"{asset_cfg.name}_texture", "all"]
-    ):
-        return
 
-    # enable replicator extension if not already enabled
-    from isaaclab.sim.utils import enable_extension
-
-    enable_extension("omni.replicator.core")
-    # we import the module here since we may not always need the replicator
-    import omni.replicator.core as rep
-
-    if env.cfg.seed is not None:
-        rep.set_global_seed(env.cfg.seed)
-
-    # convert from radians to degrees
-    texture_rotation = tuple(math.degrees(angle) for angle in texture_rotation)
-
-    # obtain the asset entity
-    asset = env.scene[asset_cfg.name]
-
-    # join all bodies in the asset
-    body_names = asset_cfg.body_names
-    if isinstance(body_names, str):
-        body_names_regex = body_names
-    elif isinstance(body_names, list):
-        body_names_regex = "|".join(body_names)
-    else:
-        body_names_regex = ".*"
-
-    if not hasattr(asset, "cfg"):
-        # Static assets carry no runtime view; 'asset' is the spawned cfg. Resolve the prim from
-        # the stage by its spawned path. Local import: keep USD out of module load for pure cfg loading.
-        from isaaclab.sim.utils import find_matching_prims
-
-        asset_prim_path = find_matching_prims(asset.prim_path)[0].GetPath().pathString
-        prims_group = rep.get.prims(path_pattern=f"{asset_prim_path}/visuals")
-    else:
-        prims_group = rep.get.prims(path_pattern=f"{asset.cfg.prim_path}/{body_names_regex}/visuals")
-
-    with prims_group:
-        rep.randomizer.texture(
-            textures=textures, project_uvw=True, texture_rotate=rep.distribution.uniform(*texture_rotation)
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv):
+        super().__init__(cfg, env)
+        env.rigid_objects_in_focus = torch.zeros(
+            env.num_envs, len(cfg.params["asset_cfgs"]), dtype=torch.long, device=env.device
         )
+
+    def __call__(
+        self,
+        env: ManagerBasedEnv,
+        env_ids: torch.Tensor,
+        asset_cfgs: list[SceneEntityCfg],
+        out_focus_state: torch.Tensor,
+        min_separation: float = 0.0,
+        pose_range: dict[str, tuple[float, float]] = {},
+        max_sample_tries: int = 5000,
+    ):
+        for cur_env in range(env.num_envs)[env_ids] if isinstance(env_ids, slice) else env_ids.tolist():
+            # Sample in focus object poses
+            pose_list = sample_object_poses(
+                num_objects=len(asset_cfgs),
+                min_separation=min_separation,
+                pose_range=pose_range,
+                max_sample_tries=max_sample_tries,
+            )
+
+            selected_ids = []
+            for asset_idx in range(len(asset_cfgs)):
+                asset_cfg = asset_cfgs[asset_idx]
+                asset = env.scene[asset_cfg.name]
+
+                # Randomly select an object to bring into focus
+                object_id = random.randint(0, asset.num_bodies - 1)
+                selected_ids.append(object_id)
+
+                # Create object state tensor with shape (num_envs, num_objects, state_dim)
+                # Since we're updating one environment, we need shape (1, num_objects, state_dim)
+                object_states = torch.stack([out_focus_state] * asset.num_bodies).to(device=env.device).unsqueeze(0)
+                pose_tensor = torch.tensor([pose_list[asset_idx]], device=env.device)
+                positions = pose_tensor[:, 0:3] + env.scene.env_origins[cur_env, 0:3]
+                orientations = math_utils.quat_from_euler_xyz(pose_tensor[:, 3], pose_tensor[:, 4], pose_tensor[:, 5])
+                object_states[0, object_id, 0:3] = positions.squeeze(0)
+                object_states[0, object_id, 3:7] = orientations.squeeze(0)
+
+                asset.write_body_pose_to_sim_index(
+                    body_poses=object_states[:, :, :7], env_ids=torch.tensor([cur_env], device=env.device)
+                )
+                asset.write_body_link_velocity_to_sim_index(
+                    body_velocities=object_states[:, :, 7:], env_ids=torch.tensor([cur_env], device=env.device)
+                )
+
+            env.rigid_objects_in_focus[cur_env] = torch.tensor(selected_ids, device=env.device)

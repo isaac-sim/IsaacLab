@@ -277,8 +277,9 @@ def test_raw_replicate_validates_sources_and_pose_arrays():
 @pytest.mark.parametrize("independent_physics", [False, True])
 @pytest.mark.parametrize("nested", [False, True], ids=["sibling", "nested"])
 def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_template, independent_physics, nested):
-    """Export exact targets, retain independent assets and physics opinions, and leave inputs reusable."""
+    """Export exact targets, independent assets, and physics opinions; group imported worlds; keep inputs reusable."""
     stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
     for env_id, variant in enumerate(("cube", "sphere", "target", "target")):
         root = env_template.format(env_id)
         prim = stage.DefinePrim(root + "/Object", "Xform")
@@ -328,10 +329,22 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
     for _ in range(2):
         layer = Sdf.Layer.CreateAnonymous("export.usda")
         serialized, native = _serialize_stage(
-            stage, recipes, full_stage, plan, preserve_physics_ancestors=preserve_physics_ancestors
+            stage,
+            recipes,
+            full_stage,
+            plan,
+            preserve_physics_ancestors=preserve_physics_ancestors,
+            physics_scene_path="/physicsScene",
         )
         assert layer.ImportFromString(serialized)
         exported = Usd.Stage.Open(layer)
+        # Native copies keep their original's group, so only the worlds imported from USD need one.
+        imported = range(4) if full_stage else (0, 1, 3) if independent_physics else (0, 1)
+        assert {
+            str(target)
+            for group in exported.GetPrimAtPath("/World/collisions").GetChildren()
+            for target in UsdPhysics.CollisionGroup(group).GetCollidersCollectionAPI().GetIncludesRel().GetTargets()
+        } == {env_template.format(world) for world in imported}
         for env_id, variant in enumerate(("cube", "sphere")):
             prim = exported.GetPrimAtPath(object_paths[env_id])
             assert prim.GetAttribute("test:variant").Get() == variant
@@ -366,7 +379,6 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
         assert len(recipes) == 3
 
 
-@pytest.mark.kitless
 def test_clone_export_rechecks_physics_after_source_edits():
     """Each export sees source edits and finds bodies after non-body physics in the subtree."""
     stage = Usd.Stage.CreateInMemory()
@@ -433,7 +445,7 @@ def test_native_clone_export_rejects_source_overlap():
 
 
 def test_export_translates_legacy_joint_properties_without_editing_instances():
-    """Private exports preserve authored legacy values and modern precedence through instance prototypes."""
+    """Private exports translate legacy values, keep modern precedence, and leave legacy friction to OVPhysX."""
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.Xform.Define(stage, "/Robot")
     for name, joint_type in (("Angular", UsdPhysics.RevoluteJoint), ("Linear", UsdPhysics.PrismaticJoint)):
@@ -460,9 +472,7 @@ def test_export_translates_legacy_joint_properties_without_editing_instances():
     instance.GetReferences().AddInternalReference("/Robot")
     instance.SetInstanceable(True)
     before = stage.GetRootLayer().ExportToString()
-    serialized, _ = _serialize_stage(
-        stage, [], full_stage=True, friction_replacements={"Angular|Linear": (0.2, 0.1, 0.0)}
-    )
+    serialized, _ = _serialize_stage(stage, [], full_stage=True)
     layer = Sdf.Layer.CreateAnonymous()
     layer.ImportFromString(serialized)
     exported = Usd.Stage.Open(layer)
@@ -477,11 +487,11 @@ def test_export_translates_legacy_joint_properties_without_editing_instances():
             armature = prim.GetAttribute("newton:armature")
             expected = 0.75 if name == "Linear" else 0.25
             assert (armature.Get() if armature and armature.HasAuthoredValueOpinion() else None) == expected
-            legacy_friction = prim.GetAttribute("physxJoint:jointFriction")
-            assert not legacy_friction or not legacy_friction.HasAuthoredValueOpinion()
+            assert prim.GetAttribute("physxJoint:jointFriction").Get() == pytest.approx(0.035)
             if name == "Angular":
                 assert prim.GetAttribute("physxJointAxis:angular:staticFrictionEffort").Get() == pytest.approx(0.3)
-                assert prim.GetAttribute("physxJointAxis:angular:dynamicFrictionEffort").Get() == pytest.approx(0.1)
+                dynamic = prim.GetAttribute("physxJointAxis:angular:dynamicFrictionEffort")
+                assert not dynamic or not dynamic.HasAuthoredValueOpinion()
             else:
                 assert prim.GetAttribute("newton:friction").Get() == pytest.approx(0.8)
                 per_axis = prim.GetAttribute("physxJointAxis:linear:staticFrictionEffort")
@@ -493,25 +503,11 @@ def test_export_translates_legacy_joint_properties_without_editing_instances():
     assert stage.GetRootLayer().ExportToString() == before
 
 
-@pytest.mark.parametrize(
-    ("property_name", "value", "joint_type", "message", "static_effort"),
-    [
-        ("physxJoint:jointFriction", 0.5, "PhysicsRevoluteJoint", "friction", None),
-        ("physxJoint:jointFriction", 0.5, "PhysicsRevoluteJoint", "static effort", 0.05),
-        ("physxJoint:armature", 0.25, "Xform", "armature", None),
-    ],
-)
-def test_export_rejects_unrepresentable_legacy_joint_properties(
-    property_name, value, joint_type, message, static_effort
-):
+def test_export_rejects_unrepresentable_legacy_joint_properties():
     stage = Usd.Stage.CreateInMemory()
-    prim = stage.DefinePrim("/Robot/Joint", joint_type)
-    prim.CreateAttribute(property_name, Sdf.ValueTypeNames.Float).Set(value)
-    replacements = None
-    if static_effort is not None:
-        prim.CreateAttribute("physxJointAxis:angular:staticFrictionEffort", Sdf.ValueTypeNames.Float).Set(static_effort)
-        replacements = {"Joint": (0.2, 0.1, 0.01)}
+    prim = stage.DefinePrim("/Robot/Joint", "Xform")
+    prim.CreateAttribute("physxJoint:armature", Sdf.ValueTypeNames.Float).Set(0.25)
     before = stage.GetRootLayer().ExportToString()
-    with pytest.raises(ValueError, match=f"{message}.*(/Robot/Joint)|(/Robot/Joint).*{message}"):
-        _serialize_stage(stage, [], full_stage=True, friction_replacements=replacements)
+    with pytest.raises(ValueError, match="armature.*(/Robot/Joint)"):
+        _serialize_stage(stage, [], full_stage=True)
     assert stage.GetRootLayer().ExportToString() == before

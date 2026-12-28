@@ -81,7 +81,7 @@ def _rollout(env_type: type[MDP2Env], cfg: MDP2EnvCfg, num_steps: int, physics: 
         env.reset()
         if not physics:
             # Before the first step, so that the capture records no physics either.
-            env.sim.step = lambda render=False: None
+            env.sim.step = lambda render=True, *, visualize=True: None
         if env.mdp.max_episode_length is not None:
             # World k times out at step k + 1, cycling over the checked steps after the first, uncaptured, one.
             worlds = torch.arange(env.num_envs, device=env.device)

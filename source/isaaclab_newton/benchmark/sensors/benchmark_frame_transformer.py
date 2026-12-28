@@ -26,7 +26,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument(
     "--num_target_frames", type=parse_positive_int, default=4, help="Number of target frames per environment."
@@ -35,8 +34,8 @@ args_cli = parser.parse_args()
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_newton.benchmark._physics import create_microbenchmark_physics_cfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -79,11 +78,10 @@ def main() -> None:
     sim_dt = 1.0 / 120.0
     sim_cfg = sim_utils.SimulationCfg(
         dt=sim_dt,
-        device=args_cli.device,
         physics=create_microbenchmark_physics_cfg(args_cli.physics_variant),
         gravity=(0.0, 0.0, 0.0),
     )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = FrameTransformerBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
             env_spacing=1.0,
@@ -100,21 +98,21 @@ def main() -> None:
                 for index in range(args_cli.num_target_frames)
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
         sensor = scene["frame_transformer"]
 
         for _ in range(args_cli.warmup_steps):
-            sim.step(render=False)
+            sim.step(visualize=False)
             sensor.update(sim_dt, force_recompute=True)
         wp.synchronize_device(sim.device)
 
         synchronize_device = partial(wp.synchronize_device, sim.device)
         samples = collect_sensor_latency_samples(
             num_steps=args_cli.num_steps,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt, force_recompute=True),
             synchronize=synchronize_device,
         )

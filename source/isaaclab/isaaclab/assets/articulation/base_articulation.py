@@ -20,11 +20,17 @@ import warp as wp
 from ...sim import SimulationContext
 from ...utils.buffers import TimestampedBuffer
 from ...utils.leapp.leapp_semantics import Kind, joint_axes_resolver, leapp_tensor_semantics
+from ...utils.string import resolve_matching_names
 from ...utils.warp import ProxyArray
 from ..asset_base import AssetBase
 from . import ordering_kernels
-from .ordering import ArticulationNameMap, ArticulationOrderingConvention, build_articulation_name_map
-from .ordering_resolvers import _resolve_articulation_ordering_names
+from .ordering import (
+    ArticulationNameMap,
+    ArticulationOrderingConvention,
+    _validate_articulation_names,
+    build_articulation_name_map,
+)
+from .ordering_resolvers import _backend_names, get_articulation_name_ordering
 
 if TYPE_CHECKING:
     from ...actuators import ActuatorCollection
@@ -53,10 +59,10 @@ class BaseArticulation(AssetBase):
     An articulation is a collection of rigid bodies connected by joints. The joints can be either
     fixed or actuated. The joints can be of different types, such as revolute, prismatic, D-6, etc.
     However, the articulation class has currently been tested with revolute and prismatic joints.
-    The class supports both floating-base and fixed-base articulations. The type of articulation
-    is determined based on the root joint of the articulation. If the root joint is fixed, then
-    the articulation is considered a fixed-base system. Otherwise, it is considered a floating-base
-    system. This can be checked using the :attr:`Articulation.is_fixed_base` attribute.
+    The type of articulation is determined by its root joint. A fixed root joint makes a fixed-base
+    system, which :attr:`Articulation.is_fixed_base` reports, and a free root joint makes a floating-base
+    system. Some backends, such as Newton, also allow a root link jointed to the world by another joint,
+    such as the slider of a cart; such a root is neither. In every case, the root state reports the root link.
 
     For an asset to be considered an articulation, the root prim of the asset must have the
     `USD ArticulationRootAPI`_. This API is used to define the sub-tree of the articulation using
@@ -78,7 +84,7 @@ class BaseArticulation(AssetBase):
     .. code-block:: python
 
         # an example instance of the articulation class
-        my_articulation = Articulation(cfg)
+        my_articulation = Articulation(cfg, sim)
 
         # set joint position targets
         my_articulation.set_joint_position_target(position)
@@ -126,26 +132,19 @@ class BaseArticulation(AssetBase):
     through ``articulation.actuators.target_command``.
     """
 
-    def __init__(self, cfg: ArticulationCfg):
+    def __init__(self, cfg: ArticulationCfg, sim: SimulationContext):
         """Initialize the articulation.
 
         Args:
             cfg: A configuration instance.
+            sim: The simulation the asset belongs to.
         """
-        super().__init__(cfg)
-        sim_ctx = SimulationContext.instance()
-        self._sim_cfg = sim_ctx.cfg if sim_ctx is not None else None
+        super().__init__(cfg, sim)
+        self._sim_cfg = sim.cfg
         # Set when a fixed-tendon target is commanded, cleared once ``write_data_to_sim`` has
         # pushed it: carrying tendons alone schedules no write, and a property buffered
         # through the offset setter keeps its explicit-write contract.
         self._fixed_tendon_target_dirty = False
-        # Per-articulation cache of resolved cross-backend convention name orderings,
-        # populated lazily while ordering maps are resolved. A single resolution may
-        # query the same convention for both joints and bodies, so results are keyed
-        # by ``(convention, kind)``.
-        self._ordering_convention_name_cache: dict[
-            tuple[ArticulationOrderingConvention, Literal["joint", "body"]], tuple[str, ...]
-        ] = {}
 
     """
     Properties
@@ -217,12 +216,29 @@ class BaseArticulation(AssetBase):
         """Ordered names of spatial tendons in articulation."""
         raise NotImplementedError()
 
+    _body_paths: tuple[str, ...] | None = None
+
+    @property
+    def backend_body_paths(self) -> tuple[str, ...]:
+        """Asset-relative body paths in solver order."""
+        if self._body_paths is None:
+            raise NotImplementedError(f"{type(self).__name__} does not expose body paths.")
+        return self._body_paths
+
+    @property
+    def body_paths(self) -> list[str]:
+        """Exact asset-relative paths in public body order. The prefix ``./`` distinguishes paths from leaf names."""
+        paths = self.backend_body_paths
+        ordering = self.data.body_ordering
+        return [paths[i] for i in ordering.user_to_backend_indices] if ordering else list(paths)
+
     @property
     def body_names(self) -> list[str]:
-        """Body names in public API order.
+        """Short body names in public API order. Repeated leaf names are allowed. See :attr:`body_paths`.
 
         The order follows :attr:`ArticulationCfg.body_ordering` when configured
-        and otherwise matches :attr:`backend_body_names`. Once the articulation
+        and otherwise follows backend order. Generated backend suffixes are
+        available through :attr:`backend_body_names`. Once the articulation
         installs its resolved names on :attr:`data`, those are returned directly;
         before that, the property falls back to :attr:`backend_body_names`.
         """
@@ -389,6 +405,9 @@ class BaseArticulation(AssetBase):
         permutation and ``is not None`` checks alone decide whether reordering is
         active.
         """
+        self._ordering_convention_name_cache: dict[
+            tuple[ArticulationOrderingConvention, Literal["joint", "body"]], tuple[str, ...]
+        ] = {}
         joint_names, joint_ordering = self._resolve_axis_ordering("joint")
         self.data.joint_names = joint_names
         self.data.joint_ordering = joint_ordering
@@ -404,34 +423,24 @@ class BaseArticulation(AssetBase):
                     f"{requested_index}. Put '{root_body_name}' first; all remaining bodies may be reordered "
                     "freely."
                 )
-        self.data.body_names = body_names
+        self.data.body_names = [key.rsplit("/", 1)[-1] for key in body_names]
         self.data.body_ordering = body_ordering
 
         self.data._apply_ordering_maps_after_resolve()
 
     def _resolve_axis_ordering(self, kind: Literal["joint", "body"]) -> tuple[list[str], ArticulationNameMap | None]:
-        """Resolve one axis's public names and permutation from the configuration.
-
-        Args:
-            kind: Articulation element kind to resolve.
-
-        Returns:
-            The public names for the axis and its permutation map, where ``None``
-            means public order equals backend order (no ordering configured, or a
-            configured ordering that resolved to the backend's native order).
-        """
-        backend_names = tuple(self.backend_joint_names if kind == "joint" else self.backend_body_names)
-        cfg_ordering = self.cfg.joint_ordering if kind == "joint" else self.cfg.body_ordering
-        if cfg_ordering is None:
+        """Build the public permutation once for the configured axis."""
+        backend_names = _backend_names(self, kind)
+        requested = self.cfg.joint_ordering if kind == "joint" else self.cfg.body_ordering
+        if requested is None:
             return list(backend_names), None
-
-        user_names = _resolve_articulation_ordering_names(
-            kind=kind,
-            backend_names=backend_names,
-            ordering=cfg_ordering,
-            active_backend_name=self.__backend_name__,
-            articulation=self,
-        )
+        if isinstance(requested, str):
+            user_names = get_articulation_name_ordering(self, requested, kind)
+        else:
+            user_names = _validate_articulation_names(requested, parameter_name=f"{kind}_ordering")
+            if kind == "body" and any(key.startswith(".") for key in user_names):
+                paths = dict(zip(self.backend_body_paths, backend_names, strict=True))
+                user_names = tuple(paths.get(name, name) for name in user_names)
         ordering = build_articulation_name_map(
             kind=kind, backend_names=backend_names, user_names=user_names, device=self.device
         )
@@ -527,7 +536,6 @@ class BaseArticulation(AssetBase):
     Operations - Finders.
     """
 
-    @abstractmethod
     def find_bodies(
         self,
         name_keys: str | Sequence[str],
@@ -541,7 +549,8 @@ class BaseArticulation(AssetBase):
         information on the name matching.
 
         Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
+            name_keys: Regular expressions on short names. Patterns containing ``/`` also match
+                asset-relative paths, e.g. ``./base_link`` or ``.*/gripper/base_link``.
             preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
             as_proxy: Whether to return cached, immutable :class:`ProxyArray` indices. Use ``.warp`` or
                 ``.torch`` and reacquire after invalidation. Defaults to False.
@@ -549,7 +558,11 @@ class BaseArticulation(AssetBase):
         Returns:
             Matched body indices and names. Indices are a list by default or a cached proxy when requested.
         """
-        raise NotImplementedError()
+        keys = (name_keys,) if isinstance(name_keys, str) else name_keys
+        paths = self.body_paths if any("/" in key for key in keys) else None
+        body_ids, body_names = resolve_matching_names(keys, self.body_names, preserve_order, paths=paths)
+        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
+        return resolved_ids, body_names
 
     @abstractmethod
     def find_joints(
@@ -1100,6 +1113,18 @@ class BaseArticulation(AssetBase):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         raise NotImplementedError()
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate what the asset derives from the root and joint state of the masked worlds: its cached data,
+        and the kinematics, which the next forward recomputes.
+
+        This is the work that a state write skips with ``skip_forward``: after several such writes, one call does it
+        once for all of them.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not invalidate its state over a mask.")
 
     """
     Operations - Simulation Parameters Writers.

@@ -14,6 +14,9 @@ Training a G1 Motion-Tracking Policy
 to follow a reference motion using RSL-RL PPO and Newton's MuJoCo Warp solver.
 Each run trains on one clip. The policy runs at 50 Hz, with physics and implicit PD at 200 Hz.
 
+For the MicroDuck task and its pretrained Shuffle policy, see
+:doc:`Training a MicroDuck Motion-Tracking Policy <train_microduck_motion_tracking>`.
+
 .. raw:: html
 
    <video autoplay loop muted playsinline controls preload="metadata" style="width:100%; display:block;">
@@ -78,7 +81,7 @@ Use a separate experiment name to keep its checkpoints together:
 
 .. code-block:: bash
 
-   MOTION_FILE="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Motions/G1/v1/g1_walk.npz"
+   MOTION_FILE="https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Motions/G1/v1/g1_walk.npz"
    uv run isaaclab train --rl_library rsl_rl --task Isaac-Motion-Tracking-G1 \
        --experiment_name g1_motion_tracking_walk \
        env.commands.motion.motion_file="${MOTION_FILE}"

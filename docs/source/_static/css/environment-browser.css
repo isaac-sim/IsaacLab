@@ -138,7 +138,7 @@ html[data-theme="dark"] .environment-browser {
     padding: 0.35rem 2rem 0.35rem 0.6rem;
 }
 
-.environment-task-field select {
+.environment-task-field :is(select, .select-picker) {
     width: 100%;
     min-width: 14rem;
 }
@@ -731,12 +731,6 @@ html[data-theme="dark"] .environment-browser {
     font-weight: 750;
 }
 
-.environment-chart-backend-isaacsim-physx {
-    --environment-series-color: #d97706;
-    fill: var(--environment-series-color);
-    stroke: var(--environment-series-color);
-}
-
 .environment-chart-backend-newton-kamino {
     --environment-series-color: #1677b8;
     fill: var(--environment-series-color);
@@ -862,9 +856,18 @@ html[data-theme="dark"] .environment-browser {
     }
 
     .environment-inline-field select,
-    .environment-task-field select {
+    .environment-task-field :is(select, .select-picker) {
         min-width: 0;
         width: 100%;
+    }
+
+    /* The task list spans the whole row, label included, so its entries wrap less. */
+    .environment-task-field {
+        position: relative;
+    }
+
+    .environment-task-field .select-picker {
+        position: static;
     }
 
     .environment-copy-button {

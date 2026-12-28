@@ -73,14 +73,14 @@ _MIN_RANKS = 2
 
 # The standalone backend grid pairs Newton MJWarp and OvPhysX with the Newton Warp and OVRTX
 # renderers. The Newton renderer pairs with both physics backends -- ``NewtonManager.get_model``
-# builds a shadow model when the active backend is not Newton -- so it appears twice here. The
-# ``kitless`` marker routes each stack to the CI image that carries its runtime. Every stack names
-# both backends: camera tasks default to the Newton renderer, so a physics-only preset never runs RTX.
+# builds a shadow model when the active backend is not Newton -- so it appears twice here. Every
+# stack names both backends: camera tasks default to the Newton renderer, so a physics-only preset
+# never runs RTX.
 _STACKS = [
-    pytest.param("newton_mjwarp,ovrtx", id="newton-ovrtx", marks=[pytest.mark.kitless, pytest.mark.ov]),
-    pytest.param("newton_mjwarp,newton_warp", id="newton-newton_warp", marks=pytest.mark.kitless),
-    pytest.param("ovphysx,newton_warp", id="ovphysx-newton_warp", marks=[pytest.mark.kitless, pytest.mark.ov]),
-    pytest.param("ovphysx,ovrtx", id="ovphysx-ovrtx", marks=[pytest.mark.kitless, pytest.mark.ov]),
+    pytest.param("newton_mjwarp,ovrtx", id="newton-ovrtx", marks=pytest.mark.ov),
+    pytest.param("newton_mjwarp,newton_warp", id="newton-newton_warp"),
+    pytest.param("ovphysx,newton_warp", id="ovphysx-newton_warp", marks=pytest.mark.ov),
+    pytest.param("ovphysx,ovrtx", id="ovphysx-ovrtx", marks=pytest.mark.ov),
 ]
 
 _DEVICE_ORDERS = [
@@ -322,7 +322,6 @@ def _rotated_devices(count: int) -> tuple[str, ...]:
 class TestMultiGpuTrainingSmoke:
     """Multi-rank training coverage across the supported backend stacks."""
 
-    @pytest.mark.kitless
     def test_physics_only_trains(self) -> None:
         """Physics-only multi-GPU training completes with no device mask and writes one run.
 

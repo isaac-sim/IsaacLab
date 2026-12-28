@@ -113,23 +113,6 @@ class FrankaCubeStackVisuomotorCosmosEnvCfg(stack_ik_rel_visuomotor_env_cfg.Fran
             "class:BACKGROUND": (200, 200, 200, 255),
         }
 
-        # Set cameras
-        # Set wrist camera
-        self.scene.wrist_cam = CameraCfg(
-            renderer_cfg=MultiBackendRendererCfg().rtx,
-            prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_hand/wrist_cam",
-            update_period=0.0,
-            height=200,
-            width=200,
-            data_types=["rgb", "distance_to_image_plane"],
-            spawn=sim_utils.PinholeCameraCfg(
-                focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.1, 2)
-            ),
-            offset=CameraCfg.OffsetCfg(
-                pos=(0.13, 0.0, -0.15), rot=(0.03701, 0.03701, -0.70614, -0.70614), convention="ros"
-            ),
-        )
-
         # Set table view camera
         self.scene.table_cam = CameraCfg(
             renderer_cfg=MultiBackendRendererCfg().rtx,
@@ -147,9 +130,6 @@ class FrankaCubeStackVisuomotorCosmosEnvCfg(stack_ik_rel_visuomotor_env_cfg.Fran
                 pos=(1.0, 0.0, 0.4), rot=(-0.61237, -0.61237, 0.35355, 0.35355), convention="ros"
             ),
         )
-
-        # Set settings for camera rendering
-        self.num_rerenders_on_reset = 1
 
         # List of image observations in policy observations
         self.image_obs_list = ["table_cam", "wrist_cam"]

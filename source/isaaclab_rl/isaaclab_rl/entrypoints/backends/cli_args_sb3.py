@@ -22,7 +22,8 @@ def update_sb3_cfg(agent_cfg: dict, args_cli: argparse.Namespace) -> dict:
     Returns:
         The updated Stable-Baselines3 agent configuration.
     """
-    agent_cfg["device"] = args_cli.device
+    if args_cli.device is not None:
+        agent_cfg["device"] = args_cli.device
     if args_cli.seed is not None:
         args_cli.seed = resolve_seed(args_cli.seed)
         agent_cfg["seed"] = args_cli.seed

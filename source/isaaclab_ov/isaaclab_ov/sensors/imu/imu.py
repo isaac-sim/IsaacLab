@@ -24,6 +24,7 @@ from .imu_data import ImuData
 
 if TYPE_CHECKING:
     from isaaclab.sensors.imu import ImuCfg
+    from isaaclab.sim import SimulationContext
 
 
 class Imu(BaseImu):
@@ -56,13 +57,14 @@ class Imu(BaseImu):
     __backend_name__: str = "ovphysx"
     """The name of the backend for the IMU sensor."""
 
-    def __init__(self, cfg: ImuCfg):
+    def __init__(self, cfg: ImuCfg, sim: SimulationContext):
         """Initializes the IMU sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
         self._data = ImuData()
         self._rigid_parent_expr: str | None = None
 

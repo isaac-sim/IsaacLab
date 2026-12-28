@@ -34,7 +34,7 @@ from isaaclab_visualizers.newton import NewtonGLBackendCfg
 import isaaclab.sim as sim_utils
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = pytest.mark.isaacsim_ci
 
 _CLIP = 20  # frames per clip
 _STEPS = 30  # env steps: enough for one full clip plus close() flush

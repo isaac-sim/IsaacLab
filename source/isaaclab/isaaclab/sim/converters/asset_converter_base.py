@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import pathlib
-import random
 import tempfile
 from datetime import datetime
 
@@ -44,10 +43,8 @@ class AssetConverterBase(abc.ABC):
     can be set to True.
 
     When no output directory is defined, lazy conversion is deactivated and the generated USD file is
-    stored in folder ``<tempdir>/IsaacLab/usd_{date}_{time}_{random}``, where ``<tempdir>`` is the system
-    temporary directory (e.g. ``/tmp`` on POSIX, ``%TEMP%`` on Windows) and the parameters in braces are
-    generated at runtime. The random identifiers help avoid a race condition where two simultaneously
-    triggered conversions try to use the same directory for reading/writing the generated files.
+    stored in a new private directory under the system temporary directory. Each conversion gets its
+    own directory, even when several conversions start at the same time.
 
     .. note::
         The configuration hash excludes :obj:`AssetConverterBaseCfg.asset_path`,
@@ -75,9 +72,7 @@ class AssetConverterBase(abc.ABC):
 
         # resolve USD directory name
         if cfg.usd_dir is None:
-            # a folder in the system temp dir by the name: IsaacLab/usd_{date}_{time}_{random}
-            time_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
-            self._usd_dir = os.path.join(tempfile.gettempdir(), "IsaacLab", f"usd_{time_tag}_{random.randrange(10000)}")
+            self._usd_dir = tempfile.mkdtemp(prefix="isaaclab_usd_")
         else:
             self._usd_dir = cfg.usd_dir
 
@@ -160,7 +155,7 @@ class AssetConverterBase(abc.ABC):
         mesh references in the generated USD file are resolved relatively. Otherwise, it becomes
         difficult to move the USD asset to a different location.
         """
-        return os.path.join(".", "Props", "instanceable_meshes.usd")
+        return f"./Props/{os.path.basename(self.usd_file_name)}_meshes.usd"
 
     """
     Implementation specifics.

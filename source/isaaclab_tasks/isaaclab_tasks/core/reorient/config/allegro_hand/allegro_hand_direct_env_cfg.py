@@ -31,7 +31,7 @@ from .allegro_hand_common import (
 class AllegroHandSceneCfg(InteractiveSceneCfg):
     """Allegro Hand, in-hand object, and shared scene assets."""
 
-    ground = AssetBaseCfg(prim_path="/World/ground", collision_group=-1, spawn=sim_utils.GroundPlaneCfg())
+    ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
     robot: ArticulationCfg = ALLEGRO_HAND_ROBOT_CFG
     object: RigidObjectCfg = CUBE_CFG
     joint_wrench: JointWrenchSensorCfg | None = None

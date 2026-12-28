@@ -18,6 +18,7 @@ from datetime import datetime
 
 from .metrics import ema, mean_std_peak
 from .schema import (
+    CameraResolution,
     EnvironmentStepTiming,
     Hardware,
     Learning,
@@ -45,6 +46,7 @@ def build_run_config(
     *,
     physics_solvers: Sequence[str] | None = None,
     physics_coupling: str | None = None,
+    camera_resolutions: dict[str, CameraResolution] | None = None,
 ) -> RunConfig:
     """Assemble a :class:`~isaaclab.benchmark.schema.RunConfig`.
 
@@ -57,6 +59,8 @@ def build_run_config(
             is treated as an empty list.
         physics_solvers: Active solver identifiers. Defaults to the selected physics backend.
         physics_coupling: Coupling method, or ``None`` for a single solver.
+        camera_resolutions: Resolved camera image dimensions keyed by config
+            path. ``None`` is treated as an empty mapping.
 
     Returns:
         Populated :class:`~isaaclab.benchmark.schema.RunConfig`.
@@ -67,6 +71,7 @@ def build_run_config(
         presets=list(presets) if presets else [],
         physics_solvers=list(physics_solvers) if physics_solvers is not None else [physics_backend],
         physics_coupling=physics_coupling,
+        camera_resolutions=dict(camera_resolutions) if camera_resolutions else {},
     )
 
 

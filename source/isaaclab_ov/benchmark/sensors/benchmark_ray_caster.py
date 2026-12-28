@@ -5,9 +5,8 @@
 
 """Benchmark the OVPhysX RayCaster update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_ray_caster.py`` but runs
-kitless against the OVPhysX backend. By default, matched sensors cast against a
-plane and deterministic rough terrain, including shared scene-pose refresh.
+By default, matched sensors cast against a plane and deterministic rough
+terrain, including shared scene-pose refresh.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_ray_caster.py --num_envs 4096
@@ -25,7 +24,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("ovphysx",),
     default_physics_variant="ovphysx",
-    add_device=True,
 )
 parser.add_argument("--grid_size", type=float, default=1.0, help="Width and length [m] of each ray grid.")
 parser.add_argument("--grid_resolution", type=float, default=0.25, help="Ray-grid resolution [m].")
@@ -43,8 +41,8 @@ if args_cli.grid_resolution <= 0:
 
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
@@ -123,7 +121,7 @@ def main() -> None:
     """Run the benchmark and print latency statistics."""
     configure_seed(_ROUGH_TERRAIN_SEED)
     sim_dt = 1.0 / 120.0
-    sim_cfg = SimulationCfg(dt=sim_dt, device=args_cli.device, physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
+    sim_cfg = SimulationCfg(dt=sim_dt, physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = RayCasterBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
@@ -149,7 +147,7 @@ def main() -> None:
                 ),
             )
 
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

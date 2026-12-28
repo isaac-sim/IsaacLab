@@ -30,6 +30,8 @@ from .pooling import build_pooler
 if TYPE_CHECKING:
     from isaaclab_newton.renderers import NewtonWarpRenderer
 
+    from isaaclab.sim import SimulationContext
+
     from .foveated_camera_cfg import FoveatedCameraCfg
 
 logger = logging.getLogger(__name__)
@@ -71,8 +73,8 @@ class FoveatedNewtonCamera(FoveatedCamera):
 
     _renders_switchable_rays: ClassVar[bool] = True
 
-    def __init__(self, cfg: FoveatedCameraCfg):
-        super().__init__(cfg, turns_pose_by_gaze=True)
+    def __init__(self, cfg: FoveatedCameraCfg, sim: SimulationContext):
+        super().__init__(cfg, sim, turns_pose_by_gaze=True)
 
     def _render_rays(self, rays: torch.Tensor) -> wp.array:
         return explicit_rays(rays * rays.new_tensor(OPENGL_TO_ROS_AXES), self.cfg.height, self.cfg.width)
@@ -131,7 +133,7 @@ class FoveatedNewtonCamera(FoveatedCamera):
         for name, value in self._render_output.items():
             tensor = value.torch
             flat = tensor.view(tensor.shape[0], render_samples, 1, tensor.shape[-1])
-            self._flat_render_output[name] = ProxyArray(wp.from_torch(flat[:, : self._num_ray_samples]))
+            self._flat_render_output[name] = ProxyArray.from_torch(flat[:, : self._num_ray_samples])
         source = self._flat_render_output
         if self._pooler is not None:
             self._pooled_output = allocate_outputs(source, self._num_valid_samples, 1)

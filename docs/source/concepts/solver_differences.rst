@@ -14,7 +14,7 @@ contacts, state, and constraints differently, even when you use the same Isaac L
 The table below compares the documented PhysX and Newton MJWarp, Kamino,
 VBD, and MPM workflows. The detailed sections focus on three solvers used for
 rigid robots: PhysX, MuJoCo-Warp (MJWarp), and Kamino. For additional Newton
-solver configurations, see :ref:`newton-backend`. OvPhysX runs PhysX without Isaac Sim; see :ref:`ovphysx-backend` for its
+solver configurations, see :ref:`newton-backend`. OvPhysX runs PhysX; see :ref:`ovphysx-backend` for its
 configuration and supported features.
 
 For tuning steps, see :doc:`/source/how-to/solver_tuning_mjwarp` and
@@ -47,7 +47,7 @@ and experimental features are qualified in each cell.
    :widths: 22 16 16 16 15 15
 
    * - Capability
-     - :class:`PhysX <isaaclab_isaacsim.physics.PhysxCfg>`
+     - :class:`PhysX <isaaclab_ov.physics.OvPhysxCfg>`
      - :class:`Newton MJWarp <isaaclab_newton.physics.MJWarpSolverCfg>`
      - Newton Kamino
        (:class:`P-ADMM <isaaclab_newton.physics.KaminoPADMMSolverCfg>` /
@@ -103,7 +103,7 @@ and experimental features are qualified in each cell.
      - Substeps, iterations, material and contact stiffness
      - Voxel resolution, substeps, rheology convergence
    * - Solver details
-     - :ref:`PhysX overview <physics-backends-physx>`
+     - :ref:`OvPhysX overview <physics-backends-ovphysx>`
      - `MuJoCo-Warp <https://newton-physics.github.io/newton/stable/solvers/mujoco.html>`__
      - `Kamino <https://newton-physics.github.io/newton/stable/solvers/kamino.html>`__
      - `VBD <https://newton-physics.github.io/newton/stable/api/_generated/newton.solvers.SolverVBD.html>`__
@@ -120,7 +120,7 @@ PhysX surface and volume deformables use an experimental asset API and require
 CUDA. Their assets use ``UsdReplicateContext`` so PhysX can parse each environment's deformable from USD
 within the scene clone plan. Nodal kinematic targets are
 supported for volume deformables only. See :doc:`/source/concepts/deformables`
-and :class:`~isaaclab_isaacsim.assets.DeformableObject` for the asset requirements.
+and :class:`~isaaclab_ov.assets.DeformableObject` for the asset requirements.
 
 VBD's limited joint support does not replace a general robot articulation.
 The maintained Franka deformable tasks assign the robot to MJWarp and the
@@ -149,15 +149,13 @@ Friction and contact
 
 PhysX uses patch-based Coulomb friction: nearby contacts can be correlated
 into a friction patch. Its friction-correlation and offset controls are part
-of :class:`~isaaclab_isaacsim.physics.PhysxCfg`. MJWarp uses MuJoCo's contact
+of :class:`~isaaclab_ov.physics.OvPhysxCfg`. MJWarp uses MuJoCo's contact
 model, including its selectable pyramidal or elliptic friction cone and
 frictional impedance ratio. Kamino resolves hard frictional contacts in its
 maximal-coordinate constrained dynamics solve and exposes contact-material
 mixing and warm-start configuration through its generated API.
 
-The collision path also differs. PhysX exposes continuous collision detection
-through :attr:`~isaaclab_isaacsim.physics.PhysxCfg.enable_ccd`, but Isaac Lab
-disables that option when GPU dynamics is enabled. MJWarp can use either its
+The collision path also differs. MJWarp can use either its
 internal MuJoCo contact path or Newton's collision pipeline; those modes are
 mutually exclusive. Kamino can use Newton's collision pipeline or, when
 enabled, its own internal collision detector. These choices determine which
@@ -182,7 +180,7 @@ unilateral joint limits, and unilateral contacts.
 
 These are different mechanisms, so copying a restitution or stabilization
 setting does not preserve resting-contact behavior. The exact configuration
-surface belongs in the :class:`~isaaclab_isaacsim.physics.PhysxCfg`,
+surface belongs in the :class:`~isaaclab_ov.physics.OvPhysxCfg`,
 :class:`~isaaclab_newton.physics.MJWarpSolverCfg`, and
 :class:`~isaaclab_newton.physics.KaminoConstraintsCfg` API references.
 

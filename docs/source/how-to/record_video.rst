@@ -90,13 +90,6 @@ All three examples use the Shadow Hand cube-reorientation task,
 sensor. Examples 1 and 2 each demonstrate one recording source; Example 3 combines three sources.
 
 The Newton RTX default records ``newton_viewport``, ``tiled_camera_view`` and ``sensor`` clips.
-The deprecated Kit mode retains the original four streams and filenames, including
-``kit_viewport`` and ``tiled_kit_viewport``:
-
-.. code-block:: bash
-
-   uv run --extra isaacsim --extra video python scripts/tutorials/07_visualizers/run_video_recording.py \
-      --example 3 --num_envs 4 --viz kit,newton_gl
 
 Pass ``--viz newton_gl`` to record an OpenGL viewport instead of the default Newton RTX viewport.
 The scene camera uses OVRTX by default. Install the ``ovrtx`` extra, or ``ov`` for both OvPhysX
@@ -280,10 +273,6 @@ The ``source`` string selects what to capture:
      - Captures from
    * - ``"viz"`` (default)
      - First capture-capable visualizer ``--viz`` selected, else a headless Newton visualizer
-   * - ``"viz:kit"``
-     - Kit visualizer viewport
-   * - ``"viz:kit:streaming_view"``
-     - Kit streaming camera panel, requires ``streaming_view=True``
    * - ``"viz:newton"``
      - Newton visualizer viewport, in whichever renderer the window shows (OpenGL or RTX)
    * - ``"viz:newton:streaming_view"``
@@ -305,7 +294,7 @@ The camera angle, resolution, and other visualizer settings are configured on th
 visualizer config, not on the recorder. A ``viz:<type>`` visualizer that ``--viz`` does not select runs
 headless, only for the recording, with the settings of its config in ``sim.visualizer_cfgs``.
 
-``visualizer`` is accepted as the long form of the ``viz`` prefix (``"visualizer:kit"`` is ``"viz:kit"``). The
+``visualizer`` is accepted as the long form of the ``viz`` prefix (``"visualizer:newton"`` is ``"viz:newton"``). The
 ``newton_gl`` type (``"viz:newton_gl"``) is still accepted as an alias for ``newton``. Bare visualizer
 types are accepted here too, e.g. ``VideoRecorderCfg(source="newton")`` is equivalent to
 ``VideoRecorderCfg(source="viz:newton")``.
@@ -374,8 +363,8 @@ Clip control
 Limitations
 -----------
 
-* ``source="viz:newton:streaming_view"`` and ``source="viz:kit:streaming_view"``
-  require ``streaming_view=True`` on the corresponding visualizer cfg.  A
+* ``source="viz:newton:streaming_view"``
+  requires ``streaming_view=True`` on the corresponding visualizer cfg.  A
   :class:`~RuntimeError` is raised when the recorder is constructed if it is not set.
 
 * For ``source="sensor:<name>"``, the named sensor must exist on the scene config with the recorded
@@ -388,9 +377,6 @@ Limitations
    * - Visualizer
      - ``--video``
      - Notes
-   * - ``kit``
-     - ✓
-     - Launches Isaac Sim; the launch enables camera rendering for the recording.
    * - ``newton``
      - ✓
      - Uses pyglet's EGL backend when headless; the default for ``--video`` without a

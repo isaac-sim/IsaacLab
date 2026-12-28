@@ -5,12 +5,10 @@
 
 """Configurations shared by the direct and manager-based Ant environments."""
 
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
@@ -34,7 +32,6 @@ VISUALIZER_CFG = VisualizerCfg(
 TERRAIN_CFG = TerrainImporterCfg(
     prim_path="/World/ground",
     terrain_type="plane",
-    collision_group=-1,
     physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
         friction_combine_mode="average",
         restitution_combine_mode="average",
@@ -60,9 +57,7 @@ WALK_TARGET_POS: tuple[float, float, float] = (1000.0, 0.0, 0.0)
 class AntPhysicsCfg(PresetCfg):
     """Physics backend presets for the Ant environments."""
 
-    isaacsim_physx: PhysxCfg = PhysxCfg(bounce_threshold_velocity=0.2)
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=45,
@@ -80,7 +75,7 @@ class AntPhysicsCfg(PresetCfg):
         ),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),
+        solver_cfg=KaminoSCCSolverCfg(sparse_jacobian=True, sparse_dynamics=True),
         debug_mode=False,
         use_cuda_graph=True,
     )

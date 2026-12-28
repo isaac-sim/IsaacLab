@@ -42,7 +42,7 @@ _RENDERER_SLUGS = {"newton": "newton", "ovrtx": "ovrtx"}
 _SIMPLE_SHADING_MODES = tuple(mode.output_name for mode in _RTX_ONLY_MODES if mode.output_name.startswith("simple_"))
 _OVRTX_AMBIENT_LIGHT_SETTING = "float omni:rtx:rt:ambientLight:intensity = 1.0"
 _DEFAULT_GALLERY_SCENE = (
-    "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Docs/"
+    "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Docs/"
     "Renderers/renderer_gallery_scene.usda"
 )
 
@@ -204,7 +204,6 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     add_gallery_arguments(parser)
     add_launcher_args(parser)
-    parser.set_defaults(enable_cameras=True)
     args = parser.parse_args()
     args.output_dir = args.output_dir.expanduser().resolve()
     if args.width < 1 or args.height < 1:
@@ -295,9 +294,10 @@ def _capture(args: argparse.Namespace) -> None:
     sim_utils.create_new_stage()
     sim_cfg = sim_utils.SimulationCfg(
         dt=1.0 / 60.0,
-        device=args.device,
         physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(integrator="implicitfast"), num_substeps=8),
     )
+    if args.device is not None:
+        sim_cfg.device = args.device
 
     data_types = capture_data_types(args.renderer_backend, args.capture_group)
     sim = sim_utils.SimulationContext(sim_cfg)
@@ -306,7 +306,7 @@ def _capture(args: argparse.Namespace) -> None:
     clone_plan = cloner.clone_plan_from_env_0(
         cloner.CloneCfg(), (scene_cfg,), 1, 0.0, positions=np.zeros((1, 3), dtype=np.float32)
     )
-    instantiate(scene_cfg)
+    instantiate(scene_cfg, sim)
     cloner.replicate(clone_plan)
     camera = _create_camera_and_reset(
         args.renderer_backend,
@@ -319,7 +319,8 @@ def _capture(args: argparse.Namespace) -> None:
                 data_types=list(data_types),
                 spawn=None,
                 renderer_cfg=_make_renderer_cfg(args.renderer_backend, enable_shadows=args.newton_shadows),
-            )
+            ),
+            sim,
         ),
         sim.reset,
     )
@@ -360,7 +361,7 @@ def _capture(args: argparse.Namespace) -> None:
             for frame_index in range(args.frames):
                 if frame_index > 0:
                     for _ in range(args.physics_steps_per_frame):
-                        sim.step(render=False)
+                        sim.step(visualize=False)
                 camera.update(
                     dt=sim.get_physics_dt() * args.physics_steps_per_frame,
                     force_recompute=True,
@@ -391,7 +392,7 @@ def _capture(args: argparse.Namespace) -> None:
                 print(f"[INFO] Wrote {output_path}", flush=True)
         else:
             for _ in range(thumbnail_index * args.physics_steps_per_frame):
-                sim.step(render=False)
+                sim.step(visualize=False)
             camera.update(
                 dt=sim.get_physics_dt() * args.physics_steps_per_frame,
                 force_recompute=True,

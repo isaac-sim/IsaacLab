@@ -389,13 +389,13 @@ configuration and discovered USD attributes are fixed for the camera lifetime.
 
 .. important::
 
-   PPISP applies its own exposure, so with OVRTX the camera needs
+   PPISP applies its own exposure, so the camera needs
    ``exposure=ExposureCfg(mode="neutral")``; otherwise camera construction raises an error rather than
    change the exposure. Neutral exposure disables RTX auto-exposure, authors unit ``exposure:*`` values,
    and applies the ``OmniRtxCameraAutoExposureAPI_1`` and ``OmniRtxCameraExposureAPI_1`` schemas on every
    matched camera prim, so RTX does not expose the image a second time. It applies to every color output
-   of the camera. Do not combine PPISP with separately authored RTX tonemapping settings. The Newton Warp
-   and OptiX renderers apply no exposure, so they do not need the setting.
+   of the camera, and Newton Warp and OptiX then hand the scene lights to Newton unscaled. Do not combine PPISP
+   with separately authored RTX tonemapping settings.
 
 Run the ``ppisp-camera`` example for a complete PPISP workflow. It renders with
 ``--renderer newton_warp`` (Newton Warp). The example runs 0 warmup steps before saving images;
@@ -409,10 +409,10 @@ override this with ``--warmup_steps``.
 
       .. code-block:: bash
 
-         uv run --extra isaacsim isaaclab example ppisp-camera \
+         uv run isaaclab example ppisp-camera \
              --renderer newton_warp --max_steps 60
 
-         uv run --extra isaacsim isaaclab example ppisp-camera \
+         uv run isaaclab example ppisp-camera \
              --input_scene /path/to/scene.usd --renderer newton_warp \
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
@@ -421,10 +421,10 @@ override this with ``--warmup_steps``.
 
       .. code-block:: batch
 
-         uv run --extra isaacsim isaaclab example ppisp-camera ^
+         uv run isaaclab example ppisp-camera ^
              --renderer newton_warp --max_steps 60
 
-         uv run --extra isaacsim isaaclab example ppisp-camera ^
+         uv run isaaclab example ppisp-camera ^
              --input_scene C:/path/to/scene.usd --renderer newton_warp ^
              --camera_prim_path /usd/path/to/camera --max_steps 60
 
@@ -442,7 +442,7 @@ the camera must be a descendant of it (for example, a camera at ``/World/Cameras
 Images are saved to ``output/ppisp_camera`` in the current working directory; use ``--output_dir``
 to change it. ``--max_steps`` sets the number of steps after warmup (default: 120), and
 ``--save_interval`` sets the image-saving interval in steps (default: 20).
-For all options, run ``uv run --extra isaacsim isaaclab example ppisp-camera --help``.
+For all options, run ``uv run isaaclab example ppisp-camera --help``.
 
 Performance and validation
 --------------------------
@@ -461,7 +461,7 @@ A runnable camera example is available as ``camera``:
 
 .. code-block:: bash
 
-   uv run --extra isaacsim isaaclab example camera
+   uv run --extra ov isaaclab example camera
 
 For saving output to disk, see :doc:`/source/how-to/save_camera_output`. For renderer selection
 and customization, see :doc:`/source/how-to/configure_rendering`.

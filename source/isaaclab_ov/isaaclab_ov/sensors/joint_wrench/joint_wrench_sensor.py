@@ -28,6 +28,7 @@ from .joint_wrench_sensor_data import JointWrenchSensorData
 
 if TYPE_CHECKING:
     from isaaclab.sensors.joint_wrench import JointWrenchSensorCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +59,14 @@ class JointWrenchSensor(BaseJointWrenchSensor):
         super()._register_callbacks()
         self._backend_manager._register_physics_consumer(self)
 
-    def __init__(self, cfg: JointWrenchSensorCfg):
+    def __init__(self, cfg: JointWrenchSensorCfg, sim: SimulationContext):
         """Initialize the OVPhysX joint-wrench sensor.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data = JointWrenchSensorData()
         self._physx_instance: Any = None

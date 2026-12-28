@@ -46,12 +46,12 @@ def test_apply_drive_returns_false_on_non_joint():
 
 
 # -------------------------------------------------------------------------------------
-# PhysxJointCfg (isaaclab_isaacsim) -- physxJoint namespace via apply_namespaced
+# PhysxJointCfg (isaaclab_ov) -- physxJoint namespace via apply_namespaced
 # -------------------------------------------------------------------------------------
 
 
 def test_physx_joint_fragment_max_velocity_alias():
-    from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
+    from isaaclab_ov.sim.schemas import PhysxJointCfg
 
     with pytest.warns(DeprecationWarning, match="max_velocity"):
         cfg = PhysxJointCfg(max_velocity=10.0)
@@ -129,8 +129,8 @@ def test_mujoco_joint_actuatorgravcomp_preserves_authored_body_gravcomp(gravcomp
 
 
 def test_apply_joint_drive_properties_composes_namespaces():
-    from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
     from isaaclab_newton.sim.schemas import MujocoJointCfg
+    from isaaclab_ov.sim.schemas import PhysxJointCfg
 
     from isaaclab.sim.schemas import UsdPhysicsDriveCfg, apply_joint_drive_properties
 
@@ -155,8 +155,23 @@ def test_apply_joint_drive_properties_composes_namespaces():
     assert prim.GetAttribute("mjc:actuatorgravcomp").Get() is True
 
 
+def test_newton_joint_fragment_authors_limit_spring():
+    from isaaclab_newton.sim.schemas import NewtonJointCfg
+
+    from isaaclab.sim.schemas import apply_joint_drive_properties
+
+    sim_utils.create_new_stage()
+    stage = sim_utils.get_current_stage()
+    prim = _make_revolute_joint(stage)
+    fragment = NewtonJointCfg(limit_stiffness=1.0e5, limit_damping=3.0e3)
+    apply_joint_drive_properties("/World/Articulation(/.*)?", [fragment], stage)
+    assert "NewtonJointAPI" in prim.GetPrimTypeInfo().GetAppliedAPISchemas()
+    assert prim.GetAttribute("newton:limitStiffness").Get() == pytest.approx(1.0e5)
+    assert prim.GetAttribute("newton:limitDamping").Get() == pytest.approx(3.0e3)
+
+
 def test_apply_joint_drive_properties_without_drive_does_not_apply_drive_api():
-    from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
+    from isaaclab_ov.sim.schemas import PhysxJointCfg
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
@@ -222,7 +237,7 @@ def test_joint_drive_fragments_create_missing_drive_api():
     Uses a fragment list without a drive fragment on purpose: ``apply_drive`` applies the
     DriveAPI itself, so only a non-drive fragment isolates the flag as the API's sole source.
     """
-    from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
+    from isaaclab_ov.sim.schemas import PhysxJointCfg
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 
@@ -246,7 +261,7 @@ def test_joint_drive_fragments_create_missing_drive_api():
 
 def test_joint_drive_fragments_instanced_joints_warn_once_and_fail(caplog):
     """Instanced joints are reported by the matcher only, and the writer returns False."""
-    from isaaclab_isaacsim.sim.schemas import PhysxJointCfg
+    from isaaclab_ov.sim.schemas import PhysxJointCfg
 
     from isaaclab.sim.schemas import apply_joint_drive_properties
 

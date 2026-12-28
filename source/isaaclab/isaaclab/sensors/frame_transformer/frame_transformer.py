@@ -12,8 +12,6 @@ from .base_frame_transformer import BaseFrameTransformer
 from .base_frame_transformer_data import BaseFrameTransformerData
 
 if TYPE_CHECKING:
-    from isaaclab_isaacsim.sensors.frame_transformer import FrameTransformer as PhysXFrameTransformer
-    from isaaclab_isaacsim.sensors.frame_transformer import FrameTransformerData as PhysXFrameTransformerData
     from isaaclab_newton.sensors.frame_transformer import FrameTransformer as NewtonFrameTransformer
     from isaaclab_ov.sensors.frame_transformer import FrameTransformer as OvPhysxFrameTransformer
 
@@ -21,10 +19,8 @@ if TYPE_CHECKING:
 class FrameTransformer(FactoryBase, BaseFrameTransformer):
     """Factory for creating frame transformer instances."""
 
-    data: BaseFrameTransformerData | PhysXFrameTransformerData
+    data: BaseFrameTransformerData
 
-    def __new__(
-        cls, *args, **kwargs
-    ) -> BaseFrameTransformer | NewtonFrameTransformer | OvPhysxFrameTransformer | PhysXFrameTransformer:
+    def __new__(cls, *args, **kwargs) -> BaseFrameTransformer | NewtonFrameTransformer | OvPhysxFrameTransformer:
         """Create a new instance of a frame transformer based on the backend."""
         return super().__new__(cls, *args, **kwargs)

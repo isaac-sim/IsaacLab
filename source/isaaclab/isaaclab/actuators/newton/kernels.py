@@ -16,7 +16,6 @@ from ...utils import index_fill_
 # ---------------------------------------------------------------------------
 # Adapter / per-actuator helper kernels: per-DOF zeroing, env-mask building,
 # and per-DOF env-mask projection (used by :meth:`NewtonActuatorAdapter.reset`).
-# Parameter reads and writes go through Newton's selection API instead.
 # ---------------------------------------------------------------------------
 
 
@@ -54,6 +53,17 @@ def build_per_dof_env_mask_kernel(
     global_dof = int(indices[i]) - dof_offset
     env = global_dof // num_joints
     out_mask[i] = env_mask[env]
+
+
+@wp.kernel(enable_backward=False)
+def scatter_driven_kernel(
+    entries: wp.array2d(dtype=wp.int32), values: wp.array2d(dtype=Any), data: wp.array(dtype=Any)
+):
+    """Write ``values`` into ``data`` at ``entries``, skipping entries of -1."""
+    i, j = wp.tid()
+    entry = entries[i, j]
+    if entry >= 0:
+        data[entry] = values[i, j]
 
 
 # ---------------------------------------------------------------------------

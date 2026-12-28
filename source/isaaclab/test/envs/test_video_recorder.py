@@ -48,8 +48,8 @@ def _patch_moviepy(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _cfg(**overrides) -> VideoRecorderCfg:
-    defaults = dict(source="viz", output_dir="/tmp/test_videos", fps=30, video_length=4, video_interval=0)
+def _cfg(tmp_path, **overrides) -> VideoRecorderCfg:
+    defaults = dict(source="viz", output_dir=str(tmp_path), fps=30, video_length=4, video_interval=0)
     return VideoRecorderCfg(**(defaults | overrides))
 
 
@@ -97,7 +97,6 @@ def _make_env(visualizers=(), sensors: dict | None = None):
     "source,expected",
     [
         ("viz", ("viz", "", "")),
-        ("kit", ("viz", "kit", "")),
         ("newton", ("viz", "newton", "")),
         ("newton_gl", ("viz", "newton", "")),
         ("viser", ("viz", "viser", "")),
@@ -106,12 +105,13 @@ def _make_env(visualizers=(), sensors: dict | None = None):
         ("sensor:tiled_camera", ("sensor", "tiled_camera", "")),
         ("sensor:tiled_camera:depth", ("sensor", "tiled_camera", "depth")),
         # ``visualizer`` is the long form of ``viz``
-        ("visualizer:kit", ("viz", "kit", "")),
+        ("visualizer:rerun", ("viz", "rerun", "")),
         # ``newton_gl`` is a silent alias of ``newton``
         ("visualizer:newton_gl:streaming_view", ("viz", "newton", "streaming_view")),
         ("a=b", "Invalid video source"),
         ("viz:foo", "Invalid video source"),
-        ("viz:kit:bar", "Invalid video source"),
+        ("viz:newton:bar", "Invalid video source"),
+        ("viz:kit", "Invalid video source"),
         ("sensor", "Invalid video source"),
         ("sensor:", "Invalid video source"),
         ("sensor:cam:foo", "Invalid video source"),
@@ -141,10 +141,10 @@ def test_parse_video_source_maps_newton_rtx_to_newton_without_a_warning(source):
 # ---------------------------------------------------------------------------
 
 
-def test_init_raises_import_error_when_moviepy_missing(monkeypatch):
+def test_init_raises_import_error_when_moviepy_missing(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "moviepy.video.io.ImageSequenceClip", None)
     with pytest.raises(ImportError, match="moviepy"):
-        VideoRecorder(_cfg(), _make_env())
+        VideoRecorder(_cfg(tmp_path), _make_env())
 
 
 @pytest.mark.parametrize(
@@ -158,8 +158,8 @@ def test_init_raises_import_error_when_moviepy_missing(monkeypatch):
     ],
     ids=["valid_boundary", "video_length", "frame_stride", "video_interval", "step_offset"],
 )
-def test_cfg_validate_clip_schedule(overrides, error):
-    cfg = _cfg(**overrides)
+def test_cfg_validate_clip_schedule(tmp_path, overrides, error):
+    cfg = _cfg(tmp_path, **overrides)
     if error is None:
         validate(cfg)
     else:
@@ -197,7 +197,7 @@ def test_cfg_validate_clip_schedule(overrides, error):
 )
 def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expected_clips):
     """Each written clip holds the frames of exactly the env steps its schedule captures, then close() flushes."""
-    viz = _FakeViz("kit")
+    viz = _FakeViz("newton")
     step = 0
     viz.render_rgb_array = lambda: np.full_like(_FRAME, step)
     written = []
@@ -206,7 +206,7 @@ def test_step_schedule_writes_expected_clips(tmp_path, schedule, num_steps, expe
         written.append(([int(frame[0, 0, 0]) for frame in frames], fps))
         return MagicMock()
 
-    recorder = VideoRecorder(_cfg(source="viz:kit", output_dir=str(tmp_path), **schedule), _make_env(visualizers=[viz]))
+    recorder = VideoRecorder(_cfg(tmp_path, source="viz:newton", **schedule), _make_env(visualizers=[viz]))
     with patch.object(recorder, "_clip_class", side_effect=write_clip):
         for step in range(1, num_steps + 1):
             recorder.step()
@@ -246,16 +246,16 @@ def _rgb_sensor():
 @pytest.mark.parametrize(
     "source,make_env",
     [
-        ("viz", lambda: _make_env(visualizers=[_FakeViz("kit")])),
+        ("viz", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("viz:newton", lambda: _make_env(visualizers=[_FakeViz("newton")])),
         ("sensor:tiled_camera", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()})),
     ],
     ids=["auto_visualizer", "newton", "sensor_rgb"],
 )
-def test_source_resolves_frame(source, make_env, caplog):
+def test_source_resolves_frame(tmp_path, source, make_env, caplog):
     env = make_env()
     visualizers = env.sim.visualizers
-    recorder = VideoRecorder(_cfg(source=source), env)
+    recorder = VideoRecorder(_cfg(tmp_path, source=source), env)
     # Capture is bound during construction; later frames do not discover producers again.
     env.sim.visualizers = []
     if source.startswith("sensor:"):
@@ -270,11 +270,11 @@ def test_source_resolves_frame(source, make_env, caplog):
     assert not caplog.records
 
 
-def test_a_tracking_source_records_the_tracking_camera_not_the_selected_one():
+def test_a_tracking_source_records_the_tracking_camera_not_the_selected_one(tmp_path):
     viz = _FakeViz("newton")
     task_frame = np.full_like(_FRAME, 7)
     viz.render_tracking_rgb_array = lambda: task_frame
-    recorder = VideoRecorder(_cfg(source="viz:newton:tracking"), _make_env(visualizers=[viz]))
+    recorder = VideoRecorder(_cfg(tmp_path, source="viz:newton:tracking"), _make_env(visualizers=[viz]))
     assert recorder._capture() is task_frame
     assert viz.render_calls == 0
 
@@ -296,20 +296,14 @@ def test_a_tracking_source_records_the_tracking_camera_not_the_selected_one():
             RuntimeError,
             "has no tracking camera to record",
         ),
-        (
-            "viz:kit:tracking",
-            lambda: _make_env(visualizers=[_without_tracking_view(_FakeViz("kit"))]),
-            RuntimeError,
-            "has no tracking camera to record",
-        ),
         ("sensor:missing", lambda: _make_env(sensors={"tiled_camera": MagicMock()}), ValueError, "missing"),
         ("sensor:tiled_camera:depth", lambda: _make_env(sensors={"tiled_camera": _rgb_sensor()}), KeyError, "depth"),
     ],
 )
-def test_invalid_source_raises(source, make_env, error, message):
+def test_invalid_source_raises(tmp_path, source, make_env, error, message):
     """Invalid sources fail when the recorder is constructed, before training starts."""
     with pytest.raises(error, match=message):
-        VideoRecorder(_cfg(source=source), make_env())
+        VideoRecorder(_cfg(tmp_path, source=source), make_env())
 
 
 # ---------------------------------------------------------------------------
@@ -332,9 +326,7 @@ def test_clip_files_resume_and_prune_only_matching_indices(tmp_path, existing, e
     """Continue the highest clip index and retain only this recorder's last N numbered clips."""
     for name in existing:
         (tmp_path / name).touch()
-    recorder = VideoRecorder(
-        _cfg(output_dir=str(tmp_path), keep_last_n_clips=2, video_length=1), _make_env([_FakeViz("newton")])
-    )
+    recorder = VideoRecorder(_cfg(tmp_path, keep_last_n_clips=2, video_length=1), _make_env([_FakeViz("newton")]))
     with patch.object(recorder, "_clip_class") as encoder:
         encoder.return_value.write_videofile.side_effect = lambda path, **kwargs: (tmp_path / path).touch()
         recorder.step()

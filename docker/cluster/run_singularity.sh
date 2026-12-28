@@ -69,6 +69,8 @@ singularity exec \
     -B $CLUSTER_ISAACLAB_DIR/logs:/workspace/isaaclab/logs:rw \
     --nv --writable --containall $TMPDIR/$2.sif \
     bash -c "export ISAACLAB_PATH=/workspace/isaaclab && cd /workspace/isaaclab && ln -sfn ${DOCKER_ISAACSIM_ROOT_PATH} _isaac_sim && uv run --no-sync isaaclab -p ${CLUSTER_PYTHON_EXECUTABLE} ${@:3}"
+# keep the exit status of the executed command to report it to the job scheduler at the end
+exit_code=$?
 
 # copy resulting cache files back to host
 rsync -azPv $TMPDIR/docker-isaac-sim $CLUSTER_ISAAC_SIM_CACHE_DIR/..
@@ -79,3 +81,4 @@ if $REMOVE_CODE_COPY_AFTER_JOB; then
 fi
 
 echo "(run_singularity.py): Return"
+exit $exit_code

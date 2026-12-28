@@ -9,7 +9,7 @@ import importlib.metadata
 
 import pytest
 
-pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+pytestmark = pytest.mark.unit
 
 
 def _missing_distribution(name: str) -> str:

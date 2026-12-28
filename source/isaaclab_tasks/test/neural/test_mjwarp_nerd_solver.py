@@ -34,7 +34,7 @@ from nerd_test_utils import (  # isort: skip
     task_cfg,
 )
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 TASK = ALLEGRO_REORIENT
 

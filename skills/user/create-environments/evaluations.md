@@ -72,7 +72,7 @@ Expected behavior:
 - Uses `uv run isaaclab --new` with External, a parent directory outside Isaac Lab, project/family/robot names, manager-based single-agent, and the requested RL library.
 - Uses the generated `src/` layout and `isaaclab.tasks` entry point; runs `uv sync` and lists the actual task ID from the project root.
 - Checks generated registration and small-batch simulation before replacing Cartpole with reaching logic, then repeats the affected checks.
-- Distinguishes the default Newton runtime from PhysX execution requiring the `isaacsim` extra and physics preset.
+- Distinguishes the default Newton runtime from OvPhysX execution requiring the `ovphysx` extra and physics preset.
 
 Known failure modes:
 

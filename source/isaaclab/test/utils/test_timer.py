@@ -239,7 +239,6 @@ def test_reset_specific_timer():
     assert "remove" not in Timer.timing_info
 
 
-@pytest.mark.kitless
 @pytest.mark.parametrize("failure", ["start", "stop"])
 def test_timer_activity_restored_when_synchronization_fails(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     """A failed timer must pair its activity report with a completion report."""

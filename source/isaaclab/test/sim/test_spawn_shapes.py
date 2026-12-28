@@ -6,7 +6,7 @@
 from types import SimpleNamespace
 
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 

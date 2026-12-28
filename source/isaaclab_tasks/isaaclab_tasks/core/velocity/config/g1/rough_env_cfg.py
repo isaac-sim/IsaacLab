@@ -11,8 +11,8 @@ import math
 from typing import TYPE_CHECKING
 
 import torch
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
@@ -405,6 +405,11 @@ class G1SceneCfg(velocity_env_cfg.MySceneCfg):
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
         global_world_only=True,
+    )
+    # sense only the bodies with colliders: the others never report a contact
+    contact_forces = replace(
+        velocity_env_cfg.MySceneCfg().contact_forces,
+        prim_path="{ENV_REGEX_NS}/Robot/(pelvis|torso_link|.*_ankle_roll_link)",
     )
     terrain = velocity_env_cfg.MySceneCfg().terrain
     terrain.terrain_generator = G1_ROUGH_TERRAINS_CFG

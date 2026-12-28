@@ -7,9 +7,7 @@
 
    .. autosummary::
 
-      AppLauncher
       LoadingScreen
-      SimulationLauncher
 
    .. rubric:: Functions
 
@@ -30,11 +28,10 @@ Simulation Launcher
 
 .. autofunction:: add_launcher_args
 
-.. autoclass:: SimulationLauncher
-   :members:
-
-.. autoclass:: AppLauncher
-   :members:
+Both :func:`validate_launch` and :func:`launch_simulation` check camera modes after viewer
+selection. When OVRTX or OVXR is selected, only :func:`launch_simulation` registers the
+OVRTX schemas before stage creation. Manage other process resources with a context manager
+around :func:`launch_simulation`.
 
 
 Seasonal loading greetings
@@ -90,10 +87,6 @@ The following classes are part of the public :mod:`isaaclab.app` API.
    :nosignatures:
 
    LoadingScreen
-   SettingsManager
 
 .. autoclass:: LoadingScreen
-   :show-inheritance:
-
-.. autoclass:: SettingsManager
    :show-inheritance:

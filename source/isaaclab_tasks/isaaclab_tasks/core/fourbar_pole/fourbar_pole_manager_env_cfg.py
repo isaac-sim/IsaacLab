@@ -7,11 +7,7 @@ import copy
 import math
 from dataclasses import MISSING
 
-from isaaclab_newton.physics import (
-    KaminoPADMMCfg,
-    KaminoPADMMSolverCfg,
-    NewtonCfg,
-)
+from isaaclab_newton.physics import KaminoFKCfg, KaminoSCCSolverCfg, NewtonCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -53,11 +49,11 @@ class FourbarPolePhysicsCfg(PresetCfg):
 
     default: NewtonCfg = MISSING
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(
-            integrator="euler",
+        solver_cfg=KaminoSCCSolverCfg(
             use_fk_solver=True,
-            sparse_jacobian=True,
-            dynamics_solver_cfg=KaminoPADMMCfg(rho_0=0.1),
+            sparse_jacobian=False,
+            # Actuated joints fix the pose, so no regularization; 1e-5 is below float32 rounding far from the origin.
+            fk=KaminoFKCfg(use_regularization=False, tolerance=2e-5),
         ),
         num_substeps=1,
         debug_mode=False,

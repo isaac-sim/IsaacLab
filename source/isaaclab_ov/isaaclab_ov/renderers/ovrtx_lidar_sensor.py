@@ -5,9 +5,10 @@
 
 """Lidar sensor.
 
-An ``OmniLidar`` prim carries a LidarWpm scan. Those
+``spawn_lidar`` authors an ``OmniLidar`` prim carrying ``LidarWpm`` on OVRTX 0.7, or an
+``OmniSensorLidar`` prim carrying ``lidar.generic.wpm`` on OVRTX 0.8 and newer. Those
 model attributes are written explicitly because the host USD runtime does not have the
-``omniSensor`` schema registered. An unregistered ``OmniLidar`` type is not Xformable, so the pose
+``omniSensor`` schema registered. An unregistered lidar prim type is not Xformable, so the pose
 written to the renderer composes the local mount pose with the parent prim's world pose.
 A renderer that implements lidar capture reads those attributes.
 """
@@ -15,6 +16,7 @@ A renderer that implements lidar capture reads those attributes.
 from __future__ import annotations
 
 import sys
+import uuid
 from typing import TYPE_CHECKING
 
 import torch
@@ -22,13 +24,18 @@ import warp as wp
 
 from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
+from isaaclab.renderers import SensorRenderSpec
 from isaaclab.sensors import LidarData, SensorBase
 from isaaclab.sim.utils.prims import clone, get_current_stage
 from isaaclab.sim.views import FrameView
 from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 
+from .ovrtx_compat import uses_ovrtx_08
+
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .ovrtx_lidar_cfg import OVRTXLidarCfg
 
 
@@ -39,14 +46,14 @@ def _apply_api_schemas(prim, names: tuple[str, ...]) -> None:
     prim.SetMetadata("apiSchemas", schemas)
 
 
-def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str) -> None:
+def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str, *, harmonized: bool) -> None:
     """Write the LidarWpm output contract."""
+    coords_type = cfg.elements_coords_type.lower() if harmonized else cfg.elements_coords_type
+    frame = cfg.output_frame_of_reference.lower() if harmonized else cfg.output_frame_of_reference
     prim.CreateAttribute(f"{prefix}:scanType", Sdf.ValueTypeNames.Token).Set(cfg.scan_type)
     prim.CreateAttribute(f"{prefix}:rayType", Sdf.ValueTypeNames.Token).Set(ray_type)
-    prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(cfg.elements_coords_type)
-    prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(
-        cfg.output_frame_of_reference
-    )
+    prim.CreateAttribute(f"{prefix}:elementsCoordsType", Sdf.ValueTypeNames.Token).Set(coords_type)
+    prim.CreateAttribute(f"{prefix}:outputFrameOfReference", Sdf.ValueTypeNames.Token).Set(frame)
     prim.CreateAttribute(f"{prefix}:instantLidar", Sdf.ValueTypeNames.Bool).Set(cfg.instant_lidar)
     prim.CreateAttribute(f"{prefix}:includeInvalidPoints", Sdf.ValueTypeNames.Bool).Set(cfg.include_invalid_points)
     prim.CreateAttribute(f"{prefix}:maxReturns", Sdf.ValueTypeNames.UInt).Set(cfg.max_returns)
@@ -56,6 +63,7 @@ def _author_output(prim, prefix: str, cfg: OVRTXLidarCfg, ray_type: str) -> None
     prim.CreateAttribute(f"{prefix}:rotPatternFiringResDeg", Sdf.ValueTypeNames.Float).Set(
         cfg.rot_pattern_firing_res_deg
     )
+    prim.CreateAttribute(f"{prefix}:returnProcessingMode", Sdf.ValueTypeNames.Token).Set(cfg.return_processing_mode)
 
 
 def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:
@@ -66,15 +74,23 @@ def _author_pattern(prim, prefix: str, cfg: OVRTXLidarCfg) -> None:
     prim.CreateAttribute(f"{prefix}:channelId", Sdf.ValueTypeNames.UIntArray).Set(Vt.UIntArray(cfg.channel_id))
 
 
-def _author_wpm(prim, cfg: OVRTXLidarCfg) -> None:
+def _author_wpm(prim, cfg: OVRTXLidarCfg, *, harmonized: bool) -> None:
     """Write ``LidarWpm`` and its ``p001`` firing pattern."""
     firing_pattern = "p001"
-    _apply_api_schemas(
-        prim, ("OmniSensorGenericLidarWpmAPI", f"OmniSensorGenericLidarWpmFiringPatternAPI:{firing_pattern}")
-    )
-    prefix = "omni:sensor:LidarWpm"
-    _author_output(prim, prefix, cfg, "idealized")
-    prim.CreateAttribute(f"{prefix}:tiledSubSampling", Sdf.ValueTypeNames.UInt).Set(int(cfg.tiled_subsampling))
+    if harmonized:
+        schemas = ("OmniSensorLidarGenericWpmAPI", f"OmniSensorLidarGenericWpmFiringPatternAPI:{firing_pattern}")
+        prefix = "omni:sensor:lidar:generic:wpm"
+        subsampling_attr = f"{prefix}:tiledSubsampling"
+        # OVRTX 0.8 treats 0 as automatic division by tile count; 1 preserves every authored slot.
+        subsampling = max(1, int(cfg.tiled_subsampling))
+    else:
+        schemas = ("OmniSensorGenericLidarWpmAPI", f"OmniSensorGenericLidarWpmFiringPatternAPI:{firing_pattern}")
+        prefix = "omni:sensor:LidarWpm"
+        subsampling_attr = f"{prefix}:tiledSubSampling"
+        subsampling = int(cfg.tiled_subsampling)
+    _apply_api_schemas(prim, schemas)
+    _author_output(prim, prefix, cfg, "idealized", harmonized=harmonized)
+    prim.CreateAttribute(subsampling_attr, Sdf.ValueTypeNames.UInt).Set(subsampling)
     prim.CreateAttribute(f"{prefix}:minDetectableReflectance", Sdf.ValueTypeNames.Float).Set(0.0)
     prim.CreateAttribute(f"{prefix}:detectorNoiseVariance", Sdf.ValueTypeNames.Float).Set(0.0)
     for name in (
@@ -91,15 +107,17 @@ def _author_wpm(prim, cfg: OVRTXLidarCfg) -> None:
 
 @clone
 def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
-    """Spawn one ``OmniLidar`` prim. The clone decorator replicates it across matching parents.
+    """Spawn one lidar prim. The clone decorator replicates it across matching parents.
 
     The prim is authored with explicit model attributes because the host runtime does not have the
     ``omniSensor`` schema registered. A renderer that supports lidar reads those attributes.
     """
     stage = get_current_stage()
-    prim = stage.DefinePrim(prim_path, "OmniLidar")
+    harmonized = uses_ovrtx_08()
+    prim_type = "OmniSensorLidar" if harmonized else "OmniLidar"
+    prim = stage.DefinePrim(prim_path, prim_type)
     if not prim.IsValid():
-        raise RuntimeError(f"Failed to create an OmniLidar prim at '{prim_path}'.")
+        raise RuntimeError(f"Failed to create an {prim_type} prim at '{prim_path}'.")
 
     xform = UsdGeom.Xformable(prim)
     xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(*cfg.offset.pos))
@@ -107,11 +125,17 @@ def spawn_lidar(prim_path: str, cfg: OVRTXLidarCfg) -> Usd.Prim:
     xform.AddOrientOp(UsdGeom.XformOp.PrecisionFloat).Set(Gf.Quatf(float(w), Gf.Vec3f(float(x), float(y), float(z))))
     xform.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(1.0, 1.0, 1.0))
 
-    prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
+    if harmonized:
+        prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("lidar.generic.wpm")
+        prim.CreateAttribute("omni:sensor:modelVendor", Sdf.ValueTypeNames.String).Set("nvidia")
+        frame_rate_attr = "omni:sensor:frameRateHz"
+    else:
+        prim.CreateAttribute("omni:sensor:modelName", Sdf.ValueTypeNames.String).Set("LidarWpm")
+        frame_rate_attr = "omni:sensor:frameRate"
     prim.CreateAttribute("visibility", Sdf.ValueTypeNames.Token).Set("invisible")
-    prim.CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(*cfg.frame_rate))
+    prim.CreateAttribute(frame_rate_attr, Sdf.ValueTypeNames.Double2).Set(Gf.Vec2d(*cfg.frame_rate))
 
-    _author_wpm(prim, cfg)
+    _author_wpm(prim, cfg, harmonized=harmonized)
 
     return prim
 
@@ -145,16 +169,17 @@ class OVRTXLidar(SensorBase):
 
     cfg: OVRTXLidarCfg
 
-    def __init__(self, cfg: OVRTXLidarCfg):
+    def __init__(self, cfg: OVRTXLidarCfg, sim: SimulationContext):
         """Spawn the lidar prims and register the shared renderer.
 
         Args:
             cfg: Lidar configuration. ``renderer_cfg`` selects the renderer that captures the scan.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data: LidarData | None = None
-        self._render_data = None
+        self._data_path: str | None = None
         self._local_pos: torch.Tensor | None = None
         self._local_quat: torch.Tensor | None = None
         self._pos_w: ProxyArray | None = None
@@ -178,16 +203,13 @@ class OVRTXLidar(SensorBase):
             if not sim_utils.find_matching_prims(spawn_target):
                 raise RuntimeError(f"Could not find a lidar prim at {spawn_target!r}.")
 
-        sim_ctx = sim_utils.SimulationContext.instance()
-        sim_ctx.require_visual_shapes()
-        self._renderer = sim_ctx.get_or_create_backend(self.cfg.renderer_cfg)
+        self._sim.require_visual_shapes()
+        self._renderer = self._sim.get_or_create_backend(self.cfg.renderer_cfg)
 
     def __del__(self, _sys=sys):
         """Release the render product. Skipped while the interpreter is shutting down."""
         if _sys.is_finalizing() or _sys.meta_path is None:
             return
-
-        super().__del__()
 
         parent_view = getattr(self, "_parent_view", None)
         if parent_view is not None:
@@ -195,8 +217,8 @@ class OVRTXLidar(SensorBase):
             self._parent_view = None
 
         renderer = getattr(self, "_renderer", None)
-        if renderer is not None:
-            renderer.cleanup_lidar(getattr(self, "_render_data", None))
+        if renderer is not None and self._data_path is not None:
+            renderer.cleanup(self._data_path)
 
     @property
     def data(self) -> LidarData:
@@ -262,7 +284,16 @@ class OVRTXLidar(SensorBase):
         if not lidar_paths:
             raise RuntimeError(f"Lidar prim '{self.cfg.prim_path}' was not found after the scene was cloned.")
 
-        self._render_data = self._renderer.create_lidar_render_data(self.cfg, lidar_paths, self._num_envs)
+        spec = SensorRenderSpec(
+            cfg=self.cfg,
+            device=self._device,
+            num_instances=self._num_envs,
+            prim_paths=tuple(lidar_paths),
+            view_count=self._num_envs,
+        )
+        data_path = f"/LidarSensor/rp_{uuid.uuid4().hex}"
+        self._renderer.create_render_data(spec, data_path=data_path)
+        self._data_path = data_path
         if self.cfg.spawn is None:
             positions, rotations = self._read_authored_mounts(lidar_paths)
         else:
@@ -275,37 +306,40 @@ class OVRTXLidar(SensorBase):
         """Release the lidar product so the next initialization does not leave the previous one.
 
         A hard reset runs initialization again on this sensor. ``__del__`` is too late: replacing
-        ``_render_data`` would leave the previous product and its output buffers registered.
+        ``_data_path`` would leave the previous product and its output buffers registered.
         """
-        if self._render_data is not None:
-            self._renderer.cleanup_lidar(self._render_data)
-        self._render_data = None
+        if self._data_path is not None:
+            self._renderer.cleanup(self._data_path)
+        self._data_path = None
         super()._invalidate_initialize_callback(event)
         if self._parent_view is not None:
             self._parent_view.close()
             self._parent_view = None
 
     def _update_buffers_impl(self, env_mask: wp.array):
-        """Capture every tile when any environment is due. A tiled product cannot render one tile.
+        """Capture every tile when any environment is due, and write only the due environments.
 
-        A forced capture still renders when the sampling period has not expired. ``update`` marks
-        the buffers dirty without filling ``_is_outdated``, so the empty mask is not a reason to
-        keep the previous scan.
+        A tiled product cannot render one tile. A forced capture still renders when the sampling
+        period has not expired. ``update`` marks the buffers dirty without filling ``_is_outdated``,
+        so a forced capture, like ``update_period == 0``, writes every environment.
         """
-        if self.cfg.update_period > 0.0 and not self._force_capture and not bool(env_mask.numpy().any()):
+        due_envs_only = self.cfg.update_period > 0.0 and not self._force_capture
+        if due_envs_only and not bool(env_mask.numpy().any()):
             return
 
         self._push_renderer_pose()
         self._sim.render_context.update_scene_state(self._sim.get_physics_step_count())
-        self._renderer.render_lidar(self._render_data, self._data)
+        self._renderer.render_lidar(
+            self._data_path, self._data, env_mask=env_mask if due_envs_only else self._ALL_ENV_MASK
+        )
 
     def _push_renderer_pose(self) -> None:
         """Write the current world pose of every tile. Safe to call more than once per step."""
-        if self._render_data is None or self._pos_w is None:
+        if self._data_path is None or self._pos_w is None:
             return
 
         self._write_world_poses()
-        self._renderer.update_lidar(self._render_data, self._pos_w, self._quat_w)
+        self._renderer.update_sensor_pose(self._data_path, self._pos_w, self._quat_w)
 
     def _read_authored_mounts(self, authored_paths: list[str]) -> tuple[list, list]:
         """Read local USD transforms once and order them like the tiled render product."""
@@ -327,7 +361,7 @@ class OVRTXLidar(SensorBase):
             for target in targets
         }
         positions, rotations = [], []
-        for tile_path in self._render_data.lidar_paths:
+        for tile_path in self._renderer.get_lidar_prim_paths(self._data_path):
             path = Sdf.Path(tile_path)
             if path not in mounts:
                 for prefix in reversed(path.GetPrefixes()):

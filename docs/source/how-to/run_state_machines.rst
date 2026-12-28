@@ -45,7 +45,7 @@ and releases it:
 .. code-block:: bash
 
    uv run python scripts/environments/state_machine/open_cabinet_sm.py \
-      --num_envs 32 --viz kit
+      --num_envs 32 --viz newton
 
 Each script defines its states, wait times, transition kernel, and action loop
 in one file. Start with ``lift_cube_sm.py`` when adapting the pattern to a new

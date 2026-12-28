@@ -10,7 +10,7 @@ the Newton Warp renderer.
 .. code-block:: bash
 
     # Run a finite smoke with the default Newton Warp renderer and save comparison images.
-    uvx --from 'isaaclab[isaacsim]' isaaclab example ppisp-camera \
+    uvx --from 'isaaclab' isaaclab example ppisp-camera \
         --input_scene /path/to/scene.usd --renderer newton_warp --max_steps 60
 
 """
@@ -23,7 +23,7 @@ import warnings
 from typing import TYPE_CHECKING
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, retrieve_file_path
 
 DEFAULT_INPUT_SCENE = f"{ISAAC_NUCLEUS_DIR}/Samples/Scene_ParticleField/valiant_auto.usdz"
 
@@ -60,7 +60,6 @@ parser.add_argument(
     default=None,
     help="Output image height. Defaults to preserving the selected USD RenderProduct aspect ratio.",
 )
-parser.add_argument("--disable_fabric", action="store_true", help="Disable Fabric API and use USD instead.")
 parser.add_argument(
     "--renderer",
     type=str,
@@ -89,15 +88,10 @@ parser.add_argument(
     help="Directory to write comparison images. Defaults to ./output/ppisp_camera.",
 )
 add_launcher_args(parser)
-# Camera output is required, but the example does not need an interactive visualizer.
-parser.set_defaults(enable_cameras=True)
 args_cli = parser.parse_args()
 if args_cli.renderer == "newton_renderer":
     warnings.warn("--renderer newton_renderer is deprecated. Use --renderer newton_warp instead.", FutureWarning)
     args_cli.renderer = "newton_warp"
-# the Gaussian particle-field scene (and remote scene URLs) need Kit's USD plugins and asset resolver,
-# even with the Newton renderer, so always start Kit
-args_cli.require_kit = True
 if "://" not in args_cli.input_scene:
     args_cli.input_scene = os.path.abspath(os.path.expanduser(args_cli.input_scene))
     if not os.path.exists(args_cli.input_scene):
@@ -131,7 +125,6 @@ from isaaclab.utils import configclass, instantiate
 if TYPE_CHECKING:
     from pxr import Usd
 
-    from isaaclab.scene import InteractiveScene
     from isaaclab.sensors import Camera
 
 
@@ -144,6 +137,8 @@ class PpispCameraSceneCfg(InteractiveSceneCfg):
     input_scene = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Scene",
         spawn=sim_utils.UsdFileCfg(usd_path=""),
+        # Newton renders the Gaussians; USD copies give each env the camera prim the example poses.
+        cloning_contexts=("isaaclab_newton.cloner:NewtonReplicateContext", "isaaclab.cloner:UsdReplicateContext"),
     )
 
     anchor = RigidObjectCfg(
@@ -167,9 +162,8 @@ def make_sim_cfg() -> sim_utils.SimulationCfg:
 
     return sim_utils.SimulationCfg(
         dt=0.005,
-        device=args_cli.device,
-        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1),
-        use_fabric=not args_cli.disable_fabric,
+        # The cameras are created after the scene is cloned, so request the visual-only shapes (the Gaussians).
+        physics=NewtonCfg(solver_cfg=MJWarpSolverCfg(), num_substeps=1, load_visual_shapes=True),
     )
 
 
@@ -339,16 +333,9 @@ def make_ppisp_cfg(camera_prim: Usd.Prim, num_ppisp_bindings: int) -> PpispCfg:
     return ppisp_cfg
 
 
-def create_duplicated_env_scene() -> InteractiveScene:
-    """Create a production-style duplicated-env scene for tiled camera rendering."""
-    scene_cfg = PpispCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=args_cli.env_spacing)
-    scene_cfg.input_scene.spawn = sim_utils.UsdFileCfg(usd_path=args_cli.input_scene)
-    scene = instantiate(scene_cfg)
-    print(f"[INFO] Referenced input scene into {args_cli.num_envs} env(s).", flush=True)
-    return scene
-
-
-def make_camera(camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int, height: int) -> Camera:
+def make_camera(
+    sim: sim_utils.SimulationContext, camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int, height: int
+) -> Camera:
     """Create a baseline or PPISP camera sensor for the duplicated-env camera batch."""
     camera_cfg = CameraCfg(
         prim_path=camera_prim_path,
@@ -363,7 +350,7 @@ def make_camera(camera_prim_path: str, *, ppisp_cfg: PpispCfg | None, width: int
         exposure=ExposureCfg(mode="neutral" if ppisp_cfg is not None else "default"),
         renderer_cfg=NewtonWarpRendererCfg(),
     )
-    return instantiate(camera_cfg)
+    return instantiate(camera_cfg, sim)
 
 
 def save_images_grid(
@@ -514,13 +501,15 @@ def run_simulator(sim: sim_utils.SimulationContext, baseline_camera: Camera, ppi
 def main() -> None:
     """Main function."""
     sim_cfg = make_sim_cfg()
-    with launch_simulation(sim_cfg, args_cli):
-        # USD must load after Kit starts
+    scene_cfg = PpispCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=args_cli.env_spacing)
+    scene_cfg.input_scene.spawn = sim_utils.UsdFileCfg(usd_path=args_cli.input_scene)
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         from isaaclab_ppisp._demo_utils import find_ppisp_camera_bindings
 
         from pxr import Usd
 
-        source_stage = Usd.Stage.Open(args_cli.input_scene)
+        # Download a remote scene first: OpenUSD cannot open an https layer by itself.
+        source_stage = Usd.Stage.Open(retrieve_file_path(args_cli.input_scene))
         if source_stage is None:
             raise RuntimeError(f"Failed to open input scene: {args_cli.input_scene}")
         source_camera_prim_path, render_product_prim, ppisp_camera_prim = resolve_source_camera_binding(source_stage)
@@ -532,10 +521,11 @@ def main() -> None:
         sim = sim_utils.SimulationContext(sim_cfg)
         sim.set_camera_view(eye=[2.5, 2.5, 2.5], target=[0.0, 0.0, 0.0])
 
-        scene = create_duplicated_env_scene()
+        scene = instantiate(scene_cfg, sim)
+        print(f"[INFO] Referenced input scene into {args_cli.num_envs} env(s).", flush=True)
         bake_source_camera_pose_to_envs(source_stage, source_camera_prim_path)
-        baseline_camera = make_camera(camera_prim_path, ppisp_cfg=None, width=width, height=height)
-        ppisp_camera = make_camera(camera_prim_path, ppisp_cfg=ppisp_cfg, width=width, height=height)
+        baseline_camera = make_camera(sim, camera_prim_path, ppisp_cfg=None, width=width, height=height)
+        ppisp_camera = make_camera(sim, camera_prim_path, ppisp_cfg=ppisp_cfg, width=width, height=height)
         print(f"[INFO] Duplicated-env camera regex: {camera_prim_path}", flush=True)
         print(f"[INFO] Rendering {width}x{height} from source camera {source_camera_prim_path}.", flush=True)
 

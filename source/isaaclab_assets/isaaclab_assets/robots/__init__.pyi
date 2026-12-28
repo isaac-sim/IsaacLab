@@ -42,7 +42,6 @@ __all__ = [
     "MICRODUCK_BACKLASH_CFG",
     "MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG",
     "PICK_AND_PLACE_CFG",
-    "CRAZYFLIE_CFG",
     "RIDGEBACK_FRANKA_PANDA_CFG",
     "SAWYER_CFG",
     "SHADOW_HAND_CFG",
@@ -113,7 +112,6 @@ from .microduck import (
     MICRODUCK_ALLCOLLISIONS_BACKLASH_CFG,
 )
 from .pick_and_place import PICK_AND_PLACE_CFG
-from .quadcopter import CRAZYFLIE_CFG
 from .ridgeback_franka import RIDGEBACK_FRANKA_PANDA_CFG
 from .sawyer import SAWYER_CFG
 from .shadow_hand import SHADOW_HAND_CFG, SHADOW_HAND_NEWTON_CFG, SHADOW_HAND_PHYSX_CFG

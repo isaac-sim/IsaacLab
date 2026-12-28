@@ -30,12 +30,11 @@ STATUSES = {"experimental", "stable", "deprecated"}
 REQUIRED_SECTIONS = {"When To Use", "Workflow", "Validation", "Maintenance", "References"}
 
 NAME_RE = re.compile(r"^[a-z0-9-]{1,64}$")
-HEADING_RE = re.compile(r"^## (?P<title>.+?)\s*$", re.MULTILINE)
 LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\((?P<target>[^)]+)\)")
 BACKTICK_PATH_RE = re.compile(r"`(?P<path>(?:docs|source|scripts|skills|tools|\.github)/[^`\s]+)`")
 CROSS_SKILL_RE = re.compile(r"`(?P<name>isaaclab-[a-z0-9-]+)`")
 XML_TAG_RE = re.compile(r"<[^>]+>")
-WINDOWS_PATH_RE = re.compile(r"(?<!`)[A-Za-z0-9_.-]+\\[A-Za-z0-9_.-]+")
+WINDOWS_PATH_RE = re.compile(r"(?<!`)[A-Za-z0-9_.-]\\[A-Za-z0-9_.-]")
 SCENARIO_RE = re.compile(r"^#{2,3} (?P<title>Scenario\b.*)$", re.MULTILINE)
 GENERIC_NAME_PARTS = {"helper", "helpers", "utils", "tools"}
 
@@ -216,7 +215,7 @@ class Skill:
         if WINDOWS_PATH_RE.search(body):
             errors.append(f"{_display_path(self.path)}: use forward-slash paths, not Windows-style paths")
 
-        sections = {match.group("title") for match in HEADING_RE.finditer(body)}
+        sections = {line[3:].rstrip() for line in body.splitlines() if line.startswith("## ")}
         missing = sorted(REQUIRED_SECTIONS - sections)
         if missing:
             errors.append(f"{_display_path(self.path)}: missing required sections: {', '.join(missing)}")

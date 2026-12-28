@@ -16,7 +16,6 @@
 
 
 import argparse
-from types import SimpleNamespace
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -28,13 +27,12 @@ from isaaclab.utils import instantiate
 parser = argparse.ArgumentParser(description="Tutorial on spawning prims into the scene.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
 """Rest everything follows."""
 
-from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
+from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -99,19 +97,18 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
         dt=0.01,
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
     scene_cfg.world = AssetBaseCfg(prim_path="/World")
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([2.0, 0.0, 2.5], [-0.5, 0.0, 0.5])
         # Design scene
         design_scene()
-        _scene = instantiate(scene_cfg)
+        _scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

@@ -69,13 +69,15 @@ def string_to_slice(s: str):
     Returns:
         The slice object.
     """
-    # extract the content inside the slice()
-    match = re.fullmatch(r"slice\((.*),(.*),(.*)\)", s.strip())
-    if not match:
+    text = s.strip()
+    if not (text.startswith("slice(") and text.endswith(")")) or "\n" in text:
         raise ValueError(f"Invalid slice string format: {s}")
 
-    # extract start, stop, and step values
-    start_str, stop_str, step_str = (part.strip() for part in match.groups())
+    # Split at most three times so an extra field is detected without splitting the entire input.
+    parts = text[6:-1].split(",", 3)
+    if len(parts) != 3:
+        raise ValueError(f"Invalid slice string format: {s}")
+    start_str, stop_str, step_str = (part.strip() for part in parts)
 
     # convert 'None' to None and other strings to integers
     start = None if start_str == "None" else int(start_str)
@@ -266,6 +268,7 @@ def _resolve_matching_names_impl(
     list_of_strings: tuple[str, ...],
     preserve_order: bool,
     raise_when_no_match: bool,
+    paths: tuple[str, ...] | None,
 ) -> tuple[tuple[int, ...], tuple[str, ...], tuple[int, ...], bool]:
     """Cached implementation shared by :func:`resolve_matching_names` and :func:`resolve_matching_names_values`.
 
@@ -282,7 +285,9 @@ def _resolve_matching_names_impl(
     keys_match_found: list[list[str]] = [[] for _ in keys]
     for target_index, potential_match_string in enumerate(list_of_strings):
         for key_index, re_key in enumerate(keys):
-            if re.fullmatch(re_key, potential_match_string):
+            if re.fullmatch(re_key, potential_match_string) or (
+                paths is not None and "/" in re_key and re.fullmatch(re_key, paths[target_index])
+            ):
                 if target_strings_match_found[target_index] is not None:
                     raise ValueError(
                         f"Multiple matches for '{potential_match_string}':"
@@ -318,6 +323,7 @@ def resolve_matching_names(
     preserve_order: bool = False,
     *,
     raise_when_no_match: bool = True,
+    paths: Sequence[str] | None = None,
 ) -> tuple[list[int], list[str]]:
     """Match a list of query regular expressions against a list of strings and return the matched indices and names.
 
@@ -347,6 +353,8 @@ def resolve_matching_names(
         preserve_order: Whether to preserve the order of the query keys in the returned values. Defaults to False.
         raise_when_no_match: Whether to raise a ``ValueError`` when not all regular expressions are matched.
             Defaults to True. When False, returns empty lists instead of raising.
+        paths: Optional path per name. Patterns containing ``/`` also match these paths.
+            The returned strings are always the original names.
 
     Returns:
         A tuple of lists containing the matched indices and names.
@@ -356,8 +364,10 @@ def resolve_matching_names(
         ValueError: When not all regular expressions are matched and :attr:`raise_when_no_match` is True.
     """
     _keys = (keys,) if isinstance(keys, str) else tuple(keys)
+    if paths is not None and len(paths) != len(list_of_strings):
+        raise ValueError("Expected one path per name.")
     idx, names, _, all_matched = _resolve_matching_names_impl(
-        _keys, tuple(list_of_strings), preserve_order, raise_when_no_match
+        _keys, tuple(list_of_strings), preserve_order, raise_when_no_match, None if paths is None else tuple(paths)
     )
     if not all_matched:
         return [], []
@@ -417,7 +427,7 @@ def resolve_matching_names_values(
         raise TypeError(f"Input argument `data` should be a dictionary. Received: {data}")
     items = tuple(data.items())
     idx, names, key_idx, _ = _resolve_matching_names_impl(
-        tuple(key for key, _ in items), tuple(list_of_strings), preserve_order, strict
+        tuple(key for key, _ in items), tuple(list_of_strings), preserve_order, strict, None
     )
     values = [value for _, value in items]
     return list(idx), list(names), [values[i] for i in key_idx]

@@ -17,7 +17,6 @@ This script demonstrates how to create a rigid object and interact with it.
 
 
 import argparse
-from types import SimpleNamespace
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -29,7 +28,6 @@ from isaaclab.utils import instantiate
 parser = argparse.ArgumentParser(description="Tutorial on spawning and interacting with a rigid object.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -43,7 +41,7 @@ from isaaclab.assets import AssetBaseCfg, RigidObject, RigidObjectCfg
 from isaaclab.sim import SimulationContext
 
 
-def design_scene():
+def design_scene(sim: SimulationContext):
     """Designs the scene."""
     # Ground-plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -71,7 +69,7 @@ def design_scene():
         ),
         init_state=RigidObjectCfg.InitialStateCfg(),
     )
-    cone_object = RigidObject(cfg=cone_cfg)
+    cone_object = RigidObject(cfg=cone_cfg, sim=sim)
 
     # return the scene information
     scene_entities = {"cone": cone_object}
@@ -129,20 +127,19 @@ def main():
     # Configure the simulation
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
     scene_cfg.world = AssetBaseCfg(prim_path="/World")
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view(eye=[1.5, 0.0, 1.0], target=[0.0, 0.0, 0.0])
         # Design scene
-        scene_entities, scene_origins = design_scene()
+        scene_entities, scene_origins = design_scene(sim)
         scene_origins = torch.tensor(scene_origins, device=sim.device)
-        _scene = instantiate(scene_cfg)
+        _scene = instantiate(scene_cfg, sim)
         # Play the simulator
         sim.reset()
         # Now we are ready!

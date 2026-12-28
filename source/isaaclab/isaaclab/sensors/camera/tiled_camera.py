@@ -16,9 +16,13 @@
 from __future__ import annotations
 
 import warnings
+from typing import TYPE_CHECKING
 
 from .camera import Camera
 from .tiled_camera_cfg import TiledCameraCfg
+
+if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
 
 
 class TiledCamera(Camera):
@@ -29,7 +33,7 @@ class TiledCamera(Camera):
         optimizations via the same renderer interface.
     """
 
-    def __init__(self, cfg: TiledCameraCfg):
+    def __init__(self, cfg: TiledCameraCfg, sim: SimulationContext):
         warnings.warn(
             "TiledCamera is deprecated and will be removed in a future release. "
             "Use Camera directly — it now includes TiledCamera's vectorized rendering "
@@ -37,4 +41,4 @@ class TiledCamera(Camera):
             DeprecationWarning,
             stacklevel=2,
         )
-        super().__init__(cfg)
+        super().__init__(cfg, sim)

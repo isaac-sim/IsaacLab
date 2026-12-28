@@ -154,7 +154,7 @@ def _resolve_checkpoint(args_cli: argparse.Namespace, env_cfg: Any) -> str | Non
     """Resolve the checkpoint to export, or None when no published checkpoint exists."""
     task_name = normalize_task_name(args_cli.task)
     if args_cli.checkpoint == "pretrained":
-        return resolve_published_checkpoint("sb3", args_cli.task, env_cfg)
+        return resolve_published_checkpoint("sb3", args_cli.task, env_cfg, args_cli.agent)
     log_root_path = os.path.abspath(os.path.join("logs", "sb3", task_name))
     if args_cli.checkpoint in CHECKPOINT_SELECTORS:
         return resolve_checkpoint_selector(

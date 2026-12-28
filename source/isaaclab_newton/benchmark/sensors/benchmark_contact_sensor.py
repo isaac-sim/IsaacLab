@@ -37,7 +37,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument("--decimation", type=parse_positive_int, default=4, help="Physics steps per timed sensor cadence.")
 parser.add_argument(
@@ -54,15 +53,13 @@ from isaaclab.scene import InteractiveScene
 
 def main():
     sim_dt = 1.0 / 120.0
-    sim_cfg = sim_utils.SimulationCfg(
-        dt=sim_dt, device=args_cli.device, physics=create_microbenchmark_physics_cfg(args_cli.physics_variant)
-    )
-    with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
+    sim_cfg = sim_utils.SimulationCfg(dt=sim_dt, physics=create_microbenchmark_physics_cfg(args_cli.physics_variant))
+    with sim_utils.build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = create_contact_sensor_scene_cfg(
             history_length=args_cli.history_length,
             num_envs=args_cli.num_envs,
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 
@@ -86,7 +83,7 @@ def main():
             warmup_steps=args_cli.warmup_steps,
             decimation=args_cli.decimation,
             expected_contacts=args_cli.num_envs,
-            step=lambda: sim.step(render=False),
+            step=lambda: sim.step(visualize=False),
             update=lambda: sensor.update(sim_dt),
             read=lambda: getattr(sensor, "data"),
             count_contacts=lambda: int((sensor.data.net_normal_forces_w.torch.norm(dim=-1) > 0.1).sum().item()),

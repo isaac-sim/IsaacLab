@@ -20,6 +20,7 @@ from isaaclab_ov.renderers import (  # noqa: E402
     OVRTXRendererCfg,
     RtxMinimalShadingMode,
     RtxRenderMode,
+    RtxRenderSettingsCfg,
 )
 from isaaclab_ov.renderers.ovrtx_usd import (  # noqa: E402
     build_render_product_as_string,
@@ -31,7 +32,7 @@ from isaaclab_ov.stage import export_stage_to_string  # noqa: E402
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdRender  # noqa: E402
 
-from isaaclab.renderers.camera_render_spec import CameraRenderSpec  # noqa: E402
+from isaaclab.renderers.sensor_render_spec import SensorRenderSpec  # noqa: E402
 from isaaclab.sensors.camera import CameraCfg  # noqa: E402
 from isaaclab.utils.tensor_processors import TensorProcessorCfg  # noqa: E402
 
@@ -41,15 +42,16 @@ def camera_spec():
     cfg = CameraCfg(
         prim_path="/World/envs/env_.*/Robot/head_cam",
         spawn=None,
+        renderer_cfg=OVRTXRendererCfg(),
         width=16,
         height=8,
         data_types=["rgb"],
     )
-    return CameraRenderSpec(
+    return SensorRenderSpec(
         cfg=cfg,
         device="cpu",
         num_instances=4,
-        camera_prim_paths=tuple(f"/World/envs/env_{i}/Robot/head_cam" for i in range(4)),
+        prim_paths=tuple(f"/World/envs/env_{i}/Robot/head_cam" for i in range(4)),
         view_count=4,
     )
 
@@ -63,7 +65,7 @@ def render_data(camera_spec):
         products=[
             SimpleNamespace(
                 path="/RenderCamera_0/RenderProduct",
-                camera_paths=list(camera_spec.camera_prim_paths),
+                camera_paths=list(camera_spec.prim_paths),
                 num_cols=2,
                 num_rows=2,
             )
@@ -77,7 +79,7 @@ def _make_render_data(camera_spec, max_envs_per_render_product):
     from isaaclab_ov.renderers.ovrtx_renderer import OVRTXCameraRenderData
 
     return OVRTXCameraRenderData(
-        camera_spec, "RenderCamera_0", list(camera_spec.camera_prim_paths), max_envs_per_render_product
+        camera_spec, "RenderCamera_0", list(camera_spec.prim_paths), max_envs_per_render_product
     )
 
 
@@ -127,6 +129,19 @@ def test_render_product_default_background_is_dome_light(camera_spec, render_dat
     assert "omni:rtx:background:source:color" not in render_scope
     assert 'token omni:rtx:rendermode = "RealTimePathTracing"' in render_scope
     assert "omni:rtx:minimal:" not in render_scope
+
+
+def test_data_outputs_skip_color_shading_unless_path_tracing_is_requested(camera_spec, render_data):
+    camera_spec.cfg.data_types = ["depth", "normals", "albedo", "semantic_segmentation", "motion_vectors"]
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    assert 'token omni:rtx:rendermode = "MinimalRendering"' in usd
+    assert "int omni:rtx:minimal:mode = 0" in usd
+    assert camera_spec.cfg.render_settings.render_mode is None
+
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.REAL_TIME_PATH_TRACING)
+    usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
+    assert 'token omni:rtx:rendermode = "RealTimePathTracing"' in usd
+    assert "omni:rtx:minimal:" not in usd
 
 
 def test_render_product_solid_background_color(camera_spec, render_data):
@@ -193,8 +208,8 @@ def test_render_products_author_one_tiled_image_per_environment_range(camera_spe
     sensor.
     """
     paths = [f"/World/envs/env_{i}/Robot/head_cam" for i in range(5)]
-    camera_spec = CameraRenderSpec(camera_spec.cfg, "cpu", 5, tuple(paths), 5)
-    camera_spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
+    camera_spec = SensorRenderSpec(camera_spec.cfg, "cpu", 5, tuple(paths), 5)
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(quality=0)
     stage = _open_layer(
         build_render_product_as_string(camera_spec, _make_render_data(camera_spec, max_envs), device_id=0)
     )
@@ -214,11 +229,11 @@ def test_split_render_data_rejects_incomplete_camera_paths(camera_spec):
     """A sensor with only the prototype camera path cannot be split, because a split needs one camera path per
     environment.
     """
-    spec = CameraRenderSpec(
+    spec = SensorRenderSpec(
         cfg=camera_spec.cfg,
         device="cpu",
         num_instances=2,
-        camera_prim_paths=camera_spec.camera_prim_paths[:1],
+        prim_paths=camera_spec.prim_paths[:1],
         view_count=2,
     )
     with pytest.raises(ValueError, match="needs a camera prim in each environment"):
@@ -304,18 +319,12 @@ def test_ovrtx_rejects_missing_or_unsupported_outputs(data_types):
             RtxMinimalShadingMode.FULL_MDL,
             "does not support 'rgb_hdr'",
         ),
-        (["rgb"], "Unknown", RtxMinimalShadingMode.FULL_MDL, "Unsupported render mode"),
-        (["depth"], RtxRenderMode.MINIMAL, "no_color", "Minimal shading mode must be"),
-        (["rgb"], RtxRenderMode.MINIMAL, 0, "Unsupported Minimal shading mode"),
     ],
 )
 def test_ovrtx_rejects_incompatible_mode_outputs(camera_spec, render_data, data_types, mode, level, message):
     """Invalid mode/output requests fail at product creation rather than silently selecting a mode."""
     camera_spec.cfg.data_types = data_types
-    camera_spec.cfg.render_settings = {
-        "omni:rtx:rendermode": ("Token", mode),
-        "omni:rtx:minimal:mode": ("Int", level),
-    }
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(render_mode=mode, shading_mode=level)
     with pytest.raises(ValueError, match=message):
         build_render_product_as_string(camera_spec, render_data, device_id=0)
 
@@ -341,8 +350,9 @@ def test_ovrtx_simple_shading_alone_uses_ldr_color(
         ("/RenderCamera_0/Vars/LdrColor", "LdrColor", "LdrColor")
     ]
     camera_spec.cfg.data_types = [data_type]
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
-    OVRTXRendererCfg.apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(
+        render_mode=RtxRenderMode.REAL_TIME_PATH_TRACING, shading_mode=shading_mode
+    )
     usd = build_render_product_as_string(camera_spec, render_data, device_id=0, enable_shadows=enable_shadows)
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(usd)
@@ -636,7 +646,7 @@ def test_export_stage_preserves_authored_scene(settings_path):
     ("data_types", "shading_mode", "native_mode"),
     [
         (["rgb"], RtxMinimalShadingMode.DIFFUSE_MDL, 2),
-        (["depth"], None, 3),
+        (["depth"], None, 0),
         (["rgb", "simple_shading_diffuse_mdl"], RtxMinimalShadingMode.FULL_MDL, 2),
     ],
 )
@@ -646,17 +656,21 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
     """Ordinary outputs retain settings, shortcuts override shading, and another product stays isolated."""
     camera_spec.cfg.data_types = data_types
     renderer_before = camera_spec.cfg.renderer_cfg.to_dict()
-    camera_spec.cfg.render_settings = {"omni:rtx:quality": ("Int", 0)}
-    if shading_mode is not None:
-        OVRTXRendererCfg.apply_minimal_shading_mode(camera_spec.cfg, shading_mode)
-    assert "omni:rtx:rendermode" not in camera_spec.cfg.render_settings
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(
+        render_mode=RtxRenderMode.MINIMAL,
+        shading_mode=shading_mode,
+        quality=0,
+        enable_reflections=False,
+        max_reflection_bounces=2,
+        samples_per_pixel=4,
+        constant_color=(0.5, 0.5, 0.5),
+    )
     assert camera_spec.cfg.renderer_cfg.to_dict() == renderer_before
     minimal = build_render_product_as_string(camera_spec, render_data, device_id=0)
     camera_spec.cfg.data_types = ["rgb"]
     render_data.render_scope_name = "ColorCamera"
     render_data.products[0].path = "/ColorCamera/RenderProduct"
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.REAL_TIME_PATH_TRACING)
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.REAL_TIME_PATH_TRACING)
     color = build_render_product_as_string(camera_spec, render_data, device_id=0)
     stage = Usd.Stage.CreateInMemory()
     layers = []
@@ -669,44 +683,56 @@ def test_explicit_minimal_is_independent_of_outputs_and_other_products(
     assert product.GetAttribute("omni:rtx:rendermode").Get() == "MinimalRendering"
     assert product.GetAttribute("omni:rtx:minimal:mode").Get() == native_mode
     assert product.GetAttribute("omni:rtx:quality").Get() == 0
+    assert product.GetAttribute("omni:rtx:rtpt:spp").Get() == 4
+    assert product.GetAttribute("omni:rtx:rt:reflections:enabled").Get() is False
+    assert product.GetAttribute("omni:rtx:rt:reflections:maxBounces").Get() == 2
+    assert tuple(product.GetAttribute("omni:rtx:minimal:constantColor").Get()) == (0.5, 0.5, 0.5)
     color_product = stage.GetPrimAtPath("/ColorCamera/RenderProduct")
     assert color_product.GetAttribute("omni:rtx:rendermode").Get() == "RealTimePathTracing"
     assert not color_product.HasAttribute("omni:rtx:minimal:mode")
 
 
-@pytest.mark.parametrize(
-    ("helper", "value"),
-    [
-        (OVRTXRendererCfg.apply_render_mode, "Minimal"),
-        (OVRTXRendererCfg.apply_minimal_shading_mode, 2),
-    ],
-)
-def test_mode_helpers_require_enum_members(camera_spec, helper, value):
-    """Typed helpers reject raw inputs before modifying camera settings."""
-    before = camera_spec.cfg.render_settings.copy()
-    with pytest.raises(ValueError, match="must be a"):
-        helper(camera_spec.cfg, value)
-    assert camera_spec.cfg.render_settings == before
+def test_camera_settings_round_trip_and_partial_update(camera_spec):
+    settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL, shading_mode=RtxMinimalShadingMode.DIFFUSE_MDL)
+    camera_spec.cfg.from_dict({"render_settings": settings.to_dict()})
+    assert camera_spec.cfg.render_settings == settings
+    camera_spec.cfg.from_dict({"render_settings": {"quality": 0}})
+    assert camera_spec.cfg.render_settings == settings.replace(quality=0)
+
+
+@pytest.mark.parametrize("setting", [("Int", 100), ["Int", 100]])
+def test_legacy_camera_settings_at_launch(camera_spec, setting):
+    from isaaclab.app.sim_launcher import validate_launch
+
+    camera = camera_spec.cfg
+    camera.render_settings = {"omni:rtx:rtpt:spp": setting}
+    with pytest.warns(DeprecationWarning, match="RtxRenderSettingsCfg"):
+        preview = validate_launch(camera)
+    assert next(cfg for cfg in preview if isinstance(cfg, CameraCfg)).render_settings.samples_per_pixel == 100
+    assert camera.render_settings == {"omni:rtx:rtpt:spp": setting}
 
 
 @pytest.mark.parametrize(
     ("name", "setting", "message"),
     [
+        ("omni:rtx:rtpt:spp", "[Int,100]", "requires USD type 'Int'"),
         ("omni:rtx:rendermode", ("String", "Minimal"), "requires USD type 'Token'"),
         ("omni:rtx:minimal:mode", ("Float", 2), "requires USD type 'Int'"),
     ],
 )
 def test_raw_mode_settings_require_native_usd_types(camera_spec, render_data, name, setting, message):
-    camera_spec.cfg.render_settings[name] = setting
-    with pytest.raises(ValueError, match=message):
+    camera_spec.cfg.render_settings = {name: setting}
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match=message):
         build_render_product_as_string(camera_spec, render_data, device_id=0)
+    with pytest.raises(ValueError, match="Use .* for"):
+        RtxRenderSettingsCfg(attributes={name: setting}).validate_config()
 
 
 def test_explicit_minimal_rejects_implicit_isp_hdr(camera_spec, render_data):
     """Minimal mode rejects HDR when the renderer must supply it to an ISP processor."""
     camera_spec.cfg.data_types = ["rgb_hdr"]
     camera_spec.cfg.tensor_processors = [TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["rgb"])]
-    OVRTXRendererCfg.apply_render_mode(camera_spec.cfg, RtxRenderMode.MINIMAL)
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL)
     with pytest.raises(ValueError, match="ISP, which requires HDR"):
         build_render_product_as_string(camera_spec, render_data, device_id=0)
 
@@ -717,7 +743,7 @@ def test_explicit_minimal_allows_processor_produced_hdr(camera_spec, render_data
         TensorProcessorCfg(inputs=["rgb"], outputs=["rgb_hdr"]),
         TensorProcessorCfg(inputs=["rgb_hdr"], outputs=["processed_rgb"]),
     ]
-    camera_spec.cfg.render_settings["omni:rtx:rendermode"] = ("Token", RtxRenderMode.MINIMAL.value)
+    camera_spec.cfg.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL)
     usd = build_render_product_as_string(camera_spec, render_data, device_id=0)
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(usd)

@@ -19,7 +19,7 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.hydra import resolve_presets
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry, parse_env_cfg
 
-pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.kitless]
+pytestmark = pytest.mark.isaacsim_ci
 
 
 def test_newton_cartpole_env_determinism():
@@ -130,8 +130,6 @@ def _obtain_transition_tuples(
             if hasattr(e, "obj") and hasattr(e.obj, "_is_closed"):
                 e.obj.close()
         pytest.fail(f"Failed to set-up the environment for task {task_name}. Error: {e}")
-
-    env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
 
     obs, _ = env.reset()
     with torch.inference_mode():

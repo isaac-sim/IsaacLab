@@ -21,7 +21,7 @@ environment runtimes, and sensors. They are not limited to the ``isaaclab_contri
    ray
    visuo_tactile_sensor
    foveated_camera
-   rlinf_vla_posttraining
+   rl_post_training
    /source/features/imitation-learning/index
 
 The Warp environments guide documents the deprecated ``--frontend warp`` workflow;
@@ -65,19 +65,14 @@ The following features are currently available in ``isaaclab_contrib``:
      - GPU-accelerated simulation of vision-based tactile sensors with elastomer deformation,
        RGB tactile images, and per-taxel force fields.
      - :doc:`visuo_tactile_sensor`
-   * - **RL Post-Training for VLA Models** (RLinf)
-     - Reinforcement learning fine-tuning of Vision-Language-Action models (e.g., GR00T, OpenVLA)
-       using RLinf's scalable PPO / Actor-Critic / SAC infrastructure.
-     - :doc:`rlinf_vla_posttraining`
-   * - **Multirotor Systems**
-     - Full simulation support for multirotor aerial vehicles (quadcopters, hexacopters, octocopters),
-       including the :class:`~isaaclab_contrib.assets.Multirotor` asset, :class:`~isaaclab_contrib.actuators.Thruster`
-       actuator with asymmetric motor dynamics, and :class:`~isaaclab_contrib.mdp.actions.ThrustAction` MDP terms.
-     - API reference: :mod:`~isaaclab_contrib.assets`, :mod:`~isaaclab_contrib.actuators`, :mod:`~isaaclab_contrib.mdp`
-   * - **Geometric Controllers**
-     - Geometric controllers for multirotor attitude, velocity, acceleration, and position tracking
-       on SO(3) (Lee et al.). Suitable for both trajectory following and RL baselines.
-     - API reference: :mod:`~isaaclab_contrib.controllers`
+   * - **RL Post-Training**
+     - Improve pretrained robot policies, such as GR00T, using reinforcement learning in simulation.
+       Start with Isaac RL Post-Training (RLPT), or use RLinf as an alternative workflow.
+     - :doc:`rl_post_training`
+   * - **Trail Terrains**
+     - Procedurally generated mountain-bike trails for the terrain generator, with a curriculum over trail
+       features and semantic vertex colors.
+     - :doc:`/source/concepts/trail_terrains`
 
 Contributing
 ------------

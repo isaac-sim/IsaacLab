@@ -194,12 +194,6 @@ def _create_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--task_name", help="Task family name for the generated task.")
     parser.add_argument("--robot_name", help="Robot/config name for the generated task.")
     parser.add_argument(
-        "--include_ui_extension",
-        action="store_true",
-        default=None,
-        help="Include an Isaac Sim UI extension in an external project.",
-    )
-    parser.add_argument(
         "--workflow",
         action="append",
         choices=tuple(_NON_INTERACTIVE_WORKFLOWS),
@@ -299,23 +293,11 @@ def _collect_interactive_specification(lab_module: object, is_lab_pip_installed:
         else:
             task_name = "balance"
             robot_name = "cartpole"
-        include_ui_extension = (
-            cli_handler.input_select(
-                "Include Isaac Sim UI extension:",
-                choices=["No", "Yes"],
-                default="No",
-                long_instruction=(
-                    "Choose Yes only if this project needs an extension loaded through the Isaac Sim Extension Manager."
-                ),
-            ).lower()
-            == "yes"
-        )
     else:
         authors = []
         initial_content = "cartpole"
         task_name = project_name
         robot_name = "cartpole"
-        include_ui_extension = False
 
     workflow = []
     rl_library_algorithms = []
@@ -382,7 +364,6 @@ def _collect_interactive_specification(lab_module: object, is_lab_pip_installed:
         "isaaclab_source_path": ROOT_DIR if not is_lab_pip_installed else None,
         "task_name": task_name,
         "robot_name": robot_name,
-        "include_ui_extension": include_ui_extension,
         "workflows": workflow,
         "rl_libraries": rl_library_algorithms,
     }
@@ -413,7 +394,6 @@ def _collect_non_interactive_specification(
             parser.error("at least one non-empty --author is required for an external project")
         authors = [author.strip() for author in args.author]
         initial_content = args.initial_content or "cartpole"
-        include_ui_extension = bool(args.include_ui_extension)
         task_name = args.task_name or "balance"
         robot_name = args.robot_name or "cartpole"
     else:
@@ -424,7 +404,6 @@ def _collect_non_interactive_specification(
                 ("--author", args.author),
                 ("--initial_content", args.initial_content),
                 ("--task_name", args.task_name),
-                ("--include_ui_extension", args.include_ui_extension),
             )
             if value is not None
         ]
@@ -432,7 +411,6 @@ def _collect_non_interactive_specification(
             parser.error(f"{'/'.join(invalid_external_options)} only applies to external projects")
         authors = []
         initial_content = "cartpole"
-        include_ui_extension = False
         task_name = args.name
         robot_name = args.robot_name or "cartpole"
 
@@ -523,7 +501,6 @@ def _collect_non_interactive_specification(
         "isaaclab_source_path": ROOT_DIR if not is_lab_pip_installed else None,
         "task_name": task_name,
         "robot_name": robot_name,
-        "include_ui_extension": include_ui_extension,
         "workflows": workflows,
         "rl_libraries": rl_libraries,
     }

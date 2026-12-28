@@ -106,7 +106,6 @@ def _parse_args(argv: list[str]):
     from isaaclab_tasks.utils import setup_preset_cli
 
     add_common_train_args = common.add_common_train_args
-    enable_cameras_for_video = common.enable_cameras_for_video
 
     parser = argparse.ArgumentParser(description="Benchmark RL training with Stable-Baselines3.")
     add_common_train_args(
@@ -167,7 +166,6 @@ def _parse_args(argv: list[str]):
     add_launcher_args(parser)
 
     args_cli, remaining_args = setup_preset_cli(parser, argv)
-    enable_cameras_for_video(args_cli)
     sys.argv = [sys.argv[0]] + remaining_args
 
     return args_cli, remaining_args
@@ -203,6 +201,7 @@ def run(argv: list[str]) -> BenchmarkResult:
     )
     from isaaclab.benchmark.metrics import RL_LIBRARY_DESCRIPTORS, parse_tf_logs
     from isaaclab.benchmark.schema import StartupTime
+    from isaaclab.utils.seed import configure_seed
 
     from isaaclab_rl.entrypoints.backends import cli_args_sb3 as cli_args
     from isaaclab_rl.sb3 import Sb3VecEnvWrapper, process_sb3_cfg
@@ -260,7 +259,6 @@ def run(argv: list[str]) -> BenchmarkResult:
                 formatter_type=formatter_types,
                 output_path=args_cli.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_training_{args_cli.task}",
                 workflow_metadata={
                     "metadata": [
@@ -323,6 +321,8 @@ def run(argv: list[str]) -> BenchmarkResult:
 
             if args_cli.checkpoint is not None:
                 agent = agent.load(args_cli.checkpoint, env, print_system_info=True)
+            if args_cli.deterministic:
+                configure_seed(env_cfg.seed, torch_deterministic=True)
 
             BenchmarkCallback = _build_benchmark_callback_class()
             cb = BenchmarkCallback()
@@ -433,7 +433,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 video_path=video_path,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
             benchmark.add_measurement("train", success_measurements(success_tracker))
 
             output_paths = benchmark.finalize()

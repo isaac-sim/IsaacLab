@@ -3,6 +3,171 @@ Changelog
 
 .. towncrier release notes start
 
+22.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Kit backend. ``isaaclab_isaacsim`` remains an empty package with no runtime
+  dependencies. Use ``isaaclab_ov`` (OVPhysX) or ``isaaclab_newton`` for physics and OVRTX for rendering.
+  The following modules and APIs were removed.
+
+  * ``isaaclab_isaacsim.physics``: ``PhysxManager``, ``IsaacEvents``, ``PhysxCfg`` and ``PhysxBackendCfg``.
+  * ``isaaclab_isaacsim.assets``: the PhysX ``Articulation``, ``RigidObject``, ``RigidObjectCollection``,
+    ``DeformableObject`` and ``SurfaceGripper``, with their data and configuration classes.
+  * ``isaaclab_isaacsim.sensors``: the PhysX ``ContactSensor``, ``FrameTransformer``, ``Imu``,
+    ``JointWrenchSensor``, ``Pva``, ``RayCaster``, ``RayCasterCamera``, ``MultiMeshRayCaster`` and
+    ``MultiMeshRayCasterCamera``.
+  * ``isaaclab_isaacsim.cloner``: ``PhysxReplicateContext`` and ``physx_replicate``.
+  * ``isaaclab_isaacsim.envs.mdp``: the PhysX randomization events.
+  * ``isaaclab_isaacsim.sim.views``: ``FabricFrameView``; ``isaaclab_isaacsim.sim.usd_export``: ``UsdExporter``.
+  * ``isaaclab_isaacsim.renderers``: ``IsaacRtxRendererGlobalSettingsCfg``, the Isaac RTX settings helpers,
+    ``FabricBackend`` and ``FabricBackendCfg``.
+  * ``isaaclab_isaacsim.app``: ``KitLauncher``, ``KitStageBackend`` and ``KitStageBackendCfg``.
+  * ``isaaclab_isaacsim.benchmark`` and the PhysX asset and sensor benchmarks.
+  * The deprecated ``isaaclab_physx`` alias package.
+
+
+21.0.3 (2026-12-18)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed the disabled Kit startup implementation and its headless and rendering experience files.
+  For direct launches or derived experiences that use ``isaaclab.python.headless.kit``,
+  ``isaaclab.python.headless.rendering.kit`` or ``isaaclab.python.rendering.kit``, stay on Isaac Lab 3.1.
+  The launcher still accepts ``--experience`` and ``--kit_args``. Use Newton or OvPhysX for standalone simulation.
+* Removed the sensor benchmark scripts that required Kit startup. Run
+  ``isaaclab microbenchmark --component <sensor> physics=ovphysx`` or select a Newton variant instead.
+  Drop the Kit-only ``--disable_graph`` and ``--disable_recorded_launch`` flags.
+
+
+21.0.2 (2026-12-16)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :class:`~isaaclab_isaacsim.assets.SurfaceGripper` to reject the Newton-only
+  :attr:`~isaaclab.assets.SurfaceGripperCfg.pad_force_limit`, like the other Newton pad settings.
+
+
+21.0.1 (2026-12-15)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Connected PhysX initialization to the running Kit settings service when Isaac Sim is launched
+  manually, preventing CPU tensor buffers from being used in CUDA simulations.
+
+
+21.0.0 (2026-12-12)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :meth:`~isaaclab_isaacsim.assets.Articulation.invalidate_state_mask` and
+  :meth:`~isaaclab_isaacsim.assets.RigidObject.invalidate_state_mask`.
+
+Changed
+^^^^^^^
+
+* **Breaking:** Disabled Kit startup through :class:`~isaaclab_isaacsim.app.KitLauncher`, including launches requested
+  through :func:`~isaaclab.app.launch_simulation`. The CLI still accepts Kit options. Use Newton or OVPhysX for
+  standalone simulation, or stay on Isaac Lab 3.1 for workflows that require Kit.
+
+
+20.0.0 (2026-12-11)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added scene collision-group compilation before native PhysX replication, composing authored USD
+  groups with environment isolation and preserving explicit filtered pairs. A scene collision filter,
+  or authored groups combined with environment isolation, makes PhysX parse every environment from USD
+  instead of replicating natively, and logs a warning.
+
+Changed
+^^^^^^^
+
+* Changed the PhysX manager to register Isaac events through
+  :meth:`~isaaclab.physics.PhysicsManager.register_callback`, so those registrations also end with their owner, and
+  to store the exception of every subscribed callback, which the carb event bus would otherwise swallow.
+* **Breaking:** Changed the Isaac Sim assets and sensors to take the simulation they belong to as a required
+  constructor argument, ``Articulation(cfg, sim)``. :class:`~isaaclab_isaacsim.assets.SurfaceGripper` takes it
+  positionally instead of as an optional keyword.
+
+Removed
+^^^^^^^
+
+* Removed the windowed Kit app from :class:`~isaaclab_isaacsim.app.KitLauncher`: Kit always starts headless, and the
+  ``--livestream`` option and the ``HEADLESS``, ``LIVESTREAM`` and ``PUBLIC_IP`` environment variables are removed.
+* Removed animation recording, which needed the windowed Kit app: the ``--anim_recording_enabled``,
+  ``--anim_recording_start_time`` and ``--anim_recording_stop_time`` launcher options and the PhysX
+  ``AnimationRecorder``.
+* Removed ``isaaclab_isaacsim.renderers.visual_material``, whose Fabric material writer only the Kit visualizer used.
+* Removed ``isaaclab_isaacsim.renderers.kit_viewport_utils``, which only the Kit visualizer used.
+* Removed ``wait_for_stage_load`` from ``isaaclab_isaacsim.renderers.isaac_rtx_renderer_utils``. Only the removed
+  Kit stage-load wait of ``teleop_replay_agent.py`` called it.
+
+Fixed
+^^^^^
+
+* Removed the obsolete headless-video render callback and its frame cache; Kit viewport capture owns its app updates.
+* Fixed removed articulations staying alive in a reference cycle with their actuator control.
+
+
+19.0.0 (2026-12-10)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Changed :meth:`~isaaclab_isaacsim.app.KitLauncher.add_launcher_args` to add only the Kit options
+  (``--livestream``, ``--experience``, ``--kit_args`` and the animation recording options). Use
+  :func:`isaaclab.app.add_launcher_args`, which adds these and the device, logging, reproducibility and
+  visualizer options.
+* Changed the Kit launcher to use ``cuda:0`` when neither ``--device`` nor a simulation configuration selects a device.
+
+Removed
+^^^^^^^
+
+* Removed the Kit XR launch mode: the ``--xr`` launcher option, the ``XR`` environment variable and the
+  ``isaaclab.python.xr.openxr`` experience files. Use ``--ovxr`` on the teleoperation commands. Setting ``XR``
+  now logs a warning.
+
+
+18.0.1 (2026-12-09)
+~~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_isaacsim.app.KitLauncher` leaving temporary rewritten USD layers behind when Kit
+  terminates the process on close.
+
+
+18.0.0 (2026-12-08)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Set Isaac Sim PhysX explicitly in the contact sensor, frame transformer, IMU/PVA and ray caster benchmarks,
+  which relied on the previous default physics.
+
+Removed
+^^^^^^^
+
+* Removed ``isaaclab_isaacsim.sim.schemas`` and ``isaaclab_isaacsim.sim.spawners``. Import the PhysX schema and
+  material configurations from :mod:`isaaclab_ov.sim.schemas` and :mod:`isaaclab_ov.sim.spawners.materials`.
+
+
 17.0.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~~
 

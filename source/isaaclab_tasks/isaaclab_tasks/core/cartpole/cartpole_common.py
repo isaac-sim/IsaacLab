@@ -5,12 +5,10 @@
 
 """Configurations shared by the direct and manager-based cartpole environments."""
 
-from isaaclab_isaacsim.physics import PhysxCfg
-from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, MJWarpSolverCfg, NewtonCfg, SteelSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass
 
@@ -30,9 +28,7 @@ LIGHT_ORIENTATION: tuple[float, float, float, float] = (
 class CartpolePhysicsCfg(PresetCfg):
     """Physics backend presets for the cartpole environments."""
 
-    isaacsim_physx: PhysxCfg = PhysxCfg()
     ovphysx: OvPhysxCfg = OvPhysxCfg()
-    physx: PhysxAutoCfg = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
     newton_mjwarp: NewtonCfg = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=5,
@@ -51,7 +47,7 @@ class CartpolePhysicsCfg(PresetCfg):
         ),
     )
     newton_kamino: NewtonCfg = NewtonCfg(
-        solver_cfg=KaminoPADMMSolverCfg(sparse_jacobian=True),
+        solver_cfg=KaminoSCCSolverCfg(sparse_jacobian=False),
         debug_mode=False,
         use_cuda_graph=True,
     )

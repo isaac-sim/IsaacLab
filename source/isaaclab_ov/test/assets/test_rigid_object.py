@@ -27,20 +27,20 @@ import pytest
 import torch
 import warp as wp
 
-from pxr import UsdPhysics
+from pxr import UsdGeom, UsdPhysics
 
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
-from isaaclab_isaacsim.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: E402
 from isaaclab_ov import tensor_types as TT  # noqa: E402
 from isaaclab_ov.assets import RigidObject, RigidObjectCollection  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
+from isaaclab_ov.sim.spawners.materials import PhysxRigidBodyMaterialCfg  # noqa: E402
 
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab import cloner  # noqa: E402
 from isaaclab.assets import AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg  # noqa: E402
-from isaaclab.scene import InteractiveScene, InteractiveSceneCfg  # noqa: E402
+from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg  # noqa: E402
 from isaaclab.sim import SimulationCfg, SimulationContext, build_simulation_context  # noqa: E402
 from isaaclab.test.utils import DeviceScope, test_devices  # noqa: E402
 from isaaclab.utils import configclass  # noqa: E402
@@ -52,7 +52,7 @@ _NUM_CUBES = 2
 _NUM_ENVS, _NUM_BODIES = 2, 3
 
 
-def _spawn_cubes(name: str, y_offset: float, **rigid_props) -> RigidObject:
+def _spawn_cubes(sim: SimulationContext, name: str, y_offset: float, **rigid_props) -> RigidObject:
     """Author one pair of local cuboids."""
     for index in range(_NUM_CUBES):
         sim_utils.create_prim(f"/World/{name}/Env_{index}", "Xform", translation=(2.0 * index, y_offset, 0.0))
@@ -66,11 +66,12 @@ def _spawn_cubes(name: str, y_offset: float, **rigid_props) -> RigidObject:
                 collision_props=sim_utils.CollisionPropertiesCfg(),
             ),
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
-        )
+        ),
+        sim,
     )
 
 
-def _spawn_static_colliders() -> RigidObject:
+def _spawn_static_colliders(sim: SimulationContext) -> RigidObject:
     """Author a collider without a rigid body at the rigid-object path."""
     for index in range(_NUM_CUBES):
         sim_utils.create_prim(f"/World/Env_{index}", "Xform", translation=(2.0 * index, 0.0, 0.0))
@@ -79,11 +80,14 @@ def _spawn_static_colliders() -> RigidObject:
             prim_path="/World/Env_[^/]*/Cube",
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
             init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
-        )
+        ),
+        sim,
     )
 
 
-def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None) -> RigidObjectCollection:
+def _spawn_collection(
+    sim: SimulationContext, name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None
+) -> RigidObjectCollection:
     """Author one canonical ``N=2, B=3`` local collection."""
     if spawn is None:
         spawn = sim_utils.CuboidCfg(
@@ -104,7 +108,8 @@ def _spawn_collection(name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | 
                 )
                 for body_index, body_name in enumerate(("left", "middle", "right"))
             }
-        )
+        ),
+        sim,
     )
 
 
@@ -142,30 +147,24 @@ _CUDA_SCENES = [
 
 
 @pytest.mark.parametrize(
-    ("device", "scene_variant", "filter_collisions"),
+    ("device", "scene_variant"),
     # CUDA replays native clones, so it covers every cloning path. CPU serializes the full stage, one path.
-    [(device, "native", False) for device in _CPU]
+    [(device, "native") for device in _CPU]
     + [
-        (device, *row)
+        (device, variant)
         for device in _CUDA
-        for row in (
-            ("native", False),
-            ("compliant", False),
-            ("usd_and_native", True),
-            ("usd", False),
-            ("usd_nested", True),
-        )
+        for variant in ("native", "compliant", "usd_and_native", "usd", "usd_nested")
     ],
 )
-def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, filter_collisions):
+def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant):
     """Variants contact their own support, and indexed writes reach the environment-ordered bodies.
 
-    Scene variants cover cloning paths and compliant contacts; collision filtering varies independently.
+    Scene variants cover cloning paths and compliant contacts.
     """
     with build_simulation_context(
         device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, dt=1.0 / 120.0)
     ) as sim:
-        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0, filter_collisions=filter_collisions)
+        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
         compliant = scene_variant == "compliant"
         if compliant:
             material = PhysxRigidBodyMaterialCfg(
@@ -192,7 +191,16 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, f
             spawn = sim_utils.SpawnerCfg(func=lambda path, cfg, **kwargs: sim.stage.DefinePrim(path, "Xform"))
             cfg.assembly = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Assembly", spawn=spawn, cloning_contexts=None)
             cfg.clone_cfg.clone_combinations = [cloner.InclusionSet(assets=names) for names in (["assembly"], [])]
-        scene = InteractiveScene(cfg)
+        filtered = device == "cpu" or scene_variant == "usd_and_native"
+        if filtered:
+            cfg.collision_filter = {
+                "object": CollisionGroupCfg(
+                    prim_path_exprs=(cfg.clone_cfg.clone_template.format(3) + "/Object/.*",),
+                    filtered_groups=("support",),
+                ),
+                "support": CollisionGroupCfg(prim_path_exprs=(r"{ENV_REGEX_NS}/Support/.*",)),
+            }
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         obj = scene["object"]
         expected_paths = [f"{cfg.clone_cfg.clone_template.format(i)}/Object" for i in range(scene.num_envs)]
@@ -201,17 +209,25 @@ def test_heterogeneous_clone_contacts_and_indexed_state(device, scene_variant, f
             sim.step()
             scene.update(sim.get_physics_dt())
         positions = obj.data.root_pos_w.torch
-        torch.testing.assert_close(positions[:, 2], torch.full_like(positions[:, 2], 0.2), atol=0.02, rtol=0.0)
+        resting = [0, 1, 2, 4, 5] if filtered else list(range(scene.num_envs))
+        if filtered:
+            assert positions[3, 2] < -0.5  # This collider passes through its support; all others still contact.
+        torch.testing.assert_close(
+            positions[resting, 2], torch.full_like(positions[resting, 2], 0.2), atol=0.02, rtol=0.0
+        )
         torch.testing.assert_close(positions[:, :2], scene.env_origins[:, :2], atol=0.02, rtol=0.0)
         if compliant:
             heights = positions[:, 2].reshape(2, 3)
             torch.testing.assert_close(heights[:, 1:], heights[:, :1].expand(-1, 2), atol=1e-5, rtol=0.0)
 
-        # Lift one resting body; an independent exact-path binding detects a write to the wrong body.
+        # Lift one body; an independent exact-path binding detects a write to the wrong body.
         selected = torch.tensor([3], device=device)
         pose = obj.data.root_pose_w.torch[selected].clone()
         pose[:, 2] = 3.0
         obj.write_root_pose_to_sim(pose, env_ids=selected)
+        obj.write_root_velocity_to_sim_index(
+            root_velocity=torch.zeros((len(selected), 6), device=device), env_ids=selected
+        )
         sim.step()
         scene.update(sim.get_physics_dt())
         binding = sim.backend_manager.get_physx_instance().create_tensor_binding(
@@ -235,7 +251,7 @@ def test_heterogeneous_clone_collision_isolation(device):
         device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, dt=1.0 / 120.0)
     ) as sim:
         # Without GPU environment-ID filtering, 2048 overlapping worlds exhaust broadphase pairs.
-        scene = InteractiveScene(HeterogeneousRigidSceneCfg(num_envs=2048, env_spacing=0.0))
+        scene = InteractiveScene(HeterogeneousRigidSceneCfg(num_envs=2048, env_spacing=0.0), sim)
         sim.reset()
         for _ in range(60):
             sim.step()
@@ -251,7 +267,7 @@ def test_initialization_with_no_rigid_body(device: str) -> None:
     """Test that initialization fails when no rigid body is found at the provided prim path."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         # Keep the asset alive: only a live asset initializes, and fails, on reset.
-        cube_object = _spawn_static_colliders()
+        cube_object = _spawn_static_colliders(sim)
         with pytest.raises(RuntimeError, match="Expected 1 prims"):
             sim.reset()
         assert not cube_object.is_initialized
@@ -267,7 +283,7 @@ def test_initialization_with_articulation_root(device: str) -> None:
     """Test that initialization fails when an articulation root is found at the provided prim path."""
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
         # Mark each rigid body as an articulation root; the asset must stay alive for reset.
-        _cube_object = _spawn_cubes("Rooted", y_offset=0.0)
+        _cube_object = _spawn_cubes(sim, "Rooted", y_offset=0.0)
         stage = sim_utils.get_current_stage()
         for index in range(_NUM_CUBES):
             UsdPhysics.ArticulationRootAPI.Apply(stage.GetPrimAtPath(f"/World/Rooted/Env_{index}/Cube"))
@@ -283,6 +299,7 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
     ) as sim:
         # Keep the asset alive: only a live asset initializes, and fails, on reset.
         object_collection = _spawn_collection(
+            sim,
             "Static",
             y_offset=0.0,
             spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1), collision_props=sim_utils.UsdPhysicsCollisionCfg()),
@@ -290,6 +307,60 @@ def test_collection_initialization_with_no_rigid_body(device: str) -> None:
         with pytest.raises(RuntimeError, match="Expected 1 prims"):
             sim.reset()
         assert not object_collection.is_initialized
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_initialization_with_integer_gravity(device: str) -> None:
+    """Test that integer gravity components initialize a float gravity direction."""
+    with build_simulation_context(
+        device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device, gravity=(0, 0, -10))
+    ) as sim:
+        cube_object = _spawn_cubes(sim, "Dynamic", y_offset=0.0)
+        object_collection = _spawn_collection(sim, "Collection", y_offset=2.0)
+        sim.reset()
+        down = torch.tensor((0.0, 0.0, -1.0), device=device)
+        torch.testing.assert_close(cube_object.data.GRAVITY_VEC_W.torch, down.expand(_NUM_CUBES, 3))
+        torch.testing.assert_close(object_collection.data.GRAVITY_VEC_W.torch, down.expand(_NUM_ENVS, _NUM_BODIES, 3))
+
+
+@pytest.mark.parametrize("device", test_devices())
+def test_reset_with_direct_replica(device: str) -> None:
+    """A direct replica has no authored prim or scene clone plan to read the kinematic flag from."""
+    with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
+        source = "/World/env_0/Cube"
+        cube = UsdGeom.Cube.Define(sim.stage, source).GetPrim()
+        UsdPhysics.RigidBodyAPI.Apply(cube)
+        UsdPhysics.CollisionAPI.Apply(cube)
+        sim.backend_manager.register_clone(source, ["/World/env_1/Cube"], [(5.0, 0.0, 0.0)])
+        obj = RigidObject(RigidObjectCfg(prim_path="/World/env_.*/Cube", spawn=None), sim)
+        sim.reset()
+        assert obj.num_instances == 2
+
+
+@pytest.mark.parametrize("device", test_devices())
+def test_mixed_kinematic_velocity_writes(device: str) -> None:
+    """The nested child owns the kinematic flags even when its ancestor is registered last."""
+    with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
+        cfg = HeterogeneousRigidSceneCfg(num_envs=6, env_spacing=2.0)
+        # A later ancestor also matches the child path but does not own its kinematic flags.
+        cfg.object.prim_path = "{ENV_REGEX_NS}/Assembly/Child"
+        cfg.assembly = AssetBaseCfg(
+            prim_path="{ENV_REGEX_NS}/Assembly",
+            spawn=sim_utils.SpawnerCfg(func=lambda path, cfg, **kwargs: sim.stage.DefinePrim(path, "Xform")),
+            cloning_contexts=(),
+        )
+        cfg.object.spawn.rigid_props = None
+        cfg.object.spawn.random_choice = False
+        for i, asset in enumerate(cfg.object.spawn.assets_cfg):
+            asset.rigid_props = sim_utils.RigidBodyBaseCfg(kinematic_enabled=i == 0, disable_gravity=True)
+        scene = InteractiveScene(cfg, sim)
+        sim.reset()
+        obj = scene["object"]
+        # Rows 0-2 are kinematic. Row 5 is a dynamic replica under the overlapping ancestor.
+        obj.write_root_velocity_to_sim_index(root_velocity=torch.ones((2, 6), device=device), env_ids=[1, 5])
+        expected = torch.zeros_like(obj.data.root_com_vel_w.torch)
+        expected[5] = 1.0
+        torch.testing.assert_close(obj.data.root_com_vel_w.torch, expected)
 
 
 @dataclass
@@ -304,6 +375,7 @@ class _RigidScene:
     fused: RigidObjectCollection
     stepped: RigidObjectCollection
     wrenched: RigidObjectCollection
+    mixed: RigidObjectCollection
 
 
 @pytest.fixture(scope="module")
@@ -311,15 +383,19 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_RigidScene]:
     """Initialize every cuboid pair and collection for one device once for this module."""
     device = request.param
     with build_simulation_context(device=device, sim_cfg=SimulationCfg(physics=OvPhysxCfg(), device=device)) as sim:
-        dynamic = _spawn_cubes("Dynamic", y_offset=0.0, disable_gravity=True)
-        kinematic = _spawn_cubes("Kinematic", y_offset=2.0, kinematic_enabled=True)
-        spinning = _spawn_cubes("Spinning", y_offset=4.0, disable_gravity=True)
+        dynamic = _spawn_cubes(sim, "Dynamic", y_offset=0.0, disable_gravity=True)
+        kinematic = _spawn_cubes(sim, "Kinematic", y_offset=2.0, kinematic_enabled=True)
+        spinning = _spawn_cubes(sim, "Spinning", y_offset=4.0, disable_gravity=True)
         # Collection bodies disable gravity and span three units along y.
-        fused = _spawn_collection("Fused", y_offset=7.0)
-        stepped = _spawn_collection("Stepped", y_offset=11.0)
-        wrenched = _spawn_collection("Wrenched", y_offset=15.0)
+        fused = _spawn_collection(sim, "Fused", y_offset=7.0)
+        stepped = _spawn_collection(sim, "Stepped", y_offset=11.0)
+        wrenched = _spawn_collection(sim, "Wrenched", y_offset=15.0)
+        mixed = _spawn_collection(sim, "Mixed", y_offset=19.0)
+        for env, body in ((0, 0), (1, 2)):
+            prim = sim.stage.GetPrimAtPath(f"/World/Mixed/Env_{env}/Object_{body}")
+            UsdPhysics.RigidBodyAPI(prim).CreateKinematicEnabledAttr(True)
         sim.reset()
-        yield _RigidScene(sim, device, dynamic, kinematic, spinning, fused, stepped, wrenched)
+        yield _RigidScene(sim, device, dynamic, kinematic, spinning, fused, stepped, wrenched, mixed)
 
 
 @pytest.mark.parametrize("scene", test_devices(), indirect=True)
@@ -407,7 +483,21 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
 
 
 @pytest.mark.parametrize("scene", test_devices(), indirect=True)
-def test_initialization_with_kinematic_enabled(scene: _RigidScene) -> None:
+def test_mixed_collection_velocity_writes(scene: _RigidScene) -> None:
+    """The same body index can be dynamic in one environment and kinematic in another."""
+    collection = scene.mixed
+    velocity = torch.zeros_like(collection.data.body_com_vel_w.torch)
+    velocity[..., 0] = 1.0
+    collection.write_body_velocity_to_sim_mask(body_velocities=velocity)
+    expected = torch.tensor([[0.0, 1.0, 1.0], [1.0, 1.0, 0.0]], device=scene.device)
+    torch.testing.assert_close(collection.data.body_com_vel_w.torch[..., 0], expected)
+    scene.sim.step()
+    collection.update(scene.sim.get_physics_dt())
+    torch.testing.assert_close(collection.data.body_com_vel_w.torch[..., 0], expected)
+
+
+@pytest.mark.parametrize("scene", test_devices(), indirect=True)
+def test_initialization_with_kinematic_enabled(scene: _RigidScene, capfd: pytest.CaptureFixture[str]) -> None:
     """Test that kinematic bodies publish transforms and hold their pose under gravity."""
     cube_object, sim = scene.kinematic, scene.sim
 
@@ -417,7 +507,7 @@ def test_initialization_with_kinematic_enabled(scene: _RigidScene) -> None:
     expected_paths = {f"/World/{name}/Env_{i}/Cube" for name in names for i in (0, 1)}
     expected_paths |= {
         f"/World/{name}/Env_{i}/Object_{body}"
-        for name in ("Fused", "Stepped", "Wrenched")
+        for name in ("Fused", "Stepped", "Wrenched", "Mixed")
         for i in (0, 1)
         for body in (0, 1, 2)
     }
@@ -429,11 +519,15 @@ def test_initialization_with_kinematic_enabled(scene: _RigidScene) -> None:
     default_root_pose = cube_object.data.default_root_pose.torch.clone()
     default_root_pose[:, :3] += torch.tensor([[0.0, 2.0, 0.0], [2.0, 2.0, 0.0]], device=scene.device)
     default_root_vel = cube_object.data.default_root_vel.torch.clone()
+    cube_object.write_root_velocity_to_sim_index(root_velocity=torch.ones_like(default_root_vel))
+    torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, default_root_vel)
     for _ in range(2):
         sim.step()
         cube_object.update(sim.cfg.dt)
         torch.testing.assert_close(cube_object.data.root_link_pose_w.torch, default_root_pose)
         torch.testing.assert_close(cube_object.data.root_com_vel_w.torch, default_root_vel)
+    out, err = capfd.readouterr()
+    assert "Body must be non-kinematic" not in out + err
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)

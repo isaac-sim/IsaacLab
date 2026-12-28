@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from isaaclab.sim import SimulationContext
-from isaaclab.sim.utils import clone, get_current_stage
+from isaaclab.sim.utils import clone, get_current_stage, make_ancestors_uninstanceable, make_uninstanceable
 
 if TYPE_CHECKING:
     from pxr import Sdf, Usd
@@ -61,7 +61,9 @@ def _expand_merged_mesh_colliders(stage: Usd.Stage, root_path: Sdf.Path) -> int:
 
     num_meshes = 0
     for path in targets:
-        _make_ancestors_editable(stage, path)
+        # The collider and every mesh below it are edited, so expand instances above and within its subtree.
+        make_ancestors_uninstanceable(path, stage)
+        make_uninstanceable(path, stage)
         prim = stage.GetPrimAtPath(path)
         enabled = UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get()
         approximation = (
@@ -104,7 +106,7 @@ def _bake_negative_mesh_collider_scales(stage: Usd.Stage, root_path: Sdf.Path) -
                 targets.append(prim.GetPath())
 
     for path in targets:
-        _make_ancestors_editable(stage, path)
+        make_ancestors_uninstanceable(path, stage)
         mesh = UsdGeom.Mesh(stage.GetPrimAtPath(path))
         scale_op = UsdGeom.Xformable(mesh).GetOrderedXformOps()[-1]
         scale = np.asarray(scale_op.Get(), dtype=np.float64)
@@ -119,11 +121,3 @@ def _bake_negative_mesh_collider_scales(stage: Usd.Stage, root_path: Sdf.Path) -
             mesh.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(flipped.astype(np.int32)))
         scale_op.Set(type(scale_op.Get())(*np.abs(scale)))
     return len(targets)
-
-
-def _make_ancestors_editable(stage: Usd.Stage, path: Sdf.Path) -> None:
-    """Disable instancing on a target's ancestors before authoring below it."""
-    for prefix in path.GetPrefixes():
-        ancestor = stage.GetPrimAtPath(prefix)
-        if ancestor.IsInstance():
-            ancestor.SetInstanceable(False)

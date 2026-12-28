@@ -44,8 +44,6 @@ from isaaclab.utils.math import (
 )
 from isaaclab.utils.warp import ProxyArray
 
-pytestmark = pytest.mark.kitless
-
 CUDA = test_devices(DeviceScope.DEFAULT_CUDA)
 """The kernels and their Python paths are the same on every device; the default GPU is what simulations use."""
 
@@ -140,12 +138,10 @@ class PrimView:
         ids = slice(None) if indices is None else wp.to_torch(indices).long()
         orientations = self.local[ids].contiguous()
         positions = torch.zeros(len(orientations), 3)
-        return ProxyArray(wp.from_torch(positions, dtype=wp.vec3f)), ProxyArray(
-            wp.from_torch(orientations, dtype=wp.quatf)
-        )
+        return ProxyArray.from_torch(positions, dtype=wp.vec3f), ProxyArray.from_torch(orientations, dtype=wp.quatf)
 
     def get_local_poses(self):
-        return None, ProxyArray(wp.from_torch(self.local.clone(), dtype=wp.quatf))
+        return None, ProxyArray.from_torch(self.local.clone(), dtype=wp.quatf)
 
     def set_local_poses(self, *, orientations) -> None:
         self.local = wp.to_torch(orientations).clone()
@@ -646,12 +642,12 @@ def _visualizer(kind: str) -> SimpleNamespace:
 def test_viewer_gaze_sliders_follow_and_set_the_gaze_in_newton_windows(monkeypatch) -> None:
     monkeypatch.setattr(ViewerGazeControls, "cmf_a_values", (0.1, 1.0, 10.0))
     camera = _SliderCamera(num_envs=3)
-    newton, kit = _visualizer("newton"), _visualizer("kit")
+    newton, rerun = _visualizer("newton"), _visualizer("rerun")
     controls = ViewerGazeControls(camera)
     # Each simulation reset attaches again; a window gets the sliders once, and only Newton windows get them.
-    controls.attach(SimpleNamespace(visualizers=[newton, kit]))
-    controls.attach(SimpleNamespace(visualizers=[newton, kit]))
-    assert len(newton.callbacks) == 1 and not kit.callbacks
+    controls.attach(SimpleNamespace(visualizers=[newton, rerun]))
+    controls.attach(SimpleNamespace(visualizers=[newton, rerun]))
+    assert len(newton.callbacks) == 1 and not rerun.callbacks
     # The window draws the sensor callbacks with its camera source; here, the camera.
     render = partial(newton.callbacks[0], sensor=camera)
 

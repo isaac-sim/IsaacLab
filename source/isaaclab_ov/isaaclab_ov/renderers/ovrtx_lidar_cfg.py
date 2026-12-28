@@ -29,7 +29,10 @@ class OVRTXLidarSpawnerCfg(SpawnerCfg):
 
 @configclass
 class OVRTXLidarCfg(LidarCfg):
-    """Configuration for a tiled OvRTX OmniLidar sensor."""
+    """Configuration for a tiled OvRTX OmniLidar sensor.
+
+    See :ref:`concepts_sensors_lidar` for how to configure a scan and read the point cloud.
+    """
 
     class_type: type[OVRTXLidar] | str = "{DIR}.ovrtx_lidar_sensor:OVRTXLidar"
 
@@ -119,6 +122,9 @@ class OVRTXLidarCfg(LidarCfg):
     :attr:`~isaaclab.sensors.lidar.LidarData.points`.
     """
 
+    return_processing_mode: Literal["waveform", "directDetector", "directMaterial"] = "waveform"
+    """Return processing pipeline. Defaults to ``waveform``."""
+
     def __post_init__(self):
         if self.renderer_cfg.motion_bvh not in ("auto", "enable"):
             raise ValueError("OvRTX lidar requires motion_bvh='auto' or 'enable'.")
@@ -163,6 +169,12 @@ class OVRTXLidarCfg(LidarCfg):
 
         if any(time < 0 for time in self.fire_time_ns):
             raise ValueError("Lidar fire_time_ns values cannot be negative.")
+
+        if self.return_processing_mode not in ("waveform", "directDetector", "directMaterial"):
+            raise ValueError(
+                "Lidar return_processing_mode must be 'waveform', 'directDetector', or 'directMaterial',"
+                f" got {self.return_processing_mode!r}."
+            )
 
     def validate_config(self) -> None:
         """Require the dense return layout used by the tiled point-cloud reader."""

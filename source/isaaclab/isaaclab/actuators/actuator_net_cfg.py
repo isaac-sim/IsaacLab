@@ -23,9 +23,11 @@ class ActuatorNetLSTMCfg(DCMotorCfg):
     damping = None
 
     network_file: str | None = None
-    """Checkpoint path: a TorchScript module, exported to ONNX when the actuator loads, or, with
-    ``use_newton_actuators=False`` only, an ONNX model (``.onnx``). Required unless a USD actuator provides one
-    (``use_newton_actuators`` only)."""
+    """Network file; required unless a USD actuator provides one.
+
+    For Isaac Lab inference, an ``.onnx`` file in Newton's LSTM layout runs with Warp-NN. Any other file is a
+    TorchScript module that Torch runs, which a CUDA graph cannot record.
+    """
 
 
 @configclass
@@ -39,9 +41,11 @@ class ActuatorNetMLPCfg(DCMotorCfg):
     damping = None
 
     network_file: str | None = None
-    """Checkpoint path: a TorchScript module, exported to ONNX when the actuator loads, or, with
-    ``use_newton_actuators=False`` only, an ONNX model (``.onnx``). Required unless a USD actuator provides one
-    (``use_newton_actuators`` only)."""
+    """Network file; required unless a USD actuator provides one.
+
+    For Isaac Lab inference, an ``.onnx`` file runs with Warp-NN. Any other file is a TorchScript module that Torch
+    runs, which a CUDA graph cannot record.
+    """
 
     pos_scale: float | None = None
     """Scaling of the joint position errors input to the network."""

@@ -19,7 +19,7 @@ and :class:`envs.ManagerBasedEnvCfg`. The configuration brings together the scen
 actions, observations, and reset events. Managers execute the configured terms.
 
 The examples use OvPhysX and the Newton RTX visualizer without Isaac Sim. Install the ``ov``
-extra when running them; use ``--viz none`` for headless simulation without rendering.
+extra when running them. Omit ``--viz newton_rtx`` for headless simulation.
 
 For rewards and episode termination, continue with
 :ref:`tutorial-create-manager-rl-env`. See :ref:`feature-workflows` for the
@@ -36,7 +36,7 @@ directory.
 
    .. literalinclude:: ../../../scripts/tutorials/03_envs/create_cartpole_base_env.py
       :language: python
-      :emphasize-lines: 52-56, 59-76, 79-113, 116-135, 141-147, 156, 162
+      :emphasize-lines: 52-56, 59-76, 79-113, 116-135, 141-146, 155, 161
       :linenos:
 
 The Code Explained

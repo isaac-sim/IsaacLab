@@ -29,18 +29,6 @@ class DirectRLEnvCfg:
     sim: SimulationCfg = SimulationCfg()
     """Physics simulation configuration. Default is SimulationCfg()."""
 
-    # ui settings
-    ui_window_class_type: type | str | None = "isaaclab.envs.ui.base_env_window:BaseEnvWindow"
-    """The class type of the UI window. Defaults to :class:`~isaaclab.envs.ui.BaseEnvWindow`.
-
-    If None, then no UI window is created.
-
-    Note:
-        If you want to make your own UI window, you can create a class that inherits from
-        from :class:`isaaclab.envs.ui.base_env_window.BaseEnvWindow`. Then, you can set
-        this attribute to your class type.
-    """
-
     # general settings
     seed: int | None = None
     """The seed for the random number generator. Defaults to None, in which case the seed is not set.
@@ -230,38 +218,6 @@ class DirectRLEnvCfg:
 
     Please refer to the :class:`isaaclab.utils.noise.NoiseModel` class for more details.
     """
-
-    rerender_on_reset: bool = False
-    """Whether a render step is performed again after at least one environment has been reset.
-    Defaults to False, which means no render step will be performed after reset.
-
-    * When this is False, data collected from sensors after performing reset will be stale and will not reflect the
-      latest states in simulation caused by the reset.
-    * When this is True, an extra render step will be performed to update the sensor data
-      to reflect the latest states from the reset. This comes at a cost of performance as an additional render
-      step will be performed after each time an environment is reset.
-
-    .. deprecated:: 2.3.1
-        This attribute is deprecated and will be removed in the future. Please use
-        :attr:`num_rerenders_on_reset` instead.
-
-        To get the same behaviour as setting this parameter to ``True`` or ``False``, set
-        :attr:`num_rerenders_on_reset` to 1 or 0, respectively.
-    """
-
-    num_rerenders_on_reset: int = 0
-    """Number of render steps to perform after reset. Defaults to 0, which means no render step will be performed
-    after reset.
-
-    * When this is 0, no render step will be performed after reset. Data collected from sensors after performing
-      reset will be stale and will not reflect the latest states in simulation caused by the reset.
-    * When this is greater than 0, the specified number of extra render steps will be performed to update the
-      sensor data to reflect the latest states from the reset. This comes at a cost of performance as additional
-      render steps will be performed after each time an environment is reset.
-    """
-
-    wait_for_textures: bool = True
-    """True to wait for assets to be loaded completely, False otherwise. Defaults to True."""
 
     xr: XrCfg | None = None
     """Configuration for viewing and interacting with the environment through an XR device."""

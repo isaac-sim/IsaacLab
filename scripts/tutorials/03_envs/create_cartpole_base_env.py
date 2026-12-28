@@ -26,7 +26,6 @@ parser.add_argument("--num_envs", type=int, default=16, help="Number of environm
 
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -140,7 +139,6 @@ def main():
     # parse the arguments
     env_cfg = CartpoleEnvCfg()
     env_cfg.scene.num_envs = args_cli.num_envs
-    env_cfg.sim.device = args_cli.device
     # Launch the simulator runtime that the configuration needs
     with launch_simulation(env_cfg, args_cli):
         # setup base environment

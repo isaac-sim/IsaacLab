@@ -119,7 +119,7 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
 
     Accepts either a mapping from target pattern to a list of
     :class:`~isaaclab.sim.schemas.FixedTendonFragment` fragments or the legacy
-    :class:`~isaaclab_isaacsim.sim.schemas.PhysxFixedTendonPropertiesCfg`.
+    :class:`~isaaclab_ov.sim.schemas.PhysxFixedTendonPropertiesCfg`.
 
     Keys are regular-expression suffixes appended to the spawn prim, so a key carries its own leading ``/`` when it
     targets descendants (``""`` the anchor itself, ``"/[^/]+"`` its direct children, ``"/.*"`` everything beneath it).
@@ -139,7 +139,7 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
 
     Accepts either a mapping from target pattern to a list of
     :class:`~isaaclab.sim.schemas.SpatialTendonFragment` fragments or the legacy
-    :class:`~isaaclab_isaacsim.sim.schemas.PhysxSpatialTendonPropertiesCfg`.
+    :class:`~isaaclab_ov.sim.schemas.PhysxSpatialTendonPropertiesCfg`.
 
     Keys are regular-expression suffixes appended to the spawn prim, so a key carries its own leading ``/`` when it
     targets descendants (``""`` the anchor itself, ``"/[^/]+"`` its direct children, ``"/.*"`` everything beneath it).
@@ -266,6 +266,11 @@ class UsdFileCfg(FileCfg):
     - **Creating and applying materials**: This is done by specifying the :attr:`visual_material` parameter.
     - **Modifying existing properties**: This is done by specifying the respective properties in the configuration
       class. For instance, to modify the scale of the imported prim, set the :attr:`scale` parameter.
+
+    Isaac Lab stages use meters and kilograms. A file declaring other units through ``metersPerUnit`` or
+    ``kilogramsPerUnit`` is converted when referenced, preserving its physical size and standard USD physics values.
+    The :attr:`scale` applies on top of unit conversion, for intentional resizing. See
+    :func:`~isaaclab.sim.utils.prims.add_usd_reference` for what is converted.
 
     See :meth:`spawn_from_usd` for more information.
 
@@ -426,7 +431,7 @@ class GroundPlaneCfg(SpawnerCfg):
 class MeshFileCfg(RigidObjectSpawnerCfg):
     """Spawn a mesh from a mesh file or from in-memory triangle data.
 
-    A mesh file path (e.g. ``.obj``, ``.stl``, or ``.fbx``) is converted to USD with
+    A mesh file path (e.g. ``.obj``, ``.stl``, or ``.ply``) is converted to USD with
     :class:`~isaaclab.sim.converters.MeshConverter` and referenced. In-memory meshes are authored
     directly as a USD mesh prim at ``{prim_path}/mesh``.
 

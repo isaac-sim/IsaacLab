@@ -155,12 +155,10 @@ def load_data_config(data_config_str: str) -> BaseDataConfig:
     data_config_cls = import_external_data_config(data_config_str)
     if data_config_cls is not None:
         return data_config_cls
-    yellow = "\033[93m"
-    reset = "\033[0m"
     raise ValueError(
-        f"{yellow}Invalid data_config '{data_config_str}'. "
+        f"Invalid data_config '{data_config_str}'. "
         f"Available options: {list(DATA_CONFIG_MAP.keys())}, "
-        f"or use 'module:ClassName' for external configs{reset}"
+        f"or use 'module:ClassName' for external configs"
     )
 
 

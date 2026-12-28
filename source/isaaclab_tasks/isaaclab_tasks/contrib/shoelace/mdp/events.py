@@ -37,13 +37,11 @@ def install_settled_default_state(env: ManagerBasedEnv, env_ids: torch.Tensor | 
         curve = _source_curve(env, side)
         positions = read_shoelace_attribute(curve, "settledPositions", (cable.num_segments, 3))
         orientations = read_shoelace_attribute(curve, "settledOrientations", (cable.num_segments, 4), quaternion=True)
-        transform = _source_transform(curve)
+        transform = _source_transform(curve, env.sim.stage.GetPrimAtPath(env.scene.env_prim_paths[0]))
         matrix = np.asarray(transform)
         positions = positions @ matrix[:3, :3] + matrix[3, :3]
         rotation = transform.ExtractRotationQuat()
         default_pose = cable.data.default_segment_pose_w.torch
-        # Remove the source environment origin before broadcasting to replicated environments.
-        positions -= env.scene.env_origins[0].cpu().numpy()
         default_pose[..., :3] = default_pose.new_tensor(positions)
         default_pose[..., :3] += env.scene.env_origins.unsqueeze(1)
         local_rotation = default_pose.new_tensor(orientations)
@@ -124,13 +122,18 @@ def _source_curve(env: ManagerBasedEnv, side: str) -> Usd.Prim:
     return curve
 
 
-def _source_transform(curve: Usd.Prim) -> Gf.Matrix4d:
-    """Return the default-time curve-to-world transform, with translation in [m].
+def _source_transform(curve: Usd.Prim, env_prim: Usd.Prim) -> Gf.Matrix4d:
+    """Return the default-time curve-to-environment transform, with translation in [m].
+
+    The transform is relative to the source environment prim, so it does not depend on
+    whether that prim was given its environment origin on the stage.
 
     The generated asset is meter-based. Raise ``ValueError`` for scale, shear, or
     reflection, which violate the baked startup data's rigid-transform assumption.
     """
-    transform = UsdGeom.Xformable(curve).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    time = Usd.TimeCode.Default()
+    env_to_world = UsdGeom.Xformable(env_prim).ComputeLocalToWorldTransform(time)
+    transform = UsdGeom.Xformable(curve).ComputeLocalToWorldTransform(time) * env_to_world.GetInverse()
     linear = np.asarray(transform)[:3, :3]
     if not np.allclose(linear @ linear.T, np.eye(3), atol=1.0e-6) or np.linalg.det(linear) < 0.0:
         raise ValueError(f"{curve.GetPath()}: bake scale/shear before using shoelace startup data")

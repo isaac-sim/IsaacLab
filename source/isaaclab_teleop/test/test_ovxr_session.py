@@ -5,7 +5,6 @@
 
 """OVXR bootstrap retirement across the teleoperation/renderer boundary."""
 
-import builtins
 from types import SimpleNamespace
 
 import pytest
@@ -54,10 +53,8 @@ def bootstrap(monkeypatch):
     """Run the real bootstrap constructor and renderer lease; only the physics-backed context is replaced."""
     from isaaclab_teleop import ovxr_session
 
-    from isaaclab.app import get_settings_manager
     from isaaclab.renderers import RenderContext
 
-    monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
     renderer = OvxrRenderer(
         OvxrRendererCfg(),
         sim=SimpleNamespace(
@@ -85,20 +82,13 @@ def bootstrap(monkeypatch):
             return renderer
 
     monkeypatch.setattr(ovxr_session, "SimulationContext", Context)
-    # SimulationContext resolves a bare "cuda" device from this setting.
-    settings = get_settings_manager()
-    previous_cuda_device = settings.get("/physics/cudaDevice")
-    settings.set("/physics/cudaDevice", 1)
-    try:
-        bootstrap = ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cuda:1", dt=0.01))
-        yield bootstrap
-        bootstrap.abort()
-        assert renderer._render_lease.active is None
-    finally:
-        settings.set("/physics/cudaDevice", previous_cuda_device)
+    bootstrap = ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cuda:0", dt=0.01))
+    yield bootstrap
+    bootstrap.abort()
+    assert renderer._render_lease.active is None
 
 
-def _environment(bootstrap, *, num_envs=1, device="cuda:1", dt=0.01):
+def _environment(bootstrap, *, num_envs=1, device="cuda:0", dt=0.01):
     return SimpleNamespace(
         sim=bootstrap.simulation_context,
         scene=SimpleNamespace(stage=object()),
@@ -111,9 +101,9 @@ def _environment(bootstrap, *, num_envs=1, device="cuda:1", dt=0.01):
     ("num_envs", "device", "dt", "error"),
     [
         (1, "cuda", 0.01, None),
-        (2, "cuda:1", 0.01, "exactly one environment"),
-        (1, "cuda:0", 0.01, r"sim\.device='cuda:0'"),
-        (1, "cuda:1", 0.02, r"sim\.dt=0\.02"),
+        (2, "cuda:0", 0.01, "exactly one environment"),
+        (1, "cuda:1", 0.01, r"sim\.device='cuda:1'"),
+        (1, "cuda:0", 0.02, r"sim\.dt=0\.02"),
     ],
 )
 def test_environment_validation_resolves_devices_and_requires_one_environment(bootstrap, num_envs, device, dt, error):
@@ -145,7 +135,6 @@ def test_bootstrap_rejects_an_ordinary_renderer_configuration(monkeypatch):
     from isaaclab_ov.renderers import OVRTXRendererCfg
     from isaaclab_teleop import ovxr_session
 
-    monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
     monkeypatch.setattr(ovxr_session, "SimulationContext", _UnusedContext)
     with pytest.raises(TypeError, match="OvxrRendererCfg"):
         ovxr_session.OvxrSessionBootstrap(SimulationCfg(device="cpu", dt=0.01), OVRTXRendererCfg())
@@ -220,13 +209,13 @@ def ovxr_simulation(monkeypatch):
     import isaaclab_ov.stage as stage_module
     import ovstage
     from isaaclab_ov.physics import OvPhysxCfg
-    from isaaclab_teleop import ovxr_scene, ovxr_session
+    from isaaclab_ov.renderers import ovrtx_backend
+    from isaaclab_teleop import ovxr_session
     from isaaclab_teleop.ov_libraries_xr import OvLibrariesXrCfg, OvLibrariesXrSession
 
     from isaaclab.physics import PhysicsEvent
     from isaaclab.sim import SimulationContext
 
-    monkeypatch.delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL, raising=False)
     monkeypatch.setattr(ovxr_session, "_RETAINED_NATIVE_PAIRS", [])
     events = []
     native, stage, paths = MagicMock(), MagicMock(), MagicMock()
@@ -242,8 +231,10 @@ def ovxr_simulation(monkeypatch):
         yield stage
         events.append("stage-close")
 
-    monkeypatch.setattr(ovxr_scene, "Renderer", lambda _cfg: native)
-    monkeypatch.setattr(ovxr_scene, "redirect_shader_cache", lambda _cfg: None)
+    monkeypatch.setattr(ovrtx_backend, "_initial_gpu_selection", None)
+    monkeypatch.setattr(ovrtx_backend, "_started_native_cfg", None)
+    monkeypatch.setattr(ovrtx_backend, "Renderer", lambda _cfg: native)
+    monkeypatch.setattr(ovrtx_backend, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", create_ovstage)
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
     monkeypatch.setattr(stage_module.ovstage.population, "open_usd_from_string", lambda *args, **kwargs: None)
@@ -281,8 +272,6 @@ def ovxr_simulation(monkeypatch):
         if SimulationContext.instance() is not None:
             with contextlib.suppress(Exception):
                 SimulationContext.clear_instance()
-        if hasattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL):
-            delattr(builtins, ovxr_session._TERMINAL_MODE_SENTINEL)
 
 
 def test_simulation_stop_retires_ovxr_before_cameras_renderers_and_native_backends(ovxr_simulation):

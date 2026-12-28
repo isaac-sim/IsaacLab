@@ -72,14 +72,15 @@ def hide_environment_bodies_kernel(
 
 
 @wp.kernel
-def create_camera_transforms_kernel(
+def create_sensor_transforms_kernel(
     positions: wp.array(dtype=wp.vec3),  # type: ignore
     orientations: wp.array(dtype=wp.quatf),  # type: ignore
+    basis: wp.quatf,
     transforms: wp.array(dtype=wp.mat44d),  # type: ignore
 ):
-    """Convert world-frame camera poses to OVRTX's OpenGL row-vector matrices in one pass."""
+    """Build OVRTX row-vector transforms, converting camera orientations to OpenGL axes."""
     i = wp.tid()
-    orientation = orientations[i] * wp.quatf(0.5, -0.5, -0.5, 0.5)
+    orientation = orientations[i] * basis
     transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientation))))
 
 
@@ -209,9 +210,16 @@ def copy_dense_lidar_points_kernel(
     intensity_out: wp.array(dtype=wp.float32),
     valid: wp.array(dtype=wp.bool),
     spherical: bool,
+    env_mask: wp.array(dtype=wp.bool),
+    stride: int,
 ):
-    """Copy one dense lidar cloud. Bit 6 of ``flags`` marks a hit; misses become non-finite."""
+    """Copy one dense lidar cloud into the environments selected by ``env_mask``.
+
+    Bit 6 of ``flags`` marks a hit; misses become non-finite. ``stride`` is the slot count of one tile.
+    """
     i = wp.tid()
+    if not env_mask[i // stride]:
+        return
     hit = (flags[i] & wp.int32(0x40)) != wp.int32(0)
     if hit:
         point = wp.vec3f(coordinates[i, 0], coordinates[i, 1], coordinates[i, 2])
@@ -226,13 +234,3 @@ def copy_dense_lidar_points_kernel(
         points[i] = wp.vec3f(wp.inf, wp.inf, wp.inf)
         intensity_out[i] = 0.0
     valid[i] = hit
-
-
-@wp.kernel
-def create_lidar_transforms_kernel(
-    positions: wp.array(dtype=wp.vec3),
-    orientations: wp.array(dtype=wp.quatf),
-    transforms: wp.array(dtype=wp.mat44d),
-):
-    i = wp.tid()
-    transforms[i] = wp.mat44d(wp.transpose(wp.transform_to_matrix(wp.transformf(positions[i], orientations[i]))))

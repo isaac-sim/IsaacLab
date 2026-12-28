@@ -76,7 +76,7 @@ const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
     const needs = {
       build: {result: 'success'},
       changes: {outputs: {activated: outputs.activated, should_run: 'true'}},
-      config: {outputs: {paired_base_commit: 'base', base_image_config_outcome: 'success'}},
+      config: {outputs: {paired_base_commit: 'base'}},
     };
     const event = {event_name: eventName, run_attempt: '1', event: context.payload};
     const evaluate = code => new Function('needs', 'github', 'fromJSON', `return (${code})`)(needs, event, JSON.parse);
@@ -323,8 +323,7 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
         "CI_IMAGE_TAG": "fixture-image",
     }
     expected_mounts = {
-        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}"
-        for path, mode in (("source", "rw"), ("scripts", "ro"), ("apps", "ro"))
+        f"{tmp_path}/{path}:/workspace/isaaclab/{path}:{mode}" for path, mode in (("source", "rw"), ("scripts", "ro"))
     }
     for path in ("source/isaaclab/isaaclab/benchmark", "source/isaaclab/isaaclab/utils/timer.py"):
         expected_mounts.add(f"{controller}/measurement/{path}:/workspace/isaaclab/{path}:ro")

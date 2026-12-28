@@ -1773,87 +1773,44 @@ def pose_in_A_to_pose_in_B(pose_in_A: torch.Tensor, pose_A_in_B: torch.Tensor) -
     return torch.matmul(pose_A_in_B, pose_in_A)
 
 
-def quat_slerp(q1: torch.Tensor, q2: torch.Tensor, tau: float) -> torch.Tensor:
-    """Performs spherical linear interpolation (SLERP) between two quaternions.
+def quat_slerp(q1: torch.Tensor, q2: torch.Tensor, tau: float | torch.Tensor) -> torch.Tensor:
+    """Performs spherical linear interpolation (SLERP) between unit quaternions along the shortest arc.
 
-    This function does not support batch processing.
+    SLERP is the box-plus of ``q1`` with the scaled box-minus from ``q1`` to ``q2``.
 
     Args:
-        q1: First quaternion in (x, y, z, w) format.
-        q2: Second quaternion in (x, y, z, w) format.
-        tau: Interpolation coefficient between 0 (q1) and 1 (q2).
+        q1: First unit quaternion in (x, y, z, w) format. Shape is ``(..., 4)``.
+        q2: Second unit quaternion in (x, y, z, w) format. Shape is ``(..., 4)``, broadcastable with ``q1``.
+        tau: Interpolation coefficient between 0 (``q1``) and 1 (``q2``). A float, or a tensor of shape
+            ``(..., 1)`` broadcastable with the quaternion batch shape.
 
     Returns:
-        Interpolated quaternion in (x, y, z, w) format.
+        Interpolated quaternion in (x, y, z, w) format with non-negative real part. Shape is ``(..., 4)``.
     """
-    assert isinstance(q1, torch.Tensor), "Input must be a torch tensor"
-    assert isinstance(q2, torch.Tensor), "Input must be a torch tensor"
-    if tau == 0.0:
-        return q1
-    elif tau == 1.0:
-        return q2
-    d = torch.dot(q1, q2)
-    if abs(abs(d) - 1.0) < torch.finfo(q1.dtype).eps * 4.0:
-        return q1
-    if d < 0.0:
-        # take the shorter arc without mutating the caller's quaternion
-        d = -d
-        q2 = -q2
-    angle = torch.acos(torch.clamp(d, -1, 1))
-    if abs(angle) < torch.finfo(q1.dtype).eps * 4.0:
-        return q1
-    isin = 1.0 / torch.sin(angle)
-    q1 = q1 * torch.sin((1.0 - tau) * angle) * isin
-    q2 = q2 * torch.sin(tau * angle) * isin
-    q1 = q1 + q2
-    return q1
+    q1, q2 = torch.broadcast_tensors(q1, q2)
+    delta = tau * quat_box_minus(q2, q1)
+    return quat_box_plus(q1.expand(*delta.shape[:-1], 4), delta)
 
 
-def interpolate_rotations(R1: torch.Tensor, R2: torch.Tensor, num_steps: int, axis_angle: bool = True) -> torch.Tensor:
-    """Interpolates between two rotation matrices.
+def interpolate_rotations(
+    R1: torch.Tensor, R2: torch.Tensor, num_steps: int, axis_angle: bool | None = None
+) -> torch.Tensor:
+    """Interpolates between two rotation matrices with :func:`quat_slerp`.
 
     Args:
         R1: First rotation matrix. (3x3).
         R2: Second rotation matrix. (3x3).
         num_steps: Number of desired interpolated rotations (excluding start and end).
-        axis_angle: If True, interpolate in axis-angle representation;
-                   otherwise use slerp. Defaults to True.
+        axis_angle: Deprecated and ignored. Axis-angle interpolation and SLERP are the same geodesic.
 
     Returns:
         Stack of interpolated rotation matrices of shape (num_steps + 1, 3, 3),
         including the start and end rotations.
     """
-    assert isinstance(R1, torch.Tensor), "Input must be a torch tensor"
-    assert isinstance(R2, torch.Tensor), "Input must be a torch tensor"
-    if axis_angle:
-        # Delta rotation expressed as axis-angle
-        delta_rot_mat = torch.matmul(R2, R1.transpose(-1, -2))
-        delta_quat = quat_from_matrix(delta_rot_mat)
-        delta_axis_angle = axis_angle_from_quat(delta_quat)
-
-        # Grab angle
-        delta_angle = torch.linalg.norm(delta_axis_angle)
-
-        # Fix the axis, and chunk the angle up into steps
-        rot_step_size = delta_angle / num_steps
-
-        # Convert into delta rotation matrices, and then convert to absolute rotations
-        if delta_angle < 0.05:
-            # Small angle - don't bother with interpolation
-            rot_steps = torch.stack([R2 for _ in range(num_steps)])
-        else:
-            # Make sure that axis is a unit vector
-            delta_axis = delta_axis_angle / delta_angle
-            delta_rot_steps = [
-                matrix_from_quat(quat_from_angle_axis(i * rot_step_size, delta_axis)) for i in range(num_steps)
-            ]
-            rot_steps = torch.stack([torch.matmul(delta_rot_steps[i], R1) for i in range(num_steps)])
-    else:
-        q1 = quat_from_matrix(R1)
-        q2 = quat_from_matrix(R2)
-        rot_steps = torch.stack(
-            [matrix_from_quat(quat_slerp(q1, q2, tau=float(i) / num_steps)) for i in range(num_steps)]
-        )
+    if axis_angle is not None:
+        logger.warning("The 'axis_angle' argument of 'interpolate_rotations' is deprecated and has no effect.")
+    taus = (torch.arange(num_steps, dtype=R1.dtype, device=R1.device) / num_steps)[:, None]
+    rot_steps = matrix_from_quat(quat_slerp(quat_from_matrix(R1), quat_from_matrix(R2), taus))
 
     # Add in endpoint
     rot_steps = torch.cat([rot_steps, R2[None]], dim=0)
@@ -1914,7 +1871,7 @@ def interpolate_poses(
     pos_steps = torch.cat([pos_steps, pos2[None]], dim=0)
 
     # Interpolate rotations
-    rot_steps = interpolate_rotations(R1=rot1, R2=rot2, num_steps=num_steps, axis_angle=True)
+    rot_steps = interpolate_rotations(R1=rot1, R2=rot2, num_steps=num_steps)
 
     pose_steps = make_pose(pos_steps, rot_steps)
     return pose_steps, num_steps - 1

@@ -40,7 +40,7 @@ sys.argv = [sys.argv[0]] + hydra_args
 env_cfg, _ = resolve_task_config(args_cli.task, "")
 if args_cli.num_envs is not None:
     env_cfg.scene.num_envs = args_cli.num_envs
-params = env_cfg.task.events[args_cli.event].params
+params = env_cfg.task.to_task_cfg().events[args_cli.event].params
 if args_cli.num_states is not None:
     if not isinstance(params["source"], mdp.FromTask):
         raise SystemExit(f"--num_states needs a FromTask source, but the event's source is {params['source']!r}.")

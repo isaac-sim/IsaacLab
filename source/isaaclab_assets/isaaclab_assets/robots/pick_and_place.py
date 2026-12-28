@@ -7,8 +7,8 @@
 
 from __future__ import annotations
 
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_newton.sim.schemas import NewtonArticulationCfg, NewtonJointCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -36,6 +36,8 @@ PICK_AND_PLACE_CFG = ArticulationCfg(
             ),
             NewtonArticulationCfg(self_collision_enabled=False),
         ],
+        # Newton's default limit spring (1e4 N/m, 10 N*s/m) lets the 6 kg head run 0.2 m past its top limit.
+        joint_drive_props={"/z_gantry/z_axis": [NewtonJointCfg(limit_stiffness=1.0e5, limit_damping=3.0e3)]},
         copy_from_source=False,
     ),
     init_state=ArticulationCfg.InitialStateCfg(

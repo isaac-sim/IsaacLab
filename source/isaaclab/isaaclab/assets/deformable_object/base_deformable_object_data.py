@@ -151,3 +151,12 @@ class BaseDeformableObjectData(ABC):
         :attr:`ProxyArray.torch` for a cached zero-copy :class:`torch.Tensor` view.
         """
         raise NotImplementedError()
+
+    def get_root_pos_vel_w(self) -> tuple[ProxyArray, ProxyArray]:
+        """Return the mean nodal position [m] and velocity [m/s] in the world frame.
+
+        Each array is a cached view of shape (num_instances,) and dtype vec3f.
+        Backends may compute both means together. Use :attr:`root_pos_w` or
+        :attr:`root_vel_w` when only one is needed.
+        """
+        return self.root_pos_w, self.root_vel_w

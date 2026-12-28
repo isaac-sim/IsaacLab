@@ -5,7 +5,6 @@
 
 import math
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -16,7 +15,6 @@ from isaaclab.managers import (
     SceneEntityCfg,
     TerminationTermCfg,
 )
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
@@ -45,11 +43,6 @@ _ROUGH_NEWTON_MJWARP = RoughPhysicsCfg().newton_mjwarp
 class DigitPhysicsCfg(PresetCfg):
     """Physics configuration for the Digit velocity environments."""
 
-    isaacsim_physx = PhysxCfg(
-        gpu_max_rigid_patch_count=10 * 2**15,
-        gpu_found_lost_pairs_capacity=2**23,
-        gpu_total_aggregate_pairs_capacity=2**23,
-    )
     ovphysx = OvPhysxCfg(
         bounce_threshold_velocity=0.5,
         friction_correlation_distance=0.025,
@@ -58,7 +51,6 @@ class DigitPhysicsCfg(PresetCfg):
         gpu_found_lost_pairs_capacity=2**23,
         gpu_total_aggregate_pairs_capacity=2**23,
     )
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
     newton_mjwarp = replace(
         _ROUGH_NEWTON_MJWARP,
         solver_cfg=replace(_ROUGH_NEWTON_MJWARP.solver_cfg, njmax=5000, nconmax=2000),
@@ -177,7 +169,8 @@ class DigitRewards:
         func=mdp.undesired_contacts,
         weight=-0.1,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=[".*_rod", ".*_tarsus"]),
+            # (the rods have no colliders)
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=[".*_tarsus"]),
             "threshold": 1.0,
         },
     )
@@ -278,6 +271,10 @@ class DigitRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             body_ordering=preset(default=DIGIT_V4_ISAACSIM_BODY_ORDER, newton_mjwarp=None),
         )
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/torso_base"
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = (
+            "{ENV_REGEX_NS}/Robot/(torso_base|.*_leg_hip_pitch|.*_leg_knee|.*_leg_tarsus|.*_leg_toe_roll)"
+        )
         self.scene.contact_forces.history_length = self.decimation
         self.scene.contact_forces.update_period = self.sim.dt
         self.scene.height_scanner.update_period = self.decimation * self.sim.dt

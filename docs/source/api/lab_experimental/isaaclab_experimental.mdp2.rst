@@ -14,6 +14,9 @@ Terms and task configuration
    :nosignatures:
 
    Term
+   ExternalTerm
+   OnMissing
+   Executor
    Implementation
    State
    TermContext
@@ -36,6 +39,8 @@ Terms and task configuration
    UniformNoise
    Tunable
    tunable
+   TypedTerm
+   typed_term
    term_state
    compose
    sequence
@@ -82,6 +87,11 @@ Scene data
    FieldSchema
 
 .. autoclass:: Term
+.. autoclass:: ExternalTerm
+.. autoclass:: OnMissing
+   :members:
+.. autoclass:: Executor
+   :members:
 .. autoclass:: Implementation
 .. autoclass:: State
 .. autoclass:: TermContext
@@ -91,6 +101,7 @@ Scene data
 .. autoclass:: FieldSelector
 .. autoclass:: SubsetSelector
 .. autoclass:: TaskCfg
+   :members: to_task_cfg
 .. autoclass:: DirectAction
 .. autoclass:: Action
 .. autoclass:: ActionRate
@@ -108,6 +119,8 @@ Scene data
 .. autoclass:: UniformNoise
 .. autoclass:: Tunable
 .. autofunction:: tunable
+.. autoclass:: TypedTerm
+.. autofunction:: typed_term
 .. autofunction:: term_state
 .. autofunction:: compose
 .. autofunction:: sequence

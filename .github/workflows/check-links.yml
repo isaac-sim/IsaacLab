@@ -12,9 +12,7 @@ on:
   push:
     branches:
       - main
-      - develop
       - 'release/**'
-      - 'feature/isaacsim-6-0'
   # Allow manual trigger
   workflow_dispatch:
   # Run weekly to catch external links that break over time
@@ -84,13 +82,12 @@ jobs:
           --max-cache-age 1d
           --cache-exclude-status 429,502,503,504
           --exclude-path './docs/_build'
-          --exclude-path './apps/warp-*'
           --exclude-path './logs'
           --exclude-path './outputs'
           --exclude-loopback
           --exclude '^file://'
           --exclude '^mailto:'
-          --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.2/Isaac/IsaacLab$'
+          --exclude '^https://omniverse-content-production\.s3-us-west-2\.amazonaws\.com/Assets/Isaac/6\.3/Isaac/IsaacLab$'
           --exclude '^https://github\.com/NVIDIA/so101-typing-task(?:\.git)?(?:[/?#]|$)'
           --exclude 'localhost'
           --exclude 'www\.tensorflow\.org/tensorboard'

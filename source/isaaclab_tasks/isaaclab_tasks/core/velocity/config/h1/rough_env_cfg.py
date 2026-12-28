@@ -82,6 +82,8 @@ class H1RoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         # scene
         self.scene.robot = replace(H1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/torso_link"
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(torso_link|.*_ankle_link)"
         # commands
         self.commands.base_velocity.vel_yaw_success_threshold = 0.8
         self.commands.base_velocity.marker_pos_offset = (0.0, 0.0, 1.0)

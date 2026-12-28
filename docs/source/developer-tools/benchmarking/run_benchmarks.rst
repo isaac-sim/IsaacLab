@@ -60,8 +60,7 @@ From a source installation, run:
        --num_steps 1000 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results
 
 OVRTX camera tasks can compare synchronous against asynchronous (pipelined) rendering through a
 Hydra override on the camera's renderer configuration:
@@ -207,8 +206,7 @@ Run it
        --checkpoint /path/to/model.pt \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/play \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/play
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -265,8 +263,7 @@ Run it
        --warmup_steps 50 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/training \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/training
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -341,8 +338,7 @@ Run it
        --top_n 30 \
        --seed 42 \
        --benchmark_formatter schema,summary \
-       --output_path ./benchmark_results/startup \
-       physics=isaacsim_physx
+       --output_path ./benchmark_results/startup
 
 Read the result
 ~~~~~~~~~~~~~~~
@@ -417,8 +413,8 @@ alone is not enough.
 Rendered workloads
 ------------------
 
-Rendering changes the workload. Use a camera task, camera enablement, renderer,
-and sensor preset explicitly:
+Rendering changes the workload. Use a camera task, renderer, and sensor preset
+explicitly:
 
 .. code-block:: bash
 
@@ -428,17 +424,13 @@ and sensor preset explicitly:
        --warmup_steps 50 \
        --num_steps 1000 \
        --seed 42 \
-       --enable_cameras \
        --benchmark_formatter schema,summary \
        --output_path ./benchmark_results/rendered \
        physics=ovphysx renderer=ovrtx presets=rgb
 
-Selecting ``summary`` enables the available Kit physics, rendering,
-application, and GPU frame-time recorders. Some recorders may be unavailable in
-a particular installation or backend combination. The camera task, 1024
-environments, RTX renderer, and RGB preset make this a different workload from
-the headless ``Isaac-Cartpole-Direct`` walkthrough. Do not compare their FPS as
-a backend-only delta.
+The camera task, 1024 environments, RTX renderer, and RGB preset make this a
+different workload from the headless ``Isaac-Cartpole-Direct`` walkthrough. Do
+not compare their FPS as a backend-only delta.
 
 Physics backends
 ----------------
@@ -447,7 +439,6 @@ Keep the command fixed and substitute one physics selector:
 
 .. code-block:: text
 
-   physics=isaacsim_physx
    physics=newton_mjwarp
    physics=ovphysx
 
@@ -464,8 +455,7 @@ different consumers:
 
 * ``schema`` writes the stable typed bundle. Use it for analysis, comparison,
   and archival evidence.
-* ``summary`` prints a terminal report and also writes flat metrics JSON. It
-  enables available Kit frame-time recorders for runtime, play, and training.
+* ``summary`` prints a terminal report and also writes flat metrics JSON.
 * ``json`` writes all legacy flat phases, measurements, and metadata.
 * ``osmo`` writes per-phase, single-value KPI documents for Osmo ingestion.
 * ``omniperf`` writes phase-grouped KPI JSON for performance tracking and
@@ -567,10 +557,9 @@ Invalid counts
    ``--num_steps`` and an explicitly supplied ``--max_iterations`` must be
    greater than zero. ``--warmup_steps`` must be non-negative.
 
-Missing resource or frame-time metrics
+Missing resource metrics
    Very short runs may finish before the periodic resource monitor samples
-   enough data. Frame-time metrics require the corresponding Kit recorder to be
-   available and are enabled by ``summary`` or ``omniperf``.
+   enough data.
 
 Incompatible renderer
    Check that the physics backend, renderer, camera task, sensor preset, and

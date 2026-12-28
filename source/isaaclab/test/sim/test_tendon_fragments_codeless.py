@@ -27,7 +27,7 @@ def _register_codeless_physx_schemas() -> None:
 
 
 def test_tendon_fragments_use_codeless_schema_names_and_types():
-    from isaaclab_isaacsim.sim.schemas import PhysxTendonAttachmentRootCfg, PhysxTendonAxisCfg, PhysxTendonAxisRootCfg
+    from isaaclab_ov.sim.schemas import PhysxTendonAttachmentRootCfg, PhysxTendonAxisCfg, PhysxTendonAxisRootCfg
 
     from isaaclab.sim.schemas import apply_fixed_tendon_properties, apply_spatial_tendon_properties
     from isaaclab.utils.string import to_camel_case

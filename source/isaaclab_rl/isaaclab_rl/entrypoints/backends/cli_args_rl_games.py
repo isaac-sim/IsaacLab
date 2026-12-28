@@ -23,7 +23,8 @@ def update_rl_games_cfg(agent_cfg: dict, args_cli: argparse.Namespace) -> dict:
         The updated RL-Games agent configuration.
     """
     config = agent_cfg["params"]["config"]
-    config["device"] = config["device_name"] = args_cli.device
+    if args_cli.device is not None:
+        config["device"] = config["device_name"] = args_cli.device
     if args_cli.seed is not None:
         args_cli.seed = resolve_seed(args_cli.seed)
         agent_cfg["params"]["seed"] = args_cli.seed

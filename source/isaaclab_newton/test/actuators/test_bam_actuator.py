@@ -87,11 +87,11 @@ def make_actuator(servo_usd: str, num_envs: int, device: str, **drive_overrides:
     )
     (actuator,) = adapter.actuators
     # The adapter creates drive states, so rebuild it once the stride is set, as the articulation path does.
-    actuator.drive.env_dof_stride = len(JOINT_NAMES)
+    actuator.control.env_dof_stride = len(JOINT_NAMES)
     adapter = NewtonActuatorAdapter(
         actuators=[actuator], num_envs=num_envs, num_joints=len(JOINT_NAMES), dof_offset=0, device=device
     )
-    actuator.drive.external_torque = wp.zeros(actuator.num_actuators, dtype=wp.float32, device=device)
+    actuator.control.external_torque = wp.zeros(actuator.num_actuators, dtype=wp.float32, device=device)
 
     shape = (num_envs, len(JOINT_NAMES))
     state = PhysxActuatorWrapper.create(*shape, device)
@@ -108,7 +108,7 @@ def make_actuator(servo_usd: str, num_envs: int, device: str, **drive_overrides:
     return SimpleNamespace(
         adapter=adapter,
         actuator=actuator,
-        drive=actuator.drive,
+        drive=actuator.control,
         state=state,
         control=control,
         joint_pos=joint_pos,
@@ -203,12 +203,12 @@ def test_authored_prim_resolves_to_the_bam_drive(goldens, servo_usd, model, flag
     }
     assert len(parsed) == len(JOINT_NAMES)
     for path, entry in parsed.items():
-        assert entry.drive_class is DriveBam
+        assert entry.control_class is DriveBam
         assert entry.component_specs == [], "the BAM delay and clamp are drive-internal, not components"
         # The unregistered token is dropped from the composed schemas, so read the authored opinion.
         spec = stage.GetRootLayer().GetPrimAtPath(path)
         assert list(spec.GetInfo("apiSchemas").GetAppliedItems()) == [BAM_DRIVE_API]
-        resolved = DriveBam.resolve_arguments(dict(entry.drive_kwargs))
+        resolved = DriveBam.resolve_arguments(dict(entry.control_kwargs))
         assert resolved["max_effort"] == pytest.approx(expected_limit)
         assert resolved["kp_fw"] == pytest.approx(KP_FW)
         assert resolved["vin"] == pytest.approx(VIN)
@@ -257,7 +257,7 @@ def test_configuration_overrides_only_the_values_it_sets(tmp_path, servo_usd, ca
 
     for index, name in enumerate(JOINT_NAMES):
         entry = parse_actuator_prim(stage.GetPrimAtPath(f"/Robot/servo_{name}_actuator"))
-        resolved = DriveBam.resolve_arguments(dict(entry.drive_kwargs))
+        resolved = DriveBam.resolve_arguments(dict(entry.control_kwargs))
         assert resolved["kt"] == pytest.approx(0.3 + index * 0.1)
         assert resolved["kp_fw"] == pytest.approx(123.5)
         assert resolved["friction_base"] == pytest.approx(0.012)
@@ -283,7 +283,7 @@ def test_drive_matches_upstream_motor_and_friction_goldens(goldens, servo_usd, d
     bam = make_actuator(servo_usd, num_envs=len(goldens["q"]) // 2, device=device)
     # The previous applied torque is an independent golden input, not recomputed by the port.
     state_in, state_out = bam.actuator.state(), bam.actuator.state()
-    state_in.drive_state.prev_applied_torque.assign(goldens["prev_tau"].astype(np.float32))
+    state_in.control_state.prev_applied_torque.assign(goldens["prev_tau"].astype(np.float32))
     bam.drive.external_torque.assign(goldens["ext_tau"].astype(np.float32))
     for array, key in ((bam.joint_pos, "q"), (bam.joint_vel, "dq"), (bam.target_pos, "q_target")):
         array.assign(goldens[key].astype(np.float32).reshape(-1, 2))
@@ -342,7 +342,7 @@ def test_delay_matches_recorded_mjlab_sequence(goldens, servo_usd, device):
                 mask = wp.array(np.repeat(goldens["delay_resets"][index], shape[1]), dtype=wp.bool, device=device)
                 state_in.reset(mask)
                 state_out.reset(mask)
-            state_in.drive_state.delay_lag.assign(np.repeat(goldens["delay_lags"][index], shape[1]).astype(np.int32))
+            state_in.control_state.delay_lag.assign(np.repeat(goldens["delay_lags"][index], shape[1]).astype(np.int32))
             bam.target_pos.assign(command.astype(np.float32))
             bam.control.joint_f_2d.zero_()
             bam.actuator.step(bam.state, bam.control, state_in, state_out, dt=DT)
@@ -466,7 +466,17 @@ def test_delay_lags_differ_per_environment_and_episode(goldens, servo_usd, devic
     histories = {tuple(env_lags) for env_lags in first[:, 0, :, 0].T}
     assert len(histories) > period, "environments sharing a phase must draw independent lags"
 
-    actuators[0].adapter.reset(torch.tensor([0], device=device))
+    mask = wp.array(np.arange(num_envs) == 0, dtype=wp.bool, device=device)
+    with wp.ScopedDevice(device), wp.ScopedCapture() as reset:
+        actuators[0].adapter.reset(env_mask=mask)
+    with wp.ScopedDevice(device):
+        wp.capture_launch(reset.graph)
     second = rollout(range(24, 48))
     assert not np.array_equal(first[:, 0, 0], second[:, 0, 0]), "reset replayed the same delay sequence"
     np.testing.assert_array_equal(second[:, 0, 1:], second[:, 1, 1:])
+
+    with wp.ScopedDevice(device):
+        wp.capture_launch(reset.graph)
+    third = rollout(range(48, 72))
+    assert not np.array_equal(second[:, 0, 0], third[:, 0, 0]), "captured reset froze the delay seed"
+    np.testing.assert_array_equal(third[:, 0, 1:], third[:, 1, 1:])

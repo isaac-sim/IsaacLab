@@ -13,8 +13,8 @@ an OVStage, and `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>`__ provi
 retargeting, and the CloudXR stream. Use it for live teleoperation, demonstration recording, and
 MCAP replay with OvPhysX or Newton physics.
 
-OVXR is the default XR workflow. It supports Linux x86-64 and ``--num_envs 1`` only. The Kit XR workflow
-(``--xr``) is deprecated; see :ref:`ovxr-teleoperation-migrate-from-kit`.
+OVXR is the XR workflow. It supports Linux x86-64 and ``--num_envs 1`` only. The Kit XR workflow
+(``--xr``) was removed; see :ref:`ovxr-teleoperation-migrate-from-kit`.
 
 .. tip::
 
@@ -47,7 +47,7 @@ Install OVXR
 
 The ``ovxr`` extra adds the OVXR session, camera panels, and desktop mirror to the Isaac Capture
 release pinned by the ``teleop`` extra, plus compatible OVRTX, OVStage, and OVPhysX packages. It
-includes the ``teleop`` and ``ov`` extras and can be installed alongside ``isaacsim`` and ``viser``.
+includes the ``teleop`` and ``ov`` extras and can be installed alongside ``viser``.
 
 From the Isaac Lab repository root:
 
@@ -202,11 +202,43 @@ Record Demonstrations
 ``record --ovxr`` writes HDF5 demonstrations through the same OVXR session as live teleoperation
 and takes the same session, camera-panel, and desktop-mirror options; ``--ovxr_step_hz`` replaces
 ``--step_hz``. Recording starts with the client's **Play** control. Resets between attempts keep
-the simulator instead of rebuilding it. Instructions are logged because no Kit window opens.
+the simulator instead of rebuilding it. Instructions are logged.
 
-The OVXR session removes camera observations, so the recorded demonstrations are state-only.
+Recording keeps the task's cameras, so the demonstrations include their observations, for example
+for VLA training. Record on a CUDA device to keep them:
+
+.. code-block:: bash
+
+   uv run --extra ovxr isaaclab teleop record \
+       --task IsaacContrib-PickPlace-GR1T2-Abs \
+       --device cuda:0 physics=ovphysx --ovxr \
+       --dataset_file ./datasets/gr1t2_pick_place.hdf5 --num_demos 5
+
+Camera recording has these limits:
+
+* OVRTX cameras, which GR1T2 and G1 use by default, need a CUDA simulation device. With
+  ``--device cpu`` the session removes them, logs a warning naming them, and records without them.
+* OVRTX cameras also need the session to render on the simulation GPU alone. When
+  ``--ovrtx_active_cuda_gpus`` selects other GPUs, the session removes them the same way.
+* Rendering the cameras every step slows recording. When the demonstrations do not need camera
+  data, record with ``--device cpu`` or ``--disable_external_cameras``.
+* A camera selected with ``--ovxr_camera_feed`` renders as a headset panel and is not recorded.
+
 Add ``--mcap_record_path`` to also capture the session's tracker and control input for MCAP replay.
-Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector.
+Replay the HDF5 file with ``isaaclab teleop replay`` and the same ``physics=`` selector. Replay keeps
+the task's cameras, and GR1T2 and G1 render their ``robot_pov_cam`` with OVRTX, which needs a CUDA
+simulation device, so replay these tasks with ``--device cuda:0``, even when they were recorded with
+``--device cpu``:
+
+.. code-block:: bash
+
+   uv run --extra ovxr isaaclab teleop replay \
+       --task IsaacContrib-PickPlace-GR1T2-Abs \
+       --device cuda:0 physics=ovphysx \
+       --dataset_file ./datasets/gr1t2_pick_place.hdf5 --viz newton
+
+Physics on ``cuda:0`` does not reproduce physics on ``cpu`` exactly, so a contact-rich demonstration
+recorded on the CPU can fail on replay.
 
 To generate more demonstrations and train a policy from them, see
 :ref:`teleoperation-imitation-learning`.
@@ -230,8 +262,8 @@ input. A recorded STOP, task success or failure, or ``--max_replay_duration_s`` 
 
 Without ``--ovxr``, the replay runs headless, which suits automated success checks. Each step
 consumes exactly one recorded frame, so the replay runs as fast as the simulator allows. A task that
-sets ``target_frame_prim_path``, such as ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0``, cannot replay
-headless without Kit; use ``--ovxr``.
+sets ``target_frame_prim_path``, such as ``IsaacContrib-Stack-Cube-SO101-IK-Abs-v0``, needs
+``--ovxr``, because only the OVXR session reads that frame.
 
 Other replay options:
 
@@ -262,7 +294,7 @@ Select up to three task cameras to show as head-locked panels in the headset:
   ``right_wrist_cam`` with ``presets=rgb``. SO-101 declares no panel camera; use the desktop mirror.
 * ``--ovxr_camera_feed_fps`` limits panel updates. The selection is fixed when the session starts.
 * Panels use the headset renderer and do not need a desktop display. They show no label; a feed's
-  ``label`` and DLSS settings apply to Kit panels only.
+  ``label`` only adds layout spacing.
 * Selected cameras feed the panels only. Their policy image observations are removed, even with
   ``presets=rgb``, so OVXR does not render each camera twice.
 
@@ -322,16 +354,16 @@ GPUs, see the `OVXR adapter notes <https://github.com/isaac-sim/IsaacLab/blob/ma
 Migrate from Kit XR
 -------------------
 
-Kit XR (``--xr`` with Isaac Sim) is deprecated. Most of the teleoperation and
-imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra instead of
-``isaacsim`` (add ``mimic`` for the imitation-learning scripts), then:
+Kit XR (``--xr`` with Isaac Sim) was removed. Most of the teleoperation and
+imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra (add ``mimic`` for
+the imitation-learning scripts), then:
 
 .. list-table::
    :header-rows: 1
    :widths: 28 34 38
 
    * - Step
-     - Kit XR (deprecated)
+     - Kit XR (removed)
      - OVXR
    * - Teleoperate
      - ``isaaclab teleop run --xr``
@@ -341,7 +373,7 @@ imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra i
      - ``isaaclab teleop record --ovxr``
    * - Replay demonstrations
      - ``isaaclab teleop replay``
-     - Same command; add ``renderer=ovrtx`` for an RTX camera.
+     - Same command; add ``renderer=ovrtx`` and ``--device cuda:0`` for an RTX camera.
    * - Replay an MCAP capture
      - ``teleop_replay_agent.py``
      - ``teleop_replay_agent.py --ovxr``
@@ -352,18 +384,15 @@ imitation-learning workflow has an OVXR equivalent. Install the ``ovxr`` extra i
      - ``train.py``, ``play.py``
      - Same commands; ``play.py`` takes ``physics=...``.
 
-``--ovxr`` and ``--xr`` select separate XR runtimes and are mutually exclusive. Isaac Sim PhysX
-(``physics=isaacsim_physx``) requires Kit and therefore ``--xr``.
-
-These tasks do not support OVXR yet and still need Kit XR: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
+These tasks do not support OVXR yet: ``IsaacContrib-Stack-Cube-Franka-IK-Abs``,
 ``IsaacContrib-NutPour-GR1T2-Pink-IK-Abs``, ``IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs``,
 ``IsaacContrib-PickPlace-G1-InspireFTP-Abs``, ``IsaacContrib-Stack-Cube-SO101-Joint-Teleop-v0`` with a
 headset, and the G1 locomanipulation SDG task.
 
 Differences to plan for:
 
-* OVXR removes camera observations, so recorded demonstrations are state-only.
-* OVXR camera panels are head-locked and unlabelled; Kit Scene UI panel options, such as DLSS
-  settings and scene partitioning, do not apply.
+* OVXR records camera observations only on a CUDA device; with ``--device cpu`` it removes OVRTX
+  cameras and records without them. Live teleoperation runs without cameras.
+* OVXR camera panels are head-locked and unlabelled.
 * There is no local window by default; add ``--ovxr_desktop_mirror`` for one.
 * To restart an OVXR session, start the command again.

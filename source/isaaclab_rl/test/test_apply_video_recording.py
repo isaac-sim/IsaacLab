@@ -10,15 +10,14 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 
 import pytest
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_visualizers.kit import KitBackendCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
-from isaaclab.app import SimulationLauncher, add_launcher_args
+from isaaclab.app import add_launcher_args
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.video_recorder import VIDEO_EXTRA_MESSAGE
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
@@ -35,8 +34,6 @@ from isaaclab_rl.entrypoints.common import (
 
 from isaaclab_tasks.utils import setup_preset_cli
 
-_KIT_LAUNCHER = "isaaclab_isaacsim.app:KitLauncher"
-
 
 @pytest.fixture(autouse=True)
 def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -45,7 +42,7 @@ def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _args(**kwargs: object) -> argparse.Namespace:
-    defaults = dict(video="viz", video_length=None, video_interval=None, visualizer=None)
+    defaults = dict(video="viz", video_length=None, video_interval=None, visualizer=[])
     return argparse.Namespace(**{**defaults, **kwargs})
 
 
@@ -61,7 +58,7 @@ def _parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     ("argv", "expected_video", "expected_hydra"),
     [
         (["--video", "presets=a", "env.b=1"], "viz", ["presets=a", "env.b=1"]),
-        (["--video", "kit", "x=1"], "kit", ["x=1"]),
+        (["--video", "newton", "x=1"], "newton", ["x=1"]),
         (["--video=sensor:cam"], "sensor:cam", []),
         (["--video"], "viz", []),
         ([], None, []),
@@ -81,37 +78,19 @@ def test_video_cli(argv, expected_video, expected_hydra):
     assert (args.video, hydra_args) == (expected_video, expected_hydra)
 
 
-@pytest.fixture
-def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Record the launcher args of each runtime a launch starts, without starting one."""
-    started = {}
-
-    def fake_launcher(launcher_type: str):
-        def start(launcher_args: dict) -> SimulationLauncher:
-            started[launcher_type] = launcher_args
-            return SimulationLauncher()
-
-        return start
-
-    for launcher_type in (_KIT_LAUNCHER, OVRTXRendererCfg.launcher_type):
-        monkeypatch.setattr(launcher_type.replace(":", "."), fake_launcher(launcher_type))
-    return started
-
-
 @pytest.mark.parametrize(
     ("cli", "expected"),
     [
         # --video records from the first capture-capable visualizer --viz selects, in its window
         (
-            dict(visualizer=["viser", "kit", "newton"]),
-            ("viz:kit", [("viser", False), ("kit", False), ("newton", False)]),
+            dict(visualizer=["viser", "newton"]),
+            ("viz:newton", [("viser", False), ("newton", False)]),
         ),
         # ...else from a headless newton_gl, also next to streaming-only visualizers
         (dict(), ("viz:newton", [("newton", True)])),
         (dict(visualizer=["viser"]), ("viz:newton", [("viser", False), ("newton", True)])),
         # viz:<type> records from the selected visualizer, else from a headless one added for the recording
         (dict(video="viz:newton_gl", visualizer=["newton"]), ("viz:newton", [("newton", False)])),
-        (dict(video="kit"), ("viz:kit", [("kit", True)])),
         (
             dict(video="viz:newton:streaming_view"),
             ("viz:newton:streaming_view", [("newton", True)]),
@@ -131,7 +110,6 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
         "viz-none",
         "viz-streaming-only",
         "type-selected",
-        "kit-added",
         "camera-view-headless",
         "camera-view-windowed",
         "sensor",
@@ -139,16 +117,15 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
         "warp-frontend-rejected",
     ],
 )
-def test_video_source_resolves_against_the_visualizer_selection(launches, cli, expected):
+def test_video_source_resolves_against_the_visualizer_selection(monkeypatch, cli, expected):
     """The launch resolves the ``--video`` source and runs a visualizer ``--viz`` did not select headless."""
-    view_cfg = VisualizerCfg(eye=(1.0, 2.0, 3.0), backend=[KitBackendCfg(), ViserBackendCfg()])
+    monkeypatch.setitem(sys.modules, "ovrtx", None)
+    view_cfg = VisualizerCfg(eye=(1.0, 2.0, 3.0), backend=[ViserBackendCfg()])
     env_cfg = ManagerBasedRLEnvCfg()
     env_cfg.sim.physics = NewtonCfg()
     env_cfg.sim.device = "cpu"
     env_cfg.sim.visualizer_cfgs = view_cfg
     args = _args(**cli)
-    if args.visualizer is None:
-        args.visualizer = []
     if isinstance(expected, str):
         with pytest.raises(ValueError, match=expected):
             pre_launch_video_config(env_cfg, args)
@@ -164,16 +141,10 @@ def test_video_source_resolves_against_the_visualizer_selection(launches, cli, e
     assert [(cfg.backend.visualizer_type, cfg.headless) for cfg in env_cfg.sim.visualizer_cfgs] == visualizers
     if source.endswith(":streaming_view"):
         assert env_cfg.sim.visualizer_cfgs[0].streaming_view
-    # a Kit visualizer, selected or added, keeps its configured camera; an added one is a copy, so the
+    # a visualizer, selected or added, keeps its configured camera; an added one is a copy, so the
     # configured visualizer stays as configured for a later launch
-    assert all(cfg.eye == view_cfg.eye for cfg in env_cfg.sim.visualizer_cfgs if cfg.backend.visualizer_type == "kit")
+    assert all(cfg.eye == view_cfg.eye for cfg in env_cfg.sim.visualizer_cfgs)
     assert not view_cfg.headless
-    # Kit starts only for a Kit visualizer, with cameras, windowed only when --viz selects it
-    kit_args = launches.get(_KIT_LAUNCHER)
-    assert (kit_args is not None) == ("kit" in dict(visualizers))
-    if kit_args is not None:
-        assert (kit_args["kit_visualizer"], kit_args["enable_cameras"]) == (not dict(visualizers)["kit"], True)
-    assert OVRTXRendererCfg.launcher_type not in launches
     # a launch with a SimulationCfg leaves no selection behind for configs built afterwards
     assert type(env_cfg.sim)(physics=NewtonCfg()).visualizer_cfgs.backend == []
 
@@ -196,9 +167,9 @@ def test_apply_video_recording_noop_when_video_false():
         (None, dict(), ("viz", VideoRecorderCfg().video_length, 2000, os.path.join("/my/log", "videos", "play"))),
         # a recorder the env config declares takes precedence over the --video source
         (
-            VideoRecorderCfg(source="viz:kit", output_dir="/my/custom/path"),
+            VideoRecorderCfg(source="viz:newton", output_dir="/my/custom/path"),
             dict(video="sensor:cam", video_length=10),
-            ("viz:kit", 10, VideoRecorderCfg().video_interval, "/my/custom/path"),
+            ("viz:newton", 10, VideoRecorderCfg().video_interval, "/my/custom/path"),
         ),
     ],
     ids=["cli_overrides", "cfg_defaults", "declared_recorder_wins"],
@@ -286,7 +257,7 @@ def test_video_playback_steps(recorders: list[tuple[int, int]], cli_args: dict, 
     """Playback runs until every recorder has finished its first clip, and is unbounded without --video."""
     env_cfg = ManagerBasedRLEnvCfg()
     env_cfg.video_recorders = [
-        VideoRecorderCfg(source="viz:kit", video_length=length, step_offset=offset) for length, offset in recorders
+        VideoRecorderCfg(source="viz:newton", video_length=length, step_offset=offset) for length, offset in recorders
     ]
     args = _args(**cli_args)
     apply_video_recording(env_cfg, "/tmp/logs", args)

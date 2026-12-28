@@ -470,34 +470,6 @@ def test_register_task_mixed_overrides():
     assert hydra_args == ["--flag"]
 
 
-def test_selecting_a_preset_that_picks_the_kit_backend_warns_and_still_resolves():
-    """A deprecated Isaac Sim (Kit) preset keeps working and warns that it runs on Kit."""
-    from isaaclab_isaacsim.physics import PhysxCfg as KitPhysxCfg
-
-    env = PresetCfgEnvCfg()
-    env.backend = preset(default=NewtonCfg(), isaacsim_physx=KitPhysxCfg())
-    with pytest.warns(FutureWarning, match=r"'isaacsim_physx' runs on Isaac Sim"):
-        env_cfg, _, _ = _register(env, overrides=["presets=isaacsim_physx"])
-    assert isinstance(env_cfg.backend, KitPhysxCfg)
-
-
-@pytest.mark.parametrize("name", ["isaacsim_physx"])
-def test_a_preset_named_like_a_kit_selector_that_changes_another_field_does_not_warn(name):
-    env = PresetCfgEnvCfg()
-    env.decimation = preset(default=4, **{name: 8})
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FutureWarning)
-        env_cfg, _, _ = _register(env, overrides=[f"presets={name}"])
-    assert env_cfg.decimation == 8
-
-
-def test_a_rejected_isaac_sim_preset_reports_only_its_own_error():
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FutureWarning)
-        with pytest.raises(ValueError):
-            _register(PresetCfgEnvCfg(), overrides=["physics=isaacsim_physx"])
-
-
 def test_register_task_warns_about_a_misspelled_field():
     """A misspelled env override warns that it adds a field beside the one it was meant to set."""
     with pytest.warns(UserWarning, match="has no field 'decimaton'"):
@@ -532,8 +504,8 @@ def test_resolve_task_config_replaces_task_without_migration_warnings(monkeypatc
                         f"env.decimation={decimation}",
                         f"hydra.run.dir={tmp_path.as_posix()}",
                         "hydra.output_subdir=null",
-                        "hydra/job_logging=disabled",
-                        "hydra/hydra_logging=disabled",
+                        "hydra/job_logging=none",
+                        "hydra/hydra_logging=none",
                     ],
                 )
             assert env_cfg.decimation == decimation
@@ -612,6 +584,13 @@ def test_root_presetcfg_global_preset():
 # =============================================================================
 # Tests: nested PresetCfg inside PresetCfg
 # =============================================================================
+
+
+def test_chained_presets_keep_all_names_at_the_same_path():
+    """Both the outer and inner selector can be reached through a global override."""
+    cfg = {"mode": preset(default=preset(default=1, inner=2), outer=3)}
+    assert set(collect_presets(cfg)["mode"]) == {"default", "inner", "outer"}
+    assert resolve_presets(cfg, selected=["inner"]) == {"mode": 2}
 
 
 def test_collect_nested_presetcfg():
@@ -1289,14 +1268,15 @@ def test_resolve_presets_idempotent():
 
 
 def test_unknown_global_preset_name_detected(monkeypatch):
-    """Unknown presets report the bad names, legacy renames, and available config paths."""
+    """Unknown presets report the bad names, legacy renames, and available config paths; ``physx`` is no rename."""
     monkeypatch.setattr(
         "isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry",
         lambda *_: {"mode": preset(default=1, fast=2)},
     )
     with pytest.raises(ValueError, match="typo_preset") as error:
-        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton"])
+        hydra_mod.register_task("test", None, overrides=["presets=typo_preset,newton,physx"])
     assert "newton' was renamed to 'newton_mjwarp'" in str(error.value)
+    assert "physx' was renamed" not in str(error.value)
     assert "env.mode" in str(error.value) and "fast" in str(error.value)
 
 
@@ -1336,45 +1316,26 @@ def test_resolve_presets_errors_on_chained_no_default():
         resolve_presets(EnvCfg())
 
 
-def test_resolve_presets_errors_on_cyclic_preset():
-    """Cyclic PresetCfg chain (A.default -> B, B.default -> A) must raise
-    ValueError instead of looping forever."""
+def test_preset_traversal_preserves_alias_paths_and_ignores_back_edges(monkeypatch):
+    """Both paths to a shared config are selectable even if the config also refers to itself."""
+    shared = {"mode": preset(default=1, fast=2)}
+    shared["back"] = shared
+    cfg = {"left": shared, "right": shared}
+    assert set(collect_presets(cfg)) == {"left.mode", "right.mode"}
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: cfg)
+    resolved, _, _ = hydra_mod.register_task("test", None, overrides=["presets=fast"])
+    assert resolved["right"]["back"] is resolved["left"]
+    assert resolved["left"]["mode"] == 2
 
-    @configclass
-    class CyclicB(PresetCfg):
-        pass
 
-    @configclass
-    class CyclicA(PresetCfg):
-        default: CyclicB = CyclicB()
-
-    CyclicA.default = CyclicB()
-    CyclicB.default = CyclicA()
-
-    @configclass
-    class EnvCfg:
-        mode: CyclicA = CyclicA()
-
+@pytest.mark.parametrize("root", [True, False])
+def test_resolve_presets_errors_on_cyclic_preset(root):
+    """A loop in the selection itself has no concrete value."""
+    first, second = preset(default=None), preset(default=None)
+    type(first).default = second
+    type(second).default = first
     with pytest.raises(ValueError, match="[Cc]ycl"):
-        resolve_presets(EnvCfg())
-
-
-def test_resolve_presets_errors_on_cyclic_preset_at_root():
-    """Cyclic PresetCfg at root level must raise ValueError, not RecursionError."""
-
-    @configclass
-    class RootCyclicB(PresetCfg):
-        pass
-
-    @configclass
-    class RootCyclicA(PresetCfg):
-        default: RootCyclicB = RootCyclicB()
-
-    RootCyclicA.default = RootCyclicB()
-    RootCyclicB.default = RootCyclicA()
-
-    with pytest.raises(ValueError, match="[Cc]ycl"):
-        resolve_presets(RootCyclicA())
+        resolve_presets(first if root else {"mode": first})
 
 
 # =============================================================================
@@ -1420,6 +1381,23 @@ def test_register_task_validates_physics_selector(monkeypatch, typed):
         assert cfg.armature == 0.01
 
 
+@pytest.mark.parametrize("declares_physx", [False, True], ids=["ovphysx_only", "declares_physx"])
+@pytest.mark.parametrize("selector", ["presets", "physics"])
+def test_register_task_physx_selects_ovphysx_unless_declared(monkeypatch, selector, declares_physx):
+    """``physx`` selects the ``ovphysx`` field without a warning; a declared ``physx`` field keeps its own value."""
+    physx_option = {"physx": _PhysxPhysicsCfg(dt=0.02)} if declares_physx else {}
+
+    @configclass
+    class Cfg:
+        physics = preset(default=_NewtonPhysicsCfg(), ovphysx=_PhysxPhysicsCfg(dt=0.01), **physx_option)
+
+    monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        cfg, _, _ = hydra_mod.register_task("test", "", overrides=[f"{selector}=physx"])
+    assert cfg.physics.dt == (0.02 if declares_physx else 0.01)
+
+
 def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
     """A defaults-only task should report all selectors and explain how to use its defaults."""
 
@@ -1430,8 +1408,8 @@ def test_register_task_explains_unavailable_typed_selectors(monkeypatch):
 
     monkeypatch.setattr("isaaclab_tasks.utils.parse_cfg.load_cfg_from_registry", lambda *_: Cfg())
     with pytest.raises(ValueError, match="registered default configuration") as error:
-        hydra_mod.register_task("test", "", overrides=["physics=isaacsim_physx", "renderer=ovrtx"])
-    assert "physics=isaacsim_physx" in str(error.value)
+        hydra_mod.register_task("test", "", overrides=["physics=ovphysx", "renderer=ovrtx"])
+    assert "physics=ovphysx" in str(error.value)
     assert "renderer=ovrtx" in str(error.value)
 
 

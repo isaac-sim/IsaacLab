@@ -16,8 +16,6 @@ from isaaclab_tasks.contrib.active_gaze.gaze_distribution import GazeGaussianDis
 from isaaclab_tasks.contrib.active_gaze.gaze_distribution_cfg import GazeGaussianDistributionCfg
 from isaaclab_tasks.contrib.active_gaze.gaze_supervised_ppo import GazeSupervisedPPO, gaze_loss
 
-pytestmark = pytest.mark.kitless
-
 NUM_ENVS = 64
 STEPS = 8
 

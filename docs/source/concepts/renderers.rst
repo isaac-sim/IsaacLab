@@ -79,7 +79,7 @@ use case.
 .. dropdown:: Newton Warp renderer
 
    - **Runtime and physics:** A lightweight, kit-less Warp ray tracer included in the base install.
-     Pairs with Newton, OvPhysX, or Isaac Sim PhysX.
+     Pairs with Newton or OvPhysX.
    - **Output coverage:** Produces RGB, albedo, depth, normals, semantic segmentation, and instance
      segmentation with direct lighting. It does not produce motion vectors or RTX material transport.
    - **Configuration:** :class:`~isaaclab_newton.renderers.NewtonWarpRendererCfg`
@@ -109,6 +109,10 @@ use case.
    - **Output coverage:** Provides RTX Minimal and photo-real rendering with geometry, motion, and
      label outputs, plus :ref:`asynchronous rendering <renderers-async-data-flow>`.
    - **Configuration:** :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`
+   - **Renderer messages:** The renderer writes its native messages to the log file at
+     :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path` and prints only fatal messages to the terminal.
+     Set :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_to_terminal` to ``True`` to print all of them to the
+     terminal.
    - **Best for:** RTX image quality without running Isaac Sim.
 
 Installing the OVRTX renderer
@@ -157,12 +161,9 @@ Minimal mode, which disables indirect lighting and offers three levels of materi
 - **Diffuse MDL** is Isaac Lab's stable name for textured diffuse shading.
 - **Full MDL** is Isaac Lab's stable name for diffuse, glossy, and emissive material evaluation.
 
-Use the ``apply_render_mode`` and ``apply_minimal_shading_mode`` static methods on
-``OVRTXRendererCfg`` to set per-camera render-product attributes.
-Import the renderer config and enums from ``isaaclab_ov.renderers``.
-Shading levels are ``CONSTANT_DIFFUSE``, ``DIFFUSE_MDL``, and
-``FULL_MDL`` (default). These helpers update ``camera_cfg.render_settings``; cameras can retain
-one shared renderer while using different execution and shading modes.
+Set ``CameraCfg.render_settings`` with :class:`~isaaclab_ov.renderers.RtxRenderSettingsCfg`
+to override the execution and shading modes per camera. Cameras can share a renderer while
+using different modes.
 Ordinary outputs respect these settings. In Minimal mode, ``rgb`` returns the image produced by
 the configured shading mode (``FULL_MDL`` by default).
 
@@ -170,8 +171,10 @@ The ``simple_shading_*`` output names are shortcuts: they override the configure
 with Minimal and select their matching shading mode, even when path tracing was configured.
 Different simple-shading modes cannot share one camera. OVRTX reads these outputs from Minimal's
 LdrColor buffer. A camera requesting RGB alongside a simple-shading output uses Minimal for both.
-Other cameras retain their own settings. Without a shortcut, the default execution mode is
-real-time path tracing.
+Other cameras retain their own settings. By default, OVRTX uses real-time path tracing for
+``rgb``, ``rgba``, and ``rgb_hdr``. Products requesting only data such as depth, normals, or
+segmentation use Minimal with color shading disabled. Tensor processor inputs count as
+render requests. Outputs produced by processors do not.
 
 OVRTX's ``enable_shadows`` controls Minimal hard shadows (default False); path tracing always
 casts shadows. HDR outputs and ISP require path
@@ -284,7 +287,7 @@ motion vectors, while Newton Warp does not. The :ref:`renderer visual comparison
 .. note::
 
    Visualization markers are debug overlays provided by visualizers, not camera outputs. Their
-   support is independent of the camera renderer: the Kit, Newton, Rerun, and Viser visualizers
+   support is independent of the camera renderer: the Newton, Rerun, and Viser visualizers
    support markers, in both OpenGL and RTX rendering for Newton. See
    :doc:`/source/concepts/visualization` for the visualizer support matrix.
 
@@ -406,19 +409,18 @@ For RTX renderer settings, see
 Batching camera renders
 -----------------------
 
-:meth:`~isaaclab.renderers.BaseRenderer.render_batch` accepts a sequence of capture paths
+:meth:`~isaaclab.renderers.BaseRenderer.render` accepts zero or more capture paths
 registered with the same renderer. Prepare the camera poses, intrinsics, and shared scene state before
-rendering, then read each camera's output. An empty sequence performs no rendering.
+rendering, then read each camera's output. Calling ``renderer.render()`` performs no rendering.
 
 .. code-block:: python
 
-   renderer.render_batch([first_path, second_path])
+   renderer.render(first_path, second_path)
    renderer.read_output(first_path, first_camera_data)
    renderer.read_output(second_path, second_camera_data)
 
-:meth:`~isaaclab.renderers.BaseRenderer.render` accepts a single capture path.
-The default ``render_batch()`` implementation calls ``render()`` for each entry. OVRTX steps all
-registered render products together and publishes the requested cameras' observations.
+Pass a single path with ``renderer.render(first_path)`` or unpack a collection with ``renderer.render(*paths)``.
+OVRTX steps all registered render products together and publishes the requested cameras' observations.
 
 With eager sensor updates (``scene.cfg.lazy_sensor_update=False``), ``scene.update()`` advances
 sensor clocks in scene order and collects batch-capable sensors. After the loop, the camera

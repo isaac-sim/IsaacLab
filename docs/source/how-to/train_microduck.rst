@@ -9,6 +9,9 @@ Training MicroDuck
 MicroDuck to walk with Newton MJWarp and BAM servos. Add ``presets=backlash`` to select the robot
 with a passive play hinge in series with each servo.
 
+The core MDP2 task ``Isaac-Velocity-Flat-MicroDuck-MDP2`` uses Newton MJWarp by default and supports
+``physics=ovphysx`` with implicit position drives. The recipe below covers the two contrib tasks.
+
 Walking recipe
 --------------
 

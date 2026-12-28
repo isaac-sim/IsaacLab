@@ -32,7 +32,7 @@ You can train on it directly or augment its appearance with Cosmos.
 
       .. code:: bash
 
-          uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+          uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
           --device cpu --num_envs 10 --generation_num_trials 1000 \
           --input_file ./datasets/annotated_dataset.hdf5 --output_file ./datasets/mimic_dataset_1k.hdf5 \
           --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos-Mimic-v0
@@ -358,7 +358,7 @@ Using the generated data, we can now train a visuomotor BC agent for ``IsaacCont
 
       .. code:: bash
 
-          uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+          uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
           --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos --algo bc \
           --dataset ./datasets/mimic_cosmos_dataset.hdf5 \
           --name bc_rnn_image_franka_stack_mimic_cosmos
@@ -387,10 +387,6 @@ Below is an explanation of the different settings used for evaluation:
       - Light color is varied, all other aspects remain the same.
     * - ``Light Texture (Background)``
       - Light texture/background is varied, all other aspects remain the same.
-    * - ``Table Texture``
-      - Table's visual texture is varied, all other aspects remain the same.
-    * - ``Robot Arm Texture``
-      - Robot arm's visual texture is varied, all other aspects remain the same.
 
 .. rubric:: Required Arguments
 
@@ -427,8 +423,6 @@ Below is an explanation of the different settings used for evaluation:
       - Minimum value of the action space normalization factor.
     * - ``--norm_factor_max``
       - Maximum value of the action space normalization factor.
-    * - ``--disable_fabric``
-      - Whether to disable fabric and use USD I/O operations.
 
 .. note::
     The evaluation results will help you understand if the visual augmentation has improved the policy's performance and robustness. Compare these results with evaluations on the original dataset to measure the impact of augmentation.
@@ -445,7 +439,7 @@ Replace ``RUN_TIMESTAMP`` with the timestamp directory of the training run to ev
 
       .. code:: bash
 
-          uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/robust_eval.py \
+          uv run --extra mimic python scripts/imitation_learning/robomimic/robust_eval.py \
           --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos \
           --input_dir logs/robomimic/IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor-Cosmos/bc_rnn_image_franka_stack_mimic_cosmos/RUN_TIMESTAMP/models \
           --log_dir robust_results/bc_rnn_image_franka_stack_mimic_cosmos \

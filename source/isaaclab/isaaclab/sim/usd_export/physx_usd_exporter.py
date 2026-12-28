@@ -12,7 +12,6 @@ import logging
 import math
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Callable
 
 import numpy as np
 import torch
@@ -21,7 +20,7 @@ from pxr import Usd, UsdGeom, UsdPhysics, Vt
 
 from ...assets.articulation.articulation_data import ArticulationData
 from ...assets.rigid_object.rigid_object_data import RigidObjectData
-from ..utils.queries import find_matching_prim_paths, resolve_matching_prims_from_source
+from ..utils.queries import find_matching_prim_paths, get_body_colliders, resolve_matching_prims_from_source
 from .base_usd_exporter import (
     JOINT_DATA_FIELDS,
     JOINT_STATE_ATTRIBUTES,
@@ -169,7 +168,7 @@ class PhysxUsdExporter(BaseUsdExporter):
             edits += self._compute_mass_edits(
                 prim, float(values["body_mass"]), values["body_com_pos_b"], values["body_inertia"], export_names
             )
-            colliders = self._find_owned_colliders(stage, path)
+            colliders = [str(collider.GetPath()) for collider in get_body_colliders(stage.GetPrimAtPath(path))]
             # The engine reports shapes per body, without their prim identities.
             uniform = {
                 name: self._get_uniform_shape_value(values[name], path, name)
@@ -292,8 +291,10 @@ class PhysxUsdExporter(BaseUsdExporter):
         """Yield each joint DOF's and link's prim key with its live and base values, matching names to prims."""
         # 1. Live joint and link values from the asset data, and the reset state.
         scope = stage.GetPrimAtPath(self._resolve_asset_path(stage, articulation.cfg.prim_path))
-        joints = self._index_prims_by_name(scope, lambda prim: prim.IsA(UsdPhysics.Joint))
-        links = self._index_prims_by_name(scope, lambda prim: prim.HasAPI(UsdPhysics.RigidBodyAPI))
+        joints = defaultdict(list)
+        for prim in Usd.PrimRange(scope, Usd.TraverseInstanceProxies()):
+            if prim.IsA(UsdPhysics.Joint):
+                joints[prim.GetName()].append(str(prim.GetPath()))
         data = articulation.data
         joint_rows = self._copy_selected_env_to_host(self._read_joint_data(data))
         dofs = {name: self._select_env_row(rows) for name, rows in joint_rows.items()}
@@ -306,7 +307,6 @@ class PhysxUsdExporter(BaseUsdExporter):
         # 2. Per joint DOF: its USD prim and axis, the engine base and the USD initial state.
         # The engine orders DOFs and bodies as the backend does; the asset data may reorder them.
         engine_dof = {name: index for index, name in enumerate(articulation.backend_joint_names)}
-        engine_body = {name: index for index, name in enumerate(articulation.backend_body_names)}
         unwritten = []
         for index, name in enumerate(articulation.joint_names):
             path, axis = self._resolve_joint_axis(stage, joints, name, scope)
@@ -328,12 +328,15 @@ class PhysxUsdExporter(BaseUsdExporter):
                 f" {sorted(set(unwritten))}."
             )
         # 3. Per link: its body prim with live and base mass properties.
-        for index, name in enumerate(articulation.body_names):
-            key = self._get_unique_prim_path(links, name, scope), None
-            yield (
-                key,
-                (self._select_mass_properties(bodies, index), self._select_mass_properties(engine, engine_body[name])),
-            )
+        paths = articulation.body_paths
+        backend_ids = articulation.map_body_ids_to_backend(range(len(paths)))
+        for index, (relative, backend_id) in enumerate(zip(paths, backend_ids, strict=True)):
+            path = str(scope.GetPath()) + relative.removeprefix(".")
+            prim = stage.GetPrimAtPath(path)
+            if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                raise RuntimeError(f"Expected a rigid body at '{path}' in the exported stage.")
+            live = self._select_mass_properties(bodies, index)
+            yield (path, None), (live, self._select_mass_properties(engine, backend_id))
 
     def _select_data_env_row(self, values) -> np.ndarray:
         """The selected environment's entry of an asset data array."""
@@ -500,15 +503,6 @@ class PhysxUsdExporter(BaseUsdExporter):
             raise RuntimeError(f"Expected one prim matching '{prim_path}' in the exported stage, found {paths}.")
         return paths[0]
 
-    @staticmethod
-    def _index_prims_by_name(scope: Usd.Prim, predicate: Callable[[Usd.Prim], bool]) -> dict[str, list[str]]:
-        """Paths of the prims below ``scope`` that satisfy ``predicate``, grouped by prim name."""
-        named = defaultdict(list)
-        for prim in Usd.PrimRange(scope, Usd.TraverseInstanceProxies()):
-            if predicate(prim):
-                named[prim.GetName()].append(str(prim.GetPath()))
-        return named
-
     @classmethod
     def _resolve_joint_axis(
         cls, stage: Usd.Stage, joints: dict[str, list[str]], name: str, scope: Usd.Prim
@@ -561,18 +555,6 @@ class PhysxUsdExporter(BaseUsdExporter):
             if prim.HasAPI(UsdPhysics.RigidBodyAPI):
                 return str(prim.GetPath())
         raise RuntimeError(f"No rigid body below '{root.GetPath()}'.")
-
-    @staticmethod
-    def _find_owned_colliders(stage: Usd.Stage, body: str) -> list[str]:
-        """Colliders owned by a body: its collision prims, excluding those of nested bodies."""
-        colliders = []
-        iterator = iter(Usd.PrimRange(stage.GetPrimAtPath(body), Usd.TraverseInstanceProxies()))
-        for prim in iterator:
-            if str(prim.GetPath()) != body and prim.HasAPI(UsdPhysics.RigidBodyAPI):
-                iterator.PruneChildren()
-            elif prim.HasAPI(UsdPhysics.CollisionAPI):
-                colliders.append(str(prim.GetPath()))
-        return colliders
 
     @staticmethod
     def _get_uniform_shape_value(values: np.ndarray, path: str, name: str) -> np.ndarray | None:

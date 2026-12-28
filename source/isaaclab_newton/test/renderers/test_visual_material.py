@@ -113,13 +113,13 @@ def _articulation_model(num_envs: int = 3):
         path = f"/World/envs/env_{env_id}/Robot"
         robot = ModelBuilder()
         base = robot.add_link(label=f"{path}/base")
-        link = robot.add_link(label=f"{path}/link")
+        link = robot.add_link(label=f"{path}/tool/base")
         root_joint = robot.add_joint_free(base, label=f"{path}/root_joint")
         child_joint = robot.add_joint_fixed(base, link, label=f"{path}/fixed_joint")
         robot.add_articulation([root_joint, child_joint], label=path)
         robot.add_shape_box(base, label=f"{path}/base/visual_a")
         robot.add_shape_box(base, label=f"{path}/base/visual_b")
-        robot.add_shape_box(link, label=f"{path}/link/visual")
+        robot.add_shape_box(link, label=f"{path}/tool/base/visual")
         scene.add_world(robot)
         paths.append(path)
     return scene.finalize(device="cpu"), tuple(paths)
@@ -128,7 +128,7 @@ def _articulation_model(num_envs: int = 3):
 def test_shape_writer_samples_each_body_and_selected_environment_independently() -> None:
     model, paths = _articulation_model()
     original = wp.to_torch(model.shape_color).clone()
-    writer = VisualShapeColorWriter(model, ArticulationView(model, list(paths), verbose=False), ("base", "link"))
+    writer = VisualShapeColorWriter(model, ArticulationView(model, list(paths), verbose=False), (0, 1))
     colors = torch.tensor(
         [
             [[0.1, 0.2, 0.3], [0.3, 0.4, 0.5]],

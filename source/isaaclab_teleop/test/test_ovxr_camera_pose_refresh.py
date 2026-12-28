@@ -30,7 +30,7 @@ class _RecordingRenderer:
     def __init__(self):
         self.poses = []
 
-    def update_camera(self, render_data, positions, orientations, intrinsics):
+    def update_sensor_pose(self, render_data, positions, orientations):
         self.poses.append((render_data, positions.torch.clone(), orientations.torch.clone()))
 
     def cleanup(self, render_data):
@@ -56,6 +56,8 @@ class _CpuCamera(Camera):
         self._data = CameraData()
         self._data.create_buffers(_NUM_CAMERAS, "cpu")
         self._frame = ProxyArray(wp.zeros(_NUM_CAMERAS, dtype=wp.int64, device="cpu"))
+        self._pose_pending = wp.zeros(_NUM_CAMERAS, dtype=wp.bool, device="cpu")
+        self._has_pending_poses = False
         self._ALL_INDICES = wp.array(range(_NUM_CAMERAS), dtype=wp.int32, device="cpu")
         self._ALL_ENV_MASK = wp.ones(_NUM_CAMERAS, dtype=wp.bool, device="cpu")
         self.positions = torch.zeros(_NUM_CAMERAS, 3)

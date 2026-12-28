@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from isaaclab.utils.math import quat_box_minus, quat_slerp
 from isaaclab.utils.string import ResolvableString
 
 if TYPE_CHECKING:
@@ -169,17 +170,8 @@ def _step_vector_towards(current: torch.Tensor, target: torch.Tensor, max_step: 
 def _step_quaternion_towards(current: torch.Tensor, target: torch.Tensor, max_step: float) -> torch.Tensor:
     current = torch.nn.functional.normalize(current, dim=0)
     target = torch.nn.functional.normalize(target, dim=0)
-    target = torch.where(torch.sum(current * target) < 0.0, -target, target)
-    dot = torch.clamp(torch.abs(torch.sum(current * target)), 0.0, 1.0)
-    angle = 2.0 * torch.acos(dot)
-    alpha = torch.clamp(max_step / torch.clamp(angle, min=1.0e-6), max=1.0)
-    half_angle = angle * 0.5
-    denominator = torch.clamp(torch.sin(half_angle), min=1.0e-6)
-    interpolated = (
-        torch.sin((1.0 - alpha) * half_angle) * current + torch.sin(alpha * half_angle) * target
-    ) / denominator
-    # Coincident quaternions need no interpolation and avoid a zero denominator.
-    return torch.nn.functional.normalize(torch.where(angle < 1.0e-6, target, interpolated), dim=0)
+    angle = torch.linalg.norm(quat_box_minus(target, current))
+    return quat_slerp(current, target, torch.clamp(max_step / torch.clamp(angle, min=1.0e-6), max=1.0))
 
 
 def _condition_newton_g1_action(env: ManagerBasedRLEnv, action: torch.Tensor, state: dict[str, Any]) -> torch.Tensor:

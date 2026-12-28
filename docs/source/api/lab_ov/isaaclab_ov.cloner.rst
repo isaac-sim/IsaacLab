@@ -41,7 +41,8 @@ repeated subtree traversal while accounting for stage edits and reinitialization
 
 Configure shared-stage cameras and contact sensors before the initial simulation reset. Cameras may have
 different product settings, but share one native renderer and must agree on native logging and transform-cache settings.
-Full-stage physics imports, including deformable scenes that require authored environment copies, are
+Full-stage physics imports, including deformable scenes that require authored environment copies and
+scenes with collision filtering beyond environment isolation, are
 not supported in shared mode. Disable ``ISAAC_LAB_SHARE_OVSTAGE``
 for those scenes; sharing rejects them before native population rather than dropping their USD overrides.
 

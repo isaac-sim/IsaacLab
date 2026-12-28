@@ -113,12 +113,16 @@ class RlGamesVecEnvWrapper(IVecEnv):
             clip_obs: The clipping value for observations.
             clip_actions: The clipping value for actions.
             obs_groups: The remapping from isaaclab observation to rl-games, default to None for backward compatible.
+                A missing ``"obs"`` defaults to ``["policy"]`` and a missing ``"states"`` to ``["critic"]`` when the
+                environment provides it, as when ``obs_groups`` is None.
             concate_obs_group: The boolean value indicates if input to rl-games network is dict or tensor. Default to
                 True for backward compatible.
 
         Raises:
             ValueError: The environment is not inherited from :class:`ManagerBasedRLEnv` or :class:`DirectRLEnv`.
             ValueError: If specified, the privileged observations (critic) are not of type :obj:`gym.spaces.Box`.
+            ValueError: If ``obs_groups`` has keys other than ``"obs"`` and ``"states"``.
+            KeyError: If an observation group is not provided by the environment.
         """
         check_env_type(env, allow_multi_agent=True)
         self.env = env
@@ -130,13 +134,14 @@ class RlGamesVecEnvWrapper(IVecEnv):
 
         # resolve the observation group
         self._concate_obs_groups = concate_obs_group
-        self._obs_groups = obs_groups
-        if obs_groups is None:
-            self._obs_groups = {"obs": ["policy"], "states": []}
-            if not self.unwrapped.single_observation_space.get("policy"):
-                raise KeyError("Policy observation group is expected if no explicit groups is defined")
-            if self.unwrapped.single_observation_space.get("critic"):
-                self._obs_groups["states"] = ["critic"]
+        # missing keys take the defaults: the policy group as observations, the critic group (if any) as states
+        space = self.unwrapped.single_observation_space
+        defaults = {"obs": ["policy"], "states": ["critic"] if space.get("critic") else []}
+        self._obs_groups = {**defaults, **(obs_groups or {})}
+        if self._obs_groups.keys() != defaults.keys():
+            raise ValueError(f"RL-Games obs_groups keys must be 'obs' and 'states', got {sorted(obs_groups)}.")
+        if missing := [group for groups in self._obs_groups.values() for group in groups if group not in space.spaces]:
+            raise KeyError(f"Observation groups {missing} are not provided by the environment.")
 
         if (
             self._concate_obs_groups
@@ -306,7 +311,7 @@ class RlGamesVecEnvWrapper(IVecEnv):
         # this is only needed for infinite horizon tasks
         # note: only useful when `value_bootstrap` is True in the agent configuration
         if not self.unwrapped.cfg.is_finite_horizon:
-            extras["time_outs"] = truncated.to(device=self._rl_device)
+            extras["time_outs"] = (truncated & ~terminated).to(device=self._rl_device)
         # process observations and states
         obs_and_states = self._process_obs(obs_dict)
         # move buffers to rl-device

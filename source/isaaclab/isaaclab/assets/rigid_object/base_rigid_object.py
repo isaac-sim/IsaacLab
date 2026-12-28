@@ -33,13 +33,6 @@ class BaseRigidObject(AssetBase):
     simulation, the physics engine will automatically register the rigid body and create a corresponding
     rigid body handle. This handle can be accessed using the :attr:`root_view` attribute.
 
-    .. note::
-
-        For users familiar with Isaac Sim, the PhysX view class API is not the exactly same as Isaac Sim view
-        class API. Similar to Isaac Lab, Isaac Sim wraps around the PhysX view API. However, as of now (2023.1 release),
-        we see a large difference in initializing the view classes in Isaac Sim. This is because the view classes
-        in Isaac Sim perform additional USD-related operations which are slow and also not required.
-
     .. _`USD RigidBodyAPI`: https://openusd.org/dev/api/class_usd_physics_rigid_body_a_p_i.html
     """
 
@@ -562,6 +555,18 @@ class BaseRigidObject(AssetBase):
                 must invalidate stale cached data before reading it back. Defaults to False.
         """
         raise NotImplementedError()
+
+    def invalidate_state_mask(self, *, env_mask: wp.array | None = None) -> None:
+        """Invalidate what the asset derives from the root state of the masked worlds: its cached data,
+        and the kinematics, which the next forward recomputes.
+
+        This is the work that a state write skips with ``skip_forward``: after several such writes, one call does it
+        once for all of them.
+
+        Args:
+            env_mask: Environment mask. If None, then all the instances are invalidated. Shape is (num_instances,).
+        """
+        raise NotImplementedError(f"Backend {self.__backend_name__!r} does not invalidate its state over a mask.")
 
     """
     Operations - Setters.

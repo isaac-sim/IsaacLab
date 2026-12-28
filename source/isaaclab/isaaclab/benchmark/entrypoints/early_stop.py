@@ -36,6 +36,9 @@ class EarlyStopConverged(Exception):
 class RslRlEarlyStopWrapper:
     """Track RSL-RL success metrics and optionally stop on convergence.
 
+    Every step is recorded on every rank, and the runner's iteration callback closes each iteration. On convergence,
+    the next environment step raises :class:`EarlyStopConverged`, so the converged iteration is logged and saved first.
+
     Args:
         env: ``RslRlVecEnvWrapper`` instance.
         runner: RSL-RL runner instance.
@@ -60,9 +63,11 @@ class RslRlEarlyStopWrapper:
         self.tracker = SuccessRateTracker(threshold, window, num_steps_per_env)
         self.stop_on_convergence = stop_on_convergence
         self._orig_step = env.step
+        self._stop = False
 
     def __enter__(self) -> RslRlEarlyStopWrapper:
         self.env.step = self._step
+        self.runner.iteration_callbacks.append(self._end_iteration)
         return self
 
     def __exit__(
@@ -72,6 +77,7 @@ class RslRlEarlyStopWrapper:
         exc_tb: TracebackType | None,
     ) -> bool:
         self.env.step = self._orig_step
+        self.runner.iteration_callbacks.remove(self._end_iteration)
         if exc_type is EarlyStopConverged:
             self._runner_cleanup()
             logger.info(
@@ -82,27 +88,32 @@ class RslRlEarlyStopWrapper:
         return False
 
     def _step(self, actions) -> tuple:
+        if self._stop:
+            raise EarlyStopConverged()
         result = self._orig_step(actions)
         self.tracker.record_step(result[3])  # rsl_rl: (obs, rew, dones, extras)
-        if self.tracker.at_iteration_boundary:
-            # Ranks must agree on convergence, or a rank that stops alone deadlocks the others.
-            self.tracker.all_reduce_iteration(self.runner.device)
-            self.tracker.end_iteration()
-            if self.stop_on_convergence and self.tracker.converged:
-                raise EarlyStopConverged()
         return result
+
+    def _end_iteration(self, runner, it: int, loss_dict: dict, stats_dict: dict) -> None:
+        # Ranks must agree on convergence, or a rank that stops alone deadlocks the others.
+        self.tracker.all_reduce_iteration(self.runner.device)
+        self.tracker.end_iteration()
+        self._stop = self.stop_on_convergence and self.tracker.converged
 
     def _runner_cleanup(self):
         """Save final checkpoint and flush the TensorBoard writer."""
         if self.runner.logger.writer is not None:
             it = self.runner.current_learning_iteration
-            self.runner.save(os.path.join(self.runner.logger.log_dir, f"model_{it}.pt"))
+            # RSL-RL leaves the iteration unset until the first update finishes.
+            if it is not None:
+                self.runner.save(os.path.join(self.runner.logger.log_dir, f"model_{it}.pt"))
             self.runner.logger.stop_logging_writer()
 
     @property
     def framework_iteration_count(self) -> int:
-        """Return completed runner iterations, including an active rollout."""
-        return self.runner.current_learning_iteration + 1
+        """Return completed runner iterations."""
+        it = self.runner.current_learning_iteration
+        return 0 if it is None else it + 1
 
 
 class SuccessRateTrackerWrapper:

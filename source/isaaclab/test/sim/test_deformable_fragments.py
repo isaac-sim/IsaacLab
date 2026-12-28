@@ -58,6 +58,13 @@ def test_create_and_modify_deformable(stage, caplog):
         "/World/Missing", [OmniPhysicsDeformableBodyCfg()], stage=stage
     )
     assert "No deformable-body targets matched" in caplog.text
+    # An authored but empty visual mesh takes the TetMesh surface.
+    _volume_asset(stage, "/World/EmptyVisual")
+    visual = UsdGeom.Mesh.Define(stage, "/World/EmptyVisual/visual")
+    assert sim_utils.apply_volume_deformable_properties(
+        "/World/EmptyVisual", [OmniPhysicsDeformableBodyCfg()], create_if_missing=True, stage=stage
+    )
+    assert len(visual.GetFaceVertexIndicesAttr().Get()) == 12
 
 
 def test_deformable_type_respects_nested_bodies(stage, caplog):

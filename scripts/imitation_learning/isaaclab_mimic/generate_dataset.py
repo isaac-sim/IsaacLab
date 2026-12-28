@@ -56,9 +56,6 @@ args_cli, remaining_args = parser.parse_known_args()
 if args_cli.max_num_failures is not None and args_cli.max_num_failures < 1:
     parser.error("--max_num_failures must be positive")
 
-# Mimic environments may use camera observations or an RTX renderer. Request
-# rendering support here so callers do not need a legacy CLI flag.
-args_cli.enable_cameras = True
 
 # Call an external callback if requested.
 remaining_args_env_registration = None

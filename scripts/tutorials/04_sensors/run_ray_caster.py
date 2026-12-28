@@ -16,7 +16,6 @@ This script demonstrates how to use the ray-caster sensor.
 """Parse the command-line arguments first."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab_ov.physics import OvPhysxCfg
@@ -28,7 +27,6 @@ from isaaclab.utils import instantiate
 parser = argparse.ArgumentParser(description="Ray Caster Test Script")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -47,7 +45,7 @@ if TYPE_CHECKING:
     from isaaclab.sensors.ray_caster import RayCaster
 
 
-def define_sensor() -> "RayCaster":
+def define_sensor(sim: sim_utils.SimulationContext) -> "RayCaster":
     """Defines the ray-caster sensor to add to the scene."""
     # Keep the origin wildcard within one path segment so descendants are not counted as environments.
     ray_caster_cfg = RayCasterCfg(
@@ -58,12 +56,12 @@ def define_sensor() -> "RayCaster":
         # draw the ray hits only when a visualizer is requested
         debug_vis=bool(args_cli.visualizer),
     )
-    ray_caster = instantiate(ray_caster_cfg)
+    ray_caster = instantiate(ray_caster_cfg, sim)
 
     return ray_caster
 
 
-def design_scene() -> dict:
+def design_scene(sim: sim_utils.SimulationContext) -> dict:
     """Design the scene."""
     # Populate scene
     # -- Rough terrain
@@ -89,9 +87,9 @@ def design_scene() -> dict:
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.0, 0.0, 1.0)),
         ),
     )
-    balls = RigidObject(cfg)
+    balls = RigidObject(cfg, sim)
     # -- Sensors
-    ray_caster = define_sensor()
+    ray_caster = define_sensor(sim)
 
     # return the scene information
     scene_entities = {"balls": balls, "ray_caster": ray_caster}
@@ -141,20 +139,19 @@ def main():
     # Configure the simulation
     sim_cfg = sim_utils.SimulationCfg(
         physics=OvPhysxCfg(),
-        device=args_cli.device,
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
     scene_cfg.world = AssetBaseCfg(prim_path="/World")
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera
         sim.set_camera_view([0.0, 15.0, 15.0], [0.0, 0.0, -2.5])
         # Design scene
-        scene_entities = design_scene()
+        scene_entities = design_scene(sim)
         # Play simulator
-        scene = instantiate(scene_cfg)
+        scene = instantiate(scene_cfg, sim)
         sim.reset()
         # Now we are ready!
         print("[INFO]: Setup complete...")

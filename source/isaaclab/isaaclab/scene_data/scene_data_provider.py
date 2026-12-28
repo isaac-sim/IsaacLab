@@ -21,7 +21,6 @@ from .geometry_points import convert_geometry_fabric_kernel, convert_geometry_po
 from .scene_data_backend import SceneDataBackend, SceneDataFormat
 
 REQUIRES_STAGE_AND_MODEL: dict[str, tuple[bool, bool]] = {
-    "kit": (True, False),
     "newton": (False, True),
     "rerun": (False, True),
     "viser": (False, True),

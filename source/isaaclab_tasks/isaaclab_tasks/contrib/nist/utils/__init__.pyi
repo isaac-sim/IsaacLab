@@ -11,7 +11,6 @@ __all__ = [
     "Offset",
     "PreparedTermChoice",
     "RigidObjectHasher",
-    "create_primitive_mesh",
     "get_reset_state",
     "prim_to_trimesh",
     "prim_to_warp_mesh",
@@ -24,7 +23,6 @@ __all__ = [
 from .collision_analyzer import CollisionAnalyzer
 from .collision_analyzer_cfg import CollisionAnalyzerCfg, CollisionGeometryCfg
 from .mesh_ops import (
-    create_primitive_mesh,
     prim_to_trimesh,
     prim_to_warp_mesh,
     sample_object_point_cloud,

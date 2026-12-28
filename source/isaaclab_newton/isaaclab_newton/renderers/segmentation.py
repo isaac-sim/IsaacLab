@@ -14,7 +14,7 @@ id space and an accompanying ``idToLabels`` / ``idToSemantics`` mapping
 This module reconstructs those outputs on the host from the Newton model's per-shape prim paths
 (``model.shape_label``) and the USD stage's :class:`UsdSemantics.LabelsAPI` labels (authored by
 :attr:`~isaaclab.sim.spawners.SpawnerCfg.semantic_tags`), then remaps the shape-index image into each
-requested output with a Warp kernel. Colors match the Isaac RTX / OVRTX palette so colorized outputs
+requested output with a Warp kernel. Colors match the OVRTX palette so colorized outputs
 are visually consistent across renderers.
 """
 
@@ -26,8 +26,6 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 import numpy as np
 import warp as wp
 
-# Colorization (host ``random_color_from_id`` / ``pack_rgba``) and the reserved BACKGROUND / UNLABELLED
-# ids are shared with the RTX and OVRTX renderers to keep colorized segmentation visually consistent.
 from isaaclab.cloner import ClonePlan
 from isaaclab.cloner import path as cloner_path
 from isaaclab.renderers.segmentation_colors import BACKGROUND_ID, UNLABELLED_ID, pack_rgba, random_color_from_id
@@ -72,21 +70,11 @@ SemanticPrimPath: TypeAlias = str
 """USD prim path of the nearest labelled ancestor of a shape, used as the instance grouping key."""
 
 
-# ------------------------------------------------------------------------------------------------
-# Semantic-filter predicate — RTX parity.
-#
-# The Newton path has no Replicator, so the three functions below evaluate the RTX predicate grammar
-# on the host so :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.semantic_filter` selects
-# exactly the labels an RTX renderer would.
-# ------------------------------------------------------------------------------------------------
-
-
 def _eval_label_expr(expr: str, labels: set[str]) -> bool:
-    """Evaluate one clause's label expression against a prim's label set (RTX-parity grammar).
+    """Evaluate one clause's label expression against a prim's label set.
 
-    Grammar (matching the Isaac RTX / Replicator ``semantic_filter`` predicate): an OR of ``|`` / ``,``
-    separated terms; each term is an AND of ``&`` separated factors; each factor is ``label``,
-    ``!label`` (negation) or ``*`` (any).
+    Use ``|`` or ``,`` for OR and ``&`` for AND. Each factor matches a label, its negation
+    (``!label``) or any label (``*``).
     """
     expr = expr.strip()
     if not expr:
@@ -110,11 +98,9 @@ def _eval_label_factor(factor: str, labels: set[str]) -> bool:
 
 
 def _parse_semantic_filter(semantic_filter: str | list[str]) -> list[tuple[str, str]]:
-    """Normalize a semantic filter into a list of ``(type, label_expr)`` clauses (RTX parity).
+    """Normalize a semantic filter into a list of ``(type, label_expr)`` clauses.
 
-    Uses the RTX normalization so a
-    :attr:`~isaaclab_newton.renderers.NewtonWarpRendererCfg.semantic_filter` value selects the same labels
-    as on an RTX renderer: a list is treated as bare semantic types (``["class"] -> "class:*"``); a
+    A list names semantic types (``["class"] -> "class:*"``). A
     string is a ``;``-separated disjunction of ``type:label_expr`` clauses (e.g.
     ``"class:* ; *:shelf"``).  Within each ``;``-separated segment, commas that precede an
     ``identifier:`` token introduce additional ``(type, label_expr)`` pairs (e.g.
@@ -232,7 +218,7 @@ class NewtonSegmentationMapper:
         self._model = model
         self._stage = stage
         self._cfg = cfg
-        self._shape_labels: list[str] = list(getattr(model, "shape_label", []) or [])
+        self._shape_labels: list[str] = list(model.shape_label)
         self._shape_count = len(self._shape_labels)
         self._device = str(model.device)
         self._filter_clauses = _parse_semantic_filter(cfg.semantic_filter)
@@ -364,13 +350,10 @@ class NewtonSegmentationMapper:
     def _apply_filter(self, labels: dict[SemanticType, SemanticLabels]) -> dict[SemanticType, SemanticLabels]:
         """Restrict ``labels`` (``{type: [labels]}``) to the types/labels passing the semantic filter.
 
-        Applies the RTX-parity predicate parsed by :func:`_parse_semantic_filter`: a semantic type is
-        kept when some filter clause matches its type (or ``*``) and its label set satisfies the
-        clause's expression, mirroring the Isaac RTX / Replicator ``semantic_filter`` behavior. Returns
-        an empty dict when the prim matches no clause (i.e. it is UNLABELLED for this filter).
+        Keep a type when a filter clause matches it (or ``*``) and its label set satisfies the
+        clause. A prim with no matching clause is unlabelled.
         """
         if not self._filter_clauses:
-            # Empty filter means no filtering — all labels pass through, matching RTX behavior.
             return dict(labels)
         kept: dict[SemanticType, SemanticLabels] = {}
         for sem_type, sem_labels in labels.items():

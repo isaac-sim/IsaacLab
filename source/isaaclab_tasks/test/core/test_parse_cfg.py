@@ -6,9 +6,8 @@
 """Tests for :func:`isaaclab_tasks.utils.parse_cfg.parse_env_cfg`."""
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_ov.physics import OvPhysxCfg
 
-from isaaclab.utils import validate
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 import isaaclab_tasks  # noqa: F401
@@ -18,21 +17,13 @@ from isaaclab_tasks.utils import parse_env_cfg
 def test_parse_env_cfg_rejects_bare_string_overrides():
     """A bare string is itself a ``Sequence[str]`` of characters; catch it explicitly."""
     with pytest.raises(TypeError, match="bare string"):
-        parse_env_cfg("Isaac-Cartpole", overrides="physics=isaacsim_physx")
+        parse_env_cfg("Isaac-Cartpole", overrides="physics=ovphysx")
 
 
 def test_parse_env_cfg_accepts_list_overrides():
     """A properly wrapped override list should apply without error."""
-    env_cfg = parse_env_cfg("Isaac-Cartpole", overrides=["physics=isaacsim_physx"])
-    assert isinstance(env_cfg.sim.physics, PhysxCfg)
-
-
-def test_parse_env_cfg_preserves_task_device_when_omitted():
-    """An omitted device should preserve a task-specific simulation requirement."""
-    env_cfg = parse_env_cfg("IsaacContrib-Stack-Cube-Galbot-Right-Arm-Suction-RmpFlow")
-
-    assert env_cfg.sim.device == "cpu"
-    validate(env_cfg)
+    env_cfg = parse_env_cfg("Isaac-Cartpole", overrides=["physics=ovphysx"])
+    assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
 
 
 def test_parse_env_cfg_applies_explicit_device_override():

@@ -5,9 +5,7 @@
 
 """Benchmark the OVPhysX FrameTransformer update path.
 
-Mirrors ``isaaclab_isaacsim/benchmark/sensors/benchmark_frame_transformer.py`` but
-runs kitless against the OVPhysX backend. Also times the per-body blocking
-``RIGID_BODY_POSE`` reads in isolation.
+The native read timing covers the blocking ``RIGID_BODY_POSE`` reads across all bodies.
 
 Usage:
     uv run python source/isaaclab_ov/benchmark/sensors/benchmark_frame_transformer.py --num_envs 4096
@@ -26,7 +24,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("ovphysx",),
     default_physics_variant="ovphysx",
-    add_device=True,
 )
 parser.add_argument(
     "--num_target_frames", type=parse_positive_int, default=4, help="Number of target frames per environment."
@@ -36,8 +33,8 @@ args_cli = parser.parse_args()
 import isaaclab_ov.tensor_types as TT
 import torch
 import warp as wp
-from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg
 from isaaclab_ov.physics import OvPhysxCfg
+from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -83,7 +80,7 @@ class FrameTransformerBenchmarkSceneCfg(InteractiveSceneCfg):
 def main() -> None:
     """Run the benchmark and print latency statistics."""
     sim_dt = 1.0 / 120.0
-    sim_cfg = SimulationCfg(dt=sim_dt, device=args_cli.device, physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
+    sim_cfg = SimulationCfg(dt=sim_dt, physics=OvPhysxCfg(), gravity=(0.0, 0.0, 0.0))
     with build_simulation_context(device=args_cli.device, sim_cfg=sim_cfg) as sim:
         scene_cfg = FrameTransformerBenchmarkSceneCfg(
             num_envs=args_cli.num_envs,
@@ -101,7 +98,7 @@ def main() -> None:
                 for index in range(args_cli.num_target_frames)
             ],
         )
-        scene = InteractiveScene(scene_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
         sim.reset()
         scene.reset()
 

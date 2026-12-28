@@ -17,7 +17,7 @@ from isaaclab_ov.physics import OvPhysxManager
 
 from pxr import Sdf, Usd, UsdPhysics
 
-pytestmark = [pytest.mark.kitless, pytest.mark.ov]
+pytestmark = pytest.mark.ov
 
 # The file loader runs in a spawned process and must import by module name.
 sys.path.insert(0, str(Path(__file__).parent))
@@ -89,7 +89,7 @@ def _round_trip(importer, cfg, sim_cfg, before_reset=None):
     from isaaclab.sim import build_simulation_context
 
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         if before_reset is not None:
             before_reset(sim.stage)
         sim.reset()
@@ -172,9 +172,9 @@ def test_importing_the_export_starts_a_volume_deformable_at_its_reset_state(tmp_
     The reset state is moved off the authored points, so that only the stated one reproduces it. The PhysX backends
     share this export, which writes no other deformable value.
     """
-    from isaaclab_isaacsim.sim.schemas import PhysxDeformableBodyCfg
-    from isaaclab_isaacsim.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
     from isaaclab_ov.physics import OvPhysxCfg
+    from isaaclab_ov.sim.schemas import PhysxDeformableBodyCfg
+    from isaaclab_ov.sim.spawners.materials import PhysxDeformableBodyMaterialCfg
     from usd_export_read_import import NODAL_POSITION, read_nodal_positions
 
     import isaaclab.sim as sim_utils
@@ -194,7 +194,7 @@ def test_importing_the_export_starts_a_volume_deformable_at_its_reset_state(tmp_
         ),
     )
     with build_simulation_context(sim_cfg=SimulationCfg(device="cuda:0", physics=OvPhysxCfg())) as sim:
-        scene = InteractiveScene(cfg)
+        scene = InteractiveScene(cfg, sim)
         sim.reset()
         beam = scene.deformable_objects["beam"]
         beam.data.default_nodal_state_w.torch[..., 2] += 0.05  # positions, then velocities, per node

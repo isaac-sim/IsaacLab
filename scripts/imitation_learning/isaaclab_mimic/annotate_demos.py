@@ -13,9 +13,6 @@ import math
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.utils.string import list_intersection, string_to_callable
 
-# Parse CLI first so we can decide whether to launch Isaac Sim Kit.
-
-
 parser = argparse.ArgumentParser(description="Annotate demonstrations for Isaac Lab environments.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 parser.add_argument(
@@ -181,9 +178,6 @@ def main():
     # get output directory path and file name (without extension) from cli arguments
     output_dir = os.path.dirname(args_cli.output_file)
     output_file_name = os.path.splitext(os.path.basename(args_cli.output_file))[0]
-    # create output directory if it does not exist
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
 
     if args_cli.task is not None:
         env_name = args_cli.task.split(":")[-1]
@@ -282,7 +276,7 @@ def annotate_dataset(env_cfg, dataset_file_handler: HDF5DatasetFileHandler, succ
     env.reset()
 
     # Only enables inputs if this script runs with a GUI
-    if env.sim.has_gui:
+    if env.sim.needs_visualization_step:
         from isaaclab.visualizers import add_key_callbacks
 
         key_callbacks = {"N": play_cb, "B": pause_cb, "Q": skip_episode_cb}
@@ -294,7 +288,7 @@ def annotate_dataset(env_cfg, dataset_file_handler: HDF5DatasetFileHandler, succ
     exported_episode_count = 0
     processed_episode_count = 0
     successful_task_count = 0  # Counter for successful task completions
-    with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
+    with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while env.sim.is_running():
             # Iterate over the episodes in the loaded dataset file
             for episode_index, episode_name in enumerate(dataset_file_handler.get_episode_names()):
@@ -371,7 +365,7 @@ def replay_episode(
             first_action = False
         else:
             while is_paused or skip_episode:
-                env.sim.render()
+                env.sim.step_visualization()
                 if skip_episode:
                     return False
                 continue

@@ -7,8 +7,8 @@
 
 .. code-block:: bash
 
-    uv run isaaclab demo microduck-warehouse
-    uv run isaaclab demo microduck-warehouse \\
+    uv run isaaclab demo microduck-warehouse --viz newton
+    uv run isaaclab demo microduck-warehouse --viz newton \\
         renderer=newton_warp presets=depth
 
 Use ``presets=aisle`` for the other saved camera. Resolution and renderer settings
@@ -31,7 +31,6 @@ parser.add_argument(
     "--max_steps", type=int, default=-1, help="Number of render frames; -1 runs until the viewer closes."
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli, overrides = setup_preset_cli(parser)
 if args_cli.max_steps == 0 or args_cli.max_steps < -1:
     parser.error("--max_steps must be positive or -1.")
@@ -93,7 +92,6 @@ class WarehouseDemoCfg(ManagerBasedEnvCfg):
     actions = {}
     observations = {}
     events = None
-    ui_window_class_type = None
     scene: WarehouseSceneCfg = WarehouseSceneCfg(num_envs=1, env_spacing=0.0)
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
         physics=NewtonCfg(solver_cfg=XPBDSolverCfg(), use_cuda_graph=False, load_visual_shapes=True),
@@ -122,9 +120,9 @@ def main() -> None:
         "semantic_segmentation": "segmentation",
         "instance_segmentation": "segmentation",
     }.get(output, output)
-    for viewer in cfg.sim.visualizer_cfgs:
-        viewer.streaming_gt_types = (channel,)
     with launch_simulation(cfg, args_cli):
+        for viewer in cfg.sim.visualizer_cfgs:
+            viewer.streaming_gt_types = (channel,)
         from pxr import UsdGeom
 
         stage = sim_utils.create_new_stage()
@@ -141,13 +139,13 @@ def main() -> None:
             camera.CreateExposureTimeAttr(0.02)
             camera.CreateExposureIsoAttr(cfg.camera_exposure_iso)
         sim = sim_utils.SimulationContext(cfg.sim)
-        scene = instantiate(cfg.scene)
+        scene = instantiate(cfg.scene, sim)
         sim.register_interactive_scene(scene)
         sim.reset()
         frame = 0
         while sim.is_running() and (args_cli.max_steps < 0 or frame < args_cli.max_steps):
             scene.update(sim.get_physics_dt())
-            sim.render()
+            sim.step_visualization()
             frame += 1
 
 

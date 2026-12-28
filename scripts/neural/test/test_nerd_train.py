@@ -21,7 +21,7 @@ from isaaclab_tasks.utils import load_cfg_from_registry
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "source/isaaclab_tasks/test/neural"))
 from nerd_test_utils import FRANKA_REACH, cuda_device, record_dataset
 
-pytestmark = [pytest.mark.integration, pytest.mark.kitless]
+pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")

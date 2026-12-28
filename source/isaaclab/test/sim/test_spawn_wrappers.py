@@ -3,14 +3,17 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+import warnings
+
 import pytest
-from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 from pxr import Usd, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.utils import replace, validate
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 pytest.importorskip("ovphysx")
@@ -151,6 +154,22 @@ def test_spawn_multiple_shapes_spawn_paths_length_mismatch(sim):
 
     with pytest.raises(ValueError, match="spawn_paths"):
         cfg.func("/World/ignored_without_regex", cfg)
+
+
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        sim_utils.MultiAssetSpawnerCfg(assets_cfg=[sim_utils.ConeCfg(radius=0.3, height=0.6)], random_choice=True),
+        sim_utils.MultiUsdFileCfg(usd_path=["a.usd"], random_choice=True),
+    ],
+)
+def test_random_choice_is_deprecated(cfg):
+    """Explicitly setting the ignored ``random_choice`` flag warns; the default does not."""
+    with pytest.warns(FutureWarning, match="removed in 3.2"):
+        validate(cfg)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        validate(replace(cfg, random_choice=False))
 
 
 """

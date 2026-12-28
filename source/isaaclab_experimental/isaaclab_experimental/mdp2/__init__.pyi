@@ -5,8 +5,14 @@
 
 __all__ = [
     "MDP",
+    "MISSING",
     "Action",
     "ActionRate",
+    "ExternalTerm",
+    "ExternalWorker",
+    "Executor",
+    "OnMissing",
+    "external_workers",
     "CapturedMDP",
     "Backend",
     "Columns",
@@ -50,11 +56,15 @@ __all__ = [
     "Termination",
     "TimeLimit",
     "Tunable",
+    "TypedTerm",
     "TunedValue",
     "UniformNoise",
     "Transition",
     "WorldConfig",
+    "actions",
+    "actions_capturable",
     "apply_actions",
+    "checkpoint",
     "choice",
     "commands",
     "compose",
@@ -69,14 +79,17 @@ __all__ = [
     "quantities",
     "rename",
     "reset",
+    "restore",
     "sequence",
     "split",
     "startup",
     "step_dt",
+    "steps",
     "term_state",
     "terminated",
     "time_out",
     "tunable",
+    "typed_term",
     "tune",
     "uniform",
     "mdp",
@@ -87,6 +100,7 @@ from .builder import MDPBuilder, ScheduleEntry
 from .capture import CapturedMDP
 from .compiled import MDP, Backend, Columns, MDPState, Spec, Transition, WorldConfig
 from .config import (
+    MISSING,
     Action,
     ActionRate,
     Command,
@@ -110,7 +124,9 @@ from .config import (
     Termination,
     TimeLimit,
     Tunable,
+    TypedTerm,
     UniformNoise,
+    actions,
     choice,
     commands,
     compose,
@@ -123,14 +139,29 @@ from .config import (
     sequence,
     split,
     step_dt,
+    steps,
     term_state,
     terminated,
     time_out,
     tunable,
+    typed_term,
 )
+from .external_term import ExternalWorker, external_workers
 from .eager import TermContext
 from .plan import ExecutionPlan, ObservationSlot, Segment, Step, StepKind, TaskNode, TaskTree, TunedValue
 from .rng import uniform
-from .runtime import apply_actions, evaluate, migrate, observe, process_actions, reset, startup, tune
+from .runtime import (
+    actions_capturable,
+    apply_actions,
+    checkpoint,
+    evaluate,
+    migrate,
+    observe,
+    process_actions,
+    reset,
+    restore,
+    startup,
+    tune,
+)
 from .scene import EntitySchema, FieldSchema, SceneData, SceneSchema
-from .terms import Implementation, State, Term
+from .terms import Executor, ExternalTerm, Implementation, OnMissing, State, Term

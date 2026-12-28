@@ -22,8 +22,6 @@ from isaaclab_fovi.sensors.pooling import (
 
 from isaaclab.test.utils import DeviceScope, test_devices
 
-pytestmark = pytest.mark.kitless
-
 DEVICE = next(iter(test_devices(DeviceScope.DEFAULT_CUDA)), "cpu")
 """The modal pooling runs the same tensor operations on every device; the default GPU is what simulations use."""
 

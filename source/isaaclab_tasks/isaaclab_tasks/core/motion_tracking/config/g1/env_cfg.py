@@ -198,11 +198,20 @@ for actuator in G1_CFG.actuators.values():
         G1_ACTION_SCALE[name] = 0.25 * effort / stiffness
 
 
+_COLLIDING_BODIES = "(pelvis|torso_link|.*_knee_link|.*_ankle_roll_link|.*_wrist_yaw_link)"
+
+
 @configclass
 class G1SceneCfg(MotionTrackingSceneCfg):
     """Flat scene with the official 29-DOF G1 asset without hands."""
 
     robot = replace(G1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    # sense only the bodies with colliders: the others never report a contact
+    self_collision = replace(
+        MotionTrackingSceneCfg().self_collision,
+        prim_path=f"{{ENV_REGEX_NS}}/Robot/{_COLLIDING_BODIES}",
+        filter_prim_paths_expr=[f"{{ENV_REGEX_NS}}/Robot/{_COLLIDING_BODIES}"],
+    )
 
 
 @configclass

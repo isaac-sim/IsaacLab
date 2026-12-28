@@ -56,14 +56,13 @@ The task is to stack the cubes in the following order: blue (bottom), red (middl
 the rest of this tutorial, you will encounter variations of this environment with different observation spaces
 (e.g. state-based, visuomotor, etc.).
 
-Run ``zero_agent.py`` to inspect the scene with zero actions. Scroll to zoom;
-hold Alt and drag to pan:
+Run ``zero_agent.py`` to inspect the scene with zero actions:
 
 .. code:: bash
 
    uv run python scripts/environments/zero_agent.py \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1
 
 
@@ -73,7 +72,7 @@ Run ``random_agent.py`` to step the environment with random actions:
 
    uv run python scripts/environments/random_agent.py \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1
 
 .. figure:: ../../_static/mimic/franka_cube_stacking_env.jpg
@@ -98,9 +97,9 @@ the environment by quitting the script with Ctrl+C.
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop run \
+   uv run --extra teleop isaaclab teleop run \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1 \
    --teleop_device keyboard
 
@@ -121,16 +120,8 @@ Isaac Lab supports using `Isaac Capture <https://github.com/NVIDIA/IsaacCapture>
 to immersively stream the scene to compatible XR devices for teleoperation.
 
 Follow the steps in :ref:`cloudxr-teleoperation` to set up CloudXR and connect a headset. The Franka
-stacking task supports only the deprecated Kit XR path; for OVXR teleoperation of the humanoid tasks, see
-:ref:`ovxr-teleoperation`. When using hand tracking, we recommend the absolute action space variant of the
-task (``IsaacContrib-Stack-Cube-Franka-IK-Abs``):
-
-.. code:: bash
-
-   uv run --extra teleop,isaacsim isaaclab teleop run \
-   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-   --viz kit \
-   --xr physics=isaacsim_physx
+stacking task does not support OVXR; for OVXR teleoperation of the humanoid tasks, see
+:ref:`ovxr-teleoperation`.
 
 .. tip::
 
@@ -157,9 +148,9 @@ Select the tab that matches your input device:
 
       .. code:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop record \
+         uv run --extra teleop isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --teleop_device keyboard
@@ -168,32 +159,17 @@ Select the tab that matches your input device:
 
       .. code:: bash
 
-         uv run --extra teleop,isaacsim isaaclab teleop record \
+         uv run --extra teleop isaaclab teleop record \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz newton \
          --dataset_file ./datasets/dataset.hdf5 \
          --num_demos 10 \
          --teleop_device spacemouse
 
    .. tab-item:: XR Headset (Meta Quest / Pico)
 
-      When using hand tracking via an XR headset, use the absolute action space
-      variant of the task and omit ``--teleop_device``. The Isaac Capture pipeline
-      is activated automatically via the ``--xr`` flag.
-
-      .. code:: bash
-
-         uv run --extra teleop,isaacsim isaaclab teleop record \
-         --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
-         --viz kit \
-         --dataset_file ./datasets/dataset.hdf5 \
-         --num_demos 10 \
-         --xr
-
-      .. note::
-
-         Ensure CloudXR is configured and the headset is connected before running.
-         See :ref:`cloudxr-teleoperation` for setup instructions.
+      XR recording of this task used Kit XR (``--xr``), which was removed. The task does not
+      support OVXR yet; see :ref:`ovxr-teleoperation` for the tasks that do.
 
 .. important::
    The order of the stacked cubes should be blue (bottom), red (middle), green (top).
@@ -206,14 +182,17 @@ Tips for collecting good demonstrations:
 
 If a mistake is made while performing a demonstration, press the ``R`` key (if using a keyboard) or the
 right button (if using a SpaceMouse) to discard the current demonstration and reset to a new starting position.
+The reset also pauses teleoperation, and resetting again does not resume it: press ``B`` in the viewer window
+to start the next attempt. After a successful demonstration, the environment resets on its own and teleoperation
+keeps running, so you can start the next attempt right away.
 
 You can replay the collected demonstrations by running:
 
 .. code:: bash
 
-   uv run --extra teleop,isaacsim isaaclab teleop replay \
+   uv run --extra teleop isaaclab teleop replay \
    --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-   --viz kit \
+   --viz newton \
    --num_envs 1 \
    --reset_sim_buffer_each_episode \
    --dataset_file ./datasets/dataset.hdf5
@@ -230,7 +209,7 @@ Step 2: Synthetic Data Generation using Isaac Lab Mimic
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 We provide a pre-recorded HDF5 dataset containing 10 human demonstrations for the cube stacking task
-here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
+here: `[Cube Stacking Human Dataset] <https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Mimic/franka_stack_datasets/dataset.hdf5>`__.
 If you skipped :ref:`Step 1: Human Data Collection <teleop-imitation-step-1-human-data-collection>`, you can download this dataset and use it in the remaining tutorial steps.
 
 Place the dataset in the ``IsaacLab/datasets`` folder. You may need to create the folder if you skipped Step 1 and
@@ -267,9 +246,9 @@ Annotate the subtasks in the recording:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0 \
-         --viz kit \
+         --viz newton \
          --auto \
          --input_file ./datasets/dataset.hdf5 \
          --output_file ./datasets/annotated_dataset.hdf5
@@ -279,9 +258,9 @@ Annotate the subtasks in the recording:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/annotate_demos.py \
          --task Isaac-Stack-Cube-Franka-IK-Rel-Visuomotor-Mimic-v0 \
-         --viz kit \
+         --viz newton \
          --auto \
          --input_file ./datasets/dataset.hdf5 \
          --output_file ./datasets/annotated_dataset.hdf5
@@ -297,8 +276,8 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
-         --viz kit \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -309,8 +288,8 @@ Next, use Isaac Lab Mimic to generate some additional demonstrations:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
-         --viz kit \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         --viz newton \
          --num_envs 20 \
          --generation_num_trials 10 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -338,7 +317,7 @@ Inspect the generated data (``generated_dataset_small.hdf5``) and if satisfactor
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --num_envs 1000 \
          --generation_num_trials 1000 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -349,7 +328,7 @@ Inspect the generated data (``generated_dataset_small.hdf5``) and if satisfactor
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
+         uv run --extra mimic python scripts/imitation_learning/isaaclab_mimic/generate_dataset.py \
          --num_envs 300 \
          --generation_num_trials 1000 \
          --input_file ./datasets/annotated_dataset.hdf5 \
@@ -411,7 +390,7 @@ Using the Isaac Lab Mimic generated data we can now train a state-based BC RNN a
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
          --algo bc \
          --epochs 1000 \
@@ -425,7 +404,7 @@ Using the Isaac Lab Mimic generated data we can now train a state-based BC RNN a
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/train.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/train.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
          --algo bc \
          --dataset ./datasets/generated_dataset.hdf5
@@ -447,9 +426,9 @@ Run the trained policy to visualize the results:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel \
-         --viz kit \
+         --viz newton \
          --num_rollouts 50 \
          --checkpoint /PATH/TO/desired_model_checkpoint.pth
 
@@ -458,9 +437,9 @@ Run the trained policy to visualize the results:
 
       .. code:: bash
 
-         uv run --extra isaacsim,mimic python scripts/imitation_learning/robomimic/play.py \
+         uv run --extra mimic python scripts/imitation_learning/robomimic/play.py \
          --task IsaacContrib-Stack-Cube-Franka-IK-Rel-Visuomotor \
-         --viz kit \
+         --viz newton \
          --num_rollouts 50 \
          --checkpoint /PATH/TO/desired_model_checkpoint.pth
 

@@ -27,6 +27,8 @@ from .kernels import copy_mesh_transforms_to_table_kernel, fill_ray_hits_distanc
 from .multi_mesh_ray_caster_data import MultiMeshRayCasterData
 
 if TYPE_CHECKING:
+    from isaaclab.sim import SimulationContext
+
     from .multi_mesh_ray_caster_cfg import MultiMeshRayCasterCfg
 
 logger = logging.getLogger(__name__)
@@ -98,13 +100,14 @@ class BaseMultiMeshRayCaster(BaseRayCaster):
     cfg: MultiMeshRayCasterCfg
     """The configuration parameters."""
 
-    def __init__(self, cfg: MultiMeshRayCasterCfg):
+    def __init__(self, cfg: MultiMeshRayCasterCfg, sim: SimulationContext):
         """Initializes the ray-caster object.
 
         Args:
             cfg: The configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._num_meshes_per_env: dict[str, int] = {}
 

@@ -5,109 +5,24 @@
 
 """Tests for runtime-compatibility validation in ``isaaclab.app.sim_launcher``.
 
-The OVRTX renderer is kitless and cannot run together with Isaac Sim / Kit
-runtimes (``PhysxCfg`` physics or the Kit visualizer). These tests verify that
-invalid composed configurations raise a clear error identifying compatible
-concrete renderer configurations. No Kit/GPU required.
+These tests verify that valid composed configurations resolve to concrete physics and renderer
+configurations. No GPU required.
 """
 
 import argparse
 from collections import namedtuple
 
 import pytest
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.app import validate_launch
-from isaaclab.physics import PhysxAutoCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import resolve_task_config
 
 _CAMERA_PRESETS_TASK = "Isaac-Cartpole-Camera-Direct"
-
-
-# ---------------------------------------------------------------------------
-# Invalid: OVRTX renderer + Isaac Sim / Kit
-# ---------------------------------------------------------------------------
-
-
-def test_isaacsim_physx_plus_ovrtx_raises():
-    """Concrete Isaac Sim PhysX plus OVRTX is the canonical invalid combination."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=isaacsim_physx,ovrtx"])
-    with pytest.raises(ValueError) as excinfo:
-        validate_launch(env_cfg)
-    msg = str(excinfo.value)
-    assert "PhysxCfg" in msg
-
-
-@pytest.mark.parametrize("visualizer", ["kit", "kit,newton_gl"])
-def test_kit_visualizer_plus_ovrtx_raises(visualizer):
-    """Selecting Kit alone or with another viewer must reject the OVRTX renderer.
-
-    Use Newton physics so the only Kit-side runtime is the visualizer; this
-    isolates the visualizer-vs-renderer check from the physics-vs-renderer one.
-    """
-    env_cfg, _ = resolve_task_config(
-        _CAMERA_PRESETS_TASK,
-        None,
-        overrides=["physics=newton_mjwarp", "renderer=ovrtx", f"visualizer={visualizer}"],
-    )
-    with pytest.raises(ValueError) as excinfo:
-        validate_launch(env_cfg)
-    msg = str(excinfo.value)
-    assert "Kit visualizer" in msg
-
-
-@pytest.mark.parametrize(
-    ("launcher_args", "source"),
-    [
-        (argparse.Namespace(experience="custom.kit"), "explicit Kit experience"),
-        (argparse.Namespace(livestream=2), "livestreaming"),
-    ],
-)
-def test_launcher_kit_source_plus_ovrtx_raises(launcher_args, source):
-    """Every launcher-side Kit source must conflict with OVRTX."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=newton,ovrtx"])
-
-    with pytest.raises(ValueError, match=source):
-        validate_launch(env_cfg, launcher_args)
-
-
-def test_default_kit_runtime_plus_ovrtx_raises(monkeypatch: pytest.MonkeyPatch):
-    """A config without physics defaults to Kit, which cannot share OVRTX."""
-    monkeypatch.delenv("LIVESTREAM", raising=False)
-    renderer_only_cfg = argparse.Namespace(renderer=OVRTXRendererCfg())
-
-    with pytest.raises(ValueError, match="default Isaac Sim / Kit runtime"):
-        validate_launch(renderer_only_cfg)
-
-
-# ---------------------------------------------------------------------------
-# Invalid: OvPhysX physics + Isaac Sim / Kit
-# ---------------------------------------------------------------------------
-
-
-def test_ovphysx_plus_kit_physics_raises():
-    """Two physics configs cannot pull OvPhysX and Kit into the same process."""
-    mixed_cfg = argparse.Namespace(
-        ovphysx_physics=OvPhysxCfg(),
-        kit_physics=PhysxCfg(),
-    )
-
-    with pytest.raises(ValueError, match="PhysxCfg"):
-        validate_launch(mixed_cfg)
-
-
-def test_explicit_kit_experience_plus_ovphysx_raises():
-    """An explicit Kit experience must conflict with OvPhysX."""
-    env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=ovphysx,ovrtx"])
-    launcher_args = argparse.Namespace(experience="custom.kit")
-
-    with pytest.raises(ValueError, match="explicit Kit experience"):
-        validate_launch(env_cfg, launcher_args)
 
 
 # ---------------------------------------------------------------------------
@@ -125,12 +40,9 @@ def test_default_newton_plus_ovrtx_is_valid():
     assert isinstance(env_cfg.scene.tiled_camera.renderer_cfg, OVRTXRendererCfg)
 
 
-def test_explicit_auto_physx_plus_ovrtx_resolves_to_ovphysx():
-    """The ``physx`` preset remains automatic when paired with OVRTX."""
+def test_explicit_physx_plus_ovrtx_resolves_to_ovphysx():
+    """The ``physx`` preset selects OvPhysX when paired with OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["presets=physx,ovrtx"])
-
-    assert isinstance(env_cfg.sim.physics, PhysxAutoCfg)
-
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
@@ -153,11 +65,8 @@ def test_rtx_with_default_newton_is_valid_and_resolves_to_ovrtx():
 
 
 def test_renderer_selector_physx_rtx_is_valid_and_resolves_to_ovphysx_and_ovrtx():
-    """The automatic PhysX and RTX selectors choose kitless backends without Kit signals."""
+    """The PhysX and RTX selectors choose OvPhysX and OVRTX."""
     env_cfg, _ = resolve_task_config(_CAMERA_PRESETS_TASK, None, overrides=["physics=physx", "renderer=rtx"])
-
-    assert isinstance(env_cfg.sim.physics, PhysxAutoCfg)
-
     validate_launch(env_cfg)
 
     assert isinstance(env_cfg.sim.physics, OvPhysxCfg)
@@ -182,7 +91,7 @@ def test_repeated_launch_preserves_selected_configs_and_aliases(presets, expecte
     assembly = namedtuple("Assembly", "socket")("fixture")
     tree = {"env": env_cfg, "renderers": (env_cfg.scene.tiled_camera.renderer_cfg,), "assemblies": (assembly,)}
     args = argparse.Namespace()
-    configs, _ = validate_launch(tree, args)
+    configs = validate_launch(tree, args)
     physics, renderer = env_cfg.sim.physics, env_cfg.scene.tiled_camera.renderer_cfg
     assert isinstance(renderer, expected_renderer)
     assert sum(node is renderer for node in configs) == 1

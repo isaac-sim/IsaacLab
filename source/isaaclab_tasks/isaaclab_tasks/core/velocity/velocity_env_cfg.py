@@ -8,10 +8,8 @@
 import math
 from dataclasses import MISSING
 
-from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_neural.physics import NeRDSolverCfg
 from isaaclab_newton.physics import (
-    KaminoSCCCfg,
     KaminoSCCSolverCfg,
     MJWarpSolverCfg,
     NewtonCfg,
@@ -31,7 +29,6 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.physics import PhysxAutoCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg
@@ -55,9 +52,7 @@ from . import mdp
 class RoughPhysicsCfg(PresetCfg):
     """Shared backend presets for locomotion velocity environments."""
 
-    isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
     ovphysx = OvPhysxCfg(gpu_max_rigid_patch_count=10 * 2**15)
-    physx = PhysxAutoCfg(isaacsim_physx=isaacsim_physx, ovphysx=ovphysx)
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             njmax=1000,
@@ -90,7 +85,6 @@ class RoughPhysicsCfg(PresetCfg):
             max_contacts_per_world=64,
             sparse_jacobian=True,
             sparse_dynamics=True,
-            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         )
     )
     default = newton_mjwarp
@@ -111,7 +105,6 @@ class MySceneCfg(InteractiveSceneCfg):
         terrain_type="generator",
         terrain_generator=ROUGH_TERRAINS_CFG,
         max_init_terrain_level=5,
-        collision_group=-1,
         physics_material=sim_utils.PhysxRigidBodyMaterialCfg(
             friction_combine_mode="multiply",
             restitution_combine_mode="multiply",

@@ -16,7 +16,7 @@ Save camera images and reproject depth into 3D points with
 
    .. literalinclude:: ../../../scripts/tutorials/04_sensors/run_usd_camera.py
       :language: python
-      :emphasize-lines: 180-182, 229-234, 236-255
+      :emphasize-lines: 178-180, 227-234, 236-255
       :linenos:
 
 

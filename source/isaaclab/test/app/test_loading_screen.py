@@ -25,8 +25,6 @@ from rich.text import Text
 
 from isaaclab.app import loading_screen
 
-pytestmark = pytest.mark.kitless
-
 _ALT_SCREEN_ON = "\x1b[?1049h"
 _ALT_SCREEN_OFF = "\x1b[?1049l"
 
@@ -273,7 +271,6 @@ def test_shutdown_restores_output_when_live_rendering_fails(monkeypatch: pytest.
     assert builtins.input is original_input
 
 
-@pytest.mark.kitless
 def test_redirect_uses_stream_swapping_on_platforms_without_descriptor_redirection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

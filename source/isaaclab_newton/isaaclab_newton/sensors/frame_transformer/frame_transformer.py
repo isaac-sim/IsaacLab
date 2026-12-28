@@ -13,7 +13,6 @@ from newton.sensors import SensorFrameTransform
 
 from isaaclab.sensors.frame_transformer.base_frame_transformer import BaseFrameTransformer
 from isaaclab.sim.utils.queries import split_path_expr
-from isaaclab.utils.version import has_kit
 
 from isaaclab_newton.physics import newton_backend
 
@@ -22,6 +21,7 @@ from .frame_transformer_kernels import copy_from_newton_kernel
 
 if TYPE_CHECKING:
     from isaaclab.sensors.frame_transformer.frame_transformer_cfg import FrameTransformerCfg
+    from isaaclab.sim import SimulationContext
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class FrameTransformer(BaseFrameTransformer):
     __backend_name__: str = "newton"
     """The name of the backend for the frame transformer sensor."""
 
-    def __init__(self, cfg: FrameTransformerCfg):
+    def __init__(self, cfg: FrameTransformerCfg, sim: SimulationContext):
         """Initializes the frame transformer.
 
         Registers site requests via :meth:`NewtonManager.register_site` for
@@ -56,9 +56,10 @@ class FrameTransformer(BaseFrameTransformer):
 
         Args:
             cfg: Configuration parameters.
+            sim: The simulation the sensor belongs to.
         """
         # initialize base class (registers PHYSICS_READY callback for _initialize_impl)
-        super().__init__(cfg)
+        super().__init__(cfg, sim)
 
         self._data: FrameTransformerData = FrameTransformerData()
         self._update_graph = None
@@ -308,9 +309,7 @@ class FrameTransformer(BaseFrameTransformer):
         if device.is_cuda and not device.is_capturing:
             pointers = state.body_q.ptr, env_mask.ptr
             if self._update_graph is None or self._update_graph[0] != pointers:
-                graph = newton_backend.capture_graph(
-                    self._device, lambda: self._update_buffers_impl(env_mask), relaxed=has_kit()
-                )
+                graph = newton_backend.capture_graph(self._device, lambda: self._update_buffers_impl(env_mask))
                 self._update_graph = pointers, graph
             wp.capture_launch(self._update_graph[1])
             return

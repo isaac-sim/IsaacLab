@@ -10,63 +10,6 @@ import warp as wp
 
 
 @wp.kernel
-def copy_from_newton_kernel(
-    # in
-    env_mask: wp.array(dtype=wp.bool),
-    num_sensors: int,
-    newton_total_force: wp.array(dtype=wp.vec3f),  # (n_envs * n_sensors)
-    newton_total_force_friction: wp.array(dtype=wp.vec3f),  # (n_envs * n_sensors)
-    newton_force_matrix: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
-    newton_force_matrix_friction: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
-    newton_position_matrix: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
-    # outputs
-    net_force: wp.array2d(dtype=wp.vec3f),  # (n_envs, n_sensors) total
-    net_normal_force: wp.array2d(dtype=wp.vec3f),  # (n_envs, n_sensors)
-    force_matrix: wp.array3d(dtype=wp.vec3f),  # (n_envs, n_sensors, n_filter_objects) total or None
-    normal_force_matrix: wp.array3d(dtype=wp.vec3f),  # (n_envs, n_sensors, n_filter_objects) or None
-    net_friction_force: wp.array2d(dtype=wp.vec3f),  # (n_envs, n_sensors) or None
-    friction_force_matrix: wp.array3d(dtype=wp.vec3f),  # (n_envs, n_sensors, n_filter_objects) or None
-    contact_pos_w: wp.array3d(dtype=wp.vec3f),  # (n_envs, n_sensors, n_filter_objects) or None
-):
-    """Copy contact force data from Newton sensor into owned buffers.
-
-    Launch with dim=(num_envs, num_sensors, max(num_filter_objects, 1)) for coalescing.
-    When num_filter_objects == 0, trailing dim is 1 and only aggregate forces are copied.
-    """
-    env, sensor, f_idx = wp.tid()
-
-    if env_mask:
-        if not env_mask[env]:
-            return
-
-    src_idx = env * num_sensors + sensor
-    if f_idx == 0:
-        total = newton_total_force[src_idx]
-        friction = newton_total_force_friction[src_idx]
-        net_force[env, sensor] = total
-        net_normal_force[env, sensor] = total - friction
-        if net_friction_force:
-            net_friction_force[env, sensor] = friction
-
-    # Copy per-filter-object forces.
-    if force_matrix:
-        total = newton_force_matrix[src_idx, f_idx]
-        friction = newton_force_matrix_friction[src_idx, f_idx]
-        force_matrix[env, sensor, f_idx] = total
-        normal_force_matrix[env, sensor, f_idx] = total - friction
-        if friction_force_matrix:
-            friction_force_matrix[env, sensor, f_idx] = friction
-
-    # Copy per-filter-object contact positions. Newton reports zero for pairs without
-    # contacts; report NaN instead to match the PhysX backend's no-contact convention.
-    if contact_pos_w and normal_force_matrix:
-        if wp.length_sq(normal_force_matrix[env, sensor, f_idx]) > 0.0:
-            contact_pos_w[env, sensor, f_idx] = newton_position_matrix[src_idx, f_idx]
-        else:
-            contact_pos_w[env, sensor, f_idx] = wp.vec3f(wp.nan)
-
-
-@wp.kernel
 def reset_contact_sensor_kernel(
     # in
     history_length: int,
@@ -158,6 +101,13 @@ def update_contact_sensor_kernel(
     num_filter_objects: int,
     contact_force_threshold: wp.float32,
     env_mask: wp.array(dtype=wp.bool),
+    num_sensors: int,
+    newton_total_force: wp.array(dtype=wp.vec3f),  # (n_envs * n_sensors)
+    newton_total_force_friction: wp.array(dtype=wp.vec3f),  # (n_envs * n_sensors)
+    newton_force_matrix: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
+    newton_force_matrix_friction: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
+    newton_position_matrix: wp.array2d(dtype=wp.vec3f),  # (n_envs * n_sensors, n_filter_objects) or None
+    contact_pos_w: wp.array3d(dtype=wp.vec3f),
     net_forces: wp.array2d(dtype=wp.vec3f),
     force_matrix: wp.array3d(dtype=wp.vec3f),
     net_normal_forces: wp.array2d(dtype=wp.vec3f),
@@ -178,7 +128,7 @@ def update_contact_sensor_kernel(
     last_air_time: wp.array2d(dtype=wp.float32),
     last_contact_time: wp.array2d(dtype=wp.float32),
 ):
-    """Update the contact sensor data (history and air/contact time tracking).
+    """Copy Newton forces and update history and air/contact time in the same thread.
 
     Launch with dim=(num_envs, num_sensors, max(num_filter_objects, 1)) for coalescing: each thread rolls the
     force-matrix histories of its filter object, and the first one of each sensor rolls the rest.
@@ -189,6 +139,33 @@ def update_contact_sensor_kernel(
         if not env_mask[env]:
             return
 
+    src_idx = env * num_sensors + sensor
+    if f == 0:
+        total = newton_total_force[src_idx]
+        friction = newton_total_force_friction[src_idx]
+        net_forces[env, sensor] = total
+        net_normal_forces[env, sensor] = total - friction
+        if net_friction_forces:
+            net_friction_forces[env, sensor] = friction
+
+    # Copy per-filter-object forces.
+    if force_matrix:
+        total = newton_force_matrix[src_idx, f]
+        friction = newton_force_matrix_friction[src_idx, f]
+        force_matrix[env, sensor, f] = total
+        normal_force_matrix[env, sensor, f] = total - friction
+        if friction_force_matrix:
+            friction_force_matrix[env, sensor, f] = friction
+
+    # Copy per-filter-object contact positions. Newton reports zero for pairs without
+    # contacts; report NaN instead to match the PhysX backend's no-contact convention.
+    if contact_pos_w and normal_force_matrix:
+        if wp.length_sq(normal_force_matrix[env, sensor, f]) > 0.0:
+            contact_pos_w[env, sensor, f] = newton_position_matrix[src_idx, f]
+        else:
+            contact_pos_w[env, sensor, f] = wp.vec3f(wp.nan)
+
+    # Each thread rolls only the entries it just wrote.
     if f < num_filter_objects:
         if force_matrix_history:
             for i in range(history_length - 1, 0, -1):

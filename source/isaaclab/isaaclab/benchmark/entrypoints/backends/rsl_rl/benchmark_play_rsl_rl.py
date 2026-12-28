@@ -58,8 +58,8 @@ def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
         default=None,
         help="Local or Nucleus checkpoint path to roll out; falls back to the published checkpoint when omitted.",
     )
-    parser.add_argument(
-        "--agent", type=str, default="rsl_rl_cfg_entry_point", help="Name of the RL agent configuration entry point."
+    common.add_agent_arg(
+        parser, agent_default="rsl_rl_cfg_entry_point", help="Name of the RL agent configuration entry point."
     )
     parser.add_argument("--output_path", type=str, default=".", help="Directory to write the output JSON.")
     parser.add_argument(
@@ -87,7 +87,6 @@ def _parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     common.add_frontend_args(parser)
 
     args, remaining = setup_preset_cli(parser, argv)
-    common.enable_cameras_for_video(args)
     sys.argv = [sys.argv[0]] + remaining
     return args, remaining
 
@@ -150,7 +149,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                     metadata={"agent": args.agent},
                 )
             else:
-                resume_path = common.resolve_play_checkpoint(args.checkpoint, "rsl_rl", args.task, env_cfg)
+                resume_path = common.resolve_play_checkpoint(args.checkpoint, "rsl_rl", args.task, env_cfg, args.agent)
 
             cfg = capture.run_config_from_env_cfg(env_cfg)
             formatter_types = [value.strip() for value in args.benchmark_formatter.split(",") if value.strip()]
@@ -161,7 +160,6 @@ def run(argv: list[str]) -> BenchmarkResult:
                 formatter_type=formatter_types,
                 output_path=args.output_path,
                 use_recorders=True,
-                frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
                 output_prefix=f"benchmark_play_{args.task}",
                 workflow_metadata={
                     "metadata": [
@@ -256,7 +254,7 @@ def run(argv: list[str]) -> BenchmarkResult:
                 video_path=env_cfg.video_recorders[0].output_dir if args.video else None,
             )
 
-            benchmark.attach_bundle(bundle)
+            bundle = benchmark.attach_bundle(bundle, camera_env=env)
 
             output_paths = benchmark.finalize()
             result = BenchmarkResult(bundle=bundle, output_paths=output_paths)

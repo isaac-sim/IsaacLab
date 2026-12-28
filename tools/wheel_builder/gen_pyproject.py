@@ -13,6 +13,7 @@ requirements end up in the wheel metadata.
 
 import re
 import sys
+from pathlib import Path
 
 import tomllib
 
@@ -46,8 +47,8 @@ _self_ref_pattern = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*\[([^\]]+)\]\s*$")
 
 # These integrations are installed from Git in source checkouts. Keep them out of the published
 # PyPI wheel metadata until their pinned versions are available as wheels from a package index.
-_WHEEL_EXCLUDED_EXTRAS = {"rl-games", "newton-neural"}
-_WHEEL_EXCLUDED_DEPENDENCIES = {"rl-games", "robomimic", "newton-neural"}
+_WHEEL_EXCLUDED_EXTRAS = {"rl-games"}
+_WHEEL_EXCLUDED_DEPENDENCIES = {"rl-games", "robomimic"}
 
 
 def _self_ref_extras(requirement: str) -> list[str] | None:
@@ -129,7 +130,7 @@ lines.append("")
 lines.append("[tool.setuptools.packages.find]")
 lines.append('where = ["src"]')
 lines.append("")
-lines.append("# Include all non-.py files (kit apps, toml configs, usd, yaml, etc.)")
+lines.append("# Include all non-.py files (toml configs, usd, yaml, etc.)")
 lines.append("[tool.setuptools.package-data]")
 lines.append('"*" = ["**/*"]')
 lines.append("")
@@ -146,6 +147,13 @@ lines.append("]")
 lines.append("")
 lines.append("[project.scripts]")
 lines.append('isaaclab = "isaaclab.__main__:main"')
+lines.append("")
+# The aggregate wheel bundles Mimic without installing its distribution metadata.
+with (Path(root_pyproject_path).parent / "source/isaaclab_mimic/pyproject.toml").open("rb") as f:
+    task_entries = tomllib.load(f)["project"]["entry-points"]["isaaclab.tasks"]
+lines.append('[project.entry-points."isaaclab.tasks"]')
+for name, module in task_entries.items():
+    lines.append(f'{name} = "{module}"')
 lines.append("")
 lines.append("[project.optional-dependencies]")
 for name, dep_list in opt_deps.items():

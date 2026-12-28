@@ -23,7 +23,7 @@ The trajectories were resampled to 50 Hz and packaged with joint/body names;
 source-data terms are not replaced by the Isaac Lab source-code license.
 
 The reference motions are loaded from NVIDIA's asset server at
-Assets/Isaac/6.2/Isaac/IsaacLab/Motions/G1/v1/.
+Assets/Isaac/6.3/Isaac/IsaacLab/Motions/G1/v1/.
 The accompanying README.txt records per-file sources, licenses and modifications;
 LICENSE/ contains the applicable data license texts and SHA256SUMS lists file hashes.
 
