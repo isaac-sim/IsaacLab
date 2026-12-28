@@ -176,6 +176,8 @@ jobs:
         patterns: |
           ^docker/Dockerfile\.base$ :: Isaac Sim based image definition
           ^docker/test/test_image_invariants\.py$ :: Base image invariants
+          ^docker/scripts/install_carb_env_shim\.sh$ :: Script run by the image build
+          ^tools/install_deps\.py$ :: Script run by the image build
           ^\.dockerignore$ :: Docker build context definition
           ^\.github/workflows/config\.yaml$ :: Isaac Sim image pin
           ^pyproject\.toml$ :: Root dependency manifest
