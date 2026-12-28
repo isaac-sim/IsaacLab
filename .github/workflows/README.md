@@ -57,3 +57,26 @@ Temporary minimal `if: false` stubs remain only for retired checks still listed 
 - `Multi-GPU training smoke (Kit)` (`test-multi-gpu-smoke-kit` in `.github/workflows/test-multi-gpu-pytest.yaml`)
 
 Delete those stubs once their check names are removed from repository ruleset `16056339`.
+
+## Release backport conflict resolution
+
+`backport-release-3.0.yml` runs clean, exact backports directly and opens inferred resolutions as drafts.
+Set the repository variable `BACKPORT_RUNNER` to an approved Linux runner label when the inference
+endpoint requires a fixed or allowlisted egress address. The default is `ubuntu-latest`; its public
+outbound addresses may not have access. An HTML HTTP 403 from the gateway needs an access-path
+check before changing the API key or model. Do not assume a self-hosted runner is already allowed.
+
+The resolver sends the source commit message, full patch, and the source/release versions of each
+conflicted file to the configured NVIDIA models. Models return replacements for numbered conflict
+blocks. The script preserves all text outside those blocks, compiles Python without executing it, and rejects removal
+of release test definitions unless the source patch explicitly removes them. Invalid proposals get one
+repair attempt with validation feedback before falling back to the next model. An empty resolutions
+array requests manual resolution and immediately stops inference without repair or fallback. Add/delete and other
+structural conflicts stop for manual resolution. These checks do not prove semantic equivalence or
+prevent disabling test bodies; review the draft's adaptations and wait for behavioral CI.
+
+Run the resolver's standalone regressions without simulator dependencies:
+
+```bash
+uv run --no-project --with pytest python -m pytest --noconftest .github/scripts/test_resolve_backport_conflicts.py
+```
