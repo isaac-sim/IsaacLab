@@ -5,7 +5,7 @@
 
 """Benchmark task config resolution through IsaacLab's Hydra preset layer.
 
-This measures the pre-Kit path used by training scripts to load an env cfg,
+This measures the pre-launch path used by training scripts to load an env cfg,
 resolve ``PresetCfg`` selections, register the plain Hydra config, run Hydra
 scalar overrides, and return the resolved env/agent cfg objects.
 
