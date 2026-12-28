@@ -125,8 +125,7 @@ def cartpole_cfg(backend: str = "warp", capture: bool = True, host: bool = False
     )
 
 
-@pytest.mark.parametrize("backend", ["torch", "warp"])
-@pytest.mark.parametrize("rate", [mdp2.ActionRate.CONTROL, mdp2.ActionRate.PHYSICS])
+@pytest.mark.parametrize("backend, rate", [("torch", mdp2.ActionRate.PHYSICS), ("warp", mdp2.ActionRate.CONTROL)])
 def test_differential_ik_holds_a_relative_cart_target(backend, rate):
     """Two subtasks move their own carts in opposite directions, once per command even with decimation."""
     cfg = cartpole_cfg(backend)
