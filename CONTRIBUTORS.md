@@ -245,6 +245,7 @@ Guidelines for modifications:
 * Victor Khaustov
 * Vidur Vij
 * Virgilio Gómez Lambo
+* Vivaan Lakhani
 * Vladimir Fokow
 * Wang Ke
 * Wei Yang
