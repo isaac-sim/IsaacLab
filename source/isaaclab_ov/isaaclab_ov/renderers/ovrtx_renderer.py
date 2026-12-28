@@ -67,7 +67,6 @@ from isaaclab.sim import PreviewSurfaceCfg, SimulationContext, create_new_stage,
 from isaaclab.utils.renderers import find_camera_capture_path, get_camera_capture_data
 from isaaclab.utils.warp import ProxyArray
 
-from isaaclab_ov.cloner import ovrtx_replicate
 from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     IdentifierMap,
     RgbaColor,
@@ -77,7 +76,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
-from isaaclab_ov.renderers.ovrtx_backend import _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, OVRTXBackend
+from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
 from isaaclab_ov.renderers.ovrtx_launch import EngineOptions
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import (
@@ -630,7 +629,6 @@ class OVRTXRenderer(BaseRenderer):
         self._object_xform_binding: AttributeBinding[wp.array] | ovstage.Query | None = None
         self._geometry_points_binding: AttributeBinding[list[wp.array]] | ovstage.Query | None = None
         self._bindings = contextlib.ExitStack()
-        self._env_paths: Sequence[str] = ()
 
     @property
     def visual_material_writer(self):
@@ -684,7 +682,6 @@ class OVRTXRenderer(BaseRenderer):
     def prepare_stage(self, stage: Usd.Stage, num_envs: int) -> None:
         """Load, clone, and bind the shared scene before any camera products are registered."""
         logger.info("Preparing stage (%d envs)...", num_envs)
-        env_paths = self._env_paths = self.scene.clone_env_paths
         if self.cfg.temp_usd_dir is not None or not self.backend.cfg.use_ovstage or not self.scene.ordinal:
             if self.cfg.temp_usd_dir is not None:
                 _write_file(Path(self.cfg.temp_usd_dir), "pre_ovrtx_renderer_stage.usda", stage.ExportToString())
@@ -692,29 +689,12 @@ class OVRTXRenderer(BaseRenderer):
             usd = export_stage_to_string(
                 stage, self.scene.clone_env_paths, source_paths=tuple(source for source, _ in self.scene.clone_copies),
                 keep_env_roots=False, env_paths=self.scene.population_env_paths,
+                disable_gpu_camera_transforms=not self.backend.cfg.use_ovstage,
                 preserve_references=not (self.backend.cfg.use_ovstage and self.scene.cfg.populate_physics),
             )  # fmt: skip
-            if not self.backend.cfg.use_ovstage:
-                # Author the camera mode before loading the stage: changing it later
-                # leaves cached camera poses stale until another scene update.
-                settings_path = Sdf.Path(stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings")
-                layer = Sdf.Layer.CreateAnonymous()
-                layer.ImportFromString(usd)
-                attribute = layer.GetAttributeAtPath(settings_path.AppendProperty(_GPU_CAMERA_TRANSFORMS_ATTRIBUTE))
-                if attribute is None:
-                    attribute = Sdf.AttributeSpec(
-                        layer.GetPrimAtPath(settings_path), _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, Sdf.ValueTypeNames.Bool
-                    )
-                attribute.default = False
-                usd = layer.ExportToString()
             if self.cfg.temp_usd_dir is not None:
                 _write_file(Path(self.cfg.temp_usd_dir), "ovrtx_renderer_stage.usda", usd)
-            if self.backend.cfg.use_ovstage:
-                self.scene.populate(usd)
-            else:
-                self.backend.renderer.open_usd_from_string(usd)
-                ovrtx_replicate(self.backend.renderer, self.scene.clone_copies, env_paths, self.scene.clone_positions)
-        self.backend.partition_scene(stage, self.scene)
+            self.scene.populate(usd)
         self._setup_xform_bindings(stage)
         self._setup_geometry_bindings()
         if self.backend.cfg.use_ovstage:
@@ -1691,7 +1671,7 @@ class OVRTXRenderer(BaseRenderer):
         Args:
             visible: Per-environment flag, in environment order.
         """
-        num_envs = len(self._env_paths)
+        num_envs = len(self.scene.clone_env_paths)
         if len(visible) != num_envs:
             raise ValueError(f"Expected {num_envs} visibility flags, got {len(visible)}.")
         self._visible_envs = np.asarray(visible, dtype=bool)
@@ -1709,7 +1689,7 @@ class OVRTXRenderer(BaseRenderer):
         hidden environments' markers are moved far below the scene, as their bodies are.
         """
         tensors = (marker.translations, marker.orientations, marker.scales, marker.marker_indices)
-        mask, num_envs, count = self._visible_envs, len(self._env_paths), len(marker.translations)
+        mask, num_envs, count = self._visible_envs, len(self.scene.clone_env_paths), len(marker.translations)
         if mask is None or mask.all() or num_envs == 0 or count % num_envs:
             return tensors
         hidden = self._hidden_marker_rows
@@ -1723,8 +1703,8 @@ class OVRTXRenderer(BaseRenderer):
         """Return each published body's environment index, or ``num_envs`` for a body outside any environment."""
         paths = self._sdp.backend.transform_paths
         if self._body_envs is None or len(self._body_envs) != len(paths):
-            roots = {root: i for i, root in enumerate(self._env_paths)}
-            outside = len(self._env_paths)
+            roots = {root: i for i, root in enumerate(self.scene.clone_env_paths)}
+            outside = len(self.scene.clone_env_paths)
             env_ids = []
             for path in paths:
                 env_id, end = outside, path.rfind("/")

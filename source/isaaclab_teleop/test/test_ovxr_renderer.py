@@ -1108,52 +1108,6 @@ def test_panel_product_is_pinned_to_the_simulation_gpu_or_unpinned_on_a_cpu_devi
         assert product.attributes[name].default == value
 
 
-@pytest.mark.parametrize("max_fps", [None, 20.0])
-def test_panel_population_selects_frame_rates_only_for_rate_limited_panels(leased_renderer, monkeypatch, max_fps):
-    """A rate-limited panel adds its rate properties to the population; otherwise the stage holder populates."""
-    import isaaclab_ov.stage as stage_module
-    from isaaclab_ov.ovstage_compat import usd_population
-
-    renderer = leased_renderer
-    population = usd_population()
-    calls = []
-    monkeypatch.setattr(population, "open_usd_from_string", lambda _stage, usd, **kw: calls.append(("plain", usd, kw)))
-    monkeypatch.setattr(
-        population, "open_usd_from_string_with_desc", lambda _stage, usd, **kw: calls.append(("desc", usd, kw))
-    )
-    monkeypatch.setattr(population, "Desc", lambda **kw: kw)
-    monkeypatch.setattr(population, "Selector", lambda *args: args)
-    monkeypatch.setattr(population, "PrimPredicate", types.SimpleNamespace(has_path=lambda *paths: paths))
-    monkeypatch.setattr(population, "PropertyPredicate", types.SimpleNamespace(has_name=lambda *names: names))
-    for module in (ovxr_renderer_module, stage_module):
-        monkeypatch.setattr(module, "ovstage_replicate", lambda *args, ordinal: calls.append(("replicate", ordinal)))
-    cfg = _make_camera_cfg(["rgb"])
-    cfg.prim_path = "/World/Camera"
-    usd = '#usda 1.0\ndef Xform "World" {\n def Camera "Camera" {\n }\n}\n'
-    lease = renderer.acquire_render_lease()
-    try:
-        lease.configure_auxiliary_camera(cfg, max_fps=max_fps)
-        lease.create_native_pair()
-        renderer._panels.cameras[0].spec = SensorRenderSpec(cfg, "cpu", 1, (cfg.prim_path,), 1)
-        renderer._panels.populate(usd)
-        scene = renderer.scene
-        domains = scene.cfg.population_domains
-        kind, populated, kwargs = calls[0]
-        if max_fps is None:
-            assert (kind, populated, kwargs) == ("plain", usd, {"ordinal": 1, "domains": domains})
-        else:
-            assert kind == "desc" and "omni:sensor:frameRate" in populated
-            assert kwargs["ordinal"] == 1 and kwargs["time"] is population.DEFAULT_TIME
-            rates = ((cfg.prim_path,), ("omni:sensor:frameRate", "omni:sensor:Core:partialOutputs"))
-            assert kwargs["descs"] == ({"domains": domains}, {"domains": domains, "selectors": [rates]})
-        assert calls[1:] == [("replicate", 1)]
-        # Population and cloning are sealed at the first ordinal, as the stage holder seals them.
-        scene.stage.advance_write_floor.assert_called_once_with(ordinal=1)
-        assert scene.ordinal == 2
-    finally:
-        lease.release()
-
-
 def test_external_camera_matches_the_actual_custom_clone_root(leased_renderer):
     renderer = leased_renderer
     lease = renderer.acquire_render_lease()
@@ -1210,20 +1164,26 @@ def test_external_camera_schedules_preserve_export_composition(leased_renderer, 
     usd = f'#usda 1.0\ndef Xform "World" {{\n def "Robot" (prepend references = @{asset}@) {{\n }}\n}}\n'
     camera = types.SimpleNamespace(max_fps=max_fps, spec=types.SimpleNamespace(prim_paths=["/World/Robot/Head"]))
     leased_renderer._panels.cameras = [camera]
-    authored = leased_renderer._panels._author_schedules(usd)
-    if max_fps is None:
-        assert authored is usd
-        return
+    source = Usd.Stage.CreateInMemory()
+    assert source.GetRootLayer().ImportFromString(usd)
+    leased_renderer.scene = MagicMock()
+    leased_renderer._panels.populate(source)
+    assert not source.GetPrimAtPath("/World/Robot/Head").GetAttribute("omni:sensor:frameRate").HasAuthoredValue()
+    authored = leased_renderer.scene.populate.call_args.args[0]
     layer = Sdf.Layer.CreateAnonymous()
     layer.ImportFromString(authored)
     assert layer.GetPrimAtPath("/World/Robot").referenceList.prependedItems[0].assetPath == str(asset)
     stage = Usd.Stage.Open(layer)
     head = stage.GetPrimAtPath("/World/Robot/Head")
+    if max_fps is None:
+        leased_renderer.scene.populate.assert_called_once_with(authored)
+        assert not head.GetAttribute("omni:sensor:frameRate").HasAuthoredValue()
+        return
     assert head.GetAttribute("omni:sensor:frameRate").Get() == (20.0, 1.0)
     assert head.GetAttribute("omni:sensor:Core:partialOutputs").Get() is False
     camera.spec.prim_paths = ["/World/Robot/Missing"]
     with pytest.raises(RuntimeError, match="absent from the exported Stage"):
-        leased_renderer._panels._author_schedules(usd)
+        leased_renderer._panels.populate(source)
 
 
 def test_external_camera_schedules_reach_native_stage():
@@ -1235,21 +1195,14 @@ def test_external_camera_schedules_reach_native_stage():
     ovrtx.register_schema_paths()
     camera_paths = [f"/World/envs/env_0/{name}" for name in ("Head", "Wrist", "Unselected")]
     # The application export has no camera schedules; the unselected camera's own rate must not populate.
-    source = """#usda 1.0
-def Xform "World" {
- def Xform "envs" {
-  def Xform "env_0" {
-   def Camera "Head" {
-   }
-   def Camera "Wrist" {
-   }
-   def Camera "Unselected" {
-    double2 omni:sensor:frameRate = (999, 1)
-   }
-  }
- }
-}
-"""
+    from pxr import Sdf, Usd
+
+    source = Usd.Stage.CreateInMemory()
+    for path in camera_paths:
+        source.DefinePrim(path, "Camera")
+    source.GetPrimAtPath(camera_paths[2]).CreateAttribute("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2).Set(
+        (999.0, 1.0)
+    )
     renderer = OvxrRenderer(OvxrRendererCfg(), sim=SimulationContext.instance())
     lease = renderer.acquire_render_lease()
     with contextlib.ExitStack() as resources:

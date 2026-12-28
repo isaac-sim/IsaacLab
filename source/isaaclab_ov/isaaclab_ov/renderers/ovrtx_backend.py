@@ -24,21 +24,17 @@ from ovrtx import Renderer, RendererConfig, TextureStreamingMode
 
 from pxr import Usd
 
-from ..stage import add_usd_reference
+from ..cloner import ovrtx_replicate
+from ..stage import GPU_CAMERA_TRANSFORMS_ATTRIBUTE, add_usd_reference
 from .ovrtx_compat import requires_ovstage, validate_ovrtx_installation, validate_ovrtx_stage_route
 from .ovrtx_launch import rendering_gpus
 from .ovrtx_renderer_cfg import OVRTXBackendCfg
 from .ovrtx_shader_cache import acquire_settings_applier, redirect_shader_cache
-from .ovrtx_usd import resolve_env_light_partitions
-
-if TYPE_CHECKING or not requires_ovstage():
-    from ovrtx import PrimMode, Semantic
 
 if TYPE_CHECKING:
     from ..stage import OvstageBackend
     from .ovrtx_renderer import OVRTXCameraRenderData, OVRTXRenderer
 
-_GPU_CAMERA_TRANSFORMS_ATTRIBUTE = "omni:rtx:scene:hydra:readGPUCameraTransformsFromFabricInRenderDelegate"
 _initialization_lock = threading.Lock()
 _initial_gpu_selection: tuple[int, ...] | None = None
 _STARTUP_MODE_OPTIONS = ("enable_minimal", "enable_realtimepathtracing", "enable_pathtracing")
@@ -68,6 +64,7 @@ class OVRTXBackend:
         self.next_camera_id = 0
         if not cfg.use_ovstage:
             # Prepared by clone dispatch, consumed after camera overrides are authored.
+            self.clone_partitions = ()
             self.clone_copies: list[tuple[str, list[str]]] = []
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
@@ -129,32 +126,16 @@ class OVRTXBackend:
             if combined:
                 _started_native_cfg = native_cfg
 
-    def partition_scene(self, stage: Usd.Stage, scene: OvstageBackend | OVRTXBackend) -> None:
-        """Isolate environments and their lights on the engine's scene."""
-        env_paths = scene.clone_env_paths
-        light_partitions = resolve_env_light_partitions(stage, env_paths, copies=scene.clone_copies)
-        self.light_paths = list(light_partitions)
-        partition_writes = (
-            (env_paths, "primvars:omni:scenePartition", [f"env_{i}" for i in range(len(env_paths))]),
-            (self.light_paths, "omni:scenePartition", list(light_partitions.values())),
+    def populate(self, usd: str) -> None:
+        """Load the renderer-owned scene and materialize its prepared clones."""
+        self.renderer.open_usd_from_string(usd)
+        ovrtx_replicate(
+            self.renderer,
+            self.clone_copies,
+            self.clone_env_paths,
+            self.clone_positions,
+            partitions=self.clone_partitions,
         )
-        for paths, attribute_name, tokens in partition_writes:
-            if not paths:
-                continue
-            if self.cfg.use_ovstage:
-                with scene.query(paths) as query:
-                    scene.stage.write_attribute(
-                        query, attribute_name, ordinal=scene.ordinal,
-                        tensors=np.array(
-                            [scene.paths.intern_token(token).raw_id for token in tokens], dtype=np.uint64
-                        ),
-                        is_array=False, semantic=ovstage.AttributeSemantic.TOKEN_ID,
-                    ).wait()  # fmt: skip
-            else:
-                self.renderer.write_attribute(
-                    paths, attribute_name, tokens,
-                    semantic=Semantic.TOKEN_STRING, prim_mode=PrimMode.CREATE_NEW,
-                )  # fmt: skip
 
     def attach(self, stage: Usd.Stage, scene: OvstageBackend) -> None:
         """Commit scene bindings before the first render product attaches to the stage."""
@@ -165,7 +146,7 @@ class OVRTXBackend:
         cpu_cameras = np.array([False], dtype=np.bool_)
         with scene.query([settings_path]) as query:
             scene.stage.write_attribute(
-                query, _GPU_CAMERA_TRANSFORMS_ATTRIBUTE, ordinal=scene.ordinal,
+                query, GPU_CAMERA_TRANSFORMS_ATTRIBUTE, ordinal=scene.ordinal,
                 tensors=cpu_cameras, is_array=False,
             ).wait()  # fmt: skip
         scene.commit()

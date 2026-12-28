@@ -207,16 +207,8 @@ class OvxrSessionBootstrap:
         renderer = self._sim.get_or_create_backend(self._renderer_cfg)
         scene = renderer.scene
         usd_stage = self._sim.stage
-        light_paths = renderer.backend.light_paths
         settings_path = str(usd_stage.GetMetadata("renderSettingsPrimPath") or "/Render/IsaacLabSettings")
-        # OVStage TOKEN_ID uses zero for the empty token (common, unpartitioned geometry).
         writes = [
-            (
-                scene.clone_env_paths,
-                "primvars:omni:scenePartition",
-                np.zeros(len(scene.clone_env_paths), dtype=np.uint64),
-            ),
-            (light_paths, "omni:scenePartition", np.zeros(len(light_paths), dtype=np.uint64)),
             (
                 camera_paths,
                 "omni:scenePartition",

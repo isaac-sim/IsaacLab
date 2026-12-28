@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING, Any, cast, final
 import numpy as np
 import ovstage
 import warp as wp
-from isaaclab_ov.cloner import ovstage_replicate
 from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_launch import rendering_gpus
@@ -42,7 +41,7 @@ from isaaclab_ov.stage import (
     xform_tensor_from_warp,
 )
 
-from pxr import Gf, Sdf, Usd
+from pxr import Usd
 
 from isaaclab.renderers import BaseRenderer
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
@@ -492,7 +491,7 @@ class _OvxrLeaseController:
         renderer = self._renderer
         renderer._reject_ordinary_ovrtx_renderers()
         sim = renderer._sim
-        scene = sim.get_or_create_backend(OvstageBackendCfg(scene_key=renderer.cfg))
+        scene = sim.get_or_create_backend(OvstageBackendCfg(scene_key=renderer.cfg, isolate_environments=False))
         renderer.backend = sim.get_or_create_backend(
             OVRTXBackendCfg(
                 scene_key=renderer.cfg,
@@ -853,42 +852,23 @@ class _OvxrPanelCameras:
             raise RuntimeError("Auxiliary camera did not materialize exactly one RenderProduct per selection")
         return paths
 
-    def populate(self, usd: str) -> None:
-        """Populate the renderer's scene with the selected cameras' native frame rates.
-
-        Without a rate-limited camera this is the stage holder's own population. Otherwise the
-        rendering population also selects the cameras' rate properties, which it would not copy,
-        and then clones and seals the scene as the stage holder does.
-        """
-        usd = self._author_schedules(usd)
+    def populate(self, stage: Usd.Stage) -> None:
+        """Include native scheduling properties only for rate-limited panels."""
         scene = self._renderer.scene
-        scheduled_paths = [camera.spec.prim_paths[0] for camera in self.cameras if camera.max_fps is not None]
-        if not scheduled_paths:
+        rates = [(camera.spec.prim_paths[0], camera.max_fps) for camera in self.cameras if camera.max_fps is not None]
+        usd = export_stage_to_string(
+            stage, scene.clone_env_paths, source_paths=tuple(source for source, _ in scene.clone_copies),
+            keep_env_roots=False, env_paths=scene.population_env_paths, preserve_references=True, camera_rates=rates,
+        )  # fmt: skip
+        if not rates:
             scene.populate(usd)
             return
         population = usd_population()
-        description = population.Desc(
-            domains=scene.cfg.population_domains,
-            selectors=[
-                population.Selector(
-                    population.PrimPredicate.has_path(*scheduled_paths),
-                    population.PropertyPredicate.has_name("omni:sensor:frameRate", "omni:sensor:Core:partialOutputs"),
-                )
-            ],
+        selector = population.Selector(
+            population.PrimPredicate.has_path(*(path for path, _ in rates)),
+            population.PropertyPredicate.has_name("omni:sensor:frameRate", "omni:sensor:Core:partialOutputs"),
         )
-        # Ordinal 0 is the empty state; population and cloning form the first committed write.
-        population.open_usd_from_string_with_desc(
-            scene.stage,
-            usd,
-            ordinal=1,
-            time=population.DEFAULT_TIME,
-            descs=(population.Desc(domains=scene.cfg.population_domains), description),
-        )
-        ovstage_replicate(
-            scene.stage, scene.paths, scene.clone_copies, scene.clone_env_paths, scene.clone_positions, ordinal=1
-        )
-        scene.ordinal = 1
-        scene.commit()
+        scene.populate(usd, selectors=[selector])
 
     def materialize(self) -> None:
         """Register the selected cameras' products in the prepared Stage."""
@@ -920,37 +900,6 @@ class _OvxrPanelCameras:
             if camera.state is None or camera.render_data.camera_xform_binding is None:
                 raise RuntimeError("Auxiliary camera has no live world-pose sample")
             self._renderer._publish_camera_pose(*camera.state)
-
-    def _author_schedules(self, usd: str) -> str:
-        """Author selected native camera rates on the private export, preserving the application stage.
-
-        The rates are authored on the export's layer, so composition arcs that the export
-        preserved are not flattened. An export without rate-limited cameras is returned unchanged.
-        """
-        scheduled = [camera for camera in self.cameras if camera.max_fps is not None]
-        if not scheduled:
-            return usd
-        layer = Sdf.Layer.CreateAnonymous("borrowed-renderer.usda")
-        if not layer.ImportFromString(usd):
-            raise RuntimeError("Cannot parse the exported leased Stage")
-        stage = None
-        for camera in scheduled:
-            if camera.spec is None:
-                raise RuntimeError("Native-rate auxiliary camera was not prepared")
-            path = Sdf.Path(camera.spec.prim_paths[0])
-            if layer.GetPrimAtPath(path) is None:
-                # A camera inside a preserved reference has no spec of its own; check the composed export.
-                stage = stage or Usd.Stage.Open(layer)
-                if not stage.GetPrimAtPath(path).IsValid():
-                    raise RuntimeError("Native-rate auxiliary camera is absent from the exported Stage")
-            prim = Sdf.CreatePrimInLayer(layer, path)
-            for name, value_type, value in (
-                ("omni:sensor:frameRate", Sdf.ValueTypeNames.Double2, Gf.Vec2d(camera.max_fps, 1.0)),
-                ("omni:sensor:Core:partialOutputs", Sdf.ValueTypeNames.Bool, False),
-            ):
-                attribute = prim.attributes.get(name) or Sdf.AttributeSpec(prim, name, value_type)
-                attribute.default = value
-        return layer.ExportToString()
 
 
 @final
@@ -1178,13 +1127,7 @@ class OvxrRenderer(BaseRenderer):
         """Populate, clone and bind the renderer's own OVStage, then attach the engine to it."""
         scene = self.scene
         logger.info("Preparing the OVXR Stage...")
-        env_paths = scene.clone_env_paths
-        usd = export_stage_to_string(
-            stage, env_paths, source_paths=tuple(source for source, _ in scene.clone_copies),
-            keep_env_roots=False, env_paths=scene.population_env_paths, preserve_references=True,
-        )  # fmt: skip
-        self._panels.populate(usd)
-        self.backend.partition_scene(stage, scene)
+        self._panels.populate(stage)
         paths = self._sdp.backend.transform_paths
         if paths:
             self._object_scales = object_scales(stage, scene.clone_copies, paths, self._device)

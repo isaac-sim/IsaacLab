@@ -7,13 +7,14 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from functools import cache, partial
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics
 
 from isaaclab import cloner
 from isaaclab.sim.utils.queries import resolve_prim_path_mapping
@@ -32,6 +33,9 @@ if TYPE_CHECKING:
     from isaaclab.sim import SimulationContext
 
     from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
+
+
+logger = logging.getLogger(__name__)
 
 
 def _clone_recipes(
@@ -224,6 +228,45 @@ class OvstageReplicateContext(cloner.ReplicateContext):
         _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
 
 
+def _light_partitions(
+    stage: Usd.Stage, partitions: dict[Sdf.Path, str], copies: Sequence[tuple[str, Sequence[str]]]
+) -> dict[str, str]:
+    """Project environment-owned lights onto the same destinations as their source subtrees."""
+    roots: dict[Sdf.Path, list[Sdf.Path]] = {path: [] for path in partitions}
+    for source, destinations in copies:
+        roots.setdefault(Sdf.Path(source), []).extend(map(Sdf.Path, destinations))
+
+    assignments: dict[str, str] = {}
+    has_instance_proxy = False
+    # A prototype nested in an environment contributes destinations but needs no second traversal.
+    for root in Sdf.Path.RemoveDescendentPaths(list(roots)):
+        source = stage.GetPrimAtPath(root)
+        if not source:
+            continue
+        for prim in Usd.PrimRange(source, Usd.TraverseInstanceProxies()):
+            if not prim.HasAPI(UsdLux.LightAPI):
+                continue
+            path = prim.GetPath()
+            targets = [path]
+            for prefix in path.GetPrefixes():
+                targets.extend(path.ReplacePrefix(prefix, dest) for dest in roots.get(prefix, ()))
+            for target in targets:
+                token = next((partitions[p] for p in target.GetPrefixes() if p in partitions), None)
+                if token is None:
+                    continue
+                if prim.IsInstanceProxy():
+                    has_instance_proxy = True
+                else:
+                    assignments[str(target)] = token
+
+    if has_instance_proxy:
+        logger.warning(
+            "Lights inside USD instances cannot be assigned to environment scene partitions and may affect other"
+            " environments."
+        )
+    return assignments
+
+
 def _prepare_scene_copies(
     stage: Usd.Stage,
     plan: ClonePlan,
@@ -263,7 +306,14 @@ def _prepare_scene_copies(
     env_paths = [plan.env_template.format(world) for world in range(len(plan.topology.world_prototype_layout))]
     cloned_paths = {target for _, targets in native_copies for target in targets}
     population_env_paths = [path for path in env_paths if path not in cloned_paths]
+    partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(env_paths)}
+    lights = _light_partitions(stage, partitions, native_copies)
+    writes = (
+        (env_paths, "primvars:omni:scenePartition", list(partitions.values())),
+        (list(lights), "omni:scenePartition", list(lights.values())),
+    )
     for backend in backends:
+        backend.clone_partitions = writes
         backend.population_env_paths = population_env_paths
         backend.clone_copies = native_copies
         backend.clone_env_paths = env_paths
@@ -275,6 +325,8 @@ def ovrtx_replicate(
     copies: Sequence[tuple[str, Sequence[str]]],
     env_paths: Sequence[str],
     positions: np.ndarray | None = None,
+    *,
+    partitions: Sequence[tuple[list[str], str, list[str]]] = (),
 ) -> None:
     """Apply prepared subtree copies and environment placement to a native OVRTX scene.
 
@@ -284,6 +336,7 @@ def ovrtx_replicate(
             Sources with no destinations are retained prototypes; self-copies must be excluded.
         env_paths: Environment-root paths in placement order.
         positions: Optional environment positions [m], shape ``[len(env_paths), 3]``.
+        partitions: Environment and light paths, partition attributes and tokens in clone order.
     """
     from ovrtx import PrimMode, Semantic  # noqa: PLC0415
 
@@ -296,6 +349,11 @@ def ovrtx_replicate(
         renderer.write_attribute(
             env_paths, "omni:xform", xforms, semantic=Semantic.XFORM_MAT4x4, prim_mode=PrimMode.MUST_EXIST
         )
+    for paths, attribute, tokens in partitions:
+        if paths:
+            renderer.write_attribute(
+                paths, attribute, tokens, semantic=Semantic.TOKEN_STRING, prim_mode=PrimMode.CREATE_NEW
+            )
 
 
 def ovphysx_replicate(

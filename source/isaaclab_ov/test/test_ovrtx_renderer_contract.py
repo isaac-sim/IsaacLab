@@ -3603,13 +3603,10 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         monkeypatch.setattr(renderer, "_setup_geometry_bindings", lambda: None)
         renderer.scene.resources = contextlib.ExitStack()
         renderer.prepare_stage(SimulationContext.instance().stage, 2)
-        partition_write = next(
-            call
+        assert all(
+            call.args[1] != "primvars:omni:scenePartition"
             for call in renderer.scene.stage.write_attribute.call_args_list
-            if call.args[1] == "primvars:omni:scenePartition"
         )
-        np.testing.assert_array_equal(partition_write.kwargs["tensors"], [10, 11])
-        assert partition_write.kwargs["tensors"].dtype == np.uint64
         renderer.scene.paths.create_path_list_from_strings.reset_mock()
     cameras = [
         _register_camera(
@@ -3877,7 +3874,6 @@ def test_scene_preparation_respects_physics_population_and_camera_transform_mode
     monkeypatch.setattr(ovrtx_renderer_module.ovstage, "PopulationDomain", types.SimpleNamespace(NONE=0, RENDERING=1))
     monkeypatch.setattr(renderer, "_setup_xform_bindings", lambda stage: None)
     monkeypatch.setattr(renderer, "_setup_geometry_bindings", lambda: None)
-    monkeypatch.setattr(ovrtx_renderer_module, "ovrtx_replicate", lambda *args: None)
     export_stage = ovrtx_renderer_module.export_stage_to_string
 
     def export(*args, **kwargs):
