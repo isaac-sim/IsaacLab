@@ -85,7 +85,7 @@ def usd_population() -> ModuleType | SimpleNamespace:
     import ovstage_usd
     from ovstage_usd import population
 
-    return SimpleNamespace(
+    namespace = SimpleNamespace(
         Desc=population.Desc,
         Selector=population.Selector,
         PrimPredicate=ovstage_usd.PrimPredicate,
@@ -97,3 +97,9 @@ def usd_population() -> ModuleType | SimpleNamespace:
         remove_usd=population.remove_reference,
         apply_usd_changes=population.apply_changes,
     )
+    # File-based population keeps large attribute values out of USDA text. Expose it only when the wheel has it.
+    if hasattr(population, "open"):
+        namespace.open_usd = population.open
+    if hasattr(population, "open_with_desc"):
+        namespace.open_usd_with_desc = population.open_with_desc
+    return namespace

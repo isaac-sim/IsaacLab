@@ -234,7 +234,8 @@ def ovxr_simulation(monkeypatch):
     monkeypatch.setattr(ovxr_scene, "redirect_shader_cache", lambda _cfg: None)
     monkeypatch.setattr(stage_module, "create_ovstage", create_ovstage)
     monkeypatch.setattr(stage_module.ovstage, "PathDictionary", lambda _: contextlib.nullcontext(paths))
-    monkeypatch.setattr(stage_module.ovstage.population, "open_usd_from_string", lambda *args, **kwargs: None)
+    for name in ("open_usd", "open_usd_from_string"):
+        monkeypatch.setattr(stage_module.ovstage.population, name, lambda *args, **kwargs: None)
     monkeypatch.setitem(sys.modules, "ovxr", SimpleNamespace(apply_renderer_settings=lambda _settings: None))
 
     session = OvLibrariesXrSession.prepare(
