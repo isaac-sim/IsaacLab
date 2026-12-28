@@ -442,6 +442,9 @@ worker and stops the worker when it closes.
        ),
    }
 
+The ``isaaclab_teleop`` package has such an action ready for an Isaac Capture device,
+:func:`isaaclab_teleop.teleop_action`; see :ref:`isaac-teleop-mdp2`.
+
 - **Waiting or holding.** With ``on_missing=OnMissing.WAIT``, the default, the step blocks until the result of its own
   request arrives: the physics does not advance and the viewer keeps rendering. ``timeout`` bounds the wait. With
   ``OnMissing.HOLD``, the step goes on with the last result and takes a new one at the step after it arrives, so input
