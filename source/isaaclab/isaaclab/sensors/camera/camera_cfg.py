@@ -246,11 +246,14 @@ class CameraCfg(SensorBaseCfg):
 
     def __post_init__(self):
         """Translate deprecated camera fields into renderer settings at construction."""
-        if getattr(self.renderer_cfg, "renderer_type", None) == "default":
+        # A renderer preset has no settings or capabilities until task selection.
+        if not isinstance(self.renderer_cfg, RendererCfg):
+            return
+        if self.renderer_cfg.renderer_type == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
             self.renderer_cfg = get_default_renderer_cfg()
-        if self.render_settings is None and self.renderer_cfg is not None and self.renderer_cfg.render_settings_type:
+        if self.render_settings is None and self.renderer_cfg.render_settings_type is not None:
             self.render_settings = self.renderer_cfg.render_settings_type()
         # Forwarded by name: any same-named field on ``renderer_cfg`` will receive the value.
         for field_name, default in _DEPRECATED_RENDERER_FIELD_DEFAULTS.items():
@@ -280,9 +283,7 @@ class CameraCfg(SensorBaseCfg):
                     "Camera tensor processor func must be a TensorProcessor class or an import string"
                     f" 'module:Class', not {processor_cfg.func!r}."
                 )
-        if self.renderer_cfg is None:
-            return
-        if self.renderer_cfg.supported_outputs is None:
+        if not isinstance(self.renderer_cfg, RendererCfg) or self.renderer_cfg.supported_outputs is None:
             return
         supported = set(self.renderer_cfg.supported_outputs)
         produced: set[str] = set()
