@@ -1353,9 +1353,11 @@ class NewtonVisualizerBase(BaseVisualizer):
         hud_note(imgui, "Launch with --viz newton_rtx for RTX.")
 
     def _draw_streaming_view_controls(self, imgui) -> None:
-        """Choose one declared display source without reading the other sensors."""
-        self._draw_renderer_controls(imgui)
+        """Choose one declared display source without reading the other sensors, then the renderer."""
         self._draw_camera_controls(imgui)
+        if not self._borrowing_view:
+            imgui.separator_text("Renderer")
+            self._draw_renderer_controls(imgui)
 
     def _draw_renderer_controls(self, imgui) -> None:
         """Choose the renderer and its appearance."""
@@ -1427,6 +1429,7 @@ class NewtonVisualizerBase(BaseVisualizer):
             self._choose_camera_source(indices[chosen])
         if imgui.is_item_hovered():
             imgui.set_tooltip(labels[position])
+        imgui.separator_text("Camera Properties")
         self._draw_focal_length(imgui)
         self._draw_camera_speed(imgui)
         follower = self._followers.get(self._pose_source_view())
