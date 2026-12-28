@@ -62,6 +62,7 @@ import copy
 import os
 import pathlib
 import random
+from typing import TextIO
 
 import gymnasium as gym
 import robomimic.utils.file_utils as FileUtils
@@ -147,7 +148,7 @@ def evaluate_model(
     num_rollouts: int,
     horizon: int,
     seed: int,
-    output_file: str,
+    output_file: TextIO,
 ) -> float:
     """Evaluate a single model checkpoint across multiple rollouts.
 
@@ -159,7 +160,7 @@ def evaluate_model(
         num_rollouts: Number of rollouts to perform.
         horizon: Step horizon of each rollout.
         seed: Random seed to use.
-        output_file: File to write results to.
+        output_file: Open text file to write results to.
 
     Returns:
         float: Success rate of the model
@@ -178,20 +179,18 @@ def evaluate_model(
         print(f"[Model: {os.path.basename(model_path)}] Starting trial {trial}")
         terminated, _ = rollout(policy, env, success_term, horizon, device)
         results.append(terminated)
-        with open(output_file, "a") as file:
-            file.write(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}\n")
+        output_file.write(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}\n")
         print(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}")
 
     # Calculate and log results
     success_rate = results.count(True) / len(results)
-    with open(output_file, "a") as file:
-        file.write(
-            f"[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
-            f" {len(results)} trials\n"
-        )
-        file.write(f"[Model: {os.path.basename(model_path)}] Success rate: {success_rate}\n")
-        file.write(f"[Model: {os.path.basename(model_path)}] Results: {results}\n")
-        file.write("-" * 80 + "\n\n")
+    output_file.write(
+        f"[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
+        f" {len(results)} trials\n"
+    )
+    output_file.write(f"[Model: {os.path.basename(model_path)}] Success rate: {success_rate}\n")
+    output_file.write(f"[Model: {os.path.basename(model_path)}] Results: {results}\n")
+    output_file.write("-" * 80 + "\n\n")
 
     print(
         f"\n[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
@@ -261,7 +260,8 @@ def evaluate_models(env_cfg, success_term) -> None:
         for setting in LIGHTING_SETTINGS:
             results_summary[setting] = {}
 
-        with open(output_path, "w") as file:
+        # Use line buffering so that finished trials are kept if the evaluation stops early.
+        with open(output_path, "w", buffering=1) as file:
             # Evaluate each setting
             for setting in LIGHTING_SETTINGS:
                 env.cfg.eval_type = setting
@@ -288,7 +288,7 @@ def evaluate_models(env_cfg, success_term) -> None:
                         num_rollouts=args_cli.num_rollouts,
                         horizon=args_cli.horizon,
                         seed=seed,
-                        output_file=output_path,
+                        output_file=file,
                     )
 
                     # Store results
