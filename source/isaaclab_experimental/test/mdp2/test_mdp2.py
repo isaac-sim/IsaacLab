@@ -3137,15 +3137,16 @@ def test_action_terms_fill_their_cache_at_startup_and_cannot_be_random():
         builder.finalize(device=DEVICE, backend="warp")
 
 
-def test_converted_differential_ik_matches_mdp1():
-    """Compare joint targets from the public MDP2 action with the stock Torch controller in the root frame."""
+def test_differential_ik_matches_mdp1():
+    """Compare the native MDP2 action against both MDP1 controllers in the root frame."""
     from isaaclab_experimental.mdp2 import mdp
+    from isaaclab_newton.controllers import NewtonDifferentialIKController, NewtonDifferentialIKControllerCfg
 
     from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
-    from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
     from isaaclab.utils import math as math_utils
 
     worlds, joints = 2, 8
+    physics_dt = 0.01
     generator = torch.Generator(device=DEVICE).manual_seed(81)
 
     def sample(*shape):
@@ -3173,8 +3174,10 @@ def test_converted_differential_ik_matches_mdp1():
     root_pose = torch.cat((root_pos, root_rot), dim=-1)
     body_pose = torch.stack((root_pose, torch.cat((body_pos_w, body_rot_w), dim=-1)), dim=1)
     q = 0.2 * sample(worlds, joints)
-    q[0, 0] = 0.94
+    q[:, 0] = q.new_tensor([0.94, 0.59])
+    default_q = 0.35 - q
     limits = torch.tensor([-1.0, 1.0], device=DEVICE).expand(worlds, joints, 2).clone()
+    limits[1, 0, 1] = 0.65
     limits[:, selected[-1]] = torch.tensor([-torch.inf, torch.inf], device=DEVICE)
     target = torch.full_like(q, 42.0)
     fields = {
@@ -3189,12 +3192,15 @@ def test_converted_differential_ik_matches_mdp1():
     articulation = SimpleNamespace(
         is_fixed_base=True,
         num_base_dofs=0,
-        data=SimpleNamespace(body_link_jacobian_w=ProxyArray(wp.from_torch(jacobian_w))),
+        data=SimpleNamespace(
+            body_link_jacobian_w=ProxyArray(wp.from_torch(jacobian_w)),
+            default_joint_pos=ProxyArray(wp.from_torch(default_q)),
+        ),
     )
     scene = SimpleNamespace(
         schema=mdp2.SceneSchema(
             worlds,
-            0.02,
+            2 * physics_dt,
             {
                 "robot": mdp2.EntitySchema(
                     {
@@ -3205,18 +3211,51 @@ def test_converted_differential_ik_matches_mdp1():
                 )
             },
         ),
+        sim=SimpleNamespace(get_physics_dt=lambda: physics_dt),
         data=lambda _entity, field: arrays[field],
         entity=lambda _name: articulation,
     )
-    body_offset = DifferentialInverseKinematicsActionCfg.OffsetCfg(
-        pos=tuple(offset_pos[0].tolist()), rot=tuple(offset_rot[0].tolist())
-    )
-    for method, gains in (
-        ("dls", {"lambda_val": 0.15}),
-        ("pinv", {"k_val": 0.7}),
-        ("svd", {"k_val": 0.8, "min_singular_value": 0.65}),
-        ("trans", {"k_val": 0.6}),
-        ("adaptive_dls", {"lambda_min": 0.1, "lambda_max": 0.35, "sigma_thresh": 1.2}),
+    body_offset = (*offset_pos[0].tolist(), *offset_rot[0].tolist())
+
+    def apply(controller, actions, command_type, relative, **kwargs):
+        action = mdp.differential_ik(
+            robot.joints("joint_.*"),
+            robot.bodies("hand"),
+            controller,
+            command_type=command_type,
+            use_relative_mode=relative,
+            body_offset=body_offset,
+            clip_to_soft_joint_limits=True,
+            **kwargs,
+        )
+        builder = mdp2.MDPBuilder(scene.schema)
+        builder.add_task(mdp2.TaskCfg(actions={"arm": action}))
+        built = builder.finalize(device=DEVICE, backend="warp" if relative else "torch")
+        state = built.state(scene)
+        mdp2.startup(built, state)
+        mdp2.apply_actions(built, state, ProxyArray(wp.from_torch(actions)))
+
+    position_axes = (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
+    orientation_weight = (0.8, 0.65, 0.9)
+    for method, gains, newton_params in (
+        ("dls", {"lambda_val": 0.15}, {"ik_method": "damped_least_squares", "damping": 0.15}),
+        ("pinv", {"k_val": 0.7}, {"ik_method": "pseudo_inverse"}),
+        (
+            "svd",
+            {"k_val": 0.8, "min_singular_value": 0.65},
+            {"ik_method": "truncated_svd", "truncated_svd_threshold": 0.65},
+        ),
+        ("trans", {"k_val": 0.6}, {"ik_method": "transpose"}),
+        (
+            "adaptive_dls",
+            {"lambda_min": 0.1, "lambda_max": 0.35, "sigma_thresh": 1.2},
+            {
+                "ik_method": "adaptive_damping",
+                "adaptive_damping_min": 0.1,
+                "adaptive_damping_max": 0.35,
+                "adaptive_damping_threshold": 1.2,
+            },
+        ),
     ):
         for command_type, relative in (("pose", True), ("pose", False), ("position", True)):
             avoidance = method == "dls" and command_type == "pose" and relative
@@ -3225,7 +3264,7 @@ def test_converted_differential_ik_matches_mdp1():
                 use_relative_mode=relative,
                 ik_method=method,
                 ik_params=gains,
-                orientation_weight=(0.8, 0.65, 0.9),
+                orientation_weight=orientation_weight,
                 joint_limit_avoidance_gain=0.4 if avoidance else 0.0,
             )
             reference = DifferentialIKController(legacy, worlds, DEVICE)
@@ -3245,35 +3284,53 @@ def test_converted_differential_ik_matches_mdp1():
                 clip["rot_.*"] = (-0.22, 0.25)
                 command[:, 3:].clamp_(*clip["rot_.*"])
 
-            cfg = DifferentialInverseKinematicsActionCfg(
-                asset_name="robot",
-                joint_names=["joint_.*"],
-                body_name="hand",
-                body_offset=body_offset,
-                controller=legacy,
-                scale=scale,
-                offset=offset,
-                clip=clip,
-                clip_to_soft_joint_limits=True,
+            controller = NewtonDifferentialIKControllerCfg(
+                bandwidth=gains.get("k_val", 1.0) / physics_dt,
+                axis_weight=(1.0, 1.0, 1.0, *orientation_weight) if command_type == "pose" else None,
+                use_joint_limit_avoidance=avoidance,
+                joint_limit_avoidance_gain=0.4 / physics_dt if avoidance else 0.0,
+                joint_limit_avoidance_margin=0.3,
+                null_space_axes=position_axes if avoidance else None,
+                null_space_damping=0.0 if avoidance else None,
+                **({"damping": None} | newton_params),
             )
-            builder = mdp2.MDPBuilder(scene.schema)
-            builder.add_task(mdp2.TaskCfg(actions={"arm": mdp.differential_ik_from_cfg(cfg)}))
-            built = builder.finalize(device=DEVICE, backend="warp" if relative else "torch")
-            state = built.state(scene)
-            mdp2.startup(built, state)
-
             if avoidance:
-                reference.set_joint_pos_limits(limits[0, selected, 0], limits[0, selected, 1])
+                reference.set_joint_pos_limits(limits[:, selected, 0], limits[:, selected, 1])
             reference.set_command(command, tool_pos, tool_rot)
             expected = q.new_full(q.shape, 42.0)
             expected[:, selected] = reference.compute(tool_pos, tool_rot, jacobian, q[:, selected]).clamp(
                 limits[:, selected, 0], limits[:, selected, 1]
             )
-            mdp2.apply_actions(built, state, ProxyArray(wp.from_torch(actions)))
+            apply(controller, actions, command_type, relative, scale=scale, offset=offset, clip=clip)
             # Warp's Jacobi SVD and Torch's solver round differently in float32.
             torch.testing.assert_close(
                 target, expected, atol=2e-5, rtol=2e-5, msg=lambda msg: f"{method=} {command_type=} {relative=}\n{msg}"
             )
+
+    posture = NewtonDifferentialIKControllerCfg(
+        bandwidth=1.0 / physics_dt,
+        damping=0.15,
+        axis_weight=position_axes,
+        use_null_space_posture_control=True,
+        null_space_stiffness=20.0,
+        null_space_damping=0.0,
+    )
+    actions = q.new_zeros(worlds, 3)
+    apply(posture, actions, "position", True)
+    newton = NewtonDifferentialIKController(posture, worlds, len(selected), DEVICE)
+    tool_pose = torch.cat((tool_pos, tool_rot), dim=-1)
+    expected = newton.compute(
+        tool_pose,
+        tool_pose,
+        jacobian,
+        q[:, selected],
+        physics_dt,
+        null_space_joint_pos_target=default_q[:, selected],
+    ).clamp(limits[:, selected, 0], limits[:, selected, 1])
+    torch.testing.assert_close(target[:, selected], expected, atol=2e-5, rtol=2e-5)
+
+    with pytest.raises(ValueError, match="fixed controller gains for bandwidth, null_space_stiffness"):
+        apply(dataclasses.replace(posture, bandwidth=None, null_space_stiffness=None), actions, "position", True)
 
 
 def test_choice_draws_one_subtask_per_episode_and_world():

@@ -383,7 +383,10 @@ episode ended.
   such as those that drew its task of a choice, and writes only there.
   :func:`~isaaclab_experimental.mdp2.mdp.differential_ik` uses Newton's differential IK controller in the robot
   root frame and supports CUDA graph capture while holding the tool target for the control step.
-  Use :func:`~isaaclab_experimental.mdp2.mdp.differential_ik_from_cfg` to convert a stock MDP1 action config.
+  When porting from MDP1, keep the action option names and use the equivalent Newton solver options, for example
+  ``dls`` with ``lambda_val`` becomes ``damped_least_squares`` with ``damping``. Set
+  ``bandwidth = 1 / physics_dt`` to apply the full correction at each solve as in MDP1, and divide any MDP1
+  ``joint_limit_avoidance_gain`` by ``physics_dt`` to preserve its per-solve correction.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
   by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it

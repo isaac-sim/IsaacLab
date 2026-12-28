@@ -14,7 +14,7 @@ import torch
 import warp as wp
 
 from isaaclab.utils import clone, instantiate, replace
-from isaaclab.utils.string import string_to_callable
+from isaaclab.utils.warp.math import velocity_at_offset
 
 from ..config import Action, Entity, SubsetSelector, episode_length
 from ..terms import Implementation, State, Term
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from isaaclab_newton.controllers import NewtonDifferentialIKControllerCfg
 
     from isaaclab.assets import Articulation
-    from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
     from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
 
     from ..eager import TermContext
@@ -45,14 +44,14 @@ def differential_ik(
     offset: float | tuple[float, ...] = 0.0,
     clip: dict[str, tuple[float, float]] | None = None,
     clip_to_soft_joint_limits: bool = False,
-    dt: float | None = None,
+    null_space_joint_pos_target: Literal["default", "center"] = "default",
 ) -> Action:
     """Control one tool in the robot root frame with Newton's differential IK.
 
     Args:
         joints: Controlled joints of the robot.
         body: A selector matching one body of the same robot.
-        controller: Newton solver method and gains. Position commands default to weighting only the XYZ axes.
+        controller: Newton solver method and fixed gains. Position commands default to weighting only the XYZ axes.
         command_type: XYZ position [m], or position followed by orientation.
         use_relative_mode: Interpret the command as a displacement from the tool pose at the start of the control
             step. Use a rotation vector [rad] for relative poses and an XYZW quaternion for absolute poses.
@@ -62,7 +61,8 @@ def differential_ik(
         clip: Bounds for the scaled and offset command, matched by regex against ``pos_x``, ``pos_y``, ``pos_z``
             and, for relative pose commands, ``rot_x``, ``rot_y``, ``rot_z``.
         clip_to_soft_joint_limits: Clamp the resulting joint targets to the robot's soft limits.
-        dt: Duration [s] used to integrate each solve's joint velocity. Defaults to the physics time step.
+        null_space_joint_pos_target: Posture to track when null-space posture control is enabled. Use the default
+            joint positions or the centers of the soft limits.
     """
     if joints.entity != body.entity:
         raise ValueError("Differential IK needs joint and body selectors of the same robot.")
@@ -98,85 +98,8 @@ def differential_ik(
             "offset": offset,
             "clip": clip,
             "clip_to_soft_joint_limits": clip_to_soft_joint_limits,
-            "dt": dt,
+            "null_space_joint_pos_target": null_space_joint_pos_target,
         },
-    )
-
-
-def differential_ik_from_cfg(cfg: DifferentialInverseKinematicsActionCfg) -> Action:
-    """Convert a stock MDP1 differential IK action config to a Newton-backed MDP2 action.
-
-    MDP1 gains apply per solve, so the converted action uses an integration duration of 1 second.
-
-    Raises:
-        ValueError: If the config uses a custom action or controller class.
-    """
-    from isaaclab_newton.controllers import NewtonDifferentialIKControllerCfg
-
-    from isaaclab.controllers import DifferentialIKController
-    from isaaclab.envs.mdp.actions.task_space_actions import DifferentialInverseKinematicsAction
-
-    legacy = cfg.controller
-    action_type, controller_type = (
-        string_to_callable(value) if isinstance(value, str) else value for value in (cfg.class_type, legacy.class_type)
-    )
-    if action_type is not DifferentialInverseKinematicsAction or controller_type is not DifferentialIKController:
-        raise ValueError("Differential IK conversion requires the stock MDP1 action and controller class types.")
-
-    params = legacy.ik_params
-    damping = None
-    match legacy.ik_method:
-        case "dls":
-            method = {"ik_method": "damped_least_squares"}
-            damping = params["lambda_val"]
-        case "pinv":
-            method = {"ik_method": "pseudo_inverse"}
-        case "svd":
-            method = {"ik_method": "truncated_svd", "truncated_svd_threshold": params["min_singular_value"]}
-        case "trans":
-            method = {"ik_method": "transpose"}
-        case "adaptive_dls":
-            method = {
-                "ik_method": "adaptive_damping",
-                "adaptive_damping_min": params["lambda_min"],
-                "adaptive_damping_max": params["lambda_max"],
-                "adaptive_damping_threshold": params["sigma_thresh"],
-            }
-        case _:
-            raise ValueError(f"Unsupported differential IK method: {legacy.ik_method!r}.")
-
-    orientation_weight = legacy.orientation_weight
-    if isinstance(orientation_weight, (int, float)):
-        orientation_weight = (orientation_weight,) * 3
-    axis_weight = None
-    if legacy.command_type == "pose" and orientation_weight is not None:
-        axis_weight = (1.0, 1.0, 1.0, *orientation_weight)
-    uses_avoidance = legacy.joint_limit_avoidance_gain > 0
-    controller = NewtonDifferentialIKControllerCfg(
-        bandwidth=params["k_val"] if legacy.ik_method in ("pinv", "svd", "trans") else 1.0,
-        damping=damping,
-        axis_weight=axis_weight,
-        use_joint_limit_avoidance=uses_avoidance,
-        joint_limit_avoidance_gain=legacy.joint_limit_avoidance_gain,
-        joint_limit_avoidance_margin=legacy.joint_limit_avoidance_margin,
-        null_space_axes=_POSITION_AXES if uses_avoidance else None,
-        null_space_damping=0.0 if uses_avoidance else None,
-        **method,
-    )
-
-    robot = Entity(cfg.asset_name)
-    return differential_ik(
-        robot.joints(*cfg.joint_names),
-        robot.bodies(cfg.body_name),
-        controller,
-        command_type=legacy.command_type,
-        use_relative_mode=legacy.use_relative_mode,
-        body_offset=_IDENTITY_TOOL_OFFSET if cfg.body_offset is None else (*cfg.body_offset.pos, *cfg.body_offset.rot),
-        scale=cfg.scale,
-        offset=cfg.offset,
-        clip=cfg.clip,
-        clip_to_soft_joint_limits=cfg.clip_to_soft_joint_limits,
-        dt=1.0,
     )
 
 
@@ -224,7 +147,7 @@ class _DifferentialIK:
         offset: float | tuple[float, ...],
         clip: dict[str, tuple[float, float]] | None,
         clip_to_soft_joint_limits: bool,
-        dt: float | None,
+        null_space_joint_pos_target: Literal["default", "center"],
     ) -> None:
         robot = ctx.entity("robot")
         bodies = ctx.inputs["body_ids"]
@@ -232,30 +155,52 @@ class _DifferentialIK:
             raise ValueError(
                 f"Differential IK needs one end effector, but {ctx.selectors['body_ids']} matched {len(bodies)}."
             )
-        if robot.is_fixed_base and int(bodies.item()) == 0:
+        self.body = int(bodies.item())
+        if robot.is_fixed_base and self.body == 0:
             raise ValueError("A fixed base has no end-effector Jacobian.")
+        self.jacobian_body = self.body - int(robot.is_fixed_base)
 
         joint_ids = ctx.inputs["joint_ids"]
         device = str(joint_ids.device)
         if width == 3 and controller.axis_weight is None:
             controller = replace(controller, axis_weight=_POSITION_AXES)
         controller_instance = controller.class_type(controller, ctx.num_worlds, len(joint_ids), device)
+        self.solver = controller_instance.newton_controller
+        self.ports = self.solver.input()
+        missing_gains = [
+            name
+            for name in ("bandwidth", "damping", "null_space_stiffness", "null_space_damping")
+            if getattr(self.ports, name) is not None
+        ]
+        if missing_gains:
+            raise ValueError(f"Differential IK requires fixed controller gains for {', '.join(missing_gains)}.")
+
         if controller.use_joint_limit_avoidance:
-            limits = ctx.inputs["limits"][0, joint_ids]
-            bounded = limits.isfinite().all(dim=-1)
+            lower, upper = ctx.inputs["limits"][:, joint_ids].unbind(-1)
+            bounded = lower.isfinite() & upper.isfinite()
             # Newton requires finite pairs. Use the controller wrapper's inactive range for unbounded joints.
             controller_instance.set_joint_pos_limits(
-                torch.where(bounded, limits[:, 0], -1.0e9), torch.where(bounded, limits[:, 1], 1.0e9)
+                torch.where(bounded, lower, -1.0e9), torch.where(bounded, upper, 1.0e9)
             )
+        if controller.use_null_space_posture_control:
+            if null_space_joint_pos_target == "default":
+                posture = robot.data.default_joint_pos.torch[:, joint_ids]
+            elif null_space_joint_pos_target == "center":
+                posture = ctx.inputs["limits"][:, joint_ids].mean(dim=-1)
+            else:
+                raise ValueError(f"Invalid null-space joint position target: {null_space_joint_pos_target!r}.")
+            if not posture.isfinite().all():
+                raise ValueError(
+                    f"Differential IK null-space joint position target {null_space_joint_pos_target!r} must be finite."
+                )
+            self.ports.q_des_null = wp.from_torch(posture.flatten())
 
-        self.solver = controller_instance.newton_controller
-        self.ports, self.out = self.solver.input(), self.solver.output()
+        self.out = self.solver.output()
         self.ports.desired_tool_pose_world = wp.from_torch(ctx.state["target"], dtype=wp.transformf)
-        self.dt = ctx.scene_data.sim.get_physics_dt() if dt is None else dt
+        self.dt = ctx.scene_data.sim.get_physics_dt()
         self.body_offset = wp.transformf(*body_offset)
         self.use_relative_mode = use_relative_mode
         self.clip_to_soft_joint_limits = clip_to_soft_joint_limits
-        self.jacobian_body_offset = int(robot.is_fixed_base)
         self.num_base_dofs = robot.num_base_dofs
 
         parameters = torch.empty((width, 4), dtype=torch.float32, device="cpu")
@@ -279,7 +224,6 @@ def _apply_differential_ik(
     action: wp.array | torch.Tensor,
     robot: Articulation,
     joint_ids: wp.array | torch.Tensor,
-    body_ids: wp.array | torch.Tensor,
     joint_pos: wp.array | torch.Tensor,
     root_pose: wp.array | torch.Tensor,
     body_poses: wp.array | torch.Tensor,
@@ -299,12 +243,10 @@ def _apply_differential_ik(
         dim=(worlds, joint_ids.shape[0]),
         inputs=[
             _as_warp(root_pose, wp.transformf),
-            _as_warp(body_poses, wp.transformf),
+            _as_warp(body_poses[:, ik.body], wp.transformf),
             _as_warp(joint_pos),
-            robot.data.body_link_jacobian_w.warp,
+            robot.data.body_link_jacobian_w.warp[:, ik.jacobian_body],
             joint_ids,
-            _as_warp(body_ids),
-            ik.jacobian_body_offset,
             ik.num_base_dofs,
             ik.body_offset,
         ],
@@ -354,33 +296,30 @@ def _as_warp(value: wp.array | torch.Tensor | None, dtype: type | None = None) -
 @wp.kernel
 def _update_ik_frame(
     root_pose: wp.array(dtype=wp.transformf),
-    body_poses: wp.array2d(dtype=wp.transformf),
+    body_pose: wp.array(dtype=wp.transformf),
     joint_pos: wp.array2d(dtype=float),
-    jacobian_w: wp.array4d(dtype=float),
+    jacobian_w: wp.array3d(dtype=float),
     joint_ids: wp.array(dtype=int),
-    body_ids: wp.array(dtype=int),
-    jacobian_body_offset: int,
     num_base_dofs: int,
     body_offset: wp.transformf,
     tool_pose: wp.array(dtype=wp.transformf),
     jacobian: wp.array3d(dtype=float),
     joint_q: wp.array(dtype=float),
 ):
+    """Fill the solver ports with root-frame tool kinematics and current joint positions."""
     world, slot = wp.tid()
-    body = body_ids[0]
     joint = joint_ids[slot]
     root_inverse = wp.transform_inverse(root_pose[world])
-    body_in_root = root_inverse * body_poses[world, body]
+    body_in_root = root_inverse * body_pose[world]
     if slot == 0:
         tool_pose[world] = body_in_root * body_offset
 
-    row = body - jacobian_body_offset
     col = joint + num_base_dofs
-    linear_w = wp.vec3f(jacobian_w[world, row, 0, col], jacobian_w[world, row, 1, col], jacobian_w[world, row, 2, col])
-    angular_w = wp.vec3f(jacobian_w[world, row, 3, col], jacobian_w[world, row, 4, col], jacobian_w[world, row, 5, col])
+    linear_w = wp.vec3f(jacobian_w[world, 0, col], jacobian_w[world, 1, col], jacobian_w[world, 2, col])
+    angular_w = wp.vec3f(jacobian_w[world, 3, col], jacobian_w[world, 4, col], jacobian_w[world, 5, col])
     arm = wp.transform_vector(body_in_root, wp.transform_get_translation(body_offset))
     angular = wp.transform_vector(root_inverse, angular_w)
-    linear = wp.transform_vector(root_inverse, linear_w) + wp.cross(angular, arm)
+    linear = velocity_at_offset(wp.spatial_vector(wp.transform_vector(root_inverse, linear_w), angular), arm)
     for axis in range(3):
         jacobian[world, axis, slot] = linear[axis]
         jacobian[world, axis + 3, slot] = angular[axis]
@@ -398,6 +337,7 @@ def _latch_ik_target(
     mask: wp.array(dtype=bool),
     target: wp.array(dtype=wp.transformf),
 ):
+    """Set the tool target from the first command of the control step in each active world."""
     world = wp.tid()
     step = float(episode_length[world])
     if (mask and not mask[world]) or last_step[world] == step:
@@ -415,15 +355,15 @@ def _latch_ik_target(
     orientation = wp.transform_get_rotation(current)
     if is_relative:
         position += wp.transform_get_translation(current)
-    if action.shape[1] == 6:
-        rotation = wp.vec3f(command[3], command[4], command[5])
-        delta = wp.quat_from_axis_angle(wp.normalize(rotation), wp.length(rotation))
-        orientation = delta * orientation
-    elif action.shape[1] == 7:
+    if action.shape[1] == 7:
         absolute = wp.quatf(command[3], command[4], command[5], command[6])
         length = wp.length(absolute)
         if length > 0.0 and wp.isfinite(length):
             orientation = absolute / length
+    else:
+        rotation = wp.vec3f(command[3], command[4], command[5])
+        delta = wp.quat_from_axis_angle(wp.normalize(rotation), wp.length(rotation))
+        orientation = delta * orientation
 
     target[world] = wp.transformf(position, orientation)
     last_step[world] = step
@@ -440,6 +380,7 @@ def _write_ik_joints(
     mask: wp.array(dtype=bool),
     joint_pos_target: wp.array2d(dtype=float),
 ):
+    """Write joint targets for active worlds and hold the entire arm when a solve fails."""
     world = wp.tid()
     if mask and not mask[world]:
         return
