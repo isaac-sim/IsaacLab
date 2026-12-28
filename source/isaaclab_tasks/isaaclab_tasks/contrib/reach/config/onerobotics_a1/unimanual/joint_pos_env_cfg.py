@@ -10,6 +10,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.core.reach.reach_env_cfg import ReachEnvCfg
+from isaaclab_tasks.utils import preset
 
 from isaaclab_assets import ONEROBOTICS_A1_UNIMANUAL_CFG
 
@@ -42,6 +43,9 @@ class OneRoboticsA1ReachEnvCfg(ReachEnvCfg):
                 pos=_A1_TABLE_MOUNT_POSITION,
                 rot=_A1_TABLE_MOUNT_ROTATION,
             ),
+        )
+        self.scene.robot.spawn.variants = preset(
+            default=self.scene.robot.spawn.variants, ovphysx={"Newton": "Disabled", "PhysX": "Enabled"}
         )
         self.sim.visualizer_cfgs.cameras[0].eye = (1.35, -1.25, 0.85)
         self.sim.visualizer_cfgs.cameras[0].lookat = (0.42, 0.0, 0.22)

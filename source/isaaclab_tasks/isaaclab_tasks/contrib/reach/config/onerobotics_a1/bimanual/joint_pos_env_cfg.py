@@ -8,6 +8,8 @@
 import isaaclab.envs.mdp as mdp
 from isaaclab.utils import configclass, replace
 
+from isaaclab_tasks.utils import preset
+
 from isaaclab_assets import ONEROBOTICS_A1_BIMANUAL_CFG
 
 from .reach_env_cfg import BimanualReachEnvCfg
@@ -36,6 +38,9 @@ class OneRoboticsA1BimanualReachEnvCfg(BimanualReachEnvCfg):
         # This model rests on its own stand; it does not need the Reach tabletop.
         self.scene.table = None
         self.scene.robot = replace(ONEROBOTICS_A1_BIMANUAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        self.scene.robot.spawn.variants = preset(
+            default=self.scene.robot.spawn.variants, ovphysx={"Newton": "Disabled", "PhysX": "Enabled"}
+        )
 
         # Match the A1 control stack: 200 Hz implicit servo and 50 Hz policy actions.
         self.sim.dt = 1.0 / 200.0

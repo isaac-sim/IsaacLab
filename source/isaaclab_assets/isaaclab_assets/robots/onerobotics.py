@@ -8,32 +8,27 @@
 * :obj:`ONEROBOTICS_A1_UNIMANUAL_CFG`: 7-DoF right arm extracted from the dual system.
 * :obj:`ONEROBOTICS_A1_BIMANUAL_CFG`: 14-DoF bimanual system including the stand.
 
-Set ``ONEROBOTICS_A1_ASSET_DIR`` to the directory containing ``A1_URDF_V2_1``.
-Run ``python scripts/tools/prepare_onerobotics_a1.py "$ONEROBOTICS_A1_ASSET_DIR"``
-once before launching. Both models include the gripper geometry and inertia rigidly
-attached to the wrist at zero driver angle. The policy does not control the fingers.
-
-The V2.1 URDF provides joint positions but leaves effort and velocity limits at zero.
-The previous Reach arm drive parameters are retained for simulation comparisons only;
-they are not verified V2.1 hardware ratings.
+The first spawn fetches the selected layered USD from the
+`OneRobotics A1 dataset <https://huggingface.co/datasets/OneRobotics/onerobotics-a1-v2-1-simready>`__
+through Isaac Lab's native asset resolver. Both grippers are fixed at zero driver angle.
+Standalone configurations select Newton. The Reach tasks switch the USD
+variants for OvPhysX and retain the same Reach gains on both backends.
+The drive limits are intended for simulation only.
 
 Assets © 2026 OneRobotics, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 Source: https://github.com/katazen/onerobot_h1/tree/e7f0ffbf6bcd8856a6fd35ae5f6bef51bc04cdf9
 """
 
 import math
-import os
-
-from isaaclab_newton.sim.schemas import NewtonArticulationCfg
-from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 
-_ONEROBOTICS_A1_ASSET_DIR = os.path.expanduser(os.environ.get("ONEROBOTICS_A1_ASSET_DIR", ""))
-_ONEROBOTICS_A1_RIGHT_URDF_PATH = "A1_URDF_V2_1/reach/a1_r.urdf"
-_ONEROBOTICS_A1_BIMANUAL_URDF_PATH = "A1_URDF_V2_1/reach/a1_bimanual_stand.urdf"
+_A1_USD_ROOT = (
+    "https://huggingface.co/datasets/OneRobotics/onerobotics-a1-v2-1-simready"
+    "/resolve/896c0841a713e68cf9bdec0671ec61a1054e2388"
+)
 
 # Arm drive values from the gripper-free Reach model, used only for simulation comparison.
 _A1_MOTOR_ROTOR_INERTIA = 2.193e-5
@@ -83,34 +78,16 @@ def _a1_actuators(joint_pattern: str) -> dict[str, ImplicitActuatorCfg]:
     }
 
 
-def _a1_urdf_spawn(asset_path: str, joint_pattern: str, *, merge_fixed_joints: bool = True) -> sim_utils.UrdfFileCfg:
-    """Use matching joint drives and self-collisions on both supported physics backends."""
-    proximal = joint_pattern.format("[1-4]")
-    distal = joint_pattern.format("[5-7]")
-    return sim_utils.UrdfFileCfg(
-        asset_path=os.path.join(_ONEROBOTICS_A1_ASSET_DIR, asset_path),
-        fix_base=True,
-        merge_fixed_joints=merge_fixed_joints,
-        self_collision=True,
-        joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
-            gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(
-                stiffness={proximal: _A1_HIGH_STIFFNESS, distal: _A1_LOW_STIFFNESS},
-                damping={proximal: _A1_HIGH_DAMPING, distal: _A1_LOW_DAMPING},
-            )
-        ),
-        activate_contact_sensors=False,
-        rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
-        articulation_props=[
-            PhysxArticulationCfg(
-                enabled_self_collisions=True, solver_position_iteration_count=8, solver_velocity_iteration_count=0
-            ),
-            NewtonArticulationCfg(self_collision_enabled=True),
-        ],
+def _a1_usd(model: str) -> sim_utils.UsdFileCfg:
+    """Enable Newton for standalone use. Both physics variants are disabled in the source USD."""
+    return sim_utils.UsdFileCfg(
+        usd_path=f"{_A1_USD_ROOT}/{model}/simready_usd/{model}.usda",
+        variants={"Newton": "Enabled", "PhysX": "Disabled"},
     )
 
 
 ONEROBOTICS_A1_UNIMANUAL_CFG = ArticulationCfg(
-    spawn=_a1_urdf_spawn(_ONEROBOTICS_A1_RIGHT_URDF_PATH, _A1_RIGHT_JOINT),
+    spawn=_a1_usd("a1_r"),
     init_state=ArticulationCfg.InitialStateCfg(
         joint_pos={
             "joint_r1": 0.0,
@@ -128,8 +105,7 @@ ONEROBOTICS_A1_UNIMANUAL_CFG = ArticulationCfg(
 """Configuration of the OneRobotics A1 fixed-base right arm."""
 
 ONEROBOTICS_A1_BIMANUAL_CFG = ArticulationCfg(
-    # Keep both fixed shoulder mounts: their singular pitch is lost in an RPY round trip during merging.
-    spawn=_a1_urdf_spawn(_ONEROBOTICS_A1_BIMANUAL_URDF_PATH, _A1_BIMANUAL_JOINT, merge_fixed_joints=False),
+    spawn=_a1_usd("a1_bimanual_stand"),
     init_state=ArticulationCfg.InitialStateCfg(joint_pos={"joint_[rl][1-7]": 0.0}),
     actuators=_a1_actuators(_A1_BIMANUAL_JOINT),
     soft_joint_pos_limit_factor=1.0,
