@@ -15,11 +15,14 @@ import pytest
 from isaaclab_newton.physics import NewtonCfg, VBDSolverCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
+import isaaclab.app
 import isaaclab.app.sim_launcher as sim_launcher
 from isaaclab.app import add_launcher_args
 from isaaclab.physics import PhysicsCfg
 from isaaclab.renderers import RendererCfg
-from isaaclab.sim import SimulationCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sim import BackendCfg, SimulationCfg
+from isaaclab.visualizers import VisualizerBackendCfg
 
 
 def test_add_launcher_args_registers_every_launcher_option():
@@ -27,9 +30,11 @@ def test_add_launcher_args_registers_every_launcher_option():
     parser = argparse.ArgumentParser()
     add_launcher_args(parser)
 
-    names = ("device", "visualizer", "deterministic", "max_visible_envs", "verbose", "info")
-    for name in names:
-        assert parser._option_string_actions[f"--{name}"]
+    assert parser.parse_args([]).visualizer == []
+    assert parser.parse_args(["--viz", "viser"]).visualizer == ["viser"]
+    args = parser.parse_args(["--device", "cpu", "--verbose", "--info", "--deterministic", "--max_visible_envs", "3"])
+    assert args.device == "cpu" and args.max_visible_envs == 3
+    assert args.verbose and args.info and args.deterministic
 
 
 @pytest.mark.parametrize(
@@ -47,8 +52,14 @@ def test_device_override_applies_only_when_given(configured, options, expected):
     add_launcher_args(parser)
     cfg = SimulationCfg(physics=PhysicsCfg(), device=configured)
 
-    sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
-    assert cfg.device == expected
+    resolved, *_ = sim_launcher.validate_launch(cfg, vars(parser.parse_args(options)))
+    assert resolved.device == expected and cfg.device == configured
+
+
+def test_viewer_aliases_preserve_distinct_windows():
+    sim = SimulationCfg()
+    preview, *_ = sim_launcher.validate_launch(sim, {"visualizer": ["newton_gl", "newton_rtx"]})
+    assert [viewer.backend.initial_renderer for viewer in preview.visualizer_cfgs] == ["opengl", "rtx"]
 
 
 def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):
@@ -57,8 +68,8 @@ def test_macos_without_a_device_runs_on_the_cpu(monkeypatch):
     monkeypatch.setattr(sim_launcher, "sys", SimpleNamespace(platform="darwin"))
     cfg = SimulationCfg(physics=PhysicsCfg(), device="cuda:0")
 
-    with sim_launcher.launch_simulation(cfg, {"device": None}):
-        assert cfg.device == "cpu"
+    with sim_launcher.launch_simulation(cfg, {"device": None}) as resolved:
+        assert resolved is cfg and resolved.device == "cpu"
 
 
 @pytest.mark.parametrize("deprecated_arg", ["--headless", "--enable_cameras", "--cpu"])
@@ -71,29 +82,19 @@ def test_deprecated_render_flags_are_rejected(deprecated_arg: str):
         parser.parse_args([deprecated_arg])
 
 
-def test_help_on_parser_with_required_positionals(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture):
-    """Launcher arguments reach the help output of a script that takes required positionals.
-
-    ``add_launcher_args`` probes the command line to check for name collisions. That probe
-    exits when a required argument is missing, which is the case for every tool script invoked
-    with ``--help``, so it must not take the parser down before the arguments are added.
-    """
-    monkeypatch.setattr("sys.argv", ["convert_urdf.py", "--help"])
+def test_help_on_parser_with_required_positionals(capsys: pytest.CaptureFixture):
+    """Scripts with required positionals also show the launcher options."""
     parser = argparse.ArgumentParser()
     parser.add_argument("input")
     parser.add_argument("output")
 
     add_launcher_args(parser)
 
-    # the probe's own usage line must not leak to stderr ahead of the real help output
-    assert capsys.readouterr().err == ""
-    assert "--visualizer" in parser._option_string_actions
-    assert "--device" in parser._option_string_actions
-
     with pytest.raises(SystemExit) as excinfo:
         parser.parse_args(["--help"])
     assert excinfo.value.code == 0
-    assert "launcher arguments" in capsys.readouterr().out
+    help_text = capsys.readouterr().out
+    assert "--visualizer" in help_text and "--device" in help_text
 
 
 def test_visualizer_csv_does_not_swallow_hydra_overrides():
@@ -110,11 +111,15 @@ def test_visualizer_csv_does_not_swallow_hydra_overrides():
 
 def test_physics_selector_preserves_matching_configs_and_replaces_other_selections() -> None:
     """Root and nested physics selections preserve matching settings and replace other backends or solvers."""
-    configs = sim_launcher.validate_launch(PhysicsCfg(), {"physics": "newton_vbd"})
+    with sim_launcher.launch_simulation(PhysicsCfg(), {"physics": "newton_vbd", "device": "cpu"}) as physics_cfg:
+        assert isinstance(physics_cfg, NewtonCfg)
+        assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
 
-    (physics_cfg,) = [cfg for cfg in configs if isinstance(cfg, PhysicsCfg)]
-    assert isinstance(physics_cfg, NewtonCfg)
-    assert isinstance(physics_cfg.solver_cfg, VBDSolverCfg)
+    scene = InteractiveSceneCfg(num_envs=1, env_spacing=1.0)
+    sim = SimulationCfg(device="cpu", physics=NewtonCfg())
+    with sim_launcher.launch_simulation((sim, scene), {"physics": "newton_vbd"}) as (resolved, resolved_scene):
+        assert resolved is sim and resolved_scene is scene
+        assert isinstance(resolved.physics.solver_cfg, VBDSolverCfg)
 
     for physics, selector, replacement in (
         (OvPhysxCfg(enable_enhanced_determinism=True, gpu_max_rigid_contact_count=123456), "physx", None),
@@ -125,8 +130,17 @@ def test_physics_selector_preserves_matching_configs_and_replaces_other_selectio
     ):
         cfg = SimulationCfg(physics=physics, device="cpu")
         expected = (physics if replacement is None else replacement).to_dict()
-        sim_launcher.validate_launch(cfg, {"physics": selector})
-        assert cfg.physics.to_dict() == expected
+        inputs = (cfg, cfg.physics, {"alias": cfg.physics})
+        with sim_launcher.launch_simulation(inputs, {"physics": selector}) as (sim, physics, nested):
+            assert sim is cfg and physics is nested["alias"] is sim.physics
+            assert sim.physics.to_dict() == expected
+
+
+def test_backend_configs_do_not_dispatch_launchers():
+    assert not hasattr(isaaclab.app, "SimulationLauncher")
+    for cfg in (BackendCfg, PhysicsCfg, VisualizerBackendCfg):
+        assert not hasattr(cfg, "launcher_type")
+        assert not hasattr(cfg, "prepare_launch")
 
 
 def test_selection_rejects_negative_max_visible_envs():
@@ -134,29 +148,29 @@ def test_selection_rejects_negative_max_visible_envs():
         sim_launcher.validate_launch(PhysicsCfg(), {"visualizer": ["viser"], "max_visible_envs": -5})
 
 
-def test_validation_does_not_import_runtime_launchers():
-    """Validation accepts a backend whose launcher is not installed; only a launch imports the launcher."""
-    renderer = RendererCfg()
-    renderer.launcher_type = "_isaaclab_missing_backend.app:Launcher"
-    cfg = SimpleNamespace(sim=SimulationCfg(physics=PhysicsCfg(), device="cpu"), renderer=renderer)
+@pytest.mark.parametrize("backend", [BackendCfg(), RendererCfg()])
+def test_launch_skips_inactive_backend_settings(backend):
+    """A backend's nested implementation settings do not request a separate launch."""
+    from isaaclab_ov.renderers import OVRTXRendererCfg
 
-    configs = sim_launcher.validate_launch(cfg, {})
-    assert any(node is renderer for node in configs)
-    with pytest.raises(ModuleNotFoundError) as error, sim_launcher.launch_simulation(cfg):
-        pytest.fail("A launch whose launcher is not installed reached user code")
-    assert error.value.name == "_isaaclab_missing_backend"
+    backend.inactive = OVRTXRendererCfg()
+    backend.class_type = "_isaaclab_missing_backend.app:Backend"
+    assert sim_launcher.validate_launch(backend) == (backend,)
+    with sim_launcher.launch_simulation(backend) as resolved:
+        assert resolved is backend
 
 
-@pytest.mark.parametrize(
-    "value, expected",
-    [("none", []), ("viser, newton_gl", ValueError), ("none,viser", ValueError)],
-    ids=["none-is-no-selection", "spaces", "none-with-others"],
-)
-def test_visualizer_selection_validates_names(value: str, expected):
-    cfg = SimulationCfg(physics=PhysicsCfg(), device="cpu")
-    if expected is ValueError:
-        with pytest.raises(ValueError, match="Invalid visualizer selection"):
-            sim_launcher.validate_launch(cfg, {"visualizer": value})
-    else:
-        sim_launcher.validate_launch(cfg, {"visualizer": value})
-        assert cfg.visualizer_cfgs == expected
+@pytest.mark.parametrize("value", ["viser, newton_gl", "none,viser"])
+def test_visualizer_selection_rejects_unknown_names(value):
+    with pytest.raises(ValueError, match="Invalid visualizer selection"):
+        sim_launcher.validate_launch(SimulationCfg(device="cpu"), {"visualizer": value})
+
+
+def test_restricted_viewers_preserve_cli_selection_type():
+    parser = argparse.ArgumentParser()
+    sim_launcher.add_launcher_args(parser, visualizers=("newton",))
+    assert parser.parse_args(["--viz", "newton"]).visualizer == ["newton"]
+    with pytest.warns(FutureWarning, match="--viz none"):
+        assert parser.parse_args(["--viz", "none"]).visualizer == []
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--viz", "viser"])

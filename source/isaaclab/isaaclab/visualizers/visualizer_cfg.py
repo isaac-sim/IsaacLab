@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 VISUALIZER_TYPES = ("newton", "rerun", "viser")
-"""Built-in visualizer identifiers accepted by legacy recording sources."""
+"""Built-in visualizer identifiers accepted by viewer selection and recording sources."""
 
 VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
 """Alternative ``--visualizer`` names and the identifiers they select."""
@@ -203,9 +203,6 @@ class VisualizerBackendCfg:
 
     cloning_contexts: ClassVar[tuple[type[ReplicateContext] | str, ...]] = ()
     """Clone contexts that build this visualizer's scene representation from the asset plan."""
-
-    launcher_type: ClassVar[str | None] = None
-    """Process runtime required by this visualizer, if any."""
 
     visualizer_type: str | None = None
     """Backend selector identifier, supplied by concrete backend configurations."""

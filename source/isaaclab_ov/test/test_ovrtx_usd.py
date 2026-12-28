@@ -702,13 +702,14 @@ def test_camera_settings_round_trip_and_partial_update(camera_spec):
 
 @pytest.mark.parametrize("setting", [("Int", 100), ["Int", 100]])
 def test_legacy_camera_settings_at_launch(camera_spec, setting):
-    from isaaclab_ov.app.ovrtx_launcher import OvrtxLauncher
+    from isaaclab.app.sim_launcher import validate_launch
 
     camera = camera_spec.cfg
     camera.render_settings = {"omni:rtx:rtpt:spp": setting}
     with pytest.warns(DeprecationWarning, match="RtxRenderSettingsCfg"):
-        OvrtxLauncher.resolve_configs((camera, camera.renderer_cfg))
-    assert camera.render_settings.samples_per_pixel == 100
+        preview = validate_launch(camera)
+    assert next(cfg for cfg in preview if isinstance(cfg, CameraCfg)).render_settings.samples_per_pixel == 100
+    assert camera.render_settings == {"omni:rtx:rtpt:spp": setting}
 
 
 @pytest.mark.parametrize(

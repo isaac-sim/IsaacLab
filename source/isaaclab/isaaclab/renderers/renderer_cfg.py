@@ -32,9 +32,6 @@ class RendererCfg(BackendCfg):
 
     renderer_type: str = "default"
 
-    launcher_type: ClassVar[str | None] = None
-    """The launcher that starts the runtime this renderer needs, as ``"module:Class"``, or None if none is needed."""
-
     cloning_contexts: tuple[type[ReplicateContext] | str, ...] = ()
     """Clone contexts that build this renderer's scene representation from the asset plan."""
 

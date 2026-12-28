@@ -78,6 +78,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_map,
     decode_stable_id_semantic_id_map,
 )
+from isaaclab_ov.renderers.ovrtx_launch import EngineOptions, rendering_gpus
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import (
     SIMPLE_SHADING_MODES,
@@ -362,9 +363,7 @@ class OVRTXBackend:
             self.clone_env_paths: list[str] = []
             self.population_env_paths: list[str] = []
             self.clone_positions: np.ndarray | None = None
-        # Select the simulation's CUDA device for rendering. CPU simulations use OVRTX's default.
-        sim_device = wp.get_device(cfg.device)
-        active_cuda_gpus = str(sim_device.ordinal) if sim_device.is_cuda else None
+        active_cuda_gpus = ",".join(map(str, rendering_gpus(cfg.device))) or None
         with ovrtx_1_0_renderer_config(cfg, active_cuda_gpus) as native_cfg:
             uses_combined_config = native_cfg is None
             if uses_combined_config:
@@ -378,8 +377,8 @@ class OVRTXBackend:
                     suppress_deprecation_warnings=True,
                     texture_streaming_mode=TextureStreamingMode.SYNCHRONOUS,
                     enable_minimal=True,
-                    enable_realtimepathtracing=not cfg._minimal_only,
-                    enable_pathtracing=not cfg._minimal_only,
+                    enable_realtimepathtracing=not cfg.minimal_only,
+                    enable_pathtracing=not cfg.minimal_only,
                 )
                 started = _started_native_cfg
                 if started is not None and any(
@@ -772,27 +771,21 @@ class OVRTXRenderer(BaseRenderer):
         self._visual_material_writer_ref = weakref.ref(writer)
         return writer
 
-    def prepare_native_resources(self, *, use_ovstage: bool, share_ovstage: bool) -> None:
+    def prepare_native_resources(self, startup: EngineOptions) -> None:
         """Acquire the configured engine and its stage after clone routing settles scene ownership."""
-        validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
-        read_gpu_transforms = os.environ.get("ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS", "1").strip()
-        if read_gpu_transforms not in {"0", "1"}:
-            raise ValueError(f"Invalid ISAAC_LAB_OVRTX_READ_GPU_TRANSFORMS: {read_gpu_transforms!r}. Expected 0 or 1.")
+        use_ovstage, share_ovstage = startup.use_ovstage, startup.share_ovstage
         backend_cfg = OVRTXBackendCfg(
             scene_key=None if share_ovstage else self.cfg,
             log_file_path=self.cfg.log_file_path,
             log_level=self.cfg.log_level,
             log_to_terminal=self.cfg.log_to_terminal,
             use_ovstage=use_ovstage,
-            read_gpu_transforms=read_gpu_transforms == "1",
+            read_gpu_transforms=startup.read_gpu_transforms,
             motion_bvh=self.cfg.motion_bvh,
             device=self._sim.device,
-            _minimal_only=self.cfg._minimal_only,
+            minimal_only=startup.minimal_only,
         )
-        backends = self._sim.get_backends(OVRTXBackendCfg)
-        if any(other.cfg._minimal_only != backend_cfg._minimal_only for other in backends):
-            raise ValueError("Live OVRTX startup modes are fixed. Declare every renderer before launch.")
-        if share_ovstage and any(other.cfg != backend_cfg for other in backends):
+        if share_ovstage and any(other.cfg != backend_cfg for other in self._sim.get_backends(OVRTXBackendCfg)):
             raise ValueError(
                 "A shared OVStage requires one OVRTX engine; use the same native logging/transform settings."
             )
@@ -1400,7 +1393,7 @@ class OVRTXRenderer(BaseRenderer):
         """Register the render products and bindings for a tiled camera."""
         settings = decode_render_settings(spec.cfg.render_settings)
         if (
-            self.backend.cfg._minimal_only
+            self.backend.cfg.minimal_only
             and resolve_rtx_render_mode(settings, spec.cfg.data_types)[0] != RtxRenderMode.MINIMAL
         ):
             raise ValueError(
