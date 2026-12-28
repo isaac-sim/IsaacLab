@@ -71,7 +71,7 @@ def bad_orientation(
     This is computed by checking the angle between the projected gravity vector and the z-axis.
     """
     asset: RigidObject = env.scene[asset_cfg.name]
-    # rounding can push the cosine just past -1 for an upside-down root, where acos is NaN and never terminates
+    # Rounding can push the cosine just past -1 for an upside-down root, where acos is NaN and never terminates.
     return torch.acos((-asset.data.projected_gravity_b.torch[:, 2]).clamp(-1.0, 1.0)) > limit_angle
 
 
