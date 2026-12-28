@@ -15,7 +15,7 @@ import types
 import warnings
 
 import pytest
-from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode
+from isaaclab_ov.renderers import OVRTXLidarCfg, OVRTXRendererCfg, RtxRenderMode, RtxRenderSettingsCfg
 from isaaclab_visualizers.newton import NewtonGLBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
@@ -64,7 +64,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
     cameras = [camera] if output else []
     cfg.scene.nested = types.SimpleNamespace(cameras=cameras)
     if companion in ("minimal-setting", "invalid-processor"):
-        camera.renderer_cfg.apply_render_mode(camera, RtxRenderMode.MINIMAL)
+        camera.render_settings = RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL)
     if companion in ("processor", "invalid-processor"):
         inputs = ["rgb_hdr" if companion == "invalid-processor" else "simple_shading_full_mdl"]
         camera.tensor_processors = [TensorProcessorCfg(inputs=inputs, outputs=[output])]
@@ -85,7 +85,7 @@ def test_kitless_ovrtx_registers_before_user_code(monkeypatch, output, companion
     elif companion == "other-consumer":
         cfg.other = RendererCfg()
         cfg.other.launcher_type = OVRTXRendererCfg.launcher_type
-    settings = [dict(camera.render_settings) for camera in cameras]
+    settings = [camera.render_settings.copy() if camera.render_settings else None for camera in cameras]
     if minimal_only is None:
         with pytest.raises(ValueError, match="rgb_hdr"), launch_simulation(cfg):
             pytest.fail("Invalid configuration reached user code")

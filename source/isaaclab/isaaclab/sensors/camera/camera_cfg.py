@@ -9,7 +9,8 @@ import warnings
 from dataclasses import MISSING, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from ...renderers import RendererCfg
+from ...renderers import RendererCfg, RenderSettingsCfg
+from ...renderers.rtx_renderer_cfg import decode_render_settings
 from ...sim import FisheyeCameraCfg, PinholeCameraCfg
 from ...utils import configclass
 from ..sensor_base_cfg import SensorBaseCfg
@@ -122,13 +123,8 @@ class CameraCfg(SensorBaseCfg):
     height: int = MISSING
     """Height of the image in pixels."""
 
-    render_settings: dict[str, tuple[str, Any]] = dict()
-    """Per-camera settings consumed by the renderer engine, as ``{name: (type_name, value)}``.
-
-    The selected renderer defines the supported setting names, type names, and values.
-    These settings apply to this camera without changing the shared renderer configuration.
-    See the renderer's documentation for supported settings and configuration helpers.
-    """
+    render_settings: RenderSettingsCfg | None = field(default=None, metadata={"convert": decode_render_settings})
+    """Per-camera overrides for the selected renderer. Other backends ignore these settings."""
 
     update_latest_camera_pose: bool = False
     """Whether to update the latest camera pose when fetching the camera's data. Defaults to False.
@@ -250,15 +246,7 @@ class CameraCfg(SensorBaseCfg):
     scene-authored lights. Defaults to the renderer's exposure."""
 
     def __post_init__(self):
-        self._forward_deprecated_renderer_fields()
-
-    def _forward_deprecated_renderer_fields(self) -> None:
-        """Forward deprecated RTX-flavored fields onto :attr:`renderer_cfg`.
-
-        Each deprecated field set to a non-default value emits a
-        :class:`DeprecationWarning` and is copied onto ``self.renderer_cfg``
-        when that cfg defines the same-named field.
-        """
+        """Translate deprecated camera fields into renderer settings at construction."""
         if getattr(self.renderer_cfg, "renderer_type", None) == "default":
             from ...utils.backend_utils import get_default_renderer_cfg
 
@@ -282,18 +270,8 @@ class CameraCfg(SensorBaseCfg):
 
     def validate_config(self) -> None:
         """Validate the form of the render settings, and the processors and data types against the renderer contract."""
-        for name, setting in self.render_settings.items():
-            if not (isinstance(setting, (tuple, list)) and len(setting) == 2 and isinstance(setting[0], str)):
-                # a shell that strips the inner quotes of a command-line override leaves the pair as a string
-                hint = (
-                    " In a command-line override, quote the type name: \"...=['Int',100]\"."
-                    if isinstance(setting, str)
-                    else ""
-                )
-                raise ValueError(
-                    f"Camera render setting {name!r} must be a pair of a USD type name and a value, such as"
-                    f" ('Int', 100), not {setting!r}.{hint}"
-                )
+        if self.render_settings is not None and not isinstance(self.render_settings, RenderSettingsCfg):
+            raise ValueError("Camera render_settings must be a RenderSettingsCfg.")
         for processor_cfg in self.tensor_processors:
             # Import strings become callable lazily; any other string fails only at the first capture.
             if not callable(processor_cfg.func):
@@ -303,10 +281,9 @@ class CameraCfg(SensorBaseCfg):
                 )
         if self.renderer_cfg is None:
             return
-        supported_specs = self.renderer_cfg.supported_output_types()
-        if supported_specs is None:
+        if self.renderer_cfg.supported_outputs is None:
             return
-        supported = {str(kind) for kind in supported_specs}
+        supported = set(self.renderer_cfg.supported_outputs)
         produced: set[str] = set()
         for processor_cfg in self.tensor_processors:
             missing = sorted(set(processor_cfg.inputs) - produced - supported)

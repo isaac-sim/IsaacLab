@@ -25,6 +25,7 @@ from isaaclab_visualizers.viser import ViserBackendCfg
 from ..envs.utils.video_recorder_cfg import CAPTURE_VISUALIZER_TYPES, VideoRecorderCfg, parse_video_source
 from ..physics.physics_manager_cfg import PhysicsCfg
 from ..renderers.renderer_cfg import RendererCfg
+from ..renderers.rtx_renderer_cfg import decode_render_settings
 from ..scene.interactive_scene_cfg import InteractiveSceneCfg
 from ..sensors.camera.camera_cfg import CameraCfg
 from ..sensors.sensor_base_cfg import SensorBaseCfg
@@ -187,6 +188,9 @@ def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, vi
     rotation = quat_from_matrix(create_rotation_matrix_from_view(
         torch.tensor([visualizer.eye]), torch.tensor([visualizer.lookat]), "Z", device="cpu"
     ))[0].tolist()  # fmt: skip
+    settings = decode_render_settings(visualizer.backend.rtx_render_settings)
+    if settings.quality is None:
+        settings = settings.replace(quality=0)
     vars(scene_cfg)[name] = CameraCfg(
         prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
         spawn=PinholeCameraCfg(
@@ -196,7 +200,7 @@ def _declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, vi
         offset=CameraCfg.OffsetCfg(pos=visualizer.eye, rot=tuple(rotation), convention="opengl"),
         renderer_cfg=visualizer.backend.rtx_renderer_cfg, background_color=visualizer.background_color,
         render_on_demand=True,
-        render_settings={"omni:rtx:quality": ("Int", 0), **visualizer.backend.rtx_render_settings},
+        render_settings=settings,
     )  # fmt: skip
     visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
     visualizer.backend.rtx_camera_path = f"/World/{name}"

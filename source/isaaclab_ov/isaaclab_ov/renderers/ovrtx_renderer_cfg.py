@@ -9,26 +9,15 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, ClassVar, Literal
 
-import warp as wp
-
-from isaaclab.renderers import RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import RenderBufferKind
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.renderers.rtx_renderer_cfg import (
-    RtxMinimalShadingMode,
-    RtxRenderMode,
-    apply_minimal_shading_mode,
-    apply_render_mode,
-)
 from isaaclab.sim import BackendCfg
 from isaaclab.utils import configclass
 
 if TYPE_CHECKING:
-    from isaaclab.sensors.camera import CameraCfg
-
     from .ovrtx_renderer import OVRTXBackend, OVRTXRenderer
 
 
@@ -164,36 +153,25 @@ class OVRTXRendererCfg(RendererCfg):
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode for non-visual sensor pipelines."""
 
-    apply_render_mode: ClassVar[Callable[[CameraCfg, RtxRenderMode], None]] = staticmethod(apply_render_mode)
-    apply_minimal_shading_mode: ClassVar[Callable[[CameraCfg, RtxMinimalShadingMode], None]] = staticmethod(
-        apply_minimal_shading_mode
-    )
-
     def validate_config(self) -> None:
         """Check that each color of :attr:`semantic_segmentation_mapping` has four integer channels in [0, 255]."""
         for label, color in self.semantic_segmentation_mapping.items():
             if len(color) != 4 or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color):
                 raise ValueError(f"Semantic color for {label!r} must have four integer channels in [0, 255].")
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Return the per-output layouts supported by the OVRTX renderer."""
-
-        def segmentation_spec(colorize: bool) -> RenderBufferSpec:
-            return RenderBufferSpec(4, wp.uint8) if colorize else RenderBufferSpec(1, wp.int32)
-
-        return {
-            RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.RGB_HDR: RenderBufferSpec(3, wp.float32),
-            RenderBufferKind.ALBEDO: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.SIMPLE_SHADING_CONSTANT_DIFFUSE: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.SIMPLE_SHADING_DIFFUSE_MDL: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.SIMPLE_SHADING_FULL_MDL: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.SEMANTIC_SEGMENTATION: segmentation_spec(self.colorize_semantic_segmentation),
-            RenderBufferKind.INSTANCE_SEGMENTATION: segmentation_spec(self.colorize_instance_segmentation),
-            RenderBufferKind.DEPTH: RenderBufferSpec(1, wp.float32),
-            RenderBufferKind.DISTANCE_TO_IMAGE_PLANE: RenderBufferSpec(1, wp.float32),
-            RenderBufferKind.DISTANCE_TO_CAMERA: RenderBufferSpec(1, wp.float32),
-            RenderBufferKind.NORMALS: RenderBufferSpec(3, wp.float32),
-            RenderBufferKind.MOTION_VECTORS: RenderBufferSpec(2, wp.float32),
-        }
+    supported_outputs: ClassVar = (
+        RenderBufferKind.RGBA,
+        RenderBufferKind.RGB,
+        RenderBufferKind.RGB_HDR,
+        RenderBufferKind.ALBEDO,
+        RenderBufferKind.SIMPLE_SHADING_CONSTANT_DIFFUSE,
+        RenderBufferKind.SIMPLE_SHADING_DIFFUSE_MDL,
+        RenderBufferKind.SIMPLE_SHADING_FULL_MDL,
+        RenderBufferKind.SEMANTIC_SEGMENTATION,
+        RenderBufferKind.INSTANCE_SEGMENTATION,
+        RenderBufferKind.DEPTH,
+        RenderBufferKind.DISTANCE_TO_IMAGE_PLANE,
+        RenderBufferKind.DISTANCE_TO_CAMERA,
+        RenderBufferKind.NORMALS,
+        RenderBufferKind.MOTION_VECTORS,
+    )

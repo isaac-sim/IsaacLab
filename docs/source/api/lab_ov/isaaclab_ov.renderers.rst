@@ -34,6 +34,12 @@ The following classes are part of the public :mod:`isaaclab_ov.renderers` API.
 
 Updating camera and lidar poses
 -------------------------------
+Camera settings
+---------------
+
+.. autoclass:: RtxRenderSettingsCfg
+   :members:
+
 
 Direct renderer callers use ``update_sensor_pose`` for both cameras and lidars. Pass the
 ``data_path`` registered with ``create_render_data`` and one world pose per sensor instance.

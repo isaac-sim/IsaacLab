@@ -40,7 +40,6 @@ def test_renderer_cfg_publishes_output_contract(module_name, cfg_name, required_
     cfg_type = getattr(pytest.importorskip(module_name), cfg_name)
     cfg = cfg_type()
 
-    specs = cfg.supported_output_types()
-
-    assert specs is not None
-    assert required_output in specs
+    assert required_output in cfg.supported_outputs
+    assert not hasattr(cfg, "supported_output_types")
+    assert "supported_outputs" not in cfg.to_dict()

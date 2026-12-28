@@ -45,7 +45,7 @@ from isaaclab_ov.stage import (
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind
 from isaaclab.renderers.renderer_cfg import RendererCfg
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import SceneDataFormat
@@ -1006,17 +1006,7 @@ class OvxrRendererCfg(RendererCfg):
     simulation, both when the session creates its engine and when the Stage is prepared.
     """
 
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Return the outputs a camera panel's render product may provide, with the OVRTX renderer's layouts.
-
-        The OVXR session presents a panel's colour output; ``depth`` is also accepted, for example to
-        check a panel's rendered scene directly. The renderer itself writes none of these buffers.
-        """
-        return {
-            RenderBufferKind.RGBA: RenderBufferSpec(4, wp.uint8),
-            RenderBufferKind.RGB: RenderBufferSpec(3, wp.uint8),
-            RenderBufferKind.DEPTH: RenderBufferSpec(1, wp.float32),
-        }
+    supported_outputs: ClassVar = (RenderBufferKind.RGBA, RenderBufferKind.RGB, RenderBufferKind.DEPTH)
 
     def __post_init__(self) -> None:
         # Reject malformed GPU selections before any environment or native resource exists.
@@ -1070,10 +1060,6 @@ class OvxrRenderer(BaseRenderer):
     def acquire_render_lease(self) -> OvxrRenderLease:
         """Reserve the native renderer/scene pair before stage preparation."""
         return self._render_lease.acquire()
-
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """See :meth:`OvxrRendererCfg.supported_output_types`."""
-        return self.cfg.supported_output_types()
 
     @property
     def visual_material_writer(self) -> Callable[[tuple[VisualMaterialBatch, ...]], Any] | None:

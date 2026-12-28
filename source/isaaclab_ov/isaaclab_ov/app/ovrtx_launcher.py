@@ -11,7 +11,7 @@ from typing import Any
 
 from isaaclab.app.sim_launcher import SimulationLauncher
 from isaaclab.renderers.renderer_cfg import RendererCfg
-from isaaclab.renderers.rtx_renderer_cfg import RtxRenderMode, resolve_rtx_render_mode
+from isaaclab.renderers.rtx_renderer_cfg import RtxRenderMode, decode_render_settings, resolve_rtx_render_mode
 from isaaclab.sensors.camera.camera_cfg import CameraCfg, render_data_types
 from isaaclab.sensors.sensor_base_cfg import SensorBaseCfg
 
@@ -55,6 +55,10 @@ class OvrtxLauncher(SimulationLauncher):
             for cfg in configs
             if isinstance(cfg, RendererCfg) and cfg.launcher_type == OVRTXRendererCfg.launcher_type
         ]
+        # Remove compatibility with dictionaries assigned after construction in Isaac Lab 3.3.
+        for sensor in ovrtx_sensors:
+            if isinstance(sensor, CameraCfg) and isinstance(sensor.render_settings, dict):
+                sensor.render_settings = decode_render_settings(sensor.render_settings)
         camera_modes = {
             resolve_rtx_render_mode(sensor.render_settings, render_data_types(sensor))[0]
             for sensor in ovrtx_sensors

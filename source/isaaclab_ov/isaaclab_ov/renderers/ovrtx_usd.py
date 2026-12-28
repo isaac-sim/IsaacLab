@@ -14,9 +14,12 @@ from typing import TYPE_CHECKING
 
 from pxr import Sdf, Usd
 
-from isaaclab.renderers.rtx_renderer_cfg import RTX_MINIMAL_MODE_ATTR, RTX_RENDER_MODE_ATTR, resolve_rtx_render_mode
-
-from .ovrtx_renderer_cfg import RtxRenderMode
+from isaaclab.renderers.rtx_renderer_cfg import (
+    RTX_ATTRIBUTES,
+    RtxRenderMode,
+    RtxRenderSettingsCfg,
+    resolve_rtx_render_mode,
+)
 
 if TYPE_CHECKING:
     from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
@@ -217,15 +220,20 @@ def Scope "{render_data.render_scope_name}"
     }}
 }}
 '''
-    if not spec.cfg.render_settings:
+    settings = spec.cfg.render_settings
+    if not isinstance(settings, RtxRenderSettingsCfg):
+        return layer
+    attributes = dict(settings.attributes)
+    for name, (field, usd_type) in RTX_ATTRIBUTES.items():
+        if field not in ("render_mode", "shading_mode") and (value := getattr(settings, field)) is not None:
+            attributes[name] = (usd_type, value)
+    if not attributes:
         return layer
     stage = Usd.Stage.CreateInMemory()
     stage.GetRootLayer().ImportFromString(layer)
     for product in render_data.products:
         prim = stage.GetPrimAtPath(product.path)
-        for name, (type_name, value) in spec.cfg.render_settings.items():
-            if name in (RTX_RENDER_MODE_ATTR, RTX_MINIMAL_MODE_ATTR):
-                continue
+        for name, (type_name, value) in attributes.items():
             prim.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
     return stage.GetRootLayer().ExportToString()
 

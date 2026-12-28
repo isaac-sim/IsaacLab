@@ -60,8 +60,13 @@ from PIL import Image
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from isaaclab.markers.visualization_markers_cfg import VisualizationMarkersCfg
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
-from isaaclab.renderers.rtx_renderer_cfg import SIMPLE_SHADING_MODES, resolve_rtx_render_mode
+from isaaclab.renderers import BaseRenderer, RenderBufferKind
+from isaaclab.renderers.rtx_renderer_cfg import (
+    SIMPLE_SHADING_MODES,
+    RtxRenderMode,
+    RtxRenderSettingsCfg,
+    resolve_rtx_render_mode,
+)
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors import CameraCfg, LidarCfg
 from isaaclab.sensors.camera.camera_data import CameraData
@@ -80,7 +85,7 @@ from isaaclab_ov.renderers.ovrtx_annotator_utils import (
     decode_stable_id_semantic_id_map,
 )
 from isaaclab_ov.renderers.ovrtx_lidar import copy_tiled_point_cloud, resolve_lidar_tile_budget
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg, RtxRenderMode
+from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_kernels import (
     accumulate_mesh_normals,
     create_marker_transforms_kernel,
@@ -410,7 +415,10 @@ class OVRTXBackend:
 
 def _path_tracing_spp(data: OVRTXCameraRenderData) -> int:
     """Return the path-tracing samples per pixel of a camera sensor. Without the render setting, they are 1."""
-    return int(data.spec.cfg.render_settings.get("omni:rtx:rtpt:spp", ("Int", 1))[1])
+    settings = data.spec.cfg.render_settings
+    if isinstance(settings, RtxRenderSettingsCfg) and settings.samples_per_pixel is not None:
+        return settings.samples_per_pixel
+    return 1
 
 
 def _split_priority(data: OVRTXCameraRenderData) -> int:
@@ -705,11 +713,6 @@ class OVRTXRenderer(BaseRenderer):
     """
 
     cfg: OVRTXRendererCfg
-
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Publish the per-output layout this OVRTX backend writes.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.supported_output_types`."""
-        return self.cfg.supported_output_types()
 
     def __init__(self, cfg: OVRTXRendererCfg, *, sim: SimulationContext):
         super().__init__(cfg, sim=sim)
