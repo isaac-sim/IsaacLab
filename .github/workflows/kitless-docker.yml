@@ -171,8 +171,7 @@ jobs:
     # Reject FFmpeg/libav payloads in any layer of the image this PR builds. Package-license
     # metadata cannot see statically linked or vendored libav (e.g. wheels that bundle it), so
     # inspect the files themselves. The base is plain ubuntu:24.04, so every layer is ours and
-    # no baseline is needed. The scanner runs no image code on the host; with overlay2 it reads
-    # the layer store through a network-less read-only helper container.
+    # no baseline is needed. The scanner reads `docker image save` output and runs no image code.
     # Keep this out of the build action's verify-test-path: that runs only on a fresh build, and other
     # workflows publish this image to the same dependency cache without scanning it.
     - name: Check image for bundled FFmpeg/libav
@@ -261,33 +260,12 @@ jobs:
         isaacsim-version: ${{ steps.config.outputs.base_image_tag }}
         dockerfile-path: docker/Dockerfile.kitless
         cache-tag: cache-kitless
+        pull-on-deps-hit: "true"
 
     - name: Log in to NGC for the base image
       uses: ./.github/actions/_lib/setup-docker-config
       with:
         base-image-ref: ${{ steps.config.outputs.base_image }}
-
-    - name: Ensure Isaac Lab image is available locally
-      shell: bash
-      run: |
-        set -euo pipefail
-        image_tag="${{ steps.config.outputs.image_tag }}"
-        if docker image inspect "$image_tag" >/dev/null 2>&1; then
-          exit 0
-        fi
-
-        if [[ -z "${ECR_IMAGE:-}" ]]; then
-          echo "::error::Isaac Lab image is neither local nor available from ECR"
-          exit 1
-        fi
-
-        registry="${ECR_IMAGE%%/*}"
-        region="${registry#*.dkr.ecr.}"
-        region="${region%.amazonaws.com}"
-        aws ecr get-login-password --region "$region" \
-          | docker login --username AWS --password-stdin "$registry"
-        docker pull "$ECR_IMAGE"
-        docker tag "$ECR_IMAGE" "$image_tag"
 
     - name: Pull base image
       shell: bash
@@ -339,13 +317,6 @@ jobs:
         exit-code: '0'
         severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
         timeout: 30m
-
-    # build-kitless scans the same image for FFmpeg/libav.
-    # The policy step reads this file for loose components that Trivy does not inventory; none are recorded.
-    - name: Record bundled components
-      shell: bash
-      run: |
-        : > bundled-components.tsv
 
     - name: Check licenses against policy and exceptions
       shell: bash
@@ -441,8 +412,7 @@ jobs:
                 ),
                 .Name,
                 .Category,
-                .Severity,
-                ""
+                .Severity
               ]
             | map(tostring)
             | join("\u001f")
@@ -460,8 +430,6 @@ jobs:
           exit 1
         fi
 
-        tr '\t' '\037' < bundled-components.tsv >> current-findings.tsv
-        sort -u -o current-findings.tsv current-findings.tsv
         cut -d "$FINDINGS_DELIMITER" -f1-4 base-findings.tsv \
           | tr '[:upper:]' '[:lower:]' > base-identities.tsv
 
@@ -483,7 +451,7 @@ jobs:
         }
 
         while IFS="$FINDINGS_DELIMITER" read -r \
-          package_type package version license category severity detected_linkage; do
+          package_type package version license category severity; do
           if [[ -z "$version" ]]; then
             record_violation "Package is missing from Trivy's version inventory"
             continue
@@ -546,10 +514,9 @@ jobs:
 
           usage="$(jq -r '.usage // ""' <<<"$exception")"
           interaction="$(jq -r '.interaction // ""' <<<"$exception")"
-          declared_linkage="$(jq -r '.linkage // ""' <<<"$exception")"
+          linkage="$(jq -r '.linkage // ""' <<<"$exception")"
           selected_license="$(jq -r '.selected_license // ""' <<<"$exception")"
           effective_license="${selected_license:-$license}"
-          linkage="${detected_linkage:-$declared_linkage}"
 
           if [[ -z "$usage" ]]; then
             record_violation "Reviewed exception is missing usage"
@@ -647,7 +614,6 @@ jobs:
         path: |
           trivy-base-licenses.json
           trivy-isaaclab-licenses.json
-          bundled-components.tsv
           docker-license-summary.md
         if-no-files-found: warn
         retention-days: 14
