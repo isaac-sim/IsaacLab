@@ -282,3 +282,12 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.reset_to({}, None)
         assert "final_obs" not in env.extras
         assert env.extras["user"] is sentinel
+
+
+@pytest.mark.parametrize("duration, steps", [(3.6, 120), (3.600000001, 121)])
+def test_episode_time_limit(duration: float, steps: int) -> None:
+    """An aligned limit ends on its step, and even a small genuine remainder requires another step."""
+    env = object.__new__(ManagerBasedRLEnv)
+    env._is_closed = True
+    env.cfg = SimpleNamespace(episode_length_s=duration, decimation=6, sim=SimpleNamespace(dt=0.005))
+    assert env.max_episode_length == steps

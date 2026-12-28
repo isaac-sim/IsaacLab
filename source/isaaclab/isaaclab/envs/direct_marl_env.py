@@ -23,6 +23,7 @@ from ..managers import EventManager
 from ..sim import SimulationContext
 from ..sim.utils.stage import use_stage
 from ..utils import index_fill_, instantiate, validate
+from ..utils.math import time_steps
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
@@ -287,7 +288,7 @@ class DirectMARLEnv(gym.Env):
     @property
     def max_episode_length(self):
         """The maximum episode length in steps adjusted from s."""
-        return math.ceil(self.max_episode_length_s / (self.cfg.sim.dt * self.cfg.decimation))
+        return time_steps(self.max_episode_length_s, self.step_dt)
 
     """
     Space methods

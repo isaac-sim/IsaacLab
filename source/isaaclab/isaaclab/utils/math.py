@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 import numpy as np
@@ -23,6 +23,16 @@ logger = logging.getLogger(__name__)
 """
 General
 """
+
+
+def time_steps(duration: float, step_dt: float, *, rounding: Callable[[float], int] = math.ceil) -> int:
+    """Count time steps, snapping quotients within two units in the last place of an integer.
+
+    By default cover the full duration. Pass math.floor to count only complete intervals.
+    """
+    steps = duration / step_dt
+    nearest = round(steps)
+    return nearest if abs(steps - nearest) <= 2 * math.ulp(steps) else rounding(steps)
 
 
 @torch.jit.script

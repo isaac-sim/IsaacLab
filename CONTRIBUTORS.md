@@ -111,6 +111,7 @@ Guidelines for modifications:
 * Fanxing Li
 * Fatima Anes
 * Felipe Mohr
+* Felix Wang
 * Felix Yu
 * Frank Lai
 * Gary Lvov
@@ -169,6 +170,7 @@ Guidelines for modifications:
 * Mark Finean
 * Masoud Moghani
 * Mateo Guaman Castro
+* Matt Van Horn
 * Matthew Taylor
 * Maurice Rahme
 * Michael Gussert

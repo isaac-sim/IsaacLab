@@ -29,6 +29,7 @@ from isaaclab.utils.math import (
     quat_from_matrix,
     quat_mul,
     quat_slerp,
+    time_steps,
 )
 
 
@@ -168,11 +169,11 @@ def resample_motion(motion: dict[str, torch.Tensor], source_fps: float, target_f
         raise ValueError("Motion arrays must share at least two frames.")
     if source_fps == target_fps:
         return {**motion, "root_quat_w": quat}
-    dt = 1.0 / target_fps
-    n = int(np.floor(((len(quat) - 1) / source_fps) / dt)) + 1
+    duration = (len(quat) - 1) / source_fps
+    n = time_steps(duration, 1.0 / target_fps, rounding=math.floor) + 1
     if n < 2:
         raise ValueError("Motion is shorter than one control transition.")
-    t = torch.arange(n, dtype=torch.float32, device=quat.device) * dt * source_fps
+    t = torch.linspace(0, (n - 1) * source_fps / target_fps, n, dtype=torch.float32, device=quat.device)
     i0 = torch.clamp(t.floor().long(), max=len(quat) - 2)
     weight = (t - i0.float()).clamp(0, 1)[:, None]
     result = {
