@@ -214,7 +214,7 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
 
 
-def test_random_uniform_terrain_stays_below_maximum_noise():
+def test_random_uniform_terrain_stays_below_maximum_noise() -> None:
     """Heights stop at the last noise step inside the range when the range is not a multiple of the step."""
     # The flat border around the generated heights is at zero.
     cfg = HfRandomUniformTerrainCfg(
