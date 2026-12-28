@@ -214,7 +214,7 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
 
 
-def test_stepping_stones_heights_are_symmetric_and_reach_maximum():
+def test_stepping_stones_heights_are_symmetric_and_reach_maximum() -> None:
     """Stone tops take every vertical step from ``-stone_height_max`` to ``stone_height_max``, both included."""
     cfg = HfSteppingStonesTerrainCfg(
         size=(8.0, 8.0),
