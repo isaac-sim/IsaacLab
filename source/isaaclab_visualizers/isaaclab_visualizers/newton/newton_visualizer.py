@@ -311,10 +311,10 @@ class NewtonViewerGL(ViewerGL):
             if (
                 self.image_matches_camera
                 and texture_height
-                and abs(texture_width / texture_height / view_aspect - 1) < 0.02
+                and abs(texture_width / texture_height / view_aspect - 1) < 0.1
             ):
-                texture_width = texture_height = 0  # Fill the area when the aspect matches to a rounding error.
-            # Otherwise Newton fits the image inside the area with margins, so a fixed-aspect camera never warps.
+                texture_width = texture_height = 0  # Fill the area, without black bars, when the aspect is within 10%.
+            # A bigger mismatch is fitted inside the area with margins, so a fixed-aspect camera never warps badly.
             draw_texture(texture_id, texture_width, texture_height, **kwargs)
 
         if draw_texture is not None:
