@@ -22,7 +22,7 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import (
 from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
 from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
 
-from isaaclab.app import SimulationLauncher, launch_simulation, validate_launch
+from isaaclab.app import launch_simulation, validate_launch
 from isaaclab.cloner import ReplicateContext
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.physics import PhysicsCfg
@@ -550,7 +550,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
     cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
-    physics_cfg = context_module.PhysicsCfg(class_type=Mock())
+    physics_cfg = PhysicsCfg(class_type=Mock())
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(SimulationContext, "_init_usd_physics_scene", lambda self: None)
     monkeypatch.setattr(SimulationContext, "_instance", None)
@@ -690,10 +690,7 @@ def test_visualization_dt_uses_first_positive_override_or_configured_interval():
 
 
 @pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
-def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
-    import isaaclab_ov.app as ov_app
-
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
+def test_common_visualizer_settings_survive_backend_selection(backend):
     common = VisualizerCfg(
         max_visible_envs=16,
         background_color=(0.1, 0.2, 0.3),
@@ -793,7 +790,7 @@ def test_explicit_type_matches_existing_cfg():
         assert existing_cfg.background_color == (0.4, 0.5, 0.6)
 
     sim_cfg.visualizer_cfgs = []
-    validate_launch(sim_cfg, {"visualizer": ["newton"]})
+    sim_cfg, *_ = validate_launch(sim_cfg, {"visualizer": ["newton"]})
     assert len(sim_cfg.visualizer_cfgs) == 1
     assert isinstance(sim_cfg.visualizer_cfgs[0].backend, NewtonGLBackendCfg)
 

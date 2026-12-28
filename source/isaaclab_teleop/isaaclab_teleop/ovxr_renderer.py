@@ -17,16 +17,14 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
-import os
 import re
 import sys
-import tempfile
 import threading
 import weakref
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Any, ClassVar, cast, final
+from typing import TYPE_CHECKING, Any, cast, final
 
 import numpy as np
 import ovstage
@@ -34,6 +32,7 @@ import warp as wp
 from isaaclab_ov.cloner import ovstage_replicate
 from isaaclab_ov.ovstage_compat import usd_population
 from isaaclab_ov.renderers import OVRTXBackendCfg, OVRTXRendererCfg
+from isaaclab_ov.renderers.ovrtx_launch import rendering_gpus
 from isaaclab_ov.renderers.ovrtx_usd import build_render_product_as_string
 from isaaclab_ov.stage import (
     OvstageBackendCfg,
@@ -45,15 +44,14 @@ from isaaclab_ov.stage import (
 
 from pxr import Gf, Sdf, Usd, UsdGeom
 
-from isaaclab.renderers import BaseRenderer, RenderBufferKind
-from isaaclab.renderers.renderer_cfg import RendererCfg
+from isaaclab.renderers import BaseRenderer
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import SceneDataFormat
 from isaaclab.sensors import CameraCfg
-from isaaclab.utils import configclass
 from isaaclab.utils.renderers import find_camera_capture_path
 
-from .ovxr_gpu_publication import _excludes_simulation_gpu, _GeometryPublicationBuffers, parse_active_cuda_gpus
+from .ovxr_cfg import OvxrRendererCfg
+from .ovxr_gpu_publication import _GeometryPublicationBuffers
 from .ovxr_scene import (
     _camera_transforms_kernel,
     _OvxrEngineCfg,
@@ -500,15 +498,7 @@ class _OvxrLeaseController:
         renderer._reject_ordinary_ovrtx_renderers()
         sim = renderer._sim
         scene = sim.get_or_create_backend(OvstageBackendCfg(scene_key=renderer.cfg))
-        renderer.backend = sim.get_or_create_backend(
-            _OvxrEngineCfg(
-                scene_key=renderer.cfg,
-                log_file_path=renderer.cfg.log_file_path,
-                log_level=renderer.cfg.log_level,
-                device=sim.device,
-                active_cuda_gpus=renderer.cfg.active_cuda_gpus,
-            )
-        )
+        renderer.backend = sim.get_or_create_backend(_OvxrEngineCfg(scene_key=renderer.cfg, device=sim.device))
         renderer.scene = scene
         self._created_pair = True
 
@@ -958,66 +948,6 @@ class _OvxrPanelCameras:
         return layer.ExportToString()
 
 
-@configclass
-class OvxrRendererCfg(RendererCfg):
-    """Configuration of the renderer that publishes the simulation's scene for an OVXR session.
-
-    The session's :class:`OvxrRenderer` creates its own OVStage and OVRTX engine and lends them to
-    Isaac Capture's render worker. Give the session and every camera it shows as a panel the same
-    configuration, so they share one ``OvxrRenderer``. Other cameras keep their own renderer
-    configurations, such as :class:`~isaaclab_ov.renderers.OVRTXRendererCfg`, which renders on the
-    simulation device. OVRTX selects rendering GPUs once per process, so such cameras can only share
-    the simulation when :attr:`active_cuda_gpus` is unset or names just the simulation GPU.
-    """
-
-    class_type: type[OvxrRenderer] | str = "{DIR}.ovxr_renderer:OvxrRenderer"
-    """Renderer implementation class."""
-
-    renderer_type: str = "ovxr"
-    """Type identifier for the OVXR renderer."""
-
-    launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
-    """The launcher that registers the OVRTX runtime before the stage is created."""
-
-    cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvstageReplicateContext",)
-    """Deliver the scene copies to the renderer's own OVStage."""
-
-    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
-    log_level: str = "error"
-    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
-
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
-    """Path for the OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
-
-    active_cuda_gpus: str | None = None
-    """Comma-separated CUDA device indices that render the session (e.g. ``"1"`` or ``"0,1"``).
-
-    Defaults to the simulation CUDA device; CPU simulations use native GPU selection.
-    The first OVXR engine fixes this selection for the process, even after renderer teardown or
-    failed startup. Later OVXR renderers must request the same selection; conflicting requests raise
-    :class:`ValueError`. Start a new process to change rendering GPUs. This does not change physics.
-    When the set excludes a CUDA simulation GPU, rigid transforms and deformable points produced on
-    the simulation GPU are copied to the first listed GPU before OVStage consumes them. Other inputs,
-    such as camera poses, are read from the simulation GPU, and camera panel products use automatic
-    device assignment.
-
-    Other OVRTX renderers render on the simulation device. A selection other than the simulation GPU
-    alone is therefore rejected when an ordinary OVRTX renderer or engine is registered in the same
-    simulation, both when the session creates its engine and when the Stage is prepared.
-    """
-
-    supported_outputs: ClassVar[tuple[RenderBufferKind, ...]] = (
-        RenderBufferKind.RGBA,
-        RenderBufferKind.RGB,
-        RenderBufferKind.DEPTH,
-    )
-
-    def __post_init__(self) -> None:
-        # Reject malformed GPU selections before any environment or native resource exists.
-        if self.active_cuda_gpus is not None:
-            parse_active_cuda_gpus(self.active_cuda_gpus)
-
-
 @final
 class OvxrRenderer(BaseRenderer):
     """Renderer that publishes the simulation's scene to the OVStage that the OVXR session renders.
@@ -1100,24 +1030,13 @@ class OvxrRenderer(BaseRenderer):
 
     # Split-GPU rendering.
 
-    def _excludes_simulation_gpu(self) -> bool:
-        """Whether :attr:`OvxrRendererCfg.active_cuda_gpus` omits the CUDA simulation GPU."""
-        return _excludes_simulation_gpu(self.cfg.active_cuda_gpus, self._device)
-
-    def _selects_other_than_simulation_gpu(self) -> bool:
-        """Whether an explicit selection differs from the simulation GPU that ordinary OVRTX rendering uses."""
-        if self.cfg.active_cuda_gpus is None:
-            return False
-        ordinary = (self._warp_device.ordinal,) if self._warp_device.is_cuda else ()
-        return parse_active_cuda_gpus(self.cfg.active_cuda_gpus) != ordinary
-
     def _reject_ordinary_ovrtx_renderers(self) -> None:
         """Reject a GPU selection that ordinary OVRTX renderers in the same simulation cannot share.
 
         Ordinary OVRTX renderers render on the simulation device, and OVRTX selects rendering GPUs once
         per process.
         """
-        if not self._selects_other_than_simulation_gpu():
+        if self.cfg.active_cuda_gpus is None or self.cfg.active_cuda_gpus == rendering_gpus(self._device):
             return
         if self._sim.get_backends(OVRTXBackendCfg) or self._sim.get_backends(OVRTXRendererCfg):
             raise ValueError(
@@ -1132,9 +1051,10 @@ class OvxrRenderer(BaseRenderer):
         When OVStage renders on GPUs that exclude the CUDA simulation GPU, geometry produced on the
         simulation GPU is copied to the first listed rendering GPU before OVStage consumes it.
         """
-        if not self._excludes_simulation_gpu():
-            return None
-        return f"cuda:{parse_active_cuda_gpus(self.cfg.active_cuda_gpus)[0]}"
+        gpus = self.cfg.active_cuda_gpus
+        if gpus and self._warp_device.is_cuda and self._warp_device.ordinal not in gpus:
+            return f"cuda:{gpus[0]}"
+        return None
 
     # The session's scene publisher writes every scene; ordinary scene updates write nothing.
 
@@ -1401,7 +1321,7 @@ class OvxrRenderer(BaseRenderer):
         """
         device_id = self._warp_device.ordinal if self._warp_device.is_cuda else 0
         usd = build_render_product_as_string(spec, render_data, device_id=device_id)
-        if self._warp_device.is_cuda and not self._excludes_simulation_gpu():
+        if self._warp_device.is_cuda and self._geometry_publication_device() is None:
             return usd
         # The device index above is removed with the product's only device pin.
         usd, removed = re.subn(r"^[ \t]*uint\[\] deviceIds = \[[^\]\n]*\]\n", "", usd, flags=re.MULTILINE)

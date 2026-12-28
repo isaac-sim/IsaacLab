@@ -20,6 +20,8 @@ from isaaclab.utils.math import create_rotation_matrix_from_view, quat_from_matr
 from isaaclab.visualizers.visualizer_cfg import VisualizerBackendCfg, VisualizerCfg
 
 if TYPE_CHECKING:
+    from contextlib import ExitStack
+
     from isaaclab.scene import InteractiveSceneCfg
 
     from .newton_visualizer import NewtonGLVisualizer
@@ -138,34 +140,56 @@ class NewtonVisualizerCfg(NewtonGLVisualizerCfg):
     """Deprecated Newton GL configuration; use ``VisualizerCfg(backend=NewtonGLBackendCfg())``."""
 
 
-def declare_viewer_camera(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
-    """Add the OVRTX camera a Newton GL window shows in its RTX view to the scene."""
-    backend = visualizer.backend
+def declare_viewer_camera(
+    scenes: list[InteractiveSceneCfg], index: int, viewer: VisualizerCfg, scope: ExitStack | None
+) -> None:
+    """Declare the viewer's RTX camera when starting in RTX or offering the interactive switch."""
+    backend = viewer.backend
     if backend.initial_renderer == "rtx":
         if backend.rtx_camera is False:
             raise ValueError("NewtonGLBackendCfg.initial_renderer='rtx' requires rtx_camera to be enabled.")
-    elif visualizer.headless or visualizer.view is not None or not backend.rtx_camera:
+    elif not backend.rtx_camera or viewer.headless or viewer.view is not None:
         return
-    name = f"viewer_camera_{viewer_index}_rtx"
+
+    if len(scenes) > 1:
+        raise ValueError("An RTX viewer camera requires an unambiguous InteractiveSceneCfg.")
+    scene = scenes[0]
+    name = f"viewer_camera_{index}_rtx"
+    if hasattr(scene, name):
+        raise ValueError(f"Scene already declares {name!r}, which the selected RTX viewer requires.")
     # The window must open at the camera's aspect ratio; an oversized window is clamped by the window manager.
-    visualizer.window.size = visualizer.window.fit_to_display()
-    width, height = visualizer.window.size
+    viewer.window.size = viewer.window.fit_to_display()
+    width, height = viewer.window.size
     rotation = quat_from_matrix(create_rotation_matrix_from_view(
-        torch.tensor([visualizer.eye]), torch.tensor([visualizer.lookat]), "Z", device="cpu"
+        torch.tensor([viewer.eye]), torch.tensor([viewer.lookat]), "Z", device="cpu"
     ))[0].tolist()  # fmt: skip
     settings = decode_render_settings(backend.rtx_render_settings)
     if settings.quality is None:
         settings = settings.replace(quality=0)
-    vars(scene_cfg)[name] = CameraCfg(
-        prim_path=f"/World/{name}", width=width, height=height, data_types=["rgba"],
-        spawn=PinholeCameraCfg(
-            focal_length=visualizer.focal_length, vertical_aperture=15.2908,
-            horizontal_aperture=15.2908 * width / height,
-        ),
-        offset=CameraCfg.OffsetCfg(pos=visualizer.eye, rot=tuple(rotation), convention="opengl"),
-        renderer_cfg=backend.rtx_renderer_cfg, background_color=visualizer.background_color,
+    backend.rtx_render_settings = settings
+    camera = CameraCfg(
+        prim_path=f"/World/{name}",
+        width=width,
+        height=height,
+        data_types=["rgba"],
         render_on_demand=True,
-        render_settings=settings,
-    )  # fmt: skip
-    visualizer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
-    backend.rtx_camera_path = f"/World/{name}"
+        spawn=PinholeCameraCfg(
+            focal_length=viewer.focal_length, vertical_aperture=15.2908, horizontal_aperture=15.2908 * width / height
+        ),
+        offset=CameraCfg.OffsetCfg(pos=viewer.eye, rot=tuple(rotation), convention="opengl"),
+        background_color=viewer.background_color,
+    )
+    # The camera and the viewer must reference the same renderer declaration.
+    camera.renderer_cfg = backend.rtx_renderer_cfg
+    camera.render_settings = settings
+    setattr(scene, name, camera)
+    if scope is not None:
+
+        @scope.callback
+        def release_camera():
+            if vars(scene).get(name) is camera:
+                delattr(scene, name)
+            backend.rtx_camera_path = None
+
+    viewer.streaming_view = True  # The window lists scene cameras, including this one, as view sources.
+    backend.rtx_camera_path = camera.prim_path

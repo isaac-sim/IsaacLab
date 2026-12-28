@@ -146,6 +146,8 @@ def test_ovxr_renderer_is_a_base_renderer_independent_of_the_ovrtx_renderer():
 
     assert issubclass(OvxrRenderer, BaseRenderer) and not issubclass(OvxrRenderer, OVRTXRenderer)
     assert issubclass(OvxrRendererCfg, RendererCfg) and not issubclass(OvxrRendererCfg, OVRTXRendererCfg)
+    for cfg in (OvxrRendererCfg, OVRTXRendererCfg):
+        assert not any(isinstance(value, staticmethod) for _, value in inspect.getmembers_static(cfg))
     for module in (ovxr_renderer_module, ovxr_scene_module, ovxr_session_module):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             if cls.__module__ == module.__name__:
@@ -167,7 +169,6 @@ def test_renderer_configuration_declares_its_own_ovstage_clone_route():
     cfg = OvxrRendererCfg()
     assert cfg.renderer_type == "ovxr"
     assert cfg.cloning_contexts == ("isaaclab_ov.cloner:OvstageReplicateContext",)
-    assert type(cfg).launcher_type == "isaaclab_ov.app:OvrtxLauncher"
     # Camera panels request colour, or depth for a direct check of the rendered panel.
 
 
@@ -1299,11 +1300,8 @@ def Xform "World" {
 
 def _engine_cfg(active_cuda_gpus=None, device="cpu"):
     return ovxr_scene_module._OvxrEngineCfg(
-        scene_key=OvxrRendererCfg(),
-        log_file_path="ovxr.log",
-        log_level="error",
+        scene_key=OvxrRendererCfg(log_file_path="ovxr.log", active_cuda_gpus=active_cuda_gpus),
         device=device,
-        active_cuda_gpus=active_cuda_gpus,
     )
 
 
@@ -1328,7 +1326,7 @@ def test_lease_applies_the_rendering_gpu_selection_to_the_engine_it_creates(leas
     lease = renderer.acquire_render_lease()
     try:
         lease.create_native_pair()
-        assert renderer.backend.cfg.active_cuda_gpus == "1"
+        assert renderer.backend.cfg.scene_key is renderer.cfg
         (native_cfg,) = configs
         assert native_cfg["active_cuda_gpus"] == "1"
         assert ovxr_scene_module._initial_gpu_selection == (1,)
@@ -1393,7 +1391,7 @@ def test_native_gpu_selection_survives_close_and_partial_startup(monkeypatch, in
     before = calls.copy()
     failure_point = None
     with pytest.raises(ValueError, match="new process"):
-        ovxr_scene_module._OvxrEngine(cfg.replace(active_cuda_gpus="1"))
+        ovxr_scene_module._OvxrEngine(_engine_cfg("1"))
     assert calls == before, "Reject conflicting selections before any native initialization."
     ovxr_scene_module._OvxrEngine(cfg).close()
     assert calls[len(before) :] == ["redirect", "renderer"]

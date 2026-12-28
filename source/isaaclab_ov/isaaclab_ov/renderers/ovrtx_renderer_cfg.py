@@ -181,12 +181,27 @@ class OVRTXBackendCfg(BackendCfg):
     """Normalized simulation device: ``cpu`` or ``cuda:<index>``."""
     motion_bvh: Literal["disable", "enable", "auto"] | None = None
     """Motion BVH mode passed to the native engine."""
-    _minimal_only: bool = False
+    minimal_only: bool = False
     """Whether native startup enables only RTX Minimal. Resolved from the complete launch configuration."""
 
 
 @configclass
-class OVRTXRendererCfg(RendererCfg):
+class OVRTXBaseRendererCfg(RendererCfg):
+    """Shared settings for renderers using the OVRTX native library."""
+
+    active_cuda_gpus: ClassVar[tuple[int, ...] | None] = None
+    """The simulation device owns rendering unless a renderer supports a separate selection."""
+
+    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
+    log_level: str = "error"
+    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
+
+    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
+
+
+@configclass
+class OVRTXRendererCfg(OVRTXBaseRendererCfg):
     """Configuration for OVRTX Renderer.
 
     The OVRTX renderer uses the ovrtx library for high-fidelity RTX-based rendering.
@@ -202,14 +217,8 @@ class OVRTXRendererCfg(RendererCfg):
     renderer_type: str = "ovrtx"
     """Type identifier for OVRTX renderer."""
 
-    launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
-    """The launcher that registers the OVRTX runtime before the stage is created."""
-
     cloning_contexts: tuple[type | str, ...] = ("isaaclab_ov.cloner:OvrtxReplicateContext",)
     """Request native OVRTX copies; clone preparation may select a shared OVStage instead."""
-
-    _minimal_only: bool = False
-    """Derived at launch from all declared consumers; undeclared consumers retain all modes by default."""
 
     async_rendering: bool = False
     """Trade one capture of camera latency for pipelined rendering. Defaults to False (synchronous).
@@ -228,13 +237,6 @@ class OVRTXRendererCfg(RendererCfg):
     partition attributes and export trimming) and ``ovrtx_renderer_stage.usda`` (exported
     stage plus injected render products) under this directory. Must be writable.
     """
-
-    # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
-    log_level: str = "error"
-    """OVRTX carb log level: "verbose", "info", "warn", "error"."""
-
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
-    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
     log_to_terminal: bool = False
     """Whether OVRTX prints all its messages to the terminal. Defaults to False.

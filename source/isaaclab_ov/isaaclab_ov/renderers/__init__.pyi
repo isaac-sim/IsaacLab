@@ -9,6 +9,7 @@ __all__ = [
     "RtxRenderMode",
     "RtxRenderSettingsCfg",
     "OVRTXRenderer",
+    "OVRTXBaseRendererCfg",
     "OVRTXRendererCfg",
     "OVRTXBackendCfg",
     "Renderer",
@@ -19,6 +20,7 @@ from .ovrtx_renderer import OVRTXRenderer
 from .ovrtx_renderer import OVRTXRenderer as Renderer
 from .ovrtx_renderer_cfg import (
     OVRTXBackendCfg,
+    OVRTXBaseRendererCfg,
     OVRTXRendererCfg,
     RtxMinimalShadingMode,
     RtxRenderMode,
