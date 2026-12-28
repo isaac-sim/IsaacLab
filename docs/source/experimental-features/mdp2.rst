@@ -387,6 +387,8 @@ episode ended.
   ``dls`` with ``lambda_val`` becomes ``damped_least_squares`` with ``damping``. Set
   ``bandwidth = 1 / physics_dt`` to apply the full correction at each solve as in MDP1, and divide any MDP1
   ``joint_limit_avoidance_gain`` by ``physics_dt`` to preserve its per-solve correction.
+  If the arm has fewer joints than active command axes, use ``axis_weight`` to select the axes it controls,
+  since ``pseudo_inverse`` rejects an overconstrained task and ``adaptive_damping`` uses its maximum damping.
 - **Composition.** :func:`~isaaclab_experimental.mdp2.compose` merges partial task configs term by term, such as
   those of a scene, an embodiment, and a task, and reports uses that two of them define; a later part removes a use
   by setting it to ``None``. Uses keep the order of the parts. A base task leaves the uses that each task built on it

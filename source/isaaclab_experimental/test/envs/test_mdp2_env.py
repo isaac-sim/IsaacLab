@@ -169,6 +169,19 @@ def test_differential_ik_holds_a_relative_cart_target(backend, rate):
                 env.scene["robot"].actuators.target_command.position.torch[:, 0], expected, atol=1e-5, rtol=1e-5
             )
         assert env.is_captured and env.num_graphs == 1
+
+        tool_target = mdp2.Observation(
+            mdp2.Term(torch=lambda target: target, shape=("worlds", 7)),
+            inputs={"target": mdp2.term_state("actions.cart", "target")},
+        )
+        task = replace(cfg.task, observations={"tool_target": {"pose": tool_target}})
+        env.update_task(task, truncate=False)
+        for delta in (0.04, -0.06):
+            actions[:, 0] = delta
+            expected = data.joint_pos.torch[:, 0] + direction * delta
+            observations, *_ = env.step(actions)
+            torch.testing.assert_close(observations["tool_target"][:, 0], expected, atol=1e-5, rtol=1e-5)
+        assert env.is_captured and env.num_graphs == 1
     finally:
         env.close()
 

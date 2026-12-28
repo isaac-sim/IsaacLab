@@ -196,7 +196,6 @@ class _DifferentialIK:
             self.ports.q_des_null = wp.from_torch(posture.flatten())
 
         self.out = self.solver.output()
-        self.ports.desired_tool_pose_world = wp.from_torch(ctx.state["target"], dtype=wp.transformf)
         self.dt = ctx.scene_data.sim.get_physics_dt()
         self.body_offset = wp.transformf(*body_offset)
         self.use_relative_mode = use_relative_mode
@@ -230,6 +229,7 @@ def _apply_differential_ik(
     limits: wp.array | torch.Tensor,
     joint_pos_target: wp.array | torch.Tensor,
     episode_length: wp.array | torch.Tensor,
+    target: wp.array | torch.Tensor,
     last_step: wp.array | torch.Tensor,
     mask: wp.array | torch.Tensor | None,
     cache: dict,
@@ -238,6 +238,9 @@ def _apply_differential_ik(
     action, joint_ids, mask = _as_warp(action), _as_warp(joint_ids), _as_warp(mask)
     worlds, device = action.shape[0], action.device
     ports = ik.ports
+    ports.desired_tool_pose_world = (
+        wp.from_torch(target, dtype=wp.transformf) if isinstance(target, torch.Tensor) else target.view(wp.transformf)
+    )
     wp.launch(
         _update_ik_frame,
         dim=(worlds, joint_ids.shape[0]),
