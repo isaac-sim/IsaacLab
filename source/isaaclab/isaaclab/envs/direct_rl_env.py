@@ -25,7 +25,7 @@ from ..utils import index_fill_, instantiate, validate
 from ..utils.noise import NoiseModel
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import VecEnvObs, VecEnvStepReturn, _apply_deprecated_viewer_cfg, _episode_length_in_steps
+from .common import VecEnvObs, VecEnvStepReturn, _apply_deprecated_viewer_cfg, episode_length_in_steps
 from .direct_rl_env_cfg import DirectRLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
 from .utils.video_recorder import VideoRecorder
@@ -274,7 +274,7 @@ class DirectRLEnv(gym.Env):
     @property
     def max_episode_length(self):
         """The maximum episode length in steps adjusted from s."""
-        return _episode_length_in_steps(self.max_episode_length_s, self.cfg.sim.dt * self.cfg.decimation)
+        return episode_length_in_steps(self.max_episode_length_s, self.cfg.sim.dt * self.cfg.decimation)
 
     """
     Operations.

@@ -15,7 +15,7 @@ import torch
 from ..managers import CommandManager, CurriculumManager, RewardManager, TerminationManager
 from ..sim import SimulationContext
 from ..utils import index_fill_
-from .common import VecEnvStepReturn, _episode_length_in_steps
+from .common import VecEnvStepReturn, episode_length_in_steps
 from .manager_based_env import ManagerBasedEnv
 from .manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
 
@@ -109,7 +109,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
     @property
     def max_episode_length(self) -> int:
         """Maximum episode length in environment steps."""
-        return _episode_length_in_steps(self.max_episode_length_s, self.step_dt)
+        return episode_length_in_steps(self.max_episode_length_s, self.step_dt)
 
     """
     Operations - Setup.

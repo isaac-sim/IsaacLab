@@ -293,9 +293,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         (DirectMARLEnv, 8.3, 1 / 120, 2, 498),
         # a multiple of the step time that already divides to the integer
         (ManagerBasedRLEnv, 20.0, 0.005, 4, 1000),
-        # a partial step still rounds up, also when it is a small one
+        # a partial step still rounds up, also when it is ten nanoseconds long
         (DirectRLEnv, 1.0, 0.03, 1, 34),
-        (DirectMARLEnv, 3.6 + 1e-6, 0.005, 6, 121),
+        (DirectMARLEnv, 20.0 + 1e-8, 0.005, 4, 1001),
     ],
 )
 def test_max_episode_length_counts_whole_steps(env_class, episode_length_s, dt, decimation, expected_steps):

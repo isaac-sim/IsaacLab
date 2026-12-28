@@ -33,7 +33,7 @@ from .common import (
     ObsType,
     StateType,
     _apply_deprecated_viewer_cfg,
-    _episode_length_in_steps,
+    episode_length_in_steps,
 )
 from .direct_marl_env_cfg import DirectMARLEnvCfg
 from .utils.spaces import sample_space, spec_to_gym_space
@@ -295,7 +295,7 @@ class DirectMARLEnv(gym.Env):
     @property
     def max_episode_length(self):
         """The maximum episode length in steps adjusted from s."""
-        return _episode_length_in_steps(self.max_episode_length_s, self.cfg.sim.dt * self.cfg.decimation)
+        return episode_length_in_steps(self.max_episode_length_s, self.cfg.sim.dt * self.cfg.decimation)
 
     """
     Space methods
