@@ -96,7 +96,7 @@ def parallel_ramps(
     lane = width / count
     heights = np.array([sample(cfg.relative_height) for _ in range(count)])
     heights[np.argmax(heights)] = 1.0
-    heights *= sample(cfg.height)
+    heights = heights * sample(cfg.height)
     lanes = []
     for i, height in enumerate(heights):
         path = _across(lane, cfg.resolution)
