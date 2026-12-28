@@ -46,6 +46,8 @@ from .actuator_control import NewtonActuatorControl
 from .articulation_data import ArticulationData, _unsupported_fixed_tendon_property
 
 if TYPE_CHECKING:
+    from newton import State
+
     from isaaclab.assets.articulation.articulation_cfg import ArticulationCfg
     from isaaclab.sim import SimulationContext
 
@@ -405,6 +407,10 @@ class Articulation(BaseArticulation):
         .. note::
             We write external wrench to the simulation here since this function is called before the simulation step.
             This ensures that the external wrench is applied at every simulation step.
+
+        The wrench is written with the body rotations of this moment. With more than one solver substep, its
+        body-frame part is rotated with the bodies again before every later substep; see
+        :meth:`_follow_body_frame_wrench`.
         """
         if self._post_step_callback is not None and self._backend_manager.backend.handles_actions:
             # handled writes run between physics steps, before the post-step callbacks republish the reordered state
@@ -450,6 +456,20 @@ class Articulation(BaseArticulation):
                         self._ALL_ENV_MASK,
                         self._ALL_BODY_MASK,
                     ],
+                )
+            if self._staged_force_b is not None:
+                wp.launch(
+                    articulation_kernels.stage_body_frame_wrench,
+                    dim=(self.num_instances, self.num_bodies),
+                    device=self.device,
+                    inputs=[
+                        composer.local_force_b,
+                        composer.local_torque_b,
+                        self._data.body_link_pose_w.warp,
+                        self._body_user_to_backend_map(),
+                        self.data.has_body_ordering,
+                    ],
+                    outputs=[self._staged_force_b, self._staged_torque_b, self._staged_wrench_w],
                 )
         if self._instantaneous_wrench_composer.pending:
             self._instantaneous_wrench_composer.reset()
@@ -3311,10 +3331,22 @@ class Articulation(BaseArticulation):
         self._num_shapes_per_body_backend: list[int] | None = None
 
         # external wrench composer
+        # Body-frame part of the wrench written for the current physics step, in backend body order. Allocated
+        # at the first wrench write, and only when later solver substeps have to rotate it with the bodies.
+        self._staged_force_b: wp.array | None = None
+        self._staged_torque_b: wp.array | None = None
+        self._staged_wrench_w: wp.array | None = None
         # a captured step records wrench work only once forces are written, so it is captured again then
-        invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+        # held weakly: the composers belong to the asset and must not keep it alive
+        enable_wrench_work = weakref.WeakMethod(self._enable_wrench_work)
+
+        def on_first_use() -> None:
+            method = enable_wrench_work()
+            if method is not None:
+                method()
+
+        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=on_first_use)
+        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=on_first_use)
 
         # asset named data
         self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
@@ -3353,6 +3385,52 @@ class Articulation(BaseArticulation):
             ],
             device=self.device,
         )
+
+    def _enable_wrench_work(self) -> None:
+        """Prepare the step for external wrenches at the first wrench write.
+
+        The captured step is recorded again with the wrench work. With more than one solver substep, the
+        hooks that keep body-frame wrenches turning with the bodies are registered; a single substep
+        applies the wrench exactly as written and needs none.
+        """
+        backend = self._backend_manager.backend
+        backend.invalidate_graph()
+        if backend.num_substeps <= 1 or self._staged_force_b is not None:
+            return
+        shape = (self.num_instances, self.num_bodies)
+        self._staged_force_b = wp.zeros(shape, dtype=wp.vec3f, device=self.device)
+        self._staged_torque_b = wp.zeros(shape, dtype=wp.vec3f, device=self.device)
+        self._staged_wrench_w = wp.zeros(shape, dtype=wp.spatial_vectorf, device=self.device)
+        self._backend_manager.register_state_force_callback(self._follow_body_frame_wrench, owner=self)
+        self._backend_manager.register_post_step_callback(self._clear_staged_body_frame_wrench, owner=self)
+
+    def _follow_body_frame_wrench(self, state: State) -> None:
+        """Rotate the body-frame part of the staged wrench with the bodies of the current solver substep.
+
+        :meth:`write_data_to_sim` writes the wrench in the world frame once per physics step, and every
+        substep applies that copy. Its body-frame part would otherwise keep the direction it had at the
+        start of the step while the bodies and the points the forces act on move on. On an articulation
+        that is a torque about the center of mass that the written wrench does not have. The first
+        substep still has the written rotations, so it is left unchanged.
+        """
+        wp.launch(
+            articulation_kernels.follow_body_frame_wrench,
+            dim=(self.num_instances, self.num_bodies),
+            device=self.device,
+            inputs=[
+                self._staged_force_b,
+                self._staged_torque_b,
+                self._staged_wrench_w,
+                self._root_view.get_link_transforms(state)[:, 0],
+            ],
+            outputs=[self._root_view.get_attribute("body_f", state)[:, 0]],
+        )
+
+    def _clear_staged_body_frame_wrench(self) -> None:
+        """Drop the staged body-frame wrench after the step, like the wrench the solver was given."""
+        self._staged_force_b.zero_()
+        self._staged_torque_b.zero_()
+        self._staged_wrench_w.zero_()
 
     def _process_cfg(self):
         """Post processing of configuration parameters."""

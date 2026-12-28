@@ -143,6 +143,81 @@ def update_wrench_array_with_force_and_torque_ordered(
 
 
 @wp.kernel
+def stage_body_frame_wrench(
+    force_b: wp.array2d(dtype=wp.vec3f),
+    torque_b: wp.array2d(dtype=wp.vec3f),
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    user_to_backend: wp.array(dtype=wp.int32),
+    has_ordering: bool,
+    staged_force_b: wp.array2d(dtype=wp.vec3f),
+    staged_torque_b: wp.array2d(dtype=wp.vec3f),
+    staged_wrench_w: wp.array2d(dtype=wp.spatial_vectorf),
+) -> None:
+    """Keep the body-frame part of the written wrench for :func:`follow_body_frame_wrench`.
+
+    Args:
+        force_b: Body-frame forces at each body center of mass [N], shape
+            (num_envs, num_bodies), in public body order.
+        torque_b: Body-frame torques at each body center of mass [N·m], shape
+            (num_envs, num_bodies), in public body order.
+        body_link_pose_w: World-frame body link poses the wrench was written
+            with, shape (num_envs, num_bodies), in public body order. Only each
+            quaternion is used.
+        user_to_backend: Public-to-backend body permutation, shape (num_bodies,).
+        has_ordering: Whether the public-to-backend map is nonidentity.
+        staged_force_b: Copy of ``force_b`` in backend body order.
+        staged_torque_b: Copy of ``torque_b`` in backend body order.
+        staged_wrench_w: The same force and torque in the world frame [N, N·m],
+            as written to the solver, shape (num_envs, num_bodies), in backend
+            body order.
+    """
+    env_id, user_body_id = wp.tid()
+    backend_body_id = resolve_backend_index(user_body_id, user_to_backend, has_ordering)
+    force = force_b[env_id, user_body_id]
+    torque = torque_b[env_id, user_body_id]
+    staged_force_b[env_id, backend_body_id] = force
+    staged_torque_b[env_id, backend_body_id] = torque
+    staged_wrench_w[env_id, backend_body_id] = pack_body_wrench_to_world(
+        force, torque, wp.transform_get_rotation(body_link_pose_w[env_id, user_body_id])
+    )
+
+
+@wp.kernel
+def follow_body_frame_wrench(
+    staged_force_b: wp.array2d(dtype=wp.vec3f),
+    staged_torque_b: wp.array2d(dtype=wp.vec3f),
+    staged_wrench_w: wp.array2d(dtype=wp.spatial_vectorf),
+    body_link_pose_w: wp.array2d(dtype=wp.transformf),
+    wrench: wp.array2d(dtype=wp.spatial_vectorf),
+) -> None:
+    """Turn the body-frame part of a staged wrench with the bodies.
+
+    The wrench of a physics step is written once, with the body rotations of
+    the start of the step. On a later solver substep the bodies have moved on,
+    so this replaces the body-frame part by the same force and torque rotated
+    with the current body rotations. The world-frame part is left as written.
+    All arrays are in backend body order, shape (num_envs, num_bodies).
+
+    Args:
+        staged_force_b: Body-frame forces at each body center of mass [N].
+        staged_torque_b: Body-frame torques at each body center of mass [N·m].
+        staged_wrench_w: The body-frame part as it was written, in the world
+            frame [N, N·m].
+        body_link_pose_w: Current world-frame body link poses. Only each
+            quaternion is used.
+        wrench: World-frame force and torque at each body center of mass [N,
+            N·m] the solver applies on this substep.
+    """
+    env_id, body_id = wp.tid()
+    body_rot_w = wp.transform_get_rotation(body_link_pose_w[env_id, body_id])
+    wrench[env_id, body_id] = (
+        wrench[env_id, body_id]
+        + pack_body_wrench_to_world(staged_force_b[env_id, body_id], staged_torque_b[env_id, body_id], body_rot_w)
+        - staged_wrench_w[env_id, body_id]
+    )
+
+
+@wp.kernel
 def get_joint_acc_from_joint_vel(
     joint_vel: wp.array2d(dtype=wp.float32),
     prev_joint_vel: wp.array2d(dtype=wp.float32),
