@@ -279,7 +279,7 @@ A free view at the visualizer's own ``eye`` and ``lookat`` is added before the f
 interactive camera stays free.
 
 * **Newton:** **Camera Source** lists the tracking camera as **Tracking Camera** beside **Perspective**, and the
-  window follows it in both the OpenGL and RTX renderers. A **Tracking Camera** group edits its environment, asset,
+  window follows it in both the OpenGL and RTX renderers. The **Camera Properties** edit its environment, asset,
   body, eye, look-at, focal length and heading settings while it runs; **Reset to Task Default** restores the
   declaration. Record it with ``--video viz:newton:tracking``, whichever view the window shows. Plain
   ``--video viz:newton`` records whichever renderer the window shows.
@@ -363,8 +363,8 @@ edit the script's ``cameras=[SceneCameraCfg(...)]`` selection to show a differen
 25 environments, 12 camera feeds are shown by default.
 
 The Newton window opens on this camera, listed in **Camera Source** as
-**right_camera (RGB + depth sensor)**. Below it, the **Camera Sensor** controls select the
-**Channel** and the number of **Tiled Envs**; with one tile, **Environment** selects which
+**right_camera (RGB + depth sensor)**. Below it, the **Camera Properties** select the
+**Channel** (shown when the sensor has more than one output) and the number of **Tiled Envs**; with one tile, **Environment** selects which
 environment's feed is shown.
 
 

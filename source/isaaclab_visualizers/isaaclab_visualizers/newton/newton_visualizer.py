@@ -1163,7 +1163,7 @@ class NewtonVisualizerBase(BaseVisualizer):
     rtx_rendering: bool = False
     sensor_view_selected: bool = False
     _sensor_ui_callbacks: tuple[Callable[[Any, Camera], None], ...] = ()
-    """Callbacks that draw a scene sensor's own controls in the Camera Sensor section; see
+    """Callbacks that draw a scene sensor's own controls in the Camera Properties section; see
     :meth:`register_sensor_ui_callback`."""
 
     _track_env_only = False
@@ -1644,7 +1644,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         return 1 if self._is_tracking_view(view) else 0
 
     def register_sensor_ui_callback(self, callback: Callable[[Any, Camera], None]) -> None:
-        """Draw a scene sensor's own controls in the Camera Sensor section, below the Camera Source selector.
+        """Draw a scene sensor's own controls in the Camera Properties section, below the Camera Source selector.
 
         While a scene sensor is the camera source, ``callback`` is invoked every UI frame with the ``imgui`` module and
         that sensor, after the section's channel and environment controls. It draws only for the sensors it handles.
@@ -1653,7 +1653,6 @@ class NewtonVisualizerBase(BaseVisualizer):
 
     def _draw_sensor_controls(self, imgui, view) -> None:
         """Choose which channel of a sensor is shown and which environments, then draw the sensor's own controls."""
-        imgui.separator_text("Camera Sensor")
         self._draw_sensor_channels(imgui, view)
         self._draw_sensor_envs(imgui, view)
         for callback in self._sensor_ui_callbacks:
@@ -1708,10 +1707,13 @@ class NewtonVisualizerBase(BaseVisualizer):
         if index < 0:
             options.append(("Custom", current))
             index = len(options) - 1
-        changed, chosen = imgui.combo("Channel", index, [label for label, _ in options])
-        hover_tooltip(imgui, "Which output of the sensor is shown: its color image, depth, normals, or segmentation")
-        if changed:
-            self.set_sensor_channels(view, options[chosen][1])
+        if len(options) > 1:  # A sensor with a single output has nothing to choose.
+            changed, chosen = imgui.combo("Channel", index, [label for label, _ in options])
+            hover_tooltip(
+                imgui, "Which output of the sensor is shown: its color image, depth, normals, or segmentation"
+            )
+            if changed:
+                self.set_sensor_channels(view, options[chosen][1])
         if "depth" in view.cfg.channels:
             near, far = view.cfg.depth_range
             changed, (new_near, new_far) = imgui.input_float2("Depth Range (m)", [near, far])
@@ -1772,7 +1774,6 @@ class NewtonVisualizerBase(BaseVisualizer):
         def tip(text: str) -> None:
             hover_tooltip(imgui, text)
 
-        imgui.separator_text("Tracking Camera")
         changed, env = imgui.input_int("Environment", follower.env)
         tip("Environment the camera follows")
         if changed and 0 <= env < self._sim.get_scene_data_provider().num_envs:
