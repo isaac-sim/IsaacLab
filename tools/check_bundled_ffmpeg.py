@@ -13,10 +13,9 @@ Generic FFmpeg mentions are reported separately: external-tool adapters,
 codec descriptions and license notices are not evidence of a bundled implementation. This is a
 signature-based artifact check, not proof against deliberately concealed or unrecognizable code.
 
-``--image`` scans every layer, including content deleted by later layers. With overlay2 and a Python
-venv in the image, a network-disabled helper reads the immutable layer store through a read-only
-mount. Other image stores use Docker's portable image archive (which can require substantial
-additional temporary disk space). ``--root`` inspects an already extracted artifact tree.
+``--image`` scans every layer, including content deleted by later layers. It reads Docker's portable
+image archive, which can require substantial additional temporary disk space, and runs no code from
+the image. ``--root`` inspects an already extracted artifact tree.
 
 CI runs ``--image`` against the kit-less image in ``.github/workflows/kitless-docker.yml`` and fails the job on any
 finding or unreadable archive. The kit-less image builds on plain ubuntu:24.04, so every layer belongs to this
@@ -337,18 +336,18 @@ class Scanner:
         # Some old Substance archives are valid 7z 0.3 but not readable by libarchive.
         # Accept only independently unpacked, reviewed content hashes recorded above.
         digest = hashlib.sha256()
-        with tempfile.TemporaryFile() as spool:
+        with tempfile.NamedTemporaryFile() as spool:
             while chunk := stream.read(_CHUNK):
                 digest.update(chunk)
                 spool.write(chunk)
+            spool.flush()
             checksum = digest.hexdigest()
             if checksum in _REVIEWED_ASSETS:
                 self.report["reviewed_assets"].append({"path": path, "sha256": checksum, **_REVIEWED_ASSETS[checksum]})
                 return
-            spool.seek(0)
-            self._decode_external_archive(spool, path, depth)
+            self._decode_external_archive(spool.name, path, depth)
 
-    def _decode_external_archive(self, stream: BinaryIO, path: str, depth: int):
+    def _decode_external_archive(self, filename: str, path: str, depth: int):
         """Inspect an external archive after handling exact reviewed material assets."""
         library = ctypes.CDLL(ctypes.util.find_library("archive") or "libarchive.so.13")
         pointer = ctypes.c_void_p
@@ -369,33 +368,29 @@ class Scanner:
             function = getattr(library, name)
             function.restype = result
             function.argtypes = arguments
-        with tempfile.NamedTemporaryFile() as temporary:
-            while chunk := stream.read(_CHUNK):
-                temporary.write(chunk)
-            temporary.flush()
-            archive = library.archive_read_new()
-            if not archive:
-                raise MemoryError("Cannot allocate libarchive reader")
-            try:
-                library.archive_read_support_filter_all(archive)
-                library.archive_read_support_format_all(archive)
-                if library.archive_read_open_filename(archive, os.fsencode(temporary.name), 1024 * 1024) != 0:
+        archive = library.archive_read_new()
+        if not archive:
+            raise MemoryError("Cannot allocate libarchive reader")
+        try:
+            library.archive_read_support_filter_all(archive)
+            library.archive_read_support_format_all(archive)
+            if library.archive_read_open_filename(archive, os.fsencode(filename), 1024 * 1024) != 0:
+                raise OSError(library.archive_error_string(archive).decode(errors="replace"))
+            entry = pointer()
+            while True:
+                status = library.archive_read_next_header(archive, ctypes.byref(entry))
+                if status == 1:  # ARCHIVE_EOF
+                    break
+                if status != 0:
                     raise OSError(library.archive_error_string(archive).decode(errors="replace"))
-                entry = pointer()
-                while True:
-                    status = library.archive_read_next_header(archive, ctypes.byref(entry))
-                    if status == 1:  # ARCHIVE_EOF
-                        break
-                    if status != 0:
-                        raise OSError(library.archive_error_string(archive).decode(errors="replace"))
-                    name = library.archive_entry_pathname(entry).decode(errors="replace")
-                    if library.archive_entry_filetype(entry) == stat.S_IFREG:
-                        reader = _ArchiveReader(library, archive)
-                        self.file(reader, path + "!" + name, library.archive_entry_size(entry), depth + 1)
-                        while reader.read(_CHUNK):
-                            pass
-            finally:
-                library.archive_read_free(archive)
+                name = library.archive_entry_pathname(entry).decode(errors="replace")
+                if library.archive_entry_filetype(entry) == stat.S_IFREG:
+                    reader = _ArchiveReader(library, archive)
+                    self.file(reader, path + "!" + name, library.archive_entry_size(entry), depth + 1)
+                    while reader.read(_CHUNK):
+                        pass
+        finally:
+            library.archive_read_free(archive)
 
     def ar(self, stream: BinaryIO, path: str, depth: int):
         """Inspect static-library/deb members, including compressed data.tar members."""
@@ -458,75 +453,12 @@ class Scanner:
                 except Exception as exc:
                     self.report["errors"].append({"path": path, "error": str(exc)})
 
-    def layers(self, info: dict):
-        """Read all immutable overlay2 directories associated with an inspected image."""
-        graph = info["GraphDriver"]
-        if graph["Name"] != "overlay2":
-            raise ValueError("The layer-directory worker requires overlay2")
-        lower = graph["Data"].get("LowerDir", "")
-        roots = list(reversed(lower.split(":"))) if lower else []
-        roots.append(graph["Data"]["UpperDir"])
-        expected = info["RootFS"]["Layers"]
-        if len(roots) != len(expected):
-            raise ValueError("Image layer-directory coverage does not match RootFS")
-        store = Path(roots[-1]).parent.parent.resolve(strict=True)
-        self.report.update(image_id=info["Id"], architecture=info["Architecture"], expected_layers=expected)
-        for root, digest in zip(roots, expected):
-            directory = Path(root).resolve(strict=True)
-            if not directory.is_relative_to(store) or directory.name != "diff":
-                raise ValueError(f"Image layer outside the read-only store: {root}")
-            self.tree(directory, digest + ":")
-            self.report["layers"].append(digest)
-            print(f"Scanned layer {len(self.report['layers'])}/{len(expected)}", flush=True)
-
     def image(self, image: str):
         """Inspect a local image without executing its application or native dependencies."""
         info = json.loads(subprocess.check_output(["docker", "image", "inspect", image], text=True))[0]
         self.report.update(
             image_id=info["Id"], architecture=info["Architecture"], expected_layers=info["RootFS"]["Layers"]
         )
-        venv = next(
-            (entry.split("=", 1)[1] for entry in info["Config"].get("Env", []) if entry.startswith("VIRTUAL_ENV=")), ""
-        )
-        if info.get("GraphDriver", {}).get("Name") == "overlay2" and venv:
-            store = Path(info["GraphDriver"]["Data"]["UpperDir"]).parent.parent
-            with tempfile.TemporaryDirectory(prefix="ffmpeg-scan-") as temporary:
-                directory = Path(temporary)
-                (directory / "image.json").write_text(json.dumps(info))
-                output = directory / "report.json"
-                output.touch()
-                command = [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "--network",
-                    "none",
-                    "--user",
-                    "0",
-                    "--entrypoint",
-                    venv + "/bin/python",
-                    "--mount",
-                    f"type=bind,source={store},target={store},readonly",
-                    "--mount",
-                    f"type=bind,source={Path(__file__).resolve()},target=/check_ffmpeg.py,readonly",
-                    "--mount",
-                    f"type=bind,source={directory},target=/scan",
-                    info["Id"],
-                    "/check_ffmpeg.py",
-                    "--layers-json",
-                    "/scan/image.json",
-                    "--output",
-                    "/scan/report.json",
-                ]
-                result = subprocess.run(command)
-                if not output.stat().st_size:
-                    raise RuntimeError(f"Layer scanner failed before producing a report (exit {result.returncode})")
-                self.report = json.loads(output.read_text())
-                if result.returncode not in (0, 1) or self.report.get("image_id") != info["Id"]:
-                    raise RuntimeError("Layer scanner failed or returned the wrong image identity")
-                if result.returncode and not (self.report["findings"] or self.report["errors"]):
-                    raise RuntimeError("Layer scanner exited unsuccessfully without an explanation")
-            return
         process = subprocess.Popen(["docker", "image", "save", info["Id"]], stdout=subprocess.PIPE)
         try:
             with tarfile.open(fileobj=process.stdout, mode="r|", bufsize=1024 * 1024) as outer:
@@ -572,15 +504,12 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--image", help="Local Docker image; inspect every distributed layer")
     source.add_argument("--root", type=Path, help="Extracted artifact directory")
-    source.add_argument("--layers-json", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, required=True, help="JSON report (also written on failure)")
     args = parser.parse_args()
     scanner = Scanner()
     try:
         if args.image:
             scanner.image(args.image)
-        elif args.layers_json:
-            scanner.layers(json.loads(args.layers_json.read_text()))
         else:
             if not args.root.is_dir():
                 raise ValueError(f"Artifact directory does not exist: {args.root}")

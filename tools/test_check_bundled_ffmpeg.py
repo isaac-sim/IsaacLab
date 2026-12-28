@@ -56,7 +56,8 @@ def test_embedded_codec_in_renamed_native_module_is_rejected(tmp_path, native_pa
     assert any(item.get("implementation_markers") for item in report["findings"])
 
 
-@pytest.mark.parametrize("offset", [10 * 1024 * 1024, 4 * 1024 * 1024 - 5])
+# The scanner reads a 512-byte header, then 4 MiB chunks; the second offset straddles the first seam.
+@pytest.mark.parametrize("offset", [10 * 1024 * 1024, 512 + 4 * 1024 * 1024 - 5])
 def test_marker_after_clean_prefix_or_across_chunk_boundary_is_found(tmp_path, offset):
     """Large native files are searched chunk by chunk; a clean prefix or a chunk seam must not hide libav."""
     root = tmp_path / "artifact"
@@ -162,7 +163,7 @@ def test_compressed_image_archive_includes_small_empty_layer(tmp_path, native_pa
             member.size = len(encoded)
             archive.addfile(member, io.BytesIO(encoded))
     expected = ["sha256:" + hashlib.sha256(layer).hexdigest() for layer in layers]
-    info = {"Id": "sha256:fixture", "Architecture": "amd64", "RootFS": {"Layers": expected}, "Config": {"Env": []}}
+    info = {"Id": "sha256:fixture", "Architecture": "amd64", "RootFS": {"Layers": expected}}
     monkeypatch.setattr(scanner_module.subprocess, "check_output", lambda *args, **kwargs: json.dumps([info]))
     popen = subprocess.Popen
 
