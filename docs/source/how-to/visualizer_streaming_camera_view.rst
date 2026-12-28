@@ -155,8 +155,8 @@ Use ``cameras`` to declare a list of selectable views; the first starts active:
        backend=MultiBackendVisualizerCfg(),
    )
 
-The ``cameras`` field is shared across visualizers. Rerun and Viser use the first scene
-camera for their image panel; Newton provides the source dropdown shown above.
+The ``cameras`` field is shared across visualizers. Rerun and Viser show the first scene
+camera in place of the 3D scene; Newton provides the source dropdown shown above.
 ``SceneCameraCfg`` selects an existing sensor; ``PerspectiveCameraCfg`` configures the viewer's
 interactive camera. Newton retains its native perspective camera, and ``launch_simulation(env_cfg, ...)``
 adds the OVRTX viewer ``CameraCfg`` to the scene before any scene objects are constructed. The RTX view keeps
@@ -379,8 +379,11 @@ Then choose what to display in ``VisualizerCfg``:
 * For other viewers, ``streaming_sensor_prim_path`` selects a scene :class:`~isaaclab.sensors.Camera` by its configured
   prim path. The ``{ENV_REGEX_NS}`` macro uses the scene's environment template.
   If omitted, Newton starts in perspective mode and offers compatible scene cameras
-  in the Camera Source dropdown. Web viewers select the first compatible scene camera;
-  without one, their panel stays empty.
+  in the Camera Source dropdown. With ``streaming_view=True``, web viewers show the first compatible scene
+  camera in place of the 3D scene; without one, the view stays empty.
+* Viser lists the scene cameras in the **Images** folder of its sidebar, next to the 3D scene, unless
+  ``streaming_view=True``. **Output** selects the camera and **Environment** the environment. Only the selected
+  camera is read, and only while a browser is connected.
 * ``streaming_envs`` controls how many environment tiles are shown. Pass an ``int`` to randomly
   sample that many environments, or a ``list[int]`` to pin specific environment indices.
 * ``streaming_gt_types`` selects which ground-truth types are shown, e.g.
@@ -396,8 +399,8 @@ Display sources
 
 ``VisualizerCfg.cameras`` accepts ``PerspectiveCameraCfg`` for the interactive view and
 ``SceneCameraCfg(prim_path=...)`` for a camera sensor already declared in the scene.
-Newton provides a source dropdown; Rerun and Viser use the first scene source
-in their camera panel. Every explicit scene source must provide the requested
+Newton provides a source dropdown; Rerun and Viser show the first scene source
+in place of the 3D scene. Every explicit scene source must provide the requested
 ``streaming_gt_types`` channels.
 
 

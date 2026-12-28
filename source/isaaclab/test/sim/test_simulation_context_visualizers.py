@@ -377,6 +377,9 @@ class _DummyViserSceneDataProvider:
     def get_interactive_scene(self):
         return None
 
+    def get_camera_sensors(self) -> dict[str, SimpleNamespace]:
+        return {}
+
     def get_transforms(self, output, **kwargs):
         output.transforms = wp.zeros(1, dtype=wp.transform, device="cpu")
         return True
@@ -467,6 +470,28 @@ def test_viser_visualizer_reads_sdp_and_rebinds_native_resource(
     web_backend.get_or_create_backend.assert_called_with(cfg)
     visualizer.step(0.25)
     assert viewer.calls[-2] == ("log_state", replacement.state_0)
+
+
+def test_viser_camera_panel_starts_on_visible_env_and_rereads_image(monkeypatch, web_backend):
+    pixels = wp.zeros((4, 2, 2, 3), dtype=wp.uint8, device="cpu")
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Camera", data_types=["rgb"]),
+        num_instances=4,
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    monkeypatch.setattr(_DummyViserSceneDataProvider, "get_camera_sensors", lambda self: {"camera": camera})
+    monkeypatch.setattr(viser_visualizer, "_CAMERA_PANEL_PERIOD", 0.0)
+    viewer = MagicMock(_selected_image_name="camera", _share_url=None)
+    monkeypatch.setattr(viser_visualizer, "NewtonViewerViser", Mock(return_value=viewer))
+    web_backend.get_physics_step_count = lambda: 0
+
+    visualizer = viser_visualizer.ViserVisualizer(VisualizerCfg(visible_env_indices=[2, 3], backend=ViserBackendCfg()))
+    visualizer.initialize(web_backend, cameras=[])
+    assert viewer._server.gui.add_slider.call_args.kwargs["initial_value"] == 2
+    for value in (20, 30):  # new pixels at the same physics step
+        pixels[2].fill_(value)
+        visualizer.step(0.25)
+        assert (viewer.log_image.call_args.args[1] == value).all()
 
 
 @pytest.mark.parametrize(
