@@ -120,6 +120,14 @@ def test_base_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim
             f"{required} must be copied into the base image"
         )
 
+    # The locked image owns the OV runtime. Only an explicit wheelhouse may override it.
+    for name in ("build.yaml", "arm-ci.yml"):
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                pins = step.get("with", {}).get("extra-pip-packages", "")
+                assert not re.search(r"\b(?:ovrtx|ovphysx)\b", pins)
+
 
 NONROOT_VOLUME_DOCKERFILES = {
     "Dockerfile.curobo": "x-default-isaac-lab-volumes",

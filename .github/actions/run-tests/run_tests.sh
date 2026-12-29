@@ -360,12 +360,6 @@ run_tests() {
       if [ -n \"\${TEST_EXTRA_PIP_PACKAGES:-}\" ]; then
         echo \"Installing extra pip packages: \${TEST_EXTRA_PIP_PACKAGES}\"
         bash /with-python-package-retries.sh uv pip install --python \"\${VIRTUAL_ENV}/bin/python\" \${TEST_EXTRA_PIP_PACKAGES}
-        case \" \${TEST_EXTRA_PIP_PACKAGES} \" in
-          *\" leapp\"*)
-            echo \"Resolved LEAPP package:\"
-            uv pip show --python \"\${VIRTUAL_ENV}/bin/python\" leapp || true
-            ;;
-        esac
       fi
       if [ -n \"\${TEST_EXTRA_UV_PACKAGES:-}\" ]; then
         echo \"Installing extra packages with uv: \${TEST_EXTRA_UV_PACKAGES}\"

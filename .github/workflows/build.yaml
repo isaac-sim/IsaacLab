@@ -469,13 +469,9 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
-    - name: Resolve OVPhysX runtime pin from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        extra-pip-packages: "${{ steps.ov_pins.outputs.ovphysx }}"
         include-files: "test_standalone_scripts.py"
         standalone-script-scope: "demos"
         standalone-script-visualizer: "default"
@@ -510,7 +506,7 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_rl"
-        extra-pip-packages: "leapp==0.9.0 torchrl>=0.13"
+        extra-pip-packages: "torchrl>=0.13"
         warp-cache: restore
         container-name: isaac-lab-rl-test
 
@@ -654,14 +650,10 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
-    - name: Resolve OV runtime pins from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_ov"
-        extra-pip-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
         warp-cache: restore
@@ -745,10 +737,9 @@ jobs:
           test_contrib_environments_kitless.py,
           test_video_recording.py,
           test_convert_dataset.py
-        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0 pyarrow"
+        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-contrib-environments-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
@@ -780,15 +771,10 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
-    - name: Resolve OV runtime pins from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab"
-        extra-pip-packages: >-
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
         include-files: >-
@@ -823,15 +809,10 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
-    - name: Resolve OV runtime pins from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab"
-        extra-pip-packages: >-
-          ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && steps.ov_pins.outputs.ovrtx || format('{0} {1}', steps.ov_pins.outputs.ovrtx, steps.ov_pins.outputs.ovphysx) }}
         wheelhouse-image: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && needs.config.outputs.ovphysx_wheelhouse_image || '' }}
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
         include-files: >-
@@ -1372,16 +1353,12 @@ jobs:
       with:
         fetch-depth: 1
         lfs: true
-    - name: Resolve OV runtime pins from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         test-jobs: "1"
         # Warm standalone OVRTX shader paths using the rendering subset below.
         filter-pattern: "isaaclab"
-        extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         include-files: >-
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py,

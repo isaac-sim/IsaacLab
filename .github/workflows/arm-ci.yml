@@ -139,10 +139,6 @@ jobs:
         # deps-cache tags accumulate; evict ones older than 14 days each run.
         evict-stale-cache: "true"
 
-    - name: Resolve OV runtime pins from pyproject
-      uses: ./.github/actions/resolve-ov-pins
-      id: ov_pins
-
     # Use the same action as the x86 test jobs.
     # With no ECR on the Spark, it picks up the image built above from the local
     # store. Pushes to protected branches publish the arm64 Warp and OVRTX caches
@@ -159,7 +155,6 @@ jobs:
         # GB10 shares RAM with the GPU. Limit concurrent allocations and leave
         # host page-cache management to the runner.
         test-jobs: "3"
-        extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         warp-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         ovrtx-shader-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         result-file: arm-ci-report.xml

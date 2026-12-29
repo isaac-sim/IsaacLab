@@ -27,11 +27,7 @@ if [ -z "${driver_ver}" ] || [ -z "${gpu_arch}" ]; then
   exit 1
 fi
 
-# [tool.isaaclab.versions].ovrtx in pyproject.toml, the single source of truth
-# resolve-ov-pins reads to build the pip specifier CI actually installs from
-# (a special internal release, not the public wheel uv.lock would resolve), so
-# the key stays a function of the commit and an upstream release cannot re-key
-# every open PR onto a cold collection.
+# The base image installs the pinned OV extra from the project lockfile.
 ovrtx_ver="$(awk -F'"' '
   /^\[tool\.isaaclab\.versions\]/ { in_section = 1; next }
   /^\[/ { in_section = 0 }
