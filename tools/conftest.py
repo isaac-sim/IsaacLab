@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -1022,6 +1023,17 @@ def _make_failed_pass_result(
     )
 
 
+def _xdist_args(workers: int, cache: str | None, temp_dir: str) -> list[str]:
+    """Give each worker its own writable copy of the restored NVIDIA shader cache."""
+    if not cache:
+        return ["-n", str(workers)]
+    args = ["--dist", "load"]
+    for worker in range(workers):
+        private = shutil.copytree(cache, os.path.join(temp_dir, f"shaders-{worker}"))
+        args += ["--tx", f"popen//env:OVRTX_SHADER_CACHE_PATH={private}"]
+    return args
+
+
 def _run_one_pass(
     ctx: _PassContext,
     k_expr: str | None,
@@ -1106,7 +1118,7 @@ def _run_one_pass(
     if ctx.ci_marker:
         cmd += ["-m", ctx.ci_marker]
     if ctx.capture.workers > 1:
-        cmd += ["-n", str(ctx.capture.workers)]
+        cmd += _xdist_args(ctx.capture.workers, pass_env.get("OVRTX_SHADER_CACHE_PATH"), temp_dir)
     if k_expr is not None:
         cmd += ["-k", k_expr]
     cmd += ctx.pytest_targets
@@ -1520,6 +1532,10 @@ def _run_test_file(
     # Every pytest process clears its renderer log, even when the file never renders.
     with tempfile.TemporaryDirectory() as temp_dir:
         report, status, failed = _run_one_pass(ctx, k_expr=global_k_expr, temp_dir=temp_dir)
+        if workers > 1 and (cache := env.get("OVRTX_SHADER_CACHE_PATH")):
+            for directory in [cache, *(os.path.join(temp_dir, f"shaders-{i}") for i in range(workers))]:
+                sizes = [f.stat().st_size for root, _, _ in os.walk(directory) for f in os.scandir(root) if f.is_file()]
+                logger.info(f"Shader probe {file_name} {os.path.basename(directory)}: {sorted(sizes)}")
     return _FileResult(report=report, status=status, failed=failed)
 
 
