@@ -315,11 +315,14 @@ def test_benchmark_cancellation(tmp_path: Path) -> None:
                 f"Missing or incorrect Docker source mounts: {sorted(expected_mounts - mounts)};"
                 f" observed: {sorted(mounts)}"
             )
+            cache = Path(next(mount.split(":")[0] for mount in mounts if mount.endswith(":/tmp/dependency-cache")))
+            assert cache.is_dir()
             process.send_signal(stop_signal)
             # GitHub escalates cancellation after 7.5 s + 2.5 s, then kills the process tree.
             stdout, stderr = process.communicate(timeout=10)
             assert process.returncode == 128 + stop_signal, (stop_signal.name, stdout + stderr)
             assert not (tmp_path / "running-container").exists(), stop_signal.name
+            assert not cache.exists()
             try:
                 os.kill(started["pid"], 0)
             except ProcessLookupError:
