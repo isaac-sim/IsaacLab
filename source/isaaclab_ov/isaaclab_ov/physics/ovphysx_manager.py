@@ -183,7 +183,10 @@ class OvPhysxSceneDataBackend(SceneDataBackend):
             kinds = (SimObjectType.RIGID_BODY, SimObjectType.ARTICULATION_LINK)
             body_paths = []
             for kind in kinds:
-                with backend.physx.read_sync(kind, ["mass"]) as bodies:
+                with (
+                    backend.physx.query(kind, metadata=False) as query,
+                    backend.physx.read(query, ["mass"], host_blocking=True) as bodies,
+                ):
                     for group in bodies.groups:
                         body_paths.extend(bodies.dictionary.get_path_strings(group.prim_list))
             if body_paths:

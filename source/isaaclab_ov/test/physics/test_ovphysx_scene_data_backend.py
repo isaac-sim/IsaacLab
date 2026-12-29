@@ -588,44 +588,50 @@ def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):
 
 
 def test_scene_data_binding_is_deferred_until_requested(manager):
-    """Resolve nonempty rigid/link sessions in native order, once, before their dictionaries expire."""
+    """Resolve both sets of paths once, in native order, while each query and read is live."""
     from contextlib import contextmanager
 
     from isaaclab_ov.physics.ovphysx_manager import OvPhysxSceneDataBackend
     from ovphysx.types import SimObjectType
 
     calls = []
-    active = False
+    active = None
     expected_paths = ["/World/Body", "/World/Robot/Link"]
 
     def get_paths(kind):
-        assert active, "path dictionary used after session exit"
+        assert active == kind, "path dictionary used outside its read"
         return [expected_paths[0 if kind == SimObjectType.RIGID_BODY else 1]]
 
     dictionary = SimpleNamespace(get_path_strings=get_paths)
 
     @contextmanager
-    def read(kind, fields):
+    def query(kind, *, metadata):
+        calls.append(kind)
+        yield kind
+        assert active is None
+
+    @contextmanager
+    def read(kind, fields, *, host_blocking):
         nonlocal active
-        calls.append((kind, fields))
-        active = True
+        assert fields == ["mass"] and host_blocking
+        active = kind
         try:
             yield SimpleNamespace(groups=[SimpleNamespace(prim_list=kind)], dictionary=dictionary)
         finally:
-            active = False
+            active = None
 
     def bind(*, prim_paths):
         assert prim_paths == expected_paths
         return SimpleNamespace(count=2, prim_paths=prim_paths)
 
-    runtime = SimpleNamespace(create_tensor_binding=bind, read_sync=read)
+    runtime = SimpleNamespace(create_tensor_binding=bind, query=query, read=read)
     native = SimpleNamespace(physx=runtime, rigid_body_view=None)
     backend = OvPhysxSceneDataBackend(manager)
     backend._defer_setup(native, "cpu", ())
     assert calls == []
     assert backend.transform_count == 2
     assert backend.transform_paths == expected_paths
-    assert len(calls) == 2
+    assert calls == [SimObjectType.RIGID_BODY, SimObjectType.ARTICULATION_LINK]
     assert backend.transform_count == 2
     assert len(calls) == 2
 
