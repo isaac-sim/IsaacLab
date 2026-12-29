@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import math
 import warnings
 from dataclasses import MISSING, fields
 from typing import Dict, Literal, TypeVar  # noqa: UP035
@@ -90,13 +89,6 @@ def _apply_deprecated_viewer_cfg(env_cfg: object) -> None:
             continue
         cfg.eye, cfg.lookat = tuple(viewer.eye), tuple(viewer.lookat)
         cfg.window.size = tuple(viewer.resolution)
-
-
-def episode_length_in_steps(episode_length_s: float, step_dt: float) -> int:
-    """Round up to cover the episode, allowing two units in the last place for floating-point roundoff."""
-    steps = episode_length_s / step_dt
-    nearest = round(steps)
-    return nearest if abs(steps - nearest) <= 2 * math.ulp(steps) else math.ceil(steps)
 
 
 ##

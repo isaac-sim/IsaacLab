@@ -21,7 +21,6 @@ from types import MappingProxyType
 
 import warp as wp
 
-from isaaclab.envs.common import episode_length_in_steps
 from isaaclab.utils.string import resolve_matching_names_values
 
 from . import torch_backend, warp_backend
@@ -591,6 +590,10 @@ class MDPBuilder:
             raise ValueError("Invalid MDP:\n  " + "\n  ".join(errors))
         subsets = {selector: ids for context in contexts for selector, ids in context.subsets.items()}
         time_limit = time_limits.pop()
+        max_episode_length = None
+        if time_limit is not None:
+            steps = time_limit / self.schema.step_dt
+            max_episode_length = math.ceil(steps - 2 * math.ulp(steps))
         return MDP(
             schema=self.schema,
             device=device,
@@ -600,7 +603,7 @@ class MDPBuilder:
             action_dim=action_dim,
             observation_dims=MappingProxyType(observation_dims),
             observation_layouts=MappingProxyType(observation_layouts),
-            max_episode_length=None if time_limit is None else episode_length_in_steps(time_limit, self.schema.step_dt),
+            max_episode_length=max_episode_length,
             streams=tuple(streams),
             subsets=MappingProxyType(subsets),
             diagnostics=diagnostics,
