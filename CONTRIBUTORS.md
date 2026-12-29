@@ -67,6 +67,7 @@ Guidelines for modifications:
 * Anthony Clark
 * Anton Bjørndahl Mortensen
 * Antonin Raffin
+* ApacheWang
 * Arjun Bhardwaj
 * Asier Arranz
 * Ashwin Varghese Kuruttukulam

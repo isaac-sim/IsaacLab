@@ -916,6 +916,29 @@ def test_class_function_impl_config():
     assert cfg.class_method(20).a == 20
 
 
+def test_native_callable_defaults_round_trip():
+    """Native functions and classes work as configurable operations both directly and inside a pipeline."""
+
+    @configclass
+    class TransformCfg:
+        transform = torch.sin
+        dtype = int
+        steps = [(torch.sin, int)]
+
+    cfg = TransformCfg()
+    data = TransformCfg(transform=torch.cos, dtype=float, steps=[(torch.cos, float), (0.5, None)]).to_dict()
+    assert data["steps"][0] == (data["transform"], data["dtype"])
+    assert all(isinstance(ref, str) for ref in data["steps"][0])
+    cfg.from_dict(data)
+    transform, dtype = cfg.steps[0]
+    assert transform(torch.tensor(0.0)) == cfg.transform(torch.tensor(0.0)) == 1.0
+    assert dtype("1.5") == cfg.dtype("1.5") == 1.5
+
+    cfg.from_dict({"steps": [(None, 0.5), ("torch:sin", "cuda:0")]})
+    assert cfg.steps[0] == (None, 0.5)
+    assert cfg.steps[1][0](torch.tensor(0.0)) == 0 and type(cfg.steps[1][1]) is str
+
+
 def test_dict_conversion_functions_config():
     """Tests conversion of config with functions into dictionary."""
     cfg = FunctionsDemoCfg()
