@@ -14,7 +14,6 @@ so it can diverge (Warp-first / graph-friendly) without inheriting from the stab
 from __future__ import annotations
 
 import logging
-import math
 import os
 from collections.abc import Sequence
 from typing import Any, ClassVar
@@ -24,7 +23,7 @@ import numpy as np
 import torch
 import warp as wp
 
-from isaaclab.envs.common import VecEnvStepReturn
+from isaaclab.envs.common import VecEnvStepReturn, episode_length_in_steps
 from isaaclab.envs.manager_based_rl_env_cfg import ManagerBasedRLEnvCfg
 from isaaclab.managers import CommandManager
 from isaaclab.utils import index_fill_
@@ -156,7 +155,7 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
     @property
     def max_episode_length(self) -> int:
         """Maximum episode length in environment steps."""
-        return math.ceil(self.max_episode_length_s / self.step_dt)
+        return episode_length_in_steps(self.max_episode_length_s, self.step_dt)
 
     """
     Operations - Setup.

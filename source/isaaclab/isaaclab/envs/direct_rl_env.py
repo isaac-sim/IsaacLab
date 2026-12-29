@@ -274,7 +274,7 @@ class DirectRLEnv(gym.Env):
     @property
     def max_episode_length(self):
         """The maximum episode length in steps adjusted from s."""
-        return episode_length_in_steps(self.max_episode_length_s, self.cfg.sim.dt * self.cfg.decimation)
+        return episode_length_in_steps(self.max_episode_length_s, self.step_dt)
 
     """
     Operations.

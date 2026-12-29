@@ -298,7 +298,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         (DirectMARLEnv, 20.0 + 1e-8, 0.005, 4, 1001),
     ],
 )
-def test_max_episode_length_counts_whole_steps(env_class, episode_length_s, dt, decimation, expected_steps):
+def test_max_episode_length_counts_whole_steps(
+    env_class: type, episode_length_s: float, dt: float, decimation: int, expected_steps: int
+) -> None:
     """An episode length that is a multiple of the step time does not gain a step from floating-point division."""
     env = object.__new__(env_class)
     env._is_closed = True
