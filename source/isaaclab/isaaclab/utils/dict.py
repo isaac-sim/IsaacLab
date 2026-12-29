@@ -10,12 +10,12 @@ import copy
 import dataclasses
 import hashlib
 import json
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any
 
 from .array import TENSOR_TYPE_CONVERSIONS, TENSOR_TYPES
-from .string import ResolvableString, callable_to_string, string_to_slice
+from .string import CALLABLE_STR_RE, ResolvableString, callable_to_string, string_to_slice
 
 """
 Dictionary <-> Class operations.
@@ -24,11 +24,7 @@ Dictionary <-> Class operations.
 
 PLAIN_VALUES = (str, int, float, bool, bytes, type(None))
 ARRAY_TYPES = tuple(TENSOR_TYPES.values())
-
-
-def _is_sequence(value: Any) -> bool:
-    """Only rebuild lists and plain tuples. Named tuples have their own constructor and fields."""
-    return isinstance(value, list) or type(value) is tuple
+ATOMIC_ITERABLES = (str, bytes, bytearray, tuple, *ARRAY_TYPES)
 
 
 def class_to_dict(obj: object) -> dict[Any, Any]:
@@ -49,7 +45,7 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
         Converted dictionary mapping.
     """
 
-    def encode(value):
+    def encode(value: Any) -> Any:
         if type(value) in PLAIN_VALUES:
             return value
         if isinstance(value, ResolvableString):
@@ -58,11 +54,13 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
             return value.value
         if isinstance(value, ARRAY_TYPES):
             return value
-        if _is_sequence(value):
-            return type(value)([encode(item) for item in value])
+        if type(value) is list:
+            return [encode(item) for item in value]
+        if type(value) is tuple or isinstance(value, list):
+            return type(value)(encode(item) for item in value)
         if value is not obj and callable(value) and hasattr(value, "__name__"):
             return callable_to_string(value)
-        if isinstance(value, Mapping):
+        if isinstance(value, dict):
             members = value
         elif hasattr(value, "__dict__"):
             members = vars(value)
@@ -83,7 +81,7 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
     Lists and tuples containing mappings are merged element by element, preserving existing nested
     objects and the destination list or tuple type. Other elements are replaced. Such sequences
     must match the existing length; sequences without mappings may replace a different-length value.
-    Iterators are consumed once. Arrays and byte payloads replace the entire value.
+    Other iterable inputs are materialized once. Arrays, byte payloads and named tuples remain intact.
     Frozen dataclass members cannot be updated in place, so they are rebuilt with :func:`dataclasses.replace`.
     Scalar replacements are not checked against the stored value's type or field annotations.
     For configclasses, enforce domain constraints in ``validate_config`` hooks and call ``validate``
@@ -102,76 +100,6 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
         KeyError: When dictionary has a key that does not exist in the default config type.
     """
     _update_fields(obj, data, _ns, target=obj)
-
-
-def _update_fields(obj: Any, data: Mapping, path: str, *, target: Any) -> None:
-    """Read field types from obj and write changes to the original, a shallow copy or frozen constructor arguments."""
-    if obj is None:
-        raise ValueError(f"[Config]: No destination for mapping at {path}.")
-    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
-        if data["_type"] != callable_to_string(type(obj)):
-            raise ValueError(f"[Config]: Incorrect _type at {path} for {type(obj).__name__}.")
-        data = {k: v for k, v in data.items() if k != "_type"}
-
-    mapping = isinstance(obj, dict)
-    for key, value in data.items():
-        field_path = f"{path}/{key}"
-        present = key in obj if mapping else isinstance(key, str) and hasattr(obj, key)
-        if not present:
-            raise KeyError(f"[Config]: Key not found under namespace: {field_path}.")
-        current = obj[key] if mapping else getattr(obj, key)
-        updated = _update_member(current, value, field_path, inplace=target is obj)
-        if updated is current:
-            continue
-        if isinstance(target, dict):
-            target[key] = updated
-        else:
-            setattr(target, key, updated)
-
-
-def _update_member(current: Any, value: Any, path: str, *, inplace: bool) -> Any:
-    """Decode a value against its destination, using the same rules at every depth."""
-    if type(value) in PLAIN_VALUES and type(current) in PLAIN_VALUES:
-        return value
-    if isinstance(value, Mapping):
-        params = getattr(type(current), "__dataclass_params__", None)
-        if params and params.frozen:
-            changes = {}
-            _update_fields(current, value, path, target=changes)
-            return dataclasses.replace(current, **changes)
-        target = current if inplace else copy.copy(current)
-        _update_fields(current, value, path, target=target)
-        return target
-
-    if isinstance(value, Iterator):
-        value = list(value)
-    if _is_sequence(value):
-        previous = current if _is_sequence(current) else ()
-        aligned = len(previous) == len(value)
-        # Only homogeneous enum sequences have a destination type for new positions.
-        default = None
-        if not aligned and previous and isinstance(previous[0], Enum):
-            if all(type(item) is type(previous[0]) for item in previous):
-                default = previous[0]
-
-        items = [
-            _update_member(previous[i] if aligned else default, item, f"{path}/{i}", inplace=inplace)
-            for i, item in enumerate(value)
-        ]
-        if inplace and aligned and isinstance(current, list):
-            # A structural patch keeps the container. A flat replacement must leave other references alone.
-            if any(isinstance(item, Mapping) or _is_sequence(item) for item in value):
-                current[:] = items
-                return current
-        return tuple(items) if type(current) is tuple else type(value)(items)
-
-    if isinstance(current, Enum) and value is not None:
-        return type(current)(value)
-    if callable(current) and not callable(value):
-        if not isinstance(value, str):
-            raise ValueError(f"[Config]: Expected callable or callable-string at {path}, got {type(value)}.")
-        return ResolvableString(value)
-    return value
 
 
 # Keep callable identity unchanged for existing serialized configuration references.
@@ -356,3 +284,81 @@ def print_dict(val, nesting: int = -4, start: bool = True):
             print(callable_to_string(val))
         else:
             print(val)
+
+
+def _update_fields(obj: Any, data: Mapping[Any, Any], path: str, *, target: Any) -> None:
+    """Read field types from obj and write changes to the original, a shallow copy or frozen constructor arguments."""
+    if obj is None:
+        raise ValueError(f"[Config]: No destination for mapping at {path}.")
+    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
+        if data["_type"] != callable_to_string(type(obj)):
+            raise ValueError(f"[Config]: Incorrect _type at {path} for {type(obj).__name__}.")
+        data = {k: v for k, v in data.items() if k != "_type"}
+
+    mapping = isinstance(obj, dict)
+    for key, value in data.items():
+        field_path = f"{path}/{key}"
+        present = key in obj if mapping else isinstance(key, str) and hasattr(obj, key)
+        if not present:
+            raise KeyError(f"[Config]: Key not found under namespace: {field_path}.")
+        current = obj[key] if mapping else getattr(obj, key)
+        updated, merged = _update_member(current, value, field_path, inplace=target is obj)
+        if merged and updated is current:
+            continue
+        if not merged and callable(current) and not callable(updated):
+            if not isinstance(updated, str):
+                raise ValueError(f"[Config]: Expected a callable or import path at {field_path}, got {type(updated)}.")
+            updated = ResolvableString(updated)
+        if type(current) is tuple and isinstance(updated, list):
+            updated = tuple(updated)
+        if isinstance(target, dict):
+            target[key] = updated
+        else:
+            setattr(target, key, updated)
+
+
+def _update_member(current: Any, value: Any, path: str, *, inplace: bool) -> tuple[Any, bool]:
+    """Return the decoded value and whether it patches an existing object at any depth."""
+    if type(value) in PLAIN_VALUES and type(current) in PLAIN_VALUES:
+        return value, False
+    if isinstance(current, Enum) and value is not None:
+        return type(current)(value), False
+    if isinstance(value, Mapping):
+        params = getattr(type(current), "__dataclass_params__", None)
+        if params and params.frozen:
+            changes = {}
+            _update_fields(current, value, path, target=changes)
+            return dataclasses.replace(current, **changes), True
+        target = current if inplace else copy.copy(current)
+        _update_fields(current, value, path, target=target)
+        return target, True
+
+    if type(value) is not tuple and not isinstance(value, list):
+        if isinstance(value, ATOMIC_ITERABLES) or not isinstance(value, Iterable):
+            return value, False
+        value = list(value)
+
+    previous = current if isinstance(current, list) or type(current) is tuple else ()
+    aligned = len(previous) == len(value)
+    default = None
+    if not aligned and previous and isinstance(previous[0], Enum):
+        if all(type(item) is type(previous[0]) for item in previous):
+            default = previous[0]
+
+    items = []
+    merged = False
+    for i, item in enumerate(value):
+        old = previous[i] if aligned else default
+        if type(item) is str and ":" in item and CALLABLE_STR_RE.fullmatch(item):
+            item = ResolvableString(item)
+        if type(item) in PLAIN_VALUES and type(old) in PLAIN_VALUES:
+            items.append(item)
+            continue
+        decoded, patched = _update_member(old, item, f"{path}/{i}", inplace=inplace)
+        items.append(decoded)
+        merged |= patched
+    if merged and inplace and isinstance(current, list):
+        current[:] = items
+        return current, True
+    container = type(current) if merged else type(value)
+    return (items if container is list else container(items)), merged

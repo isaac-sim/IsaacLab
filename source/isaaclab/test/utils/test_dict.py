@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import enum
-from collections import namedtuple
+from collections import UserDict, UserList, namedtuple
 from dataclasses import dataclass
 from types import MappingProxyType, SimpleNamespace
 
@@ -119,30 +119,21 @@ class _Source:
 
 
 def test_callable_instances_round_trip_through_their_dump():
-    """A callable instance dumps as its type and fields, which update the instance it was dumped from, and its
-    ``_type`` must match it."""
-    cfg = {"source": _Source()}
-    data = dict_utils.class_to_dict({"source": _Source("other.pt")})
-    assert data == {"source": {"_type": dict_utils.callable_to_string(_Source), "path": "other.pt"}}
-
-    dict_utils.update_class_from_dict(cfg, data)
-    assert isinstance(cfg["source"], _Source) and cfg["source"].path == "other.pt"
-
-    data["source"]["_type"] = dict_utils.callable_to_string(dict)
-    with pytest.raises(ValueError, match="_type"):
-        dict_utils.update_class_from_dict(cfg, data)
-
-
-def test_nested_config_updates_keep_existing_objects():
-    """A mapping inside nested sequences updates the original object at its position."""
+    """A serialized callable updates the matching instance at its position in a pipeline."""
     source = _Source()
     cfg = {"pipeline": [(source,)]}
     data = dict_utils.class_to_dict({"pipeline": [(_Source("other.pt"),)]})
-    assert data["pipeline"][0][0]["_type"] == dict_utils.callable_to_string(_Source)
-    dict_utils.update_class_from_dict(cfg, data)
+    encoded = data["pipeline"][0][0]
+    assert encoded == {"_type": dict_utils.callable_to_string(_Source), "path": "other.pt"}
+
+    dict_utils.update_class_from_dict(cfg, {"pipeline": UserList(data["pipeline"])})
     assert cfg["pipeline"][0][0] is source and source.path == "other.pt"
     with pytest.raises(ValueError, match="/pipeline"):
         dict_utils.update_class_from_dict({"pipeline": []}, data)
+
+    encoded["_type"] = dict_utils.callable_to_string(dict)
+    with pytest.raises(ValueError, match="_type"):
+        dict_utils.update_class_from_dict(cfg, data)
 
 
 def test_atomic_values_replace_sequences_intact():
@@ -152,7 +143,6 @@ def test_atomic_values_replace_sequences_intact():
         "array": np.array(1),
         "vector": torch.arange(3),
         "raw": b"abc",
-        "pair": namedtuple("Pair", "x y")(1, 2),
     }
     cfg = dict.fromkeys(payloads, ())
     dict_utils.update_class_from_dict(cfg, dict_utils.class_to_dict(payloads))
@@ -160,6 +150,18 @@ def test_atomic_values_replace_sequences_intact():
     replacements = {key: [1, 2] for key in cfg}
     dict_utils.update_class_from_dict(cfg, replacements)
     assert cfg == replacements
+
+
+def test_container_updates_preserve_value_and_object_boundaries():
+    """Mappings keep their objects. Replacing nested coordinates leaves other references unchanged."""
+    pair = namedtuple("Pair", "x y")(1, 2)
+    points = [(1, 2)]
+    cfg = {"options": UserDict({"gain": 1}), "points": points, "pair": pair, "axes": ()}
+    data = dict_utils.class_to_dict(cfg)
+    dict_utils.update_class_from_dict(cfg, {**data, "points": [[3, 4]], "axes": range(3)})
+    assert cfg["options"] == {"gain": 1} and cfg["pair"] is pair
+    assert cfg["points"] == [[3, 4]] and points == [(1, 2)]
+    assert cfg["axes"] == (0, 1, 2)
 
 
 def test_enums_round_trip_as_values():

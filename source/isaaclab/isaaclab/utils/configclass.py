@@ -7,7 +7,6 @@
 
 import dataclasses
 import inspect
-import re
 import sys
 import types
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
@@ -20,13 +19,9 @@ from typing import Any, ClassVar, TypeVar, dataclass_transform
 import warp as wp
 
 from .dict import PLAIN_VALUES, to_dict, update_from_dict
-from .string import ResolvableString
+from .string import CALLABLE_STR_RE, ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
-
-_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-_CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
-"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
 
 _CONFIGCLASS_METHODS = ["to_dict", "from_dict", "replace", "copy", "validate"]
 """List of class methods added at runtime to dataclass."""
@@ -429,7 +424,7 @@ def _wrap_resolvable_strings(value: Any, owner: Any, field_name: str, _memo: dic
     """Recursively wrap callable-like strings with :class:`ResolvableString`."""
     if type(value) is ResolvableString:
         return value
-    if isinstance(value, str) and ":" in value and _CALLABLE_STR_RE.match(value):
+    if isinstance(value, str) and ":" in value and CALLABLE_STR_RE.match(value):
         if "{DIR}" in value:
             module_dir = _field_module_dir(owner, field_name)
             if module_dir is None:
@@ -699,25 +694,7 @@ Helper functions
 
 
 def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> bool:
-    """Check if the class member should be skipped in configclass processing.
-
-    The following members are skipped:
-
-    * Dunder members: ``__name__``, ``__module__``, ``__qualname__``, ``__annotations__``, ``__dict__``.
-    * Manually-added special class functions: From :obj:`_CONFIGCLASS_METHODS`.
-    * Members that are already present in the type annotations.
-    * Functions bounded to class object or class.
-    * Properties bounded to class object.
-
-    Args:
-        key: The class member name.
-        value: The class member value.
-        hints: The type hints for the class. Defaults to None, in which case, the
-            members existence in type hints are not checked.
-
-    Returns:
-        True if the class member should be skipped, False otherwise.
-    """
+    """Skip methods, properties and already declared fields when inferring configuration fields."""
     if key.startswith("__") or key in _CONFIGCLASS_METHODS or (hints is not None and key in hints):
         return True
     if isinstance(value, (property, types.MethodType)):
