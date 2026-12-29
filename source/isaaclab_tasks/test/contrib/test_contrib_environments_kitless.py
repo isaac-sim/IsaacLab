@@ -5,6 +5,8 @@
 
 """Smoke tests for contributed environments that run without Isaac Sim."""
 
+import cProfile
+import pstats
 from pathlib import Path
 
 import gymnasium as gym
@@ -39,4 +41,13 @@ def test_nist_registration():
 
 @pytest.mark.parametrize("task_name", contrib_environment_params())
 def test_contrib_environments_kitless(task_name):
+    profile = cProfile.Profile() if task_name == "IsaacContrib-TableTop-PickPlace-Franka" else None
+    if profile:
+        profile.enable()
     _run_environments(task_name, device="cuda", num_envs=num_envs(task_name))
+    if profile:
+        profile.disable()
+        with Path("/tmp/tabletop-profile").open("w") as output:
+            stats = pstats.Stats(profile, stream=output).strip_dirs()
+            stats.sort_stats("cumulative").print_stats(70)
+            stats.sort_stats("time").print_stats(35)
