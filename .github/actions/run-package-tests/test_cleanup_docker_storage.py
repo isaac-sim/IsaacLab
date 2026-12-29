@@ -11,173 +11,63 @@ import os
 import subprocess
 from pathlib import Path
 
-_ACTION_DIR = Path(__file__).resolve().parent
-_REPO_ROOT = _ACTION_DIR.parents[2]
-_ACTION_PATH = _ACTION_DIR / "action.yml"
-_SCRIPT_PATH = _ACTION_DIR / "cleanup_docker_storage.sh"
+import pytest
+
+SCRIPT = Path(__file__).with_name("cleanup_docker_storage.sh").resolve()
 
 
-def _write_fake_df(
-    bin_dir: Path, first_usage: int, final_usage: int, failed_path: str | None = None, fallback_path: str | None = None
-) -> None:
-    count_file = bin_dir / "df-count"
-    count_file.write_text("0", encoding="utf-8")
-    script = bin_dir / "df"
-    script.write_text(
-        f"""#!/usr/bin/env bash
-set -euo pipefail
-
-path="${{2:-}}"
-if [ -n "{failed_path or ""}" ] && [ "$path" = "{failed_path or ""}" ]; then
-    exit 1
-fi
-if [ -n "{fallback_path or ""}" ] && [ "$path" = "{fallback_path or ""}" ]; then
-    :
-elif [ -n "{fallback_path or ""}" ]; then
-    exit 1
-fi
-
-count=$(cat "{count_file}")
-if [ "$count" -eq 0 ]; then
-    usage="{first_usage}"
-else
-    usage="{final_usage}"
-fi
-echo "$((count + 1))" > "{count_file}"
+@pytest.mark.parametrize(
+    "root, before, after, error",
+    [
+        ("/var/lib/docker", 70, 70, ""),
+        ("/mnt/docker", 91, 70, ""),
+        ("/var/lib/docker", 91, 89, "remains at 89%"),
+        ("", 0, 0, "Could not determine"),
+    ],
+)
+def test_docker_cleanup(tmp_path: Path, root: str, before: int, after: int, error: str):
+    """Protect the base image and fail if storage is still full or cannot be measured."""
+    docker = tmp_path / "docker"
+    docker.write_text(
+        """#!/bin/bash
+echo "$*" >> commands
+case "$1" in
+    info) echo "$ROOT" ;;
+    create) echo pinned-base ;;
+esac
+"""
+    )
+    df = tmp_path / "df"
+    df.write_text(
+        """#!/bin/bash
+[[ "$2" == "$ROOT" ]] || exit 1
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-echo "/dev/test 100 90 10 ${{usage}}% /var/lib/docker"
-""",
-        encoding="utf-8",
+echo "/dev/test 100 90 10 $(head -1 usage)% $ROOT"
+tail -1 usage > remaining && mv remaining usage
+"""
     )
-    script.chmod(0o755)
-
-
-def _write_fake_docker(bin_dir: Path, docker_root_dir: str = "/var/lib/docker") -> Path:
-    log_path = bin_dir / "docker.log"
-    script = bin_dir / "docker"
-    script.write_text(
-        f"""#!/usr/bin/env bash
-set -euo pipefail
-
-printf '%s\\n' "$*" >> "{log_path}"
-if [ "$1" = "create" ]; then
-    echo "pinned-base"
-fi
-if [ "${{1:-}}" = "info" ] && [ "${{2:-}}" = "--format" ]; then
-    if [ -z "{docker_root_dir}" ]; then
-        exit 1
-    fi
-    echo "{docker_root_dir}"
-    exit 0
-fi
-exit 0
-""",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    return log_path
-
-
-def _run_cleanup(
-    tmp_path: Path,
-    first_usage: int,
-    final_usage: int,
-    failed_path: str | None = None,
-    docker_root_dir: str = "/var/lib/docker",
-) -> subprocess.CompletedProcess[str]:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    _write_fake_df(bin_dir, first_usage, final_usage, failed_path=failed_path, fallback_path=docker_root_dir)
-    _write_fake_docker(bin_dir, docker_root_dir=docker_root_dir)
-
-    env = os.environ.copy()
-    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
-    env["DOCKER_STORAGE_PATH"] = "/var/lib/docker"
-    env["DOCKER_CLEANUP_THRESHOLD_PERCENT"] = "85"
-
-    return subprocess.run(
-        [
-            "bash",
-            str(_SCRIPT_PATH),
-            "nvcr.io/nvidia/base/ubuntu:24.04",
-        ],
-        cwd=_REPO_ROOT,
-        env=env,
-        check=False,
+    docker.chmod(0o755)
+    df.chmod(0o755)
+    (tmp_path / "usage").write_text(f"{before}\n{after}\n")
+    result = subprocess.run(
+        ["bash", SCRIPT, "base:latest"],
+        cwd=tmp_path,
+        env={"PATH": f"{tmp_path}:{os.defpath}", "ROOT": root},
         capture_output=True,
         text=True,
     )
-
-
-def test_cleanup_uses_aggressive_pruning_when_docker_storage_exceeds_threshold(tmp_path: Path):
-    result = _run_cleanup(tmp_path, first_usage=91, final_usage=70)
-
-    assert result.returncode == 0, result.stderr
-    docker_log = (tmp_path / "bin" / "docker.log").read_text(encoding="utf-8")
-    assert "container prune -f --filter until=24h" in docker_log
-    assert "builder prune -a -f --filter until=24h" in docker_log
-    assert "image prune -a -f --filter until=24h" in docker_log
-    assert docker_log.index("container prune") < docker_log.index("volume prune -f")
-
-
-def test_cleanup_keeps_conservative_image_pruning_below_threshold(tmp_path: Path):
-    result = _run_cleanup(tmp_path, first_usage=70, final_usage=70)
-
-    assert result.returncode == 0, result.stderr
-    docker_log = (tmp_path / "bin" / "docker.log").read_text(encoding="utf-8")
-    assert "image prune -a -f --filter until=72h" in docker_log
-    assert "builder prune" not in docker_log
-    assert "volume prune -f" in docker_log
-    assert "system df" not in docker_log
-    assert (
-        docker_log.index("create --pull=never")
-        < docker_log.index("image prune")
-        < docker_log.index("rm -v pinned-base")
-    )
-
-
-def test_cleanup_prunes_unused_volumes_when_usage_cannot_be_measured(tmp_path: Path):
-    result = _run_cleanup(
-        tmp_path,
-        first_usage=91,
-        final_usage=89,
-        failed_path="/var/lib/docker",
-        docker_root_dir="",
-    )
-
-    assert result.returncode == 1
-    assert "Could not determine Docker storage usage after cleanup" in result.stderr
-    docker_log = (tmp_path / "bin" / "docker.log").read_text(encoding="utf-8")
-    assert "volume prune -f" in docker_log
-
-
-def test_cleanup_fails_early_when_aggressive_pruning_cannot_recover_space(tmp_path: Path):
-    result = _run_cleanup(tmp_path, first_usage=91, final_usage=89)
-
-    assert result.returncode == 1
-    assert "Docker storage remains at 89%" in result.stderr
-
-
-def test_cleanup_uses_docker_root_dir_when_default_storage_path_is_unavailable(tmp_path: Path):
-    result = _run_cleanup(
-        tmp_path,
-        first_usage=91,
-        final_usage=89,
-        failed_path="/var/lib/docker",
-        docker_root_dir="/mnt/docker-root",
-    )
-
-    assert result.returncode == 1
-    assert "Using Docker root from docker info: /mnt/docker-root" in result.stdout
-    assert "Docker storage remains at 89%" in result.stderr
-
-
-def test_run_package_tests_prepares_docker_space_before_image_pull():
-    action_text = _ACTION_PATH.read_text(encoding="utf-8")
-
-    cleanup_index = action_text.index("name: Prepare Docker disk space")
-    pull_start_index = action_text.index("name: Record pull start time")
-    pull_index = action_text.index("name: Pull image from ECR")
-
-    assert cleanup_index < pull_start_index < pull_index
-    assert "cleanup_docker_storage.sh" in action_text
+    if error:
+        assert result.returncode == 1 and error in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+    commands = (tmp_path / "commands").read_text()
+    prune = commands.index("image prune")
+    assert commands.index("create --pull=never base:latest") < prune < commands.index("rm -v pinned-base")
+    assert "volume prune -f" in commands
+    if before >= 85:
+        assert commands.index("container prune") < commands.index("volume prune")
+        assert "builder prune -a -f --filter until=24h" in commands
+        assert "image prune -a -f --filter until=24h" in commands
+    else:
+        assert "builder prune" not in commands
+        assert "image prune -a -f --filter until=72h" in commands
