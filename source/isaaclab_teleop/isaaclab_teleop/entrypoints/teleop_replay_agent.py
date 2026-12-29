@@ -1801,7 +1801,10 @@ def _run_replay_batch(
                 # Construction may have created a simulation before returning env; preserve older ones.
                 for sim in SimulationContext.open_simulations():
                     if sim not in previous_simulations:
-                        sim.close()
+                        try:
+                            sim.close()
+                        except BaseException as cleanup_error:
+                            record_cleanup_error(cleanup_error)
         except BaseException as cleanup_error:
             record_cleanup_error(cleanup_error)
         finally:

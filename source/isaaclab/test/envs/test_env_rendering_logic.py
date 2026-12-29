@@ -97,7 +97,14 @@ def create_manager_based_rl_env(render_interval: int):
 
     cfg = EnvCfg()
     sim = SimulationContext(cfg.sim)
-    env = ManagerBasedRLEnv(cfg=cfg, sim=sim)
+
+    class Env(ManagerBasedRLEnv):
+        def load_managers(self):
+            assert sim_utils.get_current_stage() is sim.stage
+            super().load_managers()
+
+    with sim_utils.use_stage(sim_utils.create_new_stage(set_current=False)):  # Another simulation's stage is current
+        env = Env(cfg=cfg, sim=sim)
     assert env.sim is sim
     return env
 

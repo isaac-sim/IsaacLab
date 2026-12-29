@@ -69,10 +69,6 @@ class DirectMARLEnv(gym.Env):
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # The env remains closed until initialization completes.
         self._is_closed = True

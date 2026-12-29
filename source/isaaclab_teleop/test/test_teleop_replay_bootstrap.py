@@ -187,7 +187,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     from isaaclab.sim import SimulationContext
 
     calls = []
-    previous, new = SimpleNamespace(), SimpleNamespace(close=lambda: calls.append("context-close"))
+    previous, new = SimpleNamespace(), SimpleNamespace(close=lambda: simulations.remove(new))
     simulations = [previous]
     monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
     handlers = {}
@@ -272,7 +272,8 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     elif stop_at.startswith("construction"):
         with pytest.raises(RuntimeError, match="environment construction failed"):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
-        assert calls == ["presentation-close"] + (["context-close"] if stop_at == "construction-new" else [])
+        assert calls == ["presentation-close"]
+        assert simulations == [previous]
     else:
         result = replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert result == (0 if requested == 1 else 1)

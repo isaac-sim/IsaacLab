@@ -97,7 +97,7 @@ def test_locomotion_world_configs_must_share_gear_ratios():
     env_cfg.task = mdp2.split(authored=env_cfg.task, even=even)
     with pytest.raises(ValueError, match="gear ratios"):
         gym.make(task_name, cfg=env_cfg)
-    assert SimulationContext.from_stage() is None
+    assert SimulationContext.open_simulations() == ()
 
 
 @pytest.mark.parametrize(

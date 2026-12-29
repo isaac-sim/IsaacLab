@@ -877,7 +877,7 @@ class mesh_clearance(ManagerTermBase):
                 continue
             source_path = source_paths[index]
             if source_path not in mesh_by_path:
-                object_prim = sim_utils.get_current_stage().GetPrimAtPath(source_path)
+                object_prim = env.sim.stage.GetPrimAtPath(source_path)
                 object_mesh_by_id = collect_collision_meshes(object_prim, lambda prim: (0, object_prim))
                 if not object_mesh_by_id:
                     raise RuntimeError(f"no collision meshes found under '{source_path}'.")

@@ -9,6 +9,7 @@ import logging
 import zlib
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, ClassVar
+from weakref import WeakKeyDictionary
 
 import numpy as np
 import torch
@@ -58,15 +59,12 @@ class BaseRayCaster(SensorBase):
     cfg: RayCasterCfg
     """The configuration parameters."""
 
-    meshes: ClassVar[dict[tuple[str, str], wp.Mesh]] = {}
-    """A dictionary to store warp meshes for raycasting, shared across all instances.
+    meshes: dict[tuple[str, str], wp.Mesh]
+    """The warp meshes for raycasting, shared by the ray-casters of a simulation.
 
     The keys are ``(prim_path, device)`` tuples and values are the corresponding warp Mesh objects. Meshes are
-    created lazily for the sensor's active device, not eagerly for every device. Including the device in the key
-    prevents a mesh created on one device (e.g. CPU) from being reused by a kernel running on a different device
-    (e.g. CUDA) when multiple simulation contexts or tests use different devices in the same Python process."""
-    _instance_count: ClassVar[int] = 0
-    """A counter to track the number of RayCaster instances, used to manage class variable lifecycle."""
+    created lazily for the sensor's active device, not eagerly for every device."""
+    _sim_meshes: ClassVar[WeakKeyDictionary[SimulationContext, dict[tuple[str, str], wp.Mesh]]] = WeakKeyDictionary()
 
     def __init__(self, cfg: RayCasterCfg, sim: SimulationContext):
         """Initializes the ray-caster object.
@@ -75,8 +73,8 @@ class BaseRayCaster(SensorBase):
             cfg: The configuration parameters.
             sim: The simulation the sensor belongs to.
         """
-        BaseRayCaster._instance_count += 1
         super().__init__(cfg, sim)
+        self.meshes = self._sim_meshes.setdefault(sim, {})
         self._data = RayCasterData()
         self._drift_sampled = False
         # Drift random states, allocated and seeded when the rays initialize.
@@ -91,7 +89,7 @@ class BaseRayCaster(SensorBase):
             f"Ray-caster @ '{self.cfg.prim_path}': \n"
             f"\tview type            : {self._view.__class__}\n"
             f"\tupdate period (s)    : {self.cfg.update_period}\n"
-            f"\tnumber of meshes     : {len(BaseRayCaster.meshes)}\n"
+            f"\tnumber of meshes     : {len(self.meshes)}\n"
             f"\tnumber of sensors    : {self._view_count}\n"
             f"\tnumber of rays/sensor: {self.num_rays}\n"
             f"\ttotal number of rays : {self.num_rays * self._view_count}"
@@ -196,15 +194,15 @@ class BaseRayCaster(SensorBase):
         # read prims to ray-cast
         for mesh_prim_path in self.cfg.mesh_prim_paths:
             mesh_key = (mesh_prim_path, self._device)
-            if mesh_key in BaseRayCaster.meshes:
+            if mesh_key in self.meshes:
                 continue
 
             mesh_prim = sim_utils.get_first_matching_child_prim(
-                mesh_prim_path, lambda prim: prim.GetTypeName() == "Plane"
+                mesh_prim_path, lambda prim: prim.GetTypeName() == "Plane", self.stage
             )
             if mesh_prim is None:
                 mesh_prim = sim_utils.get_first_matching_child_prim(
-                    mesh_prim_path, lambda prim: prim.GetTypeName() == "Mesh"
+                    mesh_prim_path, lambda prim: prim.GetTypeName() == "Mesh", self.stage
                 )
                 if mesh_prim is None or not mesh_prim.IsValid():
                     raise RuntimeError(f"Invalid mesh prim path: {mesh_prim_path}")
@@ -225,7 +223,7 @@ class BaseRayCaster(SensorBase):
                 mesh = make_plane(size=(2e6, 2e6), height=0.0, center_zero=True)
                 wp_mesh = convert_to_warp_mesh(mesh.vertices, mesh.faces, device=self._device)
                 logger.info(f"Created infinite plane mesh prim: {mesh_prim.GetPath()}.")
-            BaseRayCaster.meshes[mesh_key] = wp_mesh
+            self.meshes[mesh_key] = wp_mesh
 
     def _initialize_rays_impl(self):
         # Compute ray starts and directions from pattern (torch, init-time only)
@@ -333,7 +331,7 @@ class BaseRayCaster(SensorBase):
             raycast_mesh_masked_kernel,
             dim=(self._num_envs, self.num_rays),
             inputs=[
-                BaseRayCaster.meshes[(self.cfg.mesh_prim_paths[0], self._device)].id,
+                self.meshes[(self.cfg.mesh_prim_paths[0], self._device)].id,
                 env_mask,
                 self._ray_starts_w,
                 self._ray_directions_w,
@@ -379,8 +377,3 @@ class BaseRayCaster(SensorBase):
         """Invalidates the scene elements."""
         super()._invalidate_initialize_callback(event)
         self._view = None
-
-    def __del__(self):
-        BaseRayCaster._instance_count -= 1
-        if BaseRayCaster._instance_count == 0:
-            BaseRayCaster.meshes.clear()

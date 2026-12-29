@@ -512,34 +512,30 @@ class SimulationContext:
         Args:
             soft: If True, skip full reinitialization.
         """
-        with stage_utils.use_stage(self.stage):
-            self._reset(soft)
-
-    def _reset(self, soft: bool) -> None:
-        """Reset the simulation while its stage is the current one, where the entities resolve their prims."""
-        # Standalone cameras may register after scene construction but before the first reset.
-        routing = {
-            string_to_callable(context) if isinstance(context, str) else context: set()
-            for context in self._render_context.clone_contexts
-        }
-        for context in tuple(routing):
-            if context in routing:
-                context.prepare(self, routing)
-        self.backend_manager.reset(soft)
-        for _, resource in self._backend_registry:
-            if isinstance(resource, ImageView):
-                resource.invalidate()
-        for viz in self._visualizers:
-            viz.reset(soft)
-        # Initialize visualizers not prepared by a backend-specific pre-capture hook.
-        self.initialize_visualizers()
-        self._render_context.finalize_consumers(self._visualizers, rebuild=not soft)
-        # Start the timeline so the play button is pressed
-        self.backend_manager.play()
-        self._is_playing = True
-        self._is_stopped = False
-        for callback in tuple(self._reset_callbacks.values()):
-            callback(self)
+        with stage_utils.use_stage(self.stage):  # Entities resolve their prims on the current stage
+            # Standalone cameras may register after scene construction but before the first reset.
+            routing = {
+                string_to_callable(context) if isinstance(context, str) else context: set()
+                for context in self._render_context.clone_contexts
+            }
+            for context in tuple(routing):
+                if context in routing:
+                    context.prepare(self, routing)
+            self.backend_manager.reset(soft)
+            for _, resource in self._backend_registry:
+                if isinstance(resource, ImageView):
+                    resource.invalidate()
+            for viz in self._visualizers:
+                viz.reset(soft)
+            # Initialize visualizers not prepared by a backend-specific pre-capture hook.
+            self.initialize_visualizers()
+            self._render_context.finalize_consumers(self._visualizers, rebuild=not soft)
+            # Start the timeline so the play button is pressed
+            self.backend_manager.play()
+            self._is_playing = True
+            self._is_stopped = False
+            for callback in tuple(self._reset_callbacks.values()):
+                callback(self)
 
     @overload
     def step(self, *, visualize: bool = True) -> None: ...

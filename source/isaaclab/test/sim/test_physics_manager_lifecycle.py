@@ -404,8 +404,9 @@ def test_simulations_coexist_and_close_on_their_own():
     from pxr import UsdUtils
 
     import isaaclab.sim as sim_utils
-    from isaaclab.assets import RigidObjectCfg
+    from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
     from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
+    from isaaclab.sensors import MultiMeshRayCasterCfg, patterns
     from isaaclab.sim import SimulationContext
 
     sim_utils.create_new_stage()
@@ -432,12 +433,21 @@ def test_simulations_coexist_and_close_on_their_own():
                     collision_props=sim_utils.CollisionPropertiesCfg(),
                 ),
             )
+            # Both scenes have a mesh at this path, with another height.
+            cfg.table = AssetBaseCfg(prim_path="/World/Table", spawn=sim_utils.MeshCuboidCfg(size=(9.0, 9.0, num_envs)))
+            cfg.scanner = MultiMeshRayCasterCfg(
+                prim_path="{ENV_REGEX_NS}/Cube",
+                offset=MultiMeshRayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 5.0)),
+                pattern_cfg=patterns.GridPatternCfg(resolution=1.0, size=(0.0, 0.0)),
+                mesh_prim_paths=["/World/Table"],
+            )
             scene = InteractiveScene(cfg, sim)
             sim.backend_manager.register_callback(
                 lambda _: ready_stages.append(sim_utils.get_current_stage()), PhysicsEvent.PHYSICS_READY
             )
             sim.reset()
             assert scene["cube"].num_instances == num_envs
+            assert scene["scanner"].data.ray_hits_w.torch[..., 2].tolist() == [[num_envs / 2]] * num_envs
         assert ready_stages == [first.stage, second.stage]
         assert SimulationContext.from_stage() is second
         del scene

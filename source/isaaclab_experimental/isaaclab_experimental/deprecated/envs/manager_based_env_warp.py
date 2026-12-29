@@ -69,10 +69,6 @@ class ManagerBasedEnvWarp:
 
         Args:
             cfg: The configuration object for the environment.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # check that the config is valid
         validate(cfg)
