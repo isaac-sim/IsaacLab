@@ -20,6 +20,7 @@ import pytest
 import torch
 
 from isaaclab.utils import clone, configclass, instantiate, replace, to_dict, update_from_dict, validate
+from isaaclab.utils.configclass import ConfigGraph
 from isaaclab.utils.io import dump_yaml, load_yaml
 from isaaclab.utils.string import ResolvableString
 
@@ -915,6 +916,29 @@ def test_class_function_impl_config():
     assert cfg.class_method(20).a == 20
 
 
+def test_native_callable_defaults_round_trip():
+    """Native functions and classes work as configurable operations both directly and inside a pipeline."""
+
+    @configclass
+    class TransformCfg:
+        transform = torch.sin
+        dtype = int
+        steps = [(torch.sin, int)]
+
+    cfg = TransformCfg()
+    data = TransformCfg(transform=torch.cos, dtype=float, steps=[(torch.cos, float), (0.5, None)]).to_dict()
+    assert data["steps"][0] == (data["transform"], data["dtype"])
+    assert all(isinstance(ref, str) for ref in data["steps"][0])
+    cfg.from_dict(data)
+    transform, dtype = cfg.steps[0]
+    assert transform(torch.tensor(0.0)) == cfg.transform(torch.tensor(0.0)) == 1.0
+    assert dtype("1.5") == cfg.dtype("1.5") == 1.5
+
+    cfg.from_dict({"steps": [(None, 0.5), ("torch:sin", "cuda:0")]})
+    assert cfg.steps[0] == (None, 0.5)
+    assert cfg.steps[1][0](torch.tensor(0.0)) == 0 and type(cfg.steps[1][1]) is str
+
+
 def test_dict_conversion_functions_config():
     """Tests conversion of config with functions into dictionary."""
     cfg = FunctionsDemoCfg()
@@ -997,6 +1021,36 @@ def test_config_inheritance_independence():
     assert cfg_a.m.rot != cfg_b.m.rot
     assert cfg_a.i != cfg_b.i
     assert cfg_a.b != cfg_b.b
+
+
+def test_inherited_hook_isolates_input_once():
+    """Adding config subclasses must not repeatedly copy an already isolated input."""
+
+    class Payload:
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            result = Payload()
+            result.copies = self.copies + 1
+            return result
+
+    class Base:
+        def __post_init__(self):
+            self.callback = "math:sqrt"
+
+    @configclass
+    class Parent(Base):
+        payload: Payload = None
+
+    @configclass
+    class Child(Parent):
+        pass
+
+    original = Payload()
+    cfg = Child(payload=original)
+    assert cfg.payload is not original
+    assert cfg.payload.copies == 1
+    assert cfg.callback(9) == 3
 
 
 def test_config_double_inheritance():
@@ -1195,6 +1249,29 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
         validate(cfg)
     assert "node.children.left[1]" in str(error.value)
     assert "node.children.right[1]" not in str(error.value)
+
+
+def test_config_graph_preserves_aliases_and_cycles_across_selections():
+    """Equal values with different sharing must not reuse a validation result."""
+    branch = object()
+    shared = []
+    options = {"shared": [shared, shared], "distinct": [[], []], "same": [[], []]}
+    root = {"values": branch}
+    root["back"] = root
+    graph = ConfigGraph(root, lambda node: options if node is branch else None)
+
+    def select(name):
+        return graph.select(lambda node, path, fields: fields[name])
+
+    key, choices = select("shared")
+    assert key != select("distinct")[0] == select("same")[0]
+    first = graph.materialize(choices)
+    second = graph.materialize(choices)
+    first["values"][0].append(1)
+    assert first["back"] is first
+    assert first["values"][1] == [1]
+    assert second["values"] == [[], []]
+    assert shared == []
 
 
 def test_validation_does_not_expand_aliases_of_complete_subgraphs():

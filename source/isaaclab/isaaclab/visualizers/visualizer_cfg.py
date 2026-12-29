@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 VISUALIZER_TYPES = ("newton", "rerun", "viser")
-"""Built-in visualizer identifiers accepted by legacy recording sources."""
+"""Built-in visualizer identifiers accepted by viewer selection and recording sources."""
 
 VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
 """Alternative ``--visualizer`` names and the identifiers they select."""
@@ -204,9 +204,6 @@ class VisualizerBackendCfg:
     cloning_contexts: ClassVar[tuple[type[ReplicateContext] | str, ...]] = ()
     """Clone contexts that build this visualizer's scene representation from the asset plan."""
 
-    launcher_type: ClassVar[str | None] = None
-    """Process runtime required by this visualizer, if any."""
-
     visualizer_type: str | None = None
     """Backend selector identifier, supplied by concrete backend configurations."""
 
@@ -238,7 +235,7 @@ class VisualizerCfg:
     frames an environment or follows an asset, and SceneCameraCfg refers to an existing scene sensor.
     Newton GL and RTX display the first source and offer a dropdown for switching sources. Newton GL adds a free
     view in front of a leading TrackingCameraCfg and shows that one first.
-    Rerun and Viser display the first scene source in their camera panel.
+    Rerun and Viser display the first scene source in place of the 3D scene.
     None uses eye/lookat/focal_length and the streaming settings below.
     Every explicit scene source must provide all requested streaming_gt_types channels.
     """

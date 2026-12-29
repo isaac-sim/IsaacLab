@@ -10,7 +10,7 @@ This experimental example uses a fixed index grasp and motion.
 .. code-block:: bash
 
     # Newton GL:
-    uv run isaaclab example rizon-sharpa-teapot
+    uv run isaaclab example rizon-sharpa-teapot --viz newton
 
 
 The pinned robot USD and textures are downloaded and verified on first use.

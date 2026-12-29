@@ -7,7 +7,7 @@
 
 .. code-block:: bash
 
-    uvx isaaclab demo newton-block-and-tackle
+    uvx isaaclab demo newton-block-and-tackle --viz newton
 """
 
 import argparse
@@ -17,8 +17,7 @@ from isaaclab.app import add_launcher_args, launch_simulation
 
 parser = argparse.ArgumentParser(description="Newton block-and-tackle viewer dragging demo.")
 parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
-add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
+add_launcher_args(parser, visualizers=("newton", "newton_gl"))
 args_cli = parser.parse_args()
 
 import newton

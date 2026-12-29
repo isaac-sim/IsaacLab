@@ -187,6 +187,11 @@ def string_to_callable(name: str, separator: str = ":") -> Callable:
     return callable_object
 
 
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+CALLABLE_STR_RE = re.compile(rf"^(?:\{{DIR\}}|{_NAME})(?:\.{_NAME})*:{_NAME}(?:\.{_NAME})*$")
+"""Matches ``module.path:Callable`` or ``{DIR}.module:Callable``; the callable part may be dotted."""
+
+
 class ResolvableString(str):
     """String subtype that lazily resolves ``module.path:Callable`` values.
 
