@@ -11,12 +11,12 @@
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
-from isaaclab_assets import G1_29DOF_BEYONDMIMIC_CFG
+from isaaclab_assets import G1_CFG
 
 from ...motion_tracking_env_cfg import ActionsCfg, CommandsCfg, MotionTrackingEnvCfg, MotionTrackingSceneCfg
 
 G1_ACTION_SCALE = {}
-for actuator in G1_29DOF_BEYONDMIMIC_CFG.actuators.values():
+for actuator in G1_CFG.actuators.values():
     for name in actuator.joint_names_expr:
         effort = (
             actuator.joint_effort_limit[name]
@@ -34,7 +34,7 @@ _COLLIDING_BODIES = "(pelvis|torso_link|.*_knee_link|.*_ankle_roll_link|.*_wrist
 class G1SceneCfg(MotionTrackingSceneCfg):
     """Flat scene with the official 29-DOF G1 asset without hands."""
 
-    robot = replace(G1_29DOF_BEYONDMIMIC_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot = replace(G1_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     # sense only the bodies with colliders: the others never report a contact
     self_collision = replace(
         MotionTrackingSceneCfg().self_collision,

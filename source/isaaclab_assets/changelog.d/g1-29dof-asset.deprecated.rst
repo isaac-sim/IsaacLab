@@ -1,2 +1,2 @@
-* Deprecated ``G1_CFG``. It will be removed in 3.2. Migrate to ``G1_29DOF_BEYONDMIMIC_CFG``, which has no fingers and
-  different elbow, wrist and waist joints: update joint names and actuator overrides, and retrain policies.
+* Deprecated ``G1_LEGACY_CFG``, the former ``G1_CFG``. It will be removed in 3.2. Migrate to
+  :obj:`~isaaclab_assets.robots.unitree.G1_CFG`.

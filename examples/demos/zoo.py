@@ -42,7 +42,7 @@ from isaaclab_assets.robots.shadow_hand import (  # isort: skip
     JOINT_NAMES as SHADOW_HAND_JOINT_NAMES,
     SHADOW_HAND_NEWTON_CFG,
 )
-from isaaclab_assets.robots.unitree import G1_29DOF_BEYONDMIMIC_CFG  # isort: skip
+from isaaclab_assets.robots.unitree import G1_CFG  # isort: skip
 from isaaclab_assets.robots.universal_robots import UR10e_CFG  # isort: skip
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ class ZooSceneCfg(InteractiveSceneCfg):
 
     arm: ArticulationCfg = replace(UR10e_CFG, prim_path="{ENV_REGEX_NS}/Arm")
     arm.init_state.pos = (-2.2, 1.4, 0.0)
-    biped: ArticulationCfg = replace(G1_29DOF_BEYONDMIMIC_CFG, prim_path="{ENV_REGEX_NS}/Biped")
+    biped: ArticulationCfg = replace(G1_CFG, prim_path="{ENV_REGEX_NS}/Biped")
     biped.init_state.pos = (0.0, 1.5, 0.76)
     quadruped: ArticulationCfg = replace(
         ANYMAL_D_CFG, prim_path="{ENV_REGEX_NS}/Quadruped", actuators={"legs": ANYDRIVE_3_SIMPLE_ACTUATOR_CFG}

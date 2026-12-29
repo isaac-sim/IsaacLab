@@ -14,15 +14,15 @@ The following configurations are available:
 * :obj:`H1_MINIMAL_CFG`: H1 humanoid robot with minimal collision bodies
 * :obj:`H2_CFG`: H2 humanoid robot with 31 actuated joints
 * :obj:`H2_SHARPA_CFG`: H2 humanoid robot with Sharpa Wave hands
-* :obj:`G1_29DOF_BEYONDMIMIC_CFG`: 29-DOF G1 humanoid robot without hands, recommended for new code
-* :obj:`G1_CFG`: Deprecated legacy G1 humanoid robot, removed in 3.2
+* :obj:`G1_CFG`: 29-DOF G1 humanoid robot without hands, recommended for new code
+* :obj:`G1_LEGACY_CFG`: Deprecated legacy G1 humanoid robot, removed in 3.2
 * :obj:`G1_MINIMAL_CFG`: G1 humanoid robot with minimal collision bodies
 * :obj:`G1_29DOF_CFG`: G1 humanoid robot configured for locomanipulation tasks
 * :obj:`G1_INSPIRE_FTP_CFG`: G1 29DOF humanoid robot with Inspire 5-finger hand
 
-Migrate ``G1_CFG`` to ``G1_29DOF_BEYONDMIMIC_CFG``. The new asset has no fingers and different elbow, wrist and
-waist joints, so update joint names and actuator overrides, and retrain policies. Until its removal in 3.2,
-``G1_CFG`` retains its original USD and actuator settings.
+Migrate ``G1_LEGACY_CFG`` to ``G1_CFG``. The new asset has no fingers and different elbow, wrist and waist joints,
+so update joint names and actuator overrides, and retrain policies. Until its removal in 3.2, ``G1_LEGACY_CFG``
+retains its original USD and actuator settings.
 
 Reference: https://github.com/unitreerobotics/unitree_ros
 """
@@ -405,7 +405,7 @@ _G1_DAMPING_7520_22 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_7520_22 * _G1_NATUR
 _G1_DAMPING_4010 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_4010 * _G1_NATURAL_FREQ
 
 
-G1_29DOF_BEYONDMIMIC_CFG = ArticulationCfg(
+G1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
         variants={"Physics": "SimplifiedPhysX", "left_hand": "None", "right_hand": "None"},
@@ -565,7 +565,7 @@ damping ratio of 2.
 """
 
 
-_G1_CFG = ArticulationCfg(
+_G1_LEGACY_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd",
         activate_contact_sensors=True,
@@ -676,7 +676,7 @@ _G1_CFG = ArticulationCfg(
 """Configuration of the legacy Unitree G1 humanoid robot."""
 
 
-G1_MINIMAL_CFG = clone(_G1_CFG)
+G1_MINIMAL_CFG = clone(_G1_LEGACY_CFG)
 G1_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_minimal.usd"
 """Configuration for the Unitree G1 Humanoid robot with fewer collision meshes.
 
@@ -1283,20 +1283,20 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
 _LAZY_LOADER_PREFIX = _os.path.dirname(_lazy_loader.__file__) + _os.sep
 
 if _TYPE_CHECKING:
-    G1_CFG: ArticulationCfg
+    G1_LEGACY_CFG: ArticulationCfg
 
 # Preserve wildcard imports from this module during the deprecation window.
-__all__ = [name for name in globals() if not name.startswith("_")] + ["G1_CFG"]
+__all__ = [name for name in globals() if not name.startswith("_")] + ["G1_LEGACY_CFG"]
 
 
 def __getattr__(name: str) -> ArticulationCfg:
-    if name != "G1_CFG":
+    if name != "G1_LEGACY_CFG":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     _warnings.warn(
-        "G1_CFG is deprecated and will be removed in 3.2. Use G1_29DOF_BEYONDMIMIC_CFG and review the joint names,"
+        "G1_LEGACY_CFG is deprecated and will be removed in 3.2. Use G1_CFG and review the joint names,"
         " actuator groups, and self-collisions.",
         DeprecationWarning,
         stacklevel=2,
         skip_file_prefixes=(_LAZY_LOADER_PREFIX,),
     )
-    return _G1_CFG
+    return _G1_LEGACY_CFG
