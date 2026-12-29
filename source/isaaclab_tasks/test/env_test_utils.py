@@ -5,7 +5,12 @@
 
 """Shared test utilities for Isaac Lab environments."""
 
+import cProfile
+import io
 import os
+import pstats
+import time
+import warnings
 from collections.abc import Collection
 
 import gymnasium as gym
@@ -292,6 +297,10 @@ def _check_random_actions(
         physics_preset_name: Name of the physics preset to apply (e.g., 'newton_mjwarp').
             If None, uses the environment's default physics.
     """
+    profile = cProfile.Profile() if "TableTop-PickPlace" in task_name or "Assemble-Trocar" in task_name else None
+    if profile:
+        profile.enable()
+    start = time.monotonic()
     # create a new context stage, if stage in memory is not enabled
     if not create_stage_in_memory:
         sim_utils.create_new_stage()
@@ -339,7 +348,9 @@ def _check_random_actions(
         # the error and called pytest.skip().
         # Direct construction needs the same runtime resolution as the normal launcher before scene cloning.
         validate_launch(env_cfg, {"visualizer": []})
+        configured = time.monotonic()
         env = gym.make(task_name, cfg=env_cfg)
+        built = time.monotonic()
 
         # reset environment
         obs, _ = env.reset()
@@ -348,6 +359,7 @@ def _check_random_actions(
         assert _check_valid_tensor(obs)
 
         _fire_all_interval_events_once(env)
+        reset = time.monotonic()
 
         # simulate environment for num_steps
         with torch.inference_mode():
@@ -375,6 +387,7 @@ def _check_random_actions(
                     else:
                         assert _check_valid_tensor(data), f"Invalid data: {data}"
 
+        stepped = time.monotonic()
     finally:
         # Always ensure cleanup happens, regardless of success or failure
         if env is not None:
@@ -382,6 +395,17 @@ def _check_random_actions(
 
         # Clear the simulation context singleton (also closes the USD context stage)
         SimulationContext.clear_instance()
+    if profile:
+        profile.disable()
+        stream = io.StringIO()
+        pstats.Stats(profile, stream=stream).strip_dirs().sort_stats("cumulative").print_stats(30)
+        warnings.warn(stream.getvalue(), stacklevel=2)
+    if task_name.startswith("IsaacContrib"):
+        warnings.warn(
+            f"CI_PHASE {task_name} cfg={configured - start:.2f} mk={built - configured:.2f} reset={reset - built:.2f} "
+            f"steps={stepped - reset:.2f} close={time.monotonic() - stepped:.2f}",
+            stacklevel=2,
+        )
 
 
 def _check_valid_tensor(data: torch.Tensor | dict) -> bool:

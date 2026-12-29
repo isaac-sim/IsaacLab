@@ -64,7 +64,9 @@ PYTEST_WORKERS = {
     # Keep standalone launches concurrent within the CI job's existing slot budget.
     "test_standalone_scripts.py": 4,
     # Contributed-environment smoke tests: environment runs of several seconds to 2 min each.
-    "test_contrib_environments_kitless.py": 2,
+    "test_contrib_environments_kitless.py": 4,
+    "test_ovrtx_renderer_contract.py": 2,
+    "test_rendering_kitless_newton_ovrtx.py": 2,
 }
 """Test files split across ``pytest-xdist`` workers, and how many.
 

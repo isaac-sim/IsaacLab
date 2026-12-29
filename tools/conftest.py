@@ -1027,10 +1027,11 @@ def _xdist_args(workers: int, cache: str | None, temp_dir: str) -> list[str]:
     """Give each worker its own writable copy of the restored NVIDIA shader cache."""
     if not cache:
         return ["-n", str(workers)]
-    args = ["--dist", "load"]
+    args = ["--dist", "load", "--maxschedchunk=1"]
     for worker in range(workers):
-        private = shutil.copytree(cache, os.path.join(temp_dir, f"shaders-{worker}"))
-        args += ["--tx", f"popen//env:OVRTX_SHADER_CACHE_PATH={private}"]
+        directory = os.path.join(temp_dir, f"worker-{worker}")
+        private = shutil.copytree(cache, os.path.join(directory, "shaders"))
+        args += ["--tx", f"popen//env:TMPDIR={directory}//env:OVRTX_SHADER_CACHE_PATH={private}"]
     return args
 
 
@@ -1533,7 +1534,7 @@ def _run_test_file(
     with tempfile.TemporaryDirectory() as temp_dir:
         report, status, failed = _run_one_pass(ctx, k_expr=global_k_expr, temp_dir=temp_dir)
         if workers > 1 and (cache := env.get("OVRTX_SHADER_CACHE_PATH")):
-            for directory in [cache, *(os.path.join(temp_dir, f"shaders-{i}") for i in range(workers))]:
+            for directory in [cache, *(os.path.join(temp_dir, f"worker-{i}", "shaders") for i in range(workers))]:
                 sizes = [f.stat().st_size for root, _, _ in os.walk(directory) for f in os.scandir(root) if f.is_file()]
                 logger.info(f"Shader probe {file_name} {os.path.basename(directory)}: {sorted(sizes)}")
     return _FileResult(report=report, status=status, failed=failed)

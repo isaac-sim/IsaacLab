@@ -762,8 +762,7 @@ jobs:
         extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0 pyarrow"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        # Two environment workers and one slot for the independent dataset and video tests.
-        test-jobs: "3"
+        test-jobs: "4"
         container-name: isaac-lab-contrib-environments-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
@@ -811,7 +810,7 @@ jobs:
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_newton_warp.py,
           test_rendering_kitless_ovphysx_ovrtx.py
-        test-jobs: "2"
+        test-jobs: "3"
         test-k-expr: legacy
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
