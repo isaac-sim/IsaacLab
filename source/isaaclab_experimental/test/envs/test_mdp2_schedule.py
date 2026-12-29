@@ -53,7 +53,8 @@ def test_intervals_are_those_of_the_sensors_own_clocks(dt, period):
 @pytest.mark.parametrize("reset_capturable", [True, False])
 def test_sensors_slower_than_the_control_step_hold_between_refreshes_and_restart_with_episodes(reset_capturable):
     """A camera that renders every third control step and a scanner that refreshes every second one repeat every six,
-    each captured as one graph, or as two around a scene reset that cannot be captured. Between refreshes, only the worlds that start an episode see new data."""
+    each captured as one graph, or as two around a scene reset that cannot be captured. Between refreshes, only the
+    worlds that start an episode see new data."""
     cfg = cartpole_cfg()
     step_dt = cfg.sim.dt * cfg.decimation
     # The camera and the scanner move with the cart, over a floor that the rays hit.
