@@ -348,55 +348,6 @@ def test_close_releases_renderers_before_native_backends(monkeypatch, renderer_f
     assert SimulationContext.open_simulations() == ()
 
 
-def test_clear_instance_drops_owned_context_references_before_garbage_collection(monkeypatch):
-    """The deprecated class-level close keeps no reference to the simulation during its garbage collection."""
-    import isaaclab.sim.simulation_context as context_module
-    from isaaclab.sim import SimulationContext
-
-    class Manager:
-        def close(self):
-            pass
-
-    class RenderContext:
-        def close(self):
-            pass
-
-    class Context(SimulationContext):
-        def __init__(self):
-            pass
-
-        def stop(self):
-            pass
-
-    context = Context()
-    context.backend_manager = Manager()
-    context.stage = None
-    context._render_context = RenderContext()
-    context._visualizers = []
-    context._pending_visualizers = []
-    context._backend_registry = []
-    context.clone_contexts = {}
-    context_ref = weakref.ref(context)
-    context_alive_during_gc = []
-
-    monkeypatch.setattr(SimulationContext, "_open", [context])
-    monkeypatch.setattr(context_module.stage_utils, "get_current_stage", lambda: None)
-    monkeypatch.setattr(context_module.stage_utils, "close_stage", lambda stage: None)
-    monkeypatch.setattr(context_module, "clear_resolve_matching_names_cache", lambda: None)
-    monkeypatch.setattr(
-        context_module.gc,
-        "collect",
-        lambda: context_alive_during_gc.append(context_ref() is not None),
-    )
-    del context
-
-    with pytest.warns(DeprecationWarning, match="close\\(\\)"):
-        SimulationContext.clear_instance()
-
-    assert context_alive_during_gc == [False]
-    assert context_ref() is None
-
-
 def test_class_level_runtime_access_forwards_to_active_manager(monkeypatch):
     """Deprecated class-level calls bind to the active simulation's manager; instance access is unchanged."""
     from isaaclab.sim import SimulationContext
@@ -465,8 +416,8 @@ def test_simulations_coexist_and_close_on_their_own():
         assert SimulationContext.open_simulations() == (first, second)
         assert SimulationContext.from_stage() is second
         assert SimulationContext.from_stage(first.stage) is first
-        with sim_utils.use_stage(first.stage), pytest.warns(DeprecationWarning, match="from_stage"):
-            assert SimulationContext.instance() is first
+        with sim_utils.use_stage(first.stage):
+            assert SimulationContext.from_stage() is first
         with ThreadPoolExecutor(1) as worker:  # A new thread has no current stage
             assert worker.submit(SimulationContext.from_stage).result() is None
         # Scenes build and resolve their prims on the stage of their own simulation, not on the current one.

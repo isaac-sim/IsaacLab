@@ -858,23 +858,6 @@ class SimulationContext:
 
     # Deprecated APIs
 
-    @classmethod
-    @deprecated(
-        "SimulationContext.instance() is deprecated. Use the simulation of the environment, scene or asset, or"
-        " SimulationContext.from_stage() in functions that work on a USD stage."
-    )
-    def instance(cls) -> SimulationContext | None:
-        """Deprecated alias for :meth:`from_stage` with the current stage."""
-        return cls.from_stage()
-
-    @classmethod
-    @deprecated("SimulationContext.clear_instance() is deprecated. Call close() on the simulation instead.")
-    def clear_instance(cls) -> None:
-        """Deprecated: close the simulation of the current stage, if there is one."""
-        if cls.from_stage() is not None:
-            # No reference to the simulation outlives its release, so the collection that follows frees it.
-            _raise_teardown_errors(cls.from_stage()._release())
-
     @deprecated(
         "SimulationContext.get_rendering_dt() is deprecated. Use SimulationContext.get_visualization_dt() instead."
     )
