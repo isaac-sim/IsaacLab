@@ -66,6 +66,7 @@ PYTEST_WORKERS = {
     "test_environments_newton.py": 2,
     "test_environments_ovphysx.py": 2,
     "test_experimental_mdp2_environments.py": 2,
+    "test_operational_space.py": 2,
     "test_ovrtx_renderer_contract.py": 2,
     "test_rendering_kitless_newton_ovrtx.py": 2,
     "test_rendering_kitless_ovphysx_ovrtx.py": 2,
