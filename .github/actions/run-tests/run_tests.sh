@@ -69,3 +69,24 @@ for arg in shlex.split(os.environ["PYTEST_OPTIONS"]):
 fi
 echo "Starting pytest with path: $TEST_PATH"
 uv run --no-sync isaaclab -p -m pytest --ignore=tools/conftest.py "$TEST_PATH" "${pytest_args[@]}" -v --junitxml="tests/$TEST_RESULT_FILE"
+
+if [[ "${TEST_FILTER_PATTERN:-}" == isaaclab_visualizers,* ]]; then
+  echo 'Native cache after the regular suite'
+  du -m --max-depth=2 "$XDG_CACHE_HOME/ovrtx"
+  cat /tmp/visualizer-*
+  for mode in warm cold; do
+    if [[ $mode == cold ]]; then
+      mv "$XDG_CACHE_HOME/ovrtx" /tmp/held-ovrtx
+    fi
+    first=$(mktemp -d)
+    second=$(mktemp -d)
+    export CUDA_CACHE_PATH="$(mktemp -d)"
+    start=$SECONDS
+    uv run --no-sync isaaclab -p -m pytest -q --dist load --maxschedchunk=1 \
+      --tx "popen//env:TMPDIR=$first" --tx "popen//env:TMPDIR=$second" \
+      source/_isaaclab_testing/test/rendering/test_visualizers_rtx.py
+    echo "DERIVED_CACHE $mode took $((SECONDS - start))s"
+    cat /tmp/visualizer-*
+    du -m --max-depth=2 "$XDG_CACHE_HOME/ovrtx"
+  done
+fi
