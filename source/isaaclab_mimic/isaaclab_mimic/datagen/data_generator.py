@@ -687,9 +687,6 @@ class DataGenerator:
 
         prev_src_demo_datagen_info_pool_size = 0
 
-        # eefs that waited at the first action of a coordinated subtask in the last step
-        eefs_waiting_at_first_action = set()
-
         if self.env_cfg.datagen_config.use_navigation_controller:
             was_navigating = False
 
@@ -811,19 +808,14 @@ class DataGenerator:
                             next_eef_subtask_trajectories_after_motion[eef_name] = None
                             next_eef_subtask_indices_after_motion[eef_name] = None
 
-            # An eef that waited at its first action has not moved past it
-            for eef_name in eefs_waiting_at_first_action:
-                current_eef_subtask_step_indices[eef_name] = 0
-            eefs_waiting_at_first_action.clear()
-
             # An eef that reaches the synchronous steps of a coordinated subtask triggers the concurrent eef. Every
             # eef does so before any of them decides whether to wait: an eef handled before the concurrent one would
             # otherwise wait one step longer, and the two subtasks would end one step apart.
-            for eef_name in self.env_cfg.subtask_configs:
-                task_constraint = runtime_subtask_constraints_dict.get(
-                    (eef_name, current_eef_subtask_indices[eef_name])
-                )
-                if task_constraint is None or task_constraint["type"] != SubTaskConstraintType.COORDINATION:
+            for (eef_name, subtask_ind), task_constraint in runtime_subtask_constraints_dict.items():
+                if (
+                    task_constraint["type"] != SubTaskConstraintType.COORDINATION
+                    or current_eef_subtask_indices[eef_name] != subtask_ind
+                ):
                     continue
                 concurrent_task_spec_key = task_constraint["concurrent_task_spec_key"]
                 concurrent_subtask_ind = task_constraint["concurrent_subtask_ind"]
@@ -837,13 +829,15 @@ class DataGenerator:
                     len(current_eef_subtask_trajectories[eef_name]) - current_eef_subtask_step_indices[eef_name]
                 )
                 if num_steps_left <= task_constraint["synchronous_steps"]:
-                    # Trigger concurrent task
                     runtime_subtask_constraints_dict[(concurrent_task_spec_key, concurrent_subtask_ind)][
                         "fulfilled"
                     ] = True
 
             # Determine the next waypoint for each eef based on the current subtask constraints
             eef_waypoint_dict = {}
+            # eefs held at the first action of a coordinated subtask in this step. They do not advance, so that
+            # they are not one action ahead once released and a one-action subtask does not count as done.
+            eefs_held_at_first_action = set()
             for eef_name in sorted(self.env_cfg.subtask_configs.keys()):
                 # Handle constraints
                 step_ind = current_eef_subtask_step_indices[eef_name]
@@ -875,7 +869,7 @@ class DataGenerator:
                             # This also makes sure that the concurrent task starts at the same time as this task
                             step_ind = 0
                             current_eef_subtask_step_indices[eef_name] = 0
-                            eefs_waiting_at_first_action.add(eef_name)
+                            eefs_held_at_first_action.add(eef_name)
                         else:
                             if not task_constraint["fulfilled"]:
                                 if step_ind >= len(current_eef_subtask_trajectories[eef_name]) - synchronous_steps:
@@ -883,7 +877,7 @@ class DataGenerator:
                                         step_ind -= 1
                                         current_eef_subtask_step_indices[eef_name] = step_ind  # wait here
                                     else:
-                                        eefs_waiting_at_first_action.add(eef_name)
+                                        eefs_held_at_first_action.add(eef_name)
 
                 waypoint = current_eef_subtask_trajectories[eef_name][step_ind]
 
@@ -917,7 +911,8 @@ class DataGenerator:
                 navigation_goal_reached = navigation_state["navigation_goal_reached"]
 
             for eef_name in self.env_cfg.subtask_configs.keys():
-                current_eef_subtask_step_indices[eef_name] += 1
+                if eef_name not in eefs_held_at_first_action:
+                    current_eef_subtask_step_indices[eef_name] += 1
 
                 # Execute locomanip navigation controller if it is enabled via the use_navigation_controller flag
                 if self.env_cfg.datagen_config.use_navigation_controller:
@@ -936,7 +931,8 @@ class DataGenerator:
                     ):
                         if is_navigating and not navigation_goal_reached:
                             for name in self.env_cfg.subtask_configs.keys():
-                                current_eef_subtask_step_indices[name] -= 1
+                                if name not in eefs_held_at_first_action:
+                                    current_eef_subtask_step_indices[name] -= 1
                             processed_nav_subtask = True
 
                     # Else skip to the end of the nav subtask if the robot has reached the waypoint goal before the end
