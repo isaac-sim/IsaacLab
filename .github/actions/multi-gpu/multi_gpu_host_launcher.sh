@@ -100,6 +100,7 @@ docker run --rm --gpus all --network=host \
   -v "$logs_dir:/shard-logs:rw" \
   -e USER="${host_user}" \
   -e LOGNAME="${host_user}" \
+  -e PYTHONDONTWRITEBYTECODE= -e PYTHONPYCACHEPREFIX=/tmp/isaaclab-pycache \
   -e PYTHONUNBUFFERED=1 \
   -e PYTHONIOENCODING=utf-8 \
   -e ISAACLAB_TEST_QUEUE=/mgpu \

@@ -107,6 +107,8 @@ run_tests() {
 
   # Build Docker environment variables
   local -a docker_env_args=(
+    # Share bytecode across fresh interpreters without writing to the mounted checkout.
+    -e "PYTHONDONTWRITEBYTECODE=" -e "PYTHONPYCACHEPREFIX=/tmp/isaaclab-pycache"
     -e "PYTHONUNBUFFERED=1"
     -e "PYTHONIOENCODING=utf-8"
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
