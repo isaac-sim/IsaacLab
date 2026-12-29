@@ -36,4 +36,4 @@ def test_resample_motion_endpoint(
     positions = resample_motion(motion, source_fps, target_fps)["joint_pos"]
 
     assert len(positions) == expected_frames
-    assert positions[-1, 0].item() == pytest.approx(last_pose)
+    assert positions[-1, 0] == last_pose
