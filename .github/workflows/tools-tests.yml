@@ -12,6 +12,7 @@ on:
       # The repo-root conftest.py writes the crash journal these tests read back.
       - "conftest.py"
       - "tools/*.py"
+      - "tools/bundled_dependencies.*"
       - "tools/performance_regression/**"
       - "docker/test/requirements.txt"
       - "tools/performance_regression_thresholds.json"
@@ -56,7 +57,7 @@ jobs:
 
       # These tests run without Isaac Sim; flaky and pytest-xdist enable retry and parallel crash tests.
       - name: Install test dependencies
-        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml jsonschema zstandard==0.25.0
+        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml jsonschema -r tools/bundled_dependencies.txt
 
       - name: Run tools tests
         env:
@@ -64,9 +65,10 @@ jobs:
           PYTHONPATH: tools
         # Explicit files avoid tests that need Isaac Sim; --noconftest prevents the full-suite orchestrator from running.
         run: python3 -m pytest tools/test_crash_journal.py tools/test_file_scheduler.py
-          tools/test_check_bundled_ffmpeg.py
+          tools/test_check_bundled_dependencies.py
           .github/actions/_lib/test_registry_credential_fallback.py
           .github/actions/_lib/test_performance_workflow.py
+          tools/test_check_licenses.py
           .github/actions/upload-omni-github-test-results/test_junit_to_omni_github_results.py -v --noconftest
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
