@@ -59,7 +59,7 @@ jobs:
             ^uv\.lock$ :: Locked dependency graph
             ^VERSION$ :: Version file
             ^\.github/workflows/windows-ci\.yaml$ :: This workflow file
-            ^\.github/actions/(warp-cache-key/collection_id|run-package-tests/warp_cache_inventory)\.py$ :: Shared cache scripts
+            ^\.github/actions/warp-cache/(collection_id|warp_cache_inventory)\.py$ :: Shared cache scripts
             ^\.github/scripts/windows_ci_caches\.py$ :: Cache script
 
   windows-ci:

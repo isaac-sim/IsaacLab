@@ -5,7 +5,7 @@
 
 """The Warp kernel and OVRTX shader caches of the Linux test jobs, each in its own Windows collection.
 
-The Linux actions (.github/actions/warp-cache-key, .github/actions/ovrtx-shader-cache) run bash,
+The Linux actions (.github/actions/warp-cache, .github/actions/ovrtx-shader-cache) run bash,
 which resolves to WSL on the Windows runners.
 
 Usage: windows_ci_caches.py keys|restored|growth
@@ -57,7 +57,7 @@ def _run_script(path: str) -> str:
 
 def _fingerprint(path: Path) -> str:
     spec = importlib.util.spec_from_file_location(
-        "warp_cache_inventory", REPO_ROOT / ".github/actions/run-package-tests/warp_cache_inventory.py"
+        "warp_cache_inventory", REPO_ROOT / ".github/actions/warp-cache/warp_cache_inventory.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -88,7 +88,7 @@ def keys() -> None:
         print(f"::error::actions/cache needs {git_tools / 'gzip.exe'} to save and restore its archives")
         sys.exit(1)
     _write_lines("GITHUB_OUTPUT", [f"archive-path={git_tools}{os.pathsep}{os.environ['PATH']}"])
-    warp_versions = _run_script(".github/actions/warp-cache-key/collection_id.py")
+    warp_versions = _run_script(".github/actions/warp-cache/collection_id.py")
     driver = _gpu_query("driver_version")
     arch = _gpu_query("compute_cap").replace(".", "")
     if not driver or not arch:

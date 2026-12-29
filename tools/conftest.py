@@ -1423,7 +1423,8 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
         jobs = (_test_file_job(test_file, max_slots) for test_file in _queued_files(queue_path))
     else:
         # Start wide jobs and the serialized renderer queue early. Other files fill the remaining slots.
-        jobs = sorted((_test_file_job(test_file, max_slots) for test_file in test_files), key=lambda job: (-job.slots, not job.renders))
+        files = (_test_file_job(test_file, max_slots) for test_file in test_files)
+        jobs = sorted(files, key=lambda job: (-job.slots, not job.renders))
     if max_slots > 1:
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 

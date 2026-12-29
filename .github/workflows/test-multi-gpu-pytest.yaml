@@ -194,16 +194,9 @@ jobs:
         with:
           image-tag: ${{ env.CI_IMAGE_TAG }}
 
-      - name: Resolve Warp cache key
-        id: warp-cache-key
-        uses: ./.github/actions/warp-cache-key
-
       - name: Restore Warp kernel cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.warp-cache-key.outputs.host-dir }}
-          key: ${{ steps.warp-cache-key.outputs.key }}
-          restore-keys: ${{ steps.warp-cache-key.outputs.restore-keys }}
+        id: warp-cache
+        uses: ./.github/actions/warp-cache
 
       - name: Run shards in parallel on local GPUs (1-docker N-shard)
         # ONE container hosts all N pytest shards as parallel subshells, each
@@ -217,7 +210,7 @@ jobs:
           PATHS: ${{ steps.discover.outputs.paths }}
           # Files per shard at once, as the package jobs in build.yaml run them.
           TEST_JOBS: "4"
-          WARP_CACHE_HOST_DIR: ${{ steps.warp-cache-key.outputs.host-dir }}
+          WARP_CACHE_HOST_DIR: ${{ steps.warp-cache.outputs.host-dir }}
         run: bash .github/actions/multi-gpu/multi_gpu_host_launcher.sh
 
       - name: Aggregated test summary

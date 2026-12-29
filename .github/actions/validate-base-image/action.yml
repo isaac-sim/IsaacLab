@@ -17,9 +17,13 @@ inputs:
 runs:
   using: composite
   steps:
+  - uses: ./.github/actions/warp-cache
+    id: warp-cache
+
   - name: Validate base runtime image
     shell: bash
     env:
+      WARP_CACHE: ${{ steps.warp-cache.outputs.host-dir }}
       IMAGE_TAG: ${{ inputs.image-tag }}
     run: |
       set -euo pipefail
@@ -68,13 +72,14 @@ runs:
       print("ovrtx renderer initialized")
       '
 
-      # Discover files by grep, not by pointing pytest at a directory: this image has no Isaac
-      # Sim, and collecting a directory imports every module to read its markers.
+      # Keep the image's non-root user even when the runner owns the restored files.
       docker run --rm --gpus all --network host \
+        -v "$WARP_CACHE:/warp-cache:ro" -e WARP_CACHE_PATH=/tmp/warp-cache \
         "${mount_args[@]}" \
         "$IMAGE_TAG" \
         bash -c '
       set -euo pipefail
+      cp -R /warp-cache "$WARP_CACHE_PATH"
       bash /with-python-package-retries.sh uv pip install --python "$VIRTUAL_ENV/bin/python" pytest
       python -m pytest \
         source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes \

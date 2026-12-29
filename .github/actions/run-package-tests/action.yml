@@ -143,7 +143,7 @@ inputs:
 outputs:
   warp-cache-host-dir:
     description: 'Host directory mounted as the Warp kernel cache; empty when the cache is disabled'
-    value: ${{ steps.warp-cache-key.outputs.host-dir }}
+    value: ${{ steps.warp-cache.outputs.host-dir }}
   ovrtx-shader-cache-host-dir:
     description: 'Host directory mounted as the OVRTX shader cache; empty when the cache is disabled'
     value: ${{ steps.ovrtx-cache.outputs.host-dir }}
@@ -213,53 +213,31 @@ runs:
         printf "🔵 Image pull took %dm %ds\n" $((elapsed/60)) $((elapsed%60))
         echo "🔵 Docker Image Pulled in ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Resolve Warp cache key
-      if: inputs.warp-cache != ''
-      id: warp-cache-key
-      uses: ./.github/actions/warp-cache-key
-
-    # Both modes restore. 'save' additionally writes the result back, so a
-    # post-merge run gets the same speedup as a pull request and the collection
-    # accumulates whatever was missing instead of restarting from empty.
     - name: Restore Warp kernel cache
       if: inputs.warp-cache != ''
-      id: warp-cache-restore
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ steps.warp-cache-key.outputs.host-dir }}
-        key: ${{ steps.warp-cache-key.outputs.key }}
-        restore-keys: ${{ steps.warp-cache-key.outputs.restore-keys }}
+      id: warp-cache
+      uses: ./.github/actions/warp-cache
 
     - name: Report restored Warp cache
       if: inputs.warp-cache != ''
       shell: bash
       env:
-        HOST_DIR: ${{ steps.warp-cache-key.outputs.host-dir }}
-        MATCHED_KEY: ${{ steps.warp-cache-restore.outputs.cache-matched-key }}
-        COLLECTION: ${{ steps.warp-cache-key.outputs.collection }}
+        HOST_DIR: ${{ steps.warp-cache.outputs.host-dir }}
+        MATCHED_KEY: ${{ steps.warp-cache.outputs.matched-key }}
         CACHE_MODE: ${{ inputs.warp-cache }}
       run: |
         set -euo pipefail
-        mkdir -p "$HOST_DIR"
         if [ ! -w "$HOST_DIR" ]; then
           echo "::error::Warp cache directory is not writable: $HOST_DIR"
           exit 1
         fi
 
-        # cache-matched-key is authoritative. Inferring a hit from directory size
-        # is not: an empty directory still measures as ~1 MB.
-        if [ -z "$MATCHED_KEY" ]; then
-          echo "::warning::Warp cache miss - no entry in collection ${COLLECTION}"
-          echo "WARP_CACHE_HIT=miss" >> "$GITHUB_ENV"
-        else
-          echo "Warp cache hit: ${MATCHED_KEY}"
-          echo "WARP_CACHE_HIT=${MATCHED_KEY}" >> "$GITHUB_ENV"
-        fi
+        echo "WARP_CACHE_HIT=${MATCHED_KEY:-miss}" >> "$GITHUB_ENV"
         echo "WARP_CACHE_BYTES_BEFORE=$(du -sb "$HOST_DIR" | cut -f1)" >> "$GITHUB_ENV"
 
-        python3 .github/actions/run-package-tests/warp_cache_inventory.py "$HOST_DIR" "Warp cache restored"
+        python3 .github/actions/warp-cache/warp_cache_inventory.py "$HOST_DIR" "Warp cache restored"
         if [ "$CACHE_MODE" = "save" ]; then
-          fingerprint="$(python3 .github/actions/run-package-tests/warp_cache_inventory.py "$HOST_DIR" --fingerprint)"
+          fingerprint="$(python3 .github/actions/warp-cache/warp_cache_inventory.py "$HOST_DIR" --fingerprint)"
           echo "WARP_CACHE_FINGERPRINT_BEFORE=$fingerprint" >> "$GITHUB_ENV"
         fi
 
@@ -353,7 +331,7 @@ runs:
         wheelhouse-host-dir: ${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}
         wheelhouse-packages: ${{ inputs.wheelhouse-packages }}
         omni-github-test-type: ${{ inputs.omni-github-test-type }}
-        warp-cache-host-dir: ${{ steps.warp-cache-key.outputs.host-dir }}
+        warp-cache-host-dir: ${{ steps.warp-cache.outputs.host-dir }}
         ovrtx-shader-cache-host-dir: ${{ steps.ovrtx-cache.outputs.host-dir }}
         standalone-script-scope: ${{ inputs.standalone-script-scope }}
         standalone-script-visualizer: ${{ inputs.standalone-script-visualizer }}
@@ -382,7 +360,7 @@ runs:
       id: warp-cache-growth
       shell: bash
       env:
-        HOST_DIR: ${{ steps.warp-cache-key.outputs.host-dir }}
+        HOST_DIR: ${{ steps.warp-cache.outputs.host-dir }}
         CACHE_MODE: ${{ inputs.warp-cache }}
       run: |
         set -euo pipefail
@@ -410,7 +388,7 @@ runs:
 
         echo "Warp cache: restored ${before_mb} MB, ended at ${after_mb} MB (+${grew_mb} MB) - ${verdict}"
         echo "🔵 Warp cache: ${before_mb} -> ${after_mb} MB (+${grew_mb}) - ${verdict}" >> "$GITHUB_STEP_SUMMARY"
-        python3 .github/actions/run-package-tests/warp_cache_inventory.py "$HOST_DIR" "Warp cache final"
+        python3 .github/actions/warp-cache/warp_cache_inventory.py "$HOST_DIR" "Warp cache final"
 
         # Publishing an empty tree would replace a good snapshot with nothing.
         if [ -z "$(find "$HOST_DIR" -type f -print -quit)" ]; then
@@ -420,7 +398,7 @@ runs:
         else
           echo "empty=false" >> "$GITHUB_OUTPUT"
           if [ "$CACHE_MODE" = "save" ] && [ "${WARP_CACHE_HIT:-miss}" != "miss" ]; then
-            fingerprint="$(python3 .github/actions/run-package-tests/warp_cache_inventory.py "$HOST_DIR" --fingerprint)"
+            fingerprint="$(python3 .github/actions/warp-cache/warp_cache_inventory.py "$HOST_DIR" --fingerprint)"
             if [ "$fingerprint" = "${WARP_CACHE_FINGERPRINT_BEFORE:-}" ]; then
               echo "Warp cache contents are unchanged; skipping duplicate snapshot"
               echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -440,8 +418,8 @@ runs:
       if: '!cancelled() && inputs.warp-cache == ''save'' && steps.warp-cache-growth.outputs.empty != ''true'' && steps.warp-cache-growth.outputs.changed == ''true'''
       uses: actions/cache/save@v4
       with:
-        path: ${{ steps.warp-cache-key.outputs.host-dir }}
-        key: ${{ steps.warp-cache-key.outputs.key }}
+        path: ${{ steps.warp-cache.outputs.host-dir }}
+        key: ${{ steps.warp-cache.outputs.key }}
 
     # Consumers only report; the warmer reports and publishes. 'save' already
     # reports before it writes back, so the two are mutually exclusive.
