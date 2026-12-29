@@ -132,7 +132,7 @@ uv run isaaclab --editor
 ```
 
 The setup command selects the active interpreter and writes a git-ignored `pyrightconfig.json`. The resulting
-configuration inherits the project's checked-in Pyright settings and adds the Isaac Sim extensions, project `src` root,
+configuration inherits the project's checked-in Pyright settings and adds the project `src` root
 and any Isaac Lab packages discovered in the active Python environment. This supports both Pylance in VS Code and
 basedpyright in Cursor.
 
@@ -140,18 +140,8 @@ In VS Code, use Pylance and select the interpreter that ran the setup command. I
 [basedpyright extension](https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright) instead of
 Pylance, select the same interpreter, and reload the window. Both language servers read `pyrightconfig.json`.
 
-For an Isaac Sim binaries installation that is not available in the project environment, provide its path explicitly:
-
-```bash
-# Linux
-uv run isaaclab --editor --isaac_path <isaac-sim-path>
-
-# Windows
-uv run isaaclab --editor --isaac_path <isaac-sim-path>
-```
-
 ## Troubleshooting
 
 If Pylance or basedpyright cannot resolve modules, confirm that the selected interpreter matches the one used to run the
-setup command, then reload the editor window. To add a missing extension or reduce indexing memory, edit the `extraPaths`
-array in the root `pyrightconfig.json`; remove simulator extension directories that the project does not use.
+setup command, then reload the editor window. To add a missing import path, edit the `extraPaths`
+array in the root `pyrightconfig.json`.

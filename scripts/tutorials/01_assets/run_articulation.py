@@ -16,7 +16,6 @@
 
 
 import argparse
-from types import SimpleNamespace
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -28,7 +27,6 @@ from isaaclab.utils import clone, instantiate
 parser = argparse.ArgumentParser(description="Tutorial on spawning and interacting with an articulation.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
 
@@ -132,7 +130,7 @@ def main():
     # Launch the simulator runtime that the configuration needs
     scene_cfg = InteractiveSceneCfg(num_envs=1, env_spacing=0.0)
     scene_cfg.world = AssetBaseCfg(prim_path="/World")
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = SimulationContext(sim_cfg)
         # Set main camera

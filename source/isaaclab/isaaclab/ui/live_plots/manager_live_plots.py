@@ -28,7 +28,7 @@ class ManagerLivePlots:
 
     This class is backend-agnostic: it calls
     :meth:`~isaaclab.managers.ManagerBase.get_active_iterable_terms` each step and returns the
-    results as plain Python lists of floats.  Visualizer backends (Newton, Rerun, Viser, Kit) use
+    results as plain Python lists of floats.  Visualizer backends (Newton, Rerun, Viser) use
     the collected data through their own rendering APIs.
 
     Example usage by a backend::

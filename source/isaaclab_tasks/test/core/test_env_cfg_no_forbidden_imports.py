@@ -178,7 +178,7 @@ def test_registered_defaults_resolve_without_kit():
             try:
                 cfg = parse_env_cfg(task)
                 cfg.validate()
-                validate_launch(cfg, {"visualizer": "none"})
+                validate_launch(cfg, {"visualizer": []})
             except ImportError as exc:
                 missing = exc.__cause__
                 if sys.platform == "linux" or not isinstance(missing, ModuleNotFoundError):
