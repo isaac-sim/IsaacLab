@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import MISSING, asdict, field
 from dataclasses import dataclass as plain_dataclass
 from functools import wraps
@@ -20,7 +20,7 @@ import pytest
 import torch
 
 from isaaclab.utils import clone, configclass, instantiate, replace, to_dict, update_from_dict, validate
-from isaaclab.utils.configclass import ConfigGraph
+from isaaclab.utils.configclass import ConfigGraph, walk_config
 from isaaclab.utils.io import dump_yaml, load_yaml
 from isaaclab.utils.string import ResolvableString
 
@@ -1249,6 +1249,43 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
         validate(cfg)
     assert "node.children.left[1]" in str(error.value)
     assert "node.children.right[1]" not in str(error.value)
+
+
+def test_walk_config_traverses_registered_mapping_with_dynamic_items():
+    class VirtualMapping:
+        def __init__(self, values):
+            self._values = values
+
+        def __getitem__(self, key):
+            return self._values[key]
+
+        def __iter__(self):
+            return iter(self._values)
+
+        def __len__(self):
+            return len(self._values)
+
+        def __getattr__(self, name):
+            return getattr(self._values, name)
+
+    Mapping.register(VirtualMapping)
+    cfg = VirtualMapping({"child": 3})
+
+    assert list(walk_config(cfg)) == [("child", 3), ("", cfg)]
+
+
+def test_walk_config_ignores_items_property_on_non_mapping():
+    class Config:
+        child = 0
+
+        @property
+        def items(self):
+            raise AssertionError("Config traversal must not evaluate this property")
+
+    cfg = Config()
+    cfg.child = 3
+
+    assert list(walk_config(cfg)) == [("child", 3), ("", cfg)]
 
 
 def test_config_graph_preserves_aliases_and_cycles_across_selections():
