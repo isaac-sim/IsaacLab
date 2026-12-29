@@ -73,6 +73,13 @@ def _update_camera_rays(intrinsics: wp.array(dtype=wp.mat33f), rays: wp.array4d(
 
 
 @wp.kernel(enable_backward=False)
+def _select_worlds(mask: wp.array(dtype=wp.bool), world_indices: wp.array(dtype=wp.int32)):
+    """Select the masked worlds for rendering; the images of the others stay as they are."""
+    world = wp.tid()
+    world_indices[world] = world if mask[world] else SensorCamera.WorldRenderFlag.DISABLE_PRESERVE
+
+
+@wp.kernel(enable_backward=False)
 def _update_transforms(
     positions: wp.array(dtype=wp.vec3f),
     orientations: wp.array(dtype=wp.quatf),
@@ -127,6 +134,8 @@ class NewtonCameraRenderData:
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
+        self.world_mask: wp.array(dtype=wp.bool) = None
+        self.world_indices = wp.empty(self.view_count, dtype=wp.int32, device=self.device)
         self.outputs = NewtonCameraRenderData.CameraOutputs()
         self._depth_dests: dict[str, wp.array] = {}
         self._seg_dests: dict[str, tuple[wp.array, NewtonSegmentationMapping]] = {}
@@ -437,6 +446,14 @@ class NewtonWarpRenderer(BaseRenderer):
         """Store output buffers. See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.set_outputs`."""
         get_camera_capture_data(self._camera_render_data, render_data).set_outputs(output_data)
 
+    def set_world_mask(self, render_data: str, mask: wp.array | None) -> None:
+        """Render only the masked worlds of a camera from now on, keeping the images of the others, or all for None.
+
+        A camera whose renders the renderer captures must keep its mask: to change it, set
+        :attr:`NewtonWarpRendererCfg.use_cuda_graph` to False.
+        """
+        get_camera_capture_data(self._camera_render_data, render_data).world_mask = mask
+
     def update_transforms(self) -> None:
         """No-op: the shared sensor pipeline refreshes transforms immediately before rendering."""
         pass
@@ -507,6 +524,16 @@ class NewtonWarpRenderer(BaseRenderer):
         clip_depth = self.cfg.depth_clipping_behavior == "max" and sensor_data.far_clip is not None
         # Without planar depth, clearing ray depth to the far clip replaces the clipping pass.
         clear_depth = {"clear_depth": sensor_data.far_clip} if clip_depth and not plane_depth else {}
+        world_indices = None
+        if sensor_data.world_mask is not None:
+            world_indices = sensor_data.world_indices
+            wp.launch(
+                _select_worlds,
+                len(world_indices),
+                inputs=[sensor_data.world_mask],
+                outputs=[world_indices],
+                device=world_indices.device,
+            )
         self.newton_sensor.update(
             self.backend.state_0,
             sensor_data.camera_transforms,
@@ -518,6 +545,7 @@ class NewtonWarpRenderer(BaseRenderer):
             forward_depth_image=outputs.forward_depth_image,
             normal_image=outputs.normals_image,
             shape_index_image=outputs.shape_index_image,
+            world_indices=world_indices,
             clear_data=SensorCamera.ClearData(clear_color=sensor_data.clear_color, **clear_depth),
             render_config=sensor_data.render_config,
         )

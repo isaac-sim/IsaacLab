@@ -1432,7 +1432,7 @@ def test_physics_that_cannot_capture_its_step_steps_between_the_graphs(monkeypat
         capture = manager.capture
         monkeypatch.setattr(manager, "supports_step_capture", lambda: False)
         monkeypatch.setattr(manager, "capture", lambda fn: captures.append(fn) or capture(fn))
-        env._work = env._step_work()
+        env._work = [env._step_work(phase=0)]
         env.reset()
         actions = torch.ones(NUM_ENVS, 1, device=env.device)
         joint_pos = env.scene["robot"].data.joint_pos.torch

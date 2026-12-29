@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import functools
 import itertools
-from collections.abc import Callable, Collection, Sequence
+import logging
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 import torch
@@ -24,6 +25,10 @@ from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental.mdp2 import EntitySchema, FieldSchema, FieldSelector, SceneSchema
 from isaaclab_experimental.mdp2.capture import torch_in_warp_capture
+
+from .mdp2_schedule import MAX_PHASES, SensorSchedule, interval_steps, num_phases
+
+logger = logging.getLogger(__name__)
 
 
 class InteractiveSceneData:
@@ -66,7 +71,7 @@ class InteractiveSceneData:
 
     Cameras provide each of their data types, such as ``rgb`` (``uint8``) or ``depth`` [m], per world, pixel row,
     pixel column, and channel, with the dimensions ``height``, ``width``, and ``<data type>_channels``. The
-    environment renders them once per control step, after the physics. Their fields are read-only.
+    environment renders them at the end of control steps, after the physics. Their fields are read-only.
 
     Events and actions write fields in place, and :meth:`commit` passes the writes to the joint and root state of the
     masked worlds to the simulation through the asset's ``write_*_to_sim_mask`` methods, which take the asset's own
@@ -76,7 +81,14 @@ class InteractiveSceneData:
     the first masked world. Derived and sensor fields are read-only.
     """
 
-    def __init__(self, scene: InteractiveScene, sim: SimulationContext, step_dt: float, physics_steps: int = 1) -> None:
+    def __init__(
+        self,
+        scene: InteractiveScene,
+        sim: SimulationContext,
+        step_dt: float,
+        physics_steps: int = 1,
+        camera_periods: Mapping[str, float] | None = None,
+    ) -> None:
         self.scene = scene
         self.sim = sim
         self.step_dt = step_dt
@@ -102,6 +114,28 @@ class InteractiveSceneData:
         sensors = [sensor for sensor in scene.sensors.values() if not isinstance(sensor, Camera)]
         self._batched_sensors = [sensor for sensor in sensors if sensor.supports_batch_update]
         self._sensors = [sensor for sensor in sensors if not sensor.supports_batch_update]
+        # Sensors with a longer update period than a physics step refresh by a schedule that the captured steps hold.
+        # The environment renders cameras, so theirs count in control steps.
+        intervals = {
+            name: physics_steps * interval_steps(period, step_dt) for name, period in (camera_periods or {}).items()
+        }
+        self._scheduled_sensors: dict[str, SensorBase] = {}
+        for name, sensor in scene.sensors.items():
+            interval = interval_steps(sensor.cfg.update_period, step_dt / physics_steps)
+            # Sensors with an update of their own, such as contact sensors, work at every physics step.
+            if isinstance(sensor, Camera) or type(sensor).update is not SensorBase.update or interval == 1:
+                continue
+            if num_phases(physics_steps, [*intervals.values(), interval]) > MAX_PHASES:
+                # Too many graphs: the sensor keeps the clocks of its own, and launches at every physics step.
+                logger.warning(
+                    "The update period of sensor '%s' has no small common multiple with the control step and the other"
+                    " sensors, so it launches at every physics step and refreshes the worlds that are due.",
+                    name,
+                )
+                continue
+            intervals[name] = interval
+            self._scheduled_sensors[name] = sensor
+        self.schedule = SensorSchedule(physics_steps, intervals)
         self._updated_assets = [
             asset
             for assets in (
@@ -277,7 +311,8 @@ class InteractiveSceneData:
                 continue
             if sensor.cfg.update_period > 0.0:
                 raise ValueError(
-                    f"MDP2 renders cameras once per control step, so camera '{name}' must have an update_period of 0."
+                    f"The environment decides when camera '{name}' renders, so its sensor must have an update_period of"
+                    " 0; pass the period in camera_periods."
                 )
             # Data types have their own number of channels, such as rgb_channels.
             views = dict(sensor.data.output)
@@ -392,27 +427,46 @@ class InteractiveSceneData:
         histories, before reset events write their state."""
         self.scene.reset(env_mask=mask)
 
-    def simulate(self, before_physics: Callable[[], None] | None = None) -> None:
+    def simulate(self, before_physics: Callable[[], None] | None = None, phase: int | None = None) -> None:
         """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
         such as applying actions, write the asset data to the simulation, step the physics, and refresh the assets,
-        the sensors other than cameras, and the bound views. Safe to capture where the physics is."""
-        for _ in range(self.physics_steps):
+        the sensors other than cameras, and the bound views. Safe to capture where the physics is.
+
+        With a ``phase`` of the :attr:`schedule`, the sensors refresh when it says; without, by their own clocks."""
+        for substep in range(self.physics_steps):
             if before_physics is not None:
                 before_physics()
             self.scene.write_data_to_sim()
             self.sim.step(visualize=False)
-            self.update(self.step_dt / self.physics_steps)
+            self.update(self.step_dt / self.physics_steps, None if phase is None else (phase, substep))
             self.refresh()
 
-    def update(self, dt: float) -> None:
+    def update(self, dt: float, at: tuple[int, int] | None = None) -> None:
         """Refresh the asset data and the sensors other than cameras after a physics step of ``dt``, as the scene
-        would. Renderers take the scene state when the cameras render."""
+        would. Renderers take the scene state when the cameras render. ``at`` is the phase and physics step of the
+        :attr:`schedule`, or None for the sensors' own clocks."""
         for asset in self._updated_assets:
             asset.update(dt)
-        if self._batched_sensors:
-            SensorBase.update_batch(self._batched_sensors, dt)
+        scheduled = {} if at is None else self._scheduled_sensors
+        batched = [sensor for sensor in self._batched_sensors if sensor not in scheduled.values()]
+        if batched:
+            SensorBase.update_batch(batched, dt)
         for sensor in self._sensors:
-            sensor.update(dt, force_recompute=True)
+            if sensor not in scheduled.values():
+                sensor.update(dt, force_recompute=True)
+        for name, sensor in scheduled.items():
+            self._update_scheduled(name, sensor, dt, *at)
+
+    def _update_scheduled(self, name: str, sensor: SensorBase, dt: float, phase: int, substep: int) -> None:
+        """Advance the clocks of a sensor, and launch its refresh only at the physics steps where it is due."""
+        sensor.update(dt)
+        if self.schedule.is_due(name, phase, substep):
+            sensor._invalidate_buffers()
+        elif substep < self.physics_steps - 1 or self.schedule.is_due_in(name, phase):
+            return
+        # In a control step without a refresh, only the worlds that started an episode since the last one are
+        # outdated: they refresh by its end, rather than hold the data of the episode before until the next refresh.
+        sensor._update_outdated_buffers()
 
     def refresh(self) -> None:
         """Refresh the bound views of assets that read their data from the simulation when it is read, after the
