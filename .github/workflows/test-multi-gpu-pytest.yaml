@@ -260,10 +260,12 @@ jobs:
         id: warp-cache
         uses: ./.github/actions/warp-cache
 
-      - name: Check shader cache compatibility
-        run: |
-          nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv
-          bash .github/actions/ovrtx-shader-cache/key.sh
+      - name: Restore OVRTX shader cache
+        if: needs.changes.outputs.smoke == 'true'
+        id: shaders
+        uses: ./.github/actions/ovrtx-shader-cache
+        with:
+          mode: restore
 
       - name: Multi-GPU training smoke (kitless renderer)
         if: needs.changes.outputs.smoke == 'true'
@@ -276,6 +278,7 @@ jobs:
           container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_IMAGE_TAG }}
           pytest-options: -n 4 --durations=10
+          ovrtx-shader-cache-host-dir: ${{ steps.shaders.outputs.host-dir }}
           warp-cache-host-dir: ${{ steps.warp-cache.outputs.host-dir }}
           volume-mount-source: ${{ github.workspace }}
 

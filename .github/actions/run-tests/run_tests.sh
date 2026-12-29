@@ -246,8 +246,14 @@ run_tests() {
 
   if [ -n "$ovrtx_shader_cache_host_dir" ]; then
     mkdir -p "$ovrtx_shader_cache_host_dir"
-    docker_volume_args+=(-v "${ovrtx_shader_cache_host_dir}:/tmp/isaaclab-ovrtx-kitless-cache:rw")
-    docker_env_args+=(-e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-kitless-cache" -e OVRTX_CACHE_SEEDED)
+    local shaders=/tmp/isaaclab-ovrtx-kitless-cache
+    if [ "${OVRTX_CACHE_SEEDED:-}" = true ]; then
+      docker_volume_args+=(-v "${ovrtx_shader_cache_host_dir}:$shaders:ro")
+      docker_env_args+=(-e "OVRTX_SHADER_CACHE_SEED=$shaders")
+    else
+      docker_volume_args+=(-v "${ovrtx_shader_cache_host_dir}:$shaders:rw")
+      docker_env_args+=(-e "OVRTX_SHADER_CACHE_PATH=$shaders")
+    fi
   fi
 
   if [ -n "$wheelhouse_host_dir" ]; then
@@ -325,8 +331,11 @@ run_tests() {
       if [ -n \"\${WARP_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_warp_cache.py
       fi
-      if [ -n \"\${OVRTX_SHADER_CACHE_PATH:-}\" ]; then
-        uv run --no-sync isaaclab -p tools/verify_ovrtx_shader_cache.py
+      if [ -n \"\${OVRTX_SHADER_CACHE_SEED:-}\" ]; then
+        test -n \"\$(find \"\$OVRTX_SHADER_CACHE_SEED\" -type f -print -quit)\"
+      elif [ -n \"\${OVRTX_SHADER_CACHE_PATH:-}\" ]; then
+        probe=\$(mktemp \"\$OVRTX_SHADER_CACHE_PATH/.probe.XXXXXX\")
+        rm \"\$probe\"
       fi
       if [ -n \"\${TEST_WHEELHOUSE_PACKAGES:-}\" ]; then
         if [ ! -d \"\${TEST_WHEELHOUSE_PATH:-}\" ]; then

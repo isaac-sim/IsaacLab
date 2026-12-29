@@ -336,8 +336,9 @@ def test_module_importorskip_is_not_a_failure(monkeypatch, tmp_path: Path) -> No
     ("returncode", "kill_reason", "expected_result"),
     [(-11, "", "CRASHED"), (-9, "timeout", "TIMEOUT")],
 )
+@pytest.mark.parametrize("workers", [1, 2])
 def test_abnormal_termination_report_quotes_bounded_renderer_log(
-    monkeypatch, tmp_path: Path, caplog, returncode: int, kill_reason: str, expected_result: str
+    monkeypatch, tmp_path: Path, caplog, returncode: int, kill_reason: str, expected_result: str, workers: int
 ) -> None:
     """A process that dies or hangs cannot replay its own renderer log, so the runner quotes it here.
 
@@ -358,9 +359,12 @@ def test_abnormal_termination_report_quotes_bounded_renderer_log(
 
     def _capture(cmd, timeout, env, *, startup_deadline, report_file, options):
         # Render verbosely, then die without writing a report.
-        (Path(env["TMPDIR"]) / "ovrtx_renderer.log").write_text(
-            "head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8"
-        )
+        directories = [arg.split("TMPDIR=")[1] for arg in cmd if "TMPDIR=" in arg] or [env["TMPDIR"]]
+        assert len(set(directories)) == workers
+        for directory in directories:
+            (Path(directory) / "ovrtx_renderer.log").write_text(
+                "head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8"
+            )
         report_paths.append(Path(report_file))
         return returncode, b"", b"", kill_reason, 12.0, ""
 
@@ -377,7 +381,7 @@ def test_abnormal_termination_report_quotes_bounded_renderer_log(
         env={},
         inject_shard_select=False,
         pytest_targets=[str(test_file)],
-        capture=orchestrator._CaptureOptions(),
+        capture=orchestrator._CaptureOptions(workers=workers),
     )
 
     with caplog.at_level("INFO"):
@@ -388,7 +392,7 @@ def test_abnormal_termination_report_quotes_bounded_renderer_log(
     assert was_failure
     details = report_paths[0].read_text(encoding="utf-8")
     assert "OVRTX renderer log" in details
-    assert f"last {orchestrator.ovrtx_log.LOG_LIMIT_BYTES} bytes follow" in details
+    assert details.count(f"last {orchestrator.ovrtx_log.LOG_LIMIT_BYTES // workers} bytes follow") == workers
     assert "tail-line" in details
     assert "head-line" not in details
     assert "OVRTX renderer log" not in caplog.text

@@ -8,7 +8,6 @@ import logging
 import os
 import re
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -87,9 +86,6 @@ Under ``tests/`` alongside the JUnit reports and the renderer logs, because that
 job artifact. The reports carry the dump too, but ``_get_diagnostics`` truncates them to 10 000 characters
 and a multi-threaded simulation process can exceed that; this is the whole dump.
 """
-
-TIMEOUT_RETRIES = 0
-"""Number of times to retry a test that reaches its hard timeout before giving up."""
 
 OUTPUT_BUDGET_BYTES = 5 * 1024 * 1024
 """Output above which a passing test file fails.
@@ -622,28 +618,52 @@ def _create_error_report(prefix, file_name, message, details):
 
 
 def _make_crash_pass_result(
+    ctx,
     journal_file,
-    prefix,
-    pass_file_label,
-    message,
-    details,
     report_file,
-    result,
+    log_paths,
+    returncode,
+    kill_reason,
+    stdout_data,
+    stderr_data,
     wall_time,
-    log_path,
-    fallback_time_elapsed=0.0,
+    pre_kill_diag,
 ):
-    """Persist and return the pass result for a run that produced no JUnit report.
+    """Recover the run from its journal, or record one error if pytest died before collection."""
+    pass_file_label = ctx.file_name
+    prefix, result = "crash", "CRASHED"
+    if kill_reason == "startup_hang":
+        prefix, result = "startup_hang", "STARTUP_HANG"
+        message = f"Startup hang after {ctx.startup_deadline}s (retried {STARTUP_HANG_RETRIES} time(s))"
+    elif kill_reason == "timeout":
+        prefix, result = "timeout", "TIMEOUT"
+        message = f"Timeout after {wall_time:.1f} seconds (file budget {ctx.timeout}s)"
+    elif kill_reason:
+        message = f"Process killed ({kill_reason}) before it produced a report"
+    elif returncode < 0:
+        message = _signal_description(-returncode)
+    else:
+        message = f"Process exited with code {returncode} but produced no report"
 
-    Prefers a report rebuilt from the crash journal so the real per-test verdicts survive, and
-    falls back to the single-entry :func:`_create_error_report` only when the run died before
-    journaling anything (a true startup hang, or an old image without the journaling conftest).
-    """
-    details += ovrtx_log.format_log_section(log_path, pass_file_label)
+    diag = _get_diagnostics(pre_kill_diag)
+    logger.warning(f"⚠️  {ctx.test_file}: {message}")
+    logger.info(diag)
+    details = f"{message}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
+    for stream, data in (("STDOUT", stdout_data), ("STDERR", stderr_data)):
+        if data:
+            details += f"=== {stream} (last 5000 chars) ===\n{data.decode('utf-8', errors='replace')[-5000:]}\n"
+    for label, path in log_paths.items():
+        details += ovrtx_log.format_log_section(path, label, limit=ovrtx_log.LOG_LIMIT_BYTES // len(log_paths))
     rebuilt = create_crash_report(journal_file, os.path.splitext(pass_file_label)[0], message, details)
     if rebuilt is None:
         report = _create_error_report(prefix, pass_file_label, message, details)
-        counters = {"errors": 1, "failures": 0, "skipped": 0, "tests": 1, "time_elapsed": fallback_time_elapsed}
+        counters = {
+            "errors": 1,
+            "failures": 0,
+            "skipped": 0,
+            "tests": 1,
+            "time_elapsed": ctx.timeout if result == "TIMEOUT" else 0.0,
+        }
         culprit = None
         logger.warning(f"🔎 {pass_file_label}: no crash journal, reporting a single {prefix} entry")
     else:
@@ -659,8 +679,9 @@ def _make_crash_pass_result(
     # test alone, as the fixture names its own, so the two sit together. Saved whole because the per-test
     # offsets went with the process, and suppressed because a report matters more than an artifact.
     blamed = culprit.rpartition("::")[2] if culprit else pass_file_label
-    with contextlib.suppress(OSError):
-        ovrtx_log.save_output(log_path, os.path.abspath(OVRTX_LOG_DIR), blamed)
+    for label, path in log_paths.items():
+        with contextlib.suppress(OSError):
+            ovrtx_log.save_output(path, os.path.abspath(OVRTX_LOG_DIR), blamed if len(log_paths) == 1 else label)
 
     report.write(report_file)
     return (
@@ -675,61 +696,6 @@ def _make_crash_pass_result(
             "wall_time": wall_time,
         },
         True,
-    )
-
-
-def _make_missing_report_result(
-    *,
-    journal_file,
-    log_path,
-    prefix,
-    pass_file_label,
-    log_label,
-    report_file,
-    returncode,
-    kill_reason,
-    stdout_data,
-    stderr_data,
-    wall_time,
-    pre_kill_diag="",
-):
-    """Build the ``CRASHED`` pass result for a run that exited without writing a JUnit report.
-
-    Shared by the initial invocation and the fresh-process retries: a retry that dies before
-    ``pytest_sessionfinish`` has no report of its own, and reusing the previous attempt's results
-    would report the run as merely failed and lose the test that took the process down.
-
-    ``pre_kill_diag`` carries the hang stack dump when the process was killed rather than crashed,
-    which is the case for a fresh-process retry that hung instead of dying.
-    """
-    if kill_reason:
-        reason = f"Process killed ({kill_reason}) before it produced a report"
-    elif returncode < 0:
-        reason = _signal_description(-returncode)
-    else:
-        reason = f"Process exited with code {returncode} but produced no report"
-    diag = _get_diagnostics(pre_kill_diag)
-    logger.warning(f"⚠️  {log_label}: {reason}")
-    logger.info(diag)
-
-    details = f"{reason}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
-    if stdout_data:
-        details += "=== STDOUT (last 2000 chars) ===\n"
-        details += stdout_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-    if stderr_data:
-        details += "=== STDERR (last 2000 chars) ===\n"
-        details += stderr_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-
-    return _make_crash_pass_result(
-        journal_file,
-        prefix,
-        pass_file_label,
-        reason,
-        details,
-        report_file,
-        "CRASHED",
-        wall_time,
-        log_path,
     )
 
 
@@ -1023,18 +989,6 @@ def _make_failed_pass_result(
     )
 
 
-def _xdist_args(workers: int, cache: str | None, temp_dir: str) -> list[str]:
-    """Give each worker its own writable copy of the restored NVIDIA shader cache."""
-    if not cache:
-        return ["-n", str(workers)]
-    args = ["--dist", "load", "--maxschedchunk=1"]
-    for worker in range(workers):
-        directory = os.path.join(temp_dir, f"worker-{worker}")
-        private = shutil.copytree(cache, os.path.join(directory, "shaders"))
-        args += ["--tx", f"popen//env:TMPDIR={directory}//env:OVRTX_SHADER_CACHE_PATH={private}"]
-    return args
-
-
 def _run_one_pass(
     ctx: _PassContext,
     k_expr: str | None,
@@ -1058,7 +1012,8 @@ def _run_one_pass(
               the ``failed_tests`` list.
     """
     pass_file_label = ctx.file_name
-    log_path = os.path.join(temp_dir, os.path.basename(ovrtx_log.LOG_PATH))
+    log_name = os.path.basename(ovrtx_log.LOG_PATH)
+    log_paths = {pass_file_label: os.path.join(temp_dir, log_name)}
     # Slug the full test path (not just the basename) into the report filename so
     # two concurrent shards running same-basename files (e.g.
     # ``isaaclab_newton/.../test_articulation.py`` vs
@@ -1119,21 +1074,25 @@ def _run_one_pass(
     if ctx.ci_marker:
         cmd += ["-m", ctx.ci_marker]
     if ctx.capture.workers > 1:
-        cmd += _xdist_args(ctx.capture.workers, pass_env.get("OVRTX_SHADER_CACHE_PATH"), temp_dir)
+        # Each worker owns its renderer log from the first import, including during collection.
+        cmd += ["--dist", "load", "--maxschedchunk=1"]
+        log_paths = {}
+        for i in range(ctx.capture.workers):
+            directory = tempfile.mkdtemp(dir=temp_dir)
+            log_paths[f"{pass_file_label}-gw{i}"] = os.path.join(directory, log_name)
+            cmd += ["--tx", f"popen//env:TMPDIR={directory}"]
     if k_expr is not None:
         cmd += ["-k", k_expr]
     cmd += ctx.pytest_targets
 
-    # -- Run with retry on startup hang or hard timeout -----------------
+    # Only startup hangs are safe to retry. A hard timeout is a test failure.
     returncode, stdout_data, stderr_data, kill_reason = -1, b"", b"", ""
     wall_time, pre_kill_diag = 0.0, ""
     total_wall_time = 0.0
-    startup_hang_attempts = 0
-    timeout_attempts = 0
-    while True:
+    for attempt in range(STARTUP_HANG_RETRIES + 1):
         # Clear the renderer log too: read after the subprocess dies, it is the only renderer output a
         # crash, hang, or timeout reports, and a leftover would be attributed to the wrong run.
-        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, log_path):
+        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, *log_paths.values()):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(stale_file)
 
@@ -1154,117 +1113,29 @@ def _run_one_pass(
                 captured_data = file.read()
             os.remove(captured_output_file)
 
-        has_report = os.path.exists(report_file)
-
-        if kill_reason == "startup_hang" and startup_hang_attempts < STARTUP_HANG_RETRIES:
-            startup_hang_attempts += 1
-            logger.warning(
-                f"⚠️  {ctx.test_file}: startup hang detected after {ctx.startup_deadline}s"
-                f" (attempt {startup_hang_attempts}/{STARTUP_HANG_RETRIES + 1}), retrying..."
-            )
-            if stderr_data:
-                logger.info(
-                    f"=== STDERR (last 5000 chars) ===\n{stderr_data.decode('utf-8', errors='replace')[-5000:]}"
-                )
-            diag = pre_kill_diag or _capture_system_diagnostics()
-            if len(diag) > 10000:
-                diag = diag[:10000] + "\n... (truncated)"
-            logger.info(diag)
-            continue
-
-        if kill_reason == "timeout" and not has_report and timeout_attempts < TIMEOUT_RETRIES:
-            timeout_attempts += 1
-            logger.warning(
-                f"⚠️  {ctx.test_file}: timeout detected after {ctx.timeout}s"
-                f" (attempt {timeout_attempts}/{TIMEOUT_RETRIES + 1}), retrying..."
-            )
-            if stdout_data:
-                logger.info(
-                    f"=== STDOUT (last 5000 chars) ===\n{stdout_data.decode('utf-8', errors='replace')[-5000:]}"
-                )
-            if stderr_data:
-                logger.info(
-                    f"=== STDERR (last 5000 chars) ===\n{stderr_data.decode('utf-8', errors='replace')[-5000:]}"
-                )
-            diag = pre_kill_diag or _capture_system_diagnostics()
-            if len(diag) > 10000:
-                diag = diag[:10000] + "\n... (truncated)"
-            logger.info(diag)
-            continue
-        break
+        if kill_reason != "startup_hang" or attempt == STARTUP_HANG_RETRIES:
+            break
+        logger.warning(
+            f"⚠️  {ctx.test_file}: startup hang detected after {ctx.startup_deadline}s"
+            f" (attempt {attempt + 1}/{STARTUP_HANG_RETRIES + 1}), retrying..."
+        )
+        if stderr_data:
+            logger.info(f"=== STDERR (last 5000 chars) ===\n{stderr_data.decode('utf-8', errors='replace')[-5000:]}")
+        logger.info(_get_diagnostics(pre_kill_diag))
 
     wall_time = total_wall_time
-
-    # -- Resolve result from kill_reason and report file ----------------
-    has_report = os.path.exists(report_file)
-
-    if kill_reason == "startup_hang":
-        diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"⚠️  {ctx.test_file}: startup hang after {STARTUP_HANG_RETRIES + 1} attempt(s)")
-        logger.info(diag)
-
-        msg = f"Startup hang after {ctx.startup_deadline}s (retried {STARTUP_HANG_RETRIES} time(s))"
-        details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
-        if stderr_data:
-            details += "=== STDERR (last 5000 chars) ===\n"
-            details += stderr_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-        if stdout_data:
-            details += "=== STDOUT (last 2000 chars) ===\n"
-            details += stdout_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-
+    if kill_reason == "startup_hang" or not os.path.exists(report_file):
         return _make_crash_pass_result(
+            ctx,
             journal_file,
-            "startup_hang",
-            pass_file_label,
-            msg,
-            details,
             report_file,
-            "STARTUP_HANG",
+            log_paths,
+            returncode,
+            kill_reason,
+            stdout_data,
+            stderr_data,
             wall_time,
-            log_path,
-        )
-
-    if kill_reason == "timeout" and not has_report:
-        diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"Test {ctx.test_file} timed out after {wall_time:.1f} seconds...")
-        logger.info(diag)
-
-        msg = f"Timeout after {wall_time:.1f} seconds (file budget {ctx.timeout}s; retried {timeout_attempts} time(s))"
-        details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
-        if stdout_data:
-            details += "=== STDOUT (last 5000 chars) ===\n"
-            details += stdout_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-        if stderr_data:
-            details += "=== STDERR (last 5000 chars) ===\n"
-            details += stderr_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-
-        return _make_crash_pass_result(
-            journal_file,
-            "timeout",
-            pass_file_label,
-            msg,
-            details,
-            report_file,
-            "TIMEOUT",
-            wall_time,
-            log_path,
-            fallback_time_elapsed=ctx.timeout,
-        )
-
-    if not has_report:
-        return _make_missing_report_result(
-            journal_file=journal_file,
-            log_path=log_path,
-            prefix="crash",
-            pass_file_label=pass_file_label,
-            log_label=ctx.test_file,
-            report_file=report_file,
-            returncode=returncode,
-            kill_reason=kill_reason,
-            stdout_data=stdout_data,
-            stderr_data=stderr_data,
-            wall_time=wall_time,
-            pre_kill_diag=pre_kill_diag,
+            pre_kill_diag,
         )
 
     # -- Report file exists: parse actual test results -----------------
@@ -1433,9 +1304,9 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
 
     max_slots = _test_jobs()
     queue_path = os.environ.get("ISAACLAB_TEST_QUEUE", "")
-    seed = os.environ.get("OVRTX_SHADER_CACHE_PATH") if max_slots > 1 and os.getenv("OVRTX_CACHE_SEEDED") else None
+    shared_cache = not os.getenv("OVRTX_SHADER_CACHE_SEED")
     paths = _queued_files(queue_path) if queue_path else test_files
-    jobs = (_test_file_job(path, max_slots, shared_cache=not seed) for path in paths)
+    jobs = (_test_file_job(path, max_slots, shared_cache=shared_cache) for path in paths)
     if not queue_path:
         # Start wide jobs and the serialized renderer queue early. Other files fill the remaining slots.
         jobs = sorted(jobs, key=lambda job: (-job.slots, not job.renders))
@@ -1443,13 +1314,6 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 
     def run(job: TestFileJob, context: JobContext) -> _FileResult:
-        # Keep one writable shader cache per executor thread across successive pytest processes.
-        workers = min(_pytest_workers(os.path.basename(job.path)), max_slots)
-        cache = None
-        if seed and workers == 1:
-            cache = os.path.join(directory, str(threading.get_ident()))
-            if not os.path.isdir(cache):
-                shutil.copytree(seed, cache)
         result = _run_test_file(
             job,
             context,
@@ -1457,8 +1321,7 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
             ci_marker=ci_marker,
             pytest_targets=test_node_ids_by_file.get(os.path.normpath(job.path), [str(job.path)]),
             global_k_expr=global_k_expr,
-            workers=workers,
-            shader_cache=cache,
+            workers=min(_pytest_workers(os.path.basename(job.path)), max_slots),
             echo=max_slots == 1,
         )
         # When running under the directory-based work queue (option 2), move the
@@ -1470,8 +1333,7 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
             _mark_queued_file_done(queue_path, job.path)
         return result
 
-    with tempfile.TemporaryDirectory() as directory:
-        results = run_test_files(jobs, run, max_slots=max_slots)
+    results = run_test_files(jobs, run, max_slots=max_slots)
 
     logger.info("~~~~~~~~~~~~ Finished running all tests")
 
@@ -1490,7 +1352,6 @@ def _run_test_file(
     pytest_targets: list[str],
     global_k_expr: str | None,
     workers: int,
-    shader_cache: str | None,
     echo: bool,
 ) -> _FileResult:
     """Run one test file in its own process and temporary directory."""
@@ -1499,8 +1360,6 @@ def _run_test_file(
     file_name = os.path.basename(test_file)
     env = os.environ.copy()
     env["PYTHONFAULTHANDLER"] = "1"
-    if shader_cache:
-        env["OVRTX_SHADER_CACHE_PATH"] = shader_cache
 
     # Multi-GPU lane only: make the device-selection plugin importable in this
     # per-file subprocess (injected via ``-p`` in _run_one_pass, not as a
@@ -1547,10 +1406,6 @@ def _run_test_file(
     # Every pytest process clears its renderer log, even when the file never renders.
     with tempfile.TemporaryDirectory() as temp_dir:
         report, status, failed = _run_one_pass(ctx, k_expr=global_k_expr, temp_dir=temp_dir)
-        if workers > 1 and (cache := env.get("OVRTX_SHADER_CACHE_PATH")):
-            for directory in [cache, *(os.path.join(temp_dir, f"worker-{i}", "shaders") for i in range(workers))]:
-                sizes = [f.stat().st_size for root, _, _ in os.walk(directory) for f in os.scandir(root) if f.is_file()]
-                logger.info(f"Shader probe {file_name} {os.path.basename(directory)}: {sorted(sizes)}")
     return _FileResult(report=report, status=status, failed=failed)
 
 
