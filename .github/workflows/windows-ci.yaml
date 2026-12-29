@@ -14,12 +14,10 @@ on:
     types: [opened, synchronize, reopened]
     branches:
       - main
-      - develop
       - 'release/**'
   push:
     branches:
       - main
-      - develop
       - 'release/**'
   workflow_dispatch:
 

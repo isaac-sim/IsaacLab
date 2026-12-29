@@ -29,7 +29,7 @@ Supported Workflows
 - **Direct RL environments:** Export RSL-RL policies after adding LEAPP annotations; see the
   :doc:`Direct workflow export guide <exporting_direct_workflow_policies_with_leapp>`.
   These policies are not supported by :class:`~envs.LeappDeploymentEnv`.
-- **Physics backends:** Export with Isaac Sim PhysX, Newton MJWarp, or OV PhysX, as supported
+- **Physics backends:** Export with Newton MJWarp or OV PhysX, as supported
   by your task. Use the same backend and configuration as training.
 
 .. toctree::

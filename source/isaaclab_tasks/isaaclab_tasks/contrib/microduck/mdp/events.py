@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.actuators import BamActuatorCfg
-from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
 from isaaclab.managers import SceneEntityCfg
 
 if TYPE_CHECKING:
@@ -36,6 +35,8 @@ def randomize_bam_friction(
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> None:
     """Sample one friction-budget multiplier per environment and broadcast it to all BAM servos."""
+    from isaaclab.actuators.newton import read_group_parameter, write_group_parameter
+
     asset: Articulation = env.scene[asset_cfg.name]
     if env_ids is None:
         env_ids = torch.arange(env.num_envs, device=env.device)
