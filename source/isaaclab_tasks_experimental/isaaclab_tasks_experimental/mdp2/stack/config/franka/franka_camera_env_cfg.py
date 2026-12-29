@@ -7,7 +7,7 @@
 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_ov.renderers import RtxMinimalShadingMode, RtxRenderMode
+from isaaclab_ov.renderers import RtxRenderMode, RtxRenderSettingsCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import AssetBaseCfg
@@ -56,10 +56,7 @@ class FrankaStackCameraSceneCfg(FrankaStackSceneCfg):
         height=IMAGE_SIZE,
         background_color=(0.0, 0.0, 0.0),
         exposure=ExposureCfg(mode="neutral"),
-        render_settings={
-            "omni:rtx:rendermode": ("Token", RtxRenderMode.MINIMAL.value),
-            "omni:rtx:minimal:mode": ("Int", int(RtxMinimalShadingMode.FULL_MDL)),
-        },
+        render_settings=RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL),
         renderer_cfg=MultiBackendRendererCfg(),
     )
 

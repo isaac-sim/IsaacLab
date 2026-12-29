@@ -77,7 +77,7 @@ def run(argv: list[str] | None = None, *, policy: PolicyName) -> None:
     env_cfg, _ = resolve_task_config(args_cli.task, "")
     apply_env_overrides(args_cli, env_cfg)
     pre_launch_video_config(env_cfg, args_cli)
-    # reject unsupported configurations before launching Kit or initializing a native physics backend
+    # reject unsupported configurations before initializing a native physics backend
     try:
         validate(env_cfg)
     except (TypeError, ValueError) as exc:

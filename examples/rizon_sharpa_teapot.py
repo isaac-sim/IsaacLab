@@ -11,7 +11,7 @@ coupling feeds water reaction forces back to the grasped teapot.
 .. code-block:: bash
 
     # Newton GL:
-    uv run isaaclab example rizon-sharpa-teapot
+    uv run isaaclab example rizon-sharpa-teapot --viz newton
 
 
 The pinned robot USD and textures are downloaded and verified on first use.

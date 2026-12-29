@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 import newton
 import warp as wp
 
-from isaaclab.renderers import BaseRenderer, RenderBufferKind, RenderBufferSpec
+from isaaclab.renderers import BaseRenderer, RenderBufferKind
 from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 from isaaclab.scene_data import REQUIRES_STAGE_AND_MODEL, SceneDataFormat
 from isaaclab.sensors import CameraCfg
@@ -336,11 +336,6 @@ class NewtonWarpRenderer(BaseRenderer):
     def visual_material_writer(self):
         """Return the shared Newton model color-writer factory."""
         return self.backend.create_visual_material_writer
-
-    def supported_output_types(self) -> dict[RenderBufferKind, RenderBufferSpec]:
-        """Publish the per-output layout this Newton backend writes.
-        See :meth:`~isaaclab.renderers.base_renderer.BaseRenderer.supported_output_types`."""
-        return self.cfg.supported_output_types()
 
     def prepare_stage(self, stage: Any, num_envs: int) -> None:
         """No-op: Newton renders its own model without a stage export.

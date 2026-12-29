@@ -213,15 +213,13 @@ def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(
         yield
 
     monkeypatch.setattr(record_demos, "resolve_task_config", resolve_traced)
-    monkeypatch.setattr(record_demos, "prepare_ovxr_launch", trace("ovxr-launch", record_demos.prepare_ovxr_launch))
+    monkeypatch.setattr(record_demos, "prepare_teleop_launch", trace("ovxr-launch", record_demos.prepare_teleop_launch))
     monkeypatch.setattr(isaaclab.app, "validate_launch", trace("validate_launch", isaaclab.app.validate_launch))
-    reject = trace("ovxr-conflicts", record_demos.reject_ovxr_runtime_conflicts)
-    monkeypatch.setattr(record_demos, "reject_ovxr_runtime_conflicts", reject)
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
     monkeypatch.setattr(record_demos, "record_demos", lambda cfg, *_args, **_kwargs: calls.append(("record", cfg)))
     record_demos.main()
 
-    assert calls[:-1] == ["ovxr-launch", "validate_launch", "ovxr-conflicts", "prepare_environment", "launch"]
+    assert calls[:-1] == ["ovxr-launch", "validate_launch", "prepare_environment", "launch"]
     cfg = calls[-1][1]
     assert cfg.events.randomize_joint_state.params["std"] == 0.0
 
@@ -330,7 +328,7 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
     assert not hasattr(cfg.observations.policy, "robot_pov_cam")
     [(xr_cfg, renderer_cfg)] = prepared
     assert xr_cfg.desktop_mirror is not None and xr_cfg.desktop_mirror.max_fps == 20.0
-    assert renderer_cfg.active_cuda_gpus == "1"
+    assert renderer_cfg.active_cuda_gpus == (1,)
     assert [(camera.name, camera.max_fps) for camera in xr_cfg.camera_feeds] == (
         [("robot_pov_cam", 15.0)] if pip_camera else []
     )

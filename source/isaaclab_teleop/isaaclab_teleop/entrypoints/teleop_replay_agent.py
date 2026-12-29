@@ -234,7 +234,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import gymnasium as gym
 import torch
 
-from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
@@ -252,9 +252,7 @@ from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..xr_cfg import remove_camera_configs
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
-    prepare_ovxr_launch,
-    reject_ovxr_runtime_conflicts,
-    resolve_ovxr_camera_feeds,
+    prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
@@ -1085,24 +1083,11 @@ def _prepare_env_cfg(
         )
     if hasattr(env_cfg.terminations, "time_out"):
         env_cfg.terminations.time_out = None
-    # Keep camera configs when external cameras are enabled (defaulted on) so the replay
-    # renders them for production parity; otherwise strip them for a lighter headless replay.
-    if args_cli.disable_external_cameras:
+    # OVXR selects its panels before removing unused cameras.
+    if not args_cli.ovxr and args_cli.disable_external_cameras:
         env_cfg = remove_camera_configs(env_cfg)
-    selected_cameras = ()
-    if args_cli.ovxr:
-        if args_cli.ovxr_camera_feed is not None:
-            from ..ovxr_renderer import OvxrRendererCfg
-
-            # Resolve the panels before launch preparation removes the other cameras, so that an
-            # invalid selection or task layout fails before launch.
-            selected_cameras = resolve_ovxr_camera_feeds(env_cfg, args_cli, OvxrRendererCfg())
-        env_cfg = prepare_ovxr_launch(env_cfg, num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs = validate_launch(env_cfg, vars(args_cli).copy())
-    if args_cli.ovxr:
-        reject_ovxr_runtime_conflicts(configs)
-    elif env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
+    selected_cameras = prepare_teleop_launch(env_cfg, args_cli, ovxr=args_cli.ovxr)
+    if not args_cli.ovxr and env_cfg.isaac_teleop is not None and env_cfg.isaac_teleop.target_frame_prim_path:
         raise ValueError(
             f"Task '{task}' sets isaac_teleop.target_frame_prim_path"
             f" ({env_cfg.isaac_teleop.target_frame_prim_path!r}), which only the OVXR session reads."
