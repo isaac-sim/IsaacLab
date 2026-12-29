@@ -11,6 +11,7 @@ import contextlib
 import logging
 import math
 import re
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cache, partial
@@ -45,6 +46,10 @@ if TYPE_CHECKING:
     from .newton_solver import NewtonSolver
 
 logger = logging.getLogger(__name__)
+
+CAPTURE_LOCK = threading.RLock()
+"""Held while :func:`capture_graph` records: Warp's current stream is that of the process, so what another thread
+launches meanwhile would join the graph. Threads that step beside one that builds a scene hold it while they launch."""
 
 SiteEntry = tuple[int, None] | tuple[None, list[list[int]]]
 """Resolved site: ``(global_shape_index, None)`` for a global site, or ``(None, per_world_indices)``."""
@@ -1049,7 +1054,7 @@ def capture_graph(device: wp.DeviceLike, fn: Callable[[], None]) -> wp.Graph:
     # Torch work that the caller runs on Warp's current stream moves with it, so the graph still records it.
     torch_follows = torch.cuda.current_stream(torch_device).cuda_stream == wp.get_stream(device).cuda_stream
     follow = torch.cuda.stream(torch_stream) if torch_follows else contextlib.nullcontext()
-    with wp.ScopedStream(stream), follow:
+    with CAPTURE_LOCK, wp.ScopedStream(stream), follow:
         with wp.ScopedCapture(stream=stream) as capture:
             fn()
     return capture.graph

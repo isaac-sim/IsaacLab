@@ -1,3 +1,2 @@
-* Added :meth:`MDP2Env.recompose` to replace a task, a Newton scene, or both at a control step or full reset.
-* Added :meth:`MDP2Env.prepare`, :meth:`MDP2Env.apply` and :meth:`MDP2Env.discard` for background preparation
-  of task and headless Newton scene edits while the active environment steps.
+* Added :meth:`MDP2Env.recompose` to switch a running environment to another config, such as with an object and a
+  reward added, at a control step or a full reset. A worker builds it while the environment steps.

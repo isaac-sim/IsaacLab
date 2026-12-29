@@ -778,7 +778,13 @@ class SimulationContext:
         raise KeyError(backend)
 
     def close(self, *, collect: bool = True) -> None:
-        """Release resources. Set collect to False to leave cyclic garbage to Python during a live swap."""
+        """Stop this simulation and clean up its resources; no simulation is current after the current one closes.
+
+        Close it on the thread where it is current: another thread keeps it as its current simulation.
+
+        Args:
+            collect: Whether to collect garbage. Otherwise Python does so later.
+        """
         _raise_teardown_errors(self._release(), collect=collect)
 
     @classmethod
@@ -895,7 +901,7 @@ class SimulationContext:
 
 
 def _raise_teardown_errors(teardown_errors: list[Exception], *, collect: bool = True) -> None:
-    """Collect garbage once a simulation released its resources, and raise the errors of its teardown."""
+    """Raise the errors of a simulation's teardown, after collecting garbage with ``collect``."""
     try:
         if collect:
             gc.collect()

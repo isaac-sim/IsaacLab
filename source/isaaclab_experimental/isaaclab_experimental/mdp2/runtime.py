@@ -186,19 +186,17 @@ _CARRIED = ("timer", "history", "on", "entered")
 
 
 def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, *, new_scene: bool = False) -> None:
-    """Carry the state of an MDP over to another built for the same worlds.
-
-    With a new scene, startup has already initialized the hooks. Keep their new caches, since the old ones may
-    reference assets that are about to close.
+    """Carry the state of an MDP over to another built for the same worlds, such as for an edited task.
 
     Every array of the MDP that both key alike and shape alike carries over: the state, timers, and histories of the
     uses that both have, the commands, quantities, and progress, the episode lengths, the last actions, and, with
     episode streams in both, the episode numbers. So do the random streams of the uses that both have, with their keys,
     and the values that both declare :class:`~.config.Tunable`, with those
-    waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's. The
-    host objects that the Python hooks of the uses that both have keep in their cache carry over too. The init hooks of
-    the uses that the previous MDP did not have, or whose hooks, params, bound fields, or worlds changed, run, as at
-    startup.
+    waiting for the next reset, as they may have been tuned; other reward weights and params are the new task's.
+
+    On the same scene, the host objects that the Python hooks of the uses that both have keep in their cache carry
+    over too, and the init hooks of the uses that the previous MDP did not have, or whose hooks, params, bound fields,
+    or worlds changed, run, as at startup. With ``new_scene``, neither happens: the new MDP ran its own startup.
     """
     for key, array in state.arrays.items():
         carried = (

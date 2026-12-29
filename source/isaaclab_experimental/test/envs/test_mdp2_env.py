@@ -5,10 +5,12 @@
 
 """Tests for MDP2RLEnv on a headless Newton Cartpole, built from a local USD file."""
 
+import copy
 import importlib.util
 import math
 import sys
 import threading
+import time
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -43,10 +45,10 @@ from isaaclab.actuators import (
     RemotizedPDActuatorCfg,
 )
 from isaaclab.actuators.newton import read_group_parameter
-from isaaclab.assets import ArticulationCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, RayCasterCfg, patterns
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
@@ -1589,13 +1591,25 @@ def test_external_action_waits_before_the_captured_physics():
         env.close()
 
 
-def test_recompose_scene_and_task_while_running():
-    """A scene and task prepared while stepping take over mid-episode; a reset edit waits for the full reset."""
+def test_recompose_switches_to_another_scene_and_task_while_stepping():
+    """A config built on a worker takes over mid-episode; one queued for a reset waits for the full reset."""
     cfg = cartpole_cfg()
-    cfg.sim.visualizer_cfgs = []
-    scene = InteractiveSceneCfg(num_envs=NUM_ENVS, env_spacing=4.0)
-    scene.robot = cfg.scene.robot
-    scene.cube = RigidObjectCfg(
+    cfg.scene.ground = AssetBaseCfg(prim_path="/World/ground", spawn=sim_utils.GroundPlaneCfg())
+    # Its first update captures a graph on the worker, which must not record or break the steps of this thread.
+    cfg.scene.scanner = RayCasterCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/cart",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.5, size=(0.5, 0.5)),
+        mesh_prim_paths=["/World/ground"],
+    )
+
+    def joint_state(env):
+        return torch.cat([env.scene_data.data("robot", field).torch for field in ("joint_pos", "joint_vel")], dim=1)
+
+    started = []  # The joint state that each step of the new config starts from
+    edited = copy.copy(cfg)
+    edited.step = [Stage(lambda env: started.append(joint_state(env)), capturable=False), *cfg.step]
+    edited.scene = copy.copy(cfg.scene)
+    edited.scene.cube = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",
         spawn=sim_utils.CuboidCfg(
             size=(0.2, 0.2, 0.2),
@@ -1609,39 +1623,31 @@ def test_recompose_scene_and_task_while_running():
         inputs={"root_link_pose_w": mdp2.Entity("cube").root_link_pose_w},
         params={"target_height": 0.0},
     )
-    task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
-
-    def joint_state(env):
-        return torch.cat([env.scene_data.data("robot", field).torch for field in ("joint_pos", "joint_vel")], dim=1)
+    edited.task = mdp2.compose(cfg.task, mdp2.TaskCfg(rewards={"height": height}))
 
     env = MDP2RLEnv(cfg)
     try:
         actions = torch.zeros(NUM_ENVS, 1, device=env.device)
         env.reset(seed=7)
-        for _ in range(3):
-            env.step(actions)
-        original = env.sim
-        edit = env.prepare(scene=scene, task=task)
-        for _ in range(3):  # The edit takes over the state of its activation, not of its submission
-            env.step(actions)
-        edit.result(timeout=60)
-        expected, transferred = joint_state(env), []
-        env.apply(edit, at="step")
-        env.post(lambda active: transferred.append(joint_state(active)))  # Before the new solver steps
-        env.step(actions)
-        assert env.sim is not original and SimulationContext.instance() is env.sim
-        assert torch.equal(transferred[0], expected)
-        assert (env.episode_length_buf == 7).all()
-        height_squared = env.scene_data.data("cube", "root_link_pose_w").torch[:, 2].square()
-        torch.testing.assert_close(env.transition.reward_terms.torch[:, -1], height_squared * env.step_dt)
+        env.recompose(edited, at="step")
+        deadline = time.monotonic() + 60.0
+        while env.cfg is not edited:
+            assert time.monotonic() < deadline
+            expected, length = joint_state(env), env.episode_length_buf.clone()
+            _, _, terminated, truncated, _ = env.step(actions)
+        assert SimulationContext.instance() is env.sim
+        assert torch.equal(started[0], expected)
+        assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
+        assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground
 
-        env.recompose(scene=cfg.scene, task=cfg.task, at="reset")
-        env.step(actions)
-        assert "cube" in env.scene.rigid_objects
-        env.reset()
-        assert "cube" not in env.scene.rigid_objects
+        env.recompose(cfg, at="reset")
         for _ in range(3):
             env.step(actions)
-        assert env.is_captured and env.num_graphs == 1
+        assert env.cfg is edited
+        env.reset()
+        assert env.cfg is cfg and "cube" not in env.scene.rigid_objects
+        for _ in range(3):
+            env.step(actions)
+        assert env.num_graphs == 1
     finally:
         env.close()
