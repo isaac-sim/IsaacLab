@@ -17,7 +17,8 @@ The following configurations are available:
 * :obj:`G1_CFG`: 29-DOF G1 humanoid robot without hands, recommended for new code
 * :obj:`G1_LEGACY_CFG`: Deprecated legacy G1 humanoid robot, removed in 3.2
 * :obj:`G1_MINIMAL_CFG`: G1 humanoid robot with minimal collision bodies
-* :obj:`G1_29DOF_CFG`: G1 humanoid robot configured for locomanipulation tasks
+* :obj:`G1_HIGH_PD_CFG`: 29-DOF G1 humanoid robot with hands and stiff arm PD control for locomanipulation tasks
+* :obj:`G1_29DOF_CFG`: Deprecated name of :obj:`G1_HIGH_PD_CFG`, removed in 3.2
 * :obj:`G1_INSPIRE_FTP_CFG`: G1 29DOF humanoid robot with Inspire 5-finger hand
 
 Migrate ``G1_LEGACY_CFG`` to ``G1_CFG``. The new asset has no fingers and different elbow, wrist and waist joints,
@@ -679,7 +680,7 @@ This configuration removes most collision meshes to speed up simulation.
 """
 
 
-G1_29DOF_CFG = ArticulationCfg(
+G1_HIGH_PD_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd",
         activate_contact_sensors=False,
@@ -846,11 +847,11 @@ Key features:
 
 Usage examples:
     # For fixed base scenarios (upper body manipulation only)
-    fixed_base_cfg = clone(G1_29DOF_CFG)
+    fixed_base_cfg = clone(G1_HIGH_PD_CFG)
     fixed_base_cfg.spawn.fix_root_link = True
 
     # For mobile scenarios (locomotion + manipulation)
-    mobile_cfg = clone(G1_29DOF_CFG)
+    mobile_cfg = clone(G1_HIGH_PD_CFG)
     mobile_cfg.spawn.fix_root_link = False
 """
 
@@ -861,8 +862,8 @@ The Inspire hand URDF is available at: https://github.com/unitreerobotics/xr_tel
 The merging code for the hand and robot can be found here: https://github.com/unitreerobotics/unitree_ros/blob/master/robots/g1_description/merge_g1_29dof_and_inspire_hand.ipynb,
 Necessary modifications should be made to ensure the correct parent–child relationship.
 """
-# Inherit PD settings from G1_29DOF_CFG, with minor adjustments for grasping task
-G1_INSPIRE_FTP_CFG = clone(G1_29DOF_CFG)
+# Inherit PD settings from G1_HIGH_PD_CFG, with minor adjustments for grasping task
+G1_INSPIRE_FTP_CFG = clone(G1_HIGH_PD_CFG)
 G1_INSPIRE_FTP_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof_inspire_hand.usd"
 G1_INSPIRE_FTP_CFG.spawn.activate_contact_sensors = True
 G1_INSPIRE_FTP_CFG.spawn.rigid_props.disable_gravity = True
@@ -1290,6 +1291,11 @@ G1_CONFIGS = {
         " groups, and self-collisions.",
         DeprecationWarning,
     ),
+    "G1_29DOF_CFG": (
+        G1_HIGH_PD_CFG,
+        "G1_29DOF_CFG is deprecated and will be removed in 3.2. Use G1_HIGH_PD_CFG, which is the same configuration.",
+        DeprecationWarning,
+    ),
 }
 
 # Without the plain names, access goes through ``__getattr__``, which warns.
@@ -1298,6 +1304,7 @@ del G1_CFG, G1_LEGACY_CFG
 if TYPE_CHECKING:
     G1_CFG: ArticulationCfg
     G1_LEGACY_CFG: ArticulationCfg
+    G1_29DOF_CFG: ArticulationCfg
 
 # Preserve wildcard imports from this module during the deprecation window.
 __all__ = [name for name in globals() if not name.startswith("_")] + list(G1_CONFIGS)

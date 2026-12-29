@@ -53,7 +53,7 @@ from isaaclab.utils.math import (
     subtract_frame_transforms,
 )
 
-from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_29DOF_CFG  # isort:skip
+from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_HIGH_PD_CFG  # isort:skip
 
 
 @pytest.fixture
@@ -630,7 +630,7 @@ class _FloatingBaseOscSceneCfg(InteractiveSceneCfg):
     """Minimal scene with a floating-base G1 humanoid."""
 
     terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane", debug_vis=False)
-    robot: ArticulationCfg = replace(G1_29DOF_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(G1_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
     def __post_init__(self):
         super().__post_init__()
@@ -742,7 +742,7 @@ def test_floating_base_osc_action_term_indexing():
         robot: Articulation = env.scene["robot"]
 
         # --- 1. Verify the robot is floating-base ---
-        assert not robot.is_fixed_base, "G1_29DOF_CFG must be floating-base for this test"
+        assert not robot.is_fixed_base, "G1_HIGH_PD_CFG must be floating-base for this test"
 
         # --- 2. Get the action term ---
         action_term = env.action_manager._terms["arm_action"]

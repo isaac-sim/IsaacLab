@@ -62,6 +62,7 @@ __all__ = [
     "G1_CFG",
     "G1_LEGACY_CFG",
     "G1_MINIMAL_CFG",
+    "G1_HIGH_PD_CFG",
     "G1_29DOF_CFG",
     "G1_INSPIRE_FTP_CFG",
     "UR10_CFG",
@@ -130,6 +131,7 @@ from .unitree import (
     G1_CFG,
     G1_LEGACY_CFG,
     G1_MINIMAL_CFG,
+    G1_HIGH_PD_CFG,
     G1_29DOF_CFG,
     G1_INSPIRE_FTP_CFG,
 )
