@@ -407,6 +407,8 @@ class ManagerBasedEnv:
 
         # update articulation kinematics
         self.sim.forward()
+        # express the reset commands in terms of the post-reset state
+        self._refresh_commands_after_reset(env_ids)
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -460,6 +462,8 @@ class ManagerBasedEnv:
 
         # update articulation kinematics
         self.sim.forward()
+        # express the reset commands in terms of the post-reset state
+        self._refresh_commands_after_reset(env_ids)
 
         # trigger recorder terms for post-reset calls
         self.recorder_manager.record_post_reset(env_ids)
@@ -571,6 +575,9 @@ class ManagerBasedEnv:
     """
     Helper functions.
     """
+
+    def _refresh_commands_after_reset(self, env_ids: torch.Tensor | slice):
+        """Refresh commands after an explicit reset. Base environments have no commands."""
 
     def _reset_idx(self, env_ids: torch.Tensor | slice):
         """Reset environments based on specified indices.

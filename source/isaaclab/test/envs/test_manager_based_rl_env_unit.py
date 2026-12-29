@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import gymnasium as gym
@@ -202,7 +203,11 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         env.action_manager = SimpleNamespace(process_action=lambda action: None, apply_action=lambda: None)
         env.termination_manager = SimpleNamespace(compute=lambda: done | timeout, terminated=done, time_outs=timeout)
         env.reward_manager = SimpleNamespace(compute=lambda **kwargs: reward)
-        env.command_manager = SimpleNamespace(compute=lambda **kwargs: None)
+        env.command_manager = SimpleNamespace(
+            compute=lambda **kwargs: None,
+            refresh=lambda env_ids: None,
+            preview_refresh=nullcontext,
+        )
     else:
         env._pre_physics_step = lambda actions: None
         env._apply_action = lambda: None

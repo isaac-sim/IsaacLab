@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
 import torch
@@ -142,6 +143,14 @@ class UniformPose2dCommand(CommandTerm):
         else:
             # random heading command
             self.heading_command_w[env_ids] = r.uniform_(*self.cfg.ranges.heading)
+
+    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        """Refresh the command from the current robot state without advancing time."""
+        self._refresh_buffers((self.pos_command_b, self.heading_command_b), env_ids)
+
+    def preview_refresh(self) -> AbstractContextManager[None]:
+        """Temporarily refresh the command for an observation."""
+        return self._preview_buffers((self.pos_command_b, self.heading_command_b))
 
     def _update_command(self):
         """Re-target the position command to the current root state."""

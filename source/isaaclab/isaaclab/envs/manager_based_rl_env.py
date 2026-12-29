@@ -241,7 +241,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1).int()
         if len(reset_env_ids) > 0:
             if self.cfg.compute_final_obs:
-                self.extras["final_obs"] = self.observation_manager.compute()
+                # match commands to the terminal state without changing the state seen by resets
+                with self.command_manager.preview_refresh():
+                    self.extras["final_obs"] = self.observation_manager.compute()
             self.recorder_manager.record_pre_reset(reset_env_ids)
             self._reset_idx(reset_env_ids)
             self.sim.forward()
@@ -350,6 +352,10 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # batch the spaces for vectorized environments
         self.observation_space = gym.vector.utils.batch_space(self.single_observation_space, self.num_envs)
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, self.num_envs)
+
+    def _refresh_commands_after_reset(self, env_ids: torch.Tensor | slice):
+        """Refresh the reset environments' commands without advancing their timers."""
+        self.command_manager.refresh(env_ids)
 
     def _reset_idx(self, env_ids: torch.Tensor | slice):
         """Reset environments based on specified indices.
