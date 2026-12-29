@@ -59,7 +59,7 @@ def rendering_domain() -> int:
 
 @cache
 def usd_population() -> ModuleType | SimpleNamespace:
-    """Load the selected USD population API on first use."""
+    """Expose blocking USD population calls, including the resolved handle when adding a reference."""
     version = installed_version("ovstage")
     if version is None or version.major < 1:
         import ovstage
@@ -75,15 +75,24 @@ def usd_population() -> ModuleType | SimpleNamespace:
     import ovstage_usd
     from ovstage_usd import population
 
+    def blocking(call):
+        # A stage must be populated before callers clone or seal it. Some 1.0
+        # builds return the value directly, others return a pending operation.
+        def run(*args, **kwargs):
+            result = call(*args, **kwargs)
+            return result.wait() if isinstance(result, population.Operation) else result
+
+        return run
+
     return SimpleNamespace(
         Desc=population.Desc,
         Selector=population.Selector,
         PrimPredicate=ovstage_usd.PrimPredicate,
         PropertyPredicate=ovstage_usd.PropertyPredicate,
         DEFAULT_TIME=population.DEFAULT_TIME,
-        open_usd_from_string=population.open_from_string,
-        open_usd_from_string_with_desc=population.open_from_string_with_desc,
-        add_usd_reference_from_string=population.add_reference_from_string,
-        remove_usd=population.remove_reference,
-        apply_usd_changes=population.apply_changes,
+        open_usd_from_string=blocking(population.open_from_string),
+        open_usd_from_string_with_desc=blocking(population.open_from_string_with_desc),
+        add_usd_reference_from_string=blocking(population.add_reference_from_string),
+        remove_usd=blocking(population.remove_reference),
+        apply_usd_changes=blocking(population.apply_changes),
     )

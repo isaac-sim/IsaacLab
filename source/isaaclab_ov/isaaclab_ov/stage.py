@@ -263,9 +263,9 @@ class OvstageBackend:
     def populate(self, usda: str, *, selectors: Sequence = ()) -> None:
         """Import the exported prototypes and apply the clone context's prepared operations.
 
-        Population commits ordinal 1. With early physics attachment, ordinal 2 is reserved for
-        deferred render copies after native physics cloning and binding acquisition. Otherwise,
-        consumers may author render products and poses starting at ordinal 2.
+        Population uses ordinal 1. With early physics attachment, ordinal 2 is reserved for
+        deferred render copies after native physics cloning and binding acquisition. On OVStage 1.0,
+        scene partitions use the next ordinal after the copies.
 
         Args:
             usda: USD scene containing the routed prototypes and their materials.
@@ -298,7 +298,8 @@ class OvstageBackend:
             self._commit_render_copies()
 
     def _commit_render_copies(self) -> None:
-        """Seal placement and visibility together, including copies deferred until physics is bound."""
+        """Finish placement and visibility before handing the scene to consumers."""
+        partitions = []
         for paths, attribute, tokens in self.clone_partitions:
             if not paths:
                 continue
@@ -306,12 +307,22 @@ class OvstageBackend:
             ids = np.zeros(len(paths), dtype=np.uint64)
             if self.cfg.isolate_environments:
                 ids[:] = [self.paths.intern_token(token).raw_id for token in tokens]
+            if not hasattr(self.stage, "write_attribute"):
+                partitions.append(
+                    ovstage.WriteItem(attribute, ids, targets=paths, semantic=ovstage.AttributeSemantic.TOKEN_ID)
+                )
+                continue
             with self.query(paths) as query:
                 self.stage.write_attribute(
                     query, attribute, ordinal=self.ordinal, tensors=ids, is_array=False,
                     semantic=ovstage.AttributeSemantic.TOKEN_ID,
                 ).wait()  # fmt: skip
         self.commit()
+        if partitions:
+            # A copied light can already carry its source's partition. OVStage 1.0
+            # requires a newer ordinal to replace that value.
+            self.stage.write_attributes(partitions, ordinal=self.ordinal)
+            self.commit()
 
     def complete_render_copies(self) -> None:
         """Seal render copies at ordinal 2 after physics cloning and binding acquisition.

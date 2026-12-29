@@ -405,6 +405,17 @@ def test_population_dispatch_preserves_requested_data_and_write_ordinal(monkeypa
         assert calls == [(native_stage, "#usda 1.0", 7, 1)]
 
 
+def test_population_failure_leaves_stage_uncommitted():
+    """Report a failed USD import before sealing an empty stage or trying to clone its contents."""
+    import ovstage
+    from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
+
+    with closing(OvstageBackend(OvstageBackendCfg(populate_physics=True))) as backend:
+        with pytest.raises(ovstage.OvstageError):
+            backend.populate('#usda 1.0\ndef Xform "World" {')
+        assert backend.ordinal == 0
+
+
 @pytest.mark.parametrize(
     "populate_physics, defer_render_copies",
     [(True, False), (True, True), (False, True)],
@@ -471,12 +482,12 @@ def test_population_respects_physics_config_and_preserves_clone_data(
                 with backend.stage.read_attributes(
                     query, [backend.paths.intern_token(attribute)], ovstage.OrdinalRange.snapshot(backend.ordinal - 1)
                 ) as result:
-                    group = result.fetch_next()
-                    if group is None:
+                    if not result:
                         return None
+                    (group,) = result
                     column = group.attributes[0]
                     assert column.tensor_count == 1, (path, attribute)
-                    return np.array(column.array(0)).reshape(-1)
+                    return column.borrow_array(0).flatten()
 
         partition = backend.paths.intern_token("env_1").raw_id
         assert read("/World/Copy", "primvars:omni:scenePartition").item() == partition
@@ -557,7 +568,7 @@ def test_population_places_populated_and_copied_environment_roots(
             placement[3, :3] = position
             with backend.query([path]) as query, backend.stage.read_attributes(query, [token], snapshot) as result:
                 (group,) = result
-                np.testing.assert_allclose(np.array(group.attributes[0].array(0)).reshape(-1), placement.reshape(-1))
+                np.testing.assert_allclose(group.attributes[0].borrow_array(0).reshape(-1), placement.reshape(-1))
 
 
 def test_ovphysx_cfg_does_not_register_unselected_backend_schemas(monkeypatch):

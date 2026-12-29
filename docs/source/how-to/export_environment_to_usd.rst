@@ -63,16 +63,19 @@ Each engine imports the file from its path:
          from ovphysx.population import physics_population_descs
          from ovphysx.samples.python_samples.schema_support import physx_schema_paths
 
+         path = "deployment.usda"
          ovstage_usd.register_schemas([*map(str, physx_schema_paths()), str(ovphysx.newton_schema_root())])
          physx = ovphysx.PhysX()
          stage = ovstage.Stage("export")
-         ovstage_usd.population.open_from_file_with_desc(
+         operation = ovstage_usd.population.open_from_file_with_desc(
              stage,
              path,
              ordinal=1,
              time=ovstage_usd.population.DEFAULT_TIME,
              descs=physics_population_descs(rendering=True),
          )
+         if operation is not None:
+             operation.wait()
          stage.advance_write_floor(ordinal=1)
          physx.attach_ovstage(stage, read_ordinal=1).wait()
 

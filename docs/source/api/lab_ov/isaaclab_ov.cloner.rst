@@ -128,6 +128,9 @@ Shared mode uses early physics attachment without an additional flag:
 
 CPU simulations populate all physics worlds before OVPhysX attachment and skip native physics cloning.
 Deferred render copies still populate any missing render-only prims at ordinal 2.
+On OVStage 1.0, environment and light partitions, when requested, are committed at the next
+rendering-only ordinal before ``PHYSICS_READY``. This lets a copied light replace the partition
+it inherited from its source.
 
 On borrowed/shared physics stages, OVPhysX directly prepares registered assets, contact sensors,
 and joint-wrench sensors after native warmup and before deferred render copies. This internal
@@ -143,7 +146,7 @@ so initialization and control writes cannot consume it.
 runs during initial warmup and rebuilds. Ordinary non-soft resets dispatch ``PHYSICS_READY`` again,
 allowing late-created consumers to initialize without replaying construction callbacks.
 
-Later physics edits consume their exact update ordinals and exclude the render-copy ordinal 2.
+Later physics edits consume their exact update ordinals and exclude render copies and partition writes.
 A failed render copy requires a stage rebuild before retry. A forced reset releases bindings before
 their native owners and rebuilds the attachment sequence.
 
