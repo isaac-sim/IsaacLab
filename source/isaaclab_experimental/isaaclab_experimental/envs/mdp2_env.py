@@ -109,7 +109,8 @@ class MDP2Env:
         self._pool = torch.cuda.MemPool() if self._capturable else None  # Torch memory that the graphs use
         self._external: list[mdp2.ExternalWorker] = []  # The workers of the task's external terms
         self._posted: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next step starts
-        self._build(cfg.task)
+        with use_stage(sim.stage):
+            self._build(cfg.task)
         self.video_recorders = [VideoRecorder(recorder, self) for recorder in cfg.video_recorders]
 
     def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
@@ -250,7 +251,8 @@ class MDP2Env:
             raise ValueError(
                 "With an episode budget, a new task starts a new evaluation: update it with truncate=True."
             )
-        self._build(task, previous=(self.mdp, self.state))
+        with use_stage(self.sim.stage):  # Terms read prims when they initialize
+            self._build(task, previous=(self.mdp, self.state))
         self.cfg.task = task
         self._bind()
         if truncate:
