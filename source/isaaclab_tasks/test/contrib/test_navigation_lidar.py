@@ -42,6 +42,7 @@ def test_navigation_play_uses_only_the_scan_and_the_full_course():
     ("field", "value", "message"),
     [
         ("output_frame_of_reference", "WORLD", "SENSOR"),
+        ("elements_coords_type", "SPHERICAL", "CARTESIAN"),
         ("tiled_subsampling", 2, "360"),
         pytest.param("azimuth_deg", list(reversed(range(360))), "azimuth", id="reversed-bearings"),
         ("instant_lidar", False, "instant_lidar"),
@@ -49,7 +50,7 @@ def test_navigation_play_uses_only_the_scan_and_the_full_course():
     ],
 )
 def test_incompatible_navigation_scan(field, value, message):
-    """Reject valid sensor configurations that would give the policy misaligned or stale ranges."""
+    """Reject valid sensor configurations outside the navigation task's scan requirements."""
     cfg = NavigationLidarEnvCfg()
     setattr(cfg.scene.lidar, field, value)
     with pytest.raises(ValueError, match=message):

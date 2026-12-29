@@ -326,6 +326,8 @@ class NavigationLidarEnvCfg(ManagerBasedRLEnvCfg):
         lidar = self.scene.lidar
         if lidar.output_frame_of_reference != "SENSOR":
             raise ValueError("Warehouse navigation requires lidar.output_frame_of_reference='SENSOR'.")
+        if lidar.elements_coords_type != "CARTESIAN":
+            raise ValueError("Warehouse navigation requires lidar.elements_coords_type='CARTESIAN'.")
         if (
             lidar.scan_type != "solidState"
             or lidar.max_returns != 1

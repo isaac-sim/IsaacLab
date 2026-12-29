@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -229,7 +230,7 @@ class ScanRanges(ManagerTermBase):
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRLEnv) -> None:
         super().__init__(cfg, env)
-        self._lidar = env.scene["lidar"]
+        self._lidar = weakref.proxy(env.scene["lidar"])
         self._refresh = False
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
