@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import inspect
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING
 
 import torch
@@ -149,9 +150,57 @@ class CommandTerm(ManagerTermBase):
         # update the command
         self._update_command()
 
+    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        """Refresh command values derived from the current simulation state.
+
+        Unlike :meth:`compute`, this method does not update metrics, advance resampling timers, or
+        resample commands. The default implementation leaves the command unchanged, since updating a
+        custom command may advance its internal state. Custom terms that cache state-dependent values
+        should override this method and :meth:`preview_refresh`.
+
+        Args:
+            env_ids: Environment indices to refresh. Defaults to None, which refreshes all environments.
+        """
+
+    @contextmanager
+    def preview_refresh(self) -> Iterator[None]:
+        """Temporarily refresh all commands for the current simulation state.
+
+        The previous command values are restored when the context exits. By default, the command
+        remains unchanged.
+
+        Yields:
+            None while the refreshed command values are available.
+        """
+        yield
+
     """
     Helper functions.
     """
+
+    def _refresh_buffers(
+        self, buffers: tuple[torch.Tensor, ...], env_ids: Sequence[int] | torch.Tensor | slice | None
+    ) -> None:
+        """Recompute idempotent command buffers while preserving environments that are not selected."""
+        if env_ids is None or env_ids == slice(None):
+            self._update_command()
+            return
+        previous = [buffer.clone() for buffer in buffers]
+        self._update_command()
+        for buffer, saved in zip(buffers, previous):
+            saved[env_ids] = buffer[env_ids]
+            buffer.copy_(saved)
+
+    @contextmanager
+    def _preview_buffers(self, buffers: tuple[torch.Tensor, ...]) -> Iterator[None]:
+        """Temporarily recompute idempotent command buffers."""
+        previous = [buffer.clone() for buffer in buffers]
+        try:
+            self._update_command()
+            yield
+        finally:
+            for buffer, saved in zip(buffers, previous):
+                buffer.copy_(saved)
 
     def _resample(self, env_ids: Sequence[int] | slice):
         """Resample the command.
@@ -351,6 +400,27 @@ class CommandManager(ManagerBase):
         for term in self._terms.values():
             # compute term's value
             term.compute(dt)
+
+    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        """Refresh state-dependent commands without advancing time or resampling.
+
+        Args:
+            env_ids: Environment indices to refresh. Defaults to None, which refreshes all environments.
+        """
+        for term in self._terms.values():
+            term.refresh(env_ids)
+
+    @contextmanager
+    def preview_refresh(self) -> Iterator[None]:
+        """Temporarily refresh state-dependent commands and restore them on exit.
+
+        Yields:
+            None while the refreshed command values are available.
+        """
+        with ExitStack() as stack:
+            for term in self._terms.values():
+                stack.enter_context(term.preview_refresh())
+            yield
 
     def get_command(self, name: str) -> torch.Tensor:
         """Returns the command for the specified command term.

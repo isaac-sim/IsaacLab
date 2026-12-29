@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
 import torch
@@ -178,6 +179,14 @@ class UniformVelocityCommand(CommandTerm):
             self.is_heading_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_heading_envs
         # update standing envs
         self.is_standing_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_standing_envs
+
+    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        """Refresh the command from the current robot state without advancing time."""
+        self._refresh_buffers((self.vel_command_b,), env_ids)
+
+    def preview_refresh(self) -> AbstractContextManager[None]:
+        """Temporarily refresh the command for an observation."""
+        return self._preview_buffers((self.vel_command_b,))
 
     def _update_command(self):
         """Post-processes the velocity command.
