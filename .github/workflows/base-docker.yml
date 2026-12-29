@@ -11,6 +11,19 @@
 name: Base Docker Image
 
 on:
+  # Seed the default branch cache when the dependency image or inspection rules change.
+  push:
+    branches: [main]
+    paths:
+      - 'docker/Dockerfile.base'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'source/*/pyproject.toml'
+      - '.github/actions/docker-build/**'
+      - '.github/actions/_lib/compute-deps-hash/**'
+      - 'tools/check_bundled_dependencies.py'
+      - 'tools/bundled_dependencies.*'
+      - '.github/workflows/base-docker.yml'
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
@@ -114,6 +127,7 @@ jobs:
     name: Validate Base Docker Image
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
+      image_id: ${{ steps.image.outputs.id }}
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
     needs: [changes]
@@ -162,38 +176,47 @@ jobs:
         # must pull on a deps-cache hit.
         pull-on-deps-hit: "true"
 
-    # Every action path (full build --load, exact-tag pull, deps-hit pull)
-    # leaves the image local; fail fast with a clear message if not, instead
-    # of letting docker run attempt a docker.io pull of the CI-only tag.
-    - name: Ensure image is available locally
+    # A dependency-cache hit can alias the same immutable image under many commit tags.
+    - name: Identify the local image
+      id: image
       shell: bash
+      env:
+        IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
       run: |
-        set -euo pipefail
-        IMAGE_TAG="${{ steps.tag.outputs.image_tag }}"
-        if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
-          echo "::error::Image ${IMAGE_TAG} is not available locally after the build action."
-          exit 1
-        fi
+        image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")
+        echo "id=$image_id" >> "$GITHUB_OUTPUT"
+        libarchive=$(dpkg-query -W -f='${Version}' 'libarchive13*')
+        echo "libarchive=$libarchive" >> "$GITHUB_OUTPUT"
+
+    # No prefix fallback. New signatures, decoders or image bytes require a full inspection.
+    - name: Restore native inspection
+      id: native
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+      with:
+        path: ${{ runner.temp }}/ffmpeg-scan-report.json
+        key: native-${{ steps.image.outputs.id }}-${{ steps.image.outputs.libarchive }}-${{ hashFiles('tools/check_bundled_dependencies.py', 'tools/bundled_dependencies.*') }}
 
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       with:
         enable-cache: false
 
-    # Reject FFmpeg/libav payloads in any layer of the image this PR builds. Package-license
-    # metadata cannot see statically linked or vendored libav (e.g. wheels that bundle it), so
-    # inspect the files themselves. The base is plain ubuntu:24.04, so every layer is ours and
-    # no baseline is needed. The scanner reads `docker image save` output and runs no image code.
-    # Other workflows publish this image to the same dependency cache without scanning it.
     - name: Check image for bundled FFmpeg/libav
       shell: bash
       env:
-        IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
+        IMAGE_ID: ${{ steps.image.outputs.id }}
+        CACHE_HIT: ${{ steps.native.outputs.cache-hit }}
       run: |
-        set -euo pipefail
+        report="$RUNNER_TEMP/ffmpeg-scan-report.json"
+        layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "$IMAGE_ID")
+        if [[ "$CACHE_HIT" == true ]] && jq -e --argjson layers "$layers" --arg id "$IMAGE_ID" '
+          .image_id == $id and .errors == [] and .findings == [] and
+          (.layers | length) > 0 and (.layers | unique) == ($layers | unique)
+        ' "$report" >/dev/null; then
+          echo "Reused native inspection for $IMAGE_ID"
+          exit 0
+        fi
         uv run --no-project --python 3.12 --with-requirements tools/bundled_dependencies.txt \
-          tools/check_bundled_dependencies.py \
-          --image "${IMAGE_TAG}" \
-          --output "${RUNNER_TEMP}/ffmpeg-scan-report.json"
+          tools/check_bundled_dependencies.py --image "$IMAGE_ID" --output "$report"
 
     - name: Upload FFmpeg scan report
       if: always()
@@ -208,6 +231,7 @@ jobs:
     # PR's source. Read-only mounts make validation exercise the current checkout
     # while keeping the cached runtime layer intact.
     - name: Validate base image
+      if: github.event_name != 'push'
       uses: ./.github/actions/validate-base-image
       with:
         image-tag: ${{ steps.tag.outputs.image_tag }}
@@ -228,6 +252,8 @@ jobs:
     name: Docker Dependency Licenses Check
     runs-on: [self-hosted, gpu]
     timeout-minutes: 30
+    env:
+      TRIVY_VERSION: "0.70.0"
     # Wait for the build so this job pulls the image instead of building it a second time.
     needs: [changes, validate-base]
     if: needs.changes.outputs.run_base_tests == 'true'
@@ -259,52 +285,34 @@ jobs:
       shell: bash
       run: docker pull "${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}"
 
-    # setup-trivy downloads through get.trivy.dev, which these runners cannot resolve.
-    - name: Install Trivy from GitHub release
+    # Trivy keys its analysis by layer. A partial restore can still reuse unchanged layers.
+    - name: Restore Trivy layer cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+      with:
+        path: ${{ runner.temp }}/trivy-cache/fanal
+        key: trivy-license-${{ env.TRIVY_VERSION }}-${{ needs.validate-base.outputs.image_id }}
+        restore-keys: trivy-license-${{ env.TRIVY_VERSION }}-
+
+    - name: Scan parent and Isaac Lab dependency licenses
       shell: bash
+      env:
+        TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        IMAGE_ID: ${{ needs.validate-base.outputs.image_id }}
+        IMAGE_TAG: ${{ needs.validate-base.outputs.image_tag }}
       run: |
-        set -euo pipefail
+        # Never evaluate a different image if the registry tag changed between jobs.
+        test "$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")" = "$IMAGE_ID"
         trivy_dir="$(mktemp -d "${RUNNER_TEMP}/trivy.XXXXXX")"
         archive="${trivy_dir}/trivy.tar.gz"
         curl --fail --show-error --location --retry 3 --connect-timeout 30 --max-time 180 \
-          https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-64bit.tar.gz \
+          https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz \
           --output "$archive"
         echo "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9  $archive" | sha256sum --check
         tar -xzf "$archive" -C "$trivy_dir" trivy
-        "${trivy_dir}/trivy" --version
-        echo "$trivy_dir" >> "$GITHUB_PATH"
-
-    - name: Scan base image dependency licenses
-      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-      env:
-        TRIVY_PKG_TYPES: os,library
-        TRIVY_SKIP_VERSION_CHECK: true
-      with:
-        skip-setup-trivy: true
-        scan-type: image
-        image-ref: ${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}
-        scanners: license
-        format: json
-        output: trivy-base-licenses.json
-        exit-code: '0'
-        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-        timeout: 30m
-
-    - name: Scan Isaac Lab dependency licenses
-      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-      env:
-        TRIVY_PKG_TYPES: os,library
-        TRIVY_SKIP_VERSION_CHECK: true
-      with:
-        skip-setup-trivy: true
-        scan-type: image
-        image-ref: ${{ needs.validate-base.outputs.image_tag }}
-        scanners: license
-        format: json
-        output: trivy-isaaclab-licenses.json
-        exit-code: '0'
-        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
-        timeout: 30m
+        scan=("$trivy_dir/trivy" image --image-src docker --scanners license --pkg-types os,library
+              --skip-version-check --format json --timeout 30m)
+        "${scan[@]}" --output trivy-base-licenses.json "$PARENT_IMAGE:$PARENT_TAG"
+        "${scan[@]}" --output trivy-isaaclab-licenses.json "$IMAGE_ID"
 
     - name: Check licenses against policy and exceptions
       shell: bash
