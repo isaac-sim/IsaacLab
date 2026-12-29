@@ -24,6 +24,9 @@ import torch
 
 _UINT32 = 0xFFFFFFFF
 
+SCENE_STREAM = "scene"
+"""Name of the stream that seeds a simulator's own randomness, reserved in every MDP (use names have a dot)."""
+
 
 def uniform(rng: torch.Tensor, low: float, high: float, shape: tuple[int, ...] = (), offset: int = 0) -> torch.Tensor:
     """Draw uniform samples of shape ``(num_worlds, *shape)``. Flattened element ``j`` uses draw ``offset + j``."""
