@@ -405,7 +405,7 @@ def test_terrain_levels_move_worlds_between_levels(robot_with_feet: Path):
 
 @pytest.mark.parametrize("backend", ["torch", "warp"])
 def test_height_scan_matches_mdp1(robot_with_feet: Path, backend: str):
-    """The height scan of a Newton ray caster on the falling robots matches MDP1's."""
+    """MDP2 consumes one scanner in the graph and leaves its peer untouched until read, including on replay."""
     cfg = contact_env_cfg(robot_with_feet, backend, capture=True)
     cfg.scene.height_scanner = NewtonRaycastSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base",
@@ -414,16 +414,22 @@ def test_height_scan_matches_mdp1(robot_with_feet: Path, backend: str):
         pattern_cfg=patterns.GridPatternCfg(resolution=0.2, size=[0.6, 0.4]),
         global_world_only=True,
     )
+    cfg.scene.peer = replace(cfg.scene.height_scanner)
     scanner = mdp2.Entity("height_scanner")
     scan = {"pos_w": scanner.pos_w, "ray_hits_w": scanner.ray_hits_w}
     observations = {"scan": {"height_scan": mdp2.Observation(mdp.height_scan, inputs=scan, params={"offset": 0.5})}}
     env = MDP2Env(replace(cfg, task=replace(cfg.task, observations=observations)))
     try:
         env.reset()
+        peer = env.scene["peer"]
+        cached = peer.data.pos_w.torch
         for _ in range(5):
+            previous = cached.clone()
             env.step(torch.zeros(NUM_ENVS, env.mdp.action_dim, device=env.device))
+            torch.testing.assert_close(cached, previous)
             expected = mdp1.height_scan(MDP1Env(env, None), SceneEntityCfg("height_scanner"))
             torch.testing.assert_close(env.transition.observations["scan"].torch, expected)
+            torch.testing.assert_close(peer.data.pos_w.torch, env.scene["height_scanner"].data.pos_w.torch)
         assert expected.min() > 0.0  # The rays hit the ground, below the robots' bases.
     finally:
         env.close()
