@@ -291,8 +291,8 @@ runs:
       if: always() && inputs.wheelhouse-image != ''
       shell: bash
       run: |
-        if [ -n "${DOCKER_CONFIG:-}" ] && [ -d "$DOCKER_CONFIG" ]; then
-          rm -rf "$DOCKER_CONFIG"
+        if [ -n "${DOCKER_CONFIG:-}" ] && [ "$DOCKER_CONFIG" = "${SETUP_DOCKER_CONFIG_OWNED:-}" ]; then
+          rm -rf -- "$DOCKER_CONFIG"
         fi
 
     - name: Run Tests
