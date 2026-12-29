@@ -192,7 +192,7 @@ def _echo_ovrtx_log(request):
     suppressed so that the reverse cannot happen either: this runs in the teardown of every test that
     rendered, so a full or unwritable artifact directory would otherwise turn each of them into an error
     and take the replay below down with it. An artifact matters less than the test result and the replay,
-    as it does to ``_make_crash_pass_result`` in ``tools/conftest.py``.
+    as it does to ``_recover_crash`` in ``tools/conftest.py``.
     """
     label = request.node.name
 

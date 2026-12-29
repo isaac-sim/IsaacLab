@@ -190,7 +190,7 @@ def test_create_crash_report_preserves_verdicts_and_blames_the_in_flight_test(tm
         ],
     )
 
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
+    report, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
 
     assert culprit == f"{_FILE}::test_c"
     assert _tags_by_case(report) == {
@@ -203,7 +203,7 @@ def test_create_crash_report_preserves_verdicts_and_blames_the_in_flight_test(tm
     # The markers come back too, or the recovered results land under a different ``test_type`` than
     # the same tests on a clean run.
     assert _markers_of(_cases_for(report, f"{_CLASS}::test_a")[0]) == [("markers", "flaky,unit")]
-    assert counters == {"errors": 1, "failures": 1, "skipped": 1, "tests": 4, "time_elapsed": 3.5}
+    assert (report.errors, report.failures, report.skipped, report.tests, report.time) == (1, 1, 1, 4, 3.5)
 
 
 def test_create_crash_report_keeps_the_recorded_failure_of_the_culprit(tmp_path):
@@ -227,7 +227,7 @@ def test_create_crash_report_keeps_the_recorded_failure_of_the_culprit(tmp_path)
         ],
     )
 
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
+    report, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
 
     assert culprit == f"{_FILE}::test_a"
     failure_case, error_case = _cases_for(report, f"{_CLASS}::test_a")
@@ -237,7 +237,7 @@ def test_create_crash_report_keeps_the_recorded_failure_of_the_culprit(tmp_path)
     assert error_case.find("error").get("message") == "SIGSEGV"
     # Both cases are counted, so the orchestrator's tests - failures - errors - skipped summary
     # stays at zero passed instead of going negative.
-    assert counters == {"errors": 1, "failures": 1, "skipped": 0, "tests": 2, "time_elapsed": 2.0}
+    assert (report.errors, report.failures, report.skipped, report.tests, report.time) == (1, 1, 0, 2, 2.0)
 
 
 @pytest.mark.parametrize(
@@ -260,14 +260,14 @@ def test_create_crash_report_blames_the_session_when_nothing_was_in_flight(tmp_p
     # would be a different test every time the file order changed.
     journal_file = _write_journal(tmp_path, [{"event": "collected", "node_ids": [f"{_FILE}::test_a"]}, *records])
 
-    report, counters, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
+    report, culprit = create_crash_report(journal_file, "test_x", "SIGSEGV", "diagnostics")
 
     assert culprit is None
     assert _tags_by_case(report) == {
         f"{_CLASS}::test_a": expected_tags,
         f"{_CLASS}::{SESSION_CRASH_CASE}": [["error"]],
     }
-    assert counters["errors"] == 1
+    assert report.errors == 1
 
 
 # -- real pytest subprocess harness -----------------------------------------------------------
@@ -392,7 +392,7 @@ def test_a_clean_run_rebuilds_to_the_cases_pytest_itself_wrote(tmp_path):
         f"{_CLASS}::test_ok": [[]],
     }
 
-    report, _, _ = create_crash_report(str(journal_file), "test_x", "SIGKILL", "diagnostics")
+    report, _ = create_crash_report(str(journal_file), "test_x", "SIGKILL", "diagnostics")
     rebuilt = _tags_by_case(report)
     # The session case only exists on the rebuilt side: the clean run had no crash to report.
     assert rebuilt.pop(f"{_CLASS}::{SESSION_CRASH_CASE}") == [["error"]]
@@ -702,10 +702,10 @@ def test_a_crashed_run_is_rebuilt_from_its_journal(tmp_path, case: _CrashCase):
 
     assert not junit_file.exists()
 
-    report, counters, culprit = create_crash_report(str(journal_file), "test_x", "SIGSEGV", "diagnostics")
+    report, culprit = create_crash_report(str(journal_file), "test_x", "SIGSEGV", "diagnostics")
 
     assert culprit == case.culprit
     assert _tags_by_case(report) == case.tags
-    assert {name: counters[name] for name in case.counters} == case.counters
+    assert {name: getattr(report, name) for name in case.counters} == case.counters
     for case_id, markers in case.markers.items():
         assert [_markers_of(element) for element in _cases_for(report, case_id)] == [[("markers", markers)]]
