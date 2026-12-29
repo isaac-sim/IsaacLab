@@ -9,8 +9,11 @@ Kept apart from ``test_visualizers_kit``: OVRTX cannot share a process with Kit,
 that module launches at import.
 """
 
+import cProfile
 import os
+import pstats
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -45,6 +48,27 @@ from isaaclab.utils import instantiate  # noqa: E402
 from isaaclab.visualizers import SceneCameraCfg, WindowCfg  # noqa: E402
 
 pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
+
+
+@pytest.fixture(autouse=True)
+def profile_visualizer(request):
+    """Record renderer time and cache growth on draft CI."""
+    profile = cProfile.Profile()
+    profile.enable()
+    yield
+    profile.disable()
+    with Path(f"/tmp/visualizer-{request.node.name}").open("w") as output:
+        print("VISUALIZER", request.node.name, os.getpid(), file=output)
+        seed = os.environ.get("OVRTX_SHADER_CACHE_SEED")
+        if seed:
+            from isaaclab_ov.renderers.ovrtx_shader_cache import _private_shader_cache
+
+            for directory in (seed, _private_shader_cache(seed).name):
+                sizes = [f.stat().st_size for f in Path(directory).rglob("*") if f.is_file()]
+                print("SHADER_BYTES", len(sizes), sum(sizes), file=output)
+        stats = pstats.Stats(profile, stream=output).strip_dirs()
+        stats.sort_stats("cumulative").print_stats(38)
+        stats.sort_stats("time").print_stats(14)
 
 
 @pytest.mark.rendering

@@ -81,7 +81,7 @@ runs:
       set -euo pipefail
       cp -R /warp-cache "$WARP_CACHE_PATH"
       pytest=(python -m pytest -q -p no:cacheprovider)
-      "${pytest[@]}" source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes &
+      PROFILE_CARTPOLE=1 "${pytest[@]}" source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes &
       training=$!
       "${pytest[@]}" \
         source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics.py \
@@ -91,6 +91,7 @@ runs:
       # would hide a URDF spawn failing once another prim has built the schema registry.
       "${pytest[@]}" source/isaaclab/test/sim/test_spawn_from_files.py::test_spawn_urdf
       wait "$training"
+      python -c "import pstats; pstats.Stats(\"/tmp/train.prof\").strip_dirs().sort_stats(\"cumulative\").print_stats(50)"
       '
 
       runtime_identity="$(docker run --rm --entrypoint bash "$IMAGE_TAG" \
