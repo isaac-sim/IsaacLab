@@ -11,7 +11,7 @@ from isaaclab_newton.physics import NewtonCfg
 from isaaclab_newton.sensors.ray_caster import NewtonRaycastSensorCfg
 
 from isaaclab.sensors import patterns
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import PreviewSurfaceCfg, SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 
@@ -146,6 +146,7 @@ class G1RoughSceneCfg(FlatVelocitySceneCfg):
         terrain_type="generator",
         terrain_generator=G1_ROUGH_TERRAINS_CFG,
         physics_material=GROUND_MATERIAL,
+        visual_material=PreviewSurfaceCfg(diffuse_color=(0.5, 0.5, 0.5), roughness=1.0),
         max_init_terrain_level=5,
     )
     robot = FLAT.scene.robot
