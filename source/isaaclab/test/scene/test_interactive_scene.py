@@ -18,6 +18,7 @@ from isaaclab import cloner
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg, Asset, AssetBaseCfg, RigidObjectCfg, RigidObjectCollectionCfg
 from isaaclab.cloner import CloneCfg
+from isaaclab.envs.mdp.events import reset_scene_to_default
 from isaaclab.markers import SPHERE_MARKER_CFG, VisualizationMarkers
 from isaaclab.scene import CollisionGroupCfg, InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
@@ -92,7 +93,6 @@ def setup_scene(request):
     """Create simulation context with the specified device."""
     device = request.getfixturevalue("device")
     with build_simulation_context(device=device, auto_add_lighting=True, add_ground_plane=True) as sim:
-        sim._app_control_on_stop_handle = None
 
         def make_scene(num_envs: int, env_spacing: float = 1.0):
             scene_cfg = MySceneCfg(num_envs=num_envs, env_spacing=env_spacing)
@@ -106,6 +106,12 @@ def setup_scene(request):
 def test_relative_flag(device, setup_scene):
     make_scene, sim = setup_scene
     scene_cfg = make_scene(num_envs=4)
+    cube_cfg = replace(
+        scene_cfg.rigid_obj,
+        prim_path="{ENV_REGEX_NS}/Cube",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 5.0)),
+    )
+    scene_cfg.collection = RigidObjectCollectionCfg(rigid_objects={"cube": cube_cfg})
     scene = InteractiveScene(scene_cfg, sim)
     sim.reset()
 
@@ -129,6 +135,7 @@ def test_relative_flag(device, setup_scene):
     joint_vel = torch.rand_like(scene["robot"].data.joint_pos.torch)
     scene["robot"].write_joint_position_to_sim_index(position=joint_pos)
     scene["robot"].write_joint_velocity_to_sim_index(velocity=joint_vel)
+    move_collection(scene["collection"])
     next_state = scene.get_state(is_relative=True)
     assert_state_different(prev_state, next_state)
     scene.reset_to(prev_state, is_relative=True)
@@ -143,6 +150,14 @@ def test_relative_flag(device, setup_scene):
         scene["robot"].write_joint_velocity_to_sim_index(velocity=joint_vel)
         scene.reset_to(prev_state, env_ids=env_ids)
         assert_state_equal(prev_state, scene.get_state())
+
+    # test the default reset of a subset of the environments
+    move_collection(scene["collection"])
+    expected = scene.get_state(is_relative=True)["rigid_object_collection"]["collection"]
+    expected["body_pose"][[1, 3]] = torch.tensor([0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 1.0], device=scene.device)
+    expected["body_velocity"][[1, 3]] = 0.0
+    reset_scene_to_default(SimpleNamespace(scene=scene), torch.tensor([1, 3], device=scene.device))
+    torch.testing.assert_close(scene.get_state(is_relative=True)["rigid_object_collection"]["collection"], expected)
 
 
 def test_relative_deformable_state():
@@ -211,7 +226,6 @@ def test_scene_publishes_plan_before_replicate(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(replicate_session_module, "replicate", fake_replicate)
 
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
-        sim._app_control_on_stop_handle = None
         InteractiveScene(MySceneCfg(num_envs=4, env_spacing=1.0), sim)
 
     assert len(captured) == 1
@@ -261,7 +275,6 @@ def test_scene_constructs_plan_owned_markers():
 def test_empty_scene_leaves_clone_lifecycle_to_caller():
     """An empty scene authors one prototype and leaves its replication to the direct task."""
     with build_simulation_context(device="cpu", auto_add_lighting=False, add_ground_plane=False) as sim:
-        sim._app_control_on_stop_handle = None
         scene = InteractiveScene(InteractiveSceneCfg(num_envs=4, env_spacing=1.0), sim)
 
         assert sim.get_clone_plan() is None
@@ -325,6 +338,14 @@ def test_collect_asset_cfgs_preserves_declarations_and_resolves_namespaces():
     _, world_prototypes, weights = scene._collect_asset_cfgs()
     assert world_prototypes == ((0, 1), (0, 2))
     np.testing.assert_array_equal(weights, [0.5, 0.5])
+
+
+def move_collection(collection):
+    """Shift every body of the collection and give it a velocity."""
+    pose = collection.data.body_pose_w.torch.clone()
+    pose[..., :3] += 1.0
+    collection.write_body_pose_to_sim_index(body_poses=pose)
+    collection.write_body_velocity_to_sim_index(body_velocities=torch.ones_like(collection.data.body_vel_w.torch))
 
 
 def assert_state_equal(s1: dict, s2: dict, path=""):
@@ -439,7 +460,6 @@ def test_collision_filter_changes_contacts(tmp_path, physics):
     }
     sim_cfg = SimulationCfg(physics=physics_cfg, device="cuda:0", dt=1.0 / 120.0)
     with build_simulation_context(device="cuda:0", sim_cfg=sim_cfg, add_ground_plane=False) as sim:
-        sim._app_control_on_stop_handle = None
         cfg = CollisionFilterSceneCfg(num_envs=2, env_spacing=3.0, collision_filter=groups)
         cfg.tool.spawn.usd_path = _write_two_collider_body(tmp_path / "tool.usda")
         scene = InteractiveScene(cfg, sim)

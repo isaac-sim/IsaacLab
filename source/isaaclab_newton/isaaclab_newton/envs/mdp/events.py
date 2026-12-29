@@ -337,8 +337,7 @@ class randomize_visual_shape(ManagerTermBase):
             ids = range(asset.num_bodies)[asset_cfg.body_ids]
         else:
             ids = asset_cfg.body_ids
-        body_names = tuple(asset.body_names[index] for index in ids)
-        self._writer = env.sim.backend_manager.create_visual_shape_color_writer(asset, body_names)
+        self._writer = env.sim.backend_manager.create_visual_shape_color_writer(asset, tuple(ids))
         self._sample = _compile_distribution(channels["color"], env.device)
         self._all_env_ids = torch.arange(env.num_envs, dtype=torch.int32, device=self._writer.device)
 

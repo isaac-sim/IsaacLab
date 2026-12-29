@@ -120,7 +120,6 @@ class _NestedRootAntSceneCfg(InteractiveSceneCfg):
 def sim(device):
     """Simulation context using the OVPhysX backend."""
     with _ovphysx_sim_context(device) as sim_ctx:
-        sim_ctx._app_control_on_stop_handle = None
         yield sim_ctx
 
 

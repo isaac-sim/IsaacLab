@@ -151,8 +151,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
         if args.seed is not None:
             env_cfg.seed = args.seed
 
-        formatter_types = [value.strip() for value in args.benchmark_formatter.split(",") if value.strip()]
-        formatter_types = formatter_types or ["omniperf"]
         cfg = capture.run_config_from_env_cfg(env_cfg)
 
         benchmark = BaseIsaacLabBenchmark(
@@ -160,7 +158,6 @@ def run(argv: list[str]) -> BenchmarkResult | None:
             formatter_type=args.benchmark_formatter,
             output_path=args.output_path,
             use_recorders=True,
-            frametime_recorders=any(t in ("summary", "omniperf") for t in formatter_types),
             output_prefix=f"benchmark_runtime{'_multigpu' if distributed.enabled else ''}_{args.task}",
             workflow_metadata={
                 "metadata": [

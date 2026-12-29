@@ -5,8 +5,8 @@ Mastering Omniverse for Robotics
 
 .. note::
 
-   Isaac Lab's Isaac Sim / Omniverse Kit path is deprecated in 3.1 and will be removed in 3.2.
-   This page is retained as a reference for existing Kit authoring workflows and OpenUSD concepts.
+   Isaac Lab no longer runs on Isaac Sim or Omniverse Kit.
+   This page is retained as a reference for Omniverse authoring tools and OpenUSD concepts.
    For standalone workflows, use :doc:`import_new_asset` and :doc:`/source/concepts/schema_cfgs`.
 
 These resources cover USD scene authoring and PhysX setup in Omniverse tools.

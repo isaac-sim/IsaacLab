@@ -50,7 +50,7 @@ if not _MISSING_MODULES:
 
     from isaaclab.test.utils import launch_test_simulation  # noqa: E402
 
-    launch_test_simulation(cfg=NewtonCfg(), enable_cameras=True)
+    launch_test_simulation(cfg=NewtonCfg())
 
     import tempfile  # noqa: E402
 

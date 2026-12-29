@@ -25,6 +25,7 @@ from isaaclab.managers import ManagerTermBase, ManagerTermBaseCfg, SceneEntityCf
 from isaaclab.managers.manager_base import ManagerBase
 from isaaclab.physics import PhysicsEvent
 from isaaclab.utils import configclass, tensor_processors, to_dict, update_from_dict
+from isaaclab.utils.configclass import config_items
 
 pytestmark = pytest.mark.unit
 
@@ -44,11 +45,7 @@ class SimpleManager(ManagerBase):
         return [name for name, _ in self._term_cfgs]
 
     def _prepare_terms(self):
-        if isinstance(self.cfg, dict):
-            cfg_items = self.cfg.items()
-        else:
-            cfg_items = self.cfg.__dict__.items()
-        for term_name, term_cfg in cfg_items:
+        for term_name, term_cfg in config_items(self.cfg):
             if term_cfg is None:
                 continue
             self._resolve_common_term_cfg(term_name, term_cfg, min_argc=2)
@@ -214,6 +211,8 @@ def test_resolution_walks_declared_term_fields_outside_params(env):
         ),
     )
     update_from_dict(outer_cfg, to_dict(outer_cfg))
+    params = outer_cfg.structured_processor.params
+    params["aliases"] = (params["asset_cfg"], [params])
     cfg = {"outer": outer_cfg}
     manager = SimpleManager(cfg, env)
 
@@ -223,8 +222,11 @@ def test_resolution_walks_declared_term_fields_outside_params(env):
     assert term_cfg.tensor_processor.func is increment_dummy1_by_one
     assert term_cfg.structured_processor.func is tensor_processors.TensorProcessor
     assert isinstance(term_cfg.structured_processor.params["term"].func, reset_dummy2_to_zero_class)
-    assert term_cfg.structured_processor.params["asset_cfg"].joint_names == ["c", "a"]
-    torch.testing.assert_close(term_cfg.structured_processor.params["asset_cfg"].joint_ids, torch.tensor([2, 0]))
+    params = term_cfg.structured_processor.params
+    assert params["aliases"][0] is params["asset_cfg"]
+    assert params["aliases"][1][0] is params
+    assert params["asset_cfg"].joint_names == ["c", "a"]
+    torch.testing.assert_close(params["asset_cfg"].joint_ids, torch.tensor([2, 0]))
     assert isinstance(term_cfg.metadata["func"], str)
     assert isinstance(term_cfg.opaque.func, str)
 
@@ -332,6 +334,10 @@ def test_scene_entities_finalize_after_class_terms_are_constructed(env, playing)
     env.sim.is_playing.return_value = playing
     env = SimpleNamespace(**env._asdict(), scene=dict(robot=SimpleNamespace(joint_names=["a", "b", "c"])))
     cfg = {"term": ManagerTermBaseCfg(func=record_joint_selection_class)}
+    shared = SceneEntityCfg("robot", joint_ids=[2, 0])
+    for name in ("left", "right"):
+        cfg[name] = ManagerTermBaseCfg(func=record_joint_selection_class)
+        cfg[name].params["asset_cfg"] = shared
     manager = SimpleManager(cfg, env)
     if not playing:
         callback, _ = env.sim.backend_manager.register_callback.call_args.args
@@ -342,6 +348,9 @@ def test_scene_entities_finalize_after_class_terms_are_constructed(env, playing)
     assert isinstance(term_cfg.params["asset_cfg"].joint_ids, torch.Tensor)
     assert term_cfg.params["asset_cfg"].joint_ids.tolist() == [2, 0]
     assert cfg["term"].params == {}
+    left, right = (term.params["asset_cfg"] for _, term in manager._term_cfgs[1:])
+    assert left is right
+    assert left.joint_ids.tolist() == [2, 0]
 
 
 def test_term_defaults_are_isolated_and_explicit_values_win(env):

@@ -356,7 +356,6 @@ def test_newton_warp_supported_output_types_key_set():
     renderer.cfg = NewtonWarpRendererCfg()
     specs = renderer.supported_output_types()
 
-    assert specs == renderer.cfg.supported_output_types()
     assert set(specs.keys()) == {
         RenderBufferKind.RGB,
         RenderBufferKind.RGBA,
@@ -405,16 +404,8 @@ def test_camera_cfg_validates_render_settings_and_outputs():
     with pytest.raises(ValueError, match="import string"):
         validate(make_cfg("rgb_hdr", TensorProcessorCfg(func="ShadeDepth", inputs=["rgb_hdr"], outputs=["rgb"])))
 
-    cfg = make_cfg("rgb_hdr")
-    for setting in (("Int", 100), ["Int", 100]):
-        cfg.render_settings = {"omni:rtx:rtpt:spp": setting}
-        validate(cfg)
-    for setting in ("[Int,100]", ("Int",), (1, 100)):
-        cfg.render_settings = {"omni:rtx:rtpt:spp": setting}
-        # only a string, which a shell-stripped override leaves, gets the quoting hint
-        with pytest.raises(ValueError, match="Camera render setting .omni:rtx:rtpt:spp.") as error:
-            validate(cfg)
-        assert ("quote the type name" in str(error.value)) == isinstance(setting, str)
+    # A Warp camera has no backend-specific camera settings.
+    assert make_cfg("rgb_hdr").render_settings is None
 
 
 def test_camera_processors_allow_async_rendering():

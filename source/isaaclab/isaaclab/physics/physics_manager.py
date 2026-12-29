@@ -35,8 +35,7 @@ class PhysicsEvent(Enum):
     """Physics simulation lifecycle events.
 
     These are general events that apply across all physics backends.
-    Backend-specific events (e.g., PhysX step events, timeline events) are handled
-    by the respective manager classes via their own event enums (e.g., IsaacEvents).
+    Backend-specific events are handled by the respective manager classes via their own event enums.
 
     Lifecycle order: MODEL_INIT -> PHYSICS_READY -> STOP
     """
@@ -637,7 +636,6 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         how perspective video frames are captured when no visualizer is active.
 
         Returns:
-            ``"kit"`` for backends that use Kit/Replicator (e.g. :class:`~isaaclab_isaacsim.physics.PhysxManager`),
             ``"newton"`` for backends that use a headless Newton GL viewer
             (e.g. :class:`~isaaclab_newton.physics.NewtonManager`),
             or ``None`` if the backend does not support perspective video capture.

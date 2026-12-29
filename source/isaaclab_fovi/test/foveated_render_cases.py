@@ -167,7 +167,6 @@ def ground_scene(backend: tuple) -> Iterator[GroundScene]:
     physics_cfg, renderer_cfg, camera_class = backend
     sim_cfg = SimulationCfg(physics=physics_cfg, device=DEVICE)
     with build_simulation_context(device=DEVICE, sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         scene_cfg = _GroundSceneCfg(num_envs=NUM_ENVS, env_spacing=20.0)
         scene_cfg.camera.renderer_cfg = renderer_cfg()
         rot = _look_at(CAM_EYE, CAM_TARGET)

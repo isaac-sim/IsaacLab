@@ -131,7 +131,6 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
         # -- set the framerate of the gym video recorder wrapper so that the playback speed
         # of the produced video matches the simulation
         self.metadata["render_fps"] = 1 / self.step_dt
-        self.has_rtx_sensors = self.sim.get_setting("/isaaclab/render/rtx_sensors")
 
         logger.info("Completed setting up the environment...")
 
@@ -157,7 +156,8 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
     @property
     def max_episode_length(self) -> int:
         """Maximum episode length in environment steps."""
-        return math.ceil(self.max_episode_length_s / self.step_dt)
+        steps = self.max_episode_length_s / self.step_dt
+        return math.ceil(steps - 2 * math.ulp(steps))
 
     """
     Operations - Setup.
@@ -349,11 +349,6 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             ):
                 self._reset_idx(env_ids=reset_env_ids, env_mask=self.reset_mask_wp)
 
-            # if sensors are added to the scene, make sure we render to reflect changes in reset
-            if self.has_rtx_sensors and self.cfg.num_rerenders_on_reset > 0:
-                for _ in range(self.cfg.num_rerenders_on_reset):
-                    self.sim.step_visualization()
-
             # trigger recorder terms for post-reset calls
             self.recorder_manager.record_post_reset(reset_env_ids)
 
@@ -405,8 +400,7 @@ class ManagerBasedRLEnvWarp(ManagerBasedEnvWarp, gym.Env):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again sin
-        if not self.has_rtx_sensors and not recompute:
+        if not recompute:
             self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":

@@ -221,7 +221,9 @@ def test_stable_cartpole_cfg_adapts_to_current_warp_module_layout():
     """The stable Cartpole cfg resolves task-specific twins in the current package layout."""
     from isaaclab_experimental.deprecated.managers.action_manager import ActionTerm
 
-    cfg = _load_adapted_cfg("Isaac-Cartpole")
+    cfg, _ = resolve_task_config("Isaac-Cartpole", "", overrides=("physics=newton_mjwarp",))
+    cfg.references = {"scene": cfg.scene, "parent": cfg}
+    WarpFrontend.adapt_cfg(cfg)
 
     assert cfg.rewards.pole_pos.func.__module__.startswith("isaaclab_tasks_experimental.deprecated.core.cartpole.mdp")
     assert cfg.rewards.success_rate.func.__module__.startswith(

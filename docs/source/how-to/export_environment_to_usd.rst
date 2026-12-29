@@ -53,20 +53,6 @@ Each engine imports the file from its path:
 
 .. tab-set::
 
-   .. tab-item:: PhysX
-
-      .. code-block:: python
-
-         from isaacsim import SimulationApp
-
-         app = SimulationApp({"headless": True})
-
-         import omni.usd
-         from isaacsim.core.simulation_manager import SimulationManager
-
-         omni.usd.get_context().open_stage(path)
-         SimulationManager.initialize_physics()
-
    .. tab-item:: OVPhysX
 
       .. code-block:: python

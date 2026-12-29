@@ -121,6 +121,10 @@ Install optional dependencies by selecting the corresponding ``uv`` extra when r
    uv run --extra torchrl isaaclab play --rl_library torchrl --task Isaac-Cartpole --checkpoint latest
 
 
+For longer TorchRL runs on CUDA, append ``agent.compile_loss=true`` to compile the PPO loss into CUDA graphs.
+The first updates take a few seconds longer.
+
+
 Typical training workflow
 -------------------------
 

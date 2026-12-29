@@ -28,7 +28,6 @@ from isaaclab_rl.entrypoints.common import (
     CaptureEnvSensors,
     add_common_train_args,
     create_isaaclab_env,
-    enable_cameras_for_video,
     normalize_task_name,
     wrap_sensor_capture,
 )
@@ -191,15 +190,6 @@ def test_wrap_sensor_capture_rejects_logger_format_without_library_support(tmp_p
         wrap_sensor_capture(_FakeEnv(), str(tmp_path), args_cli)
 
 
-def test_enable_cameras_for_video_enables_cameras_for_sensor_capture() -> None:
-    """Sensor capture requires camera rendering even when normal video capture is disabled."""
-    args_cli = argparse.Namespace(video=False, capture_env_sensors=1, enable_cameras=False)
-
-    enable_cameras_for_video(args_cli)
-
-    assert args_cli.enable_cameras
-
-
 def test_agent_accepts_short_names() -> None:
     """``--agent`` expands a short name to the library's entry point key and keeps full keys."""
     parser = argparse.ArgumentParser()
@@ -310,7 +300,8 @@ def test_run_summary_reports_concrete_backends(
     env_cfg, _ = resolve_task_config(task, "rsl_rl_cfg_entry_point", overrides=selectors)
     screen = _RecordingScreen()
     args_cli = argparse.Namespace(task=task, device=None, num_envs=None, visualizer=None)
-    validate_launch(env_cfg, args_cli)
+    preview = validate_launch(env_cfg, args_cli)
+    env_cfg.sim = next(cfg for cfg in preview if isinstance(cfg, SimulationCfg))
 
     rl_common.show_run_summary(screen, args_cli, env_cfg, library="rsl_rl", action="train")
 

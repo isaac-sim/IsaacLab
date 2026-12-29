@@ -44,23 +44,17 @@ class BenchmarkLauncherConfig:
 
     Args:
         device: Simulation device identifier, such as ``"cpu"`` or ``"cuda:0"``.
-        enable_cameras: Whether to enable camera rendering.
         visualizers: Visualizers to run, passed as ``--visualizer``. ``None`` or an empty tuple runs none.
         max_visible_envs: Maximum number of environments shown by visualizers.
-        experience: Isaac Sim experience file.
         deterministic: Whether to request deterministic rendering and backend behavior.
-        kit_args: Arguments forwarded directly to Omniverse Kit.
         verbose: Whether to enable verbose simulator logging.
         info: Whether to enable informational simulator logging.
     """
 
     device: str | None = None
-    enable_cameras: bool = False
     visualizers: tuple[BenchmarkVisualizer, ...] | None = None
     max_visible_envs: int | None = None
-    experience: str | None = None
     deterministic: bool = False
-    kit_args: str | None = None
     verbose: bool = False
     info: bool = False
 
