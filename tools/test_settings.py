@@ -76,7 +76,7 @@ longer than startup. List a file here when it is the long pole of its CI job. Ea
 job's ``TEST_JOBS`` slots; a file never gets more workers than the job has slots.
 """
 
-EXCLUSIVE_TESTS: list[str] = []
+EXCLUSIVE_TESTS = ["test_system_check.py"]  # The real CPU benchmark skips noisy measurements.
 """Test files that run with no other test file alongside them, when a job runs several files at once."""
 
 CUROBO_PLANNER_TESTS = [
