@@ -379,6 +379,8 @@ run_tests() {
         bash /with-python-package-retries.sh \"\${uv_executable}\" pip install --python \"\${isaac_python}\" --target \"\${isaac_uv_overlay}\" --no-deps \${TEST_EXTRA_UV_PACKAGES}
         export PYTHONPATH=\"\${isaac_uv_overlay}\${PYTHONPATH:+:\${PYTHONPATH}}\"
       fi
+      nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits -l 5 >/tmp/gpu-samples &
+      trap 'sed s/^/GPU_SAMPLE,/ /tmp/gpu-samples' EXIT
       echo \"Starting pytest with path: \${test_path}\"
       uv run --no-sync isaaclab -p -m pytest --ignore=tools/conftest.py \"\${test_path}\" \"\$@\" -v --junitxml=\"tests/\${result_file}\"
     " bash "$test_path" "$result_file" "${pytest_args[@]}"
