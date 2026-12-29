@@ -100,6 +100,34 @@ def transform_source_data_segment_using_object_pose(
     return transformed_eef_poses
 
 
+def _add_uniform_noise_to_pose(
+    pos: torch.Tensor,
+    rot: torch.Tensor,
+    pos_noise_scale: float,
+    rot_noise_scale: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    Perturb a position and a rotation matrix with uniform noise.
+
+    Each position component is offset by a value drawn from ``[-pos_noise_scale, pos_noise_scale]``. The rotation
+    is pre-multiplied by a rotation whose XYZ Euler angles are each drawn from
+    ``[-rot_noise_scale, rot_noise_scale]``. A scale of zero leaves the corresponding part unchanged.
+
+    Args:
+        pos: position of shape (3,) [m]
+        rot: 3x3 rotation matrix
+        pos_noise_scale: half-width of the uniform position noise per axis [m]
+        rot_noise_scale: half-width of the uniform rotation noise per Euler angle [rad]
+
+    Returns:
+        The perturbed position of shape (3,) [m] and the perturbed 3x3 rotation matrix.
+    """
+    pos_noise = PoseUtils.sample_uniform(-pos_noise_scale, pos_noise_scale, (3,), device=pos.device)
+    roll, pitch, yaw = PoseUtils.sample_uniform(-rot_noise_scale, rot_noise_scale, (3,), device=rot.device)
+    rot_noise = PoseUtils.matrix_from_quat(PoseUtils.quat_from_euler_xyz(roll, pitch, yaw))
+    return pos + pos_noise.to(pos.dtype), rot_noise.to(rot.dtype) @ rot
+
+
 def get_delta_pose_with_scheme(
     src_obj_pose: torch.Tensor,
     cur_obj_pose: torch.Tensor,
@@ -119,8 +147,11 @@ def get_delta_pose_with_scheme(
     coord_transform_scheme = task_constraint["coordination_scheme"]
     device = src_obj_pose.device
     if coord_transform_scheme == SubTaskConstraintCoordinationScheme.TRANSFORM:
-        delta_pose = PoseUtils.get_delta_object_pose(cur_obj_pose, src_obj_pose)
-        # add noise to delta pose position
+        # the rigid transform that moves the source object pose onto the current one
+        delta_pose = PoseUtils.pose_in_A_to_pose_in_B(
+            pose_in_A=PoseUtils.pose_inv(src_obj_pose),
+            pose_A_in_B=cur_obj_pose,
+        )
     elif coord_transform_scheme == SubTaskConstraintCoordinationScheme.TRANSLATE:
         delta_pose = torch.eye(4, device=device)
         delta_pose[:3, 3] = cur_obj_pose[:3, 3] - src_obj_pose[:3, 3]
@@ -137,7 +168,7 @@ def get_delta_pose_with_scheme(
     if pos_noise_scale != 0.0 or rot_noise_scale != 0.0:
         pos = delta_pose[:3, 3]
         rot = delta_pose[:3, :3]
-        pos_new, rot_new = PoseUtils.add_uniform_noise_to_pose(pos, rot, pos_noise_scale, rot_noise_scale)
+        pos_new, rot_new = _add_uniform_noise_to_pose(pos, rot, pos_noise_scale, rot_noise_scale)
         delta_pose = torch.eye(4, device=device)
         delta_pose[:3, 3] = pos_new
         delta_pose[:3, :3] = rot_new
