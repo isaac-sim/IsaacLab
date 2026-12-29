@@ -2,16 +2,7 @@
   {
     "packages": [
       "isaaclab", "isaaclab_assets", "isaaclab_contrib", "isaaclab_mimic", "isaaclab_rl", "isaaclab_tasks",
-      "isaaclab_tasks_experimental", "isaaclab_teleop", "isaacsim", "isaacsim-app", "isaacsim-asset",
-      "isaacsim-benchmark", "isaacsim-code-editor", "isaacsim-core", "isaacsim-cortex", "isaacsim-example",
-      "isaacsim-extscache-kit", "isaacsim-extscache-kit-sdk", "isaacsim-extscache-physics", "isaacsim-gui",
-      "isaacsim-kernel", "isaacsim-replicator", "isaacsim-rl", "isaacsim-robot", "isaacsim-robot-motion",
-      "isaacsim-robot-setup", "isaacsim-ros1", "isaacsim-ros2", "isaacsim-sensor", "isaacsim-storage",
-      "isaacsim-template", "isaacsim-test", "isaacsim-utils", "nvidia-cublas-cu12", "nvidia-cuda-cupti-cu12",
-      "nvidia-cuda-nvrtc-cu12", "nvidia-cuda-runtime-cu12", "nvidia-cudnn-cu12", "nvidia-cufft-cu12",
-      "nvidia-cufile-cu12", "nvidia-curand-cu12", "nvidia-cusolver-cu12", "nvidia-cusparse-cu12",
-      "nvidia-cusparselt-cu12", "nvidia-nccl-cu12", "nvidia-nvjitlink-cu12", "nvidia-nvtx-cu12", "omniverse-kit",
-      "warp-lang"
+      "isaaclab_tasks_experimental", "isaaclab_teleop", "warp-lang"
     ],
     "license": null
   },

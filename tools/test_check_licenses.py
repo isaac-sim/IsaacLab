@@ -5,8 +5,21 @@
 
 """Exercise license decisions at the pip-licenses and Trivy report boundaries."""
 
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from check_licenses import check
+
+
+@pytest.mark.parametrize("license_name, status", [("MIT", 0), ("GPL-3.0", 1)])
+def test_cli_exit_status(tmp_path: Path, license_name: str, status: int) -> None:
+    report = tmp_path / "licenses.json"
+    report.write_text(json.dumps([{"Name": "unreviewed", "Version": "1", "License": license_name}]))
+    script = Path(__file__).with_name("check_licenses.py")
+    assert subprocess.run([sys.executable, script, report]).returncode == status
 
 
 def test_grouped_exceptions_respect_package_and_license():
