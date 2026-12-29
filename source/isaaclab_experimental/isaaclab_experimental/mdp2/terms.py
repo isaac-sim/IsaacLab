@@ -18,10 +18,17 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import torch
 
+import warp as wp
+
 
 @dataclass(frozen=True)
 class State:
-    """A ``float32`` buffer that a term keeps across steps, with one value per world and element by default."""
+    """A buffer that a term keeps across steps, with one value per world and element by default.
+
+    It is ``float32`` unless :attr:`dtype` says otherwise, such as ``wp.float64`` for accumulators and filter states
+    whose increments are below the resolution of ``float32``. Torch hooks get it in that dtype, and Warp hooks
+    declare it: ``wp.array(dtype=wp.float64)``. Observations, rewards, and actions stay ``float32``.
+    """
 
     # Resolved like Term.shape. Without "worlds", the worlds share one buffer, which outlives episodes: a hook that
     # launches its own kernels can reduce over the worlds into it, such as a sum with ``wp.atomic_add``.
@@ -29,6 +36,7 @@ class State:
     initial: float = 0.0  # Value at creation, and on reset when the term has no reset hook
     persistent: bool = False  # Whether it outlives episodes, such as data that the term's ``init`` fills once
     checkpoint: bool = False  # Whether checkpoints keep it, as training progress that a resumed run continues
+    dtype: type = wp.float32  # Element type: wp.float32 or wp.float64
 
 
 @dataclass(frozen=True)

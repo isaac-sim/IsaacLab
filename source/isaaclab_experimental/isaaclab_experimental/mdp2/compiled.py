@@ -461,7 +461,7 @@ class MDP:
             for name, spec in op.state.items():
                 key = term_state(op.use, name)
                 if key not in arrays:
-                    values = wp.full(spec.shape, spec.initial, dtype=wp.float32, device=self.device)
+                    values = wp.full(spec.shape, spec.initial, dtype=spec.dtype, device=self.device)
                     arrays[key] = ProxyArray(values)
                 elif op.worlds is not None and spec.shape[:1] == (self.num_worlds,):
                     # Each world config starts the shared state of its worlds at its own initial value.
