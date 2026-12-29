@@ -7,12 +7,8 @@ from isaaclab.utils import configclass, replace
 
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
-_ACTOR_CFG = RslRlMLPModelCfg(
-    hidden_dims=[128, 128],
-    activation="elu",
-    obs_normalization=True,
-    distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
-)
+_MLP_CFG = RslRlMLPModelCfg(hidden_dims=[128, 128], activation="elu", obs_normalization=True)
+_ACTOR_CFG = replace(_MLP_CFG, distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0))
 
 
 @configclass
@@ -25,11 +21,7 @@ class NavigationLidarPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     experiment_name = "nova_carter_lidar_legacy"
     obs_groups = {"actor": ["policy"], "critic": ["policy"]}
     actor = _ACTOR_CFG
-    critic = RslRlMLPModelCfg(
-        hidden_dims=[128, 128],
-        activation="elu",
-        obs_normalization=True,
-    )
+    critic = _MLP_CFG
     algorithm = RslRlPpoAlgorithmCfg(
         value_loss_coef=1.0,
         use_clipped_value_loss=True,

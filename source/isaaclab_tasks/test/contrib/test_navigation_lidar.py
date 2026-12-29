@@ -21,17 +21,17 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import to_dict, validate
 
 from isaaclab_tasks.contrib.lidar_navigation import mdp
-from isaaclab_tasks.contrib.lidar_navigation.corridor import STOP_RANGE, ForwardCorridors
 from isaaclab_tasks.contrib.lidar_navigation.navigation_env_cfg import NavigationLidarEnvCfg
 from isaaclab_tasks.utils import parse_env_cfg, resolve_task_config
+
+_TASK = "IsaacContrib-Navigation-Lidar"
 
 
 @pytest.mark.unit
 def test_navigation_play_uses_only_the_scan_and_the_full_course():
     """The registered playback configuration must not sample short training episodes."""
-    task = "IsaacContrib-Navigation-Lidar"
-    library = gym.spec(task).kwargs["default_agent"]
-    env_cfg, agent_cfg = resolve_task_config(task, f"{library}_cfg_entry_point", play_mode=True, overrides=[])
+    library = gym.spec(_TASK).kwargs["default_agent"]
+    env_cfg, agent_cfg = resolve_task_config(_TASK, f"{library}_cfg_entry_point", play_mode=True, overrides=[])
     validate(agent_cfg)
     assert agent_cfg.obs_groups == {"actor": ["policy"], "critic": ["policy"]}
     assert env_cfg.curriculum is None and env_cfg.events.practice_exit is None
@@ -71,7 +71,7 @@ def test_warehouse_actor_speed_mean():
     obs = TensorDict({"policy": torch.full((1, 360), 8.0)}, batch_size=[1])
 
     def make_actor(key):
-        _, cfg = resolve_task_config("IsaacContrib-Navigation-Lidar", key, overrides=[])
+        _, cfg = resolve_task_config(_TASK, key, overrides=[])
         model, kwargs = resolve_class(to_dict(cfg.actor))
         return model(obs, cfg.obs_groups, "actor", 2, **kwargs).eval()
 
@@ -98,29 +98,45 @@ def test_warehouse_actor_speed_mean():
     torch.testing.assert_close(actor.as_onnx()(obs["policy"]), expected)
 
 
+def _reward_env(num_envs: int) -> SimpleNamespace:
+    """Run the task's managers on CPU with controllable motion, contact history and scans."""
+    cfg = NavigationLidarEnvCfg()
+    step_dt = cfg.sim.dt * cfg.decimation
+
+    class Scene(dict):
+        env_origins = torch.zeros(num_envs, 3)
+
+    drive = SimpleNamespace(cfg=cfg.actions.drive, start_x=torch.zeros(num_envs), start_heading=torch.zeros(num_envs))
+    data = SimpleNamespace(
+        root_link_pos_w=SimpleNamespace(torch=torch.zeros(num_envs, 3)),
+        root_link_lin_vel_b=SimpleNamespace(torch=torch.zeros(num_envs, 3)),
+        heading_w=SimpleNamespace(torch=torch.zeros(num_envs)),
+    )
+    forces = torch.zeros(num_envs, cfg.decimation, 1, 1, 3)
+    contact = SimpleNamespace(data=SimpleNamespace(normal_force_matrix_w_history=SimpleNamespace(torch=forces)))
+    env = SimpleNamespace(
+        cfg=cfg,
+        scene=Scene(robot=SimpleNamespace(data=data), contact=contact),
+        action_manager=SimpleNamespace(get_term=lambda name: drive),
+        obs_buf={"policy": torch.full((num_envs, 360), 8.0)},
+        sim=SimpleNamespace(is_playing=lambda: True),
+        num_envs=num_envs,
+        device="cpu",
+        step_dt=step_dt,
+        max_episode_length_s=cfg.episode_length_s,
+        max_episode_length=math.ceil(cfg.episode_length_s / step_dt),
+    )
+    env.termination_manager = TerminationManager(cfg.terminations, env)
+    env.reward_manager = RewardManager(cfg.rewards, env)
+    return env
+
+
 @pytest.mark.unit
 def test_corridor_rewards_braking_turning_and_resuming_motion():
     """Prefer a braking turn at a wall and forward motion once the same path opens."""
-    cfg = NavigationLidarEnvCfg()
-    step_dt = cfg.sim.dt * cfg.decimation
-    drive = SimpleNamespace(cfg=cfg.actions.drive, start_x=torch.zeros(1), start_heading=torch.zeros(1))
-    data = SimpleNamespace(
-        root_link_pos_w=SimpleNamespace(torch=torch.zeros(1, 3)),
-        root_link_lin_vel_b=SimpleNamespace(torch=torch.zeros(1, 3)),
-        heading_w=SimpleNamespace(torch=torch.zeros(1)),
-    )
-    done = torch.zeros(1, dtype=torch.bool)
-    env = SimpleNamespace(
-        scene={"robot": SimpleNamespace(data=data)},
-        action_manager=SimpleNamespace(get_term=lambda name: drive),
-        termination_manager=SimpleNamespace(dones=done, terminated=done, time_outs=done, get_term=lambda name: done),
-        obs_buf={},
-        sim=SimpleNamespace(is_playing=lambda: True),
-        num_envs=1,
-        device="cpu",
-        step_dt=step_dt,
-    )
-    rewards = RewardManager(cfg.rewards, env)
+    env = _reward_env(1)
+    data = env.scene["robot"].data
+    drive = env.action_manager.get_term("drive")
 
     def score(scan, speed=0.0, *, initial_speed=None, heading=0.0, turn=0.0):
         env.obs_buf["policy"] = scan.unsqueeze(0)
@@ -128,8 +144,8 @@ def test_corridor_rewards_braking_turning_and_resuming_motion():
         data.heading_w.torch[0] = math.radians((heading + turn + 180) % 360 - 180)
         data.root_link_lin_vel_b.torch[0, 0] = speed
         mean_speed = speed if initial_speed is None else (initial_speed + speed) / 2
-        data.root_link_pos_w.torch[0, 0] = mean_speed * step_dt * math.cos(math.radians(heading))
-        return rewards.compute(dt=step_dt).item()
+        data.root_link_pos_w.torch[0, 0] = mean_speed * env.step_dt * math.cos(math.radians(heading))
+        return env.reward_manager.compute(dt=env.step_dt).item()
 
     # A single long ray is a slit. Only the wide opening on the left offers a long path ahead.
     wall = torch.full((360,), 1.2)
@@ -166,37 +182,25 @@ def test_corridor_rewards_braking_turning_and_resuming_motion():
 @pytest.mark.unit
 def test_stall_cost_tracks_individual_robots_and_resets():
     """Allow a short braking pause, but discourage sustained idling when a way out is visible."""
-    cfg = NavigationLidarEnvCfg()
-    scan = torch.full((4, 360), 8.0)
+    env = _reward_env(4)
+    rewards = env.reward_manager
+    scan = env.obs_buf["policy"]
     scan[2] = 0.31  # No visible escape.
     scan[3, :16] = 0.31
     scan[3, -65:] = 0.31
-    heading = torch.zeros(len(scan))
-    speed = torch.zeros(len(scan), 3)
-    data = SimpleNamespace(heading_w=SimpleNamespace(torch=heading), root_link_lin_vel_b=SimpleNamespace(torch=speed))
-    drive = SimpleNamespace(cfg=cfg.actions.drive, start_heading=torch.zeros_like(heading))
-    env = SimpleNamespace(
-        scene={"robot": SimpleNamespace(data=data)},
-        action_manager=SimpleNamespace(get_term=lambda name: drive),
-        termination_manager=SimpleNamespace(dones=torch.zeros(len(scan), dtype=torch.bool)),
-        obs_buf={"policy": scan},
-        sim=SimpleNamespace(is_playing=lambda: True),
-        num_envs=len(scan),
-        device="cpu",
-        step_dt=cfg.sim.dt * cfg.decimation,
-        max_episode_length_s=cfg.episode_length_s,
-    )
-    rewards = RewardManager({"corridor": cfg.rewards.corridor}, env)
     initial = rewards.compute(dt=env.step_dt).clone()
     for _ in range(6):
         torch.testing.assert_close(rewards.compute(dt=env.step_dt), initial)
     for _ in range(30):
-        stalled = rewards.compute(dt=env.step_dt).clone()
+        rewards.compute(dt=env.step_dt)
+    stalled = rewards.compute(dt=env.step_dt).clone()
     assert stalled[0] < initial[0] and stalled[3] < initial[3]
     assert stalled[2] == initial[2]
     rewards.reset(torch.tensor([0], dtype=torch.int32))
     partial = rewards.compute(dt=env.step_dt)
     assert partial[0] == initial[0] and partial[1] == stalled[1]
+    speed = env.scene["robot"].data.root_link_lin_vel_b.torch
+    heading = env.scene["robot"].data.heading_w.torch
     speed[1, 0] = 0.5
     heading[3] = math.radians(2)
     rewards.compute(dt=env.step_dt)
@@ -208,50 +212,20 @@ def test_stall_cost_tracks_individual_robots_and_resets():
 @pytest.mark.unit
 def test_clean_arrival_and_failure_are_single_terminal_events():
     """Contact or aisle departure always overrides success, even with simultaneous terminations."""
-    cfg = NavigationLidarEnvCfg()
-    step_dt = cfg.sim.dt * cfg.decimation
-    max_steps = math.ceil(cfg.episode_length_s / step_dt)
+    env = _reward_env(5)
+    env.episode_length_buf = torch.tensor([env.max_episode_length, 1, 1, env.max_episode_length, 1])
     # The first three advance equally with different endings. The others drift sideways and roll back.
-    positions = torch.tensor([[2.5, 0.0, 0.0], [22.0, 2.2, 0.0], [22.0, 0.0, 0.0], [0.0, 0.1, 0.0], [-0.01, 0.0, 0.0]])
-    heading = torch.zeros(len(positions))
-    drive = SimpleNamespace(
-        cfg=cfg.actions.drive, start_x=torch.tensor([2.48, 21.98, 21.98, 0.0, 0.0]), start_heading=heading
-    )
-
-    class Scene(dict):
-        env_origins = torch.zeros_like(positions)
-
-    robot = SimpleNamespace(
-        data=SimpleNamespace(
-            root_link_pos_w=SimpleNamespace(torch=positions),
-            root_link_lin_vel_b=SimpleNamespace(torch=torch.zeros_like(positions)),
-            heading_w=SimpleNamespace(torch=heading),
-        )
-    )
+    positions = env.scene["robot"].data.root_link_pos_w.torch
+    positions[:, :2] = torch.tensor([[2.5, 0.0], [22.0, 2.2], [22.0, 0.0], [0.0, 0.1], [-0.01, 0.0]])
+    env.action_manager.get_term("drive").start_x[:3] = torch.tensor([2.48, 21.98, 21.98])
     # The first robot briefly hit a pallet between control ticks.
-    forces = torch.zeros(len(positions), cfg.decimation, 1, 1, 3)
+    forces = env.scene["contact"].data.normal_force_matrix_w_history.torch
     forces[0, 1, 0, 0, 0] = -1.0
     forces[1, 2, 0, 0, 0] = 1.0  # A collision and an aisle departure are still one failure.
-    contact = SimpleNamespace(data=SimpleNamespace(normal_force_matrix_w_history=SimpleNamespace(torch=forces)))
-    env = SimpleNamespace(
-        scene=Scene(robot=robot, contact=contact),
-        action_manager=SimpleNamespace(get_term=lambda name: drive),
-        obs_buf={"policy": torch.full((len(positions), 360), 8.0)},
-        sim=SimpleNamespace(is_playing=lambda: True),
-        num_envs=len(positions),
-        device="cpu",
-        step_dt=step_dt,
-        episode_length_buf=torch.tensor([max_steps, 1, 1, max_steps, 1]),
-        max_episode_length=max_steps,
-    )
-    env.termination_manager = TerminationManager(cfg.terminations, env)
-    rewards = RewardManager(cfg.rewards, env)
     env.termination_manager.compute()
     assert env.termination_manager.get_term("collision")[0] and env.termination_manager.time_outs[0]
-    assert mdp.clean_arrival(env).tolist() == [False, False, True, False, False]
-    reward = rewards.compute(dt=step_dt)
-    assert reward[0] < 0 < reward[2]
-    torch.testing.assert_close(reward[:3], torch.tensor([-1.0, -1.0, 1.0]) * cfg.rewards.outcome.weight)
+    reward = env.reward_manager.compute(dt=env.step_dt)
+    torch.testing.assert_close(reward[:3], torch.tensor([-3.0, -3.0, 3.0]))
     assert reward[3] <= 0 and reward[4] < 0
 
 
@@ -263,11 +237,10 @@ def test_warehouse_scan_follows_the_moving_base(device):
     """Check wheel motion, centered scans and independent contact resets in two physical worlds."""
     from pxr import Usd, UsdPhysics
 
-    task = "IsaacContrib-Navigation-Lidar"
-    cfg = parse_env_cfg(task, device=device, num_envs=2)
+    cfg = parse_env_cfg(_TASK, device=device, num_envs=2)
     # Exercise both ends of the practice schedule in one control step.
     cfg.curriculum.exit_practice.params["modify_params"].update(initial_value=1.0, start_step=0, end_step=1)
-    with launch_simulation(cfg), gym.make(task, cfg=cfg) as env, torch.inference_mode():
+    with launch_simulation(cfg), gym.make(_TASK, cfg=cfg) as env, torch.inference_mode():
         obs, _ = env.reset()
         world = env.unwrapped
         scene = world.scene
@@ -351,9 +324,8 @@ def test_warehouse_scan_follows_the_moving_base(device):
         place_robots([(2.31, 0.0), (2.4, 0.0)])
         obs, _, terminated, truncated, _ = env.step(stopped)
         assert not (terminated | truncated).any()
-        corridors = ForwardCorridors(device)
-        clearance = corridors.measure(obs["policy"])
-        assert (clearance[:, corridors.headings.numel() // 2] <= STOP_RANGE).all()
+        corridor = world.reward_manager.get_term_cfg("corridor").func
+        assert (corridor.clearance(obs["policy"])[:, corridor.headings.numel() // 2] <= mdp.STOP_RANGE).all()
 
         # Clip a pallet with the chassis's rear corner (clear of all tires) and a barrier with the front tires.
         place_robots([(3.96, 0.32), (5.99, 1.0)])
@@ -396,7 +368,6 @@ def test_warehouse_scan_follows_the_moving_base(device):
         _, reward, terminated, truncated, _ = env.step(stopped)
         assert terminated.all() and not truncated.any()
         assert world.termination_manager.get_term("reached_bay").all()
-        assert mdp.clean_arrival(world).tolist() == [True, False]
         assert reward[0] > 0 > reward[1]
 
         # At 30 Hz the 30-second deadline falls on step 900, even if Carter reaches the bay then.
@@ -406,5 +377,4 @@ def test_warehouse_scan_follows_the_moving_base(device):
         world.episode_length_buf[:] = world.episode_length_buf.new_tensor([limit - 2, limit - 1])
         _, reward, terminated, truncated, _ = env.step(stopped)
         assert terminated.tolist() == [False, True] and truncated.tolist() == [False, True]
-        assert not mdp.clean_arrival(world).any()
-        assert (reward <= 0).all()
+        assert reward[0] <= 0 and reward[1] == 0

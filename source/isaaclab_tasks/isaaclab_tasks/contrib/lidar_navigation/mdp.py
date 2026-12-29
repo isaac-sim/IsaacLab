@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Differential drive, sensor observation and episode boundaries for the warehouse."""
+"""Drive, lidar, rewards and episode boundaries for warehouse navigation."""
 
 from __future__ import annotations
 
@@ -16,8 +16,6 @@ from isaaclab.managers import ActionTerm, ManagerTermBase, ObservationTermCfg, R
 from isaaclab.utils import index_fill_
 from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, sample_uniform_from_ranges, wrap_to_pi
 
-from .corridor import STOP_RANGE, ForwardCorridors, escape_pivot
-
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
     from isaaclab.envs import ManagerBasedRLEnv
@@ -29,6 +27,9 @@ MAX_SPEED = 1.6
 
 MAX_YAW_RATE = 2.4
 """Maximum absolute yaw rate of the mobile base [rad/s]."""
+
+STOP_RANGE = 0.45
+"""Minimum clearance from the drive axle [m]: 0.14 m for the tires and 0.31 m to brake."""
 
 
 def practice_exit(
@@ -59,17 +60,53 @@ def progress(env: ManagerBasedRLEnv) -> torch.Tensor:
     return speed.masked_fill_(env.termination_manager.dones, 0.0)
 
 
+def outcome(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Pay once for a clean arrival. A collision or aisle departure takes precedence, even at timeout."""
+    endings = env.termination_manager
+    failed = endings.get_term("collision") | endings.get_term("left_aisle")
+    arrived = endings.get_term("reached_bay") & ~endings.time_outs
+    # RewardManager integrates rates over the control step; these are discrete events.
+    return torch.where(failed, -1.0, arrived.float()) / env.step_dt
+
+
+def obstacle_contact(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
+    """Detect obstacle impacts between control ticks, excluding wheel-ground contact."""
+    forces = env.scene["contact"].data.normal_force_matrix_w_history.torch
+    return torch.linalg.vector_norm(forces, dim=-1).flatten(1).amax(dim=1) > threshold
+
+
+def reached_bay(env: ManagerBasedRLEnv, exit_x: float) -> torch.Tensor:
+    """Finish when the drive axle crosses the loading-bay line."""
+    return env.scene["robot"].data.root_link_pos_w.torch[:, 0] - env.scene.env_origins[:, 0] >= exit_x
+
+
+def left_aisle(env: ManagerBasedRLEnv, start_x: float, half_width: float) -> torch.Tensor:
+    """Prevent a policy from driving around the outside of the warehouse."""
+    position = env.scene["robot"].data.root_link_pos_w.torch[:, :2] - env.scene.env_origins[:, :2]
+    return (position[:, 0] < start_x) | (position[:, 1].abs() > half_width)
+
+
 class CorridorCost(ManagerTermBase):
     """Charge for approaching too fast, missing a passable opening or failing to resume motion."""
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv) -> None:
         super().__init__(cfg, env)
-        self._corridors = ForwardCorridors(self.device)
-        self._turn_angles = self._corridors.headings.abs()
+        self.headings = torch.deg2rad(torch.arange(-80, 81, 5, device=self.device))
+        self._turn_angles = self.headings.abs()
+        angle = torch.deg2rad(torch.arange(360, device=self.device)) - self.headings[:, None]
+        # Range to the side of a unit half-width strip. Ignore rays behind each heading.
+        self._limits = torch.where(angle.cos() > 0, 1.0 / angle.sin().abs().clamp_min(1e-6), 0.0)
         self._idle_time = torch.zeros(self.num_envs, device=self.device)
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
         index_fill_(self._idle_time, env_ids, 0.0)
+
+    def clearance(self, scan: torch.Tensor) -> torch.Tensor:
+        """Return the nearest hit [m] in each forward strip, or infinity for an open path."""
+        # Near a corner leave 7 cm beyond the 0.25 m half-width.
+        half_width = torch.where(scan.amin(dim=1, keepdim=True) < 0.55, 0.32, 0.5)
+        inside = (scan / half_width)[:, None, :] < self._limits
+        return torch.where(inside, scan[:, None, :], torch.inf).amin(dim=2)
 
     def __call__(
         self,
@@ -81,43 +118,41 @@ class CorridorCost(ManagerTermBase):
     ) -> torch.Tensor:
         # Rewards precede the next observation. Use the scan Carter acted on, without another RTX capture.
         scan = env.obs_buf["policy"]
-        clearance = self._corridors.measure(scan)
-        front = clearance[:, self._corridors.headings.numel() // 2]
-        # Prefer a shallower turn to looking farther than the next opening. Allow either side of a tie.
+        clearance = self.clearance(scan)
+        front = clearance[:, self.headings.numel() // 2]
+        # Prefer shallow turns, accepting either side of a tie.
         lookahead = 4.0
         score = clearance.clamp_max(lookahead) - self._turn_angles
-        worse = score < score.amax(dim=1, keepdim=True)
-        angle = self._turn_angles.masked_fill(worse, torch.inf).amin(dim=1)
+        best = self.headings.masked_fill(score < score.amax(dim=1, keepdim=True), torch.inf)
+        angle = best.abs().amin(dim=1)
 
-        # Extrapolate the measured turn over 0.6 s. A pivot can reduce the error without advancing;
-        # turning past the opening increases it again.
+        # Project the measured turn: a pivot can reduce the error, but overshooting increases it.
         robot = env.scene["robot"].data
         drive = env.action_manager.get_term("drive")
         turn = wrap_to_pi(robot.heading_w.torch - drive.start_heading)
         horizon = 0.6
         projected_turn = turn * (horizon / env.step_dt)
-        error = (self._corridors.headings - projected_turn[:, None]).abs()
-        best_error = error.masked_fill_(worse, torch.inf).amin(dim=1)
+        best_error = (best - projected_turn[:, None]).abs().amin(dim=1)
         risk = ((lookahead - front) / 1.5).clamp_(0.0, 1.0)
-        # Beyond the racks, open space can also lead out of the aisle. Straighten along the
-        # progress axis only when the forward corridor extends beyond the lookahead.
+        # Beyond the racks, steer along the aisle instead of following open space off the course.
         open_path = (front / lookahead - 1.0).clamp_(0.0, 1.0)
         aisle_error = wrap_to_pi(drive.start_heading + projected_turn).abs()
         steering = risk * best_error.clamp_max_(1.5) + open_path * aisle_error.clamp_max_(1.5)
-        # A single near hit can block all 33 forward paths even with a clear side. In that case
-        # score a measured pivot instead of requiring the robot to move toward the obstruction.
+
+        # If a near hit blocks every strip, favor pivoting toward the more open quadrant.
         blocked = clearance.amax(dim=1) <= STOP_RANGE
-        pivot, side_open = escape_pivot(scan)
+        left, right = scan[:, 1:91].mean(dim=1), scan[:, -90:].mean(dim=1)
+        side_open = torch.maximum(left, right) > STOP_RANGE
+        pivot = torch.where(left >= right, 1.2, -1.2)
         pivot_error = (pivot * horizon - projected_turn).abs().clamp_max_(1.5)
         steering = torch.where(blocked, pivot_error.masked_fill_(~side_open, 0.0), steering)
 
-        # Solve v*t + v²/(2*a) <= distance. In wheel rollouts Carter braked at about 5 m/s²,
-        # traveling up to 7 cm farther while turning. STOP_RANGE already includes braking.
+        # Solve v*t + v²/(2*a) <= distance, reserving 7 cm for extra travel during turns.
         distance = (front - drive.cfg.wheel_radius - 0.07).clamp_min_(0.0)
-        # Allow a control tick, yaw response lag and time to turn at a conservative 0.55 rad/s.
-        reaction = env.step_dt + 0.4 + angle / 0.55
+        reaction = env.step_dt + 0.4 + angle / 0.55  # One control tick, yaw lag and time to turn.
         deceleration = 5.0
-        limit = torch.sqrt((deceleration * reaction).square() + 2 * deceleration * distance) - deceleration * reaction
+        braking = deceleration * reaction
+        limit = torch.sqrt(braking.square() + 2 * deceleration * distance) - braking
         limit.masked_fill_(blocked, 0.0)
         speed = robot.root_link_lin_vel_b.torch[:, 0]
         overspeed = (speed - limit).clamp_min_(0.0)
@@ -131,36 +166,6 @@ class CorridorCost(ManagerTermBase):
         stall = ((self._idle_time - 0.5) / 0.5).clamp_(0.0, 1.0)
         cost = speed_weight * overspeed + heading_weight * steering + recovery_weight * slow + stall_weight * stall
         return cost.masked_fill_(env.termination_manager.dones, 0.0)
-
-
-def clean_arrival(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Identify robots that reached the bay without a simultaneous failure or timeout."""
-    return _outcome_masks(env)[0]
-
-
-def outcome(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Pay once for a clean arrival or charge once for a collision or aisle departure."""
-    success, failure = _outcome_masks(env)
-    # RewardManager integrates rates over the control step; these are discrete events.
-    return (success.float() - failure.float()) / env.step_dt
-
-
-def obstacle_contact(env: ManagerBasedRLEnv, threshold: float) -> torch.Tensor:
-    """Detect a Carter link hitting a rack, pallet or barrier during the control step."""
-    # Only the filtered pairs exclude wheel-ground contact. Include short impacts between policy ticks.
-    forces = env.scene["contact"].data.normal_force_matrix_w_history.torch
-    return torch.linalg.vector_norm(forces, dim=-1).flatten(1).amax(dim=1) > threshold
-
-
-def reached_bay(env: ManagerBasedRLEnv, exit_x: float) -> torch.Tensor:
-    """Finish when the drive axle crosses the loading-bay line."""
-    return env.scene["robot"].data.root_link_pos_w.torch[:, 0] - env.scene.env_origins[:, 0] >= exit_x
-
-
-def left_aisle(env: ManagerBasedRLEnv, start_x: float, half_width: float) -> torch.Tensor:
-    """Prevent a policy from exiting behind the racks and driving around the whole warehouse."""
-    position = env.scene["robot"].data.root_link_pos_w.torch[:, :2] - env.scene.env_origins[:, :2]
-    return (position[:, 0] < start_x) | (position[:, 1].abs() > half_width)
 
 
 class DifferentialDrive(ActionTerm):
@@ -239,9 +244,3 @@ class ScanRanges(ManagerTermBase):
         data = self._lidar.data
         ranges = torch.linalg.vector_norm(data.points.torch, dim=-1, out=out)
         return ranges.masked_fill_(~data.valid.torch, self._lidar.cfg.far_range_m)
-
-
-def _outcome_masks(env: ManagerBasedRLEnv) -> tuple[torch.Tensor, torch.Tensor]:
-    endings = env.termination_manager
-    failed = endings.get_term("collision") | endings.get_term("left_aisle")
-    return endings.get_term("reached_bay") & ~failed & ~endings.time_outs, failed
