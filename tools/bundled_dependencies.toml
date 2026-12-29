@@ -1,0 +1,32 @@
+[dependencies.ffmpeg]
+filename = '(^|[/:!])((ffmpeg|ffprobe|ffplay|ffserver|avconv|avprobe|avplay|avserver)([-./]|$)|lib(avcodec|avformat|avutil|avfilter|avdevice|avresample|swscale|swresample|postproc)([-./]|$))'
+symbols = [
+    "avcodec_send_packet", "avcodec_receive_frame", "avcodec_find_decoder", "avcodec_alloc_context3",
+    "avformat_open_input", "avcodec_configuration", "avcodec_version", "avformat_version", "avutil_version",
+    "avfilter_version", "avdevice_version", "avresample_version", "swscale_version", "swresample_version",
+    "postproc_version", "sws_getContext",
+]
+markers = [
+    "third_party/ffmpeg/", "/libavcodec/", "/libavutil/", "/libavformat/", "/libavfilter/", "/libavdevice/",
+    "/libavresample/", "/libpostproc/", "/libswscale/", "/libswresample/",
+]
+libraries = [
+    "LIBAVCODEC_", "LIBAVFORMAT_", "LIBAVUTIL_", "LIBAVFILTER_", "LIBAVDEVICE_", "LIBAVRESAMPLE_", "LIBSWRESAMPLE_",
+    "LIBSWSCALE_", "LIBPOSTPROC_", "libavcodec.so.", "libavformat.so.", "libavutil.so.", "libavfilter.so.",
+    "libavdevice.so.", "libavresample.so.", "libswscale.so.", "libswresample.so.", "libpostproc.so.",
+]
+references = [
+    "ffmpeg", "FFmpeg", "FFMPEG", "libavcodec", "libavformat", "libavutil",
+]
+version = '(?i:ffmpeg version) (?:n?-?\d|git-)'
+
+[reviewed_assets.d8ce8a0dd9e5300513c7a09d615a6928fdd606a52da90c0f9d57afc6fe4ab789]
+name = "Stone_tiles.sbsar"
+reason = """Legacy 7z 0.3 material archive rejected by libarchive; independently CRC-tested and extracted with 7-Zip.
+Members are only a Substance material assembly, XML metadata and PNG preview.
+No native module or FFmpeg/libav markers; exact member hashes are recorded below."""
+members = [
+    { path = "assemblies/content/0000/Stone_tiles.sbsar.xml", sha256 = "cbce911b24ddcf897e2e0b0ae63e7a65c009cbd974989ccece621fc43ab502a6", bytes = 13062 },
+    { path = "assemblies/content/0000/Stone_tiles.sbsar.sbsasm", sha256 = "808f350aec3f94f12cdfed64f4788c321535168c0dbf2dd77ec377fef8c6d890", bytes = 40112 },
+    { path = "assemblies/content/0000/icon1066050213.png", sha256 = "3902f14daeec0efdf1300700bdf7f8a2f6f16b400364cb73bee287d3eda62b6d", bytes = 519076 },
+]

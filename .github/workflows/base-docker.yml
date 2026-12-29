@@ -72,7 +72,7 @@ jobs:
           ^\.github/actions/docker-build/ :: Docker build action
           ^\.github/actions/ecr-build-push-pull/ :: ECR build-cache action
           ^\.github/actions/validate-base-image/ :: Base image validation action
-          ^tools/check_bundled_ffmpeg\.py$ :: FFmpeg/libav image scanner
+          ^tools/(check_bundled_dependencies\.py|bundled_dependencies\.(toml|txt))$ :: Native dependency inspection
           ^\.github/workflows/license-exceptions\.json$ :: Container license policy exceptions
 
     - name: Set up uv
@@ -168,6 +168,10 @@ jobs:
           exit 1
         fi
 
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: false
+
     # Reject FFmpeg/libav payloads in any layer of the image this PR builds. Package-license
     # metadata cannot see statically linked or vendored libav (e.g. wheels that bundle it), so
     # inspect the files themselves. The base is plain ubuntu:24.04, so every layer is ours and
@@ -179,7 +183,8 @@ jobs:
         IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
       run: |
         set -euo pipefail
-        python3 tools/check_bundled_ffmpeg.py \
+        uv run --no-project --python 3.12 --with-requirements tools/bundled_dependencies.txt \
+          tools/check_bundled_dependencies.py \
           --image "${IMAGE_TAG}" \
           --output "${RUNNER_TEMP}/ffmpeg-scan-report.json"
 
