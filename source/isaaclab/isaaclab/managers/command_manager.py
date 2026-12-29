@@ -178,19 +178,6 @@ class CommandTerm(ManagerTermBase):
     Helper functions.
     """
 
-    def _refresh_buffers(
-        self, buffers: tuple[torch.Tensor, ...], env_ids: Sequence[int] | torch.Tensor | slice | None
-    ) -> None:
-        """Recompute idempotent command buffers while preserving environments that are not selected."""
-        if env_ids is None or env_ids == slice(None):
-            self._update_command()
-            return
-        previous = [buffer.clone() for buffer in buffers]
-        self._update_command()
-        for buffer, saved in zip(buffers, previous):
-            saved[env_ids] = buffer[env_ids]
-            buffer.copy_(saved)
-
     @contextmanager
     def _preview_buffers(self, buffers: tuple[torch.Tensor, ...]) -> Iterator[None]:
         """Temporarily recompute idempotent command buffers."""

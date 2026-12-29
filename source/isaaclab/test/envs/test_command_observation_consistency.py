@@ -189,20 +189,11 @@ def fixture():
     env.reward_manager = SimpleNamespace(compute=lambda **kwargs: torch.zeros(2))
     env.event_manager = SimpleNamespace(active_terms=[])
 
-    def expected():
-        delta_x = 10.0 - pos[:, 0]
-        delta_y = 2.0 - pos[:, 1]
-        c, s = torch.cos(heading), torch.sin(heading)
-        angle = 0.5 - heading
-        angle = torch.atan2(torch.sin(angle), torch.cos(angle))
-        return torch.stack((c * delta_x + s * delta_y, -s * delta_x + c * delta_y, torch.zeros(2), angle), dim=1)
-
     return SimpleNamespace(
         env=env,
         manager=manager,
         terms=manager._terms,
         done=done,
-        expected=expected,
         heading=heading,
         snapshot=snapshot,
         before_reset=before_reset,
@@ -211,29 +202,40 @@ def fixture():
     )
 
 
-@pytest.mark.parametrize("mode", ["reset", "partial", "reset_to"])
+# Reset positions the robot at x=4 with yaw=pi/2; the goal is x=10, y=2, heading=0.5.
+RESET_POSE = [[2.0, -6.0, 0.0, -1.0707963267948965], [2.0, -6.0, 0.0, -1.0707963267948965]]
+RESET_HEADING = -1.0707963267948965
+
+
+@pytest.mark.parametrize("mode", ["partial", "reset_to"])
 def test_reset_observations_contain_current_commands(fixture, mode):
     env, terms = fixture.env, fixture.terms
     obs, _ = env.reset()
-    torch.testing.assert_close(obs["policy"]["pose"], fixture.expected())
-    torch.testing.assert_close(obs["policy"]["velocity"][:, 2], 0.5 - fixture.heading)
+    torch.testing.assert_close(obs["policy"]["pose"], torch.tensor(RESET_POSE))
+    torch.testing.assert_close(obs["policy"]["velocity"][:, 2], torch.full((2,), RESET_HEADING))
     torch.testing.assert_close(obs["policy"]["standing"], torch.zeros(2, 3))
 
     if mode == "partial":
         # Mark the untouched environment to verify that a partial reset preserves its command.
         terms["pose"].pos_command_b[1] = -123.0
+        # Make the selected environment's commands stale to verify that the partial reset refreshes them.
+        terms["pose"].pos_command_b[0] = -456.0
+        terms["velocity"].vel_command_b[0, 2] = -456.0
         previous = fixture.snapshot()
         obs, _ = env.reset(env_ids=torch.tensor([0], dtype=torch.int32))
-        torch.testing.assert_close(obs["policy"]["pose"][0], fixture.expected()[0])
+        torch.testing.assert_close(obs["policy"]["pose"][0], torch.tensor(RESET_POSE[0]))
+        torch.testing.assert_close(obs["policy"]["velocity"][0, 2], torch.tensor(RESET_HEADING))
         torch.testing.assert_close(obs["policy"]["pose"][1], previous["pose"][1])
         torch.testing.assert_close(obs["policy"]["velocity"][1], previous["velocity"][1])
     elif mode == "reset_to":
         obs, _ = env.reset_to({}, None)
-        torch.testing.assert_close(obs["policy"]["pose"], fixture.expected())
+        # reset_to positions the robot at x=3 with yaw=-pi/2.
+        torch.testing.assert_close(
+            obs["policy"]["pose"],
+            torch.tensor([[-2.0, 7.0, 0.0, 2.0707963267948966], [-2.0, 7.0, 0.0, 2.0707963267948966]]),
+        )
+        torch.testing.assert_close(obs["policy"]["velocity"][:, 2], torch.full((2,), 2.0707963267948966))
         torch.testing.assert_close(fixture.heading, torch.full((2,), -math.pi / 2))
-    else:
-        obs, _ = env.reset()
-        torch.testing.assert_close(obs["policy"]["pose"], fixture.expected())
 
     for name in ("pose", "velocity", "standing"):
         torch.testing.assert_close(fixture.after_reset[-1][name], obs["policy"][name])
@@ -264,8 +266,8 @@ def test_terminal_observations_contain_current_commands_without_advancing(fixtur
     if capture:
         final = extras["final_obs"]["policy"]
         # At the terminal state, x=5 and yaw=pi/2: body coordinates are (2, -(10-5)).
-        wrapped = 0.5 - math.pi / 2
-        expected = torch.tensor([[2.0, -5.0, 0.0, wrapped], [2.0, -5.0, 0.0, wrapped]])
+        wrapped = -1.0707963267948965
+        expected = torch.tensor([[2.0, -5.0, 0.0, -1.0707963267948965], [2.0, -5.0, 0.0, -1.0707963267948965]])
         torch.testing.assert_close(final["pose"], expected)
         torch.testing.assert_close(final["velocity"][:, 2], torch.full((2,), wrapped))
         torch.testing.assert_close(final["custom"], previous["custom"])
@@ -279,7 +281,7 @@ def test_terminal_observations_contain_current_commands_without_advancing(fixtur
     assert terms["pose"].time_left[1] == pytest.approx(10.0)
     for name in ("velocity", "standing"):
         assert terms[name].command_counter[1] == before_counter[name][1]
-    torch.testing.assert_close(obs["policy"]["pose"], fixture.expected())
+    torch.testing.assert_close(obs["policy"]["pose"], torch.tensor(RESET_POSE))
 
 
 def test_preview_restores_commands_when_observation_fails(fixture):
@@ -291,7 +293,11 @@ def test_preview_restores_commands_when_observation_fails(fixture):
     fixture.set_pose(slice(None), 5.0, 0.0)
     with pytest.raises(RuntimeError, match="observation failed"):
         with env.command_manager.preview_refresh():
-            torch.testing.assert_close(fixture.terms["pose"].command, fixture.expected())
+            # Preview at x=5 with yaw=0.
+            torch.testing.assert_close(
+                fixture.terms["pose"].command,
+                torch.tensor([[5.0, 2.0, 0.0, 0.5], [5.0, 2.0, 0.0, 0.5]]),
+            )
             raise RuntimeError("observation failed")
     current = fixture.snapshot()
     for name in previous:
