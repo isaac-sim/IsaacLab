@@ -310,7 +310,6 @@ jobs:
         shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-tasks-1-test
 
   test-isaaclab-tasks-2:
@@ -338,7 +337,6 @@ jobs:
         shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-tasks-2-test
 
   test-isaaclab-tasks-3:
@@ -366,7 +364,6 @@ jobs:
         shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-tasks-3-test
 
   test-isaaclab-core:
@@ -393,7 +390,6 @@ jobs:
         shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-core-1-test
 
   test-isaaclab-core-2:
@@ -420,7 +416,6 @@ jobs:
         shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-core-2-test
 
   test-isaaclab-core-3:
@@ -447,7 +442,6 @@ jobs:
         shard-count: "3"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-core-3-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
@@ -490,13 +484,12 @@ jobs:
           or test_ppisp_camera_saves_processed_images or multi_mesh_raycaster_camera
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         result-file: "test-standalone-demos-non-kit-report.xml"
         container-name: isaac-lab-standalone-demos-non-kit-test
         omni-github-test-type: standalone-demo
 
   # Share runner/image startup across the short package suites. Keep per-file
-  # process isolation and the same four-slot budget within each combined job.
+  # process isolation and a single worker budget within each combined job.
   # RL stays separate because it installs extra dependencies the other suites do not need.
   test-isaaclab-rl:
     permissions:
@@ -519,7 +512,6 @@ jobs:
         filter-pattern: "isaaclab_rl"
         extra-pip-packages: "leapp==0.9.0 torchrl>=0.13"
         warp-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-rl-test
 
   test-isaaclab-visualizers:
@@ -543,7 +535,6 @@ jobs:
         filter-pattern: "isaaclab_visualizers,test_visualizers_rtx.py,test_rendering_architecture.py,test_golden_image.py"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-visualizers-test
 
   test-isaaclab-assets:
@@ -567,7 +558,6 @@ jobs:
         filter-pattern: "isaaclab_assets,isaaclab_contrib,isaaclab_teleop,isaaclab_mimic,isaaclab_experimental,isaaclab_fovi"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-assets-test
 
   # Preserve the required package check names without provisioning GPU runners.
@@ -637,7 +627,6 @@ jobs:
         filter-pattern: "isaaclab_newton,isaaclab_neural"
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-newton-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
@@ -677,7 +666,6 @@ jobs:
         wheelhouse-packages: ${{ env.USE_OVPHYSX_WHEELHOUSE == 'true' && 'ovphysx' || '' }}
         warp-cache: restore
         ovrtx-shader-cache: restore
-        test-jobs: "4"
         container-name: isaac-lab-ov-test
 
     # Reuse the image already pulled for tests to avoid another runner.
@@ -808,7 +796,6 @@ jobs:
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_newton_warp.py,
           test_rendering_kitless_ovphysx_ovrtx.py
-        test-jobs: "4"
         test-k-expr: legacy
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-legacy' || '' }}
@@ -850,6 +837,7 @@ jobs:
         include-files: >-
           test_rendering_kitless_newton_ovrtx.py,
           test_rendering_kitless_ovphysx_ovrtx.py
+        test-jobs: "1"
         test-k-expr: ovstage
         test-node-ids-file: ${{ github.event_name == 'push' && '.github/test-subsets/postmerge-rendering.toml' || '' }}
         test-node-ids-key: ${{ github.event_name == 'push' && 'rendering-correctness-kitless-ovstage' || '' }}
@@ -1342,6 +1330,7 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         filter-pattern: "isaaclab_tasks,isaaclab_newton"
+        test-jobs: "1"
         # Warm every supported rigid core environment on Newton. MJWarp
         # specializes kernels per model config, so a small representative task
         # set leaves most of the cache to be compiled again by each PR test
@@ -1389,6 +1378,7 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
+        test-jobs: "1"
         # Warm standalone OVRTX shader paths using the rendering subset below.
         filter-pattern: "isaaclab"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"

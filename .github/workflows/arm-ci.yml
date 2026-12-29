@@ -143,7 +143,7 @@ jobs:
       uses: ./.github/actions/resolve-ov-pins
       id: ov_pins
 
-    # Same action as the x86 test jobs. Rendering files still run one at a time.
+    # Use the same action as the x86 test jobs.
     # With no ECR on the Spark, it picks up the image built above from the local
     # store. Pushes to protected branches publish the arm64 Warp and OVRTX caches
     # that pull requests restore, the role x86's cache-warm jobs play.
@@ -158,7 +158,7 @@ jobs:
         test-k-expr: not ovstage
         # GB10 shares RAM with the GPU. Limit concurrent allocations and leave
         # host page-cache management to the runner.
-        test-jobs: "2"
+        test-jobs: "3"
         extra-pip-packages: "${{ steps.ov_pins.outputs.ovrtx }} ${{ steps.ov_pins.outputs.ovphysx }}"
         warp-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         ovrtx-shader-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
