@@ -19,7 +19,7 @@ from typing import Any, ClassVar, TypeVar, dataclass_transform
 
 import warp as wp
 
-from .dict import to_dict, update_from_dict
+from .dict import _PLAIN_VALUES, to_dict, update_from_dict
 from .string import ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
@@ -173,7 +173,7 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
-_SCALAR_VALUES = (str, int, float, bool, bytes, type(None), ResolvableString)
+_SCALAR_VALUES = (*_PLAIN_VALUES, ResolvableString)
 _SCALARS = (*_SCALAR_VALUES, type(MISSING))
 
 
@@ -718,34 +718,14 @@ def _skippable_class_member(key: str, value: Any, hints: dict | None = None) -> 
     Returns:
         True if the class member should be skipped, False otherwise.
     """
-    # skip dunder members
-    if key.startswith("__"):
+    if key.startswith("__") or key in _CONFIGCLASS_METHODS or (hints is not None and key in hints):
         return True
-    # skip manually-added special class functions
-    if key in _CONFIGCLASS_METHODS:
+    if isinstance(value, (property, types.MethodType)):
         return True
-    # check if key is already present
-    if hints is not None and key in hints:
-        return True
-    # skip functions bounded to class
-    if inspect.isroutine(value) or isinstance(value, type):
-        # FIXME: This doesn't yet work for static methods because they are essentially seen as function types.
-        # check for class methods
-        if isinstance(value, types.MethodType):
-            return True
-
-        if "CollisionAPI" in value.__name__:
-            return False
-
-        # check for instance methods
-        signature = inspect.signature(value)
-        if "self" in signature.parameters or "cls" in signature.parameters:
-            return True
-
-    # skip property methods
-    if isinstance(value, property):
-        return True
-    # Otherwise, don't skip
+    # Only Python functions can be instance methods declared in this class body.
+    if inspect.isfunction(value):
+        parameters = inspect.signature(value).parameters
+        return "self" in parameters or "cls" in parameters
     return False
 
 

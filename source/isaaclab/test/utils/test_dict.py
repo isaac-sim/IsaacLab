@@ -133,6 +133,35 @@ def test_callable_instances_round_trip_through_their_dump():
         dict_utils.update_class_from_dict(cfg, data)
 
 
+def test_nested_config_updates_keep_existing_objects():
+    """A mapping inside nested sequences updates the original object at its position."""
+    source = _Source()
+    cfg = {"pipeline": [(source,)]}
+    data = dict_utils.class_to_dict({"pipeline": [(_Source("other.pt"),)]})
+    assert data["pipeline"][0][0]["_type"] == dict_utils.callable_to_string(_Source)
+    dict_utils.update_class_from_dict(cfg, data)
+    assert cfg["pipeline"][0][0] is source and source.path == "other.pt"
+    with pytest.raises(ValueError, match="/pipeline"):
+        dict_utils.update_class_from_dict({"pipeline": []}, data)
+
+
+def test_atomic_values_replace_sequences_intact():
+    """Atomic values can replace a sequence and be replaced by one without iterating the payload."""
+    payloads = {
+        "scalar": torch.tensor(1),
+        "array": np.array(1),
+        "vector": torch.arange(3),
+        "raw": b"abc",
+        "pair": namedtuple("Pair", "x y")(1, 2),
+    }
+    cfg = dict.fromkeys(payloads, ())
+    dict_utils.update_class_from_dict(cfg, dict_utils.class_to_dict(payloads))
+    assert all(cfg[key] is value for key, value in payloads.items())
+    replacements = {key: [1, 2] for key in cfg}
+    dict_utils.update_class_from_dict(cfg, replacements)
+    assert cfg == replacements
+
+
 def test_enums_round_trip_as_values():
     """Enum members dump as the value they stand for, not their internals, and reload as members, also in containers."""
     data = dict_utils.class_to_dict(_EnumCfg())
