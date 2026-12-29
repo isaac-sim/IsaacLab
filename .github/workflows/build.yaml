@@ -253,6 +253,8 @@ jobs:
     permissions:
       contents: read
     name: test-contrib-environments
+    env: &contrib-split
+      PICK_PLACE: test_contrib_environments_kitless and PickPlace
     runs-on: [self-hosted, gpu]
     timeout-minutes: 120
     continue-on-error: true
@@ -269,12 +271,14 @@ jobs:
           test_contrib_environments_kitless.py,
           test_video_recording.py,
           test_convert_dataset.py
+        test-k-expr: not (${{ env.PICK_PLACE }})
         extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0"
         warp-cache: restore
         ovrtx-shader-cache: restore
         container-name: isaac-lab-contrib-environments-test
 
-  # Keep each required check named even when its whole suite is skipped.
+  # Two runners share the package files. The third runs the large pick-and-place scenes,
+  # which would otherwise hold up the rest of the contributed tasks or exhaust GPU memory.
   test-isaaclab-tasks:
     permissions:
       contents: read
@@ -295,7 +299,8 @@ jobs:
         filter-pattern: "isaaclab_tasks"
         exclude-pattern: "test_rendering_,test_video_recording.py"
         shard-index: ${{ env.SHARD_INDEX }}
-        shard-count: "3"
+        shard-count: "2"
+        test-jobs: "8"
         warp-cache: restore
         ovrtx-shader-cache: restore
         container-name: ${{ env.SHARD_CONTAINER }}
@@ -325,8 +330,18 @@ jobs:
     if: >-
       github.event_name != 'push' &&
       needs.build.result == 'success'
-    env: {SHARD_INDEX: "2", SHARD_CONTAINER: isaac-lab-tasks-3-test}
-    steps: *tasks-shard
+    env: *contrib-split
+    steps:
+    - *checkout-with-lfs
+    - uses: ./.github/actions/run-package-tests
+      with:
+        image-tag: ${{ needs.config.outputs.ci_image_tag }}
+        include-files: test_contrib_environments_kitless.py
+        test-k-expr: ${{ env.PICK_PLACE }}
+        test-jobs: "3"
+        warp-cache: restore
+        ovrtx-shader-cache: restore
+        container-name: isaac-lab-tasks-3-test
 
   test-isaaclab-core:
     permissions:
@@ -403,6 +418,7 @@ jobs:
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
         include-files: "test_standalone_scripts.py"
+        test-jobs: "8"
         standalone-script-scope: "demos"
         standalone-script-visualizer: "default"
         test-k-expr: >-

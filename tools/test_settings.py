@@ -61,7 +61,7 @@ PER_TEST_STARTUP_TIMEOUTS = {
 """Per-test startup timeouts for cold external asset downloads."""
 
 PYTEST_WORKERS = {
-    "test_standalone_scripts.py": 6,
+    "test_standalone_scripts.py": 8,
     "test_contrib_environments_kitless.py": 4,
     "test_environments_newton.py": 2,
     "test_environments_ovphysx.py": 2,
@@ -109,7 +109,7 @@ CONTRIB_ENVIRONMENT_TESTS = [
 """Contributed-environment smoke tests.
 
 These tests are skipped in the package CI jobs and run in the dedicated
-``test-contrib-environments`` CI job.
+contributed task jobs.
 """
 
 QUARANTINED_TESTS: list[str] = []

@@ -43,7 +43,7 @@ status-check rules that reference them.
   `pytest.mark.isaacsim_ci` subset with `ISAACSIM_CI_SHORT`.
 - Linux package, multi-GPU and ARM tests use `Dockerfile.base`. On DGX Spark, `arm_ci` and the Cartpole smoke tests share one locally built ARM64 image.
 - `Build cuRobo Docker Image` uses the same Ubuntu parent and compiles cuRobo against the locked Torch wheels. `test-curobo` runs the Newton-backed Franka planner suite (`test_curobo_planner_franka.py`) in that image.
-- `test-contrib-environments` runs the contributed environments, video recording and G1 LeRobot conversion with `continue-on-error: true`. MP4 conversion stays in a blocking job.
+- Two `isaaclab_tasks` runners split the package files. The third runs the memory-intensive contributed pick-and-place scenes. `test-contrib-environments` covers the remaining contributed tasks, video recording and G1 LeRobot conversion. All four use `continue-on-error: true`. MP4 conversion stays in a blocking job.
 - `isaaclab_assets` runs the small packages, including RL and MP4 conversion. `isaaclab_newton` also runs the visualizer, rendering architecture and golden-image helper tests. Each file runs in its own process. Required package checks report the result of their combined job.
 - Windows CI syncs standalone `importers`, `ov`, and `newton-neural` and runs the standalone Cartpole smoke pairings.
 - The `*_kitless*` test files and internal `kitless` test job, test-subset, and OVRTX cache names remain until follow-up cleanup changes.
