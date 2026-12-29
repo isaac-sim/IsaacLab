@@ -386,23 +386,23 @@ H2_CFG = ArticulationCfg(
 # See docs/licenses/dependencies/motion-tracking-license.txt.
 ##
 
-_G1_ARMATURE_5020 = 0.003609725
-_G1_ARMATURE_7520_14 = 0.010177520
-_G1_ARMATURE_7520_22 = 0.025101925
-_G1_ARMATURE_4010 = 0.00425
+G1_ARMATURE_5020 = 0.003609725
+G1_ARMATURE_7520_14 = 0.010177520
+G1_ARMATURE_7520_22 = 0.025101925
+G1_ARMATURE_4010 = 0.00425
 
-_G1_NATURAL_FREQ = 10 * 2.0 * 3.1415926535  # 10Hz
-_G1_DAMPING_RATIO = 2.0
+G1_NATURAL_FREQ = 10 * 2.0 * 3.1415926535  # 10Hz
+G1_DAMPING_RATIO = 2.0
 
-_G1_STIFFNESS_5020 = _G1_ARMATURE_5020 * _G1_NATURAL_FREQ**2
-_G1_STIFFNESS_7520_14 = _G1_ARMATURE_7520_14 * _G1_NATURAL_FREQ**2
-_G1_STIFFNESS_7520_22 = _G1_ARMATURE_7520_22 * _G1_NATURAL_FREQ**2
-_G1_STIFFNESS_4010 = _G1_ARMATURE_4010 * _G1_NATURAL_FREQ**2
+G1_STIFFNESS_5020 = G1_ARMATURE_5020 * G1_NATURAL_FREQ**2
+G1_STIFFNESS_7520_14 = G1_ARMATURE_7520_14 * G1_NATURAL_FREQ**2
+G1_STIFFNESS_7520_22 = G1_ARMATURE_7520_22 * G1_NATURAL_FREQ**2
+G1_STIFFNESS_4010 = G1_ARMATURE_4010 * G1_NATURAL_FREQ**2
 
-_G1_DAMPING_5020 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_5020 * _G1_NATURAL_FREQ
-_G1_DAMPING_7520_14 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_7520_14 * _G1_NATURAL_FREQ
-_G1_DAMPING_7520_22 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_7520_22 * _G1_NATURAL_FREQ
-_G1_DAMPING_4010 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_4010 * _G1_NATURAL_FREQ
+G1_DAMPING_5020 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_5020 * G1_NATURAL_FREQ
+G1_DAMPING_7520_14 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_7520_14 * G1_NATURAL_FREQ
+G1_DAMPING_7520_22 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_7520_22 * G1_NATURAL_FREQ
+G1_DAMPING_4010 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_4010 * G1_NATURAL_FREQ
 
 
 _G1_CFG = ArticulationCfg(
@@ -457,47 +457,47 @@ _G1_CFG = ArticulationCfg(
                 ".*_knee_joint": 20.0,
             },
             stiffness={
-                ".*_hip_pitch_joint": _G1_STIFFNESS_7520_14,
-                ".*_hip_roll_joint": _G1_STIFFNESS_7520_22,
-                ".*_hip_yaw_joint": _G1_STIFFNESS_7520_14,
-                ".*_knee_joint": _G1_STIFFNESS_7520_22,
+                ".*_hip_pitch_joint": G1_STIFFNESS_7520_14,
+                ".*_hip_roll_joint": G1_STIFFNESS_7520_22,
+                ".*_hip_yaw_joint": G1_STIFFNESS_7520_14,
+                ".*_knee_joint": G1_STIFFNESS_7520_22,
             },
             damping={
-                ".*_hip_pitch_joint": _G1_DAMPING_7520_14,
-                ".*_hip_roll_joint": _G1_DAMPING_7520_22,
-                ".*_hip_yaw_joint": _G1_DAMPING_7520_14,
-                ".*_knee_joint": _G1_DAMPING_7520_22,
+                ".*_hip_pitch_joint": G1_DAMPING_7520_14,
+                ".*_hip_roll_joint": G1_DAMPING_7520_22,
+                ".*_hip_yaw_joint": G1_DAMPING_7520_14,
+                ".*_knee_joint": G1_DAMPING_7520_22,
             },
             armature={
-                ".*_hip_pitch_joint": _G1_ARMATURE_7520_14,
-                ".*_hip_roll_joint": _G1_ARMATURE_7520_22,
-                ".*_hip_yaw_joint": _G1_ARMATURE_7520_14,
-                ".*_knee_joint": _G1_ARMATURE_7520_22,
+                ".*_hip_pitch_joint": G1_ARMATURE_7520_14,
+                ".*_hip_roll_joint": G1_ARMATURE_7520_22,
+                ".*_hip_yaw_joint": G1_ARMATURE_7520_14,
+                ".*_knee_joint": G1_ARMATURE_7520_22,
             },
         ),
         "feet": ImplicitActuatorCfg(
             joint_effort_limit=50.0,
             joint_velocity_limit=37.0,
             joint_names_expr=[".*_ankle_pitch_joint", ".*_ankle_roll_joint"],
-            stiffness=2.0 * _G1_STIFFNESS_5020,
-            damping=2.0 * _G1_DAMPING_5020,
-            armature=2.0 * _G1_ARMATURE_5020,
+            stiffness=2.0 * G1_STIFFNESS_5020,
+            damping=2.0 * G1_DAMPING_5020,
+            armature=2.0 * G1_ARMATURE_5020,
         ),
         "waist": ImplicitActuatorCfg(
             joint_effort_limit=50,
             joint_velocity_limit=37.0,
             joint_names_expr=["waist_roll_joint", "waist_pitch_joint"],
-            stiffness=2.0 * _G1_STIFFNESS_5020,
-            damping=2.0 * _G1_DAMPING_5020,
-            armature=2.0 * _G1_ARMATURE_5020,
+            stiffness=2.0 * G1_STIFFNESS_5020,
+            damping=2.0 * G1_DAMPING_5020,
+            armature=2.0 * G1_ARMATURE_5020,
         ),
         "waist_yaw": ImplicitActuatorCfg(
             joint_effort_limit=88,
             joint_velocity_limit=32.0,
             joint_names_expr=["waist_yaw_joint"],
-            stiffness=_G1_STIFFNESS_7520_14,
-            damping=_G1_DAMPING_7520_14,
-            armature=_G1_ARMATURE_7520_14,
+            stiffness=G1_STIFFNESS_7520_14,
+            damping=G1_DAMPING_7520_14,
+            armature=G1_ARMATURE_7520_14,
         ),
         "arms": ImplicitActuatorCfg(
             joint_names_expr=[
@@ -528,31 +528,31 @@ _G1_CFG = ArticulationCfg(
                 ".*_wrist_yaw_joint": 22.0,
             },
             stiffness={
-                ".*_shoulder_pitch_joint": _G1_STIFFNESS_5020,
-                ".*_shoulder_roll_joint": _G1_STIFFNESS_5020,
-                ".*_shoulder_yaw_joint": _G1_STIFFNESS_5020,
-                ".*_elbow_joint": _G1_STIFFNESS_5020,
-                ".*_wrist_roll_joint": _G1_STIFFNESS_5020,
-                ".*_wrist_pitch_joint": _G1_STIFFNESS_4010,
-                ".*_wrist_yaw_joint": _G1_STIFFNESS_4010,
+                ".*_shoulder_pitch_joint": G1_STIFFNESS_5020,
+                ".*_shoulder_roll_joint": G1_STIFFNESS_5020,
+                ".*_shoulder_yaw_joint": G1_STIFFNESS_5020,
+                ".*_elbow_joint": G1_STIFFNESS_5020,
+                ".*_wrist_roll_joint": G1_STIFFNESS_5020,
+                ".*_wrist_pitch_joint": G1_STIFFNESS_4010,
+                ".*_wrist_yaw_joint": G1_STIFFNESS_4010,
             },
             damping={
-                ".*_shoulder_pitch_joint": _G1_DAMPING_5020,
-                ".*_shoulder_roll_joint": _G1_DAMPING_5020,
-                ".*_shoulder_yaw_joint": _G1_DAMPING_5020,
-                ".*_elbow_joint": _G1_DAMPING_5020,
-                ".*_wrist_roll_joint": _G1_DAMPING_5020,
-                ".*_wrist_pitch_joint": _G1_DAMPING_4010,
-                ".*_wrist_yaw_joint": _G1_DAMPING_4010,
+                ".*_shoulder_pitch_joint": G1_DAMPING_5020,
+                ".*_shoulder_roll_joint": G1_DAMPING_5020,
+                ".*_shoulder_yaw_joint": G1_DAMPING_5020,
+                ".*_elbow_joint": G1_DAMPING_5020,
+                ".*_wrist_roll_joint": G1_DAMPING_5020,
+                ".*_wrist_pitch_joint": G1_DAMPING_4010,
+                ".*_wrist_yaw_joint": G1_DAMPING_4010,
             },
             armature={
-                ".*_shoulder_pitch_joint": _G1_ARMATURE_5020,
-                ".*_shoulder_roll_joint": _G1_ARMATURE_5020,
-                ".*_shoulder_yaw_joint": _G1_ARMATURE_5020,
-                ".*_elbow_joint": _G1_ARMATURE_5020,
-                ".*_wrist_roll_joint": _G1_ARMATURE_5020,
-                ".*_wrist_pitch_joint": _G1_ARMATURE_4010,
-                ".*_wrist_yaw_joint": _G1_ARMATURE_4010,
+                ".*_shoulder_pitch_joint": G1_ARMATURE_5020,
+                ".*_shoulder_roll_joint": G1_ARMATURE_5020,
+                ".*_shoulder_yaw_joint": G1_ARMATURE_5020,
+                ".*_elbow_joint": G1_ARMATURE_5020,
+                ".*_wrist_roll_joint": G1_ARMATURE_5020,
+                ".*_wrist_pitch_joint": G1_ARMATURE_4010,
+                ".*_wrist_yaw_joint": G1_ARMATURE_4010,
             },
         ),
     },
