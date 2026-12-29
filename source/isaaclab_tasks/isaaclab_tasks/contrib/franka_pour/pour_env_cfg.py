@@ -18,7 +18,7 @@ from typing import Any, Literal
 from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg
 from isaaclab_newton.physics.coupling import CouplerEntryCfg, CouplerProxyCfg, CouplerProxyMappingCfg
-from isaaclab_newton.sim.schemas import MujocoJointCfg, NewtonArticulationCfg
+from isaaclab_newton.sim.schemas import MPMCollisionCfg, MujocoJointCfg, NewtonArticulationCfg
 from isaaclab_newton.sim.spawners.mpm import MPMParticleMaterialCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg
 
@@ -32,7 +32,7 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
@@ -96,6 +96,7 @@ _SOURCE_CUP_POSITION = (0.5, 0.0, 0.0)
 _TARGET_CUP_POSITION = (0.5, -0.18, 0.0)
 _SOURCE_CUP_MASS = 0.05
 _SOURCE_CUP_GRASP_FRICTION = 2.0
+_SOURCE_CUP_PARTICLE_FRICTION = 0.9
 _TARGET_CUP_FRICTION = 0.8
 _MEDIA_FILL_LEVEL = 0.70
 _MEDIA_FILL_RESOLUTION = 0.005
@@ -105,18 +106,28 @@ _MPM_PARTICLES_PER_CELL = 2.5
 
 def _source_cup_asset_cfg() -> RigidObjectCfg:
     """Build the source-cup asset authored by the task scene."""
+    # The overlapping bowl and grasp proxy would double-count the cup, so it is a solid block of its outer envelope.
+    hx, hy, hz = SOURCE_CUP_GEOMETRY.outer_half_extents
+    inertia = tuple(_SOURCE_CUP_MASS / 3.0 * (a**2 + b**2) for a, b in ((hy, hz), (hx, hz), (hx, hy)))
     return RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/SourceCup",
         init_state=RigidObjectCfg.InitialStateCfg(pos=_SOURCE_CUP_POSITION, rot=(0.0, 0.0, 0.0, 1.0)),
         spawn=UsdFileCfg(
             usd_path=FRANKA_POUR_CUPS_USD_PATH,
             variants={"cupType": "source"},
-            mass_props=MassCfg(mass=_SOURCE_CUP_MASS),
+            mass_props=MassCfg(mass=_SOURCE_CUP_MASS, diagonal_inertia=inertia, center_of_mass=(0.0, 0.0, hz)),
             rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=False),
             physics_material=RigidBodyMaterialBaseCfg(
                 static_friction=_SOURCE_CUP_GRASP_FRICTION,
                 dynamic_friction=_SOURCE_CUP_GRASP_FRICTION,
             ),
+            # The asset disables the bowl's collision; it is the media's collider.
+            collision_props={
+                "/geometry/bowl": [
+                    sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
+                    MPMCollisionCfg(margin=MPM_COLLIDER_MARGIN, friction=_SOURCE_CUP_PARTICLE_FRICTION),
+                ]
+            },
         ),
     )
 
@@ -134,6 +145,14 @@ def _target_cup_asset_cfg() -> RigidObjectCfg:
                 static_friction=_TARGET_CUP_FRICTION,
                 dynamic_friction=_TARGET_CUP_FRICTION,
             ),
+            # The environment adds an analytic box for the receiver's rigid contacts.
+            collision_props={
+                "/geometry/bowl": [
+                    sim_utils.UsdPhysicsCollisionCfg(collision_enabled=True),
+                    MPMCollisionCfg(margin=MPM_COLLIDER_MARGIN),
+                ],
+                "/geometry/rigid_collider": [sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False)],
+            },
         ),
     )
 
@@ -358,6 +377,19 @@ class PourSceneCfg(InteractiveSceneCfg):
     source_cup: RigidObjectCfg = _source_cup_asset_cfg()
     target_cup: RigidObjectCfg = _target_cup_asset_cfg()
     media: MPMObjectCfg = _media_asset_cfg()
+    # Only the bowls touch the media, and the bowls touch nothing else.
+    collision_filter = {
+        "bowls": CollisionGroupCfg(
+            prim_path_exprs=("{ENV_REGEX_NS}/(SourceCup|TargetCup)/geometry/bowl",),
+            filtered_groups=("media",),
+            invert_filtered_groups=True,
+        ),
+        "dry": CollisionGroupCfg(
+            prim_path_exprs=("{ENV_REGEX_NS}/Robot/.*", "{ENV_REGEX_NS}/SourceCup/geometry/grasp_proxy"),
+            filtered_groups=("media",),
+        ),
+        "media": CollisionGroupCfg(prim_path_exprs=("{ENV_REGEX_NS}/Media/.*",)),
+    }
 
 
 @configclass

@@ -100,8 +100,8 @@ class PinkInverseKinematicsAction(ActionTerm):
         self._controlled_joint_ids_tensor = torch.tensor(self._controlled_joint_ids, device=self.device)
 
         # Cache base link index to avoid string lookup every time
-        articulation_data = self._env.scene[self.cfg.controller.articulation_name].data
-        self._base_link_idx = articulation_data.body_names.index(self.cfg.controller.base_link_name)
+        articulation = self._env.scene[self.cfg.controller.articulation_name]
+        (self._base_link_idx,), _ = articulation.find_bodies(self.cfg.controller.base_link_name)
 
         # Pre-allocate working tensors
         # Count only FrameTask instances in variable_input_tasks (not all tasks)
@@ -193,8 +193,8 @@ class PinkInverseKinematicsAction(ActionTerm):
         # Store raw actions
         self._raw_actions[:] = actions
 
-        # Extract hand joint positions directly (no cloning needed)
-        self._target_hand_joint_positions = actions[:, -self.hand_joint_dim :]
+        # Extract hand joint positions, the columns after the frame poses (no cloning needed)
+        self._target_hand_joint_positions = actions[:, self._num_frame_tasks * self.pose_dim :]
 
         # Get base link frame transformation
         self.base_link_frame_in_world_rf = self._get_base_link_frame_transform()

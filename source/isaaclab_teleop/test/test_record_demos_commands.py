@@ -59,8 +59,22 @@ def test_recording_prepares_so101_calibrated_reset(monkeypatch, tmp_path):
     assert cfg.events.randomize_joint_state.params["std"] == 0.0
 
 
-def test_recording_reset_notifies_teleop_after_environment_reset(monkeypatch):
-    """An operator RESET already consumed by the control channel still resets retargeters."""
+@pytest.mark.parametrize(
+    ("success_reset", "supports_notify", "device_calls"),
+    [
+        # An operator RESET already consumed by the control channel still resets retargeters.
+        (False, True, ["device-reset", "device-notify-reset"]),
+        # A success reset must not send RESET back through the control channel, which would
+        # return as an operator reset and restart the reset indefinitely.
+        (True, True, ["device-notify-reset"]),
+        # Devices without notify_reset keep resetting their own state after success.
+        (True, False, ["device-reset"]),
+    ],
+)
+def test_recording_reset_notifies_teleop_after_environment_reset(
+    monkeypatch, success_reset, supports_notify, device_calls
+):
+    """The teleop device is reset after the environment, without echoing a success reset."""
     from types import SimpleNamespace
 
     from isaaclab_teleop.entrypoints import record_demos
@@ -71,12 +85,13 @@ def test_recording_reset_notifies_teleop_after_environment_reset(monkeypatch):
         recorder_manager=SimpleNamespace(reset=lambda: calls.append("recorder-reset")),
         reset=lambda: calls.append("env-reset"),
     )
-    device = SimpleNamespace(
-        reset=lambda: calls.append("device-reset"), notify_reset=lambda: calls.append("device-notify-reset")
-    )
+    device = SimpleNamespace(reset=lambda: calls.append("device-reset"))
+    if supports_notify:
+        device.notify_reset = lambda: calls.append("device-notify-reset")
 
-    assert record_demos.handle_reset(env, 3, SimpleNamespace(show_demo=lambda _text: None), "label", device) == 0
-    assert calls == ["recorder-reset", "env-reset", "device-reset", "device-notify-reset"]
+    display = SimpleNamespace(show_demo=lambda _text: None)
+    assert record_demos.handle_reset(env, 3, display, "label", device, success_reset=success_reset) == 0
+    assert calls == ["recorder-reset", "env-reset", *device_calls]
 
 
 @pytest.mark.parametrize(
@@ -198,17 +213,64 @@ def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(
         yield
 
     monkeypatch.setattr(record_demos, "resolve_task_config", resolve_traced)
-    monkeypatch.setattr(record_demos, "prepare_ovxr_launch", trace("ovxr-launch", record_demos.prepare_ovxr_launch))
+    monkeypatch.setattr(record_demos, "prepare_teleop_launch", trace("ovxr-launch", record_demos.prepare_teleop_launch))
     monkeypatch.setattr(isaaclab.app, "validate_launch", trace("validate_launch", isaaclab.app.validate_launch))
-    reject = trace("ovxr-conflicts", record_demos.reject_ovxr_runtime_conflicts)
-    monkeypatch.setattr(record_demos, "reject_ovxr_runtime_conflicts", reject)
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
     monkeypatch.setattr(record_demos, "record_demos", lambda cfg, *_args, **_kwargs: calls.append(("record", cfg)))
     record_demos.main()
 
-    assert calls[:-1] == ["ovxr-launch", "validate_launch", "ovxr-conflicts", "prepare_environment", "launch"]
+    assert calls[:-1] == ["ovxr-launch", "validate_launch", "prepare_environment", "launch"]
     cfg = calls[-1][1]
     assert cfg.events.randomize_joint_state.params["std"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("flags", "records_camera"),
+    [([], True), (["--device", "cpu"], False), (["--disable_external_cameras"], False)],
+)
+def test_recording_ovxr_records_the_task_camera_only_where_it_can_render(monkeypatch, tmp_path, flags, records_camera):
+    """The task's OVRTX camera reaches the recording on its CUDA device, not with ``--device cpu`` or when disabled.
+
+    ``--device`` is applied to the simulation config only at launch, so the recorder must pass it to the camera
+    decision itself.
+    """
+    import contextlib
+
+    pytest.importorskip("ovrtx")
+    pytest.importorskip("isaaccapture.ovxr_session_manager")
+    import isaaclab_teleop
+    from isaaclab_teleop.entrypoints import record_demos
+
+    from isaaclab.sim import SimulationContext
+
+    monkeypatch.setattr(sys, "argv", ["record_demos.py"])
+    monkeypatch.setattr(record_demos, "args_cli", None, raising=False)
+    record_demos._parse_args([
+        "--task", "IsaacContrib-PickPlace-GR1T2-Abs", "--physics", "ovphysx", "--ovxr", "--cloudxr_env", "none",
+        "--dataset_file", str(tmp_path / "demo.hdf5"), *flags,
+    ])  # fmt: skip
+    launched = []
+
+    class SessionReached(RuntimeError):
+        pass
+
+    @contextlib.contextmanager
+    def launch(cfg, _args):
+        launched.append(cfg)
+        yield
+
+    def prepare(_sim_cfg, _xr_cfg, renderer_cfg=None):
+        raise SessionReached
+
+    monkeypatch.setattr(record_demos, "launch_simulation", launch)
+    monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
+    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    with pytest.raises(SessionReached):
+        record_demos.main()
+
+    [cfg] = launched
+    assert hasattr(cfg.scene, "robot_pov_cam") is records_camera
+    assert hasattr(cfg.observations.policy, "robot_pov_cam") is records_camera
 
 
 @pytest.mark.parametrize(
@@ -218,7 +280,8 @@ def test_recording_ovxr_checks_launch_before_preparing_and_owns_context_cleanup(
 def test_recording_ovxr_presentation_options_reach_session_construction(monkeypatch, tmp_path, task, pip_camera):
     """The recorder passes the live agent's PiP, mirror and GPU options to the OVXR session, keeping only PiP cameras.
 
-    The GPU selection reaches the one renderer configuration shared by the stereo session and its PiP camera.
+    The session renders on GPU 1, which ordinary OVRTX cameras on the simulation GPU cannot share. The GPU selection
+    reaches the one renderer configuration shared by the stereo session and its PiP camera.
     """
     import contextlib
 
@@ -262,9 +325,10 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
 
     [cfg] = launched
     assert (getattr(cfg.scene, "robot_pov_cam", None) is not None) is pip_camera
+    assert not hasattr(cfg.observations.policy, "robot_pov_cam")
     [(xr_cfg, renderer_cfg)] = prepared
     assert xr_cfg.desktop_mirror is not None and xr_cfg.desktop_mirror.max_fps == 20.0
-    assert renderer_cfg.active_cuda_gpus == "1"
+    assert renderer_cfg.active_cuda_gpus == (1,)
     assert [(camera.name, camera.max_fps) for camera in xr_cfg.camera_feeds] == (
         [("robot_pov_cam", 15.0)] if pip_camera else []
     )

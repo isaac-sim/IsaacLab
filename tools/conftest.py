@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+import psutil
 import pytest
 import tomllib
 from junitparser import Error, Failure, JUnitXml, Skipped, TestCase, TestSuite
@@ -44,7 +45,7 @@ def pytest_ignore_collect(collection_path, config):
 COLD_CACHE_BUFFER = 700
 """Extra seconds granted to the first camera-enabled test for cold shader compilation.
 
-Only the first test using ``enable_cameras=True`` gets the extension; by the time
+Only the first renderer test gets the extension; by the time
 it finishes, the on-disk shader cache is populated and later tests are fast.
 """
 
@@ -342,21 +343,40 @@ def _print_captured_output(label, options, stdout_data, stderr_data):
         sys.stdout.flush()
 
 
-def _child_pids(pid: int) -> list[int]:
-    """Return the direct children of ``pid``, or an empty list where ``/proc`` is unavailable."""
-    children = []
-    for entry in os.listdir("/proc") if os.path.isdir("/proc") else []:
-        if not entry.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry}/stat") as handle:
-                # The command name is parenthesized and may contain spaces; the parent PID follows it.
-                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
-            continue
-        if parent == pid:
-            children.append(int(entry))
-    return sorted(children)
+def _test_process_running(process: subprocess.Popen) -> bool:
+    """Keep the POSIX session leader unreaped until its group has been cleaned up.
+
+    Popen.poll() reaps the child on exit. That would let the OS reuse its ID for
+    an unrelated process group before we finish collecting output.
+    """
+    if os.name == "nt":
+        return process.poll() is None
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    return psutil.Process(process.pid).status() != psutil.STATUS_ZOMBIE
+
+
+def _request_stack_dump(target: psutil.Process, leader: psutil.Process) -> bool:
+    """Only signal the original test process and its direct workers in the test group."""
+    descriptor = None
+    try:
+        if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+            # Pin the target before checking its identity so an exit cannot redirect the signal.
+            descriptor = os.pidfd_open(target.pid)
+        if target is not leader and (target.ppid() != leader.pid or os.getpgid(target.pid) != leader.pid):
+            return False
+        if descriptor is None:
+            target.send_signal(hang_dump.DUMP_SIGNAL)
+        elif target.is_running():
+            signal.pidfd_send_signal(descriptor, hang_dump.DUMP_SIGNAL)
+        else:
+            return False
+        return True
+    except (psutil.Error, OSError):
+        return False
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
@@ -393,17 +413,18 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
     if hang_dump.DUMP_SIGNAL is None or not dump_file:
         return "", stdout_data, stderr_data
 
-    targets = [process.pid]
+    # Keep the original process identities across passes. psutil checks PID reuse before signaling.
+    leader = psutil.Process(process.pid)
+    targets = [leader]
     if options.workers > 1:
-        targets += _child_pids(process.pid)
+        with contextlib.suppress(psutil.Error):
+            targets.extend(leader.children())
 
     for _ in range(HANG_DUMP_PASSES):
-        for pid in targets:
+        for target in targets:
             # Only this request's share of the file is the dump it asked for.
             start = hang_dump.size(dump_file)
-            try:
-                os.kill(pid, hang_dump.DUMP_SIGNAL)
-            except OSError:
+            if not _request_stack_dump(target, leader):
                 continue
 
             # Keep draining while the handler runs, so a full pipe cannot be what stops it answering.
@@ -414,9 +435,9 @@ def _dump_hung_process_stacks(process, stdout_fd, stderr_fd, env, options):
                 stderr_data += stderr_chunk
 
             if dumped := hang_dump.read_since(dump_file, start):
-                dumps.append(dumped if len(targets) == 1 else f"(pid {pid})\n{dumped}")
+                dumps.append(dumped if len(targets) == 1 else f"(pid {target.pid})\n{dumped}")
         # exit early if the process died
-        if process.poll() is not None:
+        if not _test_process_running(process):
             break
 
     if not dumps:
@@ -483,7 +504,7 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
         started = False
         shutdown_deadline = 0.0
 
-        while process.poll() is None:
+        while _test_process_running(process):
             elapsed = time.time() - start_time
             # Past the budget, output is still captured but no longer echoed, also while stacks are dumped.
             echo = options.echo and len(stdout_data) + len(stderr_data) <= OUTPUT_BUDGET_BYTES
@@ -539,6 +560,11 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stdout_data += stdout_chunk
             stderr_data += stderr_chunk
 
+        # The leader has exited but still reserves its group ID. Stop any remaining
+        # workers before communicate() reaps it, including those holding our pipes open.
+        if pgid is not None:
+            _kill_process_tree(process, pgid)
+
         # Drain any output the process wrote before or just after exiting.
         try:
             remaining_stdout, remaining_stderr = process.communicate(timeout=10)
@@ -546,15 +572,6 @@ def capture_test_output_with_timeout(cmd, timeout, env, startup_deadline=0, repo
             stderr_data += remaining_stderr
         except Exception:
             pass
-
-        # Kill any orphaned child processes left by the test. On Windows the
-        # tree is unreachable once its root has exited.
-        if pgid is not None:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-                time.sleep(1)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
 
         wall_time = time.time() - start_time
         return process.returncode, bytes(stdout_data), bytes(stderr_data), "", wall_time, ""
@@ -1401,7 +1418,7 @@ def _starts_renderer(test_content: str) -> bool:
     The direct scene runner selects a renderer from its case matrix.
     """
     return (
-        "enable_cameras=True" in test_content
+        "pytest.mark.rendering" in test_content
         or "ovrtx" in test_content.lower()
         or "from rendering_runner import" in test_content
     )
@@ -1575,8 +1592,6 @@ def _collect_test_files(
     filter_pattern,
     exclude_pattern,
     include_files,
-    quarantined_only,
-    curobo_only,
 ):
     """Collect test files from source directories, applying all active filters."""
     include_patterns = [pattern.strip() for pattern in filter_pattern.split(",") if pattern.strip()]
@@ -1597,20 +1612,12 @@ def _collect_test_files(
                 if not (file.startswith("test_") and file.endswith(".py")):
                     continue
 
-                # Mode-exclusive filters (each bypasses TESTS_TO_SKIP)
-                if quarantined_only:
-                    if file not in test_settings.QUARANTINED_TESTS:
-                        continue
-                elif curobo_only:
-                    if file not in test_settings.CUROBO_TESTS:
-                        continue
-                else:
-                    # An explicit include_files entry overrides TESTS_TO_SKIP, allowing
-                    # dedicated jobs (e.g. test-environments-training) to run tests that
-                    # are otherwise excluded from general CI runs.
-                    if file in test_settings.TESTS_TO_SKIP and file not in include_files:
-                        logger.debug(f"Skipping {file} as it's in the skip list")
-                        continue
+                # An explicit include_files entry overrides TESTS_TO_SKIP, allowing
+                # dedicated jobs (e.g. test-environments-training) to run tests that
+                # are otherwise excluded from general CI runs.
+                if file in test_settings.TESTS_TO_SKIP and file not in include_files:
+                    logger.debug(f"Skipping {file} as it's in the skip list")
+                    continue
 
                 full_path = os.path.join(root, file)
 
@@ -1750,8 +1757,6 @@ def pytest_sessionstart(session):
     filter_pattern = os.environ.get("TEST_FILTER_PATTERN", "")
     exclude_pattern = os.environ.get("TEST_EXCLUDE_PATTERN", "")
     include_files_str = os.environ.get("TEST_INCLUDE_FILES", "")
-    quarantined_only = os.environ.get("TEST_QUARANTINED_ONLY", "false") == "true"
-    curobo_only = os.environ.get("TEST_CUROBO_ONLY", "false") == "true"
 
     isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
 
@@ -1785,16 +1790,12 @@ def pytest_sessionstart(session):
     logger.debug(f"Exclude pattern: '{exclude_pattern}'")
     logger.debug(f"Include files: {include_files if include_files else 'none'}")
     logger.debug(f"Test node IDs: {sum(len(node_ids) for node_ids in test_node_ids_by_file.values())}")
-    logger.debug(f"Quarantined-only mode: {quarantined_only}")
-    logger.debug(f"Curobo-only mode: {curobo_only}")
     logger.debug(f"TEST_FILTER_PATTERN env var: '{os.environ.get('TEST_FILTER_PATTERN', 'NOT_SET')}'")
     logger.debug(f"TEST_EXCLUDE_PATTERN env var: '{os.environ.get('TEST_EXCLUDE_PATTERN', 'NOT_SET')}'")
     logger.debug(f"TEST_INCLUDE_FILES env var: '{os.environ.get('TEST_INCLUDE_FILES', 'NOT_SET')}'")
     logger.debug(f"TEST_NODE_IDS env var: '{'SET' if os.environ.get('TEST_NODE_IDS') else 'NOT_SET'}'")
     logger.debug(f"TEST_NODE_IDS_FILE env var: '{os.environ.get('TEST_NODE_IDS_FILE', 'NOT_SET')}'")
     logger.debug(f"TEST_NODE_IDS_KEY env var: '{os.environ.get('TEST_NODE_IDS_KEY', 'NOT_SET')}'")
-    logger.debug(f"TEST_QUARANTINED_ONLY env var: '{os.environ.get('TEST_QUARANTINED_ONLY', 'NOT_SET')}'")
-    logger.debug(f"TEST_CUROBO_ONLY env var: '{os.environ.get('TEST_CUROBO_ONLY', 'NOT_SET')}'")
     logger.debug("=" * 50)
 
     # Get all test files in the source directories
@@ -1803,8 +1804,6 @@ def pytest_sessionstart(session):
         filter_pattern,
         exclude_pattern,
         include_files,
-        quarantined_only,
-        curobo_only,
     )
 
     if isaacsim_ci:
@@ -1841,10 +1840,6 @@ def pytest_sessionstart(session):
             pytest.exit(f"Configured test node ID files were not collected: {missing_files}", returncode=1)
 
     if not test_files:
-        if quarantined_only:
-            logger.info("No quarantined tests configured — nothing to run.")
-            _write_empty_report()
-            pytest.exit("No quarantined tests configured", returncode=0)
         if filter_pattern:
             logger.info(f"No test files found matching filter pattern '{filter_pattern}' — nothing to run.")
             _write_empty_report()

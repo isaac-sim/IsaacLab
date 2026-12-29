@@ -138,8 +138,15 @@ def test_joint_commands_preserve_coordinate_layout(ball_joint):
     articulation = _WeakNamespace(
         data=data, _backend_manager=backend_manager, _ALL_ENV_MASK=wp.array([True, True], dtype=wp.bool, device="cpu")
     )
-    NewtonActuatorControl(articulation).submit_commands(collection)
+    actuator = NewtonActuatorControl(articulation)
+    actuator.submit_commands(collection)
     np.testing.assert_allclose(control.joint_target_q.numpy().reshape(2, -1), expected, atol=1e-6)
+
+    # Effort-only commands must leave externally written position targets alone.
+    collection.has_implicit_actuators = False
+    control.joint_target_q.numpy().reshape(2, -1)[:, -1] = 0.75
+    actuator.submit_commands(collection)
+    np.testing.assert_array_equal(control.joint_target_q.numpy().reshape(2, -1)[:, -1], 0.75)
 
 
 def test_map_is_inert_without_ball_joints() -> None:

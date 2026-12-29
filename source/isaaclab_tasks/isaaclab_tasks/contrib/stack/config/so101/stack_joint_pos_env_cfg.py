@@ -69,7 +69,6 @@ class SO101CubeStackEnvCfg(StackEnvCfg):
         self.sim.physics = preset(
             default=self.sim.physics.ovphysx,
             ovphysx=self.sim.physics.ovphysx,
-            physx=self.sim.physics.physx,
             newton_mjwarp=self.sim.physics.newton_mjwarp,
         )
 

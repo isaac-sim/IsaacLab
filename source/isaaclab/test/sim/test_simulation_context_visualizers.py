@@ -22,7 +22,7 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import (
 from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
 from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
 
-from isaaclab.app import SimulationLauncher, launch_simulation, validate_launch
+from isaaclab.app import launch_simulation, validate_launch
 from isaaclab.cloner import ReplicateContext
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.physics import PhysicsCfg
@@ -91,7 +91,6 @@ class _FakeVisualizer(BaseVisualizer):
         training_paused_steps=0,
         raises_on_step=False,
         requires_forward=False,
-        pumps_app_update=False,
     ):
         super().__init__(cfg or VisualizerCfg())
         self._env_ids = env_ids
@@ -101,7 +100,6 @@ class _FakeVisualizer(BaseVisualizer):
         self._training_paused_steps = training_paused_steps
         self._raises_on_step = raises_on_step
         self._requires_forward = requires_forward
-        self._pumps_app_update = pumps_app_update
         self.step_calls = []
         self.close_calls = 0
 
@@ -139,9 +137,6 @@ class _FakeVisualizer(BaseVisualizer):
 
     def requires_forward_before_step(self):
         return self._requires_forward
-
-    def pumps_app_update(self):
-        return self._pumps_app_update
 
     def supports_markers(self):
         return False
@@ -222,21 +217,11 @@ def test_is_running_until_the_last_visualizer_closes():
     assert not ctx.is_running()
 
 
-def test_update_visualizers_skips_zero_dt_for_paused_app_pumping_visualizer():
-    provider = _FakeProvider()
-    paused_app_pumping_viz = _FakeVisualizer(rendering_paused=True, pumps_app_update=True)
-    ctx = _make_context([paused_app_pumping_viz], provider=provider)
-
-    ctx.update_visualizers(0.3)
-
-    assert paused_app_pumping_viz.step_calls == []
-
-
 def test_step_waits_for_visualizer_training_pause_before_physics():
     viz = _FakeVisualizer(training_paused_steps=2)
     ctx = _make_context([viz], provider=_FakeProvider())
 
-    ctx.step(render=False)
+    ctx.step(visualize=False)
 
     assert viz.step_calls == [0.0, 0.0]
     assert ctx.backend_manager.wait_for_playing_calls == 1
@@ -294,7 +279,7 @@ def test_newton_visualizer_is_initialized_and_rebound_before_capture():
             viz.set_camera_view = lambda eye, target: camera_calls.append((cfg.backend.visualizer_type, eye, target))
             return viz
 
-    ctx = _make_context_with_settings({}, visualizer_cfgs=[_Cfg("newton", True), _Cfg("viser"), _Cfg("rerun")])
+    ctx = _make_visualizer_context(visualizer_cfgs=[_Cfg("newton", True), _Cfg("viser"), _Cfg("rerun")])
     ctx.get_or_create_backend = Mock(side_effect=AssertionError("Core must not construct viewer backends"))
     ctx._create_visualizers()
     eye, target = (1.0, 2.0, 3.0), (0.0, 0.0, 0.0)
@@ -392,6 +377,9 @@ class _DummyViserSceneDataProvider:
     def get_interactive_scene(self):
         return None
 
+    def get_camera_sensors(self) -> dict[str, SimpleNamespace]:
+        return {}
+
     def get_transforms(self, output, **kwargs):
         output.transforms = wp.zeros(1, dtype=wp.transform, device="cpu")
         return True
@@ -484,6 +472,28 @@ def test_viser_visualizer_reads_sdp_and_rebinds_native_resource(
     assert viewer.calls[-2] == ("log_state", replacement.state_0)
 
 
+def test_viser_camera_panel_starts_on_visible_env_and_rereads_image(monkeypatch, web_backend):
+    pixels = wp.zeros((4, 2, 2, 3), dtype=wp.uint8, device="cpu")
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Camera", data_types=["rgb"]),
+        num_instances=4,
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    monkeypatch.setattr(_DummyViserSceneDataProvider, "get_camera_sensors", lambda self: {"camera": camera})
+    monkeypatch.setattr(viser_visualizer, "_CAMERA_PANEL_PERIOD", 0.0)
+    viewer = MagicMock(_selected_image_name="camera", _share_url=None)
+    monkeypatch.setattr(viser_visualizer, "NewtonViewerViser", Mock(return_value=viewer))
+    web_backend.get_physics_step_count = lambda: 0
+
+    visualizer = viser_visualizer.ViserVisualizer(VisualizerCfg(visible_env_indices=[2, 3], backend=ViserBackendCfg()))
+    visualizer.initialize(web_backend, cameras=[])
+    assert viewer._server.gui.add_slider.call_args.kwargs["initial_value"] == 2
+    for value in (20, 30):  # new pixels at the same physics step
+        pixels[2].fill_(value)
+        visualizer.step(0.25)
+        assert (viewer.log_image.call_args.args[1] == value).all()
+
+
 @pytest.mark.parametrize(
     ("cfg_max_visible_envs", "expected_visible"),
     [
@@ -565,13 +575,8 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
     cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
-    settings = {}
-    physics_cfg = context_module.PhysicsCfg(class_type=Mock())
-    monkeypatch.setattr(context_module, "has_kit", lambda: False)
+    physics_cfg = PhysicsCfg(class_type=Mock())
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
-    monkeypatch.setattr(
-        context_module, "get_settings_manager", lambda: SimpleNamespace(get=settings.get, set=settings.__setitem__)
-    )
     monkeypatch.setattr(SimulationContext, "_init_usd_physics_scene", lambda self: None)
     monkeypatch.setattr(SimulationContext, "_instance", None)
     cfgs = [cfg]
@@ -662,19 +667,13 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     assert visualizer.close_calls == 1
 
 
-def _make_context_with_settings(
-    settings: dict,
+def _make_visualizer_context(
     visualizer_cfgs=None,
-    *,
-    has_gui: bool = False,
-    has_offscreen_render: bool = False,
 ):
     """Build a minimal SimulationContext for visualizer construction, initialization, and rendering checks."""
     ctx = object.__new__(SimulationContext)
     ctx._backend_registry = []
     ctx.cfg = SimulationCfg(device="cpu", dt=0.01, physics=PhysicsCfg(), visualizer_cfgs=visualizer_cfgs or [])
-    ctx._has_gui = has_gui
-    ctx._has_offscreen_render = has_offscreen_render
     ctx._pending_camera_view = None
     ctx._render_generation = 0
     ctx._visualizers = []
@@ -687,15 +686,36 @@ def _make_context_with_settings(
     ctx._clone_plan = None
     ctx.stage = None
     ctx._viz_dt = 0.01
-    ctx.get_setting = lambda name: settings.get(name)
     return ctx
 
 
-@pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
-def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
-    import isaaclab_ov.app as ov_app
+def test_visualization_dt_uses_first_positive_override_or_configured_interval():
+    class TimedVisualizer(_FakeVisualizer):
+        def __init__(self, dt):
+            super().__init__()
+            self.dt = dt
 
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
+        def get_visualization_dt(self):
+            return self.dt
+
+    ctx = _make_visualizer_context()
+    assert ctx.get_visualization_dt() == 0.01
+    default = _FakeVisualizer()
+    assert default.get_visualization_dt() is None
+    ctx.visualizers.extend([default, TimedVisualizer(0.0), TimedVisualizer(-0.1)])
+    assert ctx.get_visualization_dt() == 0.01
+
+    first = TimedVisualizer(0.02)
+    ctx.visualizers.extend([first, TimedVisualizer(0.03)])
+    assert ctx.get_visualization_dt() == 0.02
+    with pytest.warns(DeprecationWarning, match="get_visualization_dt"):
+        assert first.get_rendering_dt() == 0.02
+    with pytest.warns(DeprecationWarning, match="get_visualization_dt"):
+        assert ctx.get_rendering_dt() == 0.02
+
+
+@pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
+def test_common_visualizer_settings_survive_backend_selection(backend):
     common = VisualizerCfg(
         max_visible_envs=16,
         background_color=(0.1, 0.2, 0.3),
@@ -707,7 +727,7 @@ def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backe
     sim_cfg = SimulationCfg(physics=PhysicsCfg(), device="cpu", visualizer_cfgs=[common, other])
     validate_launch(sim_cfg, {"visualizer": ["newton", "viser"]})
     with launch_simulation(sim_cfg, {"visualizer": ["newton", "viser"]}):
-        ctx = _make_context_with_settings({}, visualizer_cfgs=sim_cfg.visualizer_cfgs)
+        ctx = _make_visualizer_context(visualizer_cfgs=sim_cfg.visualizer_cfgs)
 
     ctx._create_visualizers()
     cfgs = [visualizer.cfg for visualizer in ctx._pending_visualizers]
@@ -726,8 +746,10 @@ def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backe
 def test_only_visible_visualizers_enable_continuous_rendering(headless):
     """A window enables continuous rendering; a capture-only visualizer does not."""
     cfg = VisualizerCfg(backend=NewtonGLBackendCfg(), headless=headless)
-    ctx = _make_context_with_settings({"/isaaclab/render/rtx_sensors": False}, visualizer_cfgs=[cfg])
-    assert ctx.is_rendering is not headless
+    ctx = _make_visualizer_context(visualizer_cfgs=[cfg])
+    assert ctx.needs_visualization_step is not headless
+    with pytest.warns(DeprecationWarning, match="needs_visualization_step"):
+        assert ctx.is_rendering is not headless
 
 
 def test_visualizer_init_keeps_requirements_published_before_reset(monkeypatch: pytest.MonkeyPatch):
@@ -739,9 +761,7 @@ def test_visualizer_init_keeps_requirements_published_before_reset(monkeypatch: 
     """
 
     monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
-    settings = {}
-    ctx = _make_context_with_settings(
-        settings,
+    ctx = _make_visualizer_context(
         visualizer_cfgs=[
             VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
         ],
@@ -765,7 +785,7 @@ def test_visualizer_failures_propagate_and_retain_constructed_instances(fail_con
             class_type=_FailingConstructionVisualizer if fail_construct else _FailingInitVisualizer,
         )
     )
-    ctx = _make_context_with_settings({}, visualizer_cfgs=[good_cfg, failing_cfg])
+    ctx = _make_visualizer_context(visualizer_cfgs=[good_cfg, failing_cfg])
 
     with pytest.raises(RuntimeError, match="construction failed" if fail_construct else "init failed"):
         ctx._create_visualizers()
@@ -795,7 +815,7 @@ def test_explicit_type_matches_existing_cfg():
         assert existing_cfg.background_color == (0.4, 0.5, 0.6)
 
     sim_cfg.visualizer_cfgs = []
-    validate_launch(sim_cfg, {"visualizer": ["newton"]})
+    sim_cfg, *_ = validate_launch(sim_cfg, {"visualizer": ["newton"]})
     assert len(sim_cfg.visualizer_cfgs) == 1
     assert isinstance(sim_cfg.visualizer_cfgs[0].backend, NewtonGLBackendCfg)
 
@@ -806,7 +826,7 @@ def test_missing_visualizer_package_propagates_import_error(monkeypatch: pytest.
 
     cfg = VisualizerCfg(backend=RerunBackendCfg(class_type="missing_rerun:Viewer"))
     monkeypatch.setitem(sys.modules, "missing_rerun", None)
-    ctx = _make_context_with_settings({}, visualizer_cfgs=[cfg])
+    ctx = _make_visualizer_context(visualizer_cfgs=[cfg])
     with pytest.raises(ModuleNotFoundError, match="missing_rerun"):
         ctx._create_visualizers()
 

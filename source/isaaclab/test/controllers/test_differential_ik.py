@@ -313,6 +313,23 @@ def test_adaptive_dls_damps_singularity():
     assert dq.norm().item() < dq_min.norm().item()
 
 
+@pytest.mark.parametrize("ik_method", ["dls", "adaptive_dls"])
+def test_damped_solve_keeps_a_diverged_env_to_itself(ik_method: str) -> None:
+    """A Jacobian that swamps the damping into a singular system holds that environment and spares the batch."""
+    cfg = _make_cfg(ik_method, orientation_weight=1.0)
+    jacobian = torch.eye(6, _NUM_JOINTS).repeat(2, 1, 1)
+    jacobian[1] = 1e10 * torch.outer(torch.ones(6), torch.linspace(0.5, 2.0, _NUM_JOINTS))
+    ee_pos = torch.zeros(2, 3)
+    ee_quat = torch.tensor([_ID_QUAT, _ID_QUAT])
+    command = torch.tensor([[0.01, 0.0, 0.0] + _ID_QUAT] * 2)
+
+    dq = _compute(cfg, ee_pos, ee_quat, jacobian, torch.zeros(2, _NUM_JOINTS), command)
+    alone = _compute(cfg, ee_pos[:1], ee_quat[:1], jacobian[:1], torch.zeros(1, _NUM_JOINTS), command[:1])
+
+    torch.testing.assert_close(dq[:1], alone)
+    assert torch.equal(dq[1], torch.zeros(_NUM_JOINTS))
+
+
 @pytest.mark.parametrize("gain, with_limits", [(0.0, True), (1.0, False)])
 def test_joint_limit_avoidance_inactive_when_disabled_or_without_limits(gain: float, with_limits: bool):
     """Avoidance is a no-op when disabled (gain 0) or before joint limits are provided."""
@@ -415,8 +432,6 @@ def sim():
     # Load physics helper
     sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
-    # TODO: Remove this once we have a better way to handle this.
-    sim._app_control_on_stop_handle = None
 
     # Create a ground plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -588,6 +603,6 @@ def _run_ik_controller(
         robot.set_joint_position_target(joint_pos_des, arm_joint_ids)
         robot.write_data_to_sim()
         # perform step
-        sim.step(render=False)
+        sim.step(visualize=False)
         # update buffers
         robot.update(sim_dt)

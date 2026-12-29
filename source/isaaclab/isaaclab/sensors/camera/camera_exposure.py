@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Neutral camera exposure, authored on the camera prims before the scene is cloned."""
+"""Camera exposure: RTX's default exposure, and neutral exposure authored on the camera prims before cloning."""
 
 from __future__ import annotations
 
@@ -11,6 +11,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pxr import Usd
+
+
+DEFAULT_EXPOSURE = 1.0 / 1250.0
+"""Linear exposure of a camera without authored exposure in RTX: f/5, 1/50 s and ISO 100, as
+``time * iso / (100 * f_stop**2)``. Scene lights are authored for it, so other renderers apply it to them."""
 
 
 NEUTRAL_EXPOSURE: tuple[tuple[str, str, float | bool], ...] = (

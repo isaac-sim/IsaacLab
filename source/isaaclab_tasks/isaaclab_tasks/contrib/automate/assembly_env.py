@@ -728,7 +728,7 @@ class AssemblyEnv(DirectRLEnv):
     def step_sim_no_action(self):
         """Step the simulation without an action. Used for resets."""
         self.scene.write_data_to_sim()
-        self.sim.step(render=True)
+        self.sim.step(visualize=True)
         self.scene.update(dt=self.physics_dt)
         self._compute_intermediate_values(dt=self.physics_dt)
 

@@ -1636,20 +1636,17 @@ class ArticulationData(BaseArticulationData):
             # -- joint commands (sent to the simulation)
             self._sim_bind_joint_effort = self._root_view.get_attribute("joint_f", control)[:, 0]
             self._sim_bind_joint_act = self._root_view.get_attribute("joint_act", control)[:, 0]
-            self._sim_bind_joint_position_target = self._root_view.get_attribute("joint_target_q", control)[:, 0]
-            # ``joint_target_q`` follows ``newton.use_coord_layout_targets``, which defaults to
-            # True from Newton 1.6. Under that layout the array is coordinate-shaped, exactly like
-            # ``joint_q``, so actuators keep writing DOF-indexed targets into a staging buffer and
-            # the same map scatters them across.
-            self._sim_bind_joint_target_coords = self._sim_bind_joint_position_target
-            self._joint_targets_need_conversion = self._sim_bind_joint_target_coords.shape[1] != self._num_joints
-            if self._joint_targets_need_conversion:
+            # Newton stores position targets in the same coordinates as joint positions.
+            self._sim_bind_joint_target_coords = self._root_view.get_attribute("joint_target_q", control)[:, 0]
+            if self._joint_coord_map.required:
                 self._sim_bind_joint_position_target = wp.zeros(
                     (self._num_instances, self._num_joints), dtype=wp.float32, device=self.device
                 )
                 gather_joint_coordinates(
                     self._joint_coord_map, self._sim_bind_joint_target_coords, self._sim_bind_joint_position_target
                 )
+            else:
+                self._sim_bind_joint_position_target = self._sim_bind_joint_target_coords
             self._sim_bind_joint_velocity_target = self._root_view.get_attribute("joint_target_qd", control)[:, 0]
         else:
             # No joints (e.g., free-floating rigid body) - set bindings to empty arrays
@@ -1689,7 +1686,6 @@ class ArticulationData(BaseArticulationData):
             self._sim_bind_joint_position_target = wp.zeros(
                 (self._num_instances, 0), dtype=wp.float32, device=self.device
             )
-            self._joint_targets_need_conversion = False
             self._sim_bind_joint_velocity_target = wp.zeros(
                 (self._num_instances, 0), dtype=wp.float32, device=self.device
             )

@@ -42,7 +42,6 @@ def test_sensor_argument_helper_registers_one_consistent_common_contract() -> No
         parser,
         physics_variants=("newton_mjwarp", "newton_kamino"),
         default_physics_variant="newton_mjwarp",
-        add_device=True,
     )
 
     args = parser.parse_args(
@@ -94,7 +93,6 @@ def test_sensor_argument_helper_rejects_invalid_common_arguments(args: tuple[str
         parser,
         physics_variants=("newton_mjwarp", "newton_kamino"),
         default_physics_variant="newton_mjwarp",
-        add_device=False,
     )
 
     with pytest.raises(SystemExit):

@@ -25,7 +25,7 @@ class CollisionGroupCfg:
     """
 
     prim_path_exprs: tuple[str, ...] = MISSING
-    """Whole-path regular expressions selecting collider prims in this group."""
+    """Whole-path regular expressions selecting collider prims, or particle prims on Newton, in this group."""
 
     filtered_groups: tuple[str, ...] = ()
     """Names of collision groups used by this group's filtering rule."""

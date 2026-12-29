@@ -26,7 +26,6 @@ The ``--deterministic`` flag
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The ``--deterministic`` flag is provided by :func:`isaaclab.app.add_launcher_args`.
-:class:`~isaaclab_isaacsim.app.KitLauncher` publishes ``/isaaclab/render/deterministic``.
 
 **Strict PyTorch determinism** (calling :meth:`~isaaclab.utils.seed.configure_seed` with
 ``torch_deterministic=True`` when you pass ``--deterministic``) is wired into the RL training entrypoints

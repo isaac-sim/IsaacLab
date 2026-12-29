@@ -6,15 +6,16 @@ import argparse
 import logging
 import os
 import re
-import select
+import signal
 import subprocess
 import sys
 import threading
 from collections.abc import Sequence
+from concurrent.futures import Future
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from math import isclose
-from time import time
 from typing import Any
 
 import ray
@@ -123,6 +124,25 @@ class LogExtractionError(Exception):
     pass
 
 
+def experiment_running(process: subprocess.Popen) -> bool:
+    """Keep the group leader unreaped so its ID cannot be reused before cleanup."""
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    return process.poll() is None
+
+
+def stop_experiment(process: subprocess.Popen) -> None:
+    """Stop the isolated training group, including children that outlive the launcher."""
+    if process.returncode is not None:
+        return
+    if hasattr(os, "killpg"):
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    else:
+        process.kill()
+    process.wait()
+
+
 def execute_job(
     job_cmd: str,
     identifier_string: str = "job 0",
@@ -213,103 +233,77 @@ def execute_job(
             print(f"Error calling nvidia-smi: {e.stderr}")
             result_details.append({"error": "Failed to retrieve GPU information"})
     else:
-        if persistent_dir:
-            og_dir = os.getcwd()
-            os.chdir(persistent_dir)
         process = subprocess.Popen(
-            job_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
+            job_cmd,
+            shell=True,
+            cwd=persistent_dir or None,
+            start_new_session=extract_experiment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE if extract_experiment else subprocess.STDOUT,
+            text=True,
+            bufsize=1,
         )
-        process_file_descriptor = process.stdout.fileno()
 
-        if persistent_dir:
-            os.chdir(og_dir)
-        experiment_name = None
-        logdir = None
-        experiment_info_pattern = re.compile("Exact experiment name requested from command line: (.+)")
-        logdir_pattern = re.compile(r"\[INFO\] Logging experiment in directory: (.+)$")
-        err_pattern = re.compile("There was an error (.+)$")
+        def read_output(stream):
+            with stream:
+                for line in stream:
+                    line = line.strip()
+                    if log_all_output:
+                        print(f"{identifier_string}: {line}")
+                    yield line
 
-        def stream_reader(stream, identifier_string, result_details):
-            for line in iter(stream.readline, ""):
-                line = line.strip()
-                result_details.append(f"{identifier_string}: {line}\n")
-                if log_all_output:
-                    print(f"{identifier_string}: {line}")
+        if extract_experiment:
+            metadata = Future()
 
-        # Read stdout until we find exp. info, up to max_lines_to_search_logs lines, max_time_to_search_logs, or EOF.
-        # Do some careful handling prevent overflowing the pipe reading buffer with error 141
-        lines_read = 0
-        search_duration = 0.0
-        search_start_time = time()
-        while True:
-            new_line_ready, _, _ = select.select([process_file_descriptor], [], [], 1.0)  # Wait up to 1s for stdout
-            if new_line_ready:
-                line = process.stdout.readline()
-                if not line:  # EOF
-                    break
+            def read_stdout():
+                # Keep draining stdout after discovery so the trainer cannot block on a full pipe.
+                experiment_name = logdir = None
+                try:
+                    for count, line in enumerate(read_output(process.stdout), 1):
+                        if metadata.done():
+                            continue
+                        result_details.append(f"{identifier_string}: {line} \n")
+                        if re.search("There was an error (.+)$", line):
+                            raise ValueError(f"Encountered an error during trial run. {' '.join(result_details)}")
+                        if match := re.search("Exact experiment name requested from command line: (.+)", line):
+                            experiment_name = match.group(1)
+                        if match := re.search(r"\[INFO\] Logging experiment in directory: (.+)$", line):
+                            logdir = match.group(1)
+                        if experiment_name and logdir:
+                            metadata.set_result((experiment_name, logdir))
+                        elif count >= max_lines_to_search_logs:
+                            raise LogExtractionError(f"No experiment info in first {count} lines.")
+                    if not metadata.done():
+                        raise LogExtractionError("Missing experiment_name or logdir in trainer output.")
+                except Exception as error:
+                    if metadata.done():
+                        raise
+                    metadata.set_exception(error)
 
-                lines_read += 1
-                line = line.strip()
-                result_details.append(f"{identifier_string}: {line} \n")
+            def read_stderr():
+                for line in read_output(process.stderr):
+                    if not metadata.done():
+                        result_details.append(f"{identifier_string}: {line}\n")
 
-                if log_all_output:
-                    print(f"{identifier_string}: {line}")
+            try:
+                threading.Thread(target=read_stderr, daemon=True).start()
+                threading.Thread(target=read_stdout, daemon=True).start()
+                try:
+                    experiment_name, logdir = metadata.result(timeout=max_time_to_search_logs)
+                except TimeoutError as error:
+                    raise LogExtractionError(f"No experiment info within {max_time_to_search_logs} seconds.") from error
+                return {
+                    "experiment_name": experiment_name,
+                    "logdir": logdir,
+                    "proc": process,
+                    "result": " ".join(result_details),
+                }
+            except BaseException:
+                stop_experiment(process)
+                raise
 
-                if extract_experiment:
-                    exp_match = experiment_info_pattern.search(line)
-                    log_match = logdir_pattern.search(line)
-                    err_match = err_pattern.search(line)
-
-                    if err_match:
-                        raise ValueError(f"Encountered an error during trial run. {' '.join(result_details)}")
-
-                    if exp_match:
-                        experiment_name = exp_match.group(1)
-                    if log_match:
-                        logdir = log_match.group(1)
-
-                    if experiment_name and logdir:
-                        # Start stderr reader after finding experiment info
-                        stderr_thread = threading.Thread(
-                            target=stream_reader, args=(process.stderr, identifier_string, result_details)
-                        )
-                        stderr_thread.daemon = True
-                        stderr_thread.start()
-
-                        # Start stdout reader to continue reading to flush buffer
-                        stdout_thread = threading.Thread(
-                            target=stream_reader, args=(process.stdout, identifier_string, result_details)
-                        )
-                        stdout_thread.daemon = True
-                        stdout_thread.start()
-
-                        return {
-                            "experiment_name": experiment_name,
-                            "logdir": logdir,
-                            "proc": process,
-                            "result": " ".join(result_details),
-                        }
-
-            if extract_experiment:  # if we are looking for experiment info, check for timeouts and line limits
-                search_duration = time() - search_start_time
-                if search_duration > max_time_to_search_logs:
-                    print(f"[ERROR]: Could not find experiment logs within {max_time_to_search_logs} seconds.")
-                    break
-                if lines_read >= max_lines_to_search_logs:
-                    print(f"[ERROR]: Could not find experiment logs within first {max_lines_to_search_logs} lines.")
-                    break
-
-        # If we reach here, we didn't find experiment info in the output
-        if extract_experiment and not (experiment_name and logdir):
-            error_msg = (
-                "Could not extract experiment_name/logdir from trainer output "
-                f"(experiment_name={experiment_name!r}, logdir={logdir!r}).\n"
-                "\tMake sure your training script prints the following correctly:\n"
-                "\t\tExact experiment name requested from command line: <name>\n"
-                "\t\t[INFO] Logging experiment in directory: <logdir>\n\n"
-            )
-            print(f"[ERROR]: {error_msg}")
-            raise LogExtractionError("Could not extract experiment_name/logdir from training workflow output.")
+        for line in read_output(process.stdout):
+            result_details.append(f"{identifier_string}: {line} \n")
         process.wait()
         now = datetime.now().strftime("%H:%M:%S.%f")
         completion_info = f"\n[INFO]: {identifier_string}: Job Started at {start_time}, completed at {now}\n"

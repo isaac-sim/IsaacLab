@@ -213,12 +213,8 @@ class DataGenerator:
             subtask_boundaries = np.array(subtask_boundaries)
 
             # Randomize the start of the first subtask
-            first_subtask_start_offsets = np.random.randint(
-                low=self.env_cfg.subtask_configs[eef_name][0].first_subtask_start_offset_range[0],
-                high=self.env_cfg.subtask_configs[eef_name][0].first_subtask_start_offset_range[0] + 1,
-                size=subtask_boundaries.shape[0],
-            )
-            subtask_boundaries[:, 0, 0] += first_subtask_start_offsets
+            low, high = self.env_cfg.subtask_configs[eef_name][0].first_subtask_start_offset_range
+            subtask_boundaries[:, 0, 0] += np.random.randint(low, high + 1, size=subtask_boundaries.shape[0])
 
             # For each subtask, sample all end offsets at once for each demonstration
             # Add them to subtask end indices, and then set them as the start indices of next subtask too

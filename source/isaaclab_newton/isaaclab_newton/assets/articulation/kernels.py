@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import warp as wp
 from newton._src.sim.articulation import eval_joint_motion
@@ -15,9 +15,6 @@ from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
 from isaaclab.utils.warp.math import scale_interval
 
 from isaaclab_newton.assets.kernels import pack_body_wrench_to_world
-
-if TYPE_CHECKING:
-    import torch
 
 """
 Articulation-specific warp functions.
@@ -497,46 +494,18 @@ def write_joint_friction_param_to_buffer(
         out_buffer[env_id, joint_id, buffer_index] = in_data[i, j]
 
 
-_WRITE_JOINT_LIMIT_DATA_TO_BUFFER_INDEX_DISPATCHER = IndexKernelDispatcher(
+write_joint_limit_data_to_buffer_index_kernel = IndexKernelDispatcher(
     write_joint_limit_data_to_buffer_index, ("env_ids", "joint_ids")
-)
-_WRITE_JOINT_LIMIT_DATA_TO_USER_AND_BACKEND_INDEX_DISPATCHER = IndexKernelDispatcher(
+).select
+write_joint_limit_data_to_user_and_backend_index_kernel = IndexKernelDispatcher(
     write_joint_limit_data_to_user_and_backend_index, ("env_ids", "user_ids")
-)
-_WRITE_JOINT_FRICTION_DATA_TO_BUFFER_DISPATCHER = IndexKernelDispatcher(
+).select
+write_joint_friction_data_to_buffer_kernel = IndexKernelDispatcher(
     write_joint_friction_data_to_buffer, ("env_ids", "joint_ids")
-)
-_WRITE_JOINT_FRICTION_PARAM_TO_BUFFER_DISPATCHER = IndexKernelDispatcher(
+).select
+write_joint_friction_param_to_buffer_kernel = IndexKernelDispatcher(
     write_joint_friction_param_to_buffer, ("env_ids", "joint_ids")
-)
-
-
-def write_joint_limit_data_to_buffer_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-limit buffer writer matching the selector dtypes."""
-    return _WRITE_JOINT_LIMIT_DATA_TO_BUFFER_INDEX_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_limit_data_to_user_and_backend_index_kernel(
-    env_ids: wp.array | torch.Tensor, user_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the ordered joint-limit writer matching the selector dtypes."""
-    return _WRITE_JOINT_LIMIT_DATA_TO_USER_AND_BACKEND_INDEX_DISPATCHER.select(env_ids, user_ids)
-
-
-def write_joint_friction_data_to_buffer_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-friction writer matching the selector dtypes."""
-    return _WRITE_JOINT_FRICTION_DATA_TO_BUFFER_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_friction_param_to_buffer_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the joint-friction parameter writer matching the selector dtypes."""
-    return _WRITE_JOINT_FRICTION_PARAM_TO_BUFFER_DISPATCHER.select(env_ids, joint_ids)
+).select
 
 
 @wp.kernel
@@ -953,22 +922,10 @@ def write_joint_state_data_index(
     joint_acc[env_id, joint_id] = 0.0
 
 
-_WRITE_JOINT_VEL_DATA_INDEX_DISPATCHER = IndexKernelDispatcher(write_joint_vel_data_index, ("env_ids", "joint_ids"))
-_WRITE_JOINT_STATE_DATA_INDEX_DISPATCHER = IndexKernelDispatcher(write_joint_state_data_index, ("env_ids", "joint_ids"))
-
-
-def write_joint_vel_data_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the deprecated joint-velocity writer matching the selector dtypes."""
-    return _WRITE_JOINT_VEL_DATA_INDEX_DISPATCHER.select(env_ids, joint_ids)
-
-
-def write_joint_state_data_index_kernel(
-    env_ids: wp.array | torch.Tensor, joint_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the deprecated joint-state writer matching the selector dtypes."""
-    return _WRITE_JOINT_STATE_DATA_INDEX_DISPATCHER.select(env_ids, joint_ids)
+write_joint_vel_data_index_kernel = IndexKernelDispatcher(write_joint_vel_data_index, ("env_ids", "joint_ids")).select
+write_joint_state_data_index_kernel = IndexKernelDispatcher(
+    write_joint_state_data_index, ("env_ids", "joint_ids")
+).select
 
 
 @wp.kernel

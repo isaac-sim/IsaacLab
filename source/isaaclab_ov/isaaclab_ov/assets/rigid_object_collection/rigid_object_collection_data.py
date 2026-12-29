@@ -110,7 +110,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         else:
             gravity = (0.0, 0.0, -9.81)
 
-        gravity_dir = torch.tensor((gravity[0], gravity[1], gravity[2]), device=self.device)
+        gravity_dir = torch.tensor((gravity[0], gravity[1], gravity[2]), dtype=torch.float32, device=self.device)
         if torch.linalg.norm(gravity_dir) > 0.0:
             gravity_dir = normalize(gravity_dir.unsqueeze(0)).squeeze(0)
         gravity_dir = gravity_dir.repeat(self.num_instances, self.num_bodies, 1)

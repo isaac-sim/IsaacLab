@@ -9,7 +9,7 @@ These include:
 
 * Ability to spawn different objects and materials into Omniverse
 * Define and modify various schemas on USD prims
-* Converters to obtain USD file from other file formats (such as URDF, OBJ, STL, FBX)
+* Converters to obtain USD file from other file formats (such as URDF, OBJ, STL)
 * Utility class to control the simulator
 
 .. note::

@@ -959,11 +959,11 @@ class TabletopSceneCfg(InteractiveSceneCfg):
     )
     dome_light = AssetBaseCfg(
         prim_path="/World/background",
-        spawn=sim_utils.DomeLightCfg(intensity=1.0),
+        spawn=sim_utils.DomeLightCfg(intensity=1250.0),
     )
     distant_light = AssetBaseCfg(
         prim_path="/World/key_light",
-        spawn=sim_utils.DistantLightCfg(intensity=0.5),
+        spawn=sim_utils.DistantLightCfg(intensity=625.0),
         init_state=AssetBaseCfg.InitialStateCfg(rot=(0.3250576, 0.3250576, 0.0, 0.8880738)),
     )
     # The exterior view of the DROID setup: over the robot's left shoulder, looking at the workspace.

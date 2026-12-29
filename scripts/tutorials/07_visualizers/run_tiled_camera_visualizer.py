@@ -9,12 +9,12 @@ This script demonstrates the visualizer tiled camera panel.
 .. code-block:: bash
 
     # Newton visualizer with an RTX viewport and tiled camera panel
-    uv run python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
+    uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
         --task Isaac-Velocity-Rough-AnymalD --num_envs 256 --viz newton_rtx
 
     # Newton visualizer tiled camera panel
-    uv run python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
-        --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor --num_envs 25 --viz newton
+    uv run --extra ov python scripts/tutorials/07_visualizers/run_tiled_camera_visualizer.py \
+        --task IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position --num_envs 25 --viz newton
 
 """
 
@@ -43,7 +43,7 @@ from isaaclab.visualizers import PerspectiveCameraCfg, SceneCameraCfg
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 ANYMAL_TASK = "Isaac-Velocity-Rough-AnymalD"
-DEFAULT_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor"
+DEFAULT_TASK = "IsaacContrib-Stack-Cube-Galbot-Left-Arm-Gripper-Visuomotor-Joint-Position"
 
 
 # add argparse arguments
@@ -51,8 +51,7 @@ parser = argparse.ArgumentParser(description="Showcase the Newton visualizer til
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 # append simulation launcher cli args
-add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
+add_launcher_args(parser, visualizers=("newton", "newton_gl", "newton_rtx"))
 args_cli, hydra_args = setup_preset_cli(parser)
 if args_cli.task is None:
     args_cli.task = DEFAULT_TASK
@@ -69,10 +68,10 @@ def main():
     backends = [
         backend for cfg in visualizers for backend in (cfg.backend if isinstance(cfg.backend, list) else [cfg.backend])
     ]
-    if not backends or any(not isinstance(backend, NewtonGLBackendCfg) for backend in backends):
+    if any(not isinstance(backend, NewtonGLBackendCfg) for backend in backends):
         raise ValueError("This tutorial supports --viz newton.")
     camera_cfg = next((cfg for cfg in vars(env_cfg.scene).values() if isinstance(cfg, CameraCfg)), None)
-    if camera_cfg is None:
+    if backends and camera_cfg is None:
         rtx_view = any(backend.initial_renderer == "rtx" for backend in backends)
         eye, target = torch.tensor([[3.0, 3.0, 3.0]]), torch.zeros((1, 3))
         rotation = quat_from_matrix(create_rotation_matrix_from_view(eye, target, device="cpu"))[0]

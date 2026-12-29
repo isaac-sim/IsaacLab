@@ -117,7 +117,7 @@ while getopts ":h" opt; do
             help
             exit 0
             ;;
-        \? )
+        * )
             echo "Invalid option: -$OPTARG" >&2
             help
             exit 1

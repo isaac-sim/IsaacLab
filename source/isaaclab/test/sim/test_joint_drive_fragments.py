@@ -155,6 +155,21 @@ def test_apply_joint_drive_properties_composes_namespaces():
     assert prim.GetAttribute("mjc:actuatorgravcomp").Get() is True
 
 
+def test_newton_joint_fragment_authors_limit_spring():
+    from isaaclab_newton.sim.schemas import NewtonJointCfg
+
+    from isaaclab.sim.schemas import apply_joint_drive_properties
+
+    sim_utils.create_new_stage()
+    stage = sim_utils.get_current_stage()
+    prim = _make_revolute_joint(stage)
+    fragment = NewtonJointCfg(limit_stiffness=1.0e5, limit_damping=3.0e3)
+    apply_joint_drive_properties("/World/Articulation(/.*)?", [fragment], stage)
+    assert "NewtonJointAPI" in prim.GetPrimTypeInfo().GetAppliedAPISchemas()
+    assert prim.GetAttribute("newton:limitStiffness").Get() == pytest.approx(1.0e5)
+    assert prim.GetAttribute("newton:limitDamping").Get() == pytest.approx(3.0e3)
+
+
 def test_apply_joint_drive_properties_without_drive_does_not_apply_drive_api():
     from isaaclab_ov.sim.schemas import PhysxJointCfg
 

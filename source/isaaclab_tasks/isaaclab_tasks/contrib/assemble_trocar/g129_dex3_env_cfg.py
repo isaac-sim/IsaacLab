@@ -470,7 +470,6 @@ class PhysicsCfg(PresetCfg):
     ovphysx = OvPhysxCfg(
         friction_correlation_distance=0.025, friction_offset_threshold=0.04, bounce_threshold_velocity=0.01
     )
-    physx = ovphysx
     newton_mjwarp = NewtonCfg(
         solver_cfg=MJWarpSolverCfg(
             integrator="implicitfast",
@@ -505,8 +504,6 @@ class G1AssembleTrocarEnvCfg(ManagerBasedRLEnvCfg):
     commands = None
     rewards: RewardsCfg = RewardsCfg()
     curriculum = None
-
-    num_rerenders_on_reset: int = 1
 
     def __post_init__(self):
         """Post initialization."""

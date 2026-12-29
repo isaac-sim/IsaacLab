@@ -52,7 +52,7 @@ URDF Converter
     .. code-block:: bash
 
        xacro path/to/robot.urdf.xacro > path/to/robot.urdf
-       uv run python scripts/tools/convert_urdf.py path/to/robot.urdf path/to/output_dir
+       uv run --extra importers python scripts/tools/convert_urdf.py path/to/robot.urdf path/to/output_dir
 
     Xacro expansion resolves macros and Xacro arguments, but it does not generally resolve ``package://`` mesh
     URLs in the generated URDF. Rewrite those URLs to resolvable filesystem paths before using the CLI, or use

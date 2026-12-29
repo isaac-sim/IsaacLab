@@ -305,7 +305,7 @@ def test_collection_single_instance_initialization(device: str) -> None:
             velocity[..., 0] = 0.5
             object_collection.write_body_pose_to_sim_index(body_poses=pose)
             object_collection.write_body_velocity_to_sim_index(body_velocities=velocity)
-            sim.step(render=False)
+            sim.step(visualize=False)
             object_collection.update(sim.cfg.dt)
             pose[..., 0] += 0.5 * sim.cfg.dt
             torch.testing.assert_close(object_collection.data.body_link_pose_w.torch, pose)

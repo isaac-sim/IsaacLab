@@ -5,19 +5,17 @@
 
 """Unit tests for MDP action terms."""
 
-from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
 import torch
 
 from isaaclab.controllers import DifferentialIKControllerCfg, OperationalSpaceControllerCfg
-from isaaclab.controllers.rmp_flow import RmpFlowController
-from isaaclab.controllers.rmp_flow_cfg import RmpFlowControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
     DifferentialInverseKinematicsActionCfg,
+    FixedTendonPositionActionCfg,
     JointEffortActionCfg,
     JointPositionActionCfg,
     JointPositionToLimitsActionCfg,
@@ -27,13 +25,10 @@ from isaaclab.envs.mdp.actions.actions_cfg import (
 from isaaclab.envs.mdp.actions.binary_joint_actions import AbsBinaryJointPositionAction, BinaryJointPositionAction
 from isaaclab.envs.mdp.actions.joint_actions import JointEffortAction
 from isaaclab.envs.mdp.actions.joint_actions_to_limits import JointPositionToLimitsAction
-from isaaclab.envs.mdp.actions.rmpflow_actions_cfg import RMPFlowActionCfg
-from isaaclab.envs.mdp.actions.rmpflow_task_space_actions import RMPFlowAction
 from isaaclab.envs.mdp.actions.task_space_actions import (
     DifferentialInverseKinematicsAction,
     OperationalSpaceControllerAction,
 )
-from isaaclab.managers import ActionTerm, ActionTermCfg
 
 pytestmark = pytest.mark.unit
 
@@ -52,7 +47,10 @@ class _JointIds:
 
 
 def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) -> SimpleNamespace:
-    """Create a minimal environment whose robot resolves every joint query to ``joint_names``."""
+    """Create a minimal environment whose robot resolves every joint query to ``joint_names``.
+
+    Tendon queries resolve to one tendon per joint, named after it with a ``_tendon`` suffix.
+    """
     if joint_names is None:
         joint_names = JOINT_NAMES
 
@@ -60,9 +58,14 @@ def _make_env(joint_names: list[str] | None = None, num_envs: int = NUM_ENVS) ->
         joint_ids = _JointIds(len(joint_names)) if as_proxy else list(range(len(joint_names)))
         return joint_ids, list(joint_names)
 
+    def find_fixed_tendons(_names, **kwargs):
+        tendon_ids, names = find_joints(_names, **kwargs)
+        return tendon_ids, [f"{name}_tendon" for name in names]
+
     robot = SimpleNamespace(
         num_joints=len(joint_names),
         find_joints=find_joints,
+        find_fixed_tendons=find_fixed_tendons,
         find_bodies=lambda _name: ([len(joint_names)], ["tool"]),
         num_base_dofs=0,
         is_fixed_base=True,
@@ -81,17 +84,6 @@ def _diff_ik_cfg(
         controller=DifferentialIKControllerCfg(
             command_type=command_type, use_relative_mode=use_relative_mode, ik_method="dls"
         ),
-        clip=clip,
-    )
-
-
-def _rmpflow_cfg(use_relative_mode: bool, clip: dict[str, tuple[float, float]] | None = None) -> RMPFlowActionCfg:
-    return RMPFlowActionCfg(
-        asset_name="robot",
-        joint_names=[".*"],
-        body_name="tool",
-        controller=RmpFlowControllerCfg(),
-        use_relative_mode=use_relative_mode,
         clip=clip,
     )
 
@@ -150,66 +142,48 @@ def test_diff_ik_action_names(command_type: str, use_relative_mode: bool, expect
     assert len(action.action_names) == action.action_dim
 
 
-@pytest.mark.parametrize(
-    ("action_cls", "make_cfg"),
-    [
-        (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", True, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(True, clip=clip)),
-    ],
-    ids=["diff_ik", "rmpflow"],
-)
-def test_task_space_clip_matches_task_space_names(
-    monkeypatch: pytest.MonkeyPatch,
-    action_cls: type[ActionTerm],
-    make_cfg: Callable[[dict[str, tuple[float, float]]], ActionTermCfg],
-) -> None:
+def test_task_space_clip_matches_task_space_names(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clip keys select task-space components; unmatched components are left alone."""
-    action = action_cls(make_cfg({"pos_.*": (-0.05, 0.05), "rot_z": (-0.1, 0.1)}), _make_env())
+    action = DifferentialInverseKinematicsAction(
+        _diff_ik_cfg("pose", True, clip={"pos_.*": (-0.05, 0.05), "rot_z": (-0.1, 0.1)}), _make_env()
+    )
     assert action.action_names == ["pos_x", "pos_y", "pos_z", "rot_x", "rot_y", "rot_z"]
     assert len(action.action_names) == action.action_dim
     ee_pos = torch.zeros(NUM_ENVS, 3)
     ee_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(NUM_ENVS, 1)
     monkeypatch.setattr(action, "_compute_frame_pose", lambda: (ee_pos, ee_quat))
-    monkeypatch.setattr(RmpFlowController, "set_command", lambda self, command: None)
 
     raw = torch.tensor([[0.2, -0.2, 0.01, 0.5, -0.5, 0.5], [-0.01, 0.03, -0.3, -1.0, 1.0, -1.0]])
     expected = torch.tensor([[0.05, -0.05, 0.01, 0.5, -0.5, 0.1], [-0.01, 0.03, -0.05, -1.0, 1.0, -0.1]])
 
     action.process_actions(raw)
+    controller = action._ik_controller
+    target_pos = controller.ee_pos_des.clone()
+    target_quat = controller.ee_quat_des.clone()
 
+    # Previewing another recording must leave the active target unchanged.
+    torch.testing.assert_close(action.compute_command(-raw), -expected)
     torch.testing.assert_close(action.processed_actions, expected)
+    torch.testing.assert_close(controller.ee_pos_des, target_pos)
+    torch.testing.assert_close(controller.ee_quat_des, target_quat)
+
+    # A later step must not overwrite a clipped command retained by the caller.
+    previous = action.processed_actions
+    action.process_actions(-raw)
+    torch.testing.assert_close(previous, expected)
+    torch.testing.assert_close(action.processed_actions, -expected)
 
 
-@pytest.mark.parametrize(
-    ("action_cls", "make_cfg"),
-    [
-        (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", True, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(True, clip=clip)),
-    ],
-    ids=["diff_ik", "rmpflow"],
-)
-def test_task_space_clip_with_joint_names_raises(
-    action_cls: type[ActionTerm], make_cfg: Callable[[dict[str, tuple[float, float]]], ActionTermCfg]
-) -> None:
+def test_task_space_clip_with_joint_names_raises() -> None:
     """Joint-name keys do not describe task-space components and are rejected instead of mis-indexing."""
     with pytest.raises(ValueError, match="action names"):
-        action_cls(make_cfg({"joint.*": (-1.0, 1.0)}), _make_env())
+        DifferentialInverseKinematicsAction(_diff_ik_cfg("pose", True, clip={"joint.*": (-1.0, 1.0)}), _make_env())
 
 
-@pytest.mark.parametrize(
-    ("action_cls", "make_cfg"),
-    [
-        (DifferentialInverseKinematicsAction, lambda clip: _diff_ik_cfg("pose", False, clip=clip)),
-        (RMPFlowAction, lambda clip: _rmpflow_cfg(False, clip=clip)),
-    ],
-    ids=["diff_ik", "rmpflow"],
-)
-def test_task_space_clip_quaternion_raises(
-    action_cls: type[ActionTerm], make_cfg: Callable[[dict[str, tuple[float, float]]], ActionTermCfg]
-) -> None:
+def test_task_space_clip_quaternion_raises() -> None:
     """Clamping quaternion components does not give a valid orientation, so it is rejected."""
     with pytest.raises(ValueError, match="quaternion"):
-        action_cls(make_cfg({"quat_.*": (-1.0, 1.0)}), _make_env())
+        DifferentialInverseKinematicsAction(_diff_ik_cfg("pose", False, clip={"quat_.*": (-1.0, 1.0)}), _make_env())
 
 
 def test_osc_action_names() -> None:
@@ -286,6 +260,21 @@ def test_osc_controller_limits_bound_clip() -> None:
     action._preprocess_actions(raw)
 
     torch.testing.assert_close(action.processed_actions[:, 6:12], torch.full((NUM_ENVS, 6), 500.0))
+
+
+@pytest.mark.parametrize(
+    "cfg, expected",
+    [
+        (JointEffortActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
+        (JointPositionToLimitsActionCfg(asset_name="robot", joint_names=[".*"]), ["b", "a"]),
+        (FixedTendonPositionActionCfg(asset_name="robot", tendon_names=[".*"]), ["b_tendon", "a_tendon"]),
+    ],
+)
+def test_action_names_name_each_action_component(cfg, expected) -> None:
+    """Joint and tendon actions name each component by its resolved element."""
+    action = cfg.class_type(cfg, _make_env(["b", "a"]))
+
+    assert action.action_names == expected
 
 
 @pytest.mark.parametrize(

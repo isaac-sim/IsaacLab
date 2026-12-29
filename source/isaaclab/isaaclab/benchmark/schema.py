@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Public schema for Isaac Lab benchmark bundles (v1.5).
+"""Public schema for Isaac Lab benchmark bundles (v1.6).
 
 Defines the on-disk JSON schema produced by the benchmark workflows
 in :mod:`isaaclab.benchmark.entrypoints`.
@@ -16,7 +16,7 @@ Each bundle is self-contained: every top-level bundle carries its own
 :class:`Versions` and :class:`Hardware` metadata so a reader need not
 cross-reference other files in the bundle directory.
 
-Current version: 1.5
+Current version: 1.6
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
-SCHEMA_VERSION = "1.5"
+SCHEMA_VERSION = "1.6"
 
 Framework = Literal["rsl_rl", "rl_games", "skrl", "sb3"]
 PhysicsBackend = Literal[
@@ -142,6 +142,33 @@ class Versions:
 
 
 @dataclass(frozen=True)
+class CameraResolution:
+    """Resolved image dimensions for one camera configuration.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+    """
+
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class CameraResolutionValidation:
+    """Image dimensions read from cached camera output buffers after a benchmark.
+
+    Args:
+        outputs: Camera config paths mapped to output names and measured dimensions.
+        errors: Missing cameras, missing outputs, malformed images, or size mismatches.
+            Empty only when every configured camera output matches its configuration.
+    """
+
+    outputs: dict[str, dict[str, CameraResolution]]
+    errors: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Physics/rendering backend and active presets for a run.
 
@@ -159,6 +186,8 @@ class RunConfig:
             composite runs are distinguishable from single-solver runs.
         physics_coupling: Coupling method (e.g. ``"proxy"`` or ``"admm"``), or
             ``None`` for a single solver.
+        camera_resolutions: Resolved camera image dimensions keyed by config
+            path. Empty when the task has no configured camera sensors.
     """
 
     physics_backend: PhysicsBackend
@@ -166,6 +195,7 @@ class RunConfig:
     presets: list[str] = field(default_factory=list)
     physics_solvers: list[str] = field(default_factory=list)
     physics_coupling: str | None = None
+    camera_resolutions: dict[str, CameraResolution] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -422,6 +452,8 @@ class RuntimeBundle:
     Mirrors :class:`TrainingBundle` without the learning metrics.
 
     Args:
+        camera_resolution_validation: Actual camera output sizes and validation errors,
+            or ``None`` when camera output validation was not requested.
         extra: Optional free-form scalar values (experimental or producer-specific)
             that are **not** part of the stable schema contract. Consumers must
             tolerate its absence and must not depend on specific keys; promote a key
@@ -435,6 +467,7 @@ class RuntimeBundle:
     resources: Resources
     extra: dict[str, float | int | str | bool] | None = None
     schema_version: str = SCHEMA_VERSION
+    camera_resolution_validation: CameraResolutionValidation | None = None
 
 
 @dataclass(frozen=True)
@@ -442,6 +475,8 @@ class TrainingBundle:
     """Top-level shape of ``training.json`` — a runtime bundle plus learning metrics.
 
     Args:
+        camera_resolution_validation: Actual camera output sizes and validation errors,
+            or ``None`` when camera output validation was not requested.
         success_rate: Final success rate [0..1] when the task tracks one, else
             ``None``.
         checkpoint_path: Path to the final saved policy checkpoint, if any.
@@ -463,6 +498,7 @@ class TrainingBundle:
     video_path: str | None = None
     extra: dict[str, float | int | str | bool] | None = None
     schema_version: str = SCHEMA_VERSION
+    camera_resolution_validation: CameraResolutionValidation | None = None
 
 
 @dataclass(frozen=True)
@@ -477,6 +513,8 @@ class PlayBundle:
     per-iteration learning curves.
 
     Args:
+        camera_resolution_validation: Actual camera output sizes and validation errors,
+            or ``None`` when camera output validation was not requested.
         success_rate: Mean success rate ``[0..1]`` over completed episodes, or
             ``None`` when the task does not report one.
         reward: Episode-return aggregate over completed episodes, or ``None``
@@ -503,6 +541,7 @@ class PlayBundle:
     video_path: str | None = None
     extra: dict[str, float | int | str | bool] | None = None
     schema_version: str = SCHEMA_VERSION
+    camera_resolution_validation: CameraResolutionValidation | None = None
 
 
 @dataclass(frozen=True)
@@ -546,6 +585,8 @@ class StartupBundle:
     left unset, since they are not meaningful for a startup profile.
 
     Args:
+        camera_resolution_validation: Actual camera output sizes and validation errors,
+            or ``None`` when camera output validation was not requested.
         extra: Optional free-form scalar values (experimental or producer-specific)
             that are **not** part of the stable schema contract. Consumers must
             tolerate its absence and must not depend on specific keys; promote a key
@@ -559,3 +600,4 @@ class StartupBundle:
     config: StartupConfig
     extra: dict[str, float | int | str | bool] | None = None
     schema_version: str = SCHEMA_VERSION
+    camera_resolution_validation: CameraResolutionValidation | None = None

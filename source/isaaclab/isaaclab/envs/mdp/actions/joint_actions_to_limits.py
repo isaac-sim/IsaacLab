@@ -111,6 +111,11 @@ class JointPositionToLimitsAction(ActionTerm):
         return self._num_joints
 
     @property
+    def action_names(self) -> list[str]:
+        """Resolved names of the joints the action term commands, one per action component."""
+        return self._joint_names
+
+    @property
     def raw_actions(self) -> torch.Tensor:
         return self._raw_actions
 

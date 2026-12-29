@@ -182,6 +182,9 @@ Tips for collecting good demonstrations:
 
 If a mistake is made while performing a demonstration, press the ``R`` key (if using a keyboard) or the
 right button (if using a SpaceMouse) to discard the current demonstration and reset to a new starting position.
+The reset also pauses teleoperation, and resetting again does not resume it: press ``B`` in the viewer window
+to start the next attempt. After a successful demonstration, the environment resets on its own and teleoperation
+keeps running, so you can start the next attempt right away.
 
 You can replay the collected demonstrations by running:
 

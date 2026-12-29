@@ -48,7 +48,6 @@ The system has three layers:
    - :attr:`SceneDataBackend.transform_count`: number of transforms.
    - :attr:`SceneDataBackend.transform_paths`: list of USD prim paths, one per transform.
    - :attr:`SceneDataBackend.native_transform_formats`: formats published without conversion.
-     PhysX publishes either packed poses or Fabric matrices and refreshes only the requested representation.
    - :meth:`SceneDataBackend.get_geometry_batches`: native point arrays or interpolation inputs,
      paired with exact visual prim paths and ranges compiled during backend construction. It returns
      the requested native representation when available, otherwise the primary representations for
@@ -81,22 +80,16 @@ The system has three layers:
 
 3. Backend implementations:
 
-   - ``PhysxSceneDataBackend`` (internal to :mod:`isaaclab_isaacsim.physics`) wraps PhysX's
-     ``RigidBodyView`` and exposes its transforms as :class:`SceneDataFormat.Transform`. When
-     deformable bodies are present it also exposes flattened simulation nodal positions through
-     :class:`SceneDataFormat.Points`.
-   - ``OvPhysxSceneDataBackend`` (internal to :mod:`isaaclab_ov.physics`) mirrors the PhysX
-     contract for rigid transforms and OVPhysX deformable nodal tensors.
+   - ``OvPhysxSceneDataBackend`` (internal to :mod:`isaaclab_ov.physics`) exposes rigid
+     transforms as :class:`SceneDataFormat.Transform` and OVPhysX deformable nodal tensors.
    - ``NewtonSceneDataBackend`` (internal to :mod:`isaaclab_newton.physics`) wraps the Newton
      model's ``body_q`` and exposes it as :class:`SceneDataFormat.Transform`.
 
-PhysX backend
--------------
+OvPhysX backend
+---------------
 
-When PhysX is the active physics backend, the provider reads transforms directly from PhysX's
-``RigidBodyView`` (a wildcard-expanded tensor view covering every rigid body across all envs).
-The transforms are returned as :class:`SceneDataFormat.Transform` (Warp ``transformf`` array),
-so consumers that want this format get them zero-copy.
+When OvPhysX is the active physics backend, the provider returns rigid transforms as
+:class:`SceneDataFormat.Transform` (Warp ``transformf`` array).
 
 Newton visualizers, Rerun, Viser, and the Newton Warp renderer also need a Newton
 ``Model``/``State``. Their clone contexts build it before initialization. Its rigid
@@ -113,34 +106,8 @@ OVRTX receives the same exact visual-path publications through SDP. It neither i
 managers nor requests a Newton model. Meshes, particle clouds, and cable curves use one point-binding
 path.
 
-PhysX publishes native Fabric matrices through SDP without fetching packed poses.
-``isaaclab_isaacsim.renderers.fabric.FabricBackend`` owns the stage and hierarchy
-handles, keyed by stage and device. After physics initializes, Kit and
-explicit Fabric synchronization share the resource through
-``sim.get_or_create_backend(FabricBackendCfg(stage=sim.stage, device=sim.device))``.
-
-Consumers call ``update_transforms(provider)`` with the simulation's SDP. For other
-physics backends, it converts poses into Fabric local matrices and updates the GPU
-hierarchy. Transform bindings belong to this resource; ``RenderContext`` owns none.
-Rigid destinations use Fabric-only reset-stack roots because physics provides
-absolute poses. Visual descendants still inherit their body's transform, and USD
-is unchanged.
-
-Source indices and world scales are bound once. When Fabric reports a structural
-change, the resource refreshes array views without repeating path matching or scale
-capture. Otherwise, it reuses the hierarchy. Unchanged requests do not acquire
-writable Fabric arrays. Renderers use this same path regardless of physics backend.
-
-``update_geometries(provider, frame)`` handles geometry. PhysX publishes native
-``FabricPoints`` directly; other backends interpolate mesh points into GPU Fabric
-storage. SDP updates ``Points`` and ``BasisCurves`` when their update interval
-elapses, without writing USD. World-space points reset their transform stack to avoid
-applying the body or environment pose twice. ``FabricMatrix44`` and ``FabricPoints``
-hold arrays only, not bindings or engine handles.
-
 All geometry stays on the simulation device. This includes meshes, particle clouds such as
-MPM particles (``Points``), and cables (``BasisCurves``). On a GPU, Kit RTX reads the positions
-directly from GPU Fabric, so the CPU does not wait for the GPU.
+MPM particles (``Points``), and cables (``BasisCurves``).
 
 Newton backend
 --------------
@@ -150,9 +117,7 @@ directly. No shadow model or per-frame sync is needed: Newton already owns the a
 model and state, and the provider exposes that state as :class:`SceneDataFormat.Transform`.
 
 Native reads reconcile pending authored state writes once. A new physics publication does not
-itself request forward kinematics. Kit/RTX requests current Fabric transforms through SDP
-before rendering, without issuing an additional physics ``forward()``. Headless viewport
-capture requests these transforms on demand rather than on every visualizer step.
+itself request forward kinematics.
 
 Externally replayed CUDA graphs do not call Python write hooks. After writes have been captured,
 Newton conservatively republishes transforms when read so an unannounced replay cannot leave

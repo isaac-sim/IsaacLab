@@ -611,7 +611,7 @@ def test_ray_casters_read_link_pose_after_joint_write(sim_ground):
     arm = robot.find_bodies("Arm")[0][0]
 
     def step_and_write_joint_position(position: float) -> None:
-        sim.step(render=False)
+        sim.step(visualize=False)
         robot.update(_DT)
         for sensor in (ray_caster, multi_mesh_ray_caster, scanner):
             sensor.update(_DT)

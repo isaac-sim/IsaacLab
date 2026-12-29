@@ -11,7 +11,7 @@ import warp as wp
 
 
 @wp.kernel
-def bam_delay_kernel(
+def bam_drive_kernel(
     target_pos: wp.array[float],
     target_pos_indices: wp.array[wp.uint32],
     delay_ring: wp.array2d[float],
@@ -24,15 +24,56 @@ def bam_delay_kernel(
     delay_hold_prob: float,
     delay_update_period: int,
     delay_seed: wp.array[wp.int32],
-    delayed_target: wp.array[float],
+    positions: wp.array[float],
+    velocities: wp.array[float],
+    pos_indices: wp.array[wp.uint32],
+    vel_indices: wp.array[wp.uint32],
+    backlash_pos_indices: wp.array[wp.uint32],
+    kp_fw: wp.array[float],
+    kp_scale: wp.array[float],
+    kd_scale: wp.array[float],
+    vin: wp.array[float],
+    sag_gain: wp.array[float],
+    kt: wp.array[float],
+    resistance: wp.array[float],
+    error_gain: wp.array[float],
+    max_pwm: wp.array[float],
+    max_current: wp.array[float],
+    prev_motor_torque: wp.array[float],
+    vin_min: float,
+    env_dof_stride: int,
+    external_torque_in: wp.array[float],
+    friction_scale: wp.array[float],
+    friction_base: wp.array[float],
+    friction_stribeck: wp.array[float],
+    dtheta_stribeck: wp.array[float],
+    alpha: wp.array[float],
+    load_friction_motor: wp.array[float],
+    load_friction_external: wp.array[float],
+    load_friction_motor_stribeck: wp.array[float],
+    load_friction_external_stribeck: wp.array[float],
+    load_friction_motor_quad: wp.array[float],
+    load_friction_external_quad: wp.array[float],
+    max_effort: wp.array[float],
+    prev_applied_torque: wp.array[float],
+    stribeck: int,
+    load_dependent: int,
+    quadratic: int,
     next_ring: wp.array2d[float],
     next_lag: wp.array[wp.int32],
     next_fill: wp.array[wp.int32],
     next_step_count: wp.array[wp.int32],
+    motor_torque: wp.array[float],
+    effective_vin: wp.array[float],
+    forces: wp.array[float],
+    friction_budget: wp.array[float],
+    next_prev_motor: wp.array[float],
+    next_prev_applied: wp.array[float],
 ):
-    """Draw the command lag, read the delayed target, and advance its history."""
+    """Advance one actuator using the previous step's shared supply load."""
     i = wp.tid()
 
+    # Draw the command lag, read the delayed target, and advance its history.
     target = target_pos[target_pos_indices[i]]
     step_count = delay_step_count[i]
     # Reset clears the cached lag; a held or staggered update must still honor the minimum.
@@ -68,36 +109,8 @@ def bam_delay_kernel(
         next_fill[i] = 0
     next_lag[i] = lag
     next_step_count[i] = step_count + 1
-    delayed_target[i] = target
 
-
-@wp.kernel
-def bam_motor_kernel(
-    positions: wp.array[float],
-    velocities: wp.array[float],
-    delayed_target: wp.array[float],
-    pos_indices: wp.array[wp.uint32],
-    vel_indices: wp.array[wp.uint32],
-    backlash_pos_indices: wp.array[wp.uint32],
-    kp_fw: wp.array[float],
-    kp_scale: wp.array[float],
-    kd_scale: wp.array[float],
-    vin: wp.array[float],
-    sag_gain: wp.array[float],
-    kt: wp.array[float],
-    resistance: wp.array[float],
-    error_gain: wp.array[float],
-    max_pwm: wp.array[float],
-    max_current: wp.array[float],
-    prev_motor_torque: wp.array[float],
-    vin_min: float,
-    env_dof_stride: int,
-    motor_torque: wp.array[float],
-    effective_vin: wp.array[float],
-):
-    """Sag the supply and convert the delayed command through firmware PWM to motor torque."""
-    i = wp.tid()
-
+    # Sag the supply and convert the delayed command through firmware PWM to motor torque.
     # All joints sharing one supply sag together, so the drop is driven by the summed
     # magnitude of the torques the environment's joints drew on the previous step.
     load = float(0.0)
@@ -117,7 +130,7 @@ def bam_motor_kernel(
     if backlash_pos_indices:
         measured += positions[backlash_pos_indices[i]]
 
-    duty = (delayed_target[i] - measured) * (kp_fw[i] * kp_scale[i]) * error_gain[i]
+    duty = (target - measured) * (kp_fw[i] * kp_scale[i]) * error_gain[i]
     # At 0 V the duty window divides by zero; the bridge outputs 0 V whatever the duty.
     if max_current[i] > 0.0 and vin_eff > 0.0:
         duty_center = kt[i] * scaled_vel / vin_eff
@@ -126,40 +139,11 @@ def bam_motor_kernel(
     duty = wp.clamp(duty, -max_pwm[i], max_pwm[i])
 
     volts = vin_eff * duty
-    motor_torque[i] = kt[i] * volts / resistance[i] - (kt[i] * kt[i]) * scaled_vel / resistance[i]
+    motor_tau = kt[i] * volts / resistance[i] - (kt[i] * kt[i]) * scaled_vel / resistance[i]
 
-
-@wp.kernel
-def bam_friction_kernel(
-    velocities: wp.array[float],
-    vel_indices: wp.array[wp.uint32],
-    motor_torque: wp.array[float],
-    external_torque_in: wp.array[float],
-    friction_scale: wp.array[float],
-    friction_base: wp.array[float],
-    friction_stribeck: wp.array[float],
-    dtheta_stribeck: wp.array[float],
-    alpha: wp.array[float],
-    load_friction_motor: wp.array[float],
-    load_friction_external: wp.array[float],
-    load_friction_motor_stribeck: wp.array[float],
-    load_friction_external_stribeck: wp.array[float],
-    load_friction_motor_quad: wp.array[float],
-    load_friction_external_quad: wp.array[float],
-    max_effort: wp.array[float],
-    prev_applied_torque: wp.array[float],
-    stribeck: int,
-    load_dependent: int,
-    quadratic: int,
-    forces: wp.array[float],
-    friction_budget: wp.array[float],
-    next_prev_motor: wp.array[float],
-    next_prev_applied: wp.array[float],
-):
-    """Publish the friction budget for MJWarp and emit the clamped motor torque."""
-    i = wp.tid()
+    # Publish the friction budget for MJWarp and emit the clamped motor torque.
     joint_vel = velocities[vel_indices[i]]
-    motor_tau = motor_torque[i]
+    motor_torque[i] = motor_tau
     ext_tau = external_torque_in[i]
 
     stribeck_coeff = float(0.0)
@@ -209,22 +193,52 @@ def bam_state_reset_kernel(
     delay_rng_seed: wp.array[wp.int32],
     delay_update_period: int,
     env_dof_stride: int,
-    reset_seed: int,
+    reset_seed: wp.array[wp.int32],
 ):
     """Clear the previous-step caches and the delay state of the masked DOFs."""
     i = wp.tid()
-    if mask:
-        if not mask[i]:
-            return
+    # Advance every stream once per reset call, including calls that mask this actuator out.
+    seed = reset_seed[i]
+    reset_seed[i] = seed + 1
+    if mask and not mask[i]:
+        return
     prev_motor_torque[i] = 0.0
     prev_applied_torque[i] = 0.0
     delay_lag[i] = 0
     delay_fill[i] = 0
     delay_step_count[i] = 0
-    delay_rng_seed[i] = wp.int32(wp.rand_init(reset_seed, i // env_dof_stride))
+    delay_rng_seed[i] = wp.int32(wp.rand_init(seed, i // env_dof_stride))
     for column in range(delay_ring.shape[1]):
         delay_ring[i, column] = 0.0
     if delay_update_period > 0:
-        delay_phase[i] = wp.randi(wp.rand_init(reset_seed, i // env_dof_stride), 0, delay_update_period)
+        delay_phase[i] = wp.randi(wp.rand_init(seed, i // env_dof_stride), 0, delay_update_period)
     else:
         delay_phase[i] = 0
+
+
+@wp.kernel
+def bam_copy_state_kernel(
+    prev_motor_torque: wp.array[float],
+    prev_applied_torque: wp.array[float],
+    delay_lag: wp.array[wp.int32],
+    delay_fill: wp.array[wp.int32],
+    delay_step_count: wp.array[wp.int32],
+    delay_phase: wp.array[wp.int32],
+    delay_rng_seed: wp.array[wp.int32],
+    next_prev_motor_torque: wp.array[float],
+    next_prev_applied_torque: wp.array[float],
+    next_delay_lag: wp.array[wp.int32],
+    next_delay_fill: wp.array[wp.int32],
+    next_delay_step_count: wp.array[wp.int32],
+    next_delay_phase: wp.array[wp.int32],
+    next_delay_rng_seed: wp.array[wp.int32],
+):
+    """Publish per-actuator state together. The contiguous delay ring is copied separately."""
+    i = wp.tid()
+    next_prev_motor_torque[i] = prev_motor_torque[i]
+    next_prev_applied_torque[i] = prev_applied_torque[i]
+    next_delay_lag[i] = delay_lag[i]
+    next_delay_fill[i] = delay_fill[i]
+    next_delay_step_count[i] = delay_step_count[i]
+    next_delay_phase[i] = delay_phase[i]
+    next_delay_rng_seed[i] = delay_rng_seed[i]

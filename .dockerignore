@@ -35,3 +35,35 @@ env_isaaclab
 .pretrained_checkpoints/
 tests/
 tools/wheel_builder/build/
+# Exclude local credentials even inside copied directories.
+**/.git
+**/.aws
+**/.azure
+**/.config/gcloud
+**/.docker
+**/.kube
+**/.ssh
+**/.git-credentials
+**/.netrc
+**/.npmrc
+**/.pypirc
+**/pip.conf
+**/credentials.json
+**/id_rsa
+**/id_ed25519
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/.env
+**/.env.*
+**/*.env
+# Keep the distributed Compose, cluster, template and CloudXR configuration.
+!docker/.env.base
+!docker/.env.cloudxr-runtime
+!docker/.env.kitless
+!docker/cluster/.env.cluster
+!tools/template/templates/external/docker/.env.base
+!source/isaaclab_teleop/isaaclab_teleop/avp-cloudxr.env
+!source/isaaclab_teleop/isaaclab_teleop/cloudxr-standalone.env
+!source/isaaclab_teleop/isaaclab_teleop/cloudxrjs-cloudxr.env

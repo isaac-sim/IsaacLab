@@ -4,7 +4,7 @@ Visualization
 .. currentmodule:: isaaclab
 
 Visualizers let you inspect, debug, and record a running simulation. Isaac Lab
-offers four options. You can
+offers three options. You can
 also view camera-sensor output in the streaming camera panel.
 
 Try :ref:`Franka cube stacking <interactive-demo-franka-stack>` for a compact simulation
@@ -124,8 +124,8 @@ alias.
 
 .. note::
 
-   ``train`` and ``play`` run without a visualizer unless ``--viz`` is passed, while packaged demos and
-   examples open their own default visualizer. ``--viz none`` turns it off.
+   Demos, tutorials, examples, and task commands run headlessly unless you select a viewer, e.g. ``--viz newton``.
+   A recording can still use a headless viewer.
 
 For combining visualizers, running headless, and other common use cases, see `Usage`_ below.
 
@@ -134,7 +134,7 @@ Visualizer presets
 
 Task commands accept ``visualizer=newton`` or
 ``visualizer=viser,newton``. ``--viz`` and ``--visualizer`` are aliases for the same
-selection. ``visualizer=none`` disables viewers. Selection happens during configuration
+selection. Selection happens during configuration
 composition, before choosing process runtimes or creating the scene.
 
 Registered tasks already supply the built-in backend choices. Declare only common settings for
@@ -208,7 +208,7 @@ Task entry points perform this selection through ``resolve_task_config``:
 Viewer implementations are imported only when constructed.
 
 For ``--video`` without a selected capture-capable viewer, launch selects a headless Newton
-producer. ``visualizer=none`` disables windows; recording still runs its producer on demand.
+producer.
 Use ``--video sensor:<name>`` to record a scene camera without a visualizer producer.
 
 
@@ -276,9 +276,9 @@ Visualizer Overview
       **RTX rendering**
 
       The **Renderer** selector in the Rendering Options section switches the main view to the OVRTX path tracer for
-      photorealistic rendering without a Kit process. It is available when the scene has the OVRTX viewer camera, which
+      photorealistic rendering. It is available when the scene has the OVRTX viewer camera, which
       is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
-      ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed, physics not Kit-based PhysX); without it
+      ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed); without it
       the selector is greyed out and says how to enable it. Set
       ``NewtonGLBackendCfg(initial_renderer="rtx")`` to start in RTX. RTX rendering is slightly slower than OpenGL.
 
@@ -294,13 +294,6 @@ Visualizer Overview
       the RTX view of a windowed Newton visualizer, and picking draws the drag arrow there. Joint, contact, spring,
       center-of-mass, and inertia overlays are drawn in the RTX view too; the collision, visual, edge, and wireframe
       overlays apply to the OpenGL view only.
-
-      .. warning::
-
-         OVRTX is a kitless renderer and cannot be used in the same process as Kit
-         (for example, Isaac Sim PhysX). ``presets=ovphysx`` is itself kitless and works fine with
-         RTX rendering. Use ``presets=newton_mjwarp`` or ``presets=ovphysx`` with
-         ``--viz newton``, or switch to ``--viz viser`` or ``--viz rerun``.
 
       .. dropdown:: NewtonGLBackendCfg source
          :icon: code
@@ -320,7 +313,9 @@ Visualizer Overview
 
       `Viser <https://viser.studio/>`_ streams the Newton Warp renderer to a local web server,
       at ``http://localhost:8080`` by default, with optional public share URLs via ``share=True`` and
-      ``.viser`` recording files for replay.
+      ``.viser`` recording files for replay. Viser and Rerun listen on loopback.
+      For private remote viewing, forward the Viser port (8080) or both Rerun ports
+      (9090 and 9876) through an SSH tunnel. Remove wildcard bind addresses from older configurations.
 
       .. raw:: html
 
@@ -339,12 +334,20 @@ Visualizer Overview
       .. important::
 
          A URL is printed before training begins. Set ``open_browser=True`` to open it
-         automatically. For remote access, set ``display_address`` to the machine hostname or IP
-         and ensure the configured ``port`` is reachable from the browser.
+         automatically when running locally. For private remote access, keep
+         ``bind_address="127.0.0.1"`` and ``display_address="localhost"``. From the machine
+         running your browser, forward the configured port through SSH:
+
+         .. code-block:: bash
+
+            ssh -N -L 8080:127.0.0.1:8080 user@remote-host
+
+         Open ``http://localhost:8080`` in your local browser. Replace both port numbers in
+         the SSH command and the browser URL if you configured a port other than 8080.
 
          .. code-block:: text
 
-            ╭────── viser (listening *:8080) ───────╮
+            ╭────────── viser (port 8080) ──────────╮
             │   URL  │  http://localhost:8080        │
             ╰───────────────────────────────────────╯
 
@@ -361,7 +364,7 @@ Visualizer Overview
              max_visible_envs=16,
              backend=MultiBackendVisualizerCfg(
                  viser=ViserBackendCfg(
-                     port=8080, bind_address="0.0.0.0", display_address="localhost",
+                     port=8080, bind_address="127.0.0.1", display_address="localhost",
                      open_browser=True, share=False, record_to_viser="rollout.viser",
                  ),
              ),
@@ -424,7 +427,7 @@ Visualizer Overview
 
          .. code-block:: text
 
-            ╭─────────────────────────── rerun (listening *:9090) ───────────────────────────╮
+            ╭────────────────────────────── rerun (port 9090) ───────────────────────────────╮
             │   URL  │  http://127.0.0.1:9090/?url=rerun%2Bhttp://127.0.0.1:9876/proxy       │
             ╰────────────────────────────────────────────────────────────────────────────────╯
 
@@ -917,14 +920,6 @@ scene lights for an unlit scene, and set ``InteractiveSceneCfg.env_spacing`` for
 Particle color overrides and rigid-body picking remain GL-only. Viser uses a single ambient light
 with no directional key light, so scenes tend to look darker and flatter than the other backends.
 Rerun uses fixed built-in viewer shading with no scene-driven lighting.
-
-**Newton RTX rendering: incompatible with Kit**
-
-Starting Newton in RTX (``initial_renderer="rtx"``) raises a ``RuntimeError`` at startup if the active physics backend is
-Isaac Sim PhysX (``PhysxCfg``), since OVRTX is a kitless renderer and cannot share
-a process with Kit. ``presets=ovphysx`` is itself kitless and remains supported. Use
-``presets=newton_mjwarp,ovrtx`` or ``presets=ovphysx,ovrtx`` with ``--viz newton``, or switch
-to ``--viz viser``.
 
 **Rerun: large environment performance**
 

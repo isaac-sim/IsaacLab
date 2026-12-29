@@ -227,8 +227,7 @@ class NewtonInverseKinematicsAction(ActionTerm):
             self._clip = torch.tensor([[-float("inf"), float("inf")]], device=self.device).repeat(
                 self.num_envs, self._action_dim, 1
             )
-            action_names = self._action_coordinate_names()
-            index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.clip, action_names)
+            index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.clip, self.action_names)
             self._clip[:, index_list] = torch.tensor(value_list, device=self.device)
 
         logger.info(
@@ -260,7 +259,7 @@ class NewtonInverseKinematicsAction(ActionTerm):
         self._IO_descriptor.clip = self.cfg.clip
         self._IO_descriptor.extras["controller_cfg"] = self.cfg.controller.__dict__
         self._IO_descriptor.extras["objective_names"] = [d.objective.name for d in self._drivers]
-        self._IO_descriptor.extras["coordinate_names"] = self._action_coordinate_names()
+        self._IO_descriptor.extras["coordinate_names"] = self.action_names
         return self._IO_descriptor
 
     def process_actions(self, actions: torch.Tensor) -> None:
@@ -369,7 +368,13 @@ class NewtonInverseKinematicsAction(ActionTerm):
             return list(range(layout.slice.start, layout.slice.stop))
         return [int(index) for index in layout.indices.numpy().tolist()]
 
-    def _action_coordinate_names(self) -> list[str]:
+    @property
+    def action_names(self) -> list[str]:
+        """Names of the action components, in the order of the action vector.
+
+        Each objective's command coordinates, prefixed with the objective name (``<objective>/<coordinate>``).
+        :attr:`cfg.clip` is matched against these names.
+        """
         names: list[str] = []
         for driver in self._drivers:
             names.extend(f"{driver.objective.name}/{coord}" for coord in driver.objective.command_coordinate_names())

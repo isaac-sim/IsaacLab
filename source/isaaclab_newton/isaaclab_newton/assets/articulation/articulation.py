@@ -29,10 +29,10 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
+from isaaclab.assets.articulation.ordering_resolvers import _relative_body_paths
 from isaaclab.physics import PhysicsEvent
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
-from isaaclab.utils.version import get_isaac_sim_version, has_kit
 from isaaclab.utils.warp import ProxyArray, memory
 from isaaclab.utils.warp import math as warp_math
 from isaaclab.utils.warp.memory import resolve_1d_mask, resolve_ids, write_2d_with_mask
@@ -476,30 +476,6 @@ class Articulation(BaseArticulation):
     """
     Operations - Finders.
     """
-
-    def find_bodies(
-        self,
-        name_keys: str | Sequence[str],
-        preserve_order: bool = False,
-        *,
-        as_proxy: bool = False,
-    ) -> tuple[list[int] | ProxyArray, list[str]]:
-        """Find bodies in the articulation based on the name keys.
-
-        Please check the :func:`isaaclab.utils.string.resolve_matching_names` function for more
-        information on the name matching.
-
-        Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
-            preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
-            as_proxy: Whether to return cached proxy indices. Defaults to False.
-
-        Returns:
-            Matched body indices and names.
-        """
-        body_ids, body_names = resolve_matching_names(name_keys, self.body_names, preserve_order)
-        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
-        return resolved_ids, body_names
 
     def find_joints(
         self,
@@ -3328,10 +3304,6 @@ class Articulation(BaseArticulation):
         self._ALL_BODY_MASK = wp.ones((self.num_bodies,), dtype=wp.bool, device=self.device)
         self._ALL_FIXED_TENDON_INDICES = wp.array(np.arange(self.num_fixed_tendons, dtype=np.int32), device=self.device)
         self._ALL_FIXED_TENDON_MASK = wp.ones((self.num_fixed_tendons,), dtype=wp.bool, device=self.device)
-        self._ALL_SPATIAL_TENDON_INDICES = wp.array(
-            np.arange(self.num_spatial_tendons, dtype=np.int32), device=self.device
-        )
-        self._ALL_SPATIAL_TENDON_MASK = wp.ones((self.num_spatial_tendons,), dtype=wp.bool, device=self.device)
         # Scratch counter for default joint positions clamped by a joint position-limit write.
         self._clamped_default_count = wp.zeros(1, dtype=wp.int32, device=self.device)
 
@@ -3345,6 +3317,7 @@ class Articulation(BaseArticulation):
         self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
 
         # asset named data
+        self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator
@@ -3557,7 +3530,6 @@ class Articulation(BaseArticulation):
         # create table for term information
         joint_table = PrettyTable()
         joint_table.title = f"Simulation Joint Information (Prim path: {self.cfg.prim_path})"
-        # build field names based on Isaac Sim version
         field_names = ["Index", "Name", "Stiffness", "Damping", "Armature"]
         field_names.extend(["Static Friction"])
         field_names.extend(["Position Limits", "Velocity Limits", "Effort Limits"])
@@ -3576,15 +3548,19 @@ class Articulation(BaseArticulation):
         joint_table.align["Name"] = "l"
         # add info on each term
         for index, name in enumerate(self.joint_names):
-            # build row data based on Isaac Sim version
-            row_data = [index, name, stiffnesses[index], dampings[index], armatures[index]]
-            if has_kit() and get_isaac_sim_version().major < 5:
-                row_data.append(static_frictions[index])
-            else:
-                row_data.extend([static_frictions[index]])
-            row_data.extend([position_limits[index], velocity_limits[index], effort_limits[index]])
-            # add row to table
-            joint_table.add_row(row_data)
+            joint_table.add_row(
+                [
+                    index,
+                    name,
+                    stiffnesses[index],
+                    dampings[index],
+                    armatures[index],
+                    static_frictions[index],
+                    position_limits[index],
+                    velocity_limits[index],
+                    effort_limits[index],
+                ]
+            )
         # convert table to string
         logger.info(f"Simulation parameters for joints in {self.cfg.prim_path}:\n" + joint_table.get_string())
 
@@ -3672,32 +3648,10 @@ class Articulation(BaseArticulation):
         """
         return resolve_ids(ids=tendon_ids, all_ids=self._ALL_FIXED_TENDON_INDICES)
 
-    def _resolve_spatial_tendon_ids(
-        self, spatial_tendon_ids: Sequence[int] | torch.Tensor | wp.array | None
-    ) -> wp.array | torch.Tensor:
-        """Resolve spatial tendon indices to a warp array or tensor.
-
-        Args:
-            spatial_tendon_ids: Spatial tendon indices. If None, then all indices are used.
-
-        Returns:
-            A warp array of spatial tendon indices or a tensor of spatial tendon indices.
-        """
-        return resolve_ids(ids=spatial_tendon_ids, all_ids=self._ALL_SPATIAL_TENDON_INDICES)
-
     @staticmethod
     def _to_torch_ids(ids: wp.array | torch.Tensor) -> torch.Tensor:
         """View resolved indices as a torch tensor for indexing."""
         return (wp.to_torch(ids) if isinstance(ids, wp.array) else ids).long()
-
-    def _select_full_data(
-        self, data: float | torch.Tensor | wp.array, env_ids: wp.array | torch.Tensor, ids: wp.array | torch.Tensor
-    ) -> float | torch.Tensor:
-        """Select the rows and columns of full (num_instances, num_items, ...) data given by the indices."""
-        if isinstance(data, float):
-            return data
-        data = wp.to_torch(data) if isinstance(data, wp.array) else data
-        return data[self._to_torch_ids(env_ids)[:, None], self._to_torch_ids(ids)]
 
     def _resolve_mask(self, mask: wp.array | torch.Tensor | None, full_mask: wp.array) -> wp.array:
         """Resolve a mask to a warp array.

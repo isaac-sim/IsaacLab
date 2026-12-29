@@ -19,25 +19,23 @@ run_tests() {
   local pytest_options="$6"
   local filter_pattern="$7"
   local exclude_pattern="$8"
-  local curobo_only="$9"
-  local include_files="${10}"
-  local quarantined_only="${11}"
-  local shard_index="${12}"
-  local shard_count="${13}"
-  local volume_mount_source="${14}"
-  local extra_pip_packages="${15}"
-  local test_node_ids_file="${16}"
-  local test_node_ids_key="${17}"
-  local wheelhouse_host_dir="${18}"
-  local wheelhouse_packages="${19}"
-  local test_k_expr="${20}"
-  local ci_marker="${21}"
-  local standalone_script_scope="${22}"
-  local standalone_script_visualizer="${23}"
-  local warp_cache_host_dir="${24}"
-  local extra_uv_packages="${25}"
-  local ovrtx_shader_cache_host_dir="${26}"
-  local test_jobs="${27}"
+  local include_files="$9"
+  local shard_index="${10}"
+  local shard_count="${11}"
+  local volume_mount_source="${12}"
+  local extra_pip_packages="${13}"
+  local test_node_ids_file="${14}"
+  local test_node_ids_key="${15}"
+  local wheelhouse_host_dir="${16}"
+  local wheelhouse_packages="${17}"
+  local test_k_expr="${18}"
+  local ci_marker="${19}"
+  local standalone_script_scope="${20}"
+  local standalone_script_visualizer="${21}"
+  local warp_cache_host_dir="${22}"
+  local extra_uv_packages="${23}"
+  local ovrtx_shader_cache_host_dir="${24}"
+  local test_jobs="${25}"
   local logs_pid=""
   local wait_pid=""
   local docker_wait_file="/tmp/.docker_exit_${container_name}"
@@ -79,9 +77,6 @@ run_tests() {
   if [ -n "$exclude_pattern" ]; then
     echo "With exclude pattern: $exclude_pattern"
   fi
-  if [ "$curobo_only" = "true" ]; then
-    echo "cuRobo-only mode enabled: running only cuRobo and SkillGen tests"
-  fi
   if [ -n "$include_files" ]; then
     echo "Include files: $include_files"
   fi
@@ -110,10 +105,6 @@ run_tests() {
   # Clean up any existing container
   docker rm -f "$container_name" 2>/dev/null || true
 
-  # Kit setup applies only to the Isaac Sim images, which declare their Kit root.
-  local kit_root
-  kit_root="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image_tag" | sed -n 's/^ISAACSIM_ROOT_PATH=//p')"
-
   # Build Docker environment variables
   local -a docker_env_args=(
     -e "PYTHONUNBUFFERED=1"
@@ -121,23 +112,6 @@ run_tests() {
     -e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}"
     -e "TEST_RESULT_FILE=$result_file"
   )
-  [ -z "$kit_root" ] || docker_env_args+=(
-    -e "OMNI_KIT_ACCEPT_EULA=yes"
-    -e "ACCEPT_EULA=Y"
-    -e "OMNI_KIT_DISABLE_CUP=1"
-    -e "ISAAC_SIM_HEADLESS=1"
-    -e "ISAAC_SIM_LOW_MEMORY=1"
-  )
-
-  if [ "$curobo_only" = "true" ]; then
-    docker_env_args+=(-e "TEST_CUROBO_ONLY=true")
-    echo "Setting TEST_CUROBO_ONLY=true"
-  fi
-
-  if [ "$quarantined_only" = "true" ]; then
-    docker_env_args+=(-e "TEST_QUARANTINED_ONLY=true")
-    echo "Setting TEST_QUARANTINED_ONLY=true"
-  fi
 
   if [ -n "$include_files" ]; then
     # conftest.py splits on commas and strips whitespace, so compact form works fine.
@@ -239,33 +213,20 @@ run_tests() {
     docker_runtime_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/isaaclab-docker-runtime.XXXXXX")"
     mkdir -p \
       "${docker_runtime_dir}/home/.cache" \
-      "${docker_runtime_dir}/home/.local/share/ov/data" \
-      "${docker_runtime_dir}/home/.local/share/ov/pkg" \
-      "${docker_runtime_dir}/home/.nv/ComputeCache" \
-      "${docker_runtime_dir}/home/.nvidia-omniverse/config" \
-      "${docker_runtime_dir}/home/.nvidia-omniverse/logs"
+      "${docker_runtime_dir}/home/.local/share" \
+      "${docker_runtime_dir}/home/.nv/ComputeCache"
     docker_volume_args=(
       -v "${volume_mount_source}:/workspace/isaaclab:rw"
       # Hide .git as the images do: the checkout's config requires Git LFS, which they do not ship.
       --tmpfs /workspace/isaaclab/.git
       -v "${docker_runtime_dir}/home:/tmp/isaaclab-ci-home:rw"
     )
-    # Kit also writes under its install root; mirror the compose/singularity mounts.
-    if [ -n "$kit_root" ]; then
-      for path in kit/cache kit/data kit/logs .cache .nv/ComputeCache .local/share/ov/data \
-        .local/share/ov/pkg .nvidia-omniverse/config .nvidia-omniverse/logs; do
-        mkdir -p "${docker_runtime_dir}/kit-root/${path}"
-        docker_volume_args+=(-v "${docker_runtime_dir}/kit-root/${path}:${kit_root}/${path}:rw")
-      done
-    fi
     # gid 1000 is the image's isaaclab group, which owns the group-writable venv.
     docker_user_args=(--user "${host_uid}:${host_gid}" --group-add 1000)
     docker_env_args+=(
       -e "HOME=/tmp/isaaclab-ci-home"
       -e "XDG_CACHE_HOME=/tmp/isaaclab-ci-home/.cache"
       -e "XDG_DATA_HOME=/tmp/isaaclab-ci-home/.local/share"
-      # The image's /var/cache/hub belongs to uid 1000, not necessarily the host uid.
-      -e "HUB__CACHE__PATH=/tmp/isaaclab-ci-home/.cache/hub"
       -e "USER=${host_user}"
       -e "LOGNAME=${host_user}"
     )
@@ -359,8 +320,6 @@ run_tests() {
       shift 2
       cd /workspace/isaaclab
       mkdir -p tests
-      rm -f _isaac_sim
-      if [ -n \"\${ISAACSIM_ROOT_PATH:-}\" ]; then ln -s \"\$ISAACSIM_ROOT_PATH\" _isaac_sim; fi
       if [ -n \"\${WARP_CACHE_PATH:-}\" ]; then
         uv run --no-sync isaaclab -p tools/verify_warp_cache.py
       fi
@@ -403,9 +362,8 @@ run_tests() {
         isaac_user_site=\"\$(uv run --no-sync python -c 'import site; print(site.getusersitepackages())')\"
         uv_executable=\"\$(command -v uv)\"
         bash /with-python-package-retries.sh \"\${uv_executable}\" pip install --python \"\${isaac_python}\" --target \"\${isaac_user_site}\" \${TEST_EXTRA_UV_PACKAGES}
-        # Isaac Sim puts bundled packages ahead of the user site. Overlay only
-        # the explicitly requested packages so compatible direct pins win
-        # without shadowing bundled transitive dependencies such as NumPy.
+        # Overlay only the direct test pins so their transitive dependencies
+        # do not shadow locked packages such as NumPy.
         isaac_uv_overlay=\"\$(mktemp -d)\"
         bash /with-python-package-retries.sh \"\${uv_executable}\" pip install --python \"\${isaac_python}\" --target \"\${isaac_uv_overlay}\" --no-deps \${TEST_EXTRA_UV_PACKAGES}
         export PYTHONPATH=\"\${isaac_uv_overlay}\${PYTHONPATH:+:\${PYTHONPATH}}\"

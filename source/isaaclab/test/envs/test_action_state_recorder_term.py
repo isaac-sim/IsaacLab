@@ -104,7 +104,7 @@ def test_action_state_recorder_terms(device, temp_dir):
     root_pose = rigid_object.data.root_pose_w.torch.clone()
     root_pose[0, 2] += 0.5
     rigid_object.write_root_pose_to_sim_index(root_pose=root_pose)
-    env.sim.step(render=False)
+    env.sim.step(visualize=False)
     env.scene.update(dt=env.physics_dt)
     moved_state = env.scene.get_state(is_relative=True)
     assert not compare_states(env.recorder_manager.get_episode(0).get_initial_state(), moved_state, 0)[0]

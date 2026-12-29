@@ -29,8 +29,11 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
     names = ["left", "right"]
     config = SimpleNamespace(
-        scene=SimpleNamespace(**{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}),
+        scene=SimpleNamespace(
+            num_envs=1, **{name: CameraCfg(prim_path=f"/World/{name}", width=640, height=480) for name in names}
+        ),
         sim=object(),
+        observations=None,
         isaac_teleop=IsaacTeleopCfg(
             xr_camera_feeds=[XrCameraFeedCfg(camera_name=name, panel_width_m=0.4) for name in names],
             xr_camera_feed_layout=(
@@ -48,8 +51,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
     original_layout = config.isaac_teleop.xr_camera_feed_layout
     original_layout_fields = original_layout.to_dict() if original_layout is not None else None
     original_feeds = [feed.to_dict() for feed in config.isaac_teleop.xr_camera_feeds]
-    from isaaclab_teleop.entrypoints._ovxr_launch import resolve_ovxr_camera_feeds
-    from isaaclab_teleop.ovxr_renderer import OvxrRendererCfg
+    from isaaclab_teleop.entrypoints._ovxr_launch import prepare_teleop_launch
 
     args = SimpleNamespace(
         ovxr_camera_feed=names,
@@ -62,7 +64,7 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
         ovxr_desktop_mirror_fps=20.0,
     )
     # Environment preparation resolves the panels that the presentation receives.
-    cameras = resolve_ovxr_camera_feeds(config, args, OvxrRendererCfg())
+    cameras = prepare_teleop_launch(config, args, ovxr=True)
     prepare = Mock()
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
     from isaaclab_teleop.entrypoints._ovxr_presentation import OvxrPresentation
@@ -88,14 +90,15 @@ def test_ovxr_presentation_preserves_camera_layout(monkeypatch, layout_mode):
 
 
 @pytest.mark.parametrize(
-    "backend,viewer,hard_reset",
+    "backend,viewer",
     [
-        ("ovphysx", False, False),
-        ("physx", False, True),
-        ("ovphysx", True, False),
+        ("ovphysx", False),
+        ("ovphysx", True),
+        ("newton", False),
+        ("newton", True),
     ],
 )
-def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer, hard_reset):
+def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, viewer):
     """A viewer preserves backend reset policy."""
     calls = []
 
@@ -124,7 +127,7 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         scene=SimpleNamespace(physics_backend=backend, env_prim_paths=["/Lab/Cells/Cell0"]),
         sim=SimpleNamespace(
             device="cpu",
-            render=render,
+            step_visualization=render,
             reset=lambda: calls.append("sim-reset"),
             is_running=lambda: False,
             get_physics_step_count=lambda: 0,
@@ -160,14 +163,11 @@ def test_replay_bootstrap_preserves_backend_reset_policy(monkeypatch, backend, v
         )
         presentation = OvxrPresentation(session)
     replay._run_single_replay(env, cfg, None, 0, 2, Device(), presentation)
-    expected = ["device-enter"]
-    if hard_reset:
-        expected.append("sim-reset")
-    expected.extend(["env-reset", "device-reset"])
+    expected = ["device-enter", "env-reset", "device-reset"]
     if viewer:
         expected.extend(["viewer-start", ("publish", (1, 0), True)])
     assert calls == [*expected, "device-exit"]
-    assert env.sim.render is render
+    assert env.sim.step_visualization is render
 
 
 @pytest.mark.parametrize(
@@ -198,7 +198,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     monkeypatch.setattr(SimulationContext, "clear_instance", clear_context)
     handlers = {}
     reports = []
-    session = SimpleNamespace(shutdown_requested=False, request_shutdown=lambda: None)
+    session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
 
     class Presentation:
         @classmethod
@@ -221,6 +221,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
         return
 
     def make_env(*args, **kwargs):
+        assert kwargs["sim"] is session.simulation_context
         if stop_at == "native-replaced":
             # An embedded native library replaces both dispositions during initialization.
             handlers.update({1: "native", 2: "native"})
@@ -254,7 +255,6 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             ovxr=True,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="fixture.mcap",
             num_replays=requested,
@@ -353,7 +353,6 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             num_envs=1,
             device="cpu",
             ovxr=False,
-            require_kit=False,
             cloudxr_env="standalone",
             auto_launch_cloudxr=True,
             replay_file="fixture.mcap",
@@ -449,14 +448,14 @@ def test_replay_control_timing_uses_recorded_events_or_explicit_legacy_start(mon
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="newton_mjwarp", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: frame < 15),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: frame < 15),
         recorder_manager=SimpleNamespace(reset=lambda: recorder_resets.append(frame)),
         reset=lambda: resets.append(frame),
     )
 
     def step(_actions):
         applied.append(frame)
-        env.sim.render()
+        env.sim.step_visualization()
         return None, None, torch.tensor([False]), torch.tensor([False]), {}
 
     env.step = step
@@ -531,7 +530,7 @@ def test_unrendered_replay_reports_its_outcome(monkeypatch):
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(steps) < 3),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(steps) < 3),
         reset=lambda: None,
         step=step,
     )
@@ -627,7 +626,7 @@ def test_required_hand_data_ends_the_run_after_the_recorded_frames(
         device="cpu",
         num_envs=1,
         scene=SimpleNamespace(physics_backend="ovphysx", env_prim_paths=["/World/envs/env_0"]),
-        sim=SimpleNamespace(device="cpu", render=lambda: None, is_running=lambda: len(frames) < 6),
+        sim=SimpleNamespace(device="cpu", step_visualization=lambda: None, is_running=lambda: len(frames) < 6),
         reset=lambda: None,
         step=step,
     )
@@ -757,7 +756,6 @@ def test_required_hand_data_is_counted_before_the_batch(monkeypatch, case):
             ovxr=False,
             device="cpu",
             enable_debug_visualization=False,
-            require_kit=False,
             task="task",
             replay_file="capture.mcap",
             num_replays=2,

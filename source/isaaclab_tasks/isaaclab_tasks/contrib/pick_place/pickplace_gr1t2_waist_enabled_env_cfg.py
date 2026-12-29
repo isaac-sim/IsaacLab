@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import tempfile
 
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.sim import SimulationCfg
@@ -56,9 +55,6 @@ class PickPlaceGR1T2WaistEnabledEnvCfg(ManagerBasedRLEnvCfg):
     rewards = None
     curriculum = None
 
-    # Temporary directory for URDF files
-    temp_urdf_dir = tempfile.gettempdir()
-
     def __post_init__(self):
         """Post initialization."""
         if self._prepared_physics_backend is not None:
@@ -74,10 +70,6 @@ class PickPlaceGR1T2WaistEnabledEnvCfg(ManagerBasedRLEnvCfg):
         waist_joint_names = ["waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint"]
         for joint_name in waist_joint_names:
             self.actions.upper_body_ik.pink_controlled_joint_names.append(joint_name)
-
-        # Defer USD→URDF conversion to controller initialization (requires Isaac Sim at runtime).
-        self.actions.upper_body_ik.controller.usd_path = self.scene.robot.spawn.usd_path
-        self.actions.upper_body_ik.controller.urdf_output_dir = self.temp_urdf_dir
 
         if ISAACLAB_TELEOP_AVAILABLE:
             from isaaclab_teleop import GloveHapticFeedbackCfg, IsaacTeleopCfg, XrCfg

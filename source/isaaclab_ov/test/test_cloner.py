@@ -277,8 +277,9 @@ def test_raw_replicate_validates_sources_and_pose_arrays():
 @pytest.mark.parametrize("independent_physics", [False, True])
 @pytest.mark.parametrize("nested", [False, True], ids=["sibling", "nested"])
 def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_template, independent_physics, nested):
-    """Export exact targets, retain independent assets and physics opinions, and leave inputs reusable."""
+    """Export exact targets, independent assets, and physics opinions; group imported worlds; keep inputs reusable."""
     stage = Usd.Stage.CreateInMemory()
+    UsdPhysics.Scene.Define(stage, "/physicsScene")
     for env_id, variant in enumerate(("cube", "sphere", "target", "target")):
         root = env_template.format(env_id)
         prim = stage.DefinePrim(root + "/Object", "Xform")
@@ -328,10 +329,22 @@ def test_clone_export_preserves_sources_and_independent_assets(full_stage, env_t
     for _ in range(2):
         layer = Sdf.Layer.CreateAnonymous("export.usda")
         serialized, native = _serialize_stage(
-            stage, recipes, full_stage, plan, preserve_physics_ancestors=preserve_physics_ancestors
+            stage,
+            recipes,
+            full_stage,
+            plan,
+            preserve_physics_ancestors=preserve_physics_ancestors,
+            physics_scene_path="/physicsScene",
         )
         assert layer.ImportFromString(serialized)
         exported = Usd.Stage.Open(layer)
+        # Native copies keep their original's group, so only the worlds imported from USD need one.
+        imported = range(4) if full_stage else (0, 1, 3) if independent_physics else (0, 1)
+        assert {
+            str(target)
+            for group in exported.GetPrimAtPath("/World/collisions").GetChildren()
+            for target in UsdPhysics.CollisionGroup(group).GetCollidersCollectionAPI().GetIncludesRel().GetTargets()
+        } == {env_template.format(world) for world in imported}
         for env_id, variant in enumerate(("cube", "sphere")):
             prim = exported.GetPrimAtPath(object_paths[env_id])
             assert prim.GetAttribute("test:variant").Get() == variant

@@ -59,7 +59,6 @@ def sim():
         ),
     )
     with sim_utils.build_simulation_context(sim_cfg=sim_cfg) as sim:
-        sim._app_control_on_stop_handle = None
         sim.set_camera_view(eye=(5.0, 5.0, 5.0), target=(0.0, 0.0, 0.0))
         yield sim
 
@@ -212,7 +211,7 @@ def test_no_stale_data_after_scene_reset(sim):
     # Let the cube fall so the PVA sensor has a non-zero velocity to read.
     for _ in range(30):
         scene.write_data_to_sim()
-        sim.step(render=False)
+        sim.step(visualize=False)
         scene.update(dt=sim.get_physics_dt())
 
     pre_reset_vel = pva.data.lin_vel_b.torch.clone()

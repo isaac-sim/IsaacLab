@@ -5,17 +5,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import torch
 import warp as wp
 
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
 from isaaclab.utils.warp.math import velocity_at_offset
-
-if TYPE_CHECKING:
-    import torch
-
 
 """
 Shared @wp.func helpers.
@@ -493,32 +489,14 @@ def set_root_link_velocity_to_sim_mask(
             body_acc_w[i, j] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
-_SET_ROOT_LINK_POSE_TO_SIM_INDEX_DISPATCHER = IndexKernelDispatcher(set_root_link_pose_to_sim_index, ("env_ids",))
-_SET_ROOT_COM_POSE_TO_SIM_INDEX_DISPATCHER = IndexKernelDispatcher(set_root_com_pose_to_sim_index, ("env_ids",))
-_SET_ROOT_COM_VELOCITY_TO_SIM_INDEX_DISPATCHER = IndexKernelDispatcher(set_root_com_velocity_to_sim_index, ("env_ids",))
-_SET_ROOT_LINK_VELOCITY_TO_SIM_INDEX_DISPATCHER = IndexKernelDispatcher(
+set_root_link_pose_to_sim_index_kernel = IndexKernelDispatcher(set_root_link_pose_to_sim_index, ("env_ids",)).select
+set_root_com_pose_to_sim_index_kernel = IndexKernelDispatcher(set_root_com_pose_to_sim_index, ("env_ids",)).select
+set_root_com_velocity_to_sim_index_kernel = IndexKernelDispatcher(
+    set_root_com_velocity_to_sim_index, ("env_ids",)
+).select
+set_root_link_velocity_to_sim_index_kernel = IndexKernelDispatcher(
     set_root_link_velocity_to_sim_index, ("env_ids",)
-)
-
-
-def set_root_link_pose_to_sim_index_kernel(env_ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the root-link pose writer matching the environment selector dtype."""
-    return _SET_ROOT_LINK_POSE_TO_SIM_INDEX_DISPATCHER.select(env_ids)
-
-
-def set_root_com_pose_to_sim_index_kernel(env_ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the root-COM pose writer matching the environment selector dtype."""
-    return _SET_ROOT_COM_POSE_TO_SIM_INDEX_DISPATCHER.select(env_ids)
-
-
-def set_root_com_velocity_to_sim_index_kernel(env_ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the root-COM velocity writer matching the environment selector dtype."""
-    return _SET_ROOT_COM_VELOCITY_TO_SIM_INDEX_DISPATCHER.select(env_ids)
-
-
-def set_root_link_velocity_to_sim_index_kernel(env_ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the root-link velocity writer matching the environment selector dtype."""
-    return _SET_ROOT_LINK_VELOCITY_TO_SIM_INDEX_DISPATCHER.select(env_ids)
+).select
 
 
 @wp.kernel(enable_backward=False)
@@ -532,12 +510,7 @@ def flag_mask_from_ids(ids: wp.array(dtype=Any), mask: wp.array(dtype=wp.bool)):
     mask[wp.int32(ids[wp.tid()])] = True
 
 
-_FLAG_MASK_FROM_IDS_DISPATCHER = IndexKernelDispatcher(flag_mask_from_ids, ("ids",))
-
-
-def flag_mask_from_ids_kernel(ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the mask flagging kernel matching the index selector dtype."""
-    return _FLAG_MASK_FROM_IDS_DISPATCHER.select(ids)
+flag_mask_from_ids_kernel = IndexKernelDispatcher(flag_mask_from_ids, ("ids",)).select
 
 
 def mask_from_ids(
@@ -824,36 +797,14 @@ def set_body_link_velocity_to_sim_mask(
     body_acc_w[env_id, body_id] = wp.spatial_vectorf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
-_SET_BODY_LINK_POSE_TO_SIM_DISPATCHER = IndexKernelDispatcher(set_body_link_pose_to_sim, ("env_ids", "body_ids"))
-_SET_BODY_COM_POSE_TO_SIM_DISPATCHER = IndexKernelDispatcher(set_body_com_pose_to_sim, ("env_ids", "body_ids"))
-_SET_BODY_COM_VELOCITY_TO_SIM_DISPATCHER = IndexKernelDispatcher(set_body_com_velocity_to_sim, ("env_ids", "body_ids"))
-_SET_BODY_LINK_VELOCITY_TO_SIM_DISPATCHER = IndexKernelDispatcher(
+set_body_link_pose_to_sim_kernel = IndexKernelDispatcher(set_body_link_pose_to_sim, ("env_ids", "body_ids")).select
+set_body_com_pose_to_sim_kernel = IndexKernelDispatcher(set_body_com_pose_to_sim, ("env_ids", "body_ids")).select
+set_body_com_velocity_to_sim_kernel = IndexKernelDispatcher(
+    set_body_com_velocity_to_sim, ("env_ids", "body_ids")
+).select
+set_body_link_velocity_to_sim_kernel = IndexKernelDispatcher(
     set_body_link_velocity_to_sim, ("env_ids", "body_ids")
-)
-
-
-def set_body_link_pose_to_sim_kernel(env_ids: wp.array | torch.Tensor, body_ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the body-link pose writer for the selector dtypes."""
-    return _SET_BODY_LINK_POSE_TO_SIM_DISPATCHER.select(env_ids, body_ids)
-
-
-def set_body_com_pose_to_sim_kernel(env_ids: wp.array | torch.Tensor, body_ids: wp.array | torch.Tensor) -> wp.Kernel:
-    """Select the body-COM pose writer for the selector dtypes."""
-    return _SET_BODY_COM_POSE_TO_SIM_DISPATCHER.select(env_ids, body_ids)
-
-
-def set_body_com_velocity_to_sim_kernel(
-    env_ids: wp.array | torch.Tensor, body_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the body-COM velocity writer for the selector dtypes."""
-    return _SET_BODY_COM_VELOCITY_TO_SIM_DISPATCHER.select(env_ids, body_ids)
-
-
-def set_body_link_velocity_to_sim_kernel(
-    env_ids: wp.array | torch.Tensor, body_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the body-link velocity writer for the selector dtypes."""
-    return _SET_BODY_LINK_VELOCITY_TO_SIM_DISPATCHER.select(env_ids, body_ids)
+).select
 
 
 """
@@ -1038,26 +989,12 @@ def write_body_inertia_and_inverse_mask(
     )
 
 
-_WRITE_BODY_MASS_AND_INVERSE_INDEX_DISPATCHER = IndexKernelDispatcher(
+write_body_mass_and_inverse_index_kernel = IndexKernelDispatcher(
     write_body_mass_and_inverse_index, ("env_ids", "body_ids")
-)
-_WRITE_BODY_INERTIA_AND_INVERSE_INDEX_DISPATCHER = IndexKernelDispatcher(
+).select
+write_body_inertia_and_inverse_index_kernel = IndexKernelDispatcher(
     write_body_inertia_and_inverse_index, ("env_ids", "body_ids")
-)
-
-
-def write_body_mass_and_inverse_index_kernel(
-    env_ids: wp.array | torch.Tensor, body_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the fused body-mass writer for the selector dtypes."""
-    return _WRITE_BODY_MASS_AND_INVERSE_INDEX_DISPATCHER.select(env_ids, body_ids)
-
-
-def write_body_inertia_and_inverse_index_kernel(
-    env_ids: wp.array | torch.Tensor, body_ids: wp.array | torch.Tensor
-) -> wp.Kernel:
-    """Select the fused body-inertia writer for the selector dtypes."""
-    return _WRITE_BODY_INERTIA_AND_INVERSE_INDEX_DISPATCHER.select(env_ids, body_ids)
+).select
 
 
 @wp.kernel

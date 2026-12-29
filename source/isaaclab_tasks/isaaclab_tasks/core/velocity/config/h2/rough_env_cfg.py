@@ -201,6 +201,10 @@ class H2RoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.scene.robot = replace(H2_CFG, prim_path="{ENV_REGEX_NS}/Robot")
         self.scene.robot.spawn.variants["Colliders"] = "minimal"
         self.scene.height_scanner.prim_path = "{ENV_REGEX_NS}/Robot/pelvis"
+        # sense only the bodies with colliders: the others never report a contact
+        self.scene.contact_forces.prim_path = (
+            "{ENV_REGEX_NS}/Robot/(pelvis|torso_link|head_yaw_link|.*_ankle_pitch_link)"
+        )
         for terrain in self.scene.terrain.terrain_generator.sub_terrains.values():
             terrain.convert_to_heightfield = False
         # actions

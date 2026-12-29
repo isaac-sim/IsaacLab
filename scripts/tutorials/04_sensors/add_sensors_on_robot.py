@@ -22,7 +22,6 @@ We add the following sensors on the quadruped robot, ANYmal-C (ANYbotics):
 """Parse the command-line arguments first."""
 
 import argparse
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from isaaclab_ov.physics import OvPhysxCfg
@@ -35,11 +34,8 @@ parser = argparse.ArgumentParser(description="Tutorial on adding sensors on a ro
 parser.add_argument("--num_envs", type=int, default=2, help="Number of environments to spawn.")
 # append simulation launcher cli args
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton_rtx"])
 # parse the arguments
 args_cli = parser.parse_args()
-# The scene has a camera sensor, which requires the rendering extensions in headless launches.
-args_cli.enable_cameras = True
 
 """Rest everything follows."""
 
@@ -176,7 +172,7 @@ def main():
     )
     # Launch the simulator runtime that the configuration needs
     scene_cfg = SensorsSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         # Initialize the simulation context
         sim = sim_utils.SimulationContext(sim_cfg)
         # Set main camera

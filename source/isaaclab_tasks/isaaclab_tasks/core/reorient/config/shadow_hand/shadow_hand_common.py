@@ -162,7 +162,6 @@ class ShadowHandRobotCfg(PresetCfg):
 
     newton_mjwarp = replace(SHADOW_HAND_NEWTON_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     ovphysx = replace(SHADOW_HAND_PHYSX_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    physx = ovphysx
     default = newton_mjwarp
 
 
@@ -220,5 +219,4 @@ class PhysicsCfg(PresetCfg):
         num_substeps=2,
     )
     ovphysx = OvPhysxCfg()
-    physx = ovphysx
     default = newton_mjwarp

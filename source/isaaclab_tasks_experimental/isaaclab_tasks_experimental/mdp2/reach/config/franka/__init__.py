@@ -17,5 +17,7 @@ gym.register(
         "env_cfg_entry_point": f"{__name__}.franka_reach_env_cfg:FrankaReachEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaReachPPORunnerCfg",
         "default_agent": "rsl_rl",
+        # Isaac-Reach-Franka's checkpoints do not fit on OvPhysX: this task loads the MuJoCo physics variant there
+        "pretrained_checkpoint_task": "Isaac-Reach-Franka-MDP2",
     },
 )

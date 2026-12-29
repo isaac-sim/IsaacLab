@@ -30,8 +30,6 @@ sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks/isaaclab_tasks"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_tasks_experimental/isaaclab_tasks_experimental"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim"))
-sys.path.insert(0, os.path.abspath("../source/isaaclab_isaacsim/isaaclab_isaacsim"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_newton/isaaclab_newton"))
 sys.path.insert(0, os.path.abspath("../source/isaaclab_neural"))
@@ -66,15 +64,15 @@ with open(os.path.join(os.path.dirname(__file__), "..", "VERSION")) as f:
 
 # Default development branch referenced by installation documentation.
 isaaclab_latest_branch = os.getenv("ISAACLAB_LATEST_BRANCH", "main")
-isaaclab_wheel_version = "3.0.0"
-isaaclab_wheel_source_tag = "v3.0.0"
+isaaclab_wheel_version = "3.1.0"
+isaaclab_wheel_source_tag = "v3.1.0"
 
 
 def _read_pinned_versions() -> dict:
     """Read the ``[tool.isaaclab.versions]`` table from the root pyproject.
 
     This table is the single source of truth for externally-pinned versions
-    (Isaac Sim, the torch stack, the OV renderer/physics wheels).
+    (the torch stack, the OV renderer/physics wheels).
     """
     pyproject = os.path.join(os.path.dirname(__file__), "..", "pyproject.toml")
     with open(pyproject, "rb") as f:
@@ -238,32 +236,14 @@ autodoc_mock_imports = [
     "torchvision",
     "matplotlib",
     "scipy",
-    "carb",
     "pxr",
     "isaacsim",
-    "omni",
-    "omni.kit",
-    "omni.log",
-    "omni.usd",
-    "omni.physx",
-    "omni.physics",
     "ovphysx",
     "usdrt",
     "pxr.PhysxSchema",
     "pxr.PhysicsSchemaTools",
-    "omni.replicator",
-    "isaacsim.core.cloner",
-    "isaacsim.core.version",
-    "isaacsim.core.experimental.prims",
-    "isaacsim.core.experimental.utils",
-    "isaacsim.core.rendering_manager",
-    "isaacsim.robot_motion.motion_generation",
-    "isaacsim.gui.components",
     "isaacsim.asset.importer.urdf",
     "isaacsim.asset.importer.mjcf",
-    "omni.syntheticdata",
-    "omni.timeline",
-    "omni.ui",
     "gym",
     "gymnasium",
     "skrl",
@@ -346,6 +326,10 @@ html_last_updated_fmt = ""  # to reveal the build date in the pages meta
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["source/_static"]
+# sphinx-multiversion uses the publishing checkout's conf.py for every version.
+# Overlay the selected version's assets so its task catalog matches its code.
+if version_confdir := os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+    html_static_path.append(os.path.join(version_confdir, "source", "_static"))
 html_css_files = [
     "css/custom.css",
     "css/environment-browser.css",
@@ -403,7 +387,7 @@ templates_path = [
 # Whitelist pattern for remotes
 smv_remote_whitelist = r"^.*$"
 # Whitelist pattern for branches (set to None to ignore all branches)
-smv_branch_whitelist = os.getenv("SMV_BRANCH_WHITELIST", r"^(main|develop|release/3\.1\.0)$")
+smv_branch_whitelist = os.getenv("SMV_BRANCH_WHITELIST", r"^(main|develop)$")
 # Whitelist pattern for tags (set to None to ignore all tags).
 # Matches vMAJOR.MINOR.PATCH with an optional pre-release suffix like -beta or -rc1,
 # excluding the superseded v3.0.0 pre-releases.
@@ -415,6 +399,8 @@ html_sidebars = {
 
 # Keep published links working after guide consolidation.
 isaaclab_doc_redirects = {
+    "source/refs/release_notes": "https://github.com/isaac-sim/IsaacLab/releases",
+    "source/experimental-features/rlinf_vla_posttraining": "source/experimental-features/rl_post_training",
     "source/how-to/train_model_based": "source/experimental-features/model_based",
     "source/how-to/kitless_xr": "source/how-to/ovxr_teleoperation",
     "source/how-to/kitless_xr_source": "source/how-to/ovxr_teleoperation",
@@ -432,7 +418,8 @@ isaaclab_doc_redirects = {
     "source/concepts/joint_and_body_ordering": "source/how-to/transfer_policies_between_physx_and_newton",
     "source/concepts/native-physics-api/newton": "source/concepts/physics-backends/newton",
     "source/concepts/native-physics-api/ovphysx": "source/concepts/physics-backends/ovphysx",
-    "source/concepts/native-physics-api/physx": "source/concepts/physics-backends/physx",
+    "source/concepts/native-physics-api/physx": "source/concepts/physics_backends",
+    "source/concepts/physics-backends/physx": "source/concepts/physics_backends",
     "source/concepts/ovphysx": "source/concepts/physics-backends/ovphysx",
     "source/concepts/warp_environment_migration": "source/concepts/warp_environments",
     "source/concepts/solver-tuning/index": "source/how-to/index",
@@ -627,10 +614,6 @@ isaaclab_doc_redirect_fragments = {
         "": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
         "ovphysx-tensor-bindings": "source/concepts/physics-backends/ovphysx#ovphysx-native-access",
     },
-    "source/concepts/native-physics-api/physx": {
-        "": "source/concepts/physics-backends/physx#physx-native-access",
-        "physx-tensor-api": "source/concepts/physics-backends/physx#physx-native-access",
-    },
     "source/concepts/warp_environment_migration": {
         "": "source/concepts/warp_environments#warp-env-migration",
         **{
@@ -697,6 +680,9 @@ def skip_member(app, what, name, obj, skip, options):
 
 def update_environment_browser(app):
     """Regenerate the environment browser's task rows from the task registry, so they cannot go stale."""
+    # Multi-version archives contain documentation only; use their committed catalog.
+    if os.getenv("SPHINX_MULTIVERSION_CONFDIR"):
+        return
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "update_environments_rst.py")
     subprocess.run([sys.executable, tool], check=True)
 

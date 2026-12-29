@@ -131,11 +131,11 @@ class NewtonDifferentialInverseKinematicsAction(_NewtonTaskSpaceAction):
         self._controller = NewtonDifferentialIKController(controller_cfg, self.num_envs, self._num_joints, self.device)
 
         if self.cfg.command_type == "position":
-            self._coordinate_names = ["x", "y", "z"]
+            self._action_names = ["x", "y", "z"]
         elif self.cfg.use_relative_mode:
-            self._coordinate_names = ["x", "y", "z", "rx", "ry", "rz"]
+            self._action_names = ["x", "y", "z", "rx", "ry", "rz"]
         else:
-            self._coordinate_names = ["x", "y", "z", "qx", "qy", "qz", "qw"]
+            self._action_names = ["x", "y", "z", "qx", "qy", "qz", "qw"]
         self._raw_actions = torch.zeros(self.num_envs, self.action_dim, device=self.device)
         self._processed_actions = torch.zeros_like(self._raw_actions)
         self._scale = torch.zeros(self.num_envs, self.action_dim, device=self.device)
@@ -145,9 +145,7 @@ class NewtonDifferentialInverseKinematicsAction(_NewtonTaskSpaceAction):
             self._clip = torch.tensor([[-float("inf"), float("inf")]], device=self.device).repeat(
                 self.num_envs, self.action_dim, 1
             )
-            index_list, _, value_list = string_utils.resolve_matching_names_values(
-                self.cfg.clip, self._coordinate_names
-            )
+            index_list, _, value_list = string_utils.resolve_matching_names_values(self.cfg.clip, self.action_names)
             self._clip[:, index_list] = torch.tensor(value_list, device=self.device)
 
         self._ee_pose_des = torch.zeros(self.num_envs, 7, device=self.device)
@@ -159,7 +157,16 @@ class NewtonDifferentialInverseKinematicsAction(_NewtonTaskSpaceAction):
 
     @property
     def action_dim(self) -> int:
-        return len(self._coordinate_names)
+        return len(self._action_names)
+
+    @property
+    def action_names(self) -> list[str]:
+        """Names of the action components, in the order of the action vector.
+
+        ``x``, ``y``, ``z`` for the position, followed by ``rx``, ``ry``, ``rz`` (axis-angle) in relative
+        mode or ``qx``, ``qy``, ``qz``, ``qw`` for absolute poses. :attr:`cfg.clip` is matched against these names.
+        """
+        return self._action_names
 
     @property
     def raw_actions(self) -> torch.Tensor:

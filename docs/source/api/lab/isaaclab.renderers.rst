@@ -9,6 +9,7 @@ isaaclab.renderers
 
     BaseRenderer
     RendererCfg
+    RenderSettingsCfg
 
 Base Renderer
 -------------
@@ -27,6 +28,10 @@ Renderer Configuration
   :exclude-members: __init__
 
 
+.. autoclass:: RenderSettingsCfg
+  :show-inheritance:
+
+
 Additional Public Classes
 -------------------------
 
@@ -37,12 +42,12 @@ The following classes are part of the public :mod:`isaaclab.renderers` API.
 .. autosummary::
    :nosignatures:
 
-   CameraRenderSpec
+   SensorRenderSpec
    RenderBufferKind
    RenderBufferSpec
    RenderContext
 
-.. autoclass:: CameraRenderSpec
+.. autoclass:: SensorRenderSpec
    :show-inheritance:
 
 .. autoclass:: RenderBufferKind

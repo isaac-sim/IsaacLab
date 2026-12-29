@@ -11,7 +11,10 @@ collider to only the first group that contains it and invert ``physics:filteredG
 whole scene instead of per group, so independently authored groups cannot be layered with
 environment isolation without changing their meaning. The compiler therefore partitions colliders
 into exclusive effective profiles and lowers the resulting allow graph to one group per profile,
-with ``physics:filteredGroups`` read as an allow-list.
+with ``physics:filteredGroups`` read as an allow-list. A pair is enabled when either of its groups
+names the other, so each pair is named once: groups that every world shares name only shared groups,
+and each world's groups name the shared ones. Shared relationships then stay independent of the number
+of worlds.
 
 Backends name the physics-scene attribute that enables that allow-list reading for every group,
 for example ``physxScene:invertCollisionGroupFilter`` for PhysX.
@@ -25,6 +28,8 @@ from ..cloner import path as clone_path
 from .collision_filter import CollisionFilter, collision_memberships, filters_collision
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from pxr import Sdf, Usd, UsdPhysics
 
     from ..cloner import ClonePlan
@@ -81,21 +86,29 @@ def assets_missing_usd_destinations(stage: Usd.Stage, plan: ClonePlan) -> tuple[
     )
 
 
-def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan: ClonePlan, invert_attr: str) -> None:
+def author_environment_isolation(
+    stage: Usd.Stage,
+    physics_scene_path: str,
+    plan: ClonePlan,
+    invert_attr: str,
+    worlds: Iterable[int] | None = None,
+) -> None:
     """Isolate cloned worlds with one group per environment root, sharing the plan's shared assets.
 
-    Use this when :func:`requires_collider_groups` is false. A plan with fewer than two worlds needs no groups.
+    Use this when :func:`requires_collider_groups` is false. Fewer than two worlds need no groups.
 
     Args:
         stage: Stage containing the assembled environments.
         physics_scene_path: Path of the active physics scene.
         plan: Completed clone layout.
         invert_attr: Physics-scene attribute that reads every group's filtered groups as an allow-list.
+        worlds: Worlds whose colliders the stage holds, or ``None`` for every planned world. A backend whose
+            native copies keep their source's group and stay apart by native world ID passes only its sources.
     """
     from pxr import Sdf  # noqa: PLC0415
 
-    num_worlds = len(plan.topology.world_prototype_layout)
-    if num_worlds < 2:
+    worlds = range(len(plan.topology.world_prototype_layout)) if worlds is None else sorted(worlds)
+    if len(worlds) < 2:
         return
     shared = _shared_templates(plan)
     scope = _define_scope(stage, physics_scene_path, invert_attr, ENVIRONMENT_COLLISION_ROOT)
@@ -103,12 +116,11 @@ def author_environment_isolation(stage: Usd.Stage, physics_scene_path: str, plan
         shared_group = _define_group(scope, "global_group", shared, "expandPrims") if shared else None
         if shared_group is not None:
             shared_group[1].targetPathList.Append(shared_group[0])
-        for env_id in range(num_worlds):
+        for env_id in worlds:
             env_path, env_filtered = _define_group(scope, f"group{env_id}", [plan.env_template.format(env_id)])
             env_filtered.targetPathList.Append(env_path)
             if shared_group is not None:
                 env_filtered.targetPathList.Append(shared_group[0])
-                shared_group[1].targetPathList.Append(env_path)
 
 
 def author_collider_groups(
@@ -171,11 +183,7 @@ def author_collider_groups(
     with Sdf.ChangeBlock():
         for i, profile in enumerate(profile_list):
             _, filtered = _define_group(scope, paths[i].name, profiles[profile], Usd.Tokens.explicitOnly)
-            candidates = (
-                range(len(profile_list))
-                if profile.world is None
-                else (*by_world.get(None, ()), *by_world[profile.world])
-            )
+            candidates = (*by_world.get(None, ()), *(by_world[profile.world] if profile.world is not None else ()))
             for j in candidates:
                 other = profile_list[j]
                 if not filters_collision(policy or {}, profile.scene_groups, other.scene_groups) and rules.collide(

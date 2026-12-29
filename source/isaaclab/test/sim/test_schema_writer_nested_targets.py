@@ -291,7 +291,8 @@ def test_rigid_body_and_mass_fragments_modify_nested_bodies():
     rigid_result = apply_rigid_body_properties(
         "/World/Robot(/.*)?", [PhysxRigidBodyCfg(max_depenetration_velocity=7.0)], stage=stage
     )
-    mass_result = apply_mass_properties("/World/Robot(/.*)?", [MassCfg(mass=2.5)], stage=stage)
+    mass_cfg = MassCfg(mass=2.5, diagonal_inertia=(0.1, 0.2, 0.3), center_of_mass=(0.0, 0.0, 0.05))
+    mass_result = apply_mass_properties("/World/Robot(/.*)?", [mass_cfg], stage=stage)
 
     assert rigid_result is True
     assert mass_result is True
@@ -299,6 +300,9 @@ def test_rigid_body_and_mass_fragments_modify_nested_bodies():
         body = stage.GetPrimAtPath(body_path)
         assert body.GetAttribute("physxRigidBody:maxDepenetrationVelocity").Get() == pytest.approx(7.0), body_path
         assert body.GetAttribute("physics:mass").Get() == pytest.approx(2.5), body_path
+        mass_api = UsdPhysics.MassAPI(body)
+        assert tuple(mass_api.GetDiagonalInertiaAttr().Get()) == pytest.approx((0.1, 0.2, 0.3)), body_path
+        assert tuple(mass_api.GetCenterOfMassAttr().Get()) == pytest.approx((0.0, 0.0, 0.05)), body_path
 
 
 def test_rigid_body_fragments_skip_instanced_carriers(caplog):

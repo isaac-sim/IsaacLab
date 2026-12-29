@@ -431,7 +431,7 @@ class GroundPlaneCfg(SpawnerCfg):
 class MeshFileCfg(RigidObjectSpawnerCfg):
     """Spawn a mesh from a mesh file or from in-memory triangle data.
 
-    A mesh file path (e.g. ``.obj``, ``.stl``, or ``.fbx``) is converted to USD with
+    A mesh file path (e.g. ``.obj``, ``.stl``, or ``.ply``) is converted to USD with
     :class:`~isaaclab.sim.converters.MeshConverter` and referenced. In-memory meshes are authored
     directly as a USD mesh prim at ``{prim_path}/mesh``.
 

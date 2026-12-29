@@ -9,6 +9,31 @@ Events
 .. automodule:: isaaclab_newton.envs.mdp.events
     :members:
 
+:class:`~isaaclab_newton.envs.mdp.randomize_mpm_material` draws material parameters of an
+:class:`~isaaclab_newton.assets.MPMObject` once per environment, for example the friction and the density of a sand
+bed at every reset. Group fields by distribution in :class:`~isaaclab_newton.envs.mdp.MPMMaterialRangesCfg`.
+Specify both sets of bounds in physical units. A curriculum can edit the ranges between resets.
+
+.. code-block:: python
+
+   from isaaclab.managers import EventTermCfg, SceneEntityCfg
+   from isaaclab.utils import configclass
+   from isaaclab_newton.envs.mdp import MPMMaterialRangesCfg, randomize_mpm_material
+
+   @configclass
+   class EventsCfg:
+       sand_material = EventTermCfg(
+           func=randomize_mpm_material,
+           mode="reset",
+           params={
+               "asset_cfg": SceneEntityCfg("sand"),
+               "ranges": MPMMaterialRangesCfg(
+                   uniform={"friction": (0.3, 0.9), "density": (1000.0, 3000.0)},
+                   log_uniform={"young_modulus": (1.0e7, 1.0e9)},
+               ),
+           },
+       )
+
 Terminations
 ------------
 

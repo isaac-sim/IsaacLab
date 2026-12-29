@@ -54,9 +54,7 @@ def stub_camera(
             camera.renderer[name] = torch.zeros((2, camera.cfg.height, camera.cfg.width, channels), dtype=dtype)
         if "rgb" in outputs and "rgba" in outputs:
             camera.renderer["rgb"] = camera.renderer["rgba"][..., :3]
-        camera._data = SimpleNamespace(
-            output={name: ProxyArray(wp.from_torch(t)) for name, t in camera.renderer.items()}
-        )
+        camera._data = SimpleNamespace(output={name: ProxyArray.from_torch(t) for name, t in camera.renderer.items()})
         camera._render_data = "/Render/Camera"
         camera._renderer = SimpleNamespace(
             cfg=TILES,
@@ -156,7 +154,7 @@ def test_sample_set_publication_and_sensor_mask_follow_the_published_frame(monke
         monkeypatch, coords, {"distance_to_camera": (1, torch.float32)}, render, mask_to_sensor_fov=True
     )
     camera._view = SimpleNamespace(count=2, close=lambda: None)
-    camera._data.quat_w_ros = ProxyArray(wp.from_torch(torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 2), dtype=wp.quatf))
+    camera._data.quat_w_ros = ProxyArray.from_torch(torch.tensor([[0.0, 0.0, 0.0, 1.0]] * 2), dtype=wp.quatf)
     published = camera._data.output["distance_to_camera"]
     assert published.torch.shape == (2, len(coords), 1, 1)
     assert published.warp.ptr != camera._flat_render_output["distance_to_camera"].warp.ptr

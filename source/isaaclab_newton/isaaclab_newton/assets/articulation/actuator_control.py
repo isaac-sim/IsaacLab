@@ -201,15 +201,12 @@ class NewtonActuatorControl(ArticulationActuatorControl):
             if write_joint_act:
                 data._sim_bind_joint_act.assign(user_effort)
 
-        # Newton takes coordinate-layout position targets from 1.6 on; every branch above writes
-        # DOF-indexed targets, so the staging buffer has to be scattered across unconditionally.
-        # Sequenced after the writes above (not a try/finally) so an exception mid-write leaves the
-        # staging buffer unflushed rather than scattering a half-written buffer into joint_target_q.
-        if articulation.data._joint_targets_need_conversion:
+        # Ball joints store position targets as quaternions in Newton.
+        if write_pos_target and data._joint_coord_map.required:
             scatter_joint_coordinates(
-                articulation.data._joint_coord_map,
-                articulation.data._sim_bind_joint_position_target,
-                articulation.data._sim_bind_joint_target_coords,
+                data._joint_coord_map,
+                data._sim_bind_joint_position_target,
+                data._sim_bind_joint_target_coords,
                 articulation._ALL_ENV_MASK,
             )
 

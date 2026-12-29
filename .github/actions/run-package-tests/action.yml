@@ -14,11 +14,14 @@ inputs:
     description: 'Docker image tag'
     required: true
   isaacsim-base-image:
-    description: 'Base image repository of the Dockerfile; Dockerfile.kitless builds from it joined with isaacsim-version'
-    default: 'ubuntu'
+    description: >
+      Base image repository. Dockerfile.kitless and Dockerfile.curobo use the repository
+      and tag together as BASE_IMAGE_ARG. Dockerfile.base uses ISAACSIM_BASE_IMAGE_ARG
+      and ISAACSIM_VERSION_ARG separately.
+    default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:
-    description: 'Base image tag'
+    description: 'Base image tag, optionally pinned by digest'
     default: '24.04'
     required: false
   dockerfile-path:
@@ -70,14 +73,6 @@ inputs:
   shard-count:
     description: 'Total number of shards'
     default: ''
-    required: false
-  curobo-only:
-    description: 'Run only cuRobo and SkillGen tests'
-    default: 'false'
-    required: false
-  quarantined-only:
-    description: 'Run only quarantined tests'
-    default: 'false'
     required: false
   include-files:
     description: 'Comma-separated list of specific test files to include'
@@ -349,8 +344,6 @@ runs:
         test-jobs: ${{ inputs.test-jobs }}
         shard-index: ${{ inputs.shard-index }}
         shard-count: ${{ inputs.shard-count }}
-        curobo-only: ${{ inputs.curobo-only }}
-        quarantined-only: ${{ inputs.quarantined-only }}
         include-files: ${{ inputs.include-files }}
         test-node-ids-file: ${{ inputs.test-node-ids-file }}
         test-node-ids-key: ${{ inputs.test-node-ids-key }}

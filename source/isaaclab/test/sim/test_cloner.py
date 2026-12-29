@@ -130,31 +130,6 @@ def test_usd_replicate_nested_asset_preserves_local_offset_with_positions(sim):
         assert (camera_translate[0], camera_translate[1], camera_translate[2]) == pytest.approx(camera_offset)
 
 
-def test_disabled_fabric_change_notifies_noops_when_usdrt_unavailable(monkeypatch):
-    """Fabric notice suspension no-ops when Carbonite bindings exist but ``usdrt`` does not."""
-    import builtins
-
-    from isaaclab.cloner import fabric_notices
-
-    class _FakeBindings:
-        def validate_with(self, fabric_id: int) -> bool:
-            raise AssertionError("missing usdrt should prevent fabric-id lookup")
-
-    monkeypatch.setattr(fabric_notices, "get_bindings", lambda: _FakeBindings())
-
-    real_import = builtins.__import__
-
-    def _import_without_usdrt(name, *args, **kwargs):
-        if name == "usdrt":
-            raise ModuleNotFoundError("No module named 'usdrt'", name="usdrt")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", _import_without_usdrt)
-
-    with fabric_notices.disabled_fabric_change_notifies(Usd.Stage.CreateInMemory()):
-        pass
-
-
 def test_usd_replicate_depth_order_parent_child(sim):
     """Replicate parent and child when provided out of order; parent should exist before child."""
     # Prepare sources
@@ -302,7 +277,10 @@ def test_resolve_matching_prims_from_source(sim, with_clone_plan):
 
 @pytest.mark.parametrize("authored_group", [False, True])
 def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(authored_group):
-    """Isolation alone keeps native clone IDs; authored groups that isolation would change select the full stage."""
+    """Isolation alone keeps native clone IDs; authored groups that isolation would change select the full stage.
+
+    Neither case authors groups on the live stage: the export groups the worlds OVPhysX imports.
+    """
     stage = Usd.Stage.CreateInMemory()
     UsdPhysics.Scene.Define(stage, "/physicsScene")
     for env_id in (0, 1):
@@ -316,7 +294,7 @@ def test_ovphysx_keeps_native_cloning_unless_isolation_meets_authored_groups(aut
     manager.apply_collision_filter(plan, None)
 
     assert manager._requires_full_stage == authored_group
-    assert stage.GetPrimAtPath("/World/collisions").IsValid() != authored_group
+    assert not stage.GetPrimAtPath("/World/collisions")
 
 
 @pytest.mark.parametrize(

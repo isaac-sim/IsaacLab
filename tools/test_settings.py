@@ -25,7 +25,6 @@ PER_TEST_TIMEOUTS = {
     "test_contrib_environments_kitless.py": 1200,
     "test_environment_determinism.py": 1000,
     "test_multi_agent_environments.py": 800,  # This test runs through multi-agent environments for 100 steps each
-    "test_simulation_render_config.py": 1000,
     "test_operational_space.py": 1000,
     "test_standalone_scripts.py": 3600,  # Runs every supported standalone launch
     "test_action_state_recorder_term.py": 1000,
@@ -107,11 +106,7 @@ These tests are skipped in the package CI jobs and run in the dedicated
 QUARANTINED_TESTS: list[str] = []
 """A list of tests quarantined due to known instability or excessive CI cost.
 
-These tests are skipped in normal CI runs. When the ``test-quarantined``
-CI job is enabled (gated by the ``RUN_QUARANTINED_TESTS`` repository
-variable), they run in a dedicated job where failures do not block PR
-merges. The job is currently disabled. Add test filenames here to
-quarantine them from regular CI.
+These tests are skipped in CI. Add test filenames here to quarantine them.
 """
 
 TESTS_TO_SKIP = [
@@ -119,7 +114,7 @@ TESTS_TO_SKIP = [
     *CUROBO_TESTS,
     # contributed environments - run via the test-contrib-environments CI job
     *CONTRIB_ENVIRONMENT_TESTS,
-    # quarantined tests - run in dedicated CI job that does not block PR merges
+    # quarantined tests - not run in CI
     *QUARANTINED_TESTS,
     # Exercises tools/conftest.py itself, including a hang that has to be waited out in real time.
     # Needs no simulator and is not worth the CI spend. To run it when changing the orchestrator:

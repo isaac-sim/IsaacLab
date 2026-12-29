@@ -32,7 +32,7 @@ The tutorial corresponds to the ``add_sensors_on_robot.py`` script in the
 
    .. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
       :language: python
-      :emphasize-lines: 79-102, 153-166, 186-187
+      :emphasize-lines: 77-100, 151-164, 184-185
       :linenos:
 
 
@@ -83,15 +83,8 @@ and ``"front_cam"`` is the name of the prim associated with the camera sensor.
    :start-at: camera = CameraCfg(
    :end-before: height_scanner = RayCasterCfg(
 
-Camera sensors need the simulator's rendering extensions, also when running without a visualizer.
-:func:`~app.launch_simulation` enables them automatically when the configuration it is given contains a
-camera. Since this script passes only the simulation configuration and the camera lives in the scene
-configuration, the script requests camera rendering explicitly after parsing its arguments:
-
-.. literalinclude:: ../../../scripts/tutorials/04_sensors/add_sensors_on_robot.py
-   :language: python
-   :start-at: args_cli = parser.parse_args()
-   :end-at: args_cli.enable_cameras = True
+The camera uses ``OVRTXRendererCfg`` to render images even when no visualizer is open.
+The script passes both the simulation and scene configurations to :func:`~app.launch_simulation`.
 
 Height scanner
 --------------

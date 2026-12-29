@@ -26,7 +26,7 @@ from collections.abc import Callable
 import gymnasium as gym
 import torch
 
-from isaaclab.app import add_launcher_args, launch_simulation, validate_launch
+from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
@@ -49,13 +49,11 @@ from .. import (
 )
 from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
+from ._instruction_display import log_teleop_controls
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
-    ovxr_renderer_cfg,
-    prepare_ovxr_launch,
-    reject_ovxr_runtime_conflicts,
-    resolve_ovxr_camera_feeds,
+    prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
@@ -169,11 +167,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = _build_parser()
     args_cli, hydra_args = setup_preset_cli(parser)
 
-    # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
-    # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher.
-    # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
-    args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:
         if not math.isfinite(args_cli.ovxr_step_hz) or args_cli.ovxr_step_hz < 0.0:
             parser.error("--ovxr_step_hz must be finite and non-negative; 0 disables active-control pacing")
@@ -268,19 +261,9 @@ def _resolve_env_cfg() -> tuple[
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
     if args_cli.using_ovxr and not use_isaac_teleop:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
-    selected_cameras = ()
-    if args_cli.using_ovxr:
-        if args_cli.ovxr_camera_feed is not None:
-            # Resolve the panels before launch preparation removes the other cameras, so that an
-            # invalid selection or task layout fails before launch.
-            selected_cameras = resolve_ovxr_camera_feeds(
-                env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
-            )
-        env_cfg = prepare_ovxr_launch(env_cfg, args_cli.num_envs, keep=tuple(args_cli.ovxr_camera_feed or ()))
-    # A task without a physics selection keeps None: SimulationContext defaults it to NewtonCfg.
-    configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
-    if args_cli.using_ovxr:
-        reject_ovxr_runtime_conflicts(configs, kit_sources)
+    selected_cameras = prepare_teleop_launch(
+        env_cfg, args_cli, ovxr=args_cli.using_ovxr, active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus
+    )
     if use_isaac_teleop and teleop_cfg.prepare_environment is not None:
         teleop_cfg.prepare_environment(env_cfg)
     return env_cfg, teleop_cfg, use_isaac_teleop, selected_cameras
@@ -334,13 +317,12 @@ def run_teleoperation(  # noqa: C901
                 args_cli,
                 application_name=f"isaaclab-ovxr-teleop-{args_cli.task}",
                 camera_feeds=selected_cameras,
-                # Selected panels already carry this configuration from launch resolution.
-                renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
             )
 
         try:
             # create environment
-            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+            kwargs = {"sim": presentation.session.simulation_context} if presentation is not None else {}
+            env = gym.make(args_cli.task, cfg=env_cfg, **kwargs).unwrapped
             # check environment name (for reach , we don't allow the gripper)
             if "Reach" in args_cli.task:
                 logger.warning(
@@ -452,9 +434,9 @@ def run_teleoperation(  # noqa: C901
         action_validator = env_cfg.isaac_teleop.action_validator if use_isaac_teleop else None
         action_state: dict = {}
 
-        if use_isaac_teleop:
+        if use_isaac_teleop and not args_cli.using_ovxr:
             # the device reads these from the focused visualizer window
-            print("Isaac Capture control keys: [B] start/resume  [P] pause  [R] reset")
+            log_teleop_controls(teleop_cfg)
 
         def run_loop():
             """Inner function to run the teleop loop with access to nonlocal variables."""

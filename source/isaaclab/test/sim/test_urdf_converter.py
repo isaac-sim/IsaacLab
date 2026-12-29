@@ -25,7 +25,6 @@ import warnings
 from importlib import metadata
 from types import SimpleNamespace
 
-import isaaclab
 import isaaclab.sim as sim_utils
 from isaaclab.sim.converters import UrdfConverter, UrdfConverterCfg
 
@@ -34,9 +33,7 @@ pytestmark = pytest.mark.integration
 
 
 # Portable Franka URDF with 7 revolute + 2 prismatic joints, readable by either importer.
-_REPO_FRANKA_URDF = os.path.join(
-    os.path.dirname(isaaclab.__file__), "controllers", "config", "data", "lula_franka_gen.urdf"
-)
+_REPO_FRANKA_URDF = os.path.join(os.path.dirname(__file__), "urdfs", "franka.urdf")
 
 # Fixed-joint fixture for the merge tests: 7 links / 6 joints (3 fixed, 1 continuous, 2 prismatic).
 # Kept beside the tests so they are hermetic and run on either importer backend.

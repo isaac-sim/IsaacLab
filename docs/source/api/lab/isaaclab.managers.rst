@@ -117,6 +117,30 @@ For a delay buffer with no recorded sample after initialization or reset, the cu
 without recording it. Once recording starts, delays exceeding the available history return the oldest
 sample. Partial resets invalidate only the selected environments' histories.
 
+Sharing a delay across values
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each term samples its own lag, even when the delay settings match. Values that must stay the same age,
+such as joint positions and velocities measured together, belong in one term:
+
+.. code-block:: python
+
+    import torch
+
+    from isaaclab.envs import mdp
+    from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
+
+
+    def joint_pos_vel(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+        return torch.cat((mdp.joint_pos_rel(env, asset_cfg), mdp.joint_vel_rel(env, asset_cfg)), dim=-1)
+
+
+    joint_state = ObservationTermCfg(func=joint_pos_vel, delay_max_lag=2)
+
+Processing can still differ per value within the term: ``scale`` accepts a tuple, and noise parameters accept
+tensors. To use the values separately, split the term's output, for example
+``pos, vel = obs["policy"]["joint_state"].chunk(2, dim=-1)`` with ``concatenate_terms=False`` and no history.
+
 Observation outputs are independent snapshots: later simulation steps, processor updates, and resets
 do not overwrite previously returned tensors. The manager automatically copies borrowed storage before
 mutation or retention. Term and custom callback outputs are treated conservatively, without decorators

@@ -67,8 +67,12 @@ class AnymalCFlatSceneCfg(InteractiveSceneCfg):
         debug_vis=False,
     )
     robot = replace(ANYMAL_C_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    # sense only the bodies with colliders: the others never report a contact
     contact_sensor = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/[^/]*", history_length=3, update_period=0.005, track_air_time=True
+        prim_path="{ENV_REGEX_NS}/Robot/(base|.*_THIGH|.*_SHANK|.*_FOOT)",
+        history_length=3,
+        update_period=0.005,
+        track_air_time=True,
     )
     light = AssetBaseCfg(
         prim_path="/World/Light", spawn=sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
