@@ -18,8 +18,8 @@ from isaaclab.utils.warp import convert_to_warp_mesh
 def test_feet_overhang_measures_the_distance_past_a_step_edge():
     """Only a loaded sole past the edge of a step is penalized, by how far its corners reach over the edge."""
     # A platform at height 0 for x < 0, and the ground 0.2 m below it for x > 0, joined by a wall.
-    x, y, z = (-1.0, 0.0, 1.0), (-1.0, 1.0), (0.0, -0.2)
-    points = np.array([[x0, y0, z0] for x0, z0 in ((x[0], z[0]), (x[1], z[0]), (x[1], z[1]), (x[2], z[1])) for y0 in y])
+    profile = ((-1.0, 0.0), (0.0, 0.0), (0.0, -0.2), (1.0, -0.2))
+    points = np.array([[x, y, z] for x, z in profile for y in (-1.0, 1.0)])
     faces = np.array([[i, i + 2, i + 1, i + 1, i + 2, i + 3] for i in (0, 2, 4)]).reshape(-1, 3)
     cache = {
         "mesh": convert_to_warp_mesh(points, faces, device="cpu"),
