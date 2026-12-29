@@ -24,7 +24,6 @@ from . import flat_env_cfg as flat
 from .terrains import G1_ROUGH_TERRAINS_CFG
 
 FLAT = flat.G1FlatEnvCfg()
-CLEARANCE = {"root_link_pose_w": robot.root_link_pose_w, "ground_height": mdp2.quantities.ground_height}
 
 height_scanner = mdp2.Entity("height_scanner")
 rough_mjwarp = replace(flat.g1_mjwarp, solver_cfg=replace(flat.g1_mjwarp.solver_cfg, njmax=300, nconmax=100))
@@ -75,9 +74,6 @@ class ObservationsCfg(flat.ObservationsCfg):
 
 @configclass
 class RewardsCfg(flat.RewardsCfg):
-    pelvis_height = mdp2.Reward(
-        velocity.clearance_deficit_l2, inputs=CLEARANCE, params={"target_height": 0.65}, weight=-10.0
-    )
     feet_support_edge = mdp2.Reward(
         velocity.feet_overhang,
         inputs={
@@ -99,7 +95,7 @@ class RewardsCfg(flat.RewardsCfg):
 class TerminationsCfg(flat.TerminationsCfg):
     base_height = mdp2.Termination(
         velocity.clearance_below,
-        inputs={**CLEARANCE, "fraction": mdp2.term_state("events.base_height", "fraction")},
+        inputs={**flat.CLEARANCE, "fraction": mdp2.term_state("events.base_height", "fraction")},
         params={"minimum_height": 0.4},
     )
 

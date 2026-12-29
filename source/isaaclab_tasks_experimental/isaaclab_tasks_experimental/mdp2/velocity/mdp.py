@@ -36,6 +36,15 @@ passed = Term(
 # Terrain clearance.
 
 
+@wp.func
+def _origin_height(world: int, env_origins: wp.array(dtype=wp.vec3f)) -> float:
+    return env_origins[world][2]
+
+
+origin_height = Term(torch=lambda env_origins: env_origins[:, 2], warp=_origin_height)
+"""Height [m] of the world's environment origin, the ground everywhere on a flat terrain."""
+
+
 def _ground_height_torch(ray_hits_w: torch.Tensor) -> torch.Tensor:
     return torch.nan_to_num(ray_hits_w[..., 2], nan=0.0, posinf=0.0, neginf=0.0).median(dim=1).values
 

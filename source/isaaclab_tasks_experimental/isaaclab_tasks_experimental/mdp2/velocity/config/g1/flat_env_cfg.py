@@ -34,6 +34,7 @@ ACTION_SCALE = {
 }
 FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
 ROOT_STATE = {"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w}
+CLEARANCE = {"root_link_pose_w": robot.root_link_pose_w, "ground_height": mdp2.quantities.ground_height}
 JOINT_DEVIATION = {"joint_pos": robot.joint_pos, "default_joint_pos": robot.default_joint_pos}
 
 flat_mjwarp = FlatVelocityPhysicsCfg().newton_mjwarp
@@ -57,6 +58,11 @@ class CommandsCfg:
             "lin_vel_y": (-0.5, 0.5),
         },
     )
+
+
+@configclass
+class QuantitiesCfg(shared.QuantitiesCfg):
+    ground_height = mdp2.Quantity(velocity.origin_height, inputs={"env_origins": scene.env_origins})
 
 
 @configclass
@@ -95,6 +101,9 @@ class RewardsCfg:
         mdp.flat_orientation_l2,
         inputs={"root_link_pose_w": robot.root_link_pose_w, "gravity_w": scene.gravity_w},
         weight=-1.0,
+    )
+    pelvis_height = mdp2.Reward(
+        velocity.clearance_deficit_l2, inputs=CLEARANCE, params={"target_height": 0.65}, weight=-10.0
     )
     dof_torques_l2 = mdp2.Reward(
         mdp.joint_torques_l2,
@@ -182,6 +191,7 @@ class EventsCfg(shared.EventsCfg):
 class G1FlatTaskCfg(shared.VelocityTaskCfg):
     actions: ActionsCfg = ActionsCfg()
     commands: CommandsCfg = CommandsCfg()
+    quantities: QuantitiesCfg = QuantitiesCfg()
     observations: ObservationsCfg = ObservationsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
