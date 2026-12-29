@@ -304,7 +304,7 @@ def run_teleoperation(  # noqa: C901
 
     from .. import poll_control_events
 
-    previous_context = SimulationContext.instance()
+    previous_simulations = SimulationContext.open_simulations()
 
     env = None
     teleop_interface = None
@@ -583,7 +583,7 @@ def run_teleoperation(  # noqa: C901
             presentation,
             shutdown_signals.previous_handlers,
             teleop_interface,
-            previous_context=previous_context,
+            previous_simulations=previous_simulations,
         )
 
 

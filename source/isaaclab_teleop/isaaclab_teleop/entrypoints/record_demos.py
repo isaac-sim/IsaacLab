@@ -914,7 +914,7 @@ def _record_ovxr_demos(
     """
     from isaaclab.sim import SimulationContext
 
-    previous_context = SimulationContext.instance()
+    previous_simulations = SimulationContext.open_simulations()
     env = None
     presentation = None
     shutdown_signals = OvxrShutdownSignals()
@@ -946,7 +946,7 @@ def _record_ovxr_demos(
             presentation,
             shutdown_signals.previous_handlers,
             presentation.input_device if presentation is not None else None,
-            previous_context=previous_context,
+            previous_simulations=previous_simulations,
         )
 
 

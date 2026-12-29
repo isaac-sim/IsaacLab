@@ -915,10 +915,7 @@ by the simulation context:
 
 .. code-block:: python
 
-   from isaaclab.sim import SimulationContext
-
-   backend_manager = SimulationContext.instance().backend_manager
-   # inside an environment, use ``env.sim.backend_manager``
+   backend_manager = env.sim.backend_manager
 
 **``SimulationManager`` is no longer re-exported**
 

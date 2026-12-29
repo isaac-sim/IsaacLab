@@ -176,7 +176,7 @@ class BaseRayCaster(SensorBase):
     def _initialize_pose_tracking(self) -> None:
         """Resolve the configured mount through the backend frame view."""
         try:
-            self._view = sim_utils.FrameView(self.cfg.prim_path, device=self._device)
+            self._view = sim_utils.FrameView(self.cfg.prim_path, device=self._device, stage=self.stage)
         except (RuntimeError, ValueError) as error:
             raise RuntimeError(
                 f"{type(self).__name__} could not resolve its mount '{self.cfg.prim_path}': {error}"

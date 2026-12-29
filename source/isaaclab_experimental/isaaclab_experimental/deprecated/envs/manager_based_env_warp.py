@@ -100,13 +100,8 @@ class ManagerBasedEnvWarp:
         else:
             logger.warning("Seed not set for the environment. The environment creation may not be deterministic.")
 
-        # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            # the type-annotation is required to avoid a type-checking error
-            # since it gets confused with Isaac Sim's SimulationContext class
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-        else:
-            self.sim: SimulationContext = SimulationContext.instance()
+        # use the simulation of the current stage, or create one to control the simulator
+        self.sim: SimulationContext = SimulationContext.from_stage() or SimulationContext(self.cfg.sim)
 
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -558,7 +553,7 @@ class ManagerBasedEnvWarp:
             del self.scene
 
             # self.sim.clear_all_callbacks()
-            self.sim.clear_instance()
+            self.sim.close()
             # update closing status
             self._is_closed = True
 

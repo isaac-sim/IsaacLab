@@ -217,7 +217,7 @@ def sim():
 
     # Cleanup
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.isaacsim_ci

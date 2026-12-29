@@ -354,11 +354,14 @@ class NewtonBackend:
         Args:
             cfg: Physics settings and device. :class:`NewtonCfg` physics makes this a simulation backend; any other
                 physics makes it render-only.
-            builder: Builder to finalize. Defaults to the simulation's shared builder for ``cfg.physics_cfg``.
+            builder: Builder to finalize. Defaults to the shared builder for ``cfg.physics_cfg`` of the current
+                stage's simulation.
             dt: Duration of one physics step [s]. Required for a simulation backend.
         """
         if builder is None:
-            builder = SimulationContext.instance().get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics_cfg))
+            builder = SimulationContext.from_stage().get_or_create_backend(
+                NewtonBuilderCfg(physics_cfg=cfg.physics_cfg)
+            )
         physics_cfg = cfg.physics_cfg
         sdf_cfg = (
             physics_cfg.collision_cfg.sdf_all_shapes

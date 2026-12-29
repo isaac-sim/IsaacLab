@@ -187,15 +187,9 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     from isaaclab.sim import SimulationContext
 
     calls = []
-    previous = object()
-    context_state = {"current": previous}
-
-    def clear_context():
-        calls.append("context-clear")
-        context_state["current"] = None
-
-    monkeypatch.setattr(SimulationContext, "instance", lambda: context_state["current"])
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear_context)
+    previous, new = SimpleNamespace(), SimpleNamespace(close=lambda: calls.append("context-close"))
+    simulations = [previous]
+    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
     handlers = {}
     reports = []
     session = SimpleNamespace(simulation_context=object(), shutdown_requested=False, request_shutdown=lambda: None)
@@ -229,7 +223,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
             handlers[1](1, None)
         if stop_at.startswith("construction"):
             if stop_at == "construction-new":
-                context_state["current"] = object()
+                simulations.append(new)
             raise RuntimeError("environment construction failed")
         return SimpleNamespace(unwrapped=env)
 
@@ -278,8 +272,7 @@ def test_presented_replay_preserves_startup_ownership_and_batch_completion(monke
     elif stop_at.startswith("construction"):
         with pytest.raises(RuntimeError, match="environment construction failed"):
             replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
-        assert calls == ["presentation-close"] + (["context-clear"] if stop_at == "construction-new" else [])
-        assert context_state["current"] is (None if stop_at == "construction-new" else previous)
+        assert calls == ["presentation-close"] + (["context-close"] if stop_at == "construction-new" else [])
     else:
         result = replay_agent._run_replay_batch(SimpleNamespace(isaac_teleop=None), None, ())
         assert result == (0 if requested == 1 else 1)
@@ -308,9 +301,8 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
 
     original = RuntimeError("replay failed")
     cleanup = RuntimeError("environment close failed")
-    previous, current = object(), object()
-    state = {"context": previous}
-    clear = Mock()
+    previous, current = Mock(), Mock()
+    simulations = [previous]
     runtime = SimpleNamespace(stop=Mock())
     device = SimpleNamespace(session_cleanup_failed=False)
     env = SimpleNamespace(
@@ -324,7 +316,7 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     )
 
     def make_env(*_args, **_kwargs):
-        state["context"] = current
+        simulations.append(current)
         return SimpleNamespace(unwrapped=env)
 
     def create_device(selected, **kwargs):
@@ -340,8 +332,7 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
             raise original
         return SimpleNamespace(outcome="success")
 
-    monkeypatch.setattr(SimulationContext, "instance", lambda: state["context"])
-    monkeypatch.setattr(SimulationContext, "clear_instance", clear)
+    monkeypatch.setattr(SimulationContext, "open_simulations", lambda: tuple(simulations))
     monkeypatch.setattr(replay, "_prepare_env_cfg", lambda *_args, **_kwargs: (cfg, None, ()))
     monkeypatch.setattr(replay, "hydra_overrides", [], raising=False)
     monkeypatch.setattr(
@@ -372,7 +363,8 @@ def test_native_replay_cleanup_preserves_cause_and_borrowed_owners(monkeypatch, 
     env.close.assert_called_once_with()
     assert runtime.stop.call_count == int(not drain_failed)
     # The environment double leaves the context, which the launcher then releases.
-    clear.assert_called_once_with()
+    current.close.assert_called_once_with()
+    previous.close.assert_not_called()
     if primary:
         assert any(
             ("drain failed" if drain_failed else "environment close failed") in note for note in original.__notes__
@@ -750,7 +742,7 @@ def test_required_hand_data_is_counted_before_the_batch(monkeypatch, case):
         scene=SimpleNamespace(env_prim_paths=["/World/envs/env_0"]),
         close=lambda: calls.append("env-close"),
     )
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     namespace = {
         "args_cli": SimpleNamespace(
             ovxr=False,

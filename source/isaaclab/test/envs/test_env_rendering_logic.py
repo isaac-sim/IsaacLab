@@ -97,8 +97,6 @@ def create_manager_based_rl_env(render_interval: int):
 
     cfg = EnvCfg()
     sim = SimulationContext(cfg.sim)
-    with pytest.raises(RuntimeError, match="already exists"):
-        ManagerBasedRLEnv(cfg=cfg)
     env = ManagerBasedRLEnv(cfg=cfg, sim=sim)
     assert env.sim is sim
     return env
@@ -259,12 +257,9 @@ def test_env_rendering_logic(env_type, render_interval, physics_callback, render
             viz.step = original_step
         if env is not None and original_physics_step is not None:
             env.sim.backend_manager.step = original_physics_step
-        # Close environment (this also clears SimulationContext)
+        # Close environment (this also closes its SimulationContext; a failed construction closes it too)
         if env is not None:
             env.close()
-        else:
-            # If env creation failed, still clear the singleton
-            SimulationContext.clear_instance()
 
 
 def create_manager_based_env_no_visualizer(render_interval: int):
@@ -335,5 +330,3 @@ def test_headless_visualization_runs_only_on_demand():
             env.sim.step_visualization = original_render  # type: ignore[method-assign]
         if env is not None:
             env.close()
-        else:
-            SimulationContext.clear_instance()
