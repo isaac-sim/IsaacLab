@@ -608,8 +608,8 @@ def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_pat
         Path(file).touch()
     observed = {}
 
-    def run(job, context, *, workers, **kwargs):
-        observed[Path(job.path).name] = (job.slots, workers)
+    def run(job, context, **kwargs):
+        observed[Path(job.path).name] = (job.slots, job.workers)
         return orchestrator._FileResult(orchestrator.JUnitXml(), "passed", 0.0)
 
     monkeypatch.setattr(orchestrator.test_settings, "EXCLUSIVE_TESTS", performance_files)
@@ -620,6 +620,17 @@ def test_performance_files_reserve_the_runner_without_xdist(monkeypatch, tmp_pat
 
     assert all(observed[name] == (4, 1) for name in performance_files)
     assert observed["test_regular.py"] == (1, 1)
+
+
+def test_only_private_shader_caches_allow_parallel_renderer_workers(monkeypatch, tmp_path):
+    orchestrator = _load_orchestrator_module()
+    renderer = tmp_path / "test_renderer.py"
+    renderer.write_text("pytestmark = pytest.mark.rendering")
+    monkeypatch.setitem(orchestrator.test_settings.PYTEST_WORKERS, renderer.name, 4)
+    shared = orchestrator._test_file_job(str(renderer), 2, shared_cache=True)
+    private = orchestrator._test_file_job(str(renderer), 2, shared_cache=False)
+    assert shared.renders and shared.slots == shared.workers == 1
+    assert not private.renders and private.slots == private.workers == 2
 
 
 def test_external_git_asset_tests_receive_extended_startup_deadline():

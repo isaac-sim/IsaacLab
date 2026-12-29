@@ -895,13 +895,10 @@ def _test_file_job(test_file: str, max_slots: int, shared_cache: bool) -> TestFi
                 if not line.lstrip().startswith("#")
             )
     file_name = os.path.basename(test_file)
-    slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else _pytest_workers(file_name)
-    return TestFileJob(path=test_file, slots=slots, renders=renders)
-
-
-def _pytest_workers(file_name: str) -> int:
-    """Return how many ``pytest-xdist`` workers a test file is split across, 1 when it is not split."""
-    return test_settings.PYTEST_WORKERS.get(file_name, 1)
+    # Multiple renderers can only run independently with private, preseeded shader caches.
+    workers = 1 if renders else min(max_slots, test_settings.PYTEST_WORKERS.get(file_name, 1))
+    slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else workers
+    return TestFileJob(path=test_file, slots=slots, renders=renders, workers=workers)
 
 
 def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by_file=None):
@@ -918,7 +915,7 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
 
     max_slots = _test_jobs()
     queue_path = os.environ.get("ISAACLAB_TEST_QUEUE", "")
-    shared_cache = not os.getenv("OVRTX_SHADER_CACHE_SEED")
+    shared_cache = bool(os.getenv("OVRTX_SHADER_CACHE_PATH")) or not os.getenv("OVRTX_SHADER_CACHE_SEED")
     paths = _queued_files(queue_path) if queue_path else test_files
     jobs = (_test_file_job(path, max_slots, shared_cache=shared_cache) for path in paths)
     if not queue_path:
@@ -937,7 +934,6 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
                 ci_marker=ci_marker,
                 pytest_targets=test_node_ids_by_file.get(os.path.normpath(job.path), [str(job.path)]),
                 global_k_expr=global_k_expr,
-                workers=min(_pytest_workers(os.path.basename(job.path)), max_slots),
                 echo=max_slots == 1,
             )
         # When running under the directory-based work queue (option 2), move the
@@ -968,7 +964,6 @@ def _run_test_file(
     ci_marker: str | None,
     pytest_targets: list[str],
     global_k_expr: str | None,
-    workers: int,
     echo: bool,
 ) -> _FileResult:
     """Run one test file in its own process and temporary directory."""
@@ -988,7 +983,7 @@ def _run_test_file(
 
     capture = _CaptureOptions(
         echo=echo,
-        workers=workers,
+        workers=job.workers,
         on_started=context.mark_started,
         progress_timeout=test_settings.PER_TEST_PROGRESS_TIMEOUTS.get(file_name, 0),
     )
@@ -1031,11 +1026,11 @@ def _run_test_file(
         cmd += ["-p", "mgpu_shard_select"]
     if ci_marker:
         cmd += ["-m", ci_marker]
-    if workers > 1:
+    if job.workers > 1:
         # Each worker owns its renderer log from the first import, including during collection.
         cmd += ["--dist", "load", "--maxschedchunk=1"]
         log_paths = {}
-        for i in range(workers):
+        for i in range(job.workers):
             directory = tempfile.mkdtemp(dir=temp_dir)
             log_paths[f"{file_name}-gw{i}"] = os.path.join(directory, log_name)
             cmd += ["--tx", f"popen//env:TMPDIR={directory}"]

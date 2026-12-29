@@ -49,7 +49,10 @@ class TestFileJob:
     """Slots the job holds while it runs, e.g. one per ``pytest-xdist`` worker; more than the budget holds them all."""
 
     renders: bool = False
-    """Whether the job starts a renderer, and so never runs alongside another job that does."""
+    """Whether this job needs exclusive access to a shared shader cache."""
+
+    workers: int = 1
+    """Processes to start. A timing test can reserve every slot while using just one process."""
 
 
 @dataclass(frozen=True)

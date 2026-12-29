@@ -22,8 +22,8 @@ log for passing tests, and neither is possible from inside a process that segfau
 or is SIGKILLed for hanging.
 
 Both are also bounded, because what they report lands in the job log and in the JUnit XML, and both cover
-the log alone. So when :data:`LOG_DIR_ENV_VAR` names a directory, everything a test left in the renderer's
-own directory -- its own share of the log, uncapped, and any dump beside it -- is additionally saved there
+the log alone. So when :data:`LOG_DIR_ENV_VAR` names a directory, the uncapped log segment and any renderer
+crash dumps beside it are saved there
 for CI to upload as an artifact, which is what a diagnosis reads when the quoted tail is not enough. The
 test that a crash, hang, or timeout killed never reaches the fixture that saves, so ``tools/conftest.py``
 saves what that process left behind on its behalf -- the one test in the run whose output would otherwise
@@ -158,11 +158,10 @@ def save_output(log_path, directory, label, start=0):
         source.seek(start)
         shutil.copyfileobj(source, saved)
 
-    # The renderer writes more than its log -- a crash leaves a dump beside it -- so the rest of its
-    # directory goes too, bar the subdirectories a shared temp directory collects from other processes.
+    # TMPDIR also holds pytest capture, asset locks and arbitrary test files.
     for entry in os.scandir(os.path.dirname(log_path)):
         with contextlib.suppress(OSError):
-            if entry.is_file() and entry.name != log_name:
+            if entry.name.endswith((".dmp", ".dump", ".nv-gpudmp")) and entry.is_file(follow_symlinks=False):
                 shutil.copy(entry.path, destination)
     return destination
 

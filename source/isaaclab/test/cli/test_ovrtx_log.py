@@ -225,6 +225,7 @@ def test_dumps_written_beside_the_log_are_saved_with_it(tmp_path: Path) -> None:
     """
     save_dir = tmp_path / "ovrtx-logs"
     (tmp_path / "somebody_elses_tree").mkdir()
+    (tmp_path / "captured-output.log").write_text("unrelated")
 
     _run_inner_pytest(
         tmp_path,
@@ -241,8 +242,7 @@ def test_dumps_written_beside_the_log_are_saved_with_it(tmp_path: Path) -> None:
     )
 
     saved = {path.name for path in (save_dir / "test_crashing.0").iterdir()}
-    assert {"ovrtx_renderer.log", "ovrtx_crash.dmp"} <= saved
-    assert "somebody_elses_tree" not in saved
+    assert saved == {"ovrtx_renderer.log", "ovrtx_crash.dmp"}
 
 
 def test_nothing_is_saved_for_a_test_that_never_builds_a_renderer(tmp_path: Path) -> None:
