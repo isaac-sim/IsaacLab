@@ -649,11 +649,6 @@ class FrankaSoftCameraEnvCfg(FrankaSoftEnvCfg):
     scene: FrankaSoftCameraSceneCfg = FrankaSoftCameraSceneCfg()
     observations: FrankaCameraObservationsCfg = FrankaCameraObservationsCfg()
 
-    def __post_init__(self):
-        super().__post_init__()
-        # warm up the RTX render product and annotator; Newton skips the PhysX asset-loading render loop
-        self.num_rerenders_on_reset = 2
-
     def validate_config(self):
         """Reject the Newton OptiX renderer, which does not trace deformable objects."""
         if self.scene.base_camera.renderer_cfg.renderer_type == "newton_optix":

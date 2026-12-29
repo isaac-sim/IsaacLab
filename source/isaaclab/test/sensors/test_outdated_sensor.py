@@ -43,13 +43,9 @@ def test_observations_after_reset_are_not_outdated(temp_dir, task_name, device, 
     # parse configuration
     env_cfg = parse_env_cfg(task_name, device=device, num_envs=num_envs)
     env_cfg.sim.physics = OvPhysxCfg()
-    env_cfg.wait_for_textures = False
 
     # create environment
     env = gym.make(task_name, cfg=env_cfg)
-
-    # disable control on stop
-    env.unwrapped.sim._app_control_on_stop_handle = None  # type: ignore
 
     # reset environment
     obs = env.reset()[0]

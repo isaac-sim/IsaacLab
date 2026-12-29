@@ -45,7 +45,6 @@ from environ_docs import (  # noqa: E402
     ENVIRONMENT_BROWSER_TASKS_END_MARKER,
     ENVIRONMENT_BROWSER_TASKS_START_MARKER,
     EnvironmentDocRow,
-    _physics_names_for_docs,
     apply_rl_library_overrides,
     collect_environment_browser_preview_images,
     collect_environment_doc_rows,
@@ -58,8 +57,6 @@ from environ_docs import (  # noqa: E402
     patch_environments_rst,
     render_environment_browser_task_rows,
 )
-
-from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 
 import isaaclab_tasks  # noqa: E402, F401
 from isaaclab_tasks.utils.hydra import PresetTarget  # noqa: E402
@@ -183,37 +180,6 @@ def test_format_presets_rst_keeps_ovphysx_on_physics():
     assert formatted == ("**physics=** ``newton_kamino``, ``newton_mjwarp``, ``ovphysx``")
 
 
-def test_physics_names_for_docs_infers_physx_from_default(monkeypatch):
-    from isaaclab_isaacsim.physics import PhysxCfg
-    from isaaclab_newton.physics import NewtonCfg
-
-    from isaaclab.sim import SimulationCfg
-    from isaaclab.utils import configclass
-
-    from isaaclab_tasks.utils import PresetCfg
-
-    @configclass
-    class LegacyPhysicsCfg(PresetCfg):
-        default = PhysxCfg()
-        newton_mjwarp = NewtonCfg()
-
-    @configclass
-    class LegacyEnvCfg:
-        sim = SimulationCfg(physics=LegacyPhysicsCfg())
-
-    task_name = "Isaac-Test-Legacy-Physics"
-    monkeypatch.setitem(
-        gym.registry,
-        task_name,
-        EnvSpec(id=task_name, entry_point=ManagerBasedRLEnv, kwargs={"env_cfg_entry_point": LegacyEnvCfg}),
-    )
-    names = _physics_names_for_docs(
-        task_name,
-        {PresetTarget.PHYSICS: ["newton_mjwarp"], PresetTarget.DOMAIN: [], PresetTarget.RENDERER: []},
-    )
-    assert names == ["newton_mjwarp", "physx"]
-
-
 def test_collect_environment_doc_rows_reports_curated_mjwarp_support():
     # Exercise every explicit stack-task exclusion plus representative supported and guarded rows.
     expected = {
@@ -280,8 +246,8 @@ def test_cartpole_browser_viewers_follow_validated_runs_and_install_extras():
     browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
     visualizer_runs = {run: choices for runs, choices in browser_row[11] for run in runs}
 
-    assert visualizer_runs["||"] == {"newton": [], "none": [], "rerun": ["rerun"], "viser": ["viser"]}
-    assert visualizer_runs["ovphysx||"]["none"] == ["ovphysx"]
+    assert visualizer_runs["||"] == {"newton": [], "rerun": ["rerun"], "viser": ["viser"]}
+    assert visualizer_runs["ovphysx||"]["newton"] == ["ovphysx"]
     assert visualizer_runs["ovphysx||"]["rerun"] == ["ovphysx", "rerun"]
 
 
@@ -290,7 +256,7 @@ def test_camera_browser_viewers_include_optix_install_extra():
     browser_row = json.loads(render_environment_browser_task_rows([row]).splitlines()[1].strip().removesuffix(","))
     visualizer_runs = {run: choices for runs, choices in browser_row[11] for run in runs}
 
-    assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["none"] == ["optix"]
+    assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["newton"] == ["optix"]
     assert visualizer_runs["newton_mjwarp|newton_optix|rgb"]["rerun"] == ["optix", "rerun"]
 
 
@@ -354,6 +320,15 @@ def test_collect_environment_doc_rows_includes_required_extras(task_name: str, e
     rendered = render_environment_browser_task_rows([row])
     browser_row = json.loads(rendered.splitlines()[1].strip().removesuffix(","))
     assert expected.items() <= browser_row[8].items()
+
+
+def test_xr_requires_ovrtx_without_camera_panels():
+    from environ_docs import _launch_extras
+    from isaaclab_teleop.ovxr_cfg import OvxrRendererCfg
+
+    from isaaclab.app import validate_launch
+
+    assert _launch_extras("Test", validate_launch(OvxrRendererCfg()), frozenset()) == ("ovrtx",)
 
 
 def test_collect_environment_doc_rows_excludes_deprecated_task_aliases():

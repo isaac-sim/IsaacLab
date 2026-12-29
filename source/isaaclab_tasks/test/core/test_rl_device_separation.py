@@ -82,8 +82,6 @@ def _create_env(sim_device: str):
                 e.obj.close()
         pytest.fail(f"Failed to set-up the environment for task {TEST_ENV}. Error: {e}")
 
-    # Disable control on stop
-    env.unwrapped.sim._app_control_on_stop_handle = None
     return env
 
 

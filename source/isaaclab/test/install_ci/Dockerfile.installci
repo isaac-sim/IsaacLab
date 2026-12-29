@@ -28,7 +28,7 @@ ENV PYTHONUNBUFFERED=1
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 
 # Install package-build dependencies and the native runtime libraries loaded by
-# Isaac Sim and the standalone OV backends. Keep this consistent with the
+# the standalone OV backends. Keep this consistent with the
 # runtime set in docker/Dockerfile.kitless so clean pip/uv environments do not
 # depend on libraries inherited accidentally from a runner image.
 RUN apt-get update && \
@@ -77,7 +77,6 @@ ENV PATH="/opt/tests/bin:${PATH}"
 ARG ISAACLAB_PATH=/workspace/isaaclab
 ENV ISAACLAB_PATH=${ISAACLAB_PATH}
 COPY pyproject.toml uv.lock VERSION LICENSE LICENSE-mimic README.md conftest.py ${ISAACLAB_PATH}/
-COPY apps/ ${ISAACLAB_PATH}/apps/
 COPY docs/licenses/ ${ISAACLAB_PATH}/docs/licenses/
 COPY examples/ ${ISAACLAB_PATH}/examples/
 COPY scripts/ ${ISAACLAB_PATH}/scripts/
