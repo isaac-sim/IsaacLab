@@ -34,6 +34,9 @@ def merge_datasets():
     for filepath in args_cli.input_files:
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"The dataset file {filepath} does not exist.")
+        # Opening the output file clears it, so it must not be one of the inputs.
+        if os.path.exists(args_cli.output_file) and os.path.samefile(filepath, args_cli.output_file):
+            raise ValueError(f"The output file {args_cli.output_file} is also an input file.")
         with h5py.File(filepath, "r") as input:
             version = input.attrs.get("format_version", args_cli.unversioned_format_version)
         if version is None:
