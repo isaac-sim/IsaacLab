@@ -53,7 +53,11 @@ fi
 echo CPU_COUNT=$(nproc)
 grep MemTotal /proc/meminfo
 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits -l 5 >/tmp/gpu-samples &
-trap 'sed s/^/GPU_SAMPLE,/ /tmp/gpu-samples; for log in /tmp/visualizer-*; do if [ -f "$log" ]; then cat "$log"; fi; done' EXIT
+trap 'sed s/^/GPU_SAMPLE,/ /tmp/gpu-samples
+if compgen -G "/tmp/visualizer-*" >/dev/null; then
+  cat /tmp/visualizer-*
+  du -m --max-depth=3 "$HOME/.nv" "$XDG_CACHE_HOME" | sort -nr | head -30 || true
+fi' EXIT
 
 # Preserve quoted pytest arguments without evaluating shell expressions.
 pytest_args=()

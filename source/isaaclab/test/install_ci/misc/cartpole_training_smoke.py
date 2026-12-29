@@ -14,7 +14,6 @@ which need the ``ov`` extra.
 from __future__ import annotations
 
 import itertools
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -78,9 +77,8 @@ def _assert_training_passed(result: subprocess.CompletedProcess[str]) -> None:
 def _run_training(command: list[str], timeout: int) -> None:
     """Run one training command in the caller's active environment."""
     isaaclab_root = _find_isaaclab_root()
-    profile = ["-m", "cProfile", "-o", "/tmp/train.prof"] if os.getenv("PROFILE_CARTPOLE") else []
     result = subprocess.run(
-        [sys.executable, *profile, "-m", "isaaclab", *command],
+        [sys.executable, "-m", "isaaclab", *command],
         cwd=isaaclab_root,
         text=True,
         capture_output=True,
