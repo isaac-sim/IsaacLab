@@ -168,7 +168,7 @@ async def run_teleop_robot(
     global num_recorded
     should_reset_teleop_instance = False
     teleoperation_active = True
-    teleop_action = torch.zeros((1, 6 if "Reach" in args_cli.task else 7), device=env.device)
+    teleop_action = torch.zeros((1, 6 if "Reach" in env.unwrapped.cfg.env_name else 7), device=env.device)
     if teleop_action.shape[1] == 7:
         teleop_action[0, 6] = 1.0
 
@@ -381,7 +381,7 @@ def run_consolidated_demo(env_cfg, success_term, teleop_cfg, cleanup):
     num_envs = args_cli.num_envs
 
     # create environment
-    env = gym.make(args_cli.task, cfg=env_cfg)
+    env = gym.make(env_cfg.env_name, cfg=env_cfg)
     cleanup.callback(env.close)
 
     if not isinstance(env.unwrapped, ManagerBasedRLMimicEnv):
