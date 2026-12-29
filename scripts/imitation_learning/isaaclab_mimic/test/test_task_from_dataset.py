@@ -24,7 +24,7 @@ TASK = "Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0"
 def test_task_name_is_read_from_dataset(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str, args: list[str]
 ) -> None:
-    """Without ``--task``, the environment stored in the input dataset is created."""
+    """Without ``--task``, the task name stored in the input dataset is passed to ``gym.make``."""
     dataset = tmp_path / "demos.hdf5"
     with h5py.File(dataset, "w") as file:
         file.attrs["format_version"] = 1
