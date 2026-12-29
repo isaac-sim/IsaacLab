@@ -34,6 +34,7 @@ from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
+from isaaclab_newton.sensors import NewtonRaycastSensorCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import (
@@ -46,7 +47,7 @@ from isaaclab.actuators.newton import read_group_parameter
 from isaaclab.assets import ArticulationCfg, RigidObjectCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import CameraCfg
+from isaaclab.sensors import CameraCfg, patterns
 from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.utils import configclass
 from isaaclab.visualizers.visualizer_cfg import ImageViewCfg
@@ -1065,6 +1066,46 @@ def test_cameras_render_in_the_captured_step_and_the_budget_records_episodes(tmp
             _, _, terminated, truncated, _ = env.step(torch.ones(NUM_ENVS, 1, device=env.device))
             assert not (terminated | truncated).any()
         assert env.episodes_completed == budget
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("reset_capturable", [True, False])
+def test_first_observation_of_an_episode_scans_from_its_reset_state(reset_capturable):
+    """The rays of a world that resets are cast again from where the reset put it, also where the scene resets between
+    the graphs, and the other worlds keep theirs."""
+    cfg = cartpole_cfg()
+    cfg.scene.floor = RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/Floor",
+        spawn=sim_utils.CuboidCfg(
+            size=(6.0, 6.0, 0.1),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(),
+            mass_props=sim_utils.MassCfg(mass=1.0),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, -3.0)),
+    )
+    cfg.scene.scanner = NewtonRaycastSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/cart", pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=[0.1, 0.1])
+    )
+    ray_hits = mdp2.Term(torch=lambda ray_hits_w: ray_hits_w[:, 0].clone(), shape=("worlds", 3))
+    scanner = mdp2.Entity("scanner")
+    cfg.task.observations["scan"] = {"hit": mdp2.Observation(ray_hits, inputs={"ray_hits_w": scanner.ray_hits_w})}
+    env = MDP2RLEnv(cfg)
+    try:
+        if not reset_capturable:
+            env._reset_capturable = False
+            env._work = env._step_work()
+        env.reset()
+        cart = env.scene["robot"].body_names.index("cart")
+        restarts = 0
+        for _ in range(60):
+            env.step(torch.ones(NUM_ENVS, 1, device=env.device))
+            restarts += int((env.episode_length_buf == 0).sum())
+            # The first ray starts half a pattern behind the cart and points down.
+            cart_x = env.scene["robot"].data.body_link_pose_w.torch[:, cart, 0]
+            torch.testing.assert_close(env.observations["scan"][:, 0], cart_x - 0.05, atol=1e-4, rtol=0.0)
+        assert env.is_captured and restarts > 0
     finally:
         env.close()
 

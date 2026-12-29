@@ -401,6 +401,8 @@ class MDP2Env:
                 work.append((self._scene_capturable, functools.partial(self._commit, mask)))
             else:
                 work.append(self._stage_work(item))
+        if self.scene_data.ray_casters:
+            work.append((self._physics_capturable, self.scene_data.cast_starting_rays))
         return work
 
     def _stage_work(self, stage: Stage) -> tuple[bool, Callable[[], None]]:
