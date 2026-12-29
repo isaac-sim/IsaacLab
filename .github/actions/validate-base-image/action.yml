@@ -3,9 +3,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-name: Validate Kit-less Image
+name: Validate Base Image
 description: >
-  Validates the kit-less container built by kitless-docker.yml: the shared
+  Validates the base container built by base-docker.yml: the shared
   Cartpole training probe, OVRTX initialization, an existing pytest subset, and
   the non-root runtime contract.
 
@@ -17,7 +17,7 @@ inputs:
 runs:
   using: composite
   steps:
-  - name: Validate kit-less runtime image
+  - name: Validate base runtime image
     shell: bash
     env:
       IMAGE_TAG: ${{ inputs.image-tag }}
@@ -90,8 +90,8 @@ runs:
       runtime_identity="$(docker run --rm --entrypoint bash "$IMAGE_TAG" \
         -c 'printf "%s %s %s\n" "$(id -u)" "$(id -g)" "$(id -un 2>/dev/null || true)"')"
       read -r runtime_uid runtime_gid runtime_user <<< "$runtime_identity"
-      echo "Kit-less runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
+      echo "Base runtime identity: uid=${runtime_uid} gid=${runtime_gid} user=${runtime_user}"
       if [ "$runtime_uid" = "0" ]; then
-        echo "::error::Kit-less Docker image must not run as root by default."
+        echo "::error::Base Docker image must not run as root by default."
         exit 1
       fi

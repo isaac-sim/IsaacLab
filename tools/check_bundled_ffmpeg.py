@@ -17,8 +17,8 @@ signature-based artifact check, not proof against deliberately concealed or unre
 image archive, which can require substantial additional temporary disk space, and runs no code from
 the image. ``--root`` inspects an already extracted artifact tree.
 
-CI runs ``--image`` against the kit-less image in ``.github/workflows/kitless-docker.yml`` and fails the job on any
-finding or unreadable archive. The kit-less image builds on plain ubuntu:24.04, so every layer belongs to this
+CI runs ``--image`` against the base image in ``.github/workflows/base-docker.yml`` and fails the job on any
+finding or unreadable archive. The base image builds on plain ubuntu:24.04, so every layer belongs to this
 repository and no baseline is needed. Kit-based images are not scanned.
 """
 

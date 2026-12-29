@@ -15,9 +15,8 @@ inputs:
     required: true
   isaacsim-base-image:
     description: >
-      Base image repository. Dockerfile.kitless and Dockerfile.curobo use the repository
-      and tag together as BASE_IMAGE_ARG. Dockerfile.base uses ISAACSIM_BASE_IMAGE_ARG
-      and ISAACSIM_VERSION_ARG separately.
+      Base image repository. Dockerfile.base and Dockerfile.curobo use the repository
+      and tag together as BASE_IMAGE_ARG.
     default: 'nvcr.io/nvidia/base/ubuntu'
     required: false
   isaacsim-version:
@@ -26,11 +25,11 @@ inputs:
     required: false
   dockerfile-path:
     description: 'Path to Dockerfile'
-    default: 'docker/Dockerfile.kitless'
+    default: 'docker/Dockerfile.base'
     required: false
   cache-tag:
     description: 'ECR cache tag'
-    default: 'cache-kitless'
+    default: 'cache-base-ubuntu'
     required: false
   ci-marker:
     description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
