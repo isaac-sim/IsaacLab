@@ -176,10 +176,6 @@ jobs:
             echo "::error::No tests with a non-default-capable device scope were discovered"
             exit 1
           fi
-          basenames=$(printf '%s\n' "${discovered[@]}" | xargs -n1 basename | sort -u | paste -sd,)
-          echo "include=$basenames" >> "$GITHUB_OUTPUT"
-          # Full relative paths too, to seed the shared work queue (the run step
-          # needs runnable paths, not just basenames).
           echo "paths=$(printf '%s,' "${discovered[@]}")" >> "$GITHUB_OUTPUT"
           echo "::notice::Discovered ${#discovered[@]} opt-in test files"
           printf '  %s\n' "${discovered[@]}"
@@ -204,7 +200,6 @@ jobs:
         # 1-docker-N-shard tradeoffs live in the script header.
         env:
           IMAGE_TAG: ${{ env.CI_IMAGE_TAG }}
-          INCLUDE_FILES: ${{ steps.discover.outputs.include }}
           PATHS: ${{ steps.discover.outputs.paths }}
           # Files per shard at once, as the package jobs in build.yaml run them.
           TEST_JOBS: "4"

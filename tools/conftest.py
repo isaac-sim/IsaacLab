@@ -17,6 +17,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import psutil
 import pytest
@@ -751,109 +752,15 @@ def _capture_system_diagnostics():
     return "\n\n".join(sections)
 
 
-def _slugify_test_path(test_path):
-    """Encode a test path as a flat queue entry name.
-
-    The queue uses one file per pending test. Slashes are not legal inside a
-    filename, so we encode the relative path by replacing ``/`` with ``__``.
-    The decoder is :func:`_unslugify_queue_entry`.
-    """
-    return test_path.replace("/", "__")
-
-
-def _unslugify_queue_entry(entry_name):
-    """Reverse of :func:`_slugify_test_path`."""
-    return entry_name.replace("__", "/")
-
-
-def _queue_shard():
-    """Name of this shard's ``inflight/`` and ``done/`` subdirs in the work queue.
-
-    ``ISAACLAB_TEST_QUEUE_SHARD`` when set, so two shards testing the same device index on
-    different physical GPUs report separately; otherwise the shard's device, e.g. ``cuda-1``.
-    """
-    return os.environ.get("ISAACLAB_TEST_QUEUE_SHARD") or resolve_test_sim_device().replace(":", "-")
-
-
-def _claim_queued_file(queue_dir):
-    """Atomically claim one pending test from the work-queue directory.
-
-    The queue is a directory of files (one per pending test); the shard claims
-    one by renaming it from ``queue/`` into its private ``inflight/cuda-N/``.
-    POSIX rename is atomic on the same filesystem, so two shards racing on the
-    same source file are serialized by the kernel: exactly one rename succeeds,
-    the other gets ``FileNotFoundError`` and tries the next entry.
-
-    On success, the test's queue entry is now sitting in ``inflight/cuda-N/``;
-    the caller is expected to move it to ``done/cuda-N/`` after the per-test
-    pytest invocation exits with a clean result, leaving anything still in
-    ``inflight/`` at job-end as recoverable evidence of a crashed test.
-
-    Args:
-        queue_dir: Path to the shared work-queue root. Must contain a
-            ``queue/`` subdir (pending entries) and an ``inflight/<shard>/``
-            subdir for this shard (claim destination).
-
-    Returns:
-        The decoded test path for the claimed file, or ``None`` when the
-        queue is empty.
-    """
-    shard = _queue_shard()
-    pending_dir = os.path.join(queue_dir, "queue")
-    inflight_dir = os.path.join(queue_dir, "inflight", shard)
-    os.makedirs(inflight_dir, exist_ok=True)
-
-    # Listdir is intentionally not cached: another shard may have just removed
-    # an entry we'd otherwise try. We pay one listdir per claim attempt; with
-    # N≤20 entries this is microseconds.
-    try:
-        entries = sorted(os.listdir(pending_dir))
-    except FileNotFoundError:
-        return None
-
-    for entry in entries:
-        src = os.path.join(pending_dir, entry)
-        dst = os.path.join(inflight_dir, entry)
+def _claim_files(paths, pending: Path, inflight: Path):
+    """Claim from the host's fixed batch only as each worker becomes available."""
+    for path in paths:
+        entry = path.replace("/", "__")
         try:
-            os.rename(src, dst)
+            (pending / entry).rename(inflight / entry)
         except FileNotFoundError:
-            # Lost the race for this entry; another shard claimed it first.
-            # Continue to the next entry in our (potentially stale) listing.
-            continue
-        except OSError:
-            # Any other rename failure (e.g. permission) is a hard error.
-            raise
-        return _unslugify_queue_entry(entry)
-
-    return None
-
-
-def _mark_queued_file_done(queue_dir, test_path):
-    """Move a successfully-completed claim from ``inflight/cuda-N/`` to ``done/cuda-N/``.
-
-    Called by the test runner after a per-file pytest invocation exits cleanly.
-    The inflight residual is what the post-run reconciler uses to detect
-    crashed shards: anything still in ``inflight/`` at job-end is an orphan.
-    """
-    shard = _queue_shard()
-    entry = _slugify_test_path(test_path)
-    src = os.path.join(queue_dir, "inflight", shard, entry)
-    dst_dir = os.path.join(queue_dir, "done", shard)
-    os.makedirs(dst_dir, exist_ok=True)
-    dst = os.path.join(dst_dir, entry)
-    # Suppress: already moved (idempotent) or the runner crashed before we
-    # could mark done — the reconciler catches the second case.
-    with contextlib.suppress(FileNotFoundError):
-        os.rename(src, dst)
-
-
-def _queued_files(queue_dir):
-    """Yield files claimed from the shared work queue until it is empty."""
-    while True:
-        claimed = _claim_queued_file(queue_dir)
-        if claimed is None:
-            return
-        yield claimed
+            continue  # Another shard won the atomic rename.
+        yield path
 
 
 def _case_result_status(case):
@@ -901,12 +808,10 @@ def _test_file_job(test_file: str, max_slots: int, shared_cache: bool) -> TestFi
     return TestFileJob(path=test_file, slots=slots, renders=renders, workers=workers)
 
 
-def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by_file=None):
+def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by_file=None, queue_dir=None):
     """Run each test file in its own pytest process, up to :data:`TEST_JOBS_ENV_VAR` slots at a time.
 
-    When ``ISAACLAB_TEST_QUEUE`` names a shared work-queue file, files are claimed
-    from it (work-stealing across sibling shard containers) instead of iterating
-    ``test_files``; each file still runs once, on this container's pinned GPU.
+    Shards claim files from a shared directory. An unfinished claim remains visible to the host.
     """
     test_node_ids_by_file = test_node_ids_by_file or {}
     global_k_expr = os.environ.get("TEST_K_EXPR", "").strip() or None
@@ -914,11 +819,17 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
         logger.info(f"Applying global pytest -k expression to every test file: '{global_k_expr}'")
 
     max_slots = _test_jobs()
-    queue_path = os.environ.get("ISAACLAB_TEST_QUEUE", "")
     shared_cache = bool(os.getenv("OVRTX_SHADER_CACHE_PATH")) or not os.getenv("OVRTX_SHADER_CACHE_SEED")
-    paths = _queued_files(queue_path) if queue_path else test_files
-    jobs = (_test_file_job(path, max_slots, shared_cache=shared_cache) for path in paths)
-    if not queue_path:
+    if queue_dir:
+        shard = os.environ["ISAACLAB_TEST_QUEUE_SHARD"]
+        inflight = queue_dir / "inflight" / shard
+        done = queue_dir / "done" / shard
+        inflight.mkdir(parents=True, exist_ok=True)
+        done.mkdir(parents=True, exist_ok=True)
+        test_files = _claim_files(test_files, queue_dir / "queue", inflight)
+
+    jobs = (_test_file_job(path, max_slots, shared_cache=shared_cache) for path in test_files)
+    if not queue_dir:
         # Start wide jobs and the serialized renderer queue early. Other files fill the remaining slots.
         jobs = sorted(jobs, key=lambda job: (-job.slots, not job.renders))
     if max_slots > 1:
@@ -936,13 +847,9 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
                 global_k_expr=global_k_expr,
                 echo=max_slots == 1,
             )
-        # When running under the directory-based work queue (option 2), move the
-        # claim entry from inflight/<shard>/ to done/<shard>/ so the post-run
-        # reconciler can distinguish "ran to completion" from "claimed but
-        # crashed mid-test". A claim that stays in inflight at job-end is a
-        # silent drop signal.
-        if queue_path:
-            _mark_queued_file_done(queue_path, job.path)
+        if queue_dir:
+            entry = job.path.replace("/", "__")
+            (inflight / entry).rename(done / entry)
         return result
 
     results = run_test_files(jobs, run, max_slots=max_slots)
@@ -1284,91 +1191,40 @@ def _format_test_file_results(test_status: dict[str, dict], run_device: str) -> 
 
 def pytest_sessionstart(session):
     """Intercept pytest startup to execute tests in the correct order."""
-    # Get the workspace root directory (one level up from tools)
-    workspace_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    source_dirs = [
-        os.path.join(workspace_root, "scripts"),
-        os.path.join(workspace_root, "source"),
-    ]
-
-    # Get filter pattern from environment variable or command line
-    filter_pattern = os.environ.get("TEST_FILTER_PATTERN", "")
-    exclude_pattern = os.environ.get("TEST_EXCLUDE_PATTERN", "")
-    include_files_str = os.environ.get("TEST_INCLUDE_FILES", "")
-
-    isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
-
-    # CI_MARKER env var is a separate, parallel mechanism for cross-platform
-    # jobs (arm-ci, windows-ci, ...) to reuse this orchestrator with their own
-    # markers. Deliberately NOT aliased to ISAACSIM_CI_SHORT: the isaacsim_ci
-    # filter is owned by Isaac Sim's external CI pipeline; the CI_MARKER path
-    # leaves that contract untouched.
-    ci_marker = os.environ.get("CI_MARKER", "")
+    workspace_root = test_settings.ISAACLAB_PATH
+    ci_marker = os.getenv("CI_MARKER", "")
+    isaacsim_ci = os.getenv("ISAACSIM_CI_SHORT") == "true"
     test_node_ids_by_file = _collect_test_node_ids_by_file(workspace_root)
+    queue = os.getenv("ISAACLAB_TEST_QUEUE")
+    queue_dir = Path(queue) if queue else None
 
-    # Parse include files list (comma-separated paths)
-    include_files = set()
-    if include_files_str:
-        for f in include_files_str.split(","):
-            f = f.strip()
-            if f:
-                include_files.add(os.path.basename(f))
-    include_files.update(os.path.basename(path) for path in test_node_ids_by_file)
+    if queue_dir:
+        # The host discovered exact paths before launching any shard.
+        test_files = sorted(name.replace("__", "/") for name in os.listdir(queue_dir / "queue"))
+    else:
+        options = getattr(session.config, "option", None)
+        filter_pattern = os.getenv("TEST_FILTER_PATTERN") or getattr(options, "filter_pattern", "")
+        exclude_pattern = os.getenv("TEST_EXCLUDE_PATTERN") or getattr(options, "exclude_pattern", "")
+        include_files = {
+            os.path.basename(f.strip()) for f in os.getenv("TEST_INCLUDE_FILES", "").split(",") if f.strip()
+        }
+        include_files.update(os.path.basename(path) for path in test_node_ids_by_file)
+        source_dirs = [os.path.join(workspace_root, name) for name in ("scripts", "source")]
+        test_files = _collect_test_files(source_dirs, filter_pattern, exclude_pattern, include_files)
 
-    # Also try to get from pytest config
-    if hasattr(session.config, "option") and hasattr(session.config.option, "filter_pattern"):
-        filter_pattern = filter_pattern or getattr(session.config.option, "filter_pattern", "")
-    if hasattr(session.config, "option") and hasattr(session.config.option, "exclude_pattern"):
-        exclude_pattern = exclude_pattern or getattr(session.config.option, "exclude_pattern", "")
-
-    logger.debug("=" * 50)
-    logger.debug("CONFTEST.PY DEBUG INFO")
-    logger.debug("=" * 50)
-    logger.debug(f"Filter pattern: '{filter_pattern}'")
-    logger.debug(f"Exclude pattern: '{exclude_pattern}'")
-    logger.debug(f"Include files: {include_files if include_files else 'none'}")
-    logger.debug(f"Test node IDs: {sum(len(node_ids) for node_ids in test_node_ids_by_file.values())}")
-    logger.debug(f"TEST_FILTER_PATTERN env var: '{os.environ.get('TEST_FILTER_PATTERN', 'NOT_SET')}'")
-    logger.debug(f"TEST_EXCLUDE_PATTERN env var: '{os.environ.get('TEST_EXCLUDE_PATTERN', 'NOT_SET')}'")
-    logger.debug(f"TEST_INCLUDE_FILES env var: '{os.environ.get('TEST_INCLUDE_FILES', 'NOT_SET')}'")
-    logger.debug(f"TEST_NODE_IDS env var: '{'SET' if os.environ.get('TEST_NODE_IDS') else 'NOT_SET'}'")
-    logger.debug(f"TEST_NODE_IDS_FILE env var: '{os.environ.get('TEST_NODE_IDS_FILE', 'NOT_SET')}'")
-    logger.debug(f"TEST_NODE_IDS_KEY env var: '{os.environ.get('TEST_NODE_IDS_KEY', 'NOT_SET')}'")
-    logger.debug("=" * 50)
-
-    # Get all test files in the source directories
-    test_files = _collect_test_files(
-        source_dirs,
-        filter_pattern,
-        exclude_pattern,
-        include_files,
-    )
-
-    if isaacsim_ci:
-        new_test_files = []
-        for test_file in test_files:
-            with open(test_file) as f:
-                if "@pytest.mark.isaacsim_ci" in f.read():
-                    new_test_files.append(test_file)
-        test_files = new_test_files
-
-    if ci_marker:
-        # Match both `@pytest.mark.<marker>` (per-function) and
-        # `pytestmark = pytest.mark.<marker>` / `pytestmark = [..., pytest.mark.<marker>, ...]`
-        # (module-level) by looking for the common `pytest.mark.<marker>` substring.
-        marker_token = f"pytest.mark.{ci_marker}"
-        new_test_files = []
-        for test_file in test_files:
-            try:
-                with open(test_file) as f:
-                    if marker_token in f.read():
-                        new_test_files.append(test_file)
-            except OSError as exc:
-                raise RuntimeError(
-                    f"ci_marker post-scan could not read {test_file}; refusing to"
-                    f" silently drop a potentially marker-tagged file"
-                ) from exc
-        test_files = new_test_files
+        # Isaac Sim's external CI requires the decorator. CI_MARKER also accepts module-level marks.
+        markers = []
+        if isaacsim_ci:
+            markers.append("@pytest.mark.isaacsim_ci")
+        if ci_marker:
+            markers.append(f"pytest.mark.{ci_marker}")
+        if markers:
+            selected = []
+            for path in test_files:
+                source = Path(path).read_text(encoding="utf-8")
+                if all(marker in source for marker in markers):
+                    selected.append(path)
+            test_files = selected
 
     if test_node_ids_by_file:
         configured_files = set(test_node_ids_by_file)
@@ -1377,7 +1233,7 @@ def pytest_sessionstart(session):
         if missing_files:
             pytest.exit(f"Configured test node ID files were not collected: {missing_files}", returncode=1)
 
-    if not test_files:
+    if not test_files and not queue_dir:
         if filter_pattern:
             logger.info(f"No test files found matching filter pattern '{filter_pattern}' — nothing to run.")
             _write_report([])
@@ -1385,6 +1241,8 @@ def pytest_sessionstart(session):
         logger.warning("No test files found in source directory")
         pytest.exit("No test files found", returncode=1)
 
+    # Prioritize after partitioning so a scheduling hint cannot change shard membership.
+    test_files.sort(key=lambda path: os.path.basename(path) not in test_settings.LONG_RUNNING_TESTS)
     logger.info(f"Found {len(test_files)} test files after filtering")
     for test_file in test_files:
         node_ids = test_node_ids_by_file.get(os.path.normpath(test_file), []) if test_node_ids_by_file else []
@@ -1397,12 +1255,13 @@ def pytest_sessionstart(session):
     effective_marker = ci_marker or ("isaacsim_ci" if isaacsim_ci else "")
     started = time.monotonic()
     failed_tests, test_status, xml_reports = run_individual_tests(
-        test_files, workspace_root, effective_marker, test_node_ids_by_file
+        test_files, workspace_root, effective_marker, test_node_ids_by_file, queue_dir
     )
 
     total_wall = time.monotonic() - started
     logger.info(f"Failed tests: {failed_tests}")
-    _write_report(xml_reports)
+    if not queue_dir:  # The multi-GPU host aggregates the per-file reports across all shards.
+        _write_report(xml_reports)
 
     # Work queue shards report only files they claimed.
     counts = Counter(status["result"] for status in test_status.values())

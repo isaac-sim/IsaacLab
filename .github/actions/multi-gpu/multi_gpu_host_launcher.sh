@@ -6,7 +6,6 @@
 # Invoked by .github/workflows/test-multi-gpu-pytest.yaml's "Run shards in
 # parallel" step. Reads from the environment (set by that step):
 #   IMAGE_TAG      — per-commit CI image to ``docker run``
-#   INCLUDE_FILES  — comma-sep test basenames (conftest include filter)
 #   PATHS          — comma-sep relative test paths (seed the work queue)
 #   TEST_JOBS      — test files each shard runs at once (tools/conftest.py); empty = serial
 #   WARP_CACHE_HOST_DIR — restored Warp kernel cache shared by every shard; empty = none
@@ -104,7 +103,6 @@ docker run --rm --gpus all --network=host \
   -e PYTHONUNBUFFERED=1 \
   -e PYTHONIOENCODING=utf-8 \
   -e ISAACLAB_TEST_QUEUE=/mgpu \
-  -e TEST_INCLUDE_FILES="$INCLUDE_FILES" \
   -e TEST_JOBS="${TEST_JOBS:-}" \
   -e HOME=/tmp/mgpu-base-home \
   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase \

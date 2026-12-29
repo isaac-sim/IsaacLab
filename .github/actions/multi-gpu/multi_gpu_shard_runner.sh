@@ -15,7 +15,6 @@
 #   -e HOME=/tmp/mgpu-base-home        (writable tmpfs for pip --user)
 #   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase   (shared site-packages across shards)
 #   -e ISAACLAB_TEST_QUEUE=/mgpu       (conftest queue root)
-#   -e TEST_INCLUDE_FILES="<comma-sep basenames>"
 #   -e CUDA_VISIBLE_DEVICES="<MIG-UUID,...>"  (MIG hosts only; discrete = --gpus all)
 #
 # Behavior:
