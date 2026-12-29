@@ -670,6 +670,7 @@ class DataGenerator:
 
         # some eef-specific state variables used during generation
         current_eef_selected_src_demo_indices = {}
+        shared_src_demo_indices: dict[int, int] = {}  # source demo that the eefs share for each subtask index
         current_eef_subtask_trajectories: dict[str, list[Waypoint]] = {}
         current_eef_subtask_indices = {}
         next_eef_subtask_indices_after_motion = {}
@@ -714,13 +715,27 @@ class DataGenerator:
                         # to resume the actual subtask trajectory.
                         if next_eef_subtask_indices_after_motion[eef_name] is None:
                             # This is the beginning of a new subtask, so generate a new trajectory accordingly
+                            subtask_ind = current_eef_subtask_indices[eef_name]
+                            if (
+                                self.env_cfg.datagen_config.generation_select_src_per_subtask
+                                and not self.env_cfg.datagen_config.generation_select_src_per_arm
+                            ):
+                                # Drop the previous subtask's source demo. The first eef to reach a subtask index
+                                # selects a new one and the others reuse it, unless a coordination constraint
+                                # dictates the demo.
+                                current_eef_selected_src_demo_indices[eef_name] = shared_src_demo_indices.get(
+                                    subtask_ind
+                                )
                             eef_subtask_trajectory = self.generate_eef_subtask_trajectory(
                                 env_id,
                                 eef_name,
-                                current_eef_subtask_indices[eef_name],
+                                subtask_ind,
                                 randomized_subtask_boundaries,
                                 runtime_subtask_constraints_dict,
                                 current_eef_selected_src_demo_indices,  # updated in the method
+                            )
+                            shared_src_demo_indices.setdefault(
+                                subtask_ind, current_eef_selected_src_demo_indices[eef_name]
                             )
                             # With skillgen, use a motion planner to transition between subtasks.
                             if self.env_cfg.datagen_config.use_skillgen:
