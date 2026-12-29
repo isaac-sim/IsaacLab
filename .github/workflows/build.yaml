@@ -414,9 +414,6 @@ jobs:
         container-name: isaac-lab-standalone-demos-non-kit-test
         omni-github-test-type: standalone-demo
 
-  # Share runner/image startup across the short package suites. Keep per-file
-  # process isolation and a single worker budget within each combined job.
-  # RL stays separate because it installs extra dependencies the other suites do not need.
   test-isaaclab-visualizers:
     permissions:
       contents: read
@@ -437,6 +434,7 @@ jobs:
         ovrtx-shader-cache: restore
         container-name: isaac-lab-visualizers-test
 
+  # Share one image pull and worker budget across small suites. Each file still runs in its own process.
   test-isaaclab-assets:
     permissions:
       contents: read

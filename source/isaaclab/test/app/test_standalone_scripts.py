@@ -47,6 +47,8 @@ SPECS = discover_specs()
 SCOPE = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_SCOPE", "all")
 SELECTED_SPECS = select_script_scope(SPECS, SCOPE)
 CASES = build_cases(SELECTED_SPECS)
+# Start the long scene builds while other workers run the shorter launches.
+CASES.sort(key=lambda case: case.spec.path.name not in ("zoo.py", "rizon_sharpa_teapot.py"))
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
