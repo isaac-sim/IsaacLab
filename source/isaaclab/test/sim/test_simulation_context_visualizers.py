@@ -22,7 +22,7 @@ from isaaclab_visualizers.newton.newton_visualizer_cfg import (
 from isaaclab_visualizers.rerun.rerun_visualizer_cfg import RerunBackendCfg
 from isaaclab_visualizers.viser.viser_visualizer_cfg import ViserBackendCfg
 
-from isaaclab.app import SimulationLauncher, launch_simulation, validate_launch
+from isaaclab.app import launch_simulation, validate_launch
 from isaaclab.cloner import ReplicateContext
 from isaaclab.markers.vis_marker_registry import VisMarkerRegistry
 from isaaclab.physics import PhysicsCfg
@@ -377,6 +377,9 @@ class _DummyViserSceneDataProvider:
     def get_interactive_scene(self):
         return None
 
+    def get_camera_sensors(self) -> dict[str, SimpleNamespace]:
+        return {}
+
     def get_transforms(self, output, **kwargs):
         output.transforms = wp.zeros(1, dtype=wp.transform, device="cpu")
         return True
@@ -469,6 +472,28 @@ def test_viser_visualizer_reads_sdp_and_rebinds_native_resource(
     assert viewer.calls[-2] == ("log_state", replacement.state_0)
 
 
+def test_viser_camera_panel_starts_on_visible_env_and_rereads_image(monkeypatch, web_backend):
+    pixels = wp.zeros((4, 2, 2, 3), dtype=wp.uint8, device="cpu")
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Camera", data_types=["rgb"]),
+        num_instances=4,
+        data=SimpleNamespace(output={"rgb": SimpleNamespace(warp=pixels)}),
+    )
+    monkeypatch.setattr(_DummyViserSceneDataProvider, "get_camera_sensors", lambda self: {"camera": camera})
+    monkeypatch.setattr(viser_visualizer, "_CAMERA_PANEL_PERIOD", 0.0)
+    viewer = MagicMock(_selected_image_name="camera", _share_url=None)
+    monkeypatch.setattr(viser_visualizer, "NewtonViewerViser", Mock(return_value=viewer))
+    web_backend.get_physics_step_count = lambda: 0
+
+    visualizer = viser_visualizer.ViserVisualizer(VisualizerCfg(visible_env_indices=[2, 3], backend=ViserBackendCfg()))
+    visualizer.initialize(web_backend, cameras=[])
+    assert viewer._server.gui.add_slider.call_args.kwargs["initial_value"] == 2
+    for value in (20, 30):  # new pixels at the same physics step
+        pixels[2].fill_(value)
+        visualizer.step(0.25)
+        assert (viewer.log_image.call_args.args[1] == value).all()
+
+
 @pytest.mark.parametrize(
     ("cfg_max_visible_envs", "expected_visible"),
     [
@@ -550,7 +575,7 @@ def test_visualizer_construction_precedes_initialization_and_happens_once(monkey
     monkeypatch.setitem(REQUIRES_STAGE_AND_MODEL, "stage_only", (True, False))
     cfg = VisualizerCfg(backend=VisualizerBackendCfg(visualizer_type="stage_only", class_type=_FakeVisualizer))
     cfg.backend.class_type = lambda actual: seen.append(actual) or _FakeVisualizer(actual)
-    physics_cfg = context_module.PhysicsCfg(class_type=Mock())
+    physics_cfg = PhysicsCfg(class_type=Mock())
     monkeypatch.setattr(context_module, "SceneDataProvider", lambda backend: _FakeProvider())
     monkeypatch.setattr(SimulationContext, "_init_usd_physics_scene", lambda self: None)
     monkeypatch.setattr(SimulationContext, "_instance", None)
@@ -690,10 +715,7 @@ def test_visualization_dt_uses_first_positive_override_or_configured_interval():
 
 
 @pytest.mark.parametrize("backend", [[], RerunBackendCfg(), [RerunBackendCfg(), ViserBackendCfg()]])
-def test_common_visualizer_settings_survive_backend_selection(monkeypatch, backend):
-    import isaaclab_ov.app as ov_app
-
-    monkeypatch.setattr(ov_app, "OvrtxLauncher", SimulationLauncher)
+def test_common_visualizer_settings_survive_backend_selection(backend):
     common = VisualizerCfg(
         max_visible_envs=16,
         background_color=(0.1, 0.2, 0.3),
@@ -793,7 +815,7 @@ def test_explicit_type_matches_existing_cfg():
         assert existing_cfg.background_color == (0.4, 0.5, 0.6)
 
     sim_cfg.visualizer_cfgs = []
-    validate_launch(sim_cfg, {"visualizer": ["newton"]})
+    sim_cfg, *_ = validate_launch(sim_cfg, {"visualizer": ["newton"]})
     assert len(sim_cfg.visualizer_cfgs) == 1
     assert isinstance(sim_cfg.visualizer_cfgs[0].backend, NewtonGLBackendCfg)
 

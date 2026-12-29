@@ -13,6 +13,8 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
+Demos run without a window by default. Pass ``--viz newton`` to open the Newton viewer.
+
 .. note::
 
    The bundled Sharpa coffee and RJ45 demos have been removed. The robot
@@ -74,8 +76,8 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
                data-demo-physics="newton_mjwarp"
-               data-demo-visualizers="newton,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
+               data-demo-visualizers="newton"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton"
                data-demo-extras="ovrtx"
                data-demo-description="Select H1 robots and control a trained rough-terrain policy with the keyboard and follow camera.">
          <img src="../../_static/demos/h1_locomotion.jpg" alt="H1 locomotion in Isaac Lab" loading="lazy">
@@ -181,8 +183,8 @@ View the static MicroDuck Warehouse through selectable renderers and saved camer
 
 .. code-block:: bash
 
-   uv run --extra ovrtx isaaclab demo microduck-warehouse
-   uv run isaaclab demo microduck-warehouse renderer=newton_warp presets=aisle,depth
+   uv run --extra ovrtx isaaclab demo microduck-warehouse --viz newton
+   uv run isaaclab demo microduck-warehouse --viz newton renderer=newton_warp presets=aisle,depth
 
 Use ``presets=aisle`` for the alternate camera and output presets such as ``depth`` or ``normals``.
 
@@ -193,7 +195,7 @@ SONIC on gravel and sand
 ------------------------
 
 The SONIC demo runs a G1 robot over gravel and sand with Newton MJWarp and MPM.
-It requires an NVIDIA GPU and records with Newton RTX by default.
+It requires an NVIDIA GPU. Use ``--video`` to record the run.
 
 From the repository root, install the simulator, recording dependencies, and the
 additional packages used to download and run the released ONNX models:
@@ -207,21 +209,20 @@ The demo downloads the planner and tracker from
 `nvidia/GEAR-SONIC <https://huggingface.co/nvidia/GEAR-SONIC>`_ at a pinned revision.
 The robot USD is downloaded from the public Isaac asset server.
 
-Run it:
+To record without opening a window:
 
 .. code-block:: bash
 
    uv run --extra ov --extra video isaaclab demo sonic \
-     --physics newton_mjwarp --output logs/sonic_newton
+     --video --output logs/sonic_newton
 
-Without ``--viz``, Newton records its viewport offscreen and opens no simulation window. The command above saves
+The command saves
 ``sonic_0000.mp4`` in the selected output directory (``logs/sonic`` when ``--output`` is omitted).
 The terminal reports simulation progress. Recording advances
 in simulation time, so the full MPM scene can take substantially longer than the video
 duration. Pass ``--seconds`` to change the simulation duration.
 
-With Newton physics, pass ``--viz newton_rtx`` to choose an interactive RTX visualizer instead.
-With an explicit ``--viz`` selection, recording is opt-in via ``--video``.
+Add ``--viz newton_rtx`` to watch the recording in an RTX window.
 
 Append ``env.sim.device=cuda:1`` to select a different CUDA device for physics and SONIC
 inference.

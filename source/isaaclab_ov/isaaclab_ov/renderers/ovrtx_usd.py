@@ -7,23 +7,73 @@
 
 from __future__ import annotations
 
-import logging
+import math
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from pxr import Sdf, Usd
+import warp as wp
 
-from isaaclab.renderers.rtx_renderer_cfg import RTX_MINIMAL_MODE_ATTR, RTX_RENDER_MODE_ATTR, resolve_rtx_render_mode
+from pxr import Gf, Sdf, Usd, UsdGeom
 
-from .ovrtx_renderer_cfg import RtxRenderMode
+from .ovrtx_renderer_cfg import (
+    RTX_ATTRIBUTES,
+    RtxRenderMode,
+    decode_render_settings,
+    resolve_rtx_render_mode,
+)
 
 if TYPE_CHECKING:
     from isaaclab.renderers.sensor_render_spec import SensorRenderSpec
 
     from .ovrtx_renderer import OVRTXCameraRenderData, OVRTXRenderProduct
 
-logger = logging.getLogger(__name__)
+
+def environment_sensor_paths(
+    env_paths: Sequence[str], prim_paths: list[str], count: int, *, environment_order: bool = False
+) -> tuple[list[str], list[str]]:
+    """Expand a cloned sensor to one prim per environment and return its partition tokens.
+
+    Native cloning may leave only the source prim in USD. The suffix below its environment
+    root is applied to every path in the clone plan. A shorter list is completed that way.
+    ``environment_order`` also replaces a complete list with the clone-plan order when it
+    names the same prims, so tile ``i`` is environment ``i``. Otherwise a complete list keeps
+    its supplied order. Paths outside a cloned environment are unchanged and have no tokens.
+    """
+    env_partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(env_paths)}
+    source_root = next((root for root in Sdf.Path(prim_paths[0]).GetPrefixes() if root in env_partitions), None)
+    if source_root is None:
+        return prim_paths, []
+    suffix = prim_paths[0][len(str(source_root)) :]
+    ordered = [path + suffix for path in env_paths]
+    if len(prim_paths) < count or (environment_order and set(ordered) == set(prim_paths)):
+        prim_paths = ordered
+    partitions = [
+        next(env_partitions[root] for root in Sdf.Path(path).GetPrefixes() if root in env_partitions)
+        for path in prim_paths
+    ]
+    return prim_paths, partitions
+
+
+def object_scales(stage: Usd.Stage, copies, object_paths: Sequence[str], device: str) -> wp.array | None:
+    """Restore authored scales for world poses of original objects and their native copies."""
+    # SDP poses omit scale. Include native copies that do not exist on the authored USD stage.
+    scales_by_path = {}
+    xform_cache = UsdGeom.XformCache()
+    for root, targets in copies:
+        for prim in Usd.PrimRange(stage.GetPrimAtPath(root)):
+            if not prim.IsA(UsdGeom.Xformable):
+                continue
+            scale = tuple(map(float, Gf.Transform(xform_cache.GetLocalToWorldTransform(prim)).GetScale()))
+            if not all(math.isclose(axis, 1.0, rel_tol=1e-6, abs_tol=1e-6) for axis in scale):
+                path = str(prim.GetPath())
+                scales_by_path[path] = scale
+                scales_by_path.update((target + path[len(root) :], scale) for target in targets)
+    # No override lets renderers share SDP's publication instead of multiplying by ones.
+    if any(path in scales_by_path for path in object_paths):
+        scales = [scales_by_path.get(path, (1.0, 1.0, 1.0)) for path in object_paths]
+        return wp.array(scales, dtype=wp.vec3f, device=device)
+    return None
 
 
 # Maps camera data types to (prim name, source name). Shared sources use one config.
@@ -124,7 +174,7 @@ def build_render_product_as_string(
     spec: SensorRenderSpec,
     render_data: OVRTXCameraRenderData,
     *,
-    device_id: int,
+    device_id: int | None,
     enable_shadows: bool = False,
 ) -> str:
     """Build a complete render product USD layer as a string.
@@ -137,8 +187,7 @@ def build_render_product_as_string(
     Args:
         spec: Camera configuration, environment count, and camera paths.
         render_data: Camera's render scope and render products.
-        device_id: CUDA device index the render product is pinned to, so its render var buffers are
-            allocated on the same device as the Warp kernels that read them.
+        device_id: CUDA device for the product buffers. Leave unset for native GPU selection.
         enable_shadows: Whether lights cast shadows in Minimal mode. Defaults to False.
 
     Returns:
@@ -146,7 +195,8 @@ def build_render_product_as_string(
     """
     data_types = list(spec.cfg.data_types)
     render_var_configs = get_render_var_configs(data_types, render_data.render_scope_name)
-    render_mode, minimal_mode = resolve_rtx_render_mode(spec.cfg.render_settings, data_types)
+    settings = decode_render_settings(spec.cfg.render_settings)
+    render_mode, minimal_mode = resolve_rtx_render_mode(settings, data_types)
 
     background_color = spec.cfg.background_color
     if background_color is None:
@@ -187,6 +237,8 @@ def build_render_product_as_string(
         for _, name, source in render_var_configs
     )
 
+    device_attr = f"uint[] deviceIds = [{device_id}]" if device_id is not None else ""
+
     def product_block(product: OVRTXRenderProduct) -> str:
         tiled_width = product.num_cols * render_data.width
         tiled_height = product.num_rows * render_data.height
@@ -194,7 +246,7 @@ def build_render_product_as_string(
         prepend apiSchemas = ["OmniRtxSettingsCommonAdvancedAPI_1"]
     ) {{
         rel camera = [<{render_data.products[0].camera_paths[0]}>]
-        uint[] deviceIds = [{device_id}]
+        {device_attr}
         {bg_type_line}
         {render_mode_block}
         token[] omni:rtx:waitForEvents = ["AllLoadingFinished", "OnlyOnFirstRequest"]
@@ -217,15 +269,17 @@ def Scope "{render_data.render_scope_name}"
     }}
 }}
 '''
-    if not spec.cfg.render_settings:
+    attributes = dict(settings.attributes)
+    for name, (field, usd_type) in RTX_ATTRIBUTES.items():
+        if field not in ("render_mode", "shading_mode") and (value := getattr(settings, field)) is not None:
+            attributes[name] = (usd_type, value)
+    if not attributes:
         return layer
     stage = Usd.Stage.CreateInMemory()
     stage.GetRootLayer().ImportFromString(layer)
     for product in render_data.products:
         prim = stage.GetPrimAtPath(product.path)
-        for name, (type_name, value) in spec.cfg.render_settings.items():
-            if name in (RTX_RENDER_MODE_ATTR, RTX_MINIMAL_MODE_ATTR):
-                continue
+        for name, (type_name, value) in attributes.items():
             prim.CreateAttribute(name, getattr(Sdf.ValueTypeNames, type_name)).Set(value)
     return stage.GetRootLayer().ExportToString()
 
