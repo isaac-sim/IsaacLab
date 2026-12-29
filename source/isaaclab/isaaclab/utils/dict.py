@@ -22,8 +22,8 @@ Dictionary <-> Class operations.
 """
 
 
-_PLAIN_VALUES = (str, int, float, bool, bytes, type(None))
-_ARRAY_TYPES = tuple(TENSOR_TYPES.values())
+PLAIN_VALUES = (str, int, float, bool, bytes, type(None))
+ARRAY_TYPES = tuple(TENSOR_TYPES.values())
 
 
 def _is_sequence(value: Any) -> bool:
@@ -50,13 +50,13 @@ def class_to_dict(obj: object) -> dict[Any, Any]:
     """
 
     def encode(value):
-        if type(value) in _PLAIN_VALUES:
+        if type(value) in PLAIN_VALUES:
             return value
         if isinstance(value, ResolvableString):
             return str(value)
         if isinstance(value, Enum):
             return value.value
-        if isinstance(value, _ARRAY_TYPES):
+        if isinstance(value, ARRAY_TYPES):
             return value
         if _is_sequence(value):
             return type(value)([encode(item) for item in value])
@@ -119,7 +119,7 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
 
 def _update_member(current: Any, value: Any, path: str) -> Any:
     """Merge mappings into their destinations and replace leaf values."""
-    if type(value) in _PLAIN_VALUES and type(current) in _PLAIN_VALUES:
+    if type(value) in PLAIN_VALUES and type(current) in PLAIN_VALUES:
         return value
     if isinstance(value, Mapping):
         if current is None:

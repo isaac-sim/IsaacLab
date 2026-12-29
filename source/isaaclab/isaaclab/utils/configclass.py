@@ -19,7 +19,7 @@ from typing import Any, ClassVar, TypeVar, dataclass_transform
 
 import warp as wp
 
-from .dict import _PLAIN_VALUES, to_dict, update_from_dict
+from .dict import PLAIN_VALUES, to_dict, update_from_dict
 from .string import ResolvableString
 
 _ConfigT = TypeVar("_ConfigT")
@@ -173,7 +173,7 @@ def clone(cfg: _ConfigT) -> _ConfigT:
     return dataclasses.replace(cfg)
 
 
-_SCALAR_VALUES = (*_PLAIN_VALUES, ResolvableString)
+_SCALAR_VALUES = (*PLAIN_VALUES, ResolvableString)
 _SCALARS = (*_SCALAR_VALUES, type(MISSING))
 
 
