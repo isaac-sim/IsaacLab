@@ -165,7 +165,17 @@ RUN if command -v git-lfs; then echo "git-lfs must not ship in this image" >&2; 
 
 COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder /usr/local/bin/uvx /usr/local/bin/uvx
-COPY --from=builder --chown=isaaclab:isaaclab ${VENV_PATH_ARG} ${VENV_PATH_ARG}
+# Let Docker fetch the CUDA libraries, PyTorch stack and remaining environment concurrently.
+COPY --from=builder --chown=isaaclab:isaaclab --parents \
+    ${VENV_PATH_ARG}/./lib/python*/site-packages/nvidia ${VENV_PATH_ARG}/
+COPY --from=builder --chown=isaaclab:isaaclab --parents \
+    ${VENV_PATH_ARG}/./lib/python*/site-packages/torch \
+    ${VENV_PATH_ARG}/./lib/python*/site-packages/triton ${VENV_PATH_ARG}/
+COPY --from=builder --chown=isaaclab:isaaclab \
+    --exclude=lib/python*/site-packages/nvidia \
+    --exclude=lib/python*/site-packages/torch \
+    --exclude=lib/python*/site-packages/triton \
+    ${VENV_PATH_ARG} ${VENV_PATH_ARG}
 COPY --from=builder --chown=isaaclab:isaaclab ${ISAACLAB_PATH} ${ISAACLAB_PATH}
 
 # A fresh named volume inherits ownership from the image directory at its mount
