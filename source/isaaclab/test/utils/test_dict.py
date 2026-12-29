@@ -171,9 +171,13 @@ def test_enums_round_trip_as_values():
     dict_utils.update_class_from_dict(cfg, data)
     assert cfg.flavor is _Flavor.VANILLA
     assert cfg.level is _Level.LOW
-    # the flat-iterable path replaces containers wholesale, so it has to rebuild the members itself
     assert cfg.scoops == [_Flavors.CHOCOLATE] and cfg.scoops[0] is _Flavors.CHOCOLATE
     assert cfg.cone == (_Flavors.STRAWBERRY,) and cfg.cone[0] is _Flavors.STRAWBERRY
+
+    order = {"items": [_Flavors.CHOCOLATE, 1]}
+    dict_utils.update_class_from_dict(order, {"items": ["strawberry", 2]})
+    flavor, count = order["items"]
+    assert flavor is _Flavors.STRAWBERRY and count == 2
 
 
 def test_update_class_from_dict_rebuilds_frozen_dataclasses():
@@ -182,31 +186,35 @@ def test_update_class_from_dict_rebuilds_frozen_dataclasses():
     @dataclass
     class Label:
         name: str = "original"
+        metadata: dict | None = None
 
     @dataclass(frozen=True)
     class Descriptor:
         label: Label
         scale: float = 2.0
 
-    original = Descriptor(Label())
+    original = Descriptor(Label(metadata={}))
     cfg = SimpleNamespace(direct=original, items=[original], pair=(original,))
     dict_utils.update_class_from_dict(
         cfg, {"direct": {"label": {"name": "updated"}}, "items": [{"scale": 3.0}], "pair": [{"scale": 4.0}]}
     )
 
-    assert cfg.direct == Descriptor(Label("updated"))
-    assert cfg.items == [Descriptor(Label(), 3.0)]
-    assert cfg.pair == (Descriptor(Label(), 4.0),)
-    assert original == Descriptor(Label())
+    assert cfg.direct.label.name == "updated"
+    assert cfg.direct.label.metadata is original.label.metadata
+    assert cfg.items == [Descriptor(original.label, 3.0)]
+    assert cfg.pair == (Descriptor(original.label, 4.0),)
+    assert original == Descriptor(Label(metadata={}))
 
 
 def test_update_class_from_dict_consumes_iterators_once():
     """Iterator values are replaced or merged in full, not drained by the mapping check."""
     nested = {"gain": 1}
-    cfg = {"flat": [1, 2], "merged": [nested, "old"]}
+    original = [1, 2, 3]
+    cfg = {"flat": original, "merged": [nested, "old"]}
     dict_utils.update_class_from_dict(cfg, {"flat": iter([3, 4, 5]), "merged": iter([{"gain": 3}, "new"])})
 
     assert cfg["flat"] == [3, 4, 5]
+    assert original == [1, 2, 3]
     assert cfg["merged"] == [{"gain": 3}, "new"]
     assert cfg["merged"][0] is nested
 

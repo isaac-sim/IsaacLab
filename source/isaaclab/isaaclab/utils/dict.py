@@ -101,66 +101,76 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
             or an enum value is invalid.
         KeyError: When dictionary has a key that does not exist in the default config type.
     """
+    _update_fields(obj, data, _ns, target=obj)
+
+
+def _update_fields(obj: Any, data: Mapping, path: str, *, target: Any) -> None:
+    """Read field types from obj and write changes to the original, a shallow copy or frozen constructor arguments."""
+    if obj is None:
+        raise ValueError(f"[Config]: No destination for mapping at {path}.")
+    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
+        if data["_type"] != callable_to_string(type(obj)):
+            raise ValueError(f"[Config]: Incorrect _type at {path} for {type(obj).__name__}.")
+        data = {k: v for k, v in data.items() if k != "_type"}
+
     mapping = isinstance(obj, dict)
     for key, value in data.items():
-        path = f"{_ns}/{key}"
+        field_path = f"{path}/{key}"
         present = key in obj if mapping else isinstance(key, str) and hasattr(obj, key)
         if not present:
-            raise KeyError(f"[Config]: Key not found under namespace: {path}.")
+            raise KeyError(f"[Config]: Key not found under namespace: {field_path}.")
         current = obj[key] if mapping else getattr(obj, key)
-        updated = _update_member(current, value, path)
+        updated = _update_member(current, value, field_path, inplace=target is obj)
         if updated is current:
             continue
-        if mapping:
-            obj[key] = updated
+        if isinstance(target, dict):
+            target[key] = updated
         else:
-            setattr(obj, key, updated)
+            setattr(target, key, updated)
 
 
-def _update_member(current: Any, value: Any, path: str) -> Any:
-    """Merge mappings into their destinations and replace leaf values."""
+def _update_member(current: Any, value: Any, path: str, *, inplace: bool) -> Any:
+    """Decode a value against its destination, using the same rules at every depth."""
     if type(value) in PLAIN_VALUES and type(current) in PLAIN_VALUES:
         return value
     if isinstance(value, Mapping):
-        if current is None:
-            raise ValueError(f"[Config]: No destination for mapping at {path}.")
-        if "_type" in value and callable(current) and not hasattr(current, "__name__"):
-            if value["_type"] != callable_to_string(type(current)):
-                raise ValueError(f"[Config]: Incorrect _type at {path} for {type(current).__name__}.")
-            value = {k: v for k, v in value.items() if k != "_type"}
-        if dataclasses.is_dataclass(current) and not isinstance(current, type) and current.__dataclass_params__.frozen:
-            # Copy only the changed fields so a nested update cannot mutate the original.
-            fields = {f.name for f in dataclasses.fields(current) if f.init}
-            changes = copy.deepcopy({k: getattr(current, k) for k in value if k in fields})
-            update_class_from_dict(changes, value, path)
+        params = getattr(type(current), "__dataclass_params__", None)
+        if params and params.frozen:
+            changes = {}
+            _update_fields(current, value, path, target=changes)
             return dataclasses.replace(current, **changes)
-        update_class_from_dict(current, value, path)
-        return current
+        target = current if inplace else copy.copy(current)
+        _update_fields(current, value, path, target=target)
+        return target
+
     if isinstance(value, Iterator):
         value = list(value)
     if _is_sequence(value):
-        sequence = _is_sequence(current)
-        aligned = sequence and len(current) == len(value)
-        if any(isinstance(v, Mapping) or _is_sequence(v) for v in value) or (aligned and any(map(callable, current))):
-            # Resized sequences can replace values, but have no corresponding objects to patch.
-            items = [_update_member(current[i] if aligned else None, v, f"{path}/{i}") for i, v in enumerate(value)]
-            if aligned and isinstance(current, list):
+        previous = current if _is_sequence(current) else ()
+        aligned = len(previous) == len(value)
+        # Only homogeneous enum sequences have a destination type for new positions.
+        default = None
+        if not aligned and previous and isinstance(previous[0], Enum):
+            if all(type(item) is type(previous[0]) for item in previous):
+                default = previous[0]
+
+        items = [
+            _update_member(previous[i] if aligned else default, item, f"{path}/{i}", inplace=inplace)
+            for i, item in enumerate(value)
+        ]
+        if inplace and aligned and isinstance(current, list):
+            # A structural patch keeps the container. A flat replacement must leave other references alone.
+            if any(isinstance(item, Mapping) or _is_sequence(item) for item in value):
                 current[:] = items
                 return current
-            return tuple(items) if type(current) is tuple else type(value)(items)
-        if sequence:
-            enum_types = {type(item) for item in current if isinstance(item, Enum)}
-            if len(enum_types) == 1:
-                enum_type = enum_types.pop()
-                value = [item if isinstance(item, Enum) else enum_type(item) for item in value]
-        return tuple(value) if type(current) is tuple else value
-    if callable(current):
-        if isinstance(value, str):
-            return value if isinstance(value, ResolvableString) else ResolvableString(value)
-        if not callable(value):
-            raise ValueError(f"[Config]: Expected callable or callable-string at {path}, got {type(value)}.")
+        return tuple(items) if type(current) is tuple else type(value)(items)
+
     if isinstance(current, Enum) and value is not None:
         return type(current)(value)
+    if callable(current) and not callable(value):
+        if not isinstance(value, str):
+            raise ValueError(f"[Config]: Expected callable or callable-string at {path}, got {type(value)}.")
+        return ResolvableString(value)
     return value
 
 
