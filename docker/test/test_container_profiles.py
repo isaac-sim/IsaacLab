@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from docker import container as container_cli
-from docker.utils import ContainerInterface, volume_mounts
+from docker.utils import ContainerInterface
 
 DOCKER_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = DOCKER_DIR.parent
@@ -218,19 +218,3 @@ def test_base_compose_service_has_no_isaac_sim_mounts():
     forbidden_sources = {"isaac-cache-kit", "isaac-data-kit", "isaac-carb-logs"}
     assert forbidden_sources.isdisjoint(mount.get("source") for mount in mounts)
     assert all("/kit/" not in mount["target"].lower() for mount in mounts)
-
-
-def test_base_volume_key_resolves_owned_image_paths(monkeypatch: pytest.MonkeyPatch):
-    """The explicit base volume key resolves the paths prepared by its Dockerfile."""
-    monkeypatch.setenv("DOCKER_ISAACLAB_PATH", "/workspace/isaaclab")
-    monkeypatch.setenv("DOCKER_USER_HOME", "/home/isaaclab")
-
-    targets = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml", "x-default-isaac-lab-volumes")
-
-    assert targets == [
-        "/home/isaaclab/.cache/uv",
-        "/home/isaaclab/.cache/warp",
-        "/workspace/isaaclab/docs/_build",
-        "/workspace/isaaclab/logs",
-        "/workspace/isaaclab/data_storage",
-    ]

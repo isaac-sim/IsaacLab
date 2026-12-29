@@ -3,20 +3,6 @@
 echo "(run_singularity.py): Called on compute node from current isaaclab directory $1 with container profile $2 and arguments ${@:3}"
 
 #==
-# Helper functions
-#==
-
-setup_directories() {
-    # Check and create the directory used as the container home, which holds all caches
-    dir="${CLUSTER_ISAAC_SIM_CACHE_DIR}/home"
-    if [ ! -d "$dir" ]; then
-        mkdir -p "$dir"
-        echo "Created directory: $dir"
-    fi
-}
-
-
-#==
 # Main
 #==
 
@@ -28,10 +14,10 @@ SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 source $SCRIPT_DIR/.env.cluster
 source $SCRIPT_DIR/../.env.base
 
-# make sure that all directories exists in cache directory
-setup_directories
-# copy all cache files
-cp -r $CLUSTER_ISAAC_SIM_CACHE_DIR $TMPDIR
+# make sure the container home, which holds all caches, exists and copy it to the compute node
+mkdir -p "$CLUSTER_ISAAC_SIM_CACHE_DIR/home"
+mkdir -p $TMPDIR/docker-isaac-sim
+cp -r $CLUSTER_ISAAC_SIM_CACHE_DIR/home $TMPDIR/docker-isaac-sim
 
 # make sure logs directory exists (in the permanent isaaclab directory)
 mkdir -p "$CLUSTER_ISAACLAB_DIR/logs"

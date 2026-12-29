@@ -48,8 +48,7 @@ class ContainerInterface:
                 Optional docker image and container name suffix.  Defaults to None, in which case, the docker name
                 suffix is set to the empty string. A hyphen is inserted in between the profile and the suffix if
                 the suffix is a nonempty string.  For example, if "base" is passed to profile, and "custom" is
-                passed to suffix, then the produced docker image and container will be named
-                ``isaac-lab-base-custom``.
+                passed to suffix, then the produced docker image and container will be named ``isaac-lab-base-custom``.
         """
         # set the context directory
         self.context_dir = context_dir

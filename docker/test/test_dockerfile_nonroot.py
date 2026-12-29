@@ -147,10 +147,13 @@ def test_compose_volume_targets_parse(monkeypatch):
 
     resolved = volume_mounts.resolved_targets(DOCKER_DIR / "docker-compose.yaml")
 
-    assert resolved, "no resolved targets"
-    assert all(p.startswith("/") and "$" not in p for p in resolved), resolved
-    assert "/home/isaaclab/.cache/warp" in resolved
-    assert "/workspace/isaaclab/logs" in resolved
+    assert resolved == [
+        "/home/isaaclab/.cache/uv",
+        "/home/isaaclab/.cache/warp",
+        "/workspace/isaaclab/docs/_build",
+        "/workspace/isaaclab/logs",
+        "/workspace/isaaclab/data_storage",
+    ]
 
 
 @pytest.mark.parametrize(("dockerfile_name", "volumes_key"), NONROOT_VOLUME_DOCKERFILES.items())
