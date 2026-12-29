@@ -23,6 +23,8 @@ NUM_DEMOS = 3
 NUM_SUBTASKS = 3
 # The right eef is two subtasks ahead before the left eef finishes its first one.
 SUBTASK_LENGTHS = {"left": 8, "right": 2}
+LEFT = ["cube_0", "cube_1", "cube_2"]
+RIGHT = ["cube_2", "cube_2", "cube_1"]
 
 
 def _replayed_demos(object_refs: dict[str, list[str]], per_subtask: bool, per_arm: bool) -> dict[str, list[int]]:
@@ -83,10 +85,6 @@ def _replayed_demos(object_refs: dict[str, list[str]], per_subtask: bool, per_ar
     with contextlib.closing(asyncio.new_event_loop()) as loop:
         loop.run_until_complete(DataGenerator(env, pool).generate(0, success_term, env_reset_queue=AsyncMock()))
     return replayed
-
-
-LEFT = ["cube_0", "cube_1", "cube_2"]
-RIGHT = ["cube_2", "cube_2", "cube_1"]
 
 
 @pytest.mark.parametrize(
