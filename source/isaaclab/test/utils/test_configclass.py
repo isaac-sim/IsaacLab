@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import subprocess
 import sys
@@ -20,7 +21,7 @@ import pytest
 import torch
 
 from isaaclab.utils import clone, configclass, instantiate, replace, to_dict, update_from_dict, validate
-from isaaclab.utils.configclass import ConfigGraph, walk_config
+from isaaclab.utils.configclass import ConfigGraph, config_items, walk_config
 from isaaclab.utils.io import dump_yaml, load_yaml
 from isaaclab.utils.string import ResolvableString
 
@@ -1249,6 +1250,27 @@ def test_validation_enters_objects_that_refer_to_themselves_once(monkeypatch):
         validate(cfg)
     assert "node.children.left[1]" in str(error.value)
     assert "node.children.right[1]" not in str(error.value)
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="Measures CPython allocation counts")
+def test_config_items_limits_retained_allocations_for_fresh_config_types():
+    """Traversing fresh non-mapping types should avoid per-type allocation growth."""
+    configs = [type(f"Config{index}", (), {})() for index in range(256)]
+    for cfg in configs:
+        vars(cfg)["value"] = 1
+
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        before = gc.get_count()[0]
+        total = sum(value for cfg in configs for _, value in config_items(cfg))
+        retained = gc.get_count()[0] - before
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+    assert total == len(configs)
+    assert retained < len(configs), f"Config traversal retained {retained} allocations for {len(configs)} types"
 
 
 def test_walk_config_traverses_registered_mapping_with_dynamic_items():
