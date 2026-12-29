@@ -59,6 +59,7 @@ def test_intrinsic_updates_preserve_shared_ray_storage(device):
     data.width, data.height = 16, 8
     data._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=device)
     data.camera_rays = None
+    data.near_clip = None
     renderer = NewtonWarpRenderer.__new__(NewtonWarpRenderer)
     renderer._camera_render_data = {"/Render/Camera": data}
     matrix = np.array([[20.0, 0, 8], [0, 20.0, 4], [0, 0, 1]], dtype=np.float32)
