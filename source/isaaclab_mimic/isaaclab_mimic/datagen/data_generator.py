@@ -122,10 +122,14 @@ def _add_uniform_noise_to_pose(
     Returns:
         The perturbed position of shape (3,) [m] and the perturbed 3x3 rotation matrix.
     """
-    pos_noise = PoseUtils.sample_uniform(-pos_noise_scale, pos_noise_scale, (3,), device=pos.device)
-    roll, pitch, yaw = PoseUtils.sample_uniform(-rot_noise_scale, rot_noise_scale, (3,), device=rot.device)
-    rot_noise = PoseUtils.matrix_from_quat(PoseUtils.quat_from_euler_xyz(roll, pitch, yaw))
-    return pos + pos_noise.to(pos.dtype), rot_noise.to(rot.dtype) @ rot
+    if pos_noise_scale != 0.0:
+        pos_noise = PoseUtils.sample_uniform(-pos_noise_scale, pos_noise_scale, (3,), device=pos.device)
+        pos = pos + pos_noise.to(pos.dtype)
+    if rot_noise_scale != 0.0:
+        roll, pitch, yaw = PoseUtils.sample_uniform(-rot_noise_scale, rot_noise_scale, (3,), device=rot.device)
+        rot_noise = PoseUtils.matrix_from_quat(PoseUtils.quat_from_euler_xyz(roll, pitch, yaw))
+        rot = rot_noise.to(rot.dtype) @ rot
+    return pos, rot
 
 
 def get_delta_pose_with_scheme(
@@ -169,7 +173,7 @@ def get_delta_pose_with_scheme(
         pos = delta_pose[:3, 3]
         rot = delta_pose[:3, :3]
         pos_new, rot_new = _add_uniform_noise_to_pose(pos, rot, pos_noise_scale, rot_noise_scale)
-        delta_pose = torch.eye(4, device=device)
+        delta_pose = torch.eye(4, device=device, dtype=delta_pose.dtype)
         delta_pose[:3, 3] = pos_new
         delta_pose[:3, :3] = rot_new
     return delta_pose
