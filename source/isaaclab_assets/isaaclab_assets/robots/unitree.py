@@ -1210,6 +1210,9 @@ DEPRECATED_CONFIGS = {
     "G1_29DOF_CFG": (G1_HIGH_PD_CFG, "G1_HIGH_PD_CFG"),
 }
 
+# Wildcard imports get every configuration, including those that ``__getattr__`` serves.
+__all__ = [name for name in globals() if "_CFG" in name] + ["G1_29DOF_CFG"]
+
 # Without the plain names, access goes through ``__getattr__``, which warns.
 del G1_CFG, G1_MINIMAL_CFG, G1_LEGACY_CFG, G1_LEGACY_MINIMAL_CFG
 
@@ -1219,9 +1222,6 @@ if TYPE_CHECKING:
     G1_LEGACY_CFG: ArticulationCfg
     G1_LEGACY_MINIMAL_CFG: ArticulationCfg
     G1_29DOF_CFG: ArticulationCfg
-
-# Preserve wildcard imports from this module during the deprecation window.
-__all__ = [name for name in globals() if not name.startswith("_")] + [*CHANGED_CONFIGS, *DEPRECATED_CONFIGS]
 
 
 def __getattr__(name: str) -> ArticulationCfg:
