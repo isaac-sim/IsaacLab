@@ -5,22 +5,15 @@
 
 name: 'OVRTX Shader Cache'
 description: >
-  Restores, reports on and publishes the NVIDIA driver PSO blobs (nv_shadercache)
-  that standalone OVRTX rendering tests would otherwise recompile from scratch on
-  every run. Requires a prior checkout.
-
-  A composite action cannot span the caller's test step, so the phases are
-  separate invocations selected by 'mode': 'restore' before the tests, then
-  either 'report' or 'save' after them. Every mode recomputes the keys from the
-  same key.sh, so the collection a job reads and the one it writes cannot drift.
-
-  The blobs are compiled by the pip-installed ovrtx wheel; the mount layout that
-  fills the cache directory lives in .github/actions/run-tests/run_tests.sh.
+  Restore OVRTX derived data once per job and seed private driver caches for
+  concurrent renderer processes. Only protected branch warmers publish caches.
+  Driver blobs accumulate across runs. The derived data snapshot is immutable
+  for each combination of platform, GPU, driver and OVRTX version.
 
 inputs:
   mode:
     description: >-
-      'restore' reads the newest compatible snapshot and never writes. 'report'
+      'restore' reads compatible caches and primes derived data on warmers. 'report'
       reports the size of the shared cache directory. 'save'
       reports the same way and writes the cache back as a new snapshot when new
       blobs were compiled; only the cache warmer uses it.
@@ -62,6 +55,26 @@ runs:
         path: ${{ steps.compute.outputs.host-dir }}
         key: ${{ steps.compute.outputs.key }}
         restore-keys: ${{ steps.compute.outputs.restore-keys }}
+
+    # The native cache is shared within the job. Keep it outside the driver
+    # snapshot copied by every renderer process. Never restore process locks.
+    - name: Restore OVRTX derived data
+      if: inputs.mode == 'restore' && inputs.publishes != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        key: derived-${{ steps.compute.outputs.collection }}
+        path: |
+          ${{ steps.compute.outputs.host-dir }}-native/*/DerivedDataCache
+          !${{ steps.compute.outputs.host-dir }}-native/*/DerivedDataCache/app_instance_lock*
+
+    - name: Seed OVRTX derived data
+      if: inputs.mode == 'restore' && inputs.publishes == 'true'
+      uses: actions/cache@v4
+      with:
+        key: derived-${{ steps.compute.outputs.collection }}
+        path: |
+          ${{ steps.compute.outputs.host-dir }}-native/*/DerivedDataCache
+          !${{ steps.compute.outputs.host-dir }}-native/*/DerivedDataCache/app_instance_lock*
 
     - name: Report restored OVRTX shader cache
       if: inputs.mode == 'restore'

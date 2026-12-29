@@ -13,6 +13,9 @@ mkdir -p -m 700 "$XDG_DATA_HOME/ovstorage/auth"
 if [ -n "${WARP_CACHE_PATH:-}" ]; then
   uv run --no-sync isaaclab -p tools/verify_warp_cache.py
 fi
+if [ -d /tmp/isaaclab-ovrtx-native ]; then
+  ln -s /tmp/isaaclab-ovrtx-native "$XDG_CACHE_HOME/ovrtx"
+fi
 if [ -n "${OVRTX_SHADER_CACHE_SEED:-}" ]; then
   test -n "$(find "$OVRTX_SHADER_CACHE_SEED" -type f -print -quit)"
 elif [ -n "${OVRTX_SHADER_CACHE_PATH:-}" ]; then
@@ -53,11 +56,7 @@ fi
 echo CPU_COUNT=$(nproc)
 grep MemTotal /proc/meminfo
 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits -l 5 >/tmp/gpu-samples &
-trap 'sed s/^/GPU_SAMPLE,/ /tmp/gpu-samples
-if compgen -G "/tmp/visualizer-*" >/dev/null; then
-  cat /tmp/visualizer-*
-  du -m --max-depth=3 "$HOME/.nv" "$XDG_CACHE_HOME" | sort -nr | head -30 || true
-fi' EXIT
+trap 'sed s/^/GPU_SAMPLE,/ /tmp/gpu-samples' EXIT
 
 # Preserve quoted pytest arguments without evaluating shell expressions.
 pytest_args=()
@@ -69,24 +68,3 @@ for arg in shlex.split(os.environ["PYTEST_OPTIONS"]):
 fi
 echo "Starting pytest with path: $TEST_PATH"
 uv run --no-sync isaaclab -p -m pytest --ignore=tools/conftest.py "$TEST_PATH" "${pytest_args[@]}" -v --junitxml="tests/$TEST_RESULT_FILE"
-
-if [[ "${TEST_FILTER_PATTERN:-}" == isaaclab_visualizers,* ]]; then
-  echo 'Native cache after the regular suite'
-  du -m --max-depth=2 "$XDG_CACHE_HOME/ovrtx"
-  cat /tmp/visualizer-*
-  for mode in warm cold; do
-    if [[ $mode == cold ]]; then
-      mv "$XDG_CACHE_HOME/ovrtx" /tmp/held-ovrtx
-    fi
-    first=$(mktemp -d)
-    second=$(mktemp -d)
-    export CUDA_CACHE_PATH="$(mktemp -d)"
-    start=$SECONDS
-    uv run --no-sync isaaclab -p -m pytest -q --dist load --maxschedchunk=1 \
-      --tx "popen//env:TMPDIR=$first" --tx "popen//env:TMPDIR=$second" \
-      source/_isaaclab_testing/test/rendering/test_visualizers_rtx.py
-    echo "DERIVED_CACHE $mode took $((SECONDS - start))s"
-    cat /tmp/visualizer-*
-    du -m --max-depth=2 "$XDG_CACHE_HOME/ovrtx"
-  done
-fi

@@ -11,8 +11,6 @@ that module launches at import.
 
 import os
 import sys
-import time
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -47,23 +45,6 @@ from isaaclab.utils import instantiate  # noqa: E402
 from isaaclab.visualizers import SceneCameraCfg, WindowCfg  # noqa: E402
 
 pytestmark = [pytest.mark.isaacsim_ci, pytest.mark.ov]
-
-
-@pytest.fixture(autouse=True)
-def profile_visualizer(request):
-    """Record renderer time and cache growth on draft CI."""
-    start = time.monotonic()
-    cpu = time.process_time()
-    yield
-    with Path(f"/tmp/visualizer-{request.node.name}").open("w") as output:
-        print(
-            "VISUALIZER",
-            request.node.name,
-            os.getpid(),
-            time.monotonic() - start,
-            time.process_time() - cpu,
-            file=output,
-        )
 
 
 @pytest.mark.rendering

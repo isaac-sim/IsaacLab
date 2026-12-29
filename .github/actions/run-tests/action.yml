@@ -90,7 +90,7 @@ inputs:
     default: ''
     required: false
   ovrtx-shader-cache-host-dir:
-    description: 'Host OVRTX shader cache directory bind-mounted into the container as OVRTX_SHADER_CACHE_PATH'
+    description: 'Host directory for OVRTX driver shaders and the adjacent native cache'
     default: ''
     required: false
   ci-marker:
@@ -156,7 +156,8 @@ runs:
           args+=(-v "$WARP_CACHE_HOST_DIR:/tmp/isaaclab-warp-cache" -e WARP_CACHE_PATH=/tmp/isaaclab-warp-cache)
         fi
         if [ -n "$OVRTX_SHADER_CACHE_HOST_DIR" ]; then
-          mkdir -p "$OVRTX_SHADER_CACHE_HOST_DIR"
+          mkdir -p "$OVRTX_SHADER_CACHE_HOST_DIR" "$OVRTX_SHADER_CACHE_HOST_DIR-native"
+          args+=(-v "$OVRTX_SHADER_CACHE_HOST_DIR-native:/tmp/isaaclab-ovrtx-native")
           shaders=/tmp/isaaclab-ovrtx-kitless-cache
           if [ "${OVRTX_CACHE_SEEDED:-}" = true ]; then
             args+=(-v "$OVRTX_SHADER_CACHE_HOST_DIR:$shaders:ro" -e "OVRTX_SHADER_CACHE_SEED=$shaders")
