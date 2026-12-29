@@ -3,4 +3,4 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Agent configurations of the G1 velocity tasks."""
+"""Agent configurations of the G1 flat velocity task."""

@@ -11,7 +11,7 @@ from isaaclab_experimental.mdp2 import mdp
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_assets import G1_MINIMAL_CFG
+from isaaclab_assets import G1_LEGACY_MINIMAL_CFG
 
 from ... import velocity_env_cfg as shared
 from ...velocity_env_cfg import (
@@ -130,16 +130,39 @@ class RewardsCfg:
         mdp.joint_deviation_l1,
         inputs={
             "joint_pos": robot.joint_pos,
-            "joint_ids": robot.joints(".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*_joint"),
+            "joint_ids": robot.joints(
+                ".*_shoulder_pitch_joint",
+                ".*_shoulder_roll_joint",
+                ".*_shoulder_yaw_joint",
+                ".*_elbow_pitch_joint",
+                ".*_elbow_roll_joint",
+            ),
             "default_joint_pos": robot.default_joint_pos,
         },
         weight=-0.1,
+    )
+    joint_deviation_fingers = mdp2.Reward(
+        mdp.joint_deviation_l1,
+        inputs={
+            "joint_pos": robot.joint_pos,
+            "joint_ids": robot.joints(
+                ".*_five_joint",
+                ".*_three_joint",
+                ".*_six_joint",
+                ".*_four_joint",
+                ".*_zero_joint",
+                ".*_one_joint",
+                ".*_two_joint",
+            ),
+            "default_joint_pos": robot.default_joint_pos,
+        },
+        weight=-0.05,
     )
     joint_deviation_torso = mdp2.Reward(
         mdp.joint_deviation_l1,
         inputs={
             "joint_pos": robot.joint_pos,
-            "joint_ids": robot.joints("waist_.*_joint"),
+            "joint_ids": robot.joints("torso_joint"),
             "default_joint_pos": robot.default_joint_pos,
         },
         weight=-0.1,
@@ -180,7 +203,7 @@ class G1FlatEnvCfg(FlatVelocityEnvCfg):
     scene: FlatVelocitySceneCfg = FlatVelocitySceneCfg(
         num_envs=4096,
         env_spacing=2.5,
-        robot=replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
-        contact_forces=contact_forces_on("(pelvis|torso_link|.*_ankle_roll_link)"),
+        robot=replace(G1_LEGACY_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot"),
+        contact_forces=contact_forces_on("(torso_link|.*_ankle_roll_link)"),
     )
     task: G1FlatTaskCfg = G1FlatTaskCfg()

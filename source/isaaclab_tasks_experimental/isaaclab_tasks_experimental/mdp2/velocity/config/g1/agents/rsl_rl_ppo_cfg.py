@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""RSL-RL configurations of the G1 velocity tasks."""
+"""RSL-RL configuration of the G1 flat velocity task."""
 
 from isaaclab.utils import configclass
 
@@ -38,9 +38,3 @@ class G1FlatPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
-
-
-@configclass
-class G1RoughPPORunnerCfg(G1FlatPPORunnerCfg):
-    max_iterations = 5000
-    experiment_name = "g1_rough"
