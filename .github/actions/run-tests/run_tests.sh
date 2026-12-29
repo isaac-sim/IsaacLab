@@ -6,7 +6,9 @@
 
 # Run inside the test image with the checkout mounted at the workspace root.
 set -euo pipefail
-mkdir -p tests "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$HOME/.nv/ComputeCache"
+mkdir -p tests "$XDG_CACHE_HOME" "$HOME/.nv/ComputeCache"
+# OVStorage creates its private state directory on first use, which races across workers.
+mkdir -p -m 700 "$XDG_DATA_HOME/ovstorage/auth"
 
 if [ -n "${WARP_CACHE_PATH:-}" ]; then
   uv run --no-sync isaaclab -p tools/verify_warp_cache.py

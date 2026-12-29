@@ -80,6 +80,7 @@ runs:
         bash -c '
       set -euo pipefail
       cp -R /warp-cache "$WARP_CACHE_PATH"
+      mkdir -p -m 700 "$HOME/.local/share/ovstorage/auth"
       pytest=(python -m pytest -q -p no:cacheprovider)
       PROFILE_CARTPOLE=1 "${pytest[@]}" source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes &
       training=$!

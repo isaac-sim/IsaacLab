@@ -85,7 +85,7 @@ launch_shard() {
   local runtime_devices="${zeros}1"  # e.g. cuda:2 -> "0001": only this GPU active in the ISAACLAB_TEST_DEVICES mask
 
   local shard_home="/tmp/isaaclab-ci-home-${name}"
-  mkdir -p "${shard_home}/.cache" "${shard_home}/.local/share" \
+  mkdir -p -m 700 "${shard_home}/.cache" "${shard_home}/.local/share/ovstorage/auth" \
            "${shard_home}/.nvidia-omniverse/config" \
            "${shard_home}/.nvidia-omniverse/logs"
 
