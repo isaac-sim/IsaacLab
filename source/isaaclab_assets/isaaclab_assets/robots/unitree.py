@@ -14,14 +14,24 @@ The following configurations are available:
 * :obj:`H1_MINIMAL_CFG`: H1 humanoid robot with minimal collision bodies
 * :obj:`H2_CFG`: H2 humanoid robot with 31 actuated joints
 * :obj:`H2_SHARPA_CFG`: H2 humanoid robot with Sharpa Wave hands
-* :obj:`G1_CFG`: G1 humanoid robot
+* :obj:`G1_29DOF_BEYONDMIMIC_CFG`: 29-DOF G1 humanoid robot without hands, recommended for new code
+* :obj:`G1_CFG`: Deprecated legacy G1 humanoid robot, removed in 3.2
 * :obj:`G1_MINIMAL_CFG`: G1 humanoid robot with minimal collision bodies
 * :obj:`G1_29DOF_CFG`: G1 humanoid robot configured for locomanipulation tasks
 * :obj:`G1_INSPIRE_FTP_CFG`: G1 29DOF humanoid robot with Inspire 5-finger hand
 
+Migrate ``G1_CFG`` to ``G1_29DOF_BEYONDMIMIC_CFG``. The new asset has no fingers and different elbow, wrist and
+waist joints, so update joint names and actuator overrides, and retrain policies. Until its removal in 3.2,
+``G1_CFG`` retains its original USD and actuator settings.
+
 Reference: https://github.com/unitreerobotics/unitree_ros
 """
 
+import os as _os
+import warnings as _warnings
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+
+import lazy_loader as _lazy_loader
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
@@ -371,7 +381,191 @@ H2_CFG = ArticulationCfg(
 """Configuration for the Unitree H2 humanoid using the official 31-DOF USD asset."""
 
 
-G1_CFG = ArticulationCfg(
+##
+# BeyondMimic G1 motor gains, adapted from HybridRobotics/whole_body_tracking (MIT).
+# See docs/licenses/dependencies/motion-tracking-license.txt.
+##
+
+_G1_ARMATURE_5020 = 0.003609725
+_G1_ARMATURE_7520_14 = 0.010177520
+_G1_ARMATURE_7520_22 = 0.025101925
+_G1_ARMATURE_4010 = 0.00425
+
+_G1_NATURAL_FREQ = 10 * 2.0 * 3.1415926535  # 10Hz
+_G1_DAMPING_RATIO = 2.0
+
+_G1_STIFFNESS_5020 = _G1_ARMATURE_5020 * _G1_NATURAL_FREQ**2
+_G1_STIFFNESS_7520_14 = _G1_ARMATURE_7520_14 * _G1_NATURAL_FREQ**2
+_G1_STIFFNESS_7520_22 = _G1_ARMATURE_7520_22 * _G1_NATURAL_FREQ**2
+_G1_STIFFNESS_4010 = _G1_ARMATURE_4010 * _G1_NATURAL_FREQ**2
+
+_G1_DAMPING_5020 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_5020 * _G1_NATURAL_FREQ
+_G1_DAMPING_7520_14 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_7520_14 * _G1_NATURAL_FREQ
+_G1_DAMPING_7520_22 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_7520_22 * _G1_NATURAL_FREQ
+_G1_DAMPING_4010 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_4010 * _G1_NATURAL_FREQ
+
+
+G1_29DOF_BEYONDMIMIC_CFG = ArticulationCfg(
+    spawn=sim_utils.UsdFileCfg(
+        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
+        variants={"Physics": "SimplifiedPhysX", "left_hand": "None", "right_hand": "None"},
+        activate_contact_sensors=True,
+        rigid_props=PhysxRigidBodyCfg(
+            disable_gravity=False,
+            retain_accelerations=False,
+            linear_damping=0.0,
+            angular_damping=0.0,
+            max_linear_velocity=1000.0,
+            max_angular_velocity=1000.0,
+            max_depenetration_velocity=1.0,
+        ),
+        articulation_props=NewtonArticulationCfg(self_collision_enabled=True),
+    ),
+    init_state=ArticulationCfg.InitialStateCfg(
+        pos=(0.0, 0.0, 0.76),
+        joint_pos={
+            ".*_hip_pitch_joint": -0.312,
+            ".*_knee_joint": 0.669,
+            ".*_ankle_pitch_joint": -0.363,
+            ".*_elbow_joint": 0.6,
+            "left_shoulder_roll_joint": 0.2,
+            "left_shoulder_pitch_joint": 0.2,
+            "right_shoulder_roll_joint": -0.2,
+            "right_shoulder_pitch_joint": 0.2,
+        },
+        joint_vel={".*": 0.0},
+    ),
+    soft_joint_pos_limit_factor=0.9,
+    actuators={
+        "legs": ImplicitActuatorCfg(
+            joint_names_expr=[
+                ".*_hip_yaw_joint",
+                ".*_hip_roll_joint",
+                ".*_hip_pitch_joint",
+                ".*_knee_joint",
+            ],
+            joint_effort_limit={
+                ".*_hip_yaw_joint": 88.0,
+                ".*_hip_roll_joint": 139.0,
+                ".*_hip_pitch_joint": 88.0,
+                ".*_knee_joint": 139.0,
+            },
+            joint_velocity_limit={
+                ".*_hip_yaw_joint": 32.0,
+                ".*_hip_roll_joint": 20.0,
+                ".*_hip_pitch_joint": 32.0,
+                ".*_knee_joint": 20.0,
+            },
+            stiffness={
+                ".*_hip_pitch_joint": _G1_STIFFNESS_7520_14,
+                ".*_hip_roll_joint": _G1_STIFFNESS_7520_22,
+                ".*_hip_yaw_joint": _G1_STIFFNESS_7520_14,
+                ".*_knee_joint": _G1_STIFFNESS_7520_22,
+            },
+            damping={
+                ".*_hip_pitch_joint": _G1_DAMPING_7520_14,
+                ".*_hip_roll_joint": _G1_DAMPING_7520_22,
+                ".*_hip_yaw_joint": _G1_DAMPING_7520_14,
+                ".*_knee_joint": _G1_DAMPING_7520_22,
+            },
+            armature={
+                ".*_hip_pitch_joint": _G1_ARMATURE_7520_14,
+                ".*_hip_roll_joint": _G1_ARMATURE_7520_22,
+                ".*_hip_yaw_joint": _G1_ARMATURE_7520_14,
+                ".*_knee_joint": _G1_ARMATURE_7520_22,
+            },
+        ),
+        "feet": ImplicitActuatorCfg(
+            joint_effort_limit=50.0,
+            joint_velocity_limit=37.0,
+            joint_names_expr=[".*_ankle_pitch_joint", ".*_ankle_roll_joint"],
+            stiffness=2.0 * _G1_STIFFNESS_5020,
+            damping=2.0 * _G1_DAMPING_5020,
+            armature=2.0 * _G1_ARMATURE_5020,
+        ),
+        "waist": ImplicitActuatorCfg(
+            joint_effort_limit=50,
+            joint_velocity_limit=37.0,
+            joint_names_expr=["waist_roll_joint", "waist_pitch_joint"],
+            stiffness=2.0 * _G1_STIFFNESS_5020,
+            damping=2.0 * _G1_DAMPING_5020,
+            armature=2.0 * _G1_ARMATURE_5020,
+        ),
+        "waist_yaw": ImplicitActuatorCfg(
+            joint_effort_limit=88,
+            joint_velocity_limit=32.0,
+            joint_names_expr=["waist_yaw_joint"],
+            stiffness=_G1_STIFFNESS_7520_14,
+            damping=_G1_DAMPING_7520_14,
+            armature=_G1_ARMATURE_7520_14,
+        ),
+        "arms": ImplicitActuatorCfg(
+            joint_names_expr=[
+                ".*_shoulder_pitch_joint",
+                ".*_shoulder_roll_joint",
+                ".*_shoulder_yaw_joint",
+                ".*_elbow_joint",
+                ".*_wrist_roll_joint",
+                ".*_wrist_pitch_joint",
+                ".*_wrist_yaw_joint",
+            ],
+            joint_effort_limit={
+                ".*_shoulder_pitch_joint": 25.0,
+                ".*_shoulder_roll_joint": 25.0,
+                ".*_shoulder_yaw_joint": 25.0,
+                ".*_elbow_joint": 25.0,
+                ".*_wrist_roll_joint": 25.0,
+                ".*_wrist_pitch_joint": 5.0,
+                ".*_wrist_yaw_joint": 5.0,
+            },
+            joint_velocity_limit={
+                ".*_shoulder_pitch_joint": 37.0,
+                ".*_shoulder_roll_joint": 37.0,
+                ".*_shoulder_yaw_joint": 37.0,
+                ".*_elbow_joint": 37.0,
+                ".*_wrist_roll_joint": 37.0,
+                ".*_wrist_pitch_joint": 22.0,
+                ".*_wrist_yaw_joint": 22.0,
+            },
+            stiffness={
+                ".*_shoulder_pitch_joint": _G1_STIFFNESS_5020,
+                ".*_shoulder_roll_joint": _G1_STIFFNESS_5020,
+                ".*_shoulder_yaw_joint": _G1_STIFFNESS_5020,
+                ".*_elbow_joint": _G1_STIFFNESS_5020,
+                ".*_wrist_roll_joint": _G1_STIFFNESS_5020,
+                ".*_wrist_pitch_joint": _G1_STIFFNESS_4010,
+                ".*_wrist_yaw_joint": _G1_STIFFNESS_4010,
+            },
+            damping={
+                ".*_shoulder_pitch_joint": _G1_DAMPING_5020,
+                ".*_shoulder_roll_joint": _G1_DAMPING_5020,
+                ".*_shoulder_yaw_joint": _G1_DAMPING_5020,
+                ".*_elbow_joint": _G1_DAMPING_5020,
+                ".*_wrist_roll_joint": _G1_DAMPING_5020,
+                ".*_wrist_pitch_joint": _G1_DAMPING_4010,
+                ".*_wrist_yaw_joint": _G1_DAMPING_4010,
+            },
+            armature={
+                ".*_shoulder_pitch_joint": _G1_ARMATURE_5020,
+                ".*_shoulder_roll_joint": _G1_ARMATURE_5020,
+                ".*_shoulder_yaw_joint": _G1_ARMATURE_5020,
+                ".*_elbow_joint": _G1_ARMATURE_5020,
+                ".*_wrist_roll_joint": _G1_ARMATURE_5020,
+                ".*_wrist_pitch_joint": _G1_ARMATURE_4010,
+                ".*_wrist_yaw_joint": _G1_ARMATURE_4010,
+            },
+        ),
+    },
+)
+"""Configuration for the 29-DOF Unitree G1 humanoid robot without hands, with the BeyondMimic motor gains.
+
+This is the recommended G1 configuration and has been validated in sim-to-real transfer. The armatures
+are the reflected motor inertias, and the gains give each joint a natural frequency of 10 Hz and a
+damping ratio of 2.
+"""
+
+
+_G1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd",
         activate_contact_sensors=True,
@@ -479,10 +673,10 @@ G1_CFG = ArticulationCfg(
         ),
     },
 )
-"""Configuration for the Unitree G1 Humanoid robot."""
+"""Configuration of the legacy Unitree G1 humanoid robot."""
 
 
-G1_MINIMAL_CFG = clone(G1_CFG)
+G1_MINIMAL_CFG = clone(_G1_CFG)
 G1_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_minimal.usd"
 """Configuration for the Unitree G1 Humanoid robot with fewer collision meshes.
 
@@ -1084,3 +1278,25 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
     },
 )
 """Unitree H2 humanoid with Sharpa Wave hands."""
+
+
+_LAZY_LOADER_PREFIX = _os.path.dirname(_lazy_loader.__file__) + _os.sep
+
+if _TYPE_CHECKING:
+    G1_CFG: ArticulationCfg
+
+# Preserve wildcard imports from this module during the deprecation window.
+__all__ = [name for name in globals() if not name.startswith("_")] + ["G1_CFG"]
+
+
+def __getattr__(name: str) -> ArticulationCfg:
+    if name != "G1_CFG":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    _warnings.warn(
+        "G1_CFG is deprecated and will be removed in 3.2. Use G1_29DOF_BEYONDMIMIC_CFG and review the joint names,"
+        " actuator groups, and self-collisions.",
+        DeprecationWarning,
+        stacklevel=2,
+        skip_file_prefixes=(_LAZY_LOADER_PREFIX,),
+    )
+    return _G1_CFG
