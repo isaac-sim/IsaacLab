@@ -170,15 +170,8 @@ runs:
     - name: Prepare Docker disk space
       shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
-      run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-pre" \
-          "pre-test-cleanup" \
-          "true"
+        BASE_IMAGE: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
+      run: bash .github/actions/run-package-tests/cleanup_docker_storage.sh "$BASE_IMAGE" pre-test-cleanup
 
     - name: Record pull start time
       id: pull-start
@@ -453,12 +446,5 @@ runs:
       if: always()
       shell: bash
       env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-        ISAACSIM_BASE_IMAGE: ${{ inputs.isaacsim-base-image }}
-        ISAACSIM_VERSION: ${{ inputs.isaacsim-version }}
-      run: |
-        bash .github/actions/run-package-tests/cleanup_docker_storage.sh \
-          "${ISAACSIM_BASE_IMAGE}:${ISAACSIM_VERSION}" \
-          "isaacsim-pin-${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}-post" \
-          "post-job-cleanup" \
-          "false"
+        BASE_IMAGE: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
+      run: bash .github/actions/run-package-tests/cleanup_docker_storage.sh "$BASE_IMAGE" post-job-cleanup

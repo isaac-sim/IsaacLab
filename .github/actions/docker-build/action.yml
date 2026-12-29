@@ -127,7 +127,6 @@ runs:
           echo "## Docker storage"
           echo '```'
           df -h / "$(docker info --format '{{.DockerRootDir}}')" | sort -u
-          docker system df
           docker images --filter 'reference=isaac-lab*:deps-*' \
             --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}' 2>/dev/null \
             | head -20
