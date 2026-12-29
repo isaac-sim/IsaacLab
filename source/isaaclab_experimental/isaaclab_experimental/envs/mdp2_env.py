@@ -289,21 +289,67 @@ class MDP2Env:
         The root and joint states carry over by entity and joint name, and the state of the uses that both tasks have
         as in :meth:`update_task`, which is faster where only the task changes. Startup events run. Get spaces, views
         and buffers again after the switch, when :attr:`cfg` is the new config; do not change the config before it.
-        Both need Newton physics without a viewer and the same number of worlds.
+        Until then, only :meth:`step` and :meth:`reset` may launch Warp work beside the build.
+        Both need Newton physics without a viewer or video recorders, and the same number of worlds.
         """
         if self._edit is not None:
             raise RuntimeError("The environment already switches to another config.")
         for physics in (self.cfg.sim.physics, cfg.sim.physics):
             if not (physics is None or isinstance(physics, NewtonCfg)):
                 raise ValueError("Recomposing needs Newton physics: only it runs several simulations in a process.")
-        if self.sim.needs_visualization_step:
-            raise ValueError("Recomposing needs an environment without a viewer.")
+        if self.sim.needs_visualization_step or self.video_recorders or cfg.video_recorders:
+            raise ValueError("Recomposing needs an environment without a viewer or video recorders.")
         if cfg.scene.num_envs != self.num_envs:
             raise ValueError(f"Expected a scene of {self.num_envs} worlds, got {cfg.scene.num_envs}.")
         self._edit = cfg, at
 
     def _bind(self) -> None:
         """Bind what an environment derives from the MDP, after it was built."""
+
+    def tune(
+        self,
+        path: str,
+        value: Any,
+        worlds: slice | Sequence[int] | torch.Tensor | None = None,
+        at: Literal["reset", "step"] = "reset",
+    ) -> None:
+        """Change a value of the task declared :class:`~isaaclab_experimental.mdp2.Tunable`, such as
+        ``"rewards.track.weight"``, in some or all worlds, at their next reset or from the next step. Captured steps
+        keep replaying. See :func:`~isaaclab_experimental.mdp2.tune`."""
+        mdp2.tune(self.mdp, self.state, path, value, worlds, at)
+
+    def post(self, fn: Callable[[MDP2Env], None]) -> None:
+        """Run ``fn(env)`` where the next step starts, before its actions apply. Any thread may call it, such as the
+        worker of an :class:`~isaaclab_experimental.mdp2.ExternalTerm` that tunes a reward or updates the task."""
+        self._posted.append(fn)
+
+    def checkpoint(self) -> dict[str, torch.Tensor]:
+        """Return what a resumed training run continues from, such as the curricula's progress, by name. See
+        :func:`~isaaclab_experimental.mdp2.checkpoint`."""
+        return mdp2.checkpoint(self.mdp, self.state)
+
+    def restore(self, saved: dict[str, torch.Tensor]) -> None:
+        """Continue from a :meth:`checkpoint`, such as when training resumes. See
+        :func:`~isaaclab_experimental.mdp2.restore`."""
+        mdp2.restore(self.mdp, self.state, saved)
+        self.common_step_counter = int(self.state.arrays[mdp2.steps].torch[0])
+
+    def close(self, *, collect: bool = True) -> None:
+        """Release the simulation. Without ``collect``, Python collects the garbage later."""
+        if not self._is_closed:
+            if self._next is not None and self._next.exception() is None:  # Waits for the build
+                self._next.result().close()
+            # The captured steps reference scene buffers and solver hooks.
+            self._runs = self._step_graph = None
+            for worker in self._external:
+                worker.shutdown()
+            for recorder in self.video_recorders:
+                recorder.close()
+            self.sim.stop()
+            self.scene.close()
+            del self.state, self.transition, self.scene_data, self.scene
+            self.sim.close(collect=collect)
+            self._is_closed = True
 
     def _build_next(self) -> Future[MDP2Env]:
         """Build the environment of the recomposed config on a worker, whose thread has a simulation of its own."""
@@ -373,51 +419,6 @@ class MDP2Env:
         new_data.commit(new._all_envs.warp, written)
         mdp2.migrate(self.mdp, self.state, new.mdp, new.state, new_scene=True)
         new.common_step_counter = self.common_step_counter
-
-    def tune(
-        self,
-        path: str,
-        value: Any,
-        worlds: slice | Sequence[int] | torch.Tensor | None = None,
-        at: Literal["reset", "step"] = "reset",
-    ) -> None:
-        """Change a value of the task declared :class:`~isaaclab_experimental.mdp2.Tunable`, such as
-        ``"rewards.track.weight"``, in some or all worlds, at their next reset or from the next step. Captured steps
-        keep replaying. See :func:`~isaaclab_experimental.mdp2.tune`."""
-        mdp2.tune(self.mdp, self.state, path, value, worlds, at)
-
-    def post(self, fn: Callable[[MDP2Env], None]) -> None:
-        """Run ``fn(env)`` where the next step starts, before its actions apply. Any thread may call it, such as the
-        worker of an :class:`~isaaclab_experimental.mdp2.ExternalTerm` that tunes a reward or updates the task."""
-        self._posted.append(fn)
-
-    def checkpoint(self) -> dict[str, torch.Tensor]:
-        """Return what a resumed training run continues from, such as the curricula's progress, by name. See
-        :func:`~isaaclab_experimental.mdp2.checkpoint`."""
-        return mdp2.checkpoint(self.mdp, self.state)
-
-    def restore(self, saved: dict[str, torch.Tensor]) -> None:
-        """Continue from a :meth:`checkpoint`, such as when training resumes. See
-        :func:`~isaaclab_experimental.mdp2.restore`."""
-        mdp2.restore(self.mdp, self.state, saved)
-        self.common_step_counter = int(self.state.arrays[mdp2.steps].torch[0])
-
-    def close(self, *, collect: bool = True) -> None:
-        """Release the simulation. Without ``collect``, Python collects the garbage later."""
-        if not self._is_closed:
-            if self._next is not None and self._next.exception() is None:  # Waits for the build
-                self._next.result().close()
-            # The captured steps reference scene buffers and solver hooks.
-            self._runs = self._step_graph = None
-            for worker in self._external:
-                worker.shutdown()
-            for recorder in self.video_recorders:
-                recorder.close()
-            self.sim.stop()
-            self.scene.close()
-            del self.state, self.transition, self.scene_data, self.scene
-            self.sim.close(collect=collect)
-            self._is_closed = True
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
         """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""

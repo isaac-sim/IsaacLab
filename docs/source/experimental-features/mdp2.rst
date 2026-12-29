@@ -694,8 +694,9 @@ and the environment keeps running as it was.
 - Sensor histories and solver caches start over, and the first steps compile and capture anew.
 - The worker shares the CPU and GPU with the steps, which slows them, and needs memory for both scenes. Startup hooks run
   on it. As for any environment, a ``seed`` in the config reseeds the global random generators; None leaves them.
-- It needs Newton physics without a viewer and the same number of worlds, and does not apply to the groups of an
-  :class:`~isaaclab_experimental.envs.MDP2SplitEnv`.
+- Only ``step`` and ``reset`` may launch Warp work during the build.
+- It needs Newton physics without a viewer or video recorders, and the same number of worlds. It does not apply to the
+  groups of an :class:`~isaaclab_experimental.envs.MDP2SplitEnv`.
 
 
 Porting from Arena
