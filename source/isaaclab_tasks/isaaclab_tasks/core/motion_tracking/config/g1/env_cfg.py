@@ -15,16 +15,11 @@ from isaaclab_assets import G1_CFG
 
 from ...motion_tracking_env_cfg import ActionsCfg, CommandsCfg, MotionTrackingEnvCfg, MotionTrackingSceneCfg
 
-G1_ACTION_SCALE = {}
-for actuator in G1_CFG.actuators.values():
-    for name in actuator.joint_names_expr:
-        effort = (
-            actuator.joint_effort_limit[name]
-            if isinstance(actuator.joint_effort_limit, dict)
-            else actuator.joint_effort_limit
-        )
-        stiffness = actuator.stiffness[name] if isinstance(actuator.stiffness, dict) else actuator.stiffness
-        G1_ACTION_SCALE[name] = 0.25 * effort / stiffness
+G1_ACTION_SCALE = {
+    name: 0.25 * actuator.joint_effort_limit / actuator.stiffness
+    for actuator in G1_CFG.actuators.values()
+    for name in actuator.joint_names_expr
+}
 
 
 _COLLIDING_BODIES = "(pelvis|torso_link|.*_knee_link|.*_ankle_roll_link|.*_wrist_yaw_link)"

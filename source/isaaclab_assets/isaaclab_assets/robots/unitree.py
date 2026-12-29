@@ -16,14 +16,15 @@ The following configurations are available:
 * :obj:`H2_SHARPA_CFG`: H2 humanoid robot with Sharpa Wave hands
 * :obj:`G1_CFG`: 29-DOF G1 humanoid robot without hands, recommended for new code
 * :obj:`G1_LEGACY_CFG`: Deprecated legacy G1 humanoid robot, removed in 3.2
-* :obj:`G1_MINIMAL_CFG`: G1 humanoid robot with minimal collision bodies
+* :obj:`G1_MINIMAL_CFG`: :obj:`G1_CFG` without knee and wrist colliders
+* :obj:`G1_LEGACY_MINIMAL_CFG`: Deprecated :obj:`G1_LEGACY_CFG` with minimal collision bodies, removed in 3.2
 * :obj:`G1_HIGH_PD_CFG`: 29-DOF G1 humanoid robot with hands and stiff arm PD control for locomanipulation tasks
 * :obj:`G1_29DOF_CFG`: Deprecated name of :obj:`G1_HIGH_PD_CFG`, removed in 3.2
 * :obj:`G1_INSPIRE_FTP_CFG`: G1 29DOF humanoid robot with Inspire 5-finger hand
 
-Migrate ``G1_LEGACY_CFG`` to ``G1_CFG``. The new asset has no fingers and different elbow, wrist and waist joints,
-so update joint names and actuator overrides, and retrain policies. Until its removal in 3.2, ``G1_LEGACY_CFG``
-retains its original USD and actuator settings.
+Migrate ``G1_LEGACY_CFG`` to ``G1_CFG`` and ``G1_LEGACY_MINIMAL_CFG`` to ``G1_MINIMAL_CFG``. The new asset has no
+fingers and different elbow, wrist and waist joints, so update joint names and actuator overrides, and retrain
+policies. Until their removal in 3.2, the legacy configurations retain their original USD and actuator settings.
 
 Reference: https://github.com/unitreerobotics/unitree_ros
 """
@@ -437,128 +438,56 @@ G1_CFG = ArticulationCfg(
         joint_vel={".*": 0.0},
     ),
     soft_joint_pos_limit_factor=0.9,
+    # grouped by motor; the ankles and the waist roll and pitch are driven by pairs of motors
     actuators={
-        "legs": ImplicitActuatorCfg(
-            joint_names_expr=[
-                ".*_hip_yaw_joint",
-                ".*_hip_roll_joint",
-                ".*_hip_pitch_joint",
-                ".*_knee_joint",
-            ],
-            joint_effort_limit={
-                ".*_hip_yaw_joint": 88.0,
-                ".*_hip_roll_joint": 139.0,
-                ".*_hip_pitch_joint": 88.0,
-                ".*_knee_joint": 139.0,
-            },
-            joint_velocity_limit={
-                ".*_hip_yaw_joint": 32.0,
-                ".*_hip_roll_joint": 20.0,
-                ".*_hip_pitch_joint": 32.0,
-                ".*_knee_joint": 20.0,
-            },
-            stiffness={
-                ".*_hip_pitch_joint": G1_STIFFNESS_7520_14,
-                ".*_hip_roll_joint": G1_STIFFNESS_7520_22,
-                ".*_hip_yaw_joint": G1_STIFFNESS_7520_14,
-                ".*_knee_joint": G1_STIFFNESS_7520_22,
-            },
-            damping={
-                ".*_hip_pitch_joint": G1_DAMPING_7520_14,
-                ".*_hip_roll_joint": G1_DAMPING_7520_22,
-                ".*_hip_yaw_joint": G1_DAMPING_7520_14,
-                ".*_knee_joint": G1_DAMPING_7520_22,
-            },
-            armature={
-                ".*_hip_pitch_joint": G1_ARMATURE_7520_14,
-                ".*_hip_roll_joint": G1_ARMATURE_7520_22,
-                ".*_hip_yaw_joint": G1_ARMATURE_7520_14,
-                ".*_knee_joint": G1_ARMATURE_7520_22,
-            },
-        ),
-        "feet": ImplicitActuatorCfg(
-            joint_effort_limit=50.0,
-            joint_velocity_limit=37.0,
-            joint_names_expr=[".*_ankle_pitch_joint", ".*_ankle_roll_joint"],
-            stiffness=2.0 * G1_STIFFNESS_5020,
-            damping=2.0 * G1_DAMPING_5020,
-            armature=2.0 * G1_ARMATURE_5020,
-        ),
-        "waist": ImplicitActuatorCfg(
-            joint_effort_limit=50,
-            joint_velocity_limit=37.0,
-            joint_names_expr=["waist_roll_joint", "waist_pitch_joint"],
-            stiffness=2.0 * G1_STIFFNESS_5020,
-            damping=2.0 * G1_DAMPING_5020,
-            armature=2.0 * G1_ARMATURE_5020,
-        ),
-        "waist_yaw": ImplicitActuatorCfg(
-            joint_effort_limit=88,
+        "7520_14": ImplicitActuatorCfg(
+            joint_names_expr=[".*_hip_pitch_joint", ".*_hip_yaw_joint", "waist_yaw_joint"],
+            joint_effort_limit=88.0,
             joint_velocity_limit=32.0,
-            joint_names_expr=["waist_yaw_joint"],
             stiffness=G1_STIFFNESS_7520_14,
             damping=G1_DAMPING_7520_14,
             armature=G1_ARMATURE_7520_14,
         ),
-        "arms": ImplicitActuatorCfg(
-            joint_names_expr=[
-                ".*_shoulder_pitch_joint",
-                ".*_shoulder_roll_joint",
-                ".*_shoulder_yaw_joint",
-                ".*_elbow_joint",
-                ".*_wrist_roll_joint",
-                ".*_wrist_pitch_joint",
-                ".*_wrist_yaw_joint",
-            ],
-            joint_effort_limit={
-                ".*_shoulder_pitch_joint": 25.0,
-                ".*_shoulder_roll_joint": 25.0,
-                ".*_shoulder_yaw_joint": 25.0,
-                ".*_elbow_joint": 25.0,
-                ".*_wrist_roll_joint": 25.0,
-                ".*_wrist_pitch_joint": 5.0,
-                ".*_wrist_yaw_joint": 5.0,
-            },
-            joint_velocity_limit={
-                ".*_shoulder_pitch_joint": 37.0,
-                ".*_shoulder_roll_joint": 37.0,
-                ".*_shoulder_yaw_joint": 37.0,
-                ".*_elbow_joint": 37.0,
-                ".*_wrist_roll_joint": 37.0,
-                ".*_wrist_pitch_joint": 22.0,
-                ".*_wrist_yaw_joint": 22.0,
-            },
-            stiffness={
-                ".*_shoulder_pitch_joint": G1_STIFFNESS_5020,
-                ".*_shoulder_roll_joint": G1_STIFFNESS_5020,
-                ".*_shoulder_yaw_joint": G1_STIFFNESS_5020,
-                ".*_elbow_joint": G1_STIFFNESS_5020,
-                ".*_wrist_roll_joint": G1_STIFFNESS_5020,
-                ".*_wrist_pitch_joint": G1_STIFFNESS_4010,
-                ".*_wrist_yaw_joint": G1_STIFFNESS_4010,
-            },
-            damping={
-                ".*_shoulder_pitch_joint": G1_DAMPING_5020,
-                ".*_shoulder_roll_joint": G1_DAMPING_5020,
-                ".*_shoulder_yaw_joint": G1_DAMPING_5020,
-                ".*_elbow_joint": G1_DAMPING_5020,
-                ".*_wrist_roll_joint": G1_DAMPING_5020,
-                ".*_wrist_pitch_joint": G1_DAMPING_4010,
-                ".*_wrist_yaw_joint": G1_DAMPING_4010,
-            },
-            armature={
-                ".*_shoulder_pitch_joint": G1_ARMATURE_5020,
-                ".*_shoulder_roll_joint": G1_ARMATURE_5020,
-                ".*_shoulder_yaw_joint": G1_ARMATURE_5020,
-                ".*_elbow_joint": G1_ARMATURE_5020,
-                ".*_wrist_roll_joint": G1_ARMATURE_5020,
-                ".*_wrist_pitch_joint": G1_ARMATURE_4010,
-                ".*_wrist_yaw_joint": G1_ARMATURE_4010,
-            },
+        "7520_22": ImplicitActuatorCfg(
+            joint_names_expr=[".*_hip_roll_joint", ".*_knee_joint"],
+            joint_effort_limit=139.0,
+            joint_velocity_limit=20.0,
+            stiffness=G1_STIFFNESS_7520_22,
+            damping=G1_DAMPING_7520_22,
+            armature=G1_ARMATURE_7520_22,
+        ),
+        "5020": ImplicitActuatorCfg(
+            joint_names_expr=[".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_roll_joint"],
+            joint_effort_limit=25.0,
+            joint_velocity_limit=37.0,
+            stiffness=G1_STIFFNESS_5020,
+            damping=G1_DAMPING_5020,
+            armature=G1_ARMATURE_5020,
+        ),
+        "5020_pair": ImplicitActuatorCfg(
+            joint_names_expr=[".*_ankle_.*_joint", "waist_roll_joint", "waist_pitch_joint"],
+            joint_effort_limit=50.0,
+            joint_velocity_limit=37.0,
+            stiffness=2.0 * G1_STIFFNESS_5020,
+            damping=2.0 * G1_DAMPING_5020,
+            armature=2.0 * G1_ARMATURE_5020,
+        ),
+        "4010": ImplicitActuatorCfg(
+            joint_names_expr=[".*_wrist_pitch_joint", ".*_wrist_yaw_joint"],
+            joint_effort_limit=5.0,
+            joint_velocity_limit=22.0,
+            stiffness=G1_STIFFNESS_4010,
+            damping=G1_DAMPING_4010,
+            armature=G1_ARMATURE_4010,
         ),
     },
 )
 """Configuration for the 29-DOF Unitree G1 humanoid robot without hands."""
+
+
+G1_MINIMAL_CFG = clone(G1_CFG)
+G1_MINIMAL_CFG.spawn.variants["Colliders"] = "minimal"
+"""Configuration for the 29-DOF Unitree G1 humanoid robot without hands and without knee and wrist colliders."""
 
 
 G1_LEGACY_CFG = ArticulationCfg(
@@ -672,12 +601,9 @@ G1_LEGACY_CFG = ArticulationCfg(
 """Configuration of the legacy Unitree G1 humanoid robot."""
 
 
-G1_MINIMAL_CFG = clone(G1_LEGACY_CFG)
-G1_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_minimal.usd"
-"""Configuration for the Unitree G1 Humanoid robot with fewer collision meshes.
-
-This configuration removes most collision meshes to speed up simulation.
-"""
+G1_LEGACY_MINIMAL_CFG = clone(G1_LEGACY_CFG)
+G1_LEGACY_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_minimal.usd"
+"""Configuration of the legacy Unitree G1 humanoid robot with fewer collision meshes."""
 
 
 G1_HIGH_PD_CFG = ArticulationCfg(
@@ -1278,41 +1204,43 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
 
 LAZY_LOADER_PREFIX = os.path.dirname(lazy_loader.__file__) + os.sep
 
-G1_CONFIGS = {
-    "G1_CFG": (
-        G1_CFG,
-        "G1_CFG is now the 29-DOF G1 without hands, with different joint names and motor gains. The previous"
-        " configuration is available as G1_LEGACY_CFG until 3.2.",
-        UserWarning,
-    ),
-    "G1_LEGACY_CFG": (
-        G1_LEGACY_CFG,
-        "G1_LEGACY_CFG is deprecated and will be removed in 3.2. Use G1_CFG and review the joint names, actuator"
-        " groups, and self-collisions.",
-        DeprecationWarning,
-    ),
-    "G1_29DOF_CFG": (
-        G1_HIGH_PD_CFG,
-        "G1_29DOF_CFG is deprecated and will be removed in 3.2. Use G1_HIGH_PD_CFG, which is the same configuration.",
-        DeprecationWarning,
-    ),
+CHANGED_CONFIGS = {
+    "G1_CFG": (G1_CFG, "G1_LEGACY_CFG"),
+    "G1_MINIMAL_CFG": (G1_MINIMAL_CFG, "G1_LEGACY_MINIMAL_CFG"),
+}
+DEPRECATED_CONFIGS = {
+    "G1_LEGACY_CFG": (G1_LEGACY_CFG, "G1_CFG"),
+    "G1_LEGACY_MINIMAL_CFG": (G1_LEGACY_MINIMAL_CFG, "G1_MINIMAL_CFG"),
+    "G1_29DOF_CFG": (G1_HIGH_PD_CFG, "G1_HIGH_PD_CFG"),
 }
 
 # Without the plain names, access goes through ``__getattr__``, which warns.
-del G1_CFG, G1_LEGACY_CFG
+del G1_CFG, G1_MINIMAL_CFG, G1_LEGACY_CFG, G1_LEGACY_MINIMAL_CFG
 
 if TYPE_CHECKING:
     G1_CFG: ArticulationCfg
+    G1_MINIMAL_CFG: ArticulationCfg
     G1_LEGACY_CFG: ArticulationCfg
+    G1_LEGACY_MINIMAL_CFG: ArticulationCfg
     G1_29DOF_CFG: ArticulationCfg
 
 # Preserve wildcard imports from this module during the deprecation window.
-__all__ = [name for name in globals() if not name.startswith("_")] + list(G1_CONFIGS)
+__all__ = [name for name in globals() if not name.startswith("_")] + [*CHANGED_CONFIGS, *DEPRECATED_CONFIGS]
 
 
 def __getattr__(name: str) -> ArticulationCfg:
-    if name not in G1_CONFIGS:
+    if name in CHANGED_CONFIGS:
+        cfg, legacy = CHANGED_CONFIGS[name]
+        category = UserWarning
+        message = (
+            f"{name} is now the 29-DOF G1 without hands, with different joint names and motor gains. The previous"
+            f" configuration is available as {legacy} until 3.2."
+        )
+    elif name in DEPRECATED_CONFIGS:
+        cfg, replacement = DEPRECATED_CONFIGS[name]
+        category = DeprecationWarning
+        message = f"{name} is deprecated and will be removed in 3.2. Use {replacement}."
+    else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    cfg, message, category = G1_CONFIGS[name]
     warnings.warn(message, category, stacklevel=2, skip_file_prefixes=(LAZY_LOADER_PREFIX,))
     return cfg
