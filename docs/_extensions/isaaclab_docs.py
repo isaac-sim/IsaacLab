@@ -24,6 +24,7 @@ from sphinx.application import Sphinx
 from sphinx.builders.html import StandaloneHTMLBuilder
 from sphinx.config import Config
 from sphinx.ext.autodoc import FunctionDocumenter, ModuleDocumenter
+from sphinx.ext.autodoc.mock import ismock
 from sphinx.util.docutils import SphinxDirective, SphinxRole
 from sphinx.util.nodes import split_explicit_title
 
@@ -95,6 +96,8 @@ def _configure_source_links(app: Sphinx, config: Config) -> None:
                 obj = obj.fget
             elif isinstance(obj, (classmethod, staticmethod)):
                 obj = obj.__func__
+            if ismock(obj):
+                return None
             obj = inspect.unwrap(obj)
             filename = inspect.getsourcefile(obj)
             if filename is None:
