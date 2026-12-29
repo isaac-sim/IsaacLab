@@ -61,10 +61,11 @@ PER_TEST_STARTUP_TIMEOUTS = {
 """Per-test startup timeouts for cold external asset downloads."""
 
 PYTEST_WORKERS = {
-    # Keep standalone launches concurrent within the CI job's existing slot budget.
     "test_standalone_scripts.py": 4,
-    # Contributed-environment smoke tests: environment runs of several seconds to 2 min each.
     "test_contrib_environments_kitless.py": 4,
+    "test_environments_newton.py": 2,
+    "test_environments_ovphysx.py": 2,
+    "test_experimental_mdp2_environments.py": 2,
     "test_ovrtx_renderer_contract.py": 2,
     "test_rendering_kitless_newton_ovrtx.py": 2,
 }
