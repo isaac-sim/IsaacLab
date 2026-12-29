@@ -19,7 +19,7 @@ and :class:`envs.ManagerBasedEnvCfg`. The configuration brings together the scen
 actions, observations, and reset events. Managers execute the configured terms.
 
 The examples use OvPhysX and the Newton RTX visualizer without Isaac Sim. Install the ``ov``
-extra when running them; use ``--viz none`` for headless simulation without rendering.
+extra when running them. Omit ``--viz newton_rtx`` for headless simulation.
 
 For rewards and episode termination, continue with
 :ref:`tutorial-create-manager-rl-env`. See :ref:`feature-workflows` for the

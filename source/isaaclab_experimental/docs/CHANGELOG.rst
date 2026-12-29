@@ -3,6 +3,24 @@ Changelog
 
 .. towncrier release notes start
 
+5.2.3 (2026-12-29)
+~~~~~~~~~~~~~~~~~~
+
+Fixed
+^^^^^
+
+* Fixed cyclic configuration references causing unbounded recursion during Warp frontend term discovery.
+
+
+5.2.2 (2026-12-24)
+~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* Removed Kit reset rendering from the deprecated Warp environments. Camera sensors handle refresh after reset.
+
+
 5.2.1 (2026-12-22)
 ~~~~~~~~~~~~~~~~~~
 

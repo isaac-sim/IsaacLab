@@ -12,12 +12,15 @@ configuring the environment instances, viewer settings, and simulation parameter
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from dataclasses import MISSING
 from typing import Any, Literal
 
 from ..physics import PhysicsCfg
 from ..utils import configclass
-from ..visualizers import VisualizerCfg
+from ..utils.device import resolve_device
+from ..visualizers import VisualizerBackendCfg, VisualizerCfg
+from ..visualizers.visualizer_cfg import migrate_visualizer_cfgs
 from .spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
 
 
@@ -46,7 +49,7 @@ class SimulationCfg:
     Valid options are:
 
     - ``"cpu"``: Use CPU.
-    - ``"cuda"``: Use the GPU selected by ``/physics/cudaDevice``, or GPU 0 if the setting is unset.
+    - ``"cuda"``: Use GPU 0.
     - ``"cuda:N"``: Use GPU, where N is the device ID. For example, "cuda:0".
     """
 
@@ -66,17 +69,6 @@ class SimulationCfg:
     physics material specified on them.
 
     The material is created at the path: ``{physics_prim_path}/defaultMaterial``.
-    """
-
-    use_fabric: bool = True
-    """Enable/disable reading of physics buffers directly. Default is True.
-
-    When running the simulation, updates in the states in the scene is normally synchronized with USD.
-    This leads to an overhead in reading the data and does not scale well with massive parallelization.
-    This flag allows disabling the synchronization and reading the data directly from the physics buffers.
-
-    It is recommended to set this flag to :obj:`True` when running the simulation with a large number
-    of primitives in the scene.
     """
 
     render_interval: int = 1
@@ -151,3 +143,42 @@ class SimulationCfg:
 
     default_visualizer_cfg: VisualizerCfg | None = None
     """Deprecated in Isaac Lab 3.2; translated once into :attr:`visualizer_cfgs` before launch."""
+
+
+def prepare_simulation(sim: SimulationCfg, *, preview=False) -> list[VisualizerCfg]:
+    """Normalize simulation defaults for launch and direct SimulationContext construction.
+
+    Return all viewer declarations, including templates available for CLI selection or recording.
+    """
+    if sim.physics is None:
+        from isaaclab_newton.physics import NewtonCfg
+
+        sim.physics = NewtonCfg()
+    elif not isinstance(sim.physics, PhysicsCfg):
+        raise TypeError(f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(sim.physics).__name__}.")
+    sim.device = resolve_device(sim.device)
+    declarations = sim.visualizer_cfgs
+    if (
+        not preview
+        and isinstance(declarations, list)
+        and sim.default_visualizer_cfg is None
+        and all(type(v) is VisualizerCfg and isinstance(v.backend, VisualizerBackendCfg) for v in declarations)
+    ):
+        return declarations
+    if not isinstance(declarations, list):
+        declarations = [declarations]
+    if preview:
+        # Preserve shared image sources. Only the window and backend receive nested launch overrides.
+        declarations = [copy(v) for v in declarations]
+        for viewer in declarations:
+            if viewer is not None:
+                viewer.window, viewer.backend = copy(viewer.window), copy(viewer.backend)
+    declarations = migrate_visualizer_cfgs(declarations, sim.default_visualizer_cfg)
+    sim.default_visualizer_cfg = None
+    sim.visualizer_cfgs = []
+    for viewer in declarations:
+        if isinstance(viewer.backend, list):
+            sim.visualizer_cfgs.extend(viewer.replace(backend=backend) for backend in viewer.backend)
+        elif viewer.backend is not None:
+            sim.visualizer_cfgs.append(viewer)
+    return declarations

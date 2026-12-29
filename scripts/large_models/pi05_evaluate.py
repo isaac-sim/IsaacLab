@@ -8,7 +8,7 @@
 With Isaac Lab installed, run (Linux with an NVIDIA GPU, git and uv)::
 
     uv run --with 'msgpack>=1.2.4' python scripts/large_models/pi05_evaluate.py \\
-        --num_envs 8 --trials 32 --output logs/pi05/tabletop --viz none
+        --num_envs 8 --trials 32 --output logs/pi05/tabletop
 
 The first run fetches a pinned OpenPI checkout, prepares its Python 3.11 environment and
 downloads the 12.4 GB checkpoint ``gs://openpi-assets-simeval/pi05_droid_jointpos`` anonymously.

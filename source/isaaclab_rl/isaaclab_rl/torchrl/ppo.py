@@ -93,7 +93,11 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
         entropy_coeff=cfg.entropy_coef,
         critic_coeff=cfg.value_loss_coef,
         clip_value=cfg.use_clipped_value_loss,
+        functional=False,
+        log_explained_variance=False,
     )
+    if cfg.compile_loss:
+        loss_module.compile(backend="cudagraphs")
     optimizer = torch.optim.Adam(loss_module.parameters(), lr=cfg.learning_rate)
     scheduler = KLAdaptiveLR(optimizer, target_kl=cfg.desired_kl) if cfg.desired_kl is not None else None
     frames_per_batch = env.batch_size[0] * cfg.num_steps_per_env
@@ -104,9 +108,12 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
         total_frames=frames_per_batch * cfg.max_iterations,
         device=cfg.device,
         split_trajs=False,
+        track_traj_ids=False,
         auto_register_policy_transforms=True,
         no_cuda_sync=env.device.type == "cuda",
     )
+    log_prob_key = actor.log_prob_keys[0]
+    loss_keys = {*actor.in_keys, *critic.in_keys, "action", log_prob_key, "state_value", "advantage", "value_target"}
     writer = SummaryWriter(log_dir)
 
     try:
@@ -114,38 +121,27 @@ def train_ppo(env: IsaacLabTorchRLWrapper, cfg: TorchRlPpoCfg, log_dir: str) -> 
         for iteration, batch in enumerate(collector, start=1):
             collection_time = time.perf_counter() - collection_start
             learning_start = time.perf_counter()
-            term_sums: dict[str, torch.Tensor] = {}
-            num_updates = 0
+            updates = []
             for _ in range(cfg.num_learning_epochs):
                 with torch.no_grad():
                     advantage(batch)
-                samples = batch.reshape(-1)
+                samples = batch.select(*loss_keys).reshape(-1)
                 for indices in torch.randperm(samples.shape[0], device=samples.device).chunk(cfg.num_mini_batches):
                     optimizer.zero_grad(set_to_none=True)
                     terms = loss_module(samples[indices])
                     sum(value for key, value in terms.items() if key.startswith("loss_")).backward()
                     nn.utils.clip_grad_norm_(loss_module.parameters(), cfg.max_grad_norm)
                     optimizer.step()
-                    for key, value in terms.items():
-                        if key.startswith("loss_") or key in {
-                            "ESS",
-                            "clip_fraction",
-                            "entropy",
-                            "kl_approx",
-                            "value_clip_fraction",
-                        }:
-                            if key in term_sums:
-                                term_sums[key].add_(value.detach())
-                            else:
-                                term_sums[key] = value.detach().clone()
-                    num_updates += 1
+                    updates.append(torch.stack([value.detach() for value in terms.values()]))
                 if scheduler is not None:
                     with torch.no_grad():
-                        scheduler.step(loss_module(samples)["kl_approx"])
+                        dist = actor.get_dist(samples.select(*actor.in_keys))
+                        scheduler.step((samples[log_prob_key] - dist.log_prob(samples["action"])).mean())
             collector.update_policy_weights_()
             learning_time = time.perf_counter() - learning_start
 
-            mean_terms = {key: (value / num_updates).item() for key, value in term_sums.items()}
+            # One host transfer for all the terms
+            mean_terms = dict(zip(terms.keys(), torch.stack(updates).mean(dim=0).tolist(), strict=True))
             stats = {f"Loss/{key}": value for key, value in mean_terms.items() if key.startswith("loss_")}
             term_tags = {
                 "ESS": "Policy/ESS",

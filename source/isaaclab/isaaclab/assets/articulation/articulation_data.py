@@ -5,18 +5,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ...utils.backend_utils import FactoryBase
 from .base_articulation_data import BaseArticulationData
-
-if TYPE_CHECKING:
-    from isaaclab_isaacsim.assets.articulation.articulation_data import ArticulationData as PhysXArticulationData
 
 
 class ArticulationData(FactoryBase):
     """Factory for creating articulation data instances."""
 
-    def __new__(cls, *args, **kwargs) -> BaseArticulationData | PhysXArticulationData:
+    def __new__(cls, *args, **kwargs) -> BaseArticulationData:
         """Create a new instance of an articulation data based on the backend."""
         return super().__new__(cls, *args, **kwargs)

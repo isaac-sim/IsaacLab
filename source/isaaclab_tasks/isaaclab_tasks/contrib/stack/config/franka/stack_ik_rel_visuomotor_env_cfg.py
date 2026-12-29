@@ -319,8 +319,5 @@ class FrankaCubeStackVisuomotorEnvCfg(StackEnvCfg):
             ),
         )
 
-        # Set settings for camera rendering
-        self.num_rerenders_on_reset = 3
-
         # List of image observations in policy observations
         self.image_obs_list = ["table_cam", "wrist_cam"]

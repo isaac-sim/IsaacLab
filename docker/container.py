@@ -30,13 +30,13 @@ def parse_cli_args() -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(description="Utility for using Docker with Isaac Lab.")
     # Written before the command, the profile stays put while stepping through the lifecycle, so
-    # only the last word changes between calls: '-p kitless build', then '-p kitless start'.
+    # only the last word changes between calls: '-p base build', then '-p base start'.
     parser.add_argument(
         "-p",
         "--profile",
         dest="profile_before",
         default=None,
-        help="Container profile, as an alternative to the positional argument. Examples: 'base' or 'kitless'.",
+        help="Container profile, as an alternative to the positional argument. Example: 'base'.",
     )
 
     # We have to create separate parent parsers for common options to our subparsers
@@ -45,7 +45,7 @@ def parse_cli_args() -> argparse.Namespace:
         "profile",
         nargs="?",
         default=None,
-        help="Optional container profile specification. Defaults to 'base'. Examples: 'base' or 'kitless'.",
+        help="Optional container profile specification. Defaults to 'base'. Example: 'base'.",
     )
     parent_parser.add_argument(
         "-p",
