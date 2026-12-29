@@ -24,9 +24,15 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 
 from isaaclab_tasks.utils import PresetCfg
 
-from . import mdp as tracking
-from .g1 import G1_ACTION_SCALE, G1_CFG
+from isaaclab_assets import G1_CFG
 
+from . import mdp as tracking
+
+G1_ACTION_SCALE = {
+    name: 0.25 * actuator.joint_effort_limit / actuator.stiffness
+    for actuator in G1_CFG.actuators.values()
+    for name in actuator.joint_names_expr
+}
 ANCHOR_BODY = "torso_link"
 TRACKED_BODIES = (
     "pelvis",
