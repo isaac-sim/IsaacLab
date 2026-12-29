@@ -53,10 +53,6 @@ if [ -n "${TEST_OVERLAY_PACKAGES:-}" ]; then
     --target "$overlay" --no-deps ${TEST_OVERLAY_PACKAGES}
   export PYTHONPATH="$overlay${PYTHONPATH:+:$PYTHONPATH}"
 fi
-echo CPU_COUNT=$(nproc)
-grep MemTotal /proc/meminfo
-nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits -l 5 >/tmp/gpu-samples &
-trap 'sed s/^/GPU_SAMPLE,/ /tmp/gpu-samples' EXIT
 
 # Preserve quoted pytest arguments without evaluating shell expressions.
 pytest_args=()

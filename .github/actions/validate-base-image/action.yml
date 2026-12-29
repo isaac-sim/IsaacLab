@@ -17,13 +17,13 @@ inputs:
 runs:
   using: composite
   steps:
-  - uses: ./.github/actions/warp-cache
+  - uses: ./.github/actions/gpu-cache
     id: warp-cache
 
   - name: Validate base runtime image
     shell: bash
     env:
-      WARP_CACHE: ${{ steps.warp-cache.outputs.host-dir }}
+      WARP_CACHE: ${{ steps.warp-cache.outputs.warp }}
       IMAGE_TAG: ${{ inputs.image-tag }}
     run: |
       set -euo pipefail

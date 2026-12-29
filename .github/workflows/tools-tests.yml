@@ -18,6 +18,7 @@ on:
       - "tools/performance_regression_thresholds.json"
       # Shared CI action helpers and their co-located tests.
       - ".github/actions/_lib/**"
+      - ".github/actions/gpu-cache/**"
       - ".github/actions/run-package-tests/**"
       - ".github/actions/upload-omni-github-test-results/**"
       - ".github/actions/ecr-build-push-pull/**"
@@ -68,6 +69,7 @@ jobs:
         run: python3 -m pytest tools/test_crash_journal.py tools/test_file_scheduler.py
           tools/test_check_bundled_dependencies.py
           .github/actions/_lib/test_registry_credential_fallback.py
+          .github/actions/gpu-cache/test_cache.py
           .github/actions/_lib/test_performance_workflow.py
           .github/actions/run-package-tests/test_cleanup_docker_storage.py
           tools/test_check_licenses.py

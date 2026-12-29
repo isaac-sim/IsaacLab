@@ -22,12 +22,12 @@ import warp as wp
 wp.init()
 
 expected = os.path.realpath(os.environ["WARP_CACHE_PATH"])
-actual = os.path.realpath(wp.config.kernel_cache_dir)
+actual = os.path.realpath(wp.config.kernel_cache_dir.removeprefix("\\\\?\\"))
 
 print(f"Warp version: {wp.config.version}")
 print(f"Warp kernel cache directory: {actual}")
 
-if os.path.commonpath([actual, expected]) != expected:
+if os.path.normcase(os.path.commonpath([actual, expected])) != os.path.normcase(expected):
     raise SystemExit(f"Warp cache path mismatch: expected {expected}, got {actual}")
 
 # The cache key is scoped on the warp-lang version pinned in the lockfile, and

@@ -193,8 +193,8 @@ jobs:
           image-tag: ${{ env.CI_IMAGE_TAG }}
 
       - name: Restore Warp kernel cache
-        id: warp-cache
-        uses: ./.github/actions/warp-cache
+        id: caches
+        uses: ./.github/actions/gpu-cache
 
       - name: Run shards in parallel on local GPUs (1-docker N-shard)
         # ONE container hosts all N pytest shards as parallel subshells, each
@@ -208,7 +208,7 @@ jobs:
           PATHS: ${{ steps.discover.outputs.paths }}
           # Files per shard at once, as the package jobs in build.yaml run them.
           TEST_JOBS: "4"
-          WARP_CACHE_HOST_DIR: ${{ steps.warp-cache.outputs.host-dir }}
+          WARP_CACHE_HOST_DIR: ${{ steps.caches.outputs.warp }}
         run: bash .github/actions/multi-gpu/multi_gpu_host_launcher.sh
 
       - name: Aggregated test summary
@@ -254,16 +254,11 @@ jobs:
           image-tag: ${{ env.CI_IMAGE_TAG }}
           pull-on-deps-hit: 'true'
 
-      - name: Restore Warp kernel cache
-        id: warp-cache
-        uses: ./.github/actions/warp-cache
-
-      - name: Restore OVRTX shader cache
-        if: needs.changes.outputs.smoke == 'true'
-        id: shaders
-        uses: ./.github/actions/ovrtx-shader-cache
+      - name: Restore GPU caches
+        id: caches
+        uses: ./.github/actions/gpu-cache
         with:
-          mode: restore
+          ovrtx: ${{ needs.changes.outputs.smoke == 'true' && 'restore' || '' }}
 
       - name: Multi-GPU training smoke (kitless renderer)
         if: needs.changes.outputs.smoke == 'true'
@@ -275,9 +270,9 @@ jobs:
           result-file: multi-gpu-smoke-kitless-report.xml
           container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_IMAGE_TAG }}
-          pytest-options: -n 4 --durations=10
-          ovrtx-shader-cache-host-dir: ${{ steps.shaders.outputs.host-dir }}
-          warp-cache-host-dir: ${{ steps.warp-cache.outputs.host-dir }}
+          pytest-options: -n 4
+          ovrtx-shader-cache-host-dir: ${{ steps.caches.outputs.ovrtx }}
+          warp-cache-host-dir: ${{ steps.caches.outputs.warp }}
 
       - name: Split physics and rendering GPUs (kitless renderer)
         # These cases need two GPUs at once, which the one-device shards never expose, so they

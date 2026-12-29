@@ -89,6 +89,7 @@ jobs:
           ^\.github/actions/_lib/compute-deps-hash/ :: Dependency-cache identity
           ^\.github/actions/ecr-build-push-pull/ :: ECR build-cache action
           ^\.github/actions/validate-base-image/ :: Base image validation action
+          ^\.github/actions/gpu-cache/ :: GPU cache action
           ^tools/(check_bundled_dependencies\.py|bundled_dependencies\.(toml|txt))$ :: Native dependency inspection
           ^\.github/workflows/license-exceptions\.json$ :: Container license policy exceptions
 
