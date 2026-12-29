@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import functools
-import itertools
 from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
@@ -23,7 +22,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_experimental.mdp2 import EntitySchema, FieldSchema, FieldSelector, SceneSchema
-from isaaclab_experimental.mdp2.capture import torch_in_warp_capture
+from isaaclab_experimental.mdp2.capture import capture_work
 
 
 class InteractiveSceneData:
@@ -342,24 +341,10 @@ class InteractiveSceneData:
         """Capture each run of consecutive capturable ``work``, each item with whether a graph can capture it, as one
         CUDA graph, and return the graph replays and the other work between them, in order. Torch allocates from
         ``pool`` meanwhile, which must live as long as the graphs. Capturing runs only the host work."""
-        runs = []
-        for capturable, group in itertools.groupby(work, lambda item: item[0]):
-            steps = [step for _, step in group]
-            if not capturable:
-                # Eager work may change the model or the state through the assets, such as new masses, which the
-                # simulation applies when it next steps on the host; replayed graphs do not, so apply them here.
-                runs += [*steps, self.sim.forward]
-                continue
-
-            def run_all(steps: list[Callable[[], None]] = steps) -> None:
-                # Torch launches, of either backend, join the Warp capture, on the stream the physics captures on.
-                with torch_in_warp_capture(str(self.scene.device), pool):
-                    for step in steps:
-                        step()
-
-            # The physics backend records the graph as it records its own step, such as on a stream of its own.
-            runs.append(functools.partial(wp.capture_launch, self.sim.backend_manager.capture(run_all)))
-        return runs
+        # The physics backend records the graphs as it records its own step, such as on a stream of its own. Eager
+        # work may change the model or the state through the assets, such as new masses, which the simulation applies
+        # when it next steps on the host; replayed graphs do not, so a forward applies them after it.
+        return capture_work(work, str(self.scene.device), pool, self.sim.backend_manager.capture, self.sim.forward)
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
         """Pass the written fields of the masked worlds to the simulation, and recompute their body poses. Safe to
