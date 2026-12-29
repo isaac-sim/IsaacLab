@@ -2624,12 +2624,28 @@ The details below describe how CLI visualizer arguments resolve together with
   Standalone scripts compose any declared presets during initial configuration, then import
   ``launch_simulation`` from ``isaaclab.app``. Core launch accepts concrete configurations only.
 
-``launch_simulation`` now owns the runtime decisions previously exposed through ``scan`` and ``Scan``.
-Read physics, renderer, and visualizer choices directly from the config inside the launch context.
-Pass the same ``SimulationCfg`` (or enclosing environment config) to launch and simulation construction.
+``launch_simulation`` now yields the resolved input tree. If you passed a simulation or environment
+config and used ``as physics_cfg``, read ``sim_cfg.physics`` or ``env_cfg.sim.physics`` instead.
+A bare physics config still yields the selected physics config. Unpack a tuple in the same order
+you supplied it::
+
+    with launch_simulation((sim_cfg, scene_cfg), args_cli) as (sim_cfg, scene_cfg):
+        sim = SimulationContext(sim_cfg)
+        scene = InteractiveScene(scene_cfg, sim)
+
 Bare physics launches no longer transfer viewer names through global settings.
-``validate_launch`` remains available for checking a configuration without starting runtimes;
-it returns the resolved configuration objects and Kit requirements instead of a ``Scan`` object.
+``validate_launch`` previews the selected consumers without modifying the supplied configuration.
+Use the returned tuple to inspect active viewers. Pass one simulation and its scene to
+``launch_simulation`` to apply the selection and prepare the engines. A viewer camera exists only
+inside that scope.
+
+Renderer configurations now declare ``supported_outputs`` as a class variable containing a tuple of
+``RenderBufferKind`` values. Replace ``cfg.supported_output_types()`` with ``cfg.supported_outputs``
+when checking support. Use ``renderer.supported_output_types()`` for concrete channel counts and dtypes.
+
+``OvxrRendererCfg.active_cuda_gpus`` stores an ordered tuple of CUDA indices. For example, use
+``active_cuda_gpus=(1, 0)`` to render on GPUs 1 and 0 in that order. The command-line spelling
+``--ovrtx_active_cuda_gpus 1,0`` is unchanged. Omit the selection to follow the simulation device.
 
 For the full behavior of visualizer resolution with the visualizer CLI argument and visualizer configs,
 see :ref:`visualization-common-modes`.
@@ -2693,8 +2709,17 @@ Core launch does not resolve presets. A list of concrete backend configs activat
 ``backend=[]`` leaves the view inactive. Multiple shared declarations retain independent settings.
 
 Custom backend configs inherit ``VisualizerBackendCfg``. Constructors receive the complete
-``VisualizerCfg`` and read implementation options from ``cfg.backend``. ``launcher_type`` and
-``cloning_contexts`` are class-level framework requirements, rather than per-instance user options.
+``VisualizerCfg`` and read implementation options from ``cfg.backend``. Keep ``cloning_contexts`` on the class.
+
+The ``launcher_type`` field and ``SimulationLauncher`` base class have been removed.
+Manage external resources with a context manager around
+:func:`~isaaclab.app.launch_simulation`. OVRTX and OVXR register schemas automatically.
+Remove explicit references to ``isaaclab_ov.app.OvrtxLauncher``.
+
+Replace the static mode setters on ``OVRTXRendererCfg`` with
+``CameraCfg(render_settings=RtxRenderSettingsCfg(render_mode=RtxRenderMode.MINIMAL))``.
+Import ``RtxRenderSettingsCfg`` and the enums from ``isaaclab_ov.renderers``.
+Use the optional ``shading_mode`` keyword to select a Minimal shading level.
 
 Recording with ``--video viz:newton:streaming_view`` enables the requested camera view,
 with or without a visible ``--viz newton`` window.
@@ -2702,8 +2727,10 @@ with or without a visible ``--viz newton`` window.
 **Breaking change — ``--headless`` is removed.**
 
 In Isaac Lab 2.x, passing ``--headless`` disabled all visualizers regardless of ``--viz``.
-In Isaac Lab 3.0 the flag is removed: a run opens windows for the visualizers selected by CLI or config,
-with no visualizers selected by default. On a machine without a display, ``--viz newton`` renders
+Demos, tutorials, examples, and task commands run without a GUI by default.
+The deprecated ``--viz none`` and ``visualizer=none`` spellings still work for one release.
+Omit them to run headlessly. Pass ``--viz newton`` or
+``--viz newton_rtx`` to open a window. On a machine without a display, ``--viz newton`` renders
 through pyglet's EGL backend.
 
 .. list-table:: Headless visualizer requirements

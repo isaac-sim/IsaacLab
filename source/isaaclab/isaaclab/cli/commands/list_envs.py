@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +79,7 @@ def command_list_envs(args: list[str] | None = None) -> None:
         ]
         row = [index, spec.id, spec.entry_point, spec.kwargs["env_cfg_entry_point"], ", ".join(libraries) or "(none)"]
         if parsed_args.show_presets:
+            print(f"[{index}/{len(task_specs)}] Resolving presets of {spec.id}", file=sys.stderr, flush=True)
             runs = resolve_task_runs(spec.id)
             if runs is None:
                 row.append("(unavailable)")

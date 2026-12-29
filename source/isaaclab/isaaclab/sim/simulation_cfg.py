@@ -12,12 +12,15 @@ configuring the environment instances, viewer settings, and simulation parameter
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from dataclasses import MISSING
 from typing import Any, Literal
 
 from ..physics import PhysicsCfg
 from ..utils import configclass
-from ..visualizers import VisualizerCfg
+from ..utils.device import resolve_device
+from ..visualizers import VisualizerBackendCfg, VisualizerCfg
+from ..visualizers.visualizer_cfg import migrate_visualizer_cfgs
 from .spawners.materials.physics_materials_cfg import RigidBodyMaterialBaseCfg
 
 
@@ -140,3 +143,42 @@ class SimulationCfg:
 
     default_visualizer_cfg: VisualizerCfg | None = None
     """Deprecated in Isaac Lab 3.2; translated once into :attr:`visualizer_cfgs` before launch."""
+
+
+def prepare_simulation(sim: SimulationCfg, *, preview=False) -> list[VisualizerCfg]:
+    """Normalize simulation defaults for launch and direct SimulationContext construction.
+
+    Return all viewer declarations, including templates available for CLI selection or recording.
+    """
+    if sim.physics is None:
+        from isaaclab_newton.physics import NewtonCfg
+
+        sim.physics = NewtonCfg()
+    elif not isinstance(sim.physics, PhysicsCfg):
+        raise TypeError(f"SimulationCfg.physics must be a concrete PhysicsCfg, got {type(sim.physics).__name__}.")
+    sim.device = resolve_device(sim.device)
+    declarations = sim.visualizer_cfgs
+    if (
+        not preview
+        and isinstance(declarations, list)
+        and sim.default_visualizer_cfg is None
+        and all(type(v) is VisualizerCfg and isinstance(v.backend, VisualizerBackendCfg) for v in declarations)
+    ):
+        return declarations
+    if not isinstance(declarations, list):
+        declarations = [declarations]
+    if preview:
+        # Preserve shared image sources. Only the window and backend receive nested launch overrides.
+        declarations = [copy(v) for v in declarations]
+        for viewer in declarations:
+            if viewer is not None:
+                viewer.window, viewer.backend = copy(viewer.window), copy(viewer.backend)
+    declarations = migrate_visualizer_cfgs(declarations, sim.default_visualizer_cfg)
+    sim.default_visualizer_cfg = None
+    sim.visualizer_cfgs = []
+    for viewer in declarations:
+        if isinstance(viewer.backend, list):
+            sim.visualizer_cfgs.extend(viewer.replace(backend=backend) for backend in viewer.backend)
+        elif viewer.backend is not None:
+            sim.visualizer_cfgs.append(viewer)
+    return declarations

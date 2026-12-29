@@ -95,7 +95,8 @@ class ArticulationCfg(AssetBaseCfg):
 
     Accepts ``"physx"``, ``"mjwarp"``, and ``"robot_schema"`` aliases, the
     corresponding :class:`ArticulationOrderingConvention` members, or a list or
-    tuple (normalized to a tuple at initialization) containing every backend body name exactly once.
+    tuple containing every body exactly once. Use an asset-relative path (e.g. ``./gripper/base_link``)
+    for repeated names. A unique short name may be used in place of its path.
 
     ``None`` is the default: public body order follows active backend solver-view
     order and no ordering map is installed. An order that resolves to backend

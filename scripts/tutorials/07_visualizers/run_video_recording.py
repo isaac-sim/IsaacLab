@@ -36,7 +36,7 @@ Example 3 — Newton RTX viewport + tiled grid + scene sensor
 
 Clips are written to ``videos/recording_tutorial/example_<N>/`` in the working directory.
 Examples 1 and 2 each demonstrate one recording source; Example 3 combines all of them.
-``--viz`` selects the visualizers to record from; the configs below only set their camera and panels.
+``--viz`` opens a viewer. Recording continues headlessly when the viewer is omitted.
 """
 
 from __future__ import annotations
@@ -206,11 +206,11 @@ def main():
     """Run the selected video recording example."""
     defaults = {1: 4, 2: 16, 3: 4}
     num_envs = args_cli.num_envs if args_cli.num_envs is not None else defaults[args_cli.example]
-    visualizers = next((arg.split("=", 1)[1].split(",") for arg in hydra_args if arg.startswith("visualizer=")), None)
+    visualizers = next((arg.removeprefix("visualizer=") for arg in hydra_args if arg.startswith("visualizer=")), [])
     env_cfg, task = _BUILDERS[args_cli.example](num_envs)
 
     # The builders configure recording views after task resolution. Reapply the requested
-    # visualizer selection, including newton_rtx and none, when launching those views.
+    # visualizer selection when launching those views.
     with launch_simulation(env_cfg, {**vars(args_cli), "visualizer": visualizers}):
         env = gym.make(task, cfg=env_cfg)
 

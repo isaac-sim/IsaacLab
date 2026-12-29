@@ -12,7 +12,6 @@ import logging
 import math
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Callable
 
 import numpy as np
 import torch
@@ -292,8 +291,10 @@ class PhysxUsdExporter(BaseUsdExporter):
         """Yield each joint DOF's and link's prim key with its live and base values, matching names to prims."""
         # 1. Live joint and link values from the asset data, and the reset state.
         scope = stage.GetPrimAtPath(self._resolve_asset_path(stage, articulation.cfg.prim_path))
-        joints = self._index_prims_by_name(scope, lambda prim: prim.IsA(UsdPhysics.Joint))
-        links = self._index_prims_by_name(scope, lambda prim: prim.HasAPI(UsdPhysics.RigidBodyAPI))
+        joints = defaultdict(list)
+        for prim in Usd.PrimRange(scope, Usd.TraverseInstanceProxies()):
+            if prim.IsA(UsdPhysics.Joint):
+                joints[prim.GetName()].append(str(prim.GetPath()))
         data = articulation.data
         joint_rows = self._copy_selected_env_to_host(self._read_joint_data(data))
         dofs = {name: self._select_env_row(rows) for name, rows in joint_rows.items()}
@@ -306,7 +307,6 @@ class PhysxUsdExporter(BaseUsdExporter):
         # 2. Per joint DOF: its USD prim and axis, the engine base and the USD initial state.
         # The engine orders DOFs and bodies as the backend does; the asset data may reorder them.
         engine_dof = {name: index for index, name in enumerate(articulation.backend_joint_names)}
-        engine_body = {name: index for index, name in enumerate(articulation.backend_body_names)}
         unwritten = []
         for index, name in enumerate(articulation.joint_names):
             path, axis = self._resolve_joint_axis(stage, joints, name, scope)
@@ -328,12 +328,15 @@ class PhysxUsdExporter(BaseUsdExporter):
                 f" {sorted(set(unwritten))}."
             )
         # 3. Per link: its body prim with live and base mass properties.
-        for index, name in enumerate(articulation.body_names):
-            key = self._get_unique_prim_path(links, name, scope), None
-            yield (
-                key,
-                (self._select_mass_properties(bodies, index), self._select_mass_properties(engine, engine_body[name])),
-            )
+        paths = articulation.body_paths
+        backend_ids = articulation.map_body_ids_to_backend(range(len(paths)))
+        for index, (relative, backend_id) in enumerate(zip(paths, backend_ids, strict=True)):
+            path = str(scope.GetPath()) + relative.removeprefix(".")
+            prim = stage.GetPrimAtPath(path)
+            if not prim or not prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                raise RuntimeError(f"Expected a rigid body at '{path}' in the exported stage.")
+            live = self._select_mass_properties(bodies, index)
+            yield (path, None), (live, self._select_mass_properties(engine, backend_id))
 
     def _select_data_env_row(self, values) -> np.ndarray:
         """The selected environment's entry of an asset data array."""
@@ -499,15 +502,6 @@ class PhysxUsdExporter(BaseUsdExporter):
         if len(paths) != 1:
             raise RuntimeError(f"Expected one prim matching '{prim_path}' in the exported stage, found {paths}.")
         return paths[0]
-
-    @staticmethod
-    def _index_prims_by_name(scope: Usd.Prim, predicate: Callable[[Usd.Prim], bool]) -> dict[str, list[str]]:
-        """Paths of the prims below ``scope`` that satisfy ``predicate``, grouped by prim name."""
-        named = defaultdict(list)
-        for prim in Usd.PrimRange(scope, Usd.TraverseInstanceProxies()):
-            if predicate(prim):
-                named[prim.GetName()].append(str(prim.GetPath()))
-        return named
 
     @classmethod
     def _resolve_joint_axis(

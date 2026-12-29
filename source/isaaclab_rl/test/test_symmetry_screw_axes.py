@@ -37,7 +37,7 @@ def _joint(
 def test_axes_follow_the_joint_frames_from_the_root_body(monkeypatch):
     """Each joint's axis line is carried into the root body frame through the frames of the joints between them."""
     stage = Usd.Stage.CreateInMemory()
-    for body in ("base", "thigh", "shin", "foot", "toe"):
+    for body in ("base", "thigh", "lower/base", "foot", "toe"):
         UsdPhysics.RigidBodyAPI.Apply(stage.DefinePrim(f"/robot/{body}", "Xform"))
     half = math.sqrt(0.5)
     quarter_y, quarter_z = Gf.Quatf(half, 0, half, 0), Gf.Quatf(half, 0, 0, half)
@@ -46,9 +46,11 @@ def test_axes_follow_the_joint_frames_from_the_root_body(monkeypatch):
     _joint(stage, UsdPhysics.RevoluteJoint, "hip", "base", "thigh", "X", (0, 0.1, 0), (0.1, 0, 0), rot0=quarter_z)
     # the knee, 0.2 along the thigh's x axis at (0, 0.2, 0), is a quarter about y in the thigh, so its x axis is the
     # base -z axis, and a quarter about z in the shin, which turns the shin's z axis to the base y axis
-    _joint(stage, UsdPhysics.RevoluteJoint, "knee", "thigh", "shin", "X", (0.2, 0, 0), rot0=quarter_y, rot1=quarter_z)
+    _joint(
+        stage, UsdPhysics.RevoluteJoint, "knee", "thigh", "lower/base", "X", (0.2, 0, 0), rot0=quarter_y, rot1=quarter_z
+    )
     # a slider along the shin's z axis, authored from its child to its parent
-    _joint(stage, UsdPhysics.PrismaticJoint, "slider", "foot", "shin", "Z", rot0=quarter_y)
+    _joint(stage, UsdPhysics.PrismaticJoint, "slider", "foot", "lower/base", "Z", rot0=quarter_y)
     _joint(stage, UsdPhysics.SphericalJoint, "ankle", "foot", "toe")
     monkeypatch.setattr(
         queries, "resolve_matching_prims_from_source", lambda *_, **__: [(stage.GetPrimAtPath("/robot"), "")]
@@ -58,7 +60,7 @@ def test_axes_follow_the_joint_frames_from_the_root_body(monkeypatch):
         cfg=SimpleNamespace(prim_path="/robot"),
         joint_names=names,
         num_joints=len(names),
-        backend_body_names=["base", "thigh", "shin", "foot", "toe"],
+        backend_body_paths=("./base", "./thigh", "./lower/base", "./foot", "./toe"),
         device="cpu",
     )
 

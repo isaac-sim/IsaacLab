@@ -7,24 +7,23 @@
 
 from __future__ import annotations
 
-import os
+import logging
 from collections.abc import Iterable, Sequence
 from functools import cache, partial
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics
 
 from isaaclab import cloner
 from isaaclab.sim.utils.queries import resolve_prim_path_mapping
 
 from isaaclab_ov._clone import CloneRecipe
+from isaaclab_ov.renderers import ovrtx_launch
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXBackendCfg, OVRTXRendererCfg
 from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 from isaaclab_ov.stage import ovstage_replicate as ovstage_replicate
-
-from ..renderers.ovrtx_compat import requires_ovstage, validate_ovrtx_stage_route
 
 if TYPE_CHECKING:
     import ovrtx
@@ -33,7 +32,10 @@ if TYPE_CHECKING:
     from isaaclab.physics.collision_filter import CollisionFilter
     from isaaclab.sim import SimulationContext
 
-    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXBackend
+    from isaaclab_ov.renderers.ovrtx_backend import OVRTXBackend
+
+
+logger = logging.getLogger(__name__)
 
 
 def _clone_recipes(
@@ -175,26 +177,19 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
         renderers = sim.get_backends(OVRTXRendererCfg)
         if not renderers:
             return
-        initialized = next((renderer for renderer in renderers if renderer.backend is not None), None)
-        if initialized is not None:
-            use_ovstage = initialized.backend.cfg.use_ovstage
-            share_ovstage = initialized.backend.cfg.scene_key is None
+        if engine := next((r.backend for r in renderers if r.backend is not None), None):
+            cfg = engine.cfg
+            startup = ovrtx_launch.EngineOptions(
+                cfg.minimal_only, cfg.use_ovstage, cfg.use_ovstage and cfg.scene_key is None, cfg.read_gpu_transforms
+            )
         else:
-            # Default to native OVRTX cloning to preserve camera-task throughput on both physics backends.
-            # Keep sharing opt-in until OVPhysX cold binding and shared-stage update performance are fixed.
-            # OVRTX 1.0 only renders from an attached, independent OVStage.
-            with_ovphysx = sim.backend_manager.clone_context_type is OvPhysxReplicateContext
-            value = os.environ.get("ISAAC_LAB_OVRTX_USE_OVSTAGE", "1" if requires_ovstage() else "0").strip()
-            if value not in {"0", "1"}:
-                raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
-            share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
-            use_ovstage = share_ovstage or value == "1"
-            validate_ovrtx_stage_route(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
-            if share_ovstage and not with_ovphysx:
-                raise ValueError("Shared OVStage cloning requires OVPhysX.")
+            startup = ovrtx_launch.options.get() or ovrtx_launch.engine_options(
+                minimal_only=False, ovphysx=sim.backend_manager.clone_context_type is OvPhysxReplicateContext
+            )
+        share_ovstage = startup.share_ovstage
         if share_ovstage and sim.backend_manager.backend is not None and sim.backend_manager.backend.owns_scene:
             raise RuntimeError("Configure OVRTX cameras before the first OVPhysX reset to share its OVStage.")
-        if use_ovstage:
+        if startup.use_ovstage:
             if share_ovstage:
                 # Keep the physics route so the existing planner builds native clone recipes.
                 routing.setdefault(OvstageReplicateContext, set()).update(routing.get(OvPhysxReplicateContext, ()))
@@ -203,7 +198,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
 
         for renderer in renderers:
             if renderer.backend is None:
-                renderer.prepare_native_resources(use_ovstage=use_ovstage, share_ovstage=share_ovstage)
+                renderer.prepare_native_resources(startup)
 
     def replicate(self, plan: ClonePlan, asset_prototype_ids: tuple[int, ...]) -> None:
         """Publish routed copies, environment paths and positions to native OVRTX scene owners.
@@ -231,6 +226,45 @@ class OvstageReplicateContext(cloner.ReplicateContext):
             asset_prototype_ids: Asset definitions routed to OVStage resources.
         """
         _prepare_scene_copies(self._sim.stage, plan, asset_prototype_ids, self._sim.get_backends(OvstageBackendCfg))
+
+
+def _light_partitions(
+    stage: Usd.Stage, partitions: dict[Sdf.Path, str], copies: Sequence[tuple[str, Sequence[str]]]
+) -> dict[str, str]:
+    """Project environment-owned lights onto the same destinations as their source subtrees."""
+    roots: dict[Sdf.Path, list[Sdf.Path]] = {path: [] for path in partitions}
+    for source, destinations in copies:
+        roots.setdefault(Sdf.Path(source), []).extend(map(Sdf.Path, destinations))
+
+    assignments: dict[str, str] = {}
+    has_instance_proxy = False
+    # A prototype nested in an environment contributes destinations but needs no second traversal.
+    for root in Sdf.Path.RemoveDescendentPaths(list(roots)):
+        source = stage.GetPrimAtPath(root)
+        if not source:
+            continue
+        for prim in Usd.PrimRange(source, Usd.TraverseInstanceProxies()):
+            if not prim.HasAPI(UsdLux.LightAPI):
+                continue
+            path = prim.GetPath()
+            targets = [path]
+            for prefix in path.GetPrefixes():
+                targets.extend(path.ReplacePrefix(prefix, dest) for dest in roots.get(prefix, ()))
+            for target in targets:
+                token = next((partitions[p] for p in target.GetPrefixes() if p in partitions), None)
+                if token is None:
+                    continue
+                if prim.IsInstanceProxy():
+                    has_instance_proxy = True
+                else:
+                    assignments[str(target)] = token
+
+    if has_instance_proxy:
+        logger.warning(
+            "Lights inside USD instances cannot be assigned to environment scene partitions and may affect other"
+            " environments."
+        )
+    return assignments
 
 
 def _prepare_scene_copies(
@@ -272,7 +306,14 @@ def _prepare_scene_copies(
     env_paths = [plan.env_template.format(world) for world in range(len(plan.topology.world_prototype_layout))]
     cloned_paths = {target for _, targets in native_copies for target in targets}
     population_env_paths = [path for path in env_paths if path not in cloned_paths]
+    partitions = {Sdf.Path(path): f"env_{i}" for i, path in enumerate(env_paths)}
+    lights = _light_partitions(stage, partitions, native_copies)
+    writes = (
+        (env_paths, "primvars:omni:scenePartition", list(partitions.values())),
+        (list(lights), "omni:scenePartition", list(lights.values())),
+    )
     for backend in backends:
+        backend.clone_partitions = writes
         backend.population_env_paths = population_env_paths
         backend.clone_copies = native_copies
         backend.clone_env_paths = env_paths
@@ -284,6 +325,8 @@ def ovrtx_replicate(
     copies: Sequence[tuple[str, Sequence[str]]],
     env_paths: Sequence[str],
     positions: np.ndarray | None = None,
+    *,
+    partitions: Sequence[tuple[list[str], str, list[str]]] = (),
 ) -> None:
     """Apply prepared subtree copies and environment placement to a native OVRTX scene.
 
@@ -293,6 +336,7 @@ def ovrtx_replicate(
             Sources with no destinations are retained prototypes; self-copies must be excluded.
         env_paths: Environment-root paths in placement order.
         positions: Optional environment positions [m], shape ``[len(env_paths), 3]``.
+        partitions: Environment and light paths, partition attributes and tokens in clone order.
     """
     from ovrtx import PrimMode, Semantic  # noqa: PLC0415
 
@@ -305,6 +349,11 @@ def ovrtx_replicate(
         renderer.write_attribute(
             env_paths, "omni:xform", xforms, semantic=Semantic.XFORM_MAT4x4, prim_mode=PrimMode.MUST_EXIST
         )
+    for paths, attribute, tokens in partitions:
+        if paths:
+            renderer.write_attribute(
+                paths, attribute, tokens, semantic=Semantic.TOKEN_STRING, prim_mode=PrimMode.CREATE_NEW
+            )
 
 
 def ovphysx_replicate(
