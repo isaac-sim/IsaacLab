@@ -22,10 +22,6 @@ The following configurations are available:
 * :obj:`G1_29DOF_CFG`: Deprecated name of :obj:`G1_HIGH_PD_CFG`, removed in 3.2
 * :obj:`G1_INSPIRE_FTP_CFG`: G1 29DOF humanoid robot with Inspire 5-finger hand
 
-Migrate ``G1_LEGACY_CFG`` to ``G1_CFG`` and ``G1_LEGACY_MINIMAL_CFG`` to ``G1_MINIMAL_CFG``. The new asset has no
-fingers and different elbow, wrist and waist joints, so update joint names and actuator overrides, and retrain
-policies. Until their removal in 3.2, the legacy configurations retain their original USD and actuator settings.
-
 Reference: https://github.com/unitreerobotics/unitree_ros
 """
 
