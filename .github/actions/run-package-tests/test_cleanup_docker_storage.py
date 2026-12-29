@@ -100,7 +100,6 @@ def _run_cleanup(
             "bash",
             str(_SCRIPT_PATH),
             "nvcr.io/nvidia/base/ubuntu:24.04",
-            "pre-test-cleanup",
         ],
         cwd=_REPO_ROOT,
         env=env,

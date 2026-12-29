@@ -19,7 +19,7 @@ on:
       - 'uv.lock'
       - 'pyproject.toml'
       - 'source/*/pyproject.toml'
-      - '.github/actions/docker-build/**'
+      - '.github/actions/ecr-build-push-pull/**'
       - '.github/actions/_lib/compute-deps-hash/**'
       - 'tools/check_bundled_dependencies.py'
       - 'tools/bundled_dependencies.*'
@@ -87,7 +87,6 @@ jobs:
           ^\.github/workflows/base-docker\.yml$ :: This workflow file
           ^\.github/actions/detect-changes/ :: Change-detection action
           ^\.github/actions/_lib/compute-deps-hash/ :: Dependency-cache identity
-          ^\.github/actions/docker-build/ :: Docker build action
           ^\.github/actions/ecr-build-push-pull/ :: ECR build-cache action
           ^\.github/actions/validate-base-image/ :: Base image validation action
           ^tools/(check_bundled_dependencies\.py|bundled_dependencies\.(toml|txt))$ :: Native dependency inspection
@@ -162,7 +161,7 @@ jobs:
         echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-validate"
 
     # Same ECR cache as build.yaml. The isaacsim-* inputs name this image's nvcr.io/nvidia/base/ubuntu:24.04 base:
-    # docker-build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
+    # The build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:

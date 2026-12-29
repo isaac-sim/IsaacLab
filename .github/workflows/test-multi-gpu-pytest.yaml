@@ -185,13 +185,11 @@ jobs:
           printf '  %s\n' "${discovered[@]}"
 
       - name: Pull image from ECR
-        # Pulls the per-commit image the build job pushed. ecr-build-push-pull
-        # handles ECR auth via the EC2 IAM role and, on the exact-tag hit, leaves
-        # the image locally as ``$CI_IMAGE_TAG`` for the ``docker run`` block below.
         uses: ./.github/actions/ecr-build-push-pull
         env:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
         with:
+          pull-on-deps-hit: 'true'
           image-tag: ${{ env.CI_IMAGE_TAG }}
 
       - name: Restore Warp kernel cache

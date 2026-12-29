@@ -4,6 +4,9 @@ Each commit gets an image tag. If the install inputs, base image digest and targ
 match a cached dependency image, ECR aliases the manifest without transferring any layers.
 On a miss, the runner builds directly in its local Docker store and pushes both tags.
 
+Without ECR the same dependency tag is reused in the local Docker store. Set
+`pull-on-deps-hit` when the job runs the image. Publishers only need the remote tag.
+
 ## Usage
 
 ```yaml

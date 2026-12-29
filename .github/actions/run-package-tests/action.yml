@@ -171,7 +171,7 @@ runs:
       shell: bash
       env:
         BASE_IMAGE: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
-      run: bash .github/actions/run-package-tests/cleanup_docker_storage.sh "$BASE_IMAGE" pre-test-cleanup
+      run: bash .github/actions/run-package-tests/cleanup_docker_storage.sh "$BASE_IMAGE"
 
     - name: Record pull start time
       id: pull-start
@@ -186,6 +186,7 @@ runs:
         isaacsim-version: ${{ inputs.isaacsim-version }}
         dockerfile-path: ${{ inputs.dockerfile-path }}
         platform: ${{ inputs.platform }}
+        pull-on-deps-hit: 'true'
 
     - name: Report pull duration
       if: always()
@@ -442,9 +443,7 @@ runs:
         docker kill "${CONTAINER}" 2>/dev/null || true
         docker rm -f "${CONTAINER}" 2>/dev/null || true
 
-    - name: Cleanup old Docker images
+    - name: Release unused anonymous volumes
       if: always()
       shell: bash
-      env:
-        BASE_IMAGE: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
-      run: bash .github/actions/run-package-tests/cleanup_docker_storage.sh "$BASE_IMAGE" post-job-cleanup
+      run: docker volume prune -f || true
