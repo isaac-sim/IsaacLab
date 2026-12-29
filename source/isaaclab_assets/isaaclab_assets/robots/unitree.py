@@ -1200,43 +1200,30 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
 
 LAZY_LOADER_PREFIX = os.path.dirname(lazy_loader.__file__) + os.sep
 
-CHANGED_CONFIGS = {
-    "G1_CFG": (G1_CFG, "G1_LEGACY_CFG"),
-    "G1_MINIMAL_CFG": (G1_MINIMAL_CFG, "G1_LEGACY_MINIMAL_CFG"),
-}
 DEPRECATED_CONFIGS = {
     "G1_LEGACY_CFG": (G1_LEGACY_CFG, "G1_CFG"),
     "G1_LEGACY_MINIMAL_CFG": (G1_LEGACY_MINIMAL_CFG, "G1_MINIMAL_CFG"),
     "G1_29DOF_CFG": (G1_HIGH_PD_CFG, "G1_HIGH_PD_CFG"),
 }
 
-# Wildcard imports get every configuration, including those that ``__getattr__`` serves.
-__all__ = [name for name in globals() if "_CFG" in name] + ["G1_29DOF_CFG"]
-
-# Without the plain names, access goes through ``__getattr__``, which warns.
-del G1_CFG, G1_MINIMAL_CFG, G1_LEGACY_CFG, G1_LEGACY_MINIMAL_CFG
+# Only deprecated names need to go through __getattr__.
+del G1_LEGACY_CFG, G1_LEGACY_MINIMAL_CFG
+__all__ = [name for name in globals() if "_CFG" in name] + list(DEPRECATED_CONFIGS)
 
 if TYPE_CHECKING:
-    G1_CFG: ArticulationCfg
-    G1_MINIMAL_CFG: ArticulationCfg
     G1_LEGACY_CFG: ArticulationCfg
     G1_LEGACY_MINIMAL_CFG: ArticulationCfg
     G1_29DOF_CFG: ArticulationCfg
 
 
 def __getattr__(name: str) -> ArticulationCfg:
-    if name in CHANGED_CONFIGS:
-        cfg, legacy = CHANGED_CONFIGS[name]
-        category = UserWarning
-        message = (
-            f"{name} is now the 29-DOF G1 without hands, with different joint names and motor gains. The previous"
-            f" configuration is available as {legacy} until 3.2."
-        )
-    elif name in DEPRECATED_CONFIGS:
-        cfg, replacement = DEPRECATED_CONFIGS[name]
-        category = DeprecationWarning
-        message = f"{name} is deprecated and will be removed in 3.2. Use {replacement}."
-    else:
+    if name not in DEPRECATED_CONFIGS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(message, category, stacklevel=2, skip_file_prefixes=(LAZY_LOADER_PREFIX,))
+    cfg, replacement = DEPRECATED_CONFIGS[name]
+    warnings.warn(
+        f"{name} is deprecated and will be removed in 3.2. Use {replacement}.",
+        DeprecationWarning,
+        stacklevel=2,
+        skip_file_prefixes=(LAZY_LOADER_PREFIX,),
+    )
     return cfg
