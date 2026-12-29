@@ -34,7 +34,7 @@ from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
-from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
 from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
@@ -651,7 +651,8 @@ def collect_environment_doc_rows(
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            viewers = preset_map.get(PresetTarget.VISUALIZER, ())
+            # Explicit viewer settings expose newton_gl and newton_rtx. Offer the public name once.
+            viewers = {VISUALIZER_ALIASES.get(name, name) for name in preset_map.get(PresetTarget.VISUALIZER, ())}
             visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
             combinations = list(itertools.product(*([None, *names] for names in options)))
             checked_runs = pool.map(

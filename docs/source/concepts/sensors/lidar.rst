@@ -112,6 +112,76 @@ place. A step that spans more than one scan publishes the newest complete scan.
 With ``instant_lidar=True``, one sensor step emits the whole pattern at the step timestamp and
 publishes a complete scan.
 
+Navigate a warehouse with lidar
+-------------------------------
+
+In ``IsaacContrib-Navigation-Lidar``, NVIDIA's `Nova Carter`_ must navigate a 22 m aisle
+in under 30 seconds without hitting a rack, pallet or barrier. The RSL-RL PPO actor
+and critic see only the latest horizontal scan, with no map or waypoints.
+
+.. image:: /source/_static/environment-previews/warehouse_lidar.jpg
+   :alt: Nova Carter passing a pallet, with red lidar hits on the racks and striped concrete barrier.
+   :width: 100%
+
+Run these commands from the repository root on a CUDA device with OvPhysX and OvRTX.
+Train first, then watch the latest checkpoint or evaluate it headlessly:
+
+.. code-block:: bash
+
+   uv run --extra ov isaaclab train --task IsaacContrib-Navigation-Lidar
+   uv run --extra ov isaaclab play --task IsaacContrib-Navigation-Lidar --checkpoint latest --num_envs 1 --deterministic --viz newton --real-time
+   uv run --extra ov isaaclab play --task IsaacContrib-Navigation-Lidar --checkpoint latest --num_envs 32 --seed 42 --deterministic --evaluate
+
+In the Newton viewer, select **Camera Source → Tracking Camera** to follow Carter.
+Red dots mark lidar hits. Checkpoints and TensorBoard logs are in
+``logs/rsl_rl/nova_carter_lidar/``. For older unbounded-speed checkpoints, pass
+``--agent legacy`` and a checkpoint path instead of ``latest``. Retrain policies from
+the kinematic task because Carter's wheel dynamics and contact terminations differ.
+
+From scans to wheel commands
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The OvRTX lidar sits 0.57 m above the chassis origin, directly over the drive axle.
+At 30 Hz, ``instant_lidar=True`` produces a ``policy`` tensor of shape ``(num_envs, 360)``
+with one range in meters per degree, starting straight ahead. At the entrance, the first
+ray hits a pallet 2.6 m away. An 8 m reading can mean a miss **or** a surface closer
+than the WPM model's 0.3 m minimum range.
+
+The actor outputs a mean forward speed of ``1.6 * sigmoid(z)`` m/s and a mean yaw rate
+in rad/s. The drive converts these commands to wheel speeds. OvPhysX checks for contact
+with the eight obstacle boxes on each of four 120 Hz physics steps per command.
+Ground contact does not end the episode.
+
+Training and scoring
+^^^^^^^^^^^^^^^^^^^^
+
+Training defaults to 1,024 environments, 32 steps per rollout and 400 PPO updates.
+Initially, half the resets start beside the last pallet to practice the final turn.
+This fraction decreases linearly to zero between steps 1,600 and 6,400. To start every
+episode at the entrance, append ``env.curriculum.exit_practice.params.modify_params.initial_value=0.0``.
+
+The reward pays for signed progress along the aisle and charges 0.05 per second.
+The corridor cost uses the previous scan and measured motion to encourage braking,
+steering toward passable openings, pivoting when blocked and resuming travel.
+It penalizes avoidable stops after 0.5 s without overriding wheel commands.
+On the last step, a clean arrival earns 3, a collision or aisle departure costs 3
+even if both occur, and a timeout earns no bonus.
+
+Playback always starts at the entrance. ``--evaluate`` scores each robot's first episode
+on the same layout. Termination percentages can overlap: crossing the line on step 900
+counts as both ``reached_bay`` and ``time_out``, not a clean arrival.
+
+Assets
+^^^^^^
+
+Isaac Lab downloads Carter and its dependencies from the Isaac Sim 6.3 catalog.
+The SimReady scenery uses NVIDIA's `bulk storage rack A03`_ (2026.10.09) and
+`sealed cardboard carton A01`_ (2026.10.08), and NdotLight's `concrete barrier`_
+(2026.11.10), all under `CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/>`__.
+For a :ref:`local mirror <manage-asset-downloads>`, set ``ISAACSIM_ASSET_ROOT`` to
+the versioned root (for example, ``/path/to/Assets/Isaac/6.3``) and preserve the
+relative paths of referenced layers, materials and textures.
+
 Run the Cartpole lidar example
 ------------------------------
 
@@ -134,3 +204,7 @@ References
 * `Lidar generic WPM model`_
 
 .. _Lidar generic WPM model: https://nvidia-omniverse.github.io/ovrtx/0.7.0/sensors/nonvisual/lidar_wpm/index.html
+.. _Nova Carter: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/Robots/NVIDIA/NovaCarter/nova_carter.usd
+.. _bulk storage rack A03: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/SimReady/Industrial/Warehouse/Racks/Sm_Rack_Bulk_Storage_A03_01/2026.10.09/sm_rack_bulk_storage_a03_01.usd
+.. _sealed cardboard carton A01: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/SimReady/Industrial/Warehouse/Containers/Sm_Box_Cardboard_A01_01/2026.10.08/sm_box_cardboard_a01_01.usd
+.. _concrete barrier: https://dcb18d6mfegct.cloudfront.net/Assets/Isaac/6.3/Isaac/SimReady/OEMs/NdotLight/Concrete_Barrier/2026.11.10/concrete_barrier.usd
