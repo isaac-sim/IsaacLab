@@ -38,8 +38,7 @@ inputs:
   filter-pattern:
     description: >-
       Comma-separated substrings (e.g., isaaclab_rl,isaaclab_mimic); test files whose
-      path contains any entry are included. Also supports the legacy "not <pattern>"
-      form for exclude-only jobs.
+      path contains any entry are included.
     default: ''
     required: false
   exclude-pattern:

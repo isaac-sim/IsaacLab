@@ -138,24 +138,8 @@ run_tests() {
   fi
 
   if [ -n "$filter_pattern" ]; then
-    if [[ "$filter_pattern" == "not "* ]]; then
-      # Handle "not <pattern>" case - note the trailing space to avoid
-      # matching words that happen to start with "not".
-      filter_exclude_pattern="${filter_pattern#not }"
-      if [ -n "$exclude_pattern" ]; then
-        exclude_pattern="${exclude_pattern},${filter_exclude_pattern}"
-      else
-        exclude_pattern="$filter_exclude_pattern"
-      fi
-    else
-      # Handle positive pattern case
-      docker_env_args+=(-e "TEST_FILTER_PATTERN=$filter_pattern")
-      echo "Setting include pattern: $filter_pattern"
-    fi
-  else
-    echo "No filter pattern provided"
+    docker_env_args+=(-e "TEST_FILTER_PATTERN=$filter_pattern")
   fi
-
   if [ -n "$exclude_pattern" ]; then
     docker_env_args+=(-e "TEST_EXCLUDE_PATTERN=$exclude_pattern")
     echo "Setting exclude pattern: $exclude_pattern"
