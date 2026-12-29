@@ -219,7 +219,7 @@ jobs:
       run: |
         echo '::error::Docker CI has not been activated, or prior activation could not be verified. Apply a label or use the existing run-ci command. No GPU build or benchmark was started.'
         exit 1
-    - name: Checkout Code
+    - &checkout-with-lfs
       uses: actions/checkout@v6
       with:
         fetch-depth: 1
@@ -241,17 +241,38 @@ jobs:
       needs.changes.outputs.activated == 'true' &&
       needs.changes.outputs.should_run == 'true'
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
+    - *checkout-with-lfs
 
     - name: Build and push to ECR
       uses: ./.github/actions/ecr-build-push-pull
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}-curobo
         dockerfile-path: docker/Dockerfile.curobo
+
+  test-contrib-environments:
+    permissions:
+      contents: read
+    name: test-contrib-environments
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 120
+    continue-on-error: true
+    needs: [build, config]
+    if: >-
+      github.event_name != 'push' &&
+      needs.build.result == 'success'
+    steps:
+    - *checkout-with-lfs
+    - uses: ./.github/actions/run-package-tests
+      with:
+        image-tag: ${{ needs.config.outputs.ci_image_tag }}
+        include-files: >-
+          test_contrib_environments_kitless.py,
+          test_video_recording.py,
+          test_convert_dataset.py
+        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0"
+        warp-cache: restore
+        ovrtx-shader-cache: restore
+        container-name: isaac-lab-contrib-environments-test
 
   # Keep each required check named even when its whole suite is skipped.
   test-isaaclab-tasks:
@@ -267,11 +288,7 @@ jobs:
       needs.build.result == 'success'
     env: {SHARD_INDEX: "0", SHARD_CONTAINER: isaac-lab-tasks-1-test}
     steps: &tasks-shard
-    - &checkout-with-lfs
-      uses: actions/checkout@v6
-      with:
-        fetch-depth: 1
-        lfs: true
+    - *checkout-with-lfs
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
@@ -607,33 +624,6 @@ jobs:
           echo "::error::cuRobo Docker image must not run as root by default."
           exit 1
         fi
-
-  # No contributed environment needs cuRobo, so this job uses the base image and
-  # does not wait for the cuRobo image build.
-  test-contrib-environments:
-    permissions:
-      contents: read
-    name: test-contrib-environments
-    runs-on: [self-hosted, gpu]
-    timeout-minutes: 120
-    continue-on-error: true
-    needs: [build, config]
-    if: >-
-      github.event_name != 'push' &&
-      needs.build.result == 'success'
-    steps:
-    - *checkout-with-lfs
-    - uses: ./.github/actions/run-package-tests
-      with:
-        image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        include-files: >-
-          test_contrib_environments_kitless.py,
-          test_video_recording.py,
-          test_convert_dataset.py
-        extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0"
-        warp-cache: restore
-        ovrtx-shader-cache: restore
-        container-name: isaac-lab-contrib-environments-test
 
   # Temporary skipped stub until removed from repository ruleset 16056339.
   test-rendering-correctness:
