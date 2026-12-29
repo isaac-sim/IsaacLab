@@ -172,6 +172,7 @@ jobs:
       uses: ./.github/actions/run-tests
       with:
         test-path: source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py
+        pytest-options: "-n 2"
         result-file: arm-ci-smoke-report.xml
         container-name: isaac-lab-arm-ci-smoke-${{ github.run_id }}-${{ github.run_attempt }}
         image-tag: ${{ steps.image_tag.outputs.ci_image_tag }}

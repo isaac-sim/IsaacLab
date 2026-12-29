@@ -142,6 +142,7 @@ jobs:
       - name: Run windows_ci marker tests
         env:
           CI_MARKER: windows_ci
+          TEST_JOBS: "2"
           TEST_RESULT_FILE: windows-ci-report.xml
         run: uv run --frozen --no-sync python -m pytest tools
 
@@ -154,7 +155,7 @@ jobs:
       # training on every other physics and renderer pairing.
       - name: Run Cartpole smoke tests
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py --run-gpu --junitxml=tests/windows-ci-smoke-report.xml
+        run: uv run --frozen --no-sync python -m pytest -v source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py --run-gpu -n 2 --dist=loadgroup --junitxml=tests/windows-ci-smoke-report.xml
 
       # Not success(): compiled kernels and shaders stay valid when a test fails. Cancellation still
       # skips, so a cache the run was mid-write on is never published.
