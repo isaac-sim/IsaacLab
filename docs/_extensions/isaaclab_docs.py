@@ -34,6 +34,13 @@ _UPSTREAM_SOURCE_REF_PATTERN = re.compile(r"^(main|develop|release/.*|v[1-9]\d*\
 class IsaacLabHTMLBuilder(StandaloneHTMLBuilder):
     """Build page navigation and static assets without duplicating their contents."""
 
+    def prepare_writing(self, docnames):
+        # Sphinx resolves ambiguous short names in insertion order. Restore serial document order
+        # so parallel and serial builds choose the same target.
+        domain = self.env.get_domain("py")
+        domain.data["objects"] = dict(sorted(domain.objects.items(), key=lambda item: item[1].docname))
+        super().prepare_writing(docnames)
+
     def _get_local_toctree(self, docname, **kwargs):
         # Sphinx copies every API member of every page before discarding them for a titles-only sidebar.
         # Limit leaf pages to their title here, leaving each page's own contents and nested menus intact.
