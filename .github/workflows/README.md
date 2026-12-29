@@ -57,3 +57,13 @@ Temporary minimal `if: false` stubs remain only for retired checks still listed 
 - `Multi-GPU training smoke (Kit)` (`test-multi-gpu-smoke-kit` in `.github/workflows/test-multi-gpu-pytest.yaml`)
 
 Delete those stubs once their check names are removed from repository ruleset `16056339`.
+
+## Dependency licenses
+
+Both license jobs run `tools/check_licenses.py`. Pass a pip-licenses JSON report for Python or
+a Trivy image report with `--base <parent-report.json>` for Docker. The Docker check compares
+package type, name, version and license before excluding a finding inherited from the parent image.
+
+In [license-exceptions.json](license-exceptions.json), group packages only when every reviewed
+field is identical. Omitted package types mean Python. A null license matches any license for
+the named packages. Docker also checks usage, interaction and linkage for reviewed exceptions.

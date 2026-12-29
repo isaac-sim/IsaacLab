@@ -1,354 +1,103 @@
 [
   {
-    "package": "isaaclab",
+    "packages": [
+      "isaaclab", "isaaclab_assets", "isaaclab_contrib", "isaaclab_mimic", "isaaclab_rl", "isaaclab_tasks",
+      "isaaclab_tasks_experimental", "isaaclab_teleop", "isaacsim", "isaacsim-app", "isaacsim-asset",
+      "isaacsim-benchmark", "isaacsim-code-editor", "isaacsim-core", "isaacsim-cortex", "isaacsim-example",
+      "isaacsim-extscache-kit", "isaacsim-extscache-kit-sdk", "isaacsim-extscache-physics", "isaacsim-gui",
+      "isaacsim-kernel", "isaacsim-replicator", "isaacsim-rl", "isaacsim-robot", "isaacsim-robot-motion",
+      "isaacsim-robot-setup", "isaacsim-ros1", "isaacsim-ros2", "isaacsim-sensor", "isaacsim-storage",
+      "isaacsim-template", "isaacsim-test", "isaacsim-utils", "nvidia-cublas-cu12", "nvidia-cuda-cupti-cu12",
+      "nvidia-cuda-nvrtc-cu12", "nvidia-cuda-runtime-cu12", "nvidia-cudnn-cu12", "nvidia-cufft-cu12",
+      "nvidia-cufile-cu12", "nvidia-curand-cu12", "nvidia-cusolver-cu12", "nvidia-cusparse-cu12",
+      "nvidia-cusparselt-cu12", "nvidia-nccl-cu12", "nvidia-nvjitlink-cu12", "nvidia-nvtx-cu12", "omniverse-kit",
+      "warp-lang"
+    ],
     "license": null
   },
   {
-    "package": "isaaclab_assets",
-    "license": null
-  },
-  {
-    "package": "isaaclab_contrib",
-    "license": null
-  },
-  {
-    "package": "isaaclab_mimic",
-    "license": null
-  },
-  {
-    "package": "isaaclab_rl",
-    "license": null
-  },
-  {
-    "package": "isaaclab_tasks",
-    "license": null
-  },
-  {
-    "package": "isaaclab_tasks_experimental",
-    "license": null
-  },
-  {
-    "package": "isaaclab_teleop",
-    "license": null
-  },
-  {
-    "package": "isaacsim",
-    "license": null
-  },
-  {
-    "package": "isaacsim-app",
-    "license": null
-  },
-  {
-    "package": "isaacsim-asset",
-    "license": null
-  },
-  {
-    "package": "isaacsim-benchmark",
-    "license": null
-  },
-  {
-    "package": "isaacsim-code-editor",
-    "license": null
-  },
-  {
-    "package": "isaacsim-core",
-    "license": null
-  },
-  {
-    "package": "isaacsim-cortex",
-    "license": null
-  },
-  {
-    "package": "isaacsim-example",
-    "license": null
-  },
-  {
-    "package": "isaacsim-extscache-kit",
-    "license": null
-  },
-  {
-    "package": "isaacsim-extscache-kit-sdk",
-    "license": null
-  },
-  {
-    "package": "isaacsim-extscache-physics",
-    "license": null
-  },
-  {
-    "package": "isaacsim-gui",
-    "license": null
-  },
-  {
-    "package": "isaacsim-kernel",
-    "license": null
-  },
-  {
-    "package": "isaacsim-replicator",
-    "license": null
-  },
-  {
-    "package": "isaacsim-rl",
-    "license": null
-  },
-  {
-    "package": "isaacsim-robot",
-    "license": null
-  },
-  {
-    "package": "isaacsim-robot-motion",
-    "license": null
-  },
-  {
-    "package": "isaacsim-robot-setup",
-    "license": null
-  },
-  {
-    "package": "isaacsim-ros1",
-    "license": null
-  },
-  {
-    "package": "isaacsim-ros2",
-    "license": null
-  },
-  {
-    "package": "isaacsim-sensor",
-    "license": null
-  },
-  {
-    "package": "isaacsim-storage",
-    "license": null
-  },
-  {
-    "package": "isaacsim-template",
-    "license": null
-  },
-  {
-    "package": "isaacsim-test",
-    "license": null
-  },
-  {
-    "package": "isaacsim-utils",
-    "license": null
-  },
-  {
-    "package": "nvidia-cublas-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cuda-cupti-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cuda-nvrtc-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cuda-runtime-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cudnn-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cufft-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cufile-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-curand-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cusolver-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cusparse-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-cusparselt-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-nccl-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-nvjitlink-cu12",
-    "license": null
-  },
-  {
-    "package": "nvidia-nvtx-cu12",
-    "license": null
-  },
-  {
-    "package": "omniverse-kit",
-    "license": null
-  },
-  {
-    "package": "osqp",
+    "packages": ["osqp", "regex", "hf-xet", "ml_dtypes", "msgpack", "onnx-ir"],
     "license": "UNKNOWN",
     "comment": "Apache 2.0"
   },
   {
-    "package": "warp-lang",
-    "license": null
-  },
-  {
-    "package": "cmeel",
+    "packages": [
+      "cmeel", "cmeel-assimp", "cmeel-octomap", "cmeel-urdfdom", "hpp-fcl", "pin", "eigenpy", "Markdown", "click",
+      "h5py", "scikit-learn", "fsspec"
+    ],
     "license": "UNKNOWN",
     "comment": "BSD"
   },
   {
-    "package": "cmeel-assimp",
-    "license": "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "cmeel-boost",
+    "packages": ["cmeel-boost"],
     "license": "BSL-1.0",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "Boost Software License; imported into the Isaac Lab Python process"
   },
   {
-    "package": "cmeel-console-bridge",
+    "packages": ["cmeel-console-bridge", "cmeel-tinyxml", "cmeel-zlib"],
     "license": "Zlib",
     "comment": "ZLIBL"
   },
   {
-    "package": "cmeel-octomap",
-    "license": "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "cmeel-qhull",
+    "packages": ["cmeel-qhull"],
     "license": "UNKNOWN",
     "comment": "custom / OSRB"
   },
   {
-    "package": "cmeel-tinyxml",
-    "license": "Zlib",
-    "comment": "ZLIBL"
-  },
-  {
-    "package": "cmeel-tinyxml2",
+    "packages": ["cmeel-tinyxml2"],
     "license": "Zlib",
     "comment": "Zlib"
   },
   {
-    "package": "cmeel-urdfdom",
-    "license": "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "cmeel-zlib",
-    "license": "Zlib",
-    "comment": "ZLIBL"
-  },
-  {
-    "package": "matplotlib",
+    "packages": ["matplotlib"],
     "license": "Python Software Foundation License",
-    "license_aliases": [
-      "PSF-2.0"
-    ],
+    "license_aliases": ["PSF-2.0"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "PSF-based Matplotlib license; imported into the Isaac Lab Python process"
   },
   {
-    "package": "certifi",
+    "packages": ["certifi"],
     "package_type": "Python",
     "license": "Mozilla Public License 2.0 (MPL 2.0)",
-    "license_aliases": [
-      "MPL-2.0"
-    ],
+    "license_aliases": ["MPL-2.0"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "MPL-2.0 CA certificate bundle used by Python HTTPS clients."
   },
   {
-      "package": "rl_games",
-      "license": "UNKNOWN",
-      "comment": "MIT"
-  },
-  {
-      "package": "robomimic",
-      "license": "UNKNOWN",
-      "comment": "MIT"
-  },
-  {
-      "package": "hpp-fcl",
-      "license": "UNKNOWN",
-      "comment": "BSD"
-  },
-  {
-      "package": "pin",
-      "license": "UNKNOWN",
-      "comment": "BSD"
-  },
-  {
-      "package": "eigenpy",
-      "license": "UNKNOWN",
-      "comment": "BSD"
-  },
-  {
-      "package": "qpsolvers",
-      "package_type": "Python",
-      "license": "GNU Lesser General Public License v3 (LGPLv3)",
-      "license_aliases": [
-        "LGPL-3.0",
-        "LGPL-3.0-only",
-        "LGPL-3.0-or-later"
-      ],
-      "usage": "runtime_dependency",
-      "interaction": "same_process_dynamic",
-      "linkage": "dynamic",
-      "comment": "OSRB; imported Python package, with no static linkage into Isaac Lab"
-  },
-  {
-    "package": "Markdown",
+    "packages": [
+      "rl_games", "robomimic", "egl_probe", "proglog", "termcolor", "urllib3", "tensorboardX", "attrs", "jsonschema",
+      "jsonschema-specifications", "referencing", "anyio", "rpds-py", "typing-inspection", "zipp",
+      "numpy-quaternion", "trio", "pipdeptree"
+    ],
     "license": "UNKNOWN",
-    "comment": "BSD"
+    "comment": "MIT"
   },
   {
-    "package": "anytree",
+    "packages": ["qpsolvers"],
+    "package_type": "Python",
+    "license": "GNU Lesser General Public License v3 (LGPLv3)",
+    "license_aliases": ["LGPL-3.0", "LGPL-3.0-only", "LGPL-3.0-or-later"],
+    "usage": "runtime_dependency",
+    "interaction": "same_process_dynamic",
+    "linkage": "dynamic",
+    "comment": "OSRB; imported Python package, with no static linkage into Isaac Lab"
+  },
+  {
+    "packages": ["anytree"],
     "license": "UNKNOWN",
     "comment": "Apache"
   },
   {
-    "package": "click",
-    "license": "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "egl_probe",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "filelock",
+    "packages": ["filelock"],
     "license": "Unlicense",
     "comment": "no condition"
   },
   {
-    "package": "proglog",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "termcolor",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "usd-core",
+    "packages": ["usd-core"],
     "package_type": "Python",
     "license": "LicenseRef-TOST-1.0",
     "usage": "runtime_dependency",
@@ -357,196 +106,60 @@
     "comment": "TOST / OSRB; imported into the Isaac Lab Python process"
   },
   {
-    "package": "urllib3",
+    "packages": ["pillow"],
     "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "h5py",
-    "license": "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "pillow",
-    "license": "UNKNOWN",
-    "license_aliases": [
-      "MIT-CMU"
-    ],
+    "license_aliases": ["MIT-CMU"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "MIT-CMU; imported into the Isaac Lab Python process"
   },
   {
-    "package": "pygame",
+    "packages": ["pygame"],
     "license": "GNU Library or Lesser General Public License (LGPL)",
     "comment": "OSRB",
     "license_aliases": [
-      "LGPL-2.0",
-      "LGPL-2.0-only",
-      "LGPL-2.0-or-later",
-      "LGPL-2.1",
-      "LGPL-2.1-only",
-      "LGPL-2.1-or-later",
-      "LGPL-3.0",
-      "LGPL-3.0-only",
-      "LGPL-3.0-or-later"
+      "LGPL-2.0", "LGPL-2.0-only", "LGPL-2.0-or-later", "LGPL-2.1", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0",
+      "LGPL-3.0-only", "LGPL-3.0-or-later"
     ]
   },
   {
-    "package": "scikit-learn",
-    "license": "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "tensorboardX",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "attrs",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "jsonschema",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "jsonschema-specifications",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "referencing",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "regex",
-    "license": "UNKNOWN",
-    "comment": "Apache 2.0"
-  },
-  {
-    "package": "anyio",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package" : "hf-xet",
-    "license" : "UNKNOWN",
-    "comment": "Apache 2.0"
-  },
-  {
-    "package": "rpds-py",
-    "license" : "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "typing-inspection",
-    "license" : "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "ml_dtypes",
-    "license" : "UNKNOWN",
-    "comment": "Apache 2.0"
-  },
-  {
-    "package": "zipp",
-    "license" : "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "fsspec",
-    "license" : "UNKNOWN",
-    "comment": "BSD"
-  },
-  {
-    "package": "numpy-quaternion",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "aiohappyeyeballs",
+    "packages": ["aiohappyeyeballs", "standard-distutils"],
     "package_type": "Python",
     "license": "Python Software Foundation License",
-    "license_aliases": [
-      "PSF-2.0"
-    ],
+    "license_aliases": ["PSF-2.0"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "PSFL / OSRB; imported into the Isaac Lab Python process"
   },
   {
-    "package": "cffi",
+    "packages": ["cffi"],
     "license": "UNKNOWN",
-    "license_aliases": [
-      "MIT-0"
-    ],
+    "license_aliases": ["MIT-0"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "MIT-0; imported into the Isaac Lab Python process"
   },
   {
-    "package": "trio",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "pipdeptree",
-    "license": "UNKNOWN",
-    "comment": "MIT"
-  },
-  {
-    "package": "msgpack",
-    "license": "UNKNOWN",
-    "comment": "Apache 2.0"
-  },
-  {
-    "package": "onnx-ir",
-    "license": "UNKNOWN",
-    "comment": "Apache 2.0"
-  },
-  {
-    "package": "matplotlib-inline",
+    "packages": ["matplotlib-inline", "pyglet"],
     "license": "UNKNOWN",
     "comment": "BSD-3"
   },
   {
-    "package": "pyglet",
-    "license": "UNKNOWN",
-    "comment": "BSD-3"
-  },
-  {
-    "package": "typing_extensions",
+    "packages": ["typing_extensions"],
     "package_type": "Python",
     "license": "PSF-2.0",
-    "license_aliases": [
-      "Python Software Foundation License"
-    ],
+    "license_aliases": ["Python Software Foundation License"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "PSFL / OSRB; imported into the Isaac Lab Python process"
   },
   {
-    "package": "standard-distutils",
-    "package_type": "Python",
-    "license": "Python Software Foundation License",
-    "license_aliases": [
-      "PSF-2.0"
-    ],
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "comment": "PSFL / OSRB; imported into the Isaac Lab Python process"
-  },
-  {
-    "package": "vhacdx",
+    "packages": ["vhacdx"],
     "license": "UNKNOWN",
     "comment": "BSD/MIT"
   },
   {
-    "package": "cuda-bindings",
+    "packages": ["cuda-bindings"],
     "license": "LicenseRef-NVIDIA-SOFTWARE-LICENSE",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
@@ -554,12 +167,12 @@
     "comment": "NVIDIA CUDA Python bindings, pulled in by torch and loaded into the Isaac Lab process"
   },
   {
-    "package": "cuda-toolkit",
+    "packages": ["cuda-toolkit"],
     "license": null,
     "comment": "NVIDIA CUDA Toolkit EULA (LicenseRef-NVIDIA-SOFTWARE-LICENSE); wheel ships no license metadata"
   },
   {
-    "package": "ovphysx",
+    "packages": ["ovphysx"],
     "package_type": "Python",
     "license": "LicenseRef-NVIDIA-Omniverse",
     "usage": "runtime_dependency",
@@ -568,7 +181,7 @@
     "comment": "NVIDIA component imported into the Isaac Lab Python process"
   },
   {
-    "package": "warp-optix",
+    "packages": ["warp-optix"],
     "package_type": "Python",
     "license": "Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-OptiX AND LicenseRef-NVIDIA-RTX-SDK",
     "usage": "runtime_dependency",
@@ -577,7 +190,7 @@
     "comment": "Optional newton[optix] renderer backend imported into the Isaac Lab Python process; includes NVIDIA OptiX and, since 0.4.0, NVIDIA RTX SDK license terms, so OSRB review is required"
   },
   {
-    "package": "physx-usd-schemas",
+    "packages": ["physx-usd-schemas"],
     "package_type": "Python",
     "license": "LicenseRef-NVIDIA-Omniverse",
     "usage": "runtime_dependency",
@@ -585,56 +198,46 @@
     "comment": "Codeless PhysX USD schema resources read by host USD and OVStage. The standalone importer can import the provider's Python initializer in-process to register the schema plugin; no compiled plugin is loaded."
   },
   {
-    "package": "decorator",
+    "packages": ["decorator"],
     "license": "UNKNOWN",
     "comment": "BSD-2"
   },
   {
-    "package": "pytetwild",
+    "packages": ["pytetwild"],
     "package_type": "Python",
     "license": "Mozilla Public License 2.0 (MPL 2.0)",
-    "license_aliases": [
-      "MPL-2.0"
-    ],
+    "license_aliases": ["MPL-2.0"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "linkage": "dynamic",
     "comment": "MPL-2.0 / OSRB; imported into the Isaac Lab Python process"
   },
   {
-    "package": "distlib",
+    "packages": ["distlib"],
     "license": "Python Software Foundation License",
     "comment": "PSFL / OSRB",
-    "license_aliases": [
-      "PSF-2.0"
-    ]
+    "license_aliases": ["PSF-2.0"]
   },
   {
-    "package": "binutils",
+    "packages": ["binutils"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-or-later",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "LGPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "LGPL-2.0-or-later"],
     "usage": "build_tool",
     "interaction": "standalone_process",
     "comment": "Binutils executables run as standalone build processes, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "binutils-common",
+    "packages": ["binutils-common"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-or-later",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "LGPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "LGPL-2.0-or-later"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "comment": "Data and libraries used by standalone Binutils processes, not by the Isaac Lab process"
   },
   {
-    "package": "build-essential",
+    "packages": ["build-essential"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-or-later",
     "usage": "metadata_only",
@@ -642,29 +245,19 @@
     "comment": "GPL-2.0-or-later meta-package; it is not executable or loaded, and its toolchain dependency set includes LGPL components"
   },
   {
-    "package": "cmake",
+    "packages": ["cmake"],
     "package_type": "OS Packages",
     "license": "BSD-3-Clause",
     "license_aliases": [
-      "Apache-2.0",
-      "BSD-0-Clause",
-      "BSD-2-Clause",
-      "BSD-4-Clause",
-      "FSFAP",
-      "GPL-2.0-only",
-      "GPL-2+ with Bison exception",
-      "GPL-3.0-only",
-      "GPL-3+ with Bison exception",
-      "ISC",
-      "MIT",
-      "Zlib"
+      "Apache-2.0", "BSD-0-Clause", "BSD-2-Clause", "BSD-4-Clause", "FSFAP", "GPL-2.0-only",
+      "GPL-2+ with Bison exception", "GPL-3.0-only", "GPL-3+ with Bison exception", "ISC", "MIT", "Zlib"
     ],
     "usage": "build_tool",
     "interaction": "standalone_process",
     "comment": "Upstream CMake is BSD-3-Clause; the executable runs as a standalone build process, and Ubuntu metadata also reports bundled third-party licenses"
   },
   {
-    "package": "cpp-x86-64-linux-gnu",
+    "packages": ["cpp-x86-64-linux-gnu"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "usage": "build_tool",
@@ -672,169 +265,84 @@
     "comment": "The compiler preprocessor runs as a standalone build process, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "dpkg-dev",
+    "packages": ["dpkg-dev"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "public-domain-s-s-d"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "public-domain-s-s-d"],
     "usage": "build_tool",
     "interaction": "standalone_process",
     "comment": "dpkg-dev tools run as standalone build processes, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "gcc-13-base",
+    "packages": ["gcc-13-base"],
     "package_type": "OS Packages",
     "license": "Artistic-2.0",
-    "license_aliases": [
-      "GFDL-1.2-only",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "LGPL-2.0-or-later"
-    ],
+    "license_aliases": ["GFDL-1.2-only", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "LGPL-2.0-or-later"],
     "usage": "metadata_only",
     "interaction": "not_loaded",
     "comment": "GCC base metadata package; compiler executables and runtime libraries are packaged and reviewed separately"
   },
   {
-    "package": "libc-dev-bin",
+    "packages": ["libc-dev-bin"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-only",
     "license_aliases": [
-      "GPL-2.0-only",
-      "LGPL-2.1-only",
-      "BSD-3-clause-Berkeley",
-      "BSD-3-clause-Carnegie",
-      "BSD-3-clause-Oracle",
-      "BSD-3-clause-WIDE",
-      "BSD-like-Spencer",
-      "BSL-1.0",
-      "CORE-MATH",
-      "Carnegie",
-      "DEC",
-      "FSFAP",
-      "GPL-2+-with-link-exception",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "IBM",
-      "Inner-Net",
-      "LGPL-2.0-only",
-      "LGPL-2.0-or-later",
-      "LGPL-2.1+-with-link-exception",
-      "LGPL-2.1-or-later",
-      "LGPL-3.0-only",
-      "LGPL-3.0-or-later",
-      "MIT-like-Lord",
-      "PCRE",
-      "SunPro",
-      "Unicode-DFS-2016",
-      "Univ-Coimbra",
-      "public-domain"
+      "GPL-2.0-only", "LGPL-2.1-only", "BSD-3-clause-Berkeley", "BSD-3-clause-Carnegie", "BSD-3-clause-Oracle",
+      "BSD-3-clause-WIDE", "BSD-like-Spencer", "BSL-1.0", "CORE-MATH", "Carnegie", "DEC", "FSFAP",
+      "GPL-2+-with-link-exception", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "IBM", "Inner-Net",
+      "LGPL-2.0-only", "LGPL-2.0-or-later", "LGPL-2.1+-with-link-exception", "LGPL-2.1-or-later", "LGPL-3.0-only",
+      "LGPL-3.0-or-later", "MIT-like-Lord", "PCRE", "SunPro", "Unicode-DFS-2016", "Univ-Coimbra", "public-domain"
     ],
     "usage": "build_tool",
     "interaction": "standalone_process",
     "comment": "glibc development helper executables run as standalone build processes; glibc 2.43 package copyright also aggregates historical BSD notices, CORE-MATH, and ancillary GPL/LGPL files"
   },
   {
-    "package": "libc6-dev",
+    "packages": ["libc6-dev"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-only",
     "license_aliases": [
-      "GPL-2.0-only",
-      "LGPL-2.1-only",
-      "BSD-3-clause-Berkeley",
-      "BSD-3-clause-Carnegie",
-      "BSD-3-clause-Oracle",
-      "BSD-3-clause-WIDE",
-      "BSD-like-Spencer",
-      "BSL-1.0",
-      "CORE-MATH",
-      "Carnegie",
-      "DEC",
-      "FSFAP",
-      "GPL-2+-with-link-exception",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "IBM",
-      "Inner-Net",
-      "LGPL-2.0-only",
-      "LGPL-2.0-or-later",
-      "LGPL-2.1+-with-link-exception",
-      "LGPL-2.1-or-later",
-      "LGPL-3.0-only",
-      "LGPL-3.0-or-later",
-      "MIT-like-Lord",
-      "PCRE",
-      "SunPro",
-      "Unicode-DFS-2016",
-      "Univ-Coimbra",
-      "public-domain"
+      "GPL-2.0-only", "LGPL-2.1-only", "BSD-3-clause-Berkeley", "BSD-3-clause-Carnegie", "BSD-3-clause-Oracle",
+      "BSD-3-clause-WIDE", "BSD-like-Spencer", "BSL-1.0", "CORE-MATH", "Carnegie", "DEC", "FSFAP",
+      "GPL-2+-with-link-exception", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "IBM", "Inner-Net",
+      "LGPL-2.0-only", "LGPL-2.0-or-later", "LGPL-2.1+-with-link-exception", "LGPL-2.1-or-later", "LGPL-3.0-only",
+      "LGPL-3.0-or-later", "MIT-like-Lord", "PCRE", "SunPro", "Unicode-DFS-2016", "Univ-Coimbra", "public-domain"
     ],
     "usage": "build_tool_dependency",
     "interaction": "build_input",
     "comment": "Headers and startup objects are build inputs; this package is not loaded as a runtime component; glibc 2.43 package copyright also aggregates historical BSD notices, CORE-MATH, and ancillary GPL/LGPL files"
   },
   {
-    "package": "libctf-nobfd0",
+    "packages": ["libctf-nobfd0"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-or-later",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "LGPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "LGPL-2.0-or-later"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "Loaded by standalone Binutils tools, not by the Isaac Lab process"
   },
   {
-    "package": "libdpkg-perl",
+    "packages": ["libdpkg-perl"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "public-domain-s-s-d"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "public-domain-s-s-d"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "comment": "Perl modules used by standalone dpkg-dev tools, not by the Isaac Lab process"
   },
   {
-    "package": "libgdbm-compat4t64",
+    "packages": ["libgdbm-compat4t64", "libgdbm6t64"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-no-invariants-or-later",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "Loaded by standalone Perl and dpkg tools, not by the Isaac Lab process"
   },
   {
-    "package": "libgdbm6t64",
-    "package_type": "OS Packages",
-    "license": "GFDL-1.3-no-invariants-or-later",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later"
-    ],
-    "usage": "build_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "Loaded by standalone Perl and dpkg tools, not by the Isaac Lab process"
-  },
-  {
-    "package": "libmpc3",
+    "packages": ["libmpc3", "libmpfr6"],
     "package_type": "OS Packages",
     "license": "LGPL-3.0-only",
     "usage": "build_tool_dependency",
@@ -843,42 +351,17 @@
     "comment": "Dynamically loaded by standalone GCC processes, not by the Isaac Lab process"
   },
   {
-    "package": "libmpfr6",
-    "package_type": "OS Packages",
-    "license": "LGPL-3.0-only",
-    "usage": "build_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "Dynamically loaded by standalone GCC processes, not by the Isaac Lab process"
-  },
-  {
-    "package": "libsframe1",
+    "packages": ["libsframe1", "libsframe3"],
     "package_type": "OS Packages",
     "license": "GFDL-1.3-or-later",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "LGPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "LGPL-2.0-or-later"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "Dynamically loaded by standalone Binutils tools, not by the Isaac Lab process"
   },
   {
-    "package": "libsframe3",
-    "package_type": "OS Packages",
-    "license": "GFDL-1.3-or-later",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "LGPL-2.0-or-later"
-    ],
-    "usage": "build_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "Dynamically loaded by standalone Binutils tools, not by the Isaac Lab process"
-  },
-  {
-    "package": "linux-libc-dev",
+    "packages": ["linux-libc-dev"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "usage": "build_tool_dependency",
@@ -886,101 +369,68 @@
     "comment": "Linux userspace headers are build inputs and are not executable or loaded at runtime"
   },
   {
-    "package": "lto-disabled-list",
+    "packages": ["lto-disabled-list"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
-    "license_aliases": [
-      "GPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-or-later"],
     "usage": "metadata_only",
     "interaction": "not_loaded",
     "comment": "Compiler configuration data; it is not executable or loaded into the Isaac Lab process"
   },
   {
-    "package": "make",
+    "packages": ["make"],
     "package_type": "OS Packages",
     "license": "GPL-3.0-only",
-    "license_aliases": [
-      "GPL-3.0-or-later"
-    ],
+    "license_aliases": ["GPL-3.0-or-later"],
     "usage": "build_tool",
     "interaction": "standalone_process",
     "comment": "GNU Make runs as a standalone build process, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "patch",
+    "packages": ["patch"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-or-later",
     "usage": "build_tool",
     "interaction": "standalone_process",
     "comment": "GNU patch runs as a standalone build process, separate from Isaac Lab and NVIDIA code",
-    "license_aliases": [
-      "GPL-3.0-only",
-      "GPL-3.0-or-later"
-    ]
+    "license_aliases": ["GPL-3.0-only", "GPL-3.0-or-later"]
   },
   {
-    "package": "wget",
+    "packages": ["wget"],
     "package_type": "OS Packages",
     "license": "GFDL-1.2-only",
-    "license_aliases": [
-      "GPL-3.0-only"
-    ],
+    "license_aliases": ["GPL-3.0-only"],
     "usage": "runtime_tool",
     "interaction": "standalone_process",
     "comment": "GNU Wget runs as a standalone executable, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "xz-utils",
+    "packages": ["xz-utils"],
     "package_type": "OS Packages",
     "license": "Autoconf",
     "license_aliases": [
-      "config-h",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "LGPL-2.0-only",
-      "LGPL-2.1-only",
-      "LGPL-2.1-or-later",
-      "noderivs",
-      "none",
-      "PD",
-      "PD-debian",
-      "permissive-fsf",
-      "permissive-nowarranty",
-      "probably-PD",
-      "FSFUL",
-      "FSFULLR",
-      "GPL-3.0-or-later-WITH-Autoconf-exception-macro"
+      "config-h", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "LGPL-2.0-only", "LGPL-2.1-only",
+      "LGPL-2.1-or-later", "noderivs", "none", "PD", "PD-debian", "permissive-fsf", "permissive-nowarranty",
+      "probably-PD", "FSFUL", "FSFULLR", "GPL-3.0-or-later-WITH-Autoconf-exception-macro"
     ],
     "usage": "runtime_tool",
     "interaction": "standalone_process",
     "comment": "XZ command-line tools run as standalone executables; package copyright also lists FSFUL/FSFULLR and Autoconf exceptions for build-system files, independently of the runtime library"
   },
   {
-    "package": "dpkg",
+    "packages": ["dpkg"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "public-domain-s-s-d"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "public-domain-s-s-d"],
     "usage": "runtime_tool",
     "interaction": "standalone_process",
     "comment": "dpkg runs as a standalone package-management process, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "libarchive13t64",
+    "packages": ["libarchive13t64"],
     "package_type": "OS Packages",
     "license": "CC0-1.0",
-    "license_aliases": [
-      "BSD-124-clause-UCB",
-      "BSD-1-clause-UCB",
-      "BSD-3-clause-UCB",
-      "BSD-4-clause-UCB",
-      "OpenSSL+SSLeay",
-      "PD"
-    ],
+    "license_aliases": ["BSD-124-clause-UCB", "BSD-1-clause-UCB", "BSD-3-clause-UCB", "BSD-4-clause-UCB", "OpenSSL+SSLeay", "PD"],
     "selected_license": "BSD-2-Clause",
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -988,7 +438,7 @@
     "comment": "libarchive is BSD-2-Clause and is dynamically loaded by standalone build tools such as CMake"
   },
   {
-    "package": "ncurses-term",
+    "packages": ["ncurses-term"],
     "package_type": "OS Packages",
     "license": "X11",
     "usage": "terminal_data",
@@ -996,7 +446,7 @@
     "comment": "Terminal capability database files are data and are not executable or loaded into the Isaac Lab process"
   },
   {
-    "package": "bzip2",
+    "packages": ["bzip2"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "usage": "runtime_tool",
@@ -1004,73 +454,45 @@
     "comment": "The bzip2 command-line tools run as standalone executables; the compression library is packaged separately"
   },
   {
-    "package": "cmake-data",
+    "packages": ["cmake-data"],
     "package_type": "OS Packages",
     "license": "FSFAP",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "GPL-2+ with Bison exception",
-      "GPL-3.0-only",
-      "GPL-3+ with Bison exception"
-    ],
+    "license_aliases": ["GPL-2.0-only", "GPL-2+ with Bison exception", "GPL-3.0-only", "GPL-3+ with Bison exception"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "comment": "Modules and data consumed by the standalone CMake process, not by the Isaac Lab process"
   },
   {
-    "package": "git",
+    "packages": ["git"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "license_aliases": [
-      "Artistic-1",
-      "Artistic-2.0",
-      "BSL-1.0",
-      "dlmalloc",
-      "GPL-1.0-or-later",
-      "GPL-2.0-or-later",
-      "LGPL-2.0-only",
-      "LGPL-2.0-or-later",
-      "LGPL-2.1-only",
-      "LGPL-2.1-or-later",
-      "mingw-runtime"
+      "Artistic-1", "Artistic-2.0", "BSL-1.0", "dlmalloc", "GPL-1.0-or-later", "GPL-2.0-or-later", "LGPL-2.0-only",
+      "LGPL-2.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "mingw-runtime"
     ],
     "usage": "runtime_tool",
     "interaction": "standalone_process",
     "comment": "Git runs as a standalone executable, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "git-man",
+    "packages": ["git-man"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "license_aliases": [
-      "Artistic-1",
-      "Artistic-2.0",
-      "BSL-1.0",
-      "dlmalloc",
-      "GPL-1.0-or-later",
-      "GPL-2.0-or-later",
-      "LGPL-2.0-only",
-      "LGPL-2.0-or-later",
-      "LGPL-2.1-only",
-      "LGPL-2.1-or-later",
-      "mingw-runtime"
+      "Artistic-1", "Artistic-2.0", "BSL-1.0", "dlmalloc", "GPL-1.0-or-later", "GPL-2.0-or-later", "LGPL-2.0-only",
+      "LGPL-2.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "mingw-runtime"
     ],
     "usage": "documentation",
     "interaction": "not_loaded",
     "comment": "Git manual pages are documentation and are not executable or loaded into the Isaac Lab process"
   },
   {
-    "package": "libcurl3t64-gnutls",
+    "packages": ["libcurl3t64-gnutls"],
     "package_type": "OS Packages",
     "license": "curl",
     "license_aliases": [
-      "FSFULLR",
-      "GPL-2.0-only",
-      "GPL-2+ with Autoconf-data exception",
-      "GPL-2+ with Libtool exception",
-      "GPL-3+ with Autoconf-data exception",
-      "OLDAP-2.8",
-      "X11"
+      "FSFULLR", "GPL-2.0-only", "GPL-2+ with Autoconf-data exception", "GPL-2+ with Libtool exception",
+      "GPL-3+ with Autoconf-data exception", "OLDAP-2.8", "X11"
     ],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1078,38 +500,29 @@
     "comment": "Dynamically loaded by standalone command-line tools such as Git, not by the Isaac Lab process"
   },
   {
-    "package": "liberror-perl",
+    "packages": ["liberror-perl"],
     "package_type": "OS Packages",
     "license": "Artistic-2.0",
-    "license_aliases": [
-      "GPL-1.0-only",
-      "GPL-1.0-or-later"
-    ],
+    "license_aliases": ["GPL-1.0-only", "GPL-1.0-or-later"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "comment": "Perl module used by standalone Git tooling, not by the Isaac Lab process"
   },
   {
-    "package": "libisl23",
+    "packages": ["libisl23"],
     "package_type": "OS Packages",
     "license": "LGPL-2.0-only",
-    "license_aliases": [
-      "LGPL-2.1-or-later"
-    ],
+    "license_aliases": ["LGPL-2.1-or-later"],
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "Dynamically loaded by standalone GCC processes, not by the Isaac Lab process"
   },
   {
-    "package": "libjsoncpp25",
+    "packages": ["libjsoncpp25", "libjsoncpp26"],
     "package_type": "OS Packages",
     "license": "DualExpatPD",
-    "license_aliases": [
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "PublicDomain"
-    ],
+    "license_aliases": ["GPL-3.0-only", "GPL-3.0-or-later", "PublicDomain"],
     "selected_license": "MIT",
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1117,44 +530,14 @@
     "comment": "JsonCpp is MIT-licensed and is dynamically loaded by the standalone CMake process"
   },
   {
-    "package": "libjsoncpp26",
-    "package_type": "OS Packages",
-    "license": "DualExpatPD",
-    "license_aliases": [
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "PublicDomain"
-    ],
-    "selected_license": "MIT",
-    "usage": "build_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "JsonCpp is MIT-licensed and is dynamically loaded by the standalone CMake process"
-  },
-  {
-    "package": "libperl5.38t64",
+    "packages": ["libperl5.38t64"],
     "package_type": "OS Packages",
     "license": "Artistic-2",
     "license_aliases": [
-      "Artistic-2.0",
-      "Artistic-dist",
-      "BSD-3-clause-GENERIC",
-      "BSD-3-clause-with-weird-numbering",
-      "BSD-4-clause-POWERDOG",
-      "BZIP",
-      "CC0-1.0",
-      "DONT-CHANGE-THE-GPL",
-      "FSFAP",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-2.0-with-bison-exception+",
-      "LGPL-2.1-only",
-      "REGCOMP",
-      "SDBM-PUBLIC-DOMAIN",
-      "TEXT-TABS",
-      "Unicode"
+      "Artistic-2.0", "Artistic-dist", "BSD-3-clause-GENERIC", "BSD-3-clause-with-weird-numbering",
+      "BSD-4-clause-POWERDOG", "BZIP", "CC0-1.0", "DONT-CHANGE-THE-GPL", "FSFAP", "GPL-1.0-only", "GPL-1.0-or-later",
+      "GPL-2.0-only", "GPL-2.0-or-later", "GPL-2.0-with-bison-exception+", "LGPL-2.1-only", "REGCOMP",
+      "SDBM-PUBLIC-DOMAIN", "TEXT-TABS", "Unicode"
     ],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1162,12 +545,10 @@
     "comment": "Perl runtime library loaded by standalone Perl-based tools, not by the Isaac Lab process"
   },
   {
-    "package": "libuv1t64",
+    "packages": ["libuv1t64"],
     "package_type": "OS Packages",
     "license": "CC-BY-4.0",
-    "license_aliases": [
-      "GPL3+ with autoconf exception"
-    ],
+    "license_aliases": ["GPL3+ with autoconf exception"],
     "selected_license": "MIT",
     "usage": "build_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1175,123 +556,73 @@
     "comment": "libuv is MIT-licensed and is dynamically loaded by the standalone CMake process"
   },
   {
-    "package": "perl",
+    "packages": ["perl"],
     "package_type": "OS Packages",
     "license": "Artistic-2",
     "license_aliases": [
-      "Artistic-2.0",
-      "Artistic-dist",
-      "BSD-3-clause-GENERIC",
-      "BSD-3-clause-with-weird-numbering",
-      "BSD-4-clause-POWERDOG",
-      "BZIP",
-      "CC0-1.0",
-      "DONT-CHANGE-THE-GPL",
-      "FSFAP",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-2.0-with-bison-exception+",
-      "LGPL-2.1-only",
-      "REGCOMP",
-      "SDBM-PUBLIC-DOMAIN",
-      "TEXT-TABS",
-      "Unicode"
+      "Artistic-2.0", "Artistic-dist", "BSD-3-clause-GENERIC", "BSD-3-clause-with-weird-numbering",
+      "BSD-4-clause-POWERDOG", "BZIP", "CC0-1.0", "DONT-CHANGE-THE-GPL", "FSFAP", "GPL-1.0-only", "GPL-1.0-or-later",
+      "GPL-2.0-only", "GPL-2.0-or-later", "GPL-2.0-with-bison-exception+", "LGPL-2.1-only", "REGCOMP",
+      "SDBM-PUBLIC-DOMAIN", "TEXT-TABS", "Unicode"
     ],
     "usage": "runtime_tool",
     "interaction": "standalone_process",
     "comment": "Perl runs as a standalone interpreter process, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "perl-modules-5.38",
+    "packages": ["perl-modules-5.38"],
     "package_type": "OS Packages",
     "license": "Artistic-2",
     "license_aliases": [
-      "Artistic-2.0",
-      "Artistic-dist",
-      "BSD-3-clause-GENERIC",
-      "BSD-3-clause-with-weird-numbering",
-      "BSD-4-clause-POWERDOG",
-      "BZIP",
-      "CC0-1.0",
-      "DONT-CHANGE-THE-GPL",
-      "FSFAP",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-2.0-with-bison-exception+",
-      "LGPL-2.1-only",
-      "REGCOMP",
-      "SDBM-PUBLIC-DOMAIN",
-      "TEXT-TABS",
-      "Unicode"
+      "Artistic-2.0", "Artistic-dist", "BSD-3-clause-GENERIC", "BSD-3-clause-with-weird-numbering",
+      "BSD-4-clause-POWERDOG", "BZIP", "CC0-1.0", "DONT-CHANGE-THE-GPL", "FSFAP", "GPL-1.0-only", "GPL-1.0-or-later",
+      "GPL-2.0-only", "GPL-2.0-or-later", "GPL-2.0-with-bison-exception+", "LGPL-2.1-only", "REGCOMP",
+      "SDBM-PUBLIC-DOMAIN", "TEXT-TABS", "Unicode"
     ],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "comment": "Modules loaded by standalone Perl-based tools, not by the Isaac Lab process"
   },
   {
-    "package": "rpcsvc-proto",
+    "packages": ["rpcsvc-proto"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "license_aliases": [
-      "GPL-2+-autoconf-exception",
-      "GPL-3.0-only",
-      "GPL-3+-autoconf-exception",
-      "permissive-autoconf-m4",
-      "permissive-autoconf-m4-no-warranty",
-      "permissive-configure",
-      "permissive-fsf",
-      "permissive-makefile-in"
+      "GPL-2+-autoconf-exception", "GPL-3.0-only", "GPL-3+-autoconf-exception", "permissive-autoconf-m4",
+      "permissive-autoconf-m4-no-warranty", "permissive-configure", "permissive-fsf", "permissive-makefile-in"
     ],
     "usage": "build_tool_and_headers",
     "interaction": "standalone_process",
     "comment": "rpcgen runs as a standalone build process and the remaining installed interfaces are build inputs"
   },
   {
-    "package": "ca-certificates",
+    "packages": ["ca-certificates"],
     "package_type": "OS Packages",
     "license": "MPL-2.0",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "GPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-only", "GPL-2.0-or-later"],
     "usage": "runtime_data",
     "interaction": "not_loaded",
     "comment": "CA certificate bundle read as data; the GPL applies to the packaging and update scripts, which run as standalone processes"
   },
   {
-    "package": "curl",
+    "packages": ["curl"],
     "package_type": "OS Packages",
     "license": "curl",
     "license_aliases": [
-      "FSFULLR",
-      "GPL-2+ with Autoconf-data exception",
-      "GPL-2+ with Libtool exception",
-      "GPL-2.0-only",
-      "GPL-3+ with Autoconf-data exception",
-      "OLDAP-2.8"
+      "FSFULLR", "GPL-2+ with Autoconf-data exception", "GPL-2+ with Libtool exception", "GPL-2.0-only",
+      "GPL-3+ with Autoconf-data exception", "OLDAP-2.8"
     ],
     "usage": "runtime_tool",
     "interaction": "standalone_process",
     "comment": "curl runs as a standalone executable, separate from Isaac Lab and NVIDIA code"
   },
   {
-    "package": "libbsd0",
+    "packages": ["libbsd0"],
     "package_type": "OS Packages",
     "license": "BSD-3-Clause",
     "license_aliases": [
-      "BSD-2-clause-author",
-      "BSD-2-clause-verbatim",
-      "BSD-3-clause-John-Birrell",
-      "BSD-3-clause-Regents",
-      "BSD-3-clause-author",
-      "BSD-5-clause-Peter-Wemm",
-      "Beerware",
-      "ISC-Original",
-      "public-domain"
+      "BSD-2-clause-author", "BSD-2-clause-verbatim", "BSD-3-clause-John-Birrell", "BSD-3-clause-Regents",
+      "BSD-3-clause-author", "BSD-5-clause-Peter-Wemm", "Beerware", "ISC-Original", "public-domain"
     ],
     "selected_license": "BSD-3-Clause",
     "usage": "runtime_dependency",
@@ -1300,16 +631,12 @@
     "comment": "BSD-licensed helper library loaded by the X11 client libraries"
   },
   {
-    "package": "libcurl4t64",
+    "packages": ["libcurl4t64"],
     "package_type": "OS Packages",
     "license": "curl",
     "license_aliases": [
-      "FSFULLR",
-      "GPL-2+ with Autoconf-data exception",
-      "GPL-2+ with Libtool exception",
-      "GPL-2.0-only",
-      "GPL-3+ with Autoconf-data exception",
-      "OLDAP-2.8"
+      "FSFULLR", "GPL-2+ with Autoconf-data exception", "GPL-2+ with Libtool exception", "GPL-2.0-only",
+      "GPL-3+ with Autoconf-data exception", "OLDAP-2.8"
     ],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1317,21 +644,12 @@
     "comment": "Dynamically loaded by the standalone curl executable, not by the Isaac Lab process"
   },
   {
-    "package": "libegl-mesa0",
+    "packages": ["libegl-mesa0", "libgbm1", "libgl1-mesa-dri", "libglx-mesa0", "mesa-libgallium"],
     "package_type": "OS Packages",
     "license": "MIT",
     "license_aliases": [
-      "Apache-2.0 OR MIT",
-      "BSD-3-google",
-      "BSL-1.0",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "Khronos",
-      "MLAA",
-      "SGI",
-      "Unicode-DFS-2016"
+      "Apache-2.0 OR MIT", "BSD-3-google", "BSL-1.0", "GPL-1.0-only", "GPL-1.0-or-later", "GPL-2.0-only",
+      "GPL-2.0-or-later", "Khronos", "MLAA", "SGI", "Unicode-DFS-2016"
     ],
     "selected_license": "MIT",
     "usage": "runtime_dependency",
@@ -1340,15 +658,10 @@
     "comment": "Mesa is MIT-licensed and dynamically loaded through GLVND; the package copyright file also lists notices for build, test and packaging files"
   },
   {
-    "package": "libegl1",
+    "packages": ["libegl1", "libgl1", "libglvnd0", "libglx0", "libopengl0"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "public-domain"
-    ],
+    "license_aliases": ["GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "public-domain"],
     "selected_license": "MIT",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
@@ -1356,19 +669,12 @@
     "comment": "GLVND is MIT-licensed and dynamically loaded for OpenGL/EGL dispatch; the package copyright file also lists notices for build, test and packaging files"
   },
   {
-    "package": "libelf1t64",
+    "packages": ["libelf1t64"],
     "package_type": "OS Packages",
     "license": "LGPL-3.0-or-later",
     "license_aliases": [
-      "GFDL-1.3-no-invariants-only",
-      "GFDL-1.3-only",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3+ with Bison exception",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "LGPL-2.1-only",
-      "LGPL-2.1-or-later",
+      "GFDL-1.3-no-invariants-only", "GFDL-1.3-only", "GPL-2.0-only", "GPL-2.0-or-later",
+      "GPL-3+ with Bison exception", "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later",
       "LGPL-3.0-only"
     ],
     "selected_license": "LGPL-3.0-or-later",
@@ -1378,93 +684,14 @@
     "comment": "libelf is dual-licensed LGPL-3.0-or-later OR GPL-2.0-or-later; Isaac Lab selects the LGPL alternative. Dynamically loaded by Mesa"
   },
   {
-    "package": "libgbm1",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "Apache-2.0 OR MIT",
-      "BSD-3-google",
-      "BSL-1.0",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "Khronos",
-      "MLAA",
-      "SGI",
-      "Unicode-DFS-2016"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "Mesa is MIT-licensed and dynamically loaded through GLVND; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libgl1",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "public-domain"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "GLVND is MIT-licensed and dynamically loaded for OpenGL/EGL dispatch; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libgl1-mesa-dri",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "Apache-2.0 OR MIT",
-      "BSD-3-google",
-      "BSL-1.0",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "Khronos",
-      "MLAA",
-      "SGI",
-      "Unicode-DFS-2016"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "Mesa is MIT-licensed and dynamically loaded through GLVND; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libglib2.0-0t64",
+    "packages": ["libglib2.0-0t64"],
     "package_type": "OS Packages",
     "license": "LGPL-2.1-or-later",
     "license_aliases": [
-      "AFL-2.0",
-      "Apache-2.0 with LLVM exception",
-      "CC-BY-SA-3.0",
-      "FSFULLR",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "Iconv-PD",
-      "Janik-permissive",
-      "Kuchling-PD",
-      "LGPL-2.0-only",
-      "LGPL-2.0-or-later",
-      "LGPL-2.1-only",
-      "LGPL-3.0-only",
-      "LGPL-3.0-or-later",
-      "MPL-1.1",
-      "Mingw-PD",
-      "Plumb-PD",
-      "Unicode-DFS-2016",
-      "bzip2-1.0.6",
-      "cmph",
-      "old-glib-tests"
+      "AFL-2.0", "Apache-2.0 with LLVM exception", "CC-BY-SA-3.0", "FSFULLR", "GPL-2.0-only", "GPL-2.0-or-later",
+      "Iconv-PD", "Janik-permissive", "Kuchling-PD", "LGPL-2.0-only", "LGPL-2.0-or-later", "LGPL-2.1-only",
+      "LGPL-3.0-only", "LGPL-3.0-or-later", "MPL-1.1", "Mingw-PD", "Plumb-PD", "Unicode-DFS-2016", "bzip2-1.0.6",
+      "cmph", "old-glib-tests"
     ],
     "selected_license": "LGPL-2.1-or-later",
     "usage": "runtime_dependency",
@@ -1473,115 +700,20 @@
     "comment": "GLib is LGPL-2.1-or-later and dynamically linked; the GPL applies to a generator script and test files"
   },
   {
-    "package": "libglvnd0",
+    "packages": ["libgssapi-krb5-2", "libk5crypto3", "libkrb5-3", "libkrb5support0"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "public-domain"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "GLVND is MIT-licensed and dynamically loaded for OpenGL/EGL dispatch; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libglx-mesa0",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "Apache-2.0 OR MIT",
-      "BSD-3-google",
-      "BSL-1.0",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "Khronos",
-      "MLAA",
-      "SGI",
-      "Unicode-DFS-2016"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "Mesa is MIT-licensed and dynamically loaded through GLVND; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libglx0",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "public-domain"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "GLVND is MIT-licensed and dynamically loaded for OpenGL/EGL dispatch; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libgssapi-krb5-2",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-only"
-    ],
+    "license_aliases": ["GPL-2.0-only"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "MIT Kerberos. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libk5crypto3",
+    "packages": ["libicu74"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-only"
-    ],
-    "usage": "runtime_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "MIT Kerberos. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
-  },
-  {
-    "package": "libkrb5-3",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-only"
-    ],
-    "usage": "runtime_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "MIT Kerberos. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
-  },
-  {
-    "package": "libkrb5support0",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-only"
-    ],
-    "usage": "runtime_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "MIT Kerberos. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
-  },
-  {
-    "package": "libicu74",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-3.0-only"
-    ],
+    "license_aliases": ["GPL-3.0-only"],
     "selected_license": "MIT",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
@@ -1589,57 +721,33 @@
     "comment": "ICU is under the permissive Unicode/ICU license (reported as MIT) and dynamically loaded by libxml2; the GPL applies to the Debian packaging files"
   },
   {
-    "package": "libjs-underscore",
+    "packages": ["libjs-underscore"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "GPL-3.0-only",
-      "GPL-3.0-or-later"
-    ],
+    "license_aliases": ["GPL-3.0-only", "GPL-3.0-or-later"],
     "usage": "documentation",
     "interaction": "not_loaded",
     "comment": "JavaScript used by the Python HTML documentation; the GPL applies to the Debian packaging files"
   },
   {
-    "package": "libkeyutils1",
+    "packages": ["libkeyutils1"],
     "package_type": "OS Packages",
     "license": "LGPL-2.0-or-later",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "LGPL-2.0-only"
-    ],
+    "license_aliases": ["GPL-2.0-only", "GPL-2.0-or-later", "LGPL-2.0-only"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "The library is LGPL-2.0-or-later; the GPL applies to the separate keyutils programs. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libldap2",
+    "packages": ["libldap2"],
     "package_type": "OS Packages",
     "license": "OpenLDAP-2.8",
     "license_aliases": [
-      "BSD-3-clause-California",
-      "BSD-3-clause-variant",
-      "BSD-4-clause-California",
-      "Beerware",
-      "Expat-ISC",
-      "Expat-UNM",
-      "F5",
-      "FSF-unlimited",
-      "GPL-2+ with Libtool exception",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-2.0-with-autoconf-exception+",
-      "GPL-3+ with Libtool exception",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "GPL-3.0-with-autoconf-exception+",
-      "JCG",
-      "MIT-XC",
-      "NeoSoft-permissive",
-      "UMich",
-      "public-domain"
+      "BSD-3-clause-California", "BSD-3-clause-variant", "BSD-4-clause-California", "Beerware", "Expat-ISC",
+      "Expat-UNM", "F5", "FSF-unlimited", "GPL-2+ with Libtool exception", "GPL-2.0-only", "GPL-2.0-or-later",
+      "GPL-2.0-with-autoconf-exception+", "GPL-3+ with Libtool exception", "GPL-3.0-only", "GPL-3.0-or-later",
+      "GPL-3.0-with-autoconf-exception+", "JCG", "MIT-XC", "NeoSoft-permissive", "UMich", "public-domain"
     ],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1647,55 +755,30 @@
     "comment": "Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libllvm20",
+    "packages": ["libllvm20"],
     "package_type": "OS Packages",
     "license": "APACHE-2-LLVM-EXCEPTIONS",
-    "license_aliases": [
-      "Python-2.0",
-      "solar-public-domain"
-    ],
+    "license_aliases": ["Python-2.0", "solar-public-domain"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "linkage": "dynamic",
     "comment": "Apache-2.0 WITH LLVM-exception; dynamically loaded by Mesa software rendering"
   },
   {
-    "package": "libnghttp2-14",
+    "packages": ["libnghttp2-14"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "GPL-3.0-only",
-      "GPL-3.0-with-autoconf-exception+",
-      "all-permissive"
-    ],
+    "license_aliases": ["GPL-3.0-only", "GPL-3.0-with-autoconf-exception+", "all-permissive"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libopengl0",
+    "packages": ["libpciaccess0"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "public-domain"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "GLVND is MIT-licensed and dynamically loaded for OpenGL/EGL dispatch; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "libpciaccess0",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "GPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-or-later"],
     "selected_license": "MIT",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
@@ -1703,31 +786,24 @@
     "comment": "libpciaccess is MIT-licensed and dynamically loaded by libdrm; the package copyright file also lists notices for build, test and packaging files"
   },
   {
-    "package": "libpsl5t64",
+    "packages": ["libpsl5t64"],
     "package_type": "OS Packages",
     "license": "MIT",
-    "license_aliases": [
-      "Chromium",
-      "gnulib"
-    ],
+    "license_aliases": ["Chromium", "gnulib"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libpython3.12-minimal",
+    "packages": ["libpython3.12-minimal"],
     "package_type": "OS Packages",
     "license": "PSF-2.0",
     "license_aliases": [
-      "CUSTOM License: * Permission to...",
-      "CUSTOM License: By obtaining, using,...",
-      "CUSTOM License: Permission  is...",
-      "CUSTOM License: Permission is hereby...",
-      "CUSTOM License: Permission to use,...",
-      "CUSTOM License: Redistribution and use...",
-      "CUSTOM License: This software is...",
-      "GPL-2.0-only"
+      "CUSTOM License: * Permission to...", "CUSTOM License: By obtaining, using,...",
+      "CUSTOM License: Permission  is...", "CUSTOM License: Permission is hereby...",
+      "CUSTOM License: Permission to use,...", "CUSTOM License: Redistribution and use...",
+      "CUSTOM License: This software is...", "GPL-2.0-only"
     ],
     "selected_license": "PSF-2.0",
     "usage": "runtime_dependency",
@@ -1736,15 +812,11 @@
     "comment": "CPython is PSF-2.0; the package copyright file also lists notices for bundled third-party code"
   },
   {
-    "package": "libreadline8t64",
+    "packages": ["libreadline8t64"],
     "package_type": "OS Packages",
     "license": "GPL-3.0-or-later",
     "license_aliases": [
-      "GFDL-1.3-no-invariants-or-later",
-      "GFDL-1.3-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
+      "GFDL-1.3-no-invariants-or-later", "GFDL-1.3-or-later", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only",
       "ISC-no-attribution"
     ],
     "usage": "runtime_tool_dependency",
@@ -1753,36 +825,23 @@
     "comment": "GPL library loaded only by the interactive Python prompt and other standalone command-line tools; Isaac Lab does not import the readline module"
   },
   {
-    "package": "librtmp1",
+    "packages": ["librtmp1"],
     "package_type": "OS Packages",
     "license": "LGPL-2.1-or-later",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "LGPL-2.1-only"
-    ],
+    "license_aliases": ["GPL-2.0-only", "LGPL-2.1-only"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "The library is LGPL-2.1-or-later; the GPL applies to the separate rtmpdump programs. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libsasl2-2",
+    "packages": ["libsasl2-2", "libsasl2-modules-db"],
     "package_type": "OS Packages",
     "license": "BSD-3-Clause-Attribution",
     "license_aliases": [
-      "BSD-2.2-clause",
-      "BSD-3-clause-JANET",
-      "BSD-3-clause-PADL",
-      "CUSTOM License: BSD-3-Clause-Attribution and IBM-as-is...",
-      "CUSTOM License: IBM-as-is...",
-      "FSFULLR",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "MIT-CMU",
-      "MIT-Export",
-      "MIT-OpenVision",
-      "OpenLDAP",
-      "RSA-MD"
+      "BSD-2.2-clause", "BSD-3-clause-JANET", "BSD-3-clause-PADL",
+      "CUSTOM License: BSD-3-Clause-Attribution and IBM-as-is...", "CUSTOM License: IBM-as-is...", "FSFULLR",
+      "GPL-3.0-only", "GPL-3.0-or-later", "MIT-CMU", "MIT-Export", "MIT-OpenVision", "OpenLDAP", "RSA-MD"
     ],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
@@ -1790,49 +849,19 @@
     "comment": "Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libsasl2-modules-db",
-    "package_type": "OS Packages",
-    "license": "BSD-3-Clause-Attribution",
-    "license_aliases": [
-      "BSD-2.2-clause",
-      "BSD-3-clause-JANET",
-      "BSD-3-clause-PADL",
-      "CUSTOM License: BSD-3-Clause-Attribution and IBM-as-is...",
-      "CUSTOM License: IBM-as-is...",
-      "FSFULLR",
-      "GPL-3.0-only",
-      "GPL-3.0-or-later",
-      "MIT-CMU",
-      "MIT-Export",
-      "MIT-OpenVision",
-      "OpenLDAP",
-      "RSA-MD"
-    ],
-    "usage": "runtime_tool_dependency",
-    "interaction": "standalone_process_dependency",
-    "linkage": "dynamic",
-    "comment": "Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
-  },
-  {
-    "package": "libsensors-config",
+    "packages": ["libsensors-config"],
     "package_type": "OS Packages",
     "license": "LGPL-2.1-or-later",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "LGPL-2.1-only"
-    ],
+    "license_aliases": ["GPL-2.0-only", "LGPL-2.1-only"],
     "usage": "runtime_data",
     "interaction": "not_loaded",
     "comment": "Configuration file for libsensors; not executable"
   },
   {
-    "package": "libsensors5",
+    "packages": ["libsensors5"],
     "package_type": "OS Packages",
     "license": "LGPL-2.1-or-later",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "LGPL-2.1-only"
-    ],
+    "license_aliases": ["GPL-2.0-only", "LGPL-2.1-only"],
     "selected_license": "LGPL-2.1-or-later",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
@@ -1840,13 +869,10 @@
     "comment": "The library is LGPL-2.1-or-later and dynamically loaded by Mesa; the GPL applies to the separate lm-sensors programs"
   },
   {
-    "package": "libsqlite3-0",
+    "packages": ["libsqlite3-0"],
     "package_type": "OS Packages",
     "license": "public-domain",
-    "license_aliases": [
-      "GPL-2.0-only",
-      "GPL-2.0-or-later"
-    ],
+    "license_aliases": ["GPL-2.0-only", "GPL-2.0-or-later"],
     "selected_license": "public-domain",
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
@@ -1854,20 +880,17 @@
     "comment": "SQLite is in the public domain and dynamically loaded by the Python sqlite3 module; the GPL applies to the Debian packaging files"
   },
   {
-    "package": "libssh-4",
+    "packages": ["libssh-4"],
     "package_type": "OS Packages",
     "license": "LGPL-2.1+~OpenSSL",
-    "license_aliases": [
-      "LGPL-2.1-only",
-      "public-domain"
-    ],
+    "license_aliases": ["LGPL-2.1-only", "public-domain"],
     "usage": "runtime_tool_dependency",
     "interaction": "standalone_process_dependency",
     "linkage": "dynamic",
     "comment": "LGPL-2.1-or-later with OpenSSL exception. Dynamically loaded by standalone command-line tools such as Git and curl, not by the Isaac Lab process"
   },
   {
-    "package": "libxml2",
+    "packages": ["libxml2"],
     "package_type": "OS Packages",
     "license": "MIT-1",
     "usage": "runtime_dependency",
@@ -1876,7 +899,7 @@
     "comment": "MIT-licensed and dynamically loaded by LLVM"
   },
   {
-    "package": "media-types",
+    "packages": ["media-types"],
     "package_type": "OS Packages",
     "license": "ad-hoc",
     "usage": "runtime_data",
@@ -1884,30 +907,7 @@
     "comment": "MIME type table; not executable"
   },
   {
-    "package": "mesa-libgallium",
-    "package_type": "OS Packages",
-    "license": "MIT",
-    "license_aliases": [
-      "Apache-2.0 OR MIT",
-      "BSD-3-google",
-      "BSL-1.0",
-      "GPL-1.0-only",
-      "GPL-1.0-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "Khronos",
-      "MLAA",
-      "SGI",
-      "Unicode-DFS-2016"
-    ],
-    "selected_license": "MIT",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "Mesa is MIT-licensed and dynamically loaded through GLVND; the package copyright file also lists notices for build, test and packaging files"
-  },
-  {
-    "package": "netbase",
+    "packages": ["netbase"],
     "package_type": "OS Packages",
     "license": "GPL-2.0-only",
     "usage": "runtime_data",
@@ -1915,18 +915,14 @@
     "comment": "Network name tables under /etc; not executable"
   },
   {
-    "package": "python3.12",
+    "packages": ["python3.12", "python3.12-minimal"],
     "package_type": "OS Packages",
     "license": "PSF-2.0",
     "license_aliases": [
-      "CUSTOM License: * Permission to...",
-      "CUSTOM License: By obtaining, using,...",
-      "CUSTOM License: Permission  is...",
-      "CUSTOM License: Permission is hereby...",
-      "CUSTOM License: Permission to use,...",
-      "CUSTOM License: Redistribution and use...",
-      "CUSTOM License: This software is...",
-      "GPL-2.0-only"
+      "CUSTOM License: * Permission to...", "CUSTOM License: By obtaining, using,...",
+      "CUSTOM License: Permission  is...", "CUSTOM License: Permission is hereby...",
+      "CUSTOM License: Permission to use,...", "CUSTOM License: Redistribution and use...",
+      "CUSTOM License: This software is...", "GPL-2.0-only"
     ],
     "selected_license": "PSF-2.0",
     "usage": "runtime_dependency",
@@ -1934,34 +930,11 @@
     "comment": "CPython is PSF-2.0; the package copyright file also lists notices for bundled third-party code"
   },
   {
-    "package": "python3.12-minimal",
-    "package_type": "OS Packages",
-    "license": "PSF-2.0",
-    "license_aliases": [
-      "CUSTOM License: * Permission to...",
-      "CUSTOM License: By obtaining, using,...",
-      "CUSTOM License: Permission  is...",
-      "CUSTOM License: Permission is hereby...",
-      "CUSTOM License: Permission to use,...",
-      "CUSTOM License: Redistribution and use...",
-      "CUSTOM License: This software is...",
-      "GPL-2.0-only"
-    ],
-    "selected_license": "PSF-2.0",
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "comment": "CPython is PSF-2.0; the package copyright file also lists notices for bundled third-party code"
-  },
-  {
-    "package": "readline-common",
+    "packages": ["readline-common"],
     "package_type": "OS Packages",
     "license": "GPL-3.0-or-later",
     "license_aliases": [
-      "GFDL-1.3-no-invariants-or-later",
-      "GFDL-1.3-or-later",
-      "GPL-2.0-only",
-      "GPL-2.0-or-later",
-      "GPL-3.0-only",
+      "GFDL-1.3-no-invariants-or-later", "GFDL-1.3-or-later", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only",
       "ISC-no-attribution"
     ],
     "usage": "runtime_data",
@@ -1969,18 +942,16 @@
     "comment": "Readline configuration and documentation; not executable"
   },
   {
-    "package": "tzdata",
+    "packages": ["tzdata"],
     "package_type": "OS Packages",
     "license": "public-domain",
-    "license_aliases": [
-      "ICU"
-    ],
+    "license_aliases": ["ICU"],
     "usage": "runtime_data",
     "interaction": "not_loaded",
     "comment": "Time zone database; not executable"
   },
   {
-    "package": "hidapi",
+    "packages": ["hidapi"],
     "package_type": "Python",
     "license": "GPL-3.0-only",
     "selected_license": "BSD-3-Clause",
@@ -1990,7 +961,7 @@
     "comment": "Dual-licensed BSD-3-Clause OR GPL-3.0; Isaac Lab selects the BSD-3-Clause alternative"
   },
   {
-    "package": "orjson",
+    "packages": ["orjson"],
     "package_type": "Python",
     "license": "MPL-2.0 AND (Apache-2.0 OR MIT)",
     "usage": "runtime_dependency",
@@ -1999,42 +970,26 @@
     "comment": "MPL-2.0 / OSRB; imported into the Isaac Lab Python process"
   },
   {
-    "package": "tqdm",
+    "packages": ["tqdm"],
     "package_type": "Python",
     "license": "MPL-2.0",
-    "license_aliases": [
-      "MPL-2.0 AND MIT"
-    ],
+    "license_aliases": ["MPL-2.0 AND MIT"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "comment": "MPL-2.0 / OSRB; imported into the Isaac Lab Python process"
   },
   {
-    "package": "ovstage",
+    "packages": ["ovstage", "ovrtx"],
     "package_type": "Python",
     "license": "NVIDIA Proprietary Software",
-    "license_aliases": [
-      "LicenseRef-NvidiaProprietary"
-    ],
+    "license_aliases": ["LicenseRef-NvidiaProprietary"],
     "usage": "runtime_dependency",
     "interaction": "same_process_dynamic",
     "linkage": "dynamic",
     "comment": "NVIDIA component imported into the Isaac Lab Python process"
   },
   {
-    "package": "ovrtx",
-    "package_type": "Python",
-    "license": "NVIDIA Proprietary Software",
-    "license_aliases": [
-      "LicenseRef-NvidiaProprietary"
-    ],
-    "usage": "runtime_dependency",
-    "interaction": "same_process_dynamic",
-    "linkage": "dynamic",
-    "comment": "NVIDIA component imported into the Isaac Lab Python process"
-  },
-  {
-    "package": "autocommand",
+    "packages": ["autocommand"],
     "package_type": "Python",
     "license": "LGPL-3.0-only",
     "usage": "build_tool_dependency",
@@ -2042,7 +997,7 @@
     "comment": "Vendored by setuptools for the jaraco.text command-line scripts; not imported by Isaac Lab"
   },
   {
-    "package": "cryptography",
+    "packages": ["cryptography"],
     "package_type": "Python",
     "license": "Apache-2.0 OR BSD-3-Clause",
     "usage": "runtime_dependency",
@@ -2050,7 +1005,7 @@
     "comment": "Permissive dual license; imported into the Isaac Lab Python process"
   },
   {
-    "package": "my-test-package",
+    "packages": ["my-test-package"],
     "package_type": "Python",
     "license": "UNKNOWN",
     "usage": "test_data",
@@ -2058,7 +1013,7 @@
     "comment": "Test fixture inside setuptools (pkg_resources/tests); not an installed package"
   },
   {
-    "package": "usd-validation-nvidia",
+    "packages": ["usd-validation-nvidia"],
     "package_type": "Python",
     "license": "Apache-2.0 AND CC-BY-4.0",
     "usage": "runtime_dependency",
