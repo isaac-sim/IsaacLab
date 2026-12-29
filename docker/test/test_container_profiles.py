@@ -252,7 +252,7 @@ def test_image_is_verified_before_it_is_published():
     workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "license-check.yaml").read_text(encoding="utf-8"))
     (base_build,) = [
         step
-        for step in workflow["jobs"]["docker-license-check"]["steps"]
+        for step in workflow["jobs"]["docker-base-image-invariants"]["steps"]
         if step.get("uses") == "./.github/actions/ecr-build-push-pull"
     ]
 
