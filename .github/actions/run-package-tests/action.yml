@@ -88,8 +88,8 @@ inputs:
     description: 'Space-separated pip packages to install inside the Docker container before pytest starts'
     default: ''
     required: false
-  extra-uv-packages:
-    description: 'Space-separated packages to install with uv inside the Docker container before pytest starts'
+  overlay-packages:
+    description: 'Test wheels to overlay without replacing dependencies locked in the image'
     default: ''
     required: false
   wheelhouse-image:
@@ -313,9 +313,8 @@ runs:
         test-node-ids-file: ${{ inputs.test-node-ids-file }}
         test-node-ids-key: ${{ inputs.test-node-ids-key }}
         ci-marker: ${{ inputs.ci-marker }}
-        volume-mount-source: ${{ github.workspace }}
         extra-pip-packages: ${{ inputs.extra-pip-packages }}
-        extra-uv-packages: ${{ inputs.extra-uv-packages }}
+        overlay-packages: ${{ inputs.overlay-packages }}
         wheelhouse-host-dir: ${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}
         wheelhouse-packages: ${{ inputs.wheelhouse-packages }}
         omni-github-test-type: ${{ inputs.omni-github-test-type }}
@@ -323,22 +322,6 @@ runs:
         ovrtx-shader-cache-host-dir: ${{ steps.ovrtx-cache.outputs.host-dir }}
         standalone-script-scope: ${{ inputs.standalone-script-scope }}
         standalone-script-visualizer: ${{ inputs.standalone-script-visualizer }}
-
-    - name: Check Test Results
-      if: always()
-      shell: bash
-      env:
-        RESULT_FILE: "${{ inputs.result-file != '' && inputs.result-file || format('{0}-report.xml', github.job) }}"
-      run: |
-        if [ -f "reports/$RESULT_FILE" ]; then
-          if grep -qE 'failures="[1-9][0-9]*"' "reports/$RESULT_FILE" || grep -qE 'errors="[1-9][0-9]*"' "reports/$RESULT_FILE"; then
-            echo "Tests failed for PR from fork. The test report is in the logs. Failing the job."
-            exit 1
-          fi
-        else
-          echo "No test results file found. This might indicate test execution failed."
-          exit 1
-        fi
 
     # Net growth is a useful coverage signal for missing kernels. The writer
     # also fingerprints the tree because recompilation can replace an existing
@@ -431,19 +414,3 @@ runs:
       if: always() && steps.extract-wheelhouse.outputs.wheelhouse_host_dir != ''
       shell: bash
       run: rm -rf "${{ steps.extract-wheelhouse.outputs.wheelhouse_host_dir }}"
-
-    - name: Kill container on cancellation
-      if: cancelled()
-      shell: bash
-      env:
-        CONTAINER_NAME: ${{ inputs.container-name }}
-      run: |
-        CONTAINER="${CONTAINER_NAME}-${{ github.run_id }}-${{ github.run_attempt }}"
-        echo "🟠 Workflow cancelled, force-killing container ${CONTAINER}..."
-        docker kill "${CONTAINER}" 2>/dev/null || true
-        docker rm -f "${CONTAINER}" 2>/dev/null || true
-
-    - name: Release unused anonymous volumes
-      if: always()
-      shell: bash
-      run: docker volume prune -f || true

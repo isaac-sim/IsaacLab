@@ -268,7 +268,11 @@ jobs:
         include-files: >-
           test_contrib_environments_kitless.py,
           test_video_recording.py,
-          test_convert_dataset.py
+          test_convert_dataset.py,
+          test_mp4_to_hdf5.py,
+          test_hdf5_to_mp4.py
+        # The distributed image uses OpenCV without video codecs. Enable them only for the video checks.
+        overlay-packages: "opencv-python-headless==4.13.0.90"
         extra-pip-packages: "moviepy>=1.0.3,<2.0.0.dev0 decorator<5 av==12.3.0"
         warp-cache: restore
         ovrtx-shader-cache: restore
@@ -344,8 +348,7 @@ jobs:
     - uses: ./.github/actions/run-package-tests
       with:
         image-tag: ${{ needs.config.outputs.ci_image_tag }}
-        exclude-pattern: "isaaclab_,test_convert_dataset.py"
-        extra-uv-packages: "opencv-python-headless==4.13.0.90"
+        exclude-pattern: "isaaclab_,test_convert_dataset.py,test_mp4_to_hdf5.py,test_hdf5_to_mp4.py"
         shard-index: ${{ env.SHARD_INDEX }}
         shard-count: "3"
         warp-cache: restore

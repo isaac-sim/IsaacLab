@@ -11,6 +11,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+SUMMARY = Path(__file__).resolve().parents[4] / ".github" / "actions" / "run-tests" / "junit_summary.py"
+
 
 def test_junit_summary_separates_xfail_from_skip(tmp_path: Path) -> None:
     """Pytest expected failures should render as unreliable, not skipped."""
@@ -29,10 +33,8 @@ def test_junit_summary_separates_xfail_from_skip(tmp_path: Path) -> None:
 """,
         encoding="utf-8",
     )
-    script_path = Path(__file__).resolve().parents[4] / ".github" / "actions" / "run-tests" / "junit_summary.py"
-
     result = subprocess.run(
-        [sys.executable, str(script_path), str(report_path)],
+        [sys.executable, str(SUMMARY), str(report_path)],
         check=True,
         capture_output=True,
         text=True,
@@ -43,3 +45,12 @@ def test_junit_summary_separates_xfail_from_skip(tmp_path: Path) -> None:
     assert "🟡 1 UNRELIABLE (XFAIL)" in result.stdout
     assert "Unsupported backend." in result.stdout
     assert "Known rendering regression (NVBUG#1234567)." in result.stdout
+
+
+@pytest.mark.parametrize(
+    "xml", ["<testsuite><testcase><error/></testcase></testsuite>", '<testsuite failures="1"/>', "<testsuite>"]
+)
+def test_junit_summary_rejects_failed_or_incomplete_results(tmp_path: Path, xml: str) -> None:
+    report = tmp_path / "report.xml"
+    report.write_text(xml, encoding="utf-8")
+    assert subprocess.run([sys.executable, SUMMARY, report], capture_output=True).returncode != 0

@@ -278,7 +278,6 @@ jobs:
           pytest-options: -n 4 --durations=10
           ovrtx-shader-cache-host-dir: ${{ steps.shaders.outputs.host-dir }}
           warp-cache-host-dir: ${{ steps.warp-cache.outputs.host-dir }}
-          volume-mount-source: ${{ github.workspace }}
 
       - name: Split physics and rendering GPUs (kitless renderer)
         # These cases need two GPUs at once, which the one-device shards never expose, so they
@@ -295,13 +294,12 @@ jobs:
           pytest-options: >-
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_rigid_publication_uses_target_device_and_retains_failed_producer
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_geometry_publication_cuda_devices_resize_and_failed_consumption
-          volume-mount-source: ${{ github.workspace }}
 
       - name: Require the split-GPU cases to run
         # Every case above skips on a runner without two GPUs; fail instead of passing vacuously.
         if: ${{ !cancelled() }}
         run: |
-          python3 - reports/multi-gpu-split-rendering-report.xml <<'PY'
+          python3 - tests/multi-gpu-split-rendering-report.xml <<'PY'
           import sys
           import xml.etree.ElementTree as ET
 
