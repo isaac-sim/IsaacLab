@@ -116,7 +116,7 @@ jobs:
         test-k-expr: not ovstage
         # GB10 shares RAM with the GPU. Limit concurrent allocations and leave
         # host page-cache management to the runner.
-        test-jobs: "4"
+        test-jobs: "3"
         warp-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         ovrtx-shader-cache: ${{ github.event_name == 'push' && 'save' || 'restore' }}
         result-file: arm-ci-report.xml
