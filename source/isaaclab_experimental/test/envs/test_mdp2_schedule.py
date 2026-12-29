@@ -50,9 +50,10 @@ def test_intervals_are_those_of_the_sensors_own_clocks(dt, period):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Newton needs a GPU")
-def test_sensors_slower_than_the_control_step_hold_between_refreshes_and_restart_with_episodes():
+@pytest.mark.parametrize("reset_capturable", [True, False])
+def test_sensors_slower_than_the_control_step_hold_between_refreshes_and_restart_with_episodes(reset_capturable):
     """A camera that renders every third control step and a scanner that refreshes every second one repeat every six,
-    each captured as one graph. Between refreshes, only the worlds that start an episode see new data."""
+    each captured as one graph, or as two around a scene reset that cannot be captured. Between refreshes, only the worlds that start an episode see new data."""
     cfg = cartpole_cfg()
     step_dt = cfg.sim.dt * cfg.decimation
     # The camera and the scanner move with the cart, over a floor that the rays hit.
@@ -90,6 +91,9 @@ def test_sensors_slower_than_the_control_step_hold_between_refreshes_and_restart
     env = MDP2RLEnv(cfg)
     try:
         cart = env.scene["robot"].body_names.index("cart")
+        if not reset_capturable:
+            env._reset_capturable = False
+            env._work = [env._step_work(phase) for phase in range(env._num_phases)]
         env.reset()
         held = {name: value.clone() for name, value in env.observations.items()}
         starts_while_held = {"depth": 0, "scan": 0}
@@ -112,6 +116,10 @@ def test_sensors_slower_than_the_control_step_hold_between_refreshes_and_restart
                 pos = env.scene["robot"].data.body_link_pose_w.torch[:, cart, :3]
                 torch.testing.assert_close(held["scan"][running], pos[running], atol=1e-5, rtol=0.0)
         assert min(starts_while_held.values()) > 0
-        assert env.is_captured and env.num_graphs == 1 and env.scene_data.schedule.num_phases == 6
+        assert (
+            env.is_captured
+            and env.num_graphs == (1 if reset_capturable else 2)
+            and env.scene_data.schedule.num_phases == 6
+        )
     finally:
         env.close()

@@ -476,6 +476,8 @@ class MDP2Env:
         """Render cameras only in the worlds that started an episode in this step, which the reset of the scene left
         outdated. Part of the captured step."""
         for camera in cameras:
+            # A graph would otherwise record nothing where the reset runs outside it and the flag is clean at capture.
+            camera._data_dirty = True
             camera._renderer.set_world_mask(camera._render_data, camera._is_outdated)
             camera._update_outdated_buffers()
             camera._renderer.set_world_mask(camera._render_data, None)
