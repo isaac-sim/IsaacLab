@@ -27,11 +27,11 @@ retains its original USD and actuator settings.
 Reference: https://github.com/unitreerobotics/unitree_ros
 """
 
-import os as _os
-import warnings as _warnings
-from typing import TYPE_CHECKING as _TYPE_CHECKING
+import os
+import warnings
+from typing import TYPE_CHECKING
 
-import lazy_loader as _lazy_loader
+import lazy_loader
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 
@@ -405,7 +405,7 @@ G1_DAMPING_7520_22 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_7520_22 * G1_NATURAL_F
 G1_DAMPING_4010 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_4010 * G1_NATURAL_FREQ
 
 
-_G1_CFG = ArticulationCfg(
+G1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
         variants={"Physics": "SimplifiedPhysX", "left_hand": "None", "right_hand": "None"},
@@ -560,7 +560,7 @@ _G1_CFG = ArticulationCfg(
 """Configuration for the 29-DOF Unitree G1 humanoid robot without hands."""
 
 
-_G1_LEGACY_CFG = ArticulationCfg(
+G1_LEGACY_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd",
         activate_contact_sensors=True,
@@ -671,7 +671,7 @@ _G1_LEGACY_CFG = ArticulationCfg(
 """Configuration of the legacy Unitree G1 humanoid robot."""
 
 
-G1_MINIMAL_CFG = clone(_G1_LEGACY_CFG)
+G1_MINIMAL_CFG = clone(G1_LEGACY_CFG)
 G1_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_minimal.usd"
 """Configuration for the Unitree G1 Humanoid robot with fewer collision meshes.
 
@@ -1275,34 +1275,37 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
 """Unitree H2 humanoid with Sharpa Wave hands."""
 
 
-_LAZY_LOADER_PREFIX = _os.path.dirname(_lazy_loader.__file__) + _os.sep
+LAZY_LOADER_PREFIX = os.path.dirname(lazy_loader.__file__) + os.sep
 
-_G1_CONFIGS = {
+G1_CONFIGS = {
     "G1_CFG": (
-        _G1_CFG,
+        G1_CFG,
         "G1_CFG is now the 29-DOF G1 without hands, with different joint names and motor gains. The previous"
         " configuration is available as G1_LEGACY_CFG until 3.2.",
         UserWarning,
     ),
     "G1_LEGACY_CFG": (
-        _G1_LEGACY_CFG,
+        G1_LEGACY_CFG,
         "G1_LEGACY_CFG is deprecated and will be removed in 3.2. Use G1_CFG and review the joint names, actuator"
         " groups, and self-collisions.",
         DeprecationWarning,
     ),
 }
 
-if _TYPE_CHECKING:
+# Without the plain names, access goes through ``__getattr__``, which warns.
+del G1_CFG, G1_LEGACY_CFG
+
+if TYPE_CHECKING:
     G1_CFG: ArticulationCfg
     G1_LEGACY_CFG: ArticulationCfg
 
 # Preserve wildcard imports from this module during the deprecation window.
-__all__ = [name for name in globals() if not name.startswith("_")] + list(_G1_CONFIGS)
+__all__ = [name for name in globals() if not name.startswith("_")] + list(G1_CONFIGS)
 
 
 def __getattr__(name: str) -> ArticulationCfg:
-    if name not in _G1_CONFIGS:
+    if name not in G1_CONFIGS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    cfg, message, category = _G1_CONFIGS[name]
-    _warnings.warn(message, category, stacklevel=2, skip_file_prefixes=(_LAZY_LOADER_PREFIX,))
+    cfg, message, category = G1_CONFIGS[name]
+    warnings.warn(message, category, stacklevel=2, skip_file_prefixes=(LAZY_LOADER_PREFIX,))
     return cfg
