@@ -358,7 +358,9 @@ def test_abnormal_termination_report_quotes_bounded_renderer_log(
 
     def _capture(cmd, timeout, env, *, startup_deadline, report_file, options):
         # Render verbosely, then die without writing a report.
-        (Path(env["TMPDIR"]) / "ovrtx_renderer.log").write_text("head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8")
+        (Path(env["TMPDIR"]) / "ovrtx_renderer.log").write_text(
+            "head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8"
+        )
         report_paths.append(Path(report_file))
         return returncode, b"", b"", kill_reason, 12.0, ""
 

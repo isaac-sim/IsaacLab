@@ -1256,9 +1256,7 @@ def _run_one_pass(
 
     # -- Report file exists: parse actual test results -----------------
     if kill_reason in ("shutdown_hang", "timeout"):
-        logger.warning(
-            f"⚠️  {ctx.test_file}: shutdown hanged (killed after {wall_time:.0f}s, test had completed)"
-        )
+        logger.warning(f"⚠️  {ctx.test_file}: shutdown hanged (killed after {wall_time:.0f}s, test had completed)")
 
     try:
         report, errors, failures, skipped, tests, time_elapsed = _read_test_report(report_file, pass_file_label)
@@ -1384,7 +1382,8 @@ def _test_file_job(test_file: str, max_slots: int) -> TestFileJob:
     with open(test_file, encoding="utf-8") as source:
         renders = any(
             "pytest.mark.rendering" in line or "ovrtx" in line.lower()
-            for line in source if not line.lstrip().startswith("#")
+            for line in source
+            if not line.lstrip().startswith("#")
         )
     file_name = os.path.basename(test_file)
     slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else _pytest_workers(file_name)
@@ -1428,7 +1427,10 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
     if max_slots > 1:
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 
+    started = time.monotonic()
+
     def run(job: TestFileJob, context: JobContext) -> _FileResult:
+        begin = time.monotonic()
         result = _run_test_file(
             job,
             context,
@@ -1438,6 +1440,10 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
             global_k_expr=global_k_expr,
             workers=min(_pytest_workers(os.path.basename(job.path)), max_slots),
             echo=max_slots == 1,
+        )
+        logger.info(
+            f"CI_TIMING start={begin - started:.2f} end={time.monotonic() - started:.2f} "
+            f"slots={job.slots} renderer={job.renders} file={job.path}"
         )
         # When running under the directory-based work queue (option 2), move the
         # claim entry from inflight/<shard>/ to done/<shard>/ so the post-run
