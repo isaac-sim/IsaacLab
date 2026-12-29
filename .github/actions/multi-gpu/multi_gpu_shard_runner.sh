@@ -29,9 +29,6 @@
 #      /shard-logs/cuda-N.log for the host's grouped re-print after the run
 #   5. Waits on every shard before aggregating exit codes — a fast failure doesn't
 #      tear down still-running siblings
-#
-# The pytest deps (pytest, junitparser et al.) are baked into the image by
-# .github/actions/docker-build, so this script no longer installs them.
 
 set +e  # keep going on errors; per-shard exit codes are aggregated at the end
 cd /workspace/isaaclab

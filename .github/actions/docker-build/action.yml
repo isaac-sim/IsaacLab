@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 name: 'Build Docker Image'
-description: 'Builds an Isaac Lab CI image and installs the pytest harness'
+description: 'Builds and caches the Isaac Lab CI image'
 
 inputs:
   image-tag:
@@ -94,22 +94,8 @@ runs:
         docker buildx build --builder default --progress=plain --provenance=false \
           --platform "${{ inputs.platform }}" -f "${{ inputs.dockerfile-path }}" \
           --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}" \
-          --output "type=image,name=$IMAGE,compression=zstd,compression-level=1" \
+          -t "$IMAGE" -t "$deps_tag" --output "type=image,compression=zstd,compression-level=1" \
           "${{ inputs.context-path }}"
-
-        # Keep the test harness out of release images. Install without creating
-        # root-owned uv cache files, then restore the runtime user.
-        image_user="$(docker image inspect --format '{{.Config.User}}' "$IMAGE")"
-        docker build --platform "${{ inputs.platform }}" \
-          --build-arg "IMAGE_USER=${image_user:-root}" \
-          -t "$IMAGE" -t "$deps_tag" - <<'DOCKERFILE'
-        FROM ${{ inputs.image-tag }}
-        ARG IMAGE_USER
-        USER root
-        RUN uv pip install --no-cache --python ${VIRTUAL_ENV}/bin/python \
-              pytest pytest-mock junitparser flaky "coverage>=7.6.1"
-        USER ${IMAGE_USER}
-        DOCKERFILE
 
     - name: Evict stale local deps-cache tags (>14d)
       if: always() && inputs.evict-stale-cache == 'true'
