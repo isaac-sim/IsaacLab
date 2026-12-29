@@ -10,11 +10,11 @@
 #
 #   restore  prepares the cache directory, checks the mount is writable, prints
 #            the hit/miss and records the baseline for the growth pass
-#   growth   prints how far the run compiled beyond what was restored, and
+#   growth   reports the size of the shared cache directory and
 #            emits the file count and changed flag the save gate reads
 #
 # The passes are separate invocations of this action, so the restore pass hands
-# its baseline to the growth pass through OVRTX_CACHE_HIT, OVRTX_CACHE_MB_BEFORE
+# its baseline to the growth pass through OVRTX_CACHE_MB_BEFORE
 # and OVRTX_FINGERPRINT_BEFORE in $GITHUB_ENV. All are internal to this action.
 
 set -euo pipefail
@@ -46,17 +46,17 @@ case "$mode" in
     # directory still measures as ~1 MB.
     if [ -z "${MATCHED_KEY:-}" ]; then
       echo "::warning::OVRTX shader cache miss - no entry in collection ${COLLECTION:-}"
-      hit="miss"
     else
       echo "OVRTX shader cache hit: ${MATCHED_KEY}"
-      hit="${MATCHED_KEY}"
+      if [ "${PUBLISHES:-false}" != "true" ]; then
+        echo "OVRTX_CACHE_SEEDED=true" >> "$GITHUB_ENV"
+      fi
     fi
     if [ ! -w "$HOST_DIR" ]; then
       echo "::error::OVRTX shader cache directory is not writable: $HOST_DIR"
       exit 1
     fi
 
-    echo "OVRTX_CACHE_HIT=${hit}" >> "$GITHUB_ENV"
     echo "OVRTX_CACHE_MB_BEFORE=$(du -sm "$HOST_DIR" | cut -f1)" >> "$GITHUB_ENV"
 
     # Only the warmer compares fingerprints, and hashing the directory is the
@@ -76,18 +76,7 @@ case "$mode" in
 
     before="${OVRTX_CACHE_MB_BEFORE:-0}"
     after="$(du -sm "$HOST_DIR" | cut -f1)"
-    grew=$(( after - before ))
-
-    if [ "${OVRTX_CACHE_HIT:-miss}" = "miss" ]; then
-      verdict="cold run, nothing restored"
-    elif [ "$grew" -le 0 ]; then
-      verdict="fully covered"
-    else
-      verdict="compiled $(( grew * 100 / (before > 0 ? before : 1) ))% beyond the restored cache"
-    fi
-
-    echo "OVRTX shader cache: restored ${before} MB, ended at ${after} MB (+${grew} MB) - ${verdict}"
-    echo "🔵 OVRTX shader cache: ${before} -> ${after} MB (+${grew}) - ${verdict}" >> "$GITHUB_STEP_SUMMARY"
+    echo "OVRTX shared shader cache: ${before} -> ${after} MB" | tee -a "$GITHUB_STEP_SUMMARY"
 
     files="$(count_files "$HOST_DIR")"
     files="${files:-0}"

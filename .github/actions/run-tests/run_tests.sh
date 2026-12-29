@@ -245,7 +245,7 @@ run_tests() {
   if [ -n "$ovrtx_shader_cache_host_dir" ]; then
     mkdir -p "$ovrtx_shader_cache_host_dir"
     docker_volume_args+=(-v "${ovrtx_shader_cache_host_dir}:/tmp/isaaclab-ovrtx-kitless-cache:rw")
-    docker_env_args+=(-e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-kitless-cache")
+    docker_env_args+=(-e "OVRTX_SHADER_CACHE_PATH=/tmp/isaaclab-ovrtx-kitless-cache" -e OVRTX_CACHE_SEEDED)
   fi
 
   if [ -n "$wheelhouse_host_dir" ]; then

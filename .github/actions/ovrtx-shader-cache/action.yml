@@ -21,7 +21,7 @@ inputs:
   mode:
     description: >-
       'restore' reads the newest compatible snapshot and never writes. 'report'
-      summarises how far the run compiled beyond what was restored. 'save'
+      reports the size of the shared cache directory. 'save'
       reports the same way and writes the cache back as a new snapshot when new
       blobs were compiled; only the cache warmer uses it.
     required: true

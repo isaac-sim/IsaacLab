@@ -1390,14 +1390,16 @@ def _run_one_pass(
     )
 
 
-def _test_file_job(test_file: str, max_slots: int) -> TestFileJob:
+def _test_file_job(test_file: str, max_slots: int, shared_cache: bool) -> TestFileJob:
     """Reserve the shared shader cache for RTX tests. Newton Warp scenes can run alongside them."""
-    with open(test_file, encoding="utf-8") as source:
-        renders = any(
-            "pytest.mark.rendering" in line or "ovrtx" in line.lower()
-            for line in source
-            if not line.lstrip().startswith("#")
-        )
+    renders = False
+    if shared_cache:
+        with open(test_file, encoding="utf-8") as source:
+            renders = any(
+                "pytest.mark.rendering" in line or "ovrtx" in line.lower()
+                for line in source
+                if not line.lstrip().startswith("#")
+            )
     file_name = os.path.basename(test_file)
     slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else _pytest_workers(file_name)
     return TestFileJob(path=test_file, slots=slots, renders=renders)
@@ -1431,16 +1433,23 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
 
     max_slots = _test_jobs()
     queue_path = os.environ.get("ISAACLAB_TEST_QUEUE", "")
-    if queue_path:
-        jobs = (_test_file_job(test_file, max_slots) for test_file in _queued_files(queue_path))
-    else:
+    seed = os.environ.get("OVRTX_SHADER_CACHE_PATH") if max_slots > 1 and os.getenv("OVRTX_CACHE_SEEDED") else None
+    paths = _queued_files(queue_path) if queue_path else test_files
+    jobs = (_test_file_job(path, max_slots, shared_cache=not seed) for path in paths)
+    if not queue_path:
         # Start wide jobs and the serialized renderer queue early. Other files fill the remaining slots.
-        files = (_test_file_job(test_file, max_slots) for test_file in test_files)
-        jobs = sorted(files, key=lambda job: (-job.slots, not job.renders))
+        jobs = sorted(jobs, key=lambda job: (-job.slots, not job.renders))
     if max_slots > 1:
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 
     def run(job: TestFileJob, context: JobContext) -> _FileResult:
+        # Keep one writable shader cache per executor thread across successive pytest processes.
+        workers = min(_pytest_workers(os.path.basename(job.path)), max_slots)
+        cache = None
+        if seed and workers == 1:
+            cache = os.path.join(directory, str(threading.get_ident()))
+            if not os.path.isdir(cache):
+                shutil.copytree(seed, cache)
         result = _run_test_file(
             job,
             context,
@@ -1448,7 +1457,8 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
             ci_marker=ci_marker,
             pytest_targets=test_node_ids_by_file.get(os.path.normpath(job.path), [str(job.path)]),
             global_k_expr=global_k_expr,
-            workers=min(_pytest_workers(os.path.basename(job.path)), max_slots),
+            workers=workers,
+            shader_cache=cache,
             echo=max_slots == 1,
         )
         # When running under the directory-based work queue (option 2), move the
@@ -1460,7 +1470,8 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
             _mark_queued_file_done(queue_path, job.path)
         return result
 
-    results = run_test_files(jobs, run, max_slots=max_slots)
+    with tempfile.TemporaryDirectory() as directory:
+        results = run_test_files(jobs, run, max_slots=max_slots)
 
     logger.info("~~~~~~~~~~~~ Finished running all tests")
 
@@ -1479,6 +1490,7 @@ def _run_test_file(
     pytest_targets: list[str],
     global_k_expr: str | None,
     workers: int,
+    shader_cache: str | None,
     echo: bool,
 ) -> _FileResult:
     """Run one test file in its own process and temporary directory."""
@@ -1487,6 +1499,8 @@ def _run_test_file(
     file_name = os.path.basename(test_file)
     env = os.environ.copy()
     env["PYTHONFAULTHANDLER"] = "1"
+    if shader_cache:
+        env["OVRTX_SHADER_CACHE_PATH"] = shader_cache
 
     # Multi-GPU lane only: make the device-selection plugin importable in this
     # per-file subprocess (injected via ``-p`` in _run_one_pass, not as a
