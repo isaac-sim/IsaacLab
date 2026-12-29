@@ -3,6 +3,15 @@ Changelog
 
 .. towncrier release notes start
 
+28.0.2 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Newton Warp and OptiX declare supported camera outputs using the shared renderer layout contract.
+
+
 28.0.1 (2026-12-25)
 ~~~~~~~~~~~~~~~~~~~
 

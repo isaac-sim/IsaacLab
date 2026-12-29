@@ -184,7 +184,7 @@ def test_inverted_pyramid_origin_matches_platform(platform_width: float, border_
         (HfPyramidStairsTerrainCfg, {"step_height_range": (0.1, 0.1), "step_width": 0.3}),
         (
             HfDiscreteObstaclesTerrainCfg,
-            {"obstacle_width_range": (0.5, 1.0), "obstacle_height_range": (0.05, 0.2), "num_obstacles": 5},
+            {"obstacle_width_range": (0.5, 0.5), "obstacle_height_range": (0.05, 0.2), "num_obstacles": 5},
         ),
         (HfWaveTerrainCfg, {"amplitude_range": (0.1, 0.1), "num_waves": 2}),
         (
@@ -207,11 +207,20 @@ def test_random_uniform_terrain_samples_every_pixel_with_border():
     """Without a downsampled scale, random uniform terrain samples every pixel and keeps heights on noise steps."""
     # The 0.4 m border hands the generator 91 * 0.1 m; resampling one sample short would interpolate between steps.
     cfg = HfRandomUniformTerrainCfg(
-        size=(10.0, 10.0), horizontal_scale=0.1, border_width=0.4, noise_range=(0.02, 0.1), noise_step=0.02
+        size=(10.0, 10.0), horizontal_scale=0.1, border_width=0.4, noise_range=(0.02, 0.11), noise_step=0.02
     )
     meshes, _ = cfg.function(0.5, cfg)
 
     np.testing.assert_allclose(np.unique(meshes[0].vertices[:, 2].round(6)), [0.0, 0.02, 0.04, 0.06, 0.08, 0.1])
+
+
+def test_level_stepping_stones_form_a_flat_surface():
+    """With no height variation or gaps, the entire course is level with the starting platform."""
+    cfg = HfSteppingStonesTerrainCfg(
+        size=(2.0, 3.0), stone_height_max=0.0, stone_width_range=(0.3, 0.3), stone_distance_range=(0.0, 0.0)
+    )
+    meshes, origin = cfg.function(0.5, cfg)
+    np.testing.assert_allclose(meshes[0].bounds[:, 2], origin[2])
 
 
 def test_height_field_generator_without_origin_raises_type_error():

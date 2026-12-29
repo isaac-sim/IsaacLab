@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import inspect
 import logging
-import math
 import os
 from abc import abstractmethod
 from dataclasses import MISSING
@@ -258,35 +257,9 @@ class DirectRLEnvWarp(DirectRLEnv):
         return self.scene.num_envs
 
     @property
-    def physics_dt(self) -> float:
-        """The physics time-step (in s).
-
-        This is the lowest time-decimation at which the simulation is happening.
-        """
-        return self.cfg.sim.dt
-
-    @property
-    def step_dt(self) -> float:
-        """The environment stepping time-step (in s).
-
-        This is the time-step at which the environment steps forward.
-        """
-        return self.cfg.sim.dt * self.cfg.decimation
-
-    @property
     def device(self):
         """The device on which the environment is running."""
         return self.sim.device
-
-    @property
-    def max_episode_length_s(self) -> float:
-        """Maximum episode length in seconds."""
-        return self.cfg.episode_length_s
-
-    @property
-    def max_episode_length(self):
-        """The maximum episode length in steps adjusted from s."""
-        return math.ceil(self.max_episode_length_s / (self.cfg.sim.dt * self.cfg.decimation))
 
     @property
     def episode_length_buf(self) -> torch.Tensor:

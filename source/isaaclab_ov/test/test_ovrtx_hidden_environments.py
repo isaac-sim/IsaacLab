@@ -44,7 +44,7 @@ def test_hidden_environments_drop_only_their_own_bodies():
 
 def _renderer(visible):
     renderer = object.__new__(OVRTXRenderer)
-    renderer._env_paths = ["/World/envs/env_0", "/World/envs/env_1", "/World/envs/env_2"]
+    renderer.scene = SimpleNamespace(clone_env_paths=[f"/World/envs/env_{i}" for i in range(3)])
     renderer._visible_envs = None if visible is None else np.asarray(visible, dtype=bool)
     renderer._hidden_marker_rows = None
     return renderer
