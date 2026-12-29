@@ -116,10 +116,9 @@ Navigate a warehouse with lidar
 -------------------------------
 
 In ``IsaacContrib-Navigation-Lidar``, NVIDIA's `Nova Carter`_ drives 22 m between two
-rack rows, steering around four pallet loads and two concrete barriers. The scripted
-controller and the trainable policy each use only the latest horizontal lidar scan,
-with no map or waypoints. Run the commands below from the repository root on a CUDA
-device with OvPhysX and OvRTX.
+rack rows, steering around four pallet loads and two concrete barriers. The trainable
+policy uses only the latest horizontal lidar scan, with no map or waypoints. Run the
+commands below from the repository root on a CUDA device with OvPhysX and OvRTX.
 
 On first use, Isaac Lab downloads the robot and its dependencies from the Isaac Sim 6.3
 catalog. The scenery uses three SimReady assets:
@@ -133,16 +132,16 @@ Keep ``Isaac/Robots/NVIDIA/NovaCarter/``, the ground plane under ``Isaac/IsaacLa
 and the versioned ``Isaac/SimReady/`` directories for the scenery. Preserve all referenced
 layers, materials and textures at their original relative paths.
 
-Run the scripted controller
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The scene and the scan
+^^^^^^^^^^^^^^^^^^^^^^
 
-The ``GapFollower`` demo needs no checkpoint. In the Newton OpenGL viewer, select **Camera Source → Tracking Camera**.
+In the Newton OpenGL viewer, select **Camera Source → Tracking Camera**.
 The overview shows the layout. The tracking view follows the robot, and red dots mark actual
-lidar hits. The robot starts a new pass when it reaches the loading bay.
+lidar hits.
 
 .. code-block:: bash
 
-   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1 --num_steps 900 --viz newton --real-time
+   uv run --extra ov isaaclab play --task IsaacContrib-Navigation-Lidar --checkpoint latest --num_envs 1 --deterministic --viz newton --real-time
 
 .. image:: /source/_static/environment-previews/warehouse_lidar.jpg
    :alt: Nova Carter passing a pallet, with red lidar hits on the racks and striped concrete barrier.
@@ -157,33 +156,19 @@ keep the scan from passing through gaps.
 
 Each control step produces one sensor-frame scan per environment. The ``policy`` tensor has
 shape ``(num_envs, 360)`` and holds distances in meters, one per degree of azimuth starting
-straight ahead. The controller receives 8 m, the sensor's maximum range, for an invalid
-return. This can mean either a miss or a surface closer than the WPM model's 0.3 m
+straight ahead. An invalid return is 8 m, the sensor's maximum range.
+This can mean either a miss or a surface closer than the WPM model's 0.3 m
 minimum range. Keep ``instant_lidar=True`` and the full, ordered scan when overriding
 sensor settings.
 
-``GapFollower`` scores paths from the center of the drive axle. It slows
-near obstacles and can pivot toward the more open side. At 30 Hz, the drive converts
-forward speed and yaw rate into velocity targets for the two drive wheels. The casters
-roll and swivel passively. OvPhysX advances four 120 Hz steps per command.
+At 30 Hz, the drive converts forward speed and yaw rate into velocity targets for the two
+drive wheels. The casters roll and swivel passively. OvPhysX advances four 120 Hz steps
+per command.
 
 ``NavigationLidarEnvCfg.scene`` defines both the scaled SimReady visuals and one static
 box collider per rack row, pallet load and barrier. A contact with any of these eight
 boxes during any physics step ends the episode. The contact filter excludes the floor
 and the robot's own links. Contact forces are not policy inputs.
-
-Run a short headless check with two robots. The script reports the front, left, and right
-ranges and the resulting speed and turn commands for robot zero:
-
-.. code-block:: bash
-
-   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 2 --num_steps 64
-
-Run the same course with 1,024 robots in parallel (the default batch size):
-
-.. code-block:: bash
-
-   uv run --extra ov python scripts/environments/lidar_navigation.py --task IsaacContrib-Navigation-Lidar --num_envs 1024 --num_steps 64
 
 Train and evaluate a neural policy
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -192,10 +177,9 @@ The task's default agent uses RSL-RL PPO. The actor and critic each normalize th
 and process them with two 128-unit hidden layers. The actor maps its first output to a mean speed
 of ``1.6 * sigmoid(z)`` m/s. A zero output therefore commands 0.8 m/s during playback rather
 than a stop. The second output is the mean yaw rate in rad/s. During training, PPO samples
-around these means and the drive enforces the physical limits. The scripted controller still
-sends speed and yaw rate directly.
+around these means and the drive enforces the physical limits.
 
-PPO learns without demonstrations. In training, evaluation and the scripted demo, Carter
+PPO learns without demonstrations. In training and evaluation, Carter
 must cross the 22 m line before the 30-second timeout. The reward uses the scan the policy
 acted on and the resulting motion. Measured speed, heading and position are not policy inputs.
 
@@ -225,7 +209,7 @@ During training, half of the resets initially place Carter at varied positions a
 in the passage beside the last pallet. This lets PPO experience the turn into the bay early.
 The probability decreases linearly from control step 1,600 to zero at step 6,400.
 All subsequent resets start at the entrance. Early training arrival rates include short
-episodes. Standard ``play`` and the scripted controller always start at the entrance.
+episodes. Standard ``play`` always starts at the entrance.
 
 To train without short starts, append ``env.curriculum.exit_practice.params.modify_params.initial_value=0.0``.
 To isolate the stall penalty, append ``env.rewards.corridor.params.stall_weight=0.0``.
@@ -246,18 +230,16 @@ For older unbounded checkpoints, also pass ``--agent legacy``. The observation a
 action dimensions are unchanged, but the wheel dynamics and contact
 terminations differ from the kinematic task. Retrain on Carter before relying on a policy.
 
-Compare the learned and scripted controllers from the same starting pose:
+Score the first episode of each robot:
 
 .. code-block:: bash
 
    uv run --extra ov isaaclab play --task IsaacContrib-Navigation-Lidar --checkpoint latest --num_envs 32 --seed 42 --deterministic --evaluate
-   uv run --extra ov python scripts/environments/lidar_navigation.py --num_envs 32 --evaluate --deterministic env.seed=42
 
-Both commands score only the first episode of each robot, up to 900 steps (30 seconds).
+The command scores only the first episode of each robot, up to 900 steps (30 seconds).
 The reported percentages count each termination condition independently. A robot can
 trigger ``reached_bay`` and ``time_out`` on the same step, so the percentages can sum to
-more than 100% and do not generally give a clean-arrival rate. Without ``--evaluate``, the
-scripted demo counts only clean finishes in ``Arrivals`` across all episodes in the rollout.
+more than 100% and do not generally give a clean-arrival rate.
 Use ``--real-time`` only for rollouts.
 
 The environments repeat the same warehouse layout, so this comparison does not test

@@ -21,8 +21,8 @@ from isaaclab.test.utils import DeviceScope, test_devices
 from isaaclab.utils import to_dict, validate
 
 from isaaclab_tasks.contrib.lidar_navigation import mdp
+from isaaclab_tasks.contrib.lidar_navigation.corridor import STOP_RANGE, ForwardCorridors
 from isaaclab_tasks.contrib.lidar_navigation.navigation_env_cfg import NavigationLidarEnvCfg
-from isaaclab_tasks.contrib.lidar_navigation.policy import GapFollower
 from isaaclab_tasks.utils import parse_env_cfg, resolve_task_config
 
 
@@ -96,25 +96,6 @@ def test_warehouse_actor_speed_mean():
     torch.testing.assert_close(actor(obs), expected)
     torch.testing.assert_close(torch.jit.script(actor.as_jit())(obs["policy"]), expected)
     torch.testing.assert_close(actor.as_onnx()(obs["policy"]), expected)
-
-
-@pytest.mark.unit
-def test_gap_follower_brakes_and_turns_away_from_obstructions():
-    """A wall just left or right of the forward ray requires opposite turns across the azimuth seam."""
-    scan = torch.full((5, 360), 8.0)
-    scan[1, 1:66] = 1.0
-    scan[2, -65:] = 1.0
-    # A close frontal return intersects every candidate corridor. Turn in place toward the open side.
-    scan[3, :66] = 0.44
-    scan[3, -15:] = 0.44
-    scan[4, -65:] = 0.44
-    scan[4, :16] = 0.44
-    speed, turn = GapFollower("cpu")(scan).unbind(dim=1)
-    assert turn[1] < 0 < turn[2]
-    assert turn[0] == 0
-    assert (speed[1:3] < speed[0]).all()
-    assert (speed[3:] == 0).all()
-    assert turn[3] < 0 < turn[4]
 
 
 @pytest.mark.unit
@@ -366,12 +347,13 @@ def test_warehouse_scan_follows_the_moving_base(device):
             world.sim.forward()
 
         stopped = torch.zeros_like(drive)
-        # The forward ray can miss this close to the pallet. Oblique hits must still trigger braking.
-        controller = GapFollower(device)
+        # Oblique hits must still block the forward corridor inside the lidar's minimum range.
         place_robots([(2.31, 0.0), (2.4, 0.0)])
         obs, _, terminated, truncated, _ = env.step(stopped)
         assert not (terminated | truncated).any()
-        assert (controller(obs["policy"])[:, 0] == 0.0).all()
+        corridors = ForwardCorridors(device)
+        clearance = corridors.measure(obs["policy"])
+        assert (clearance[:, corridors.headings.numel() // 2] <= STOP_RANGE).all()
 
         # Clip a pallet with the chassis's rear corner (clear of all tires) and a barrier with the front tires.
         place_robots([(3.96, 0.32), (5.99, 1.0)])
@@ -404,19 +386,10 @@ def test_warehouse_scan_follows_the_moving_base(device):
         expected = scan.new_tensor([[0.61, 2.25, 2.25], [3.28, 1.11, 0.91]])
         torch.testing.assert_close(obs["policy"][:, [0, 90, 270]], expected, atol=0.02, rtol=0)
 
-        # Recover from a close start without turning back out of the aisle.
-        place_robots([(2.0, 0.0), (21.91, 2.0)])
-        obs, _, _, _, _ = env.step(stopped)
         # From the second base the 170° ray hits the rack's kick plate at x=21.
+        place_robots([(2.0, 0.0), (21.91, 2.0)])
+        env.step(stopped)
         torch.testing.assert_close(cloud.points.torch[1, 170, 0], scan.new_tensor(-0.91), atol=0.005, rtol=0)
-        for _ in range(135):
-            actions = controller(obs["policy"])
-            actions[1] = 0
-            obs, _, terminated, _, _ = env.step(actions)
-            if terminated.any():
-                break
-        assert not terminated.any()
-        assert robot.data.root_link_pos_w.torch[0, 0] - scene.env_origins[0, 0] > 3.4
 
         # Both reach the line, but only one stays in the aisle.
         place_robots([(22.1, 0.0), (22.1, 2.2)])

@@ -1,4 +1,4 @@
-* Added ``IsaacContrib-Navigation-Lidar``, a warehouse task in which a scripted controller or
+* Added ``IsaacContrib-Navigation-Lidar``, a warehouse task in which an
   RSL-RL PPO agent drove NVIDIA Nova Carter using only its latest 360-degree lidar scan
   from directly above the drive axle.
   OvPhysX simulated wheel motion and obstacle contacts, while OvRTX scanned instanced SimReady

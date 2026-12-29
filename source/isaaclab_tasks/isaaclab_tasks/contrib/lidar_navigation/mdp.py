@@ -16,7 +16,7 @@ from isaaclab.managers import ActionTerm, ManagerTermBase, ObservationTermCfg, R
 from isaaclab.utils import index_fill_
 from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, sample_uniform_from_ranges, wrap_to_pi
 
-from .policy import STOP_RANGE, ForwardCorridors, escape_pivot
+from .corridor import STOP_RANGE, ForwardCorridors, escape_pivot
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -81,7 +81,7 @@ class CorridorCost(ManagerTermBase):
     ) -> torch.Tensor:
         # Rewards precede the next observation. Use the scan Carter acted on, without another RTX capture.
         scan = env.obs_buf["policy"]
-        clearance, _ = self._corridors.measure(scan)
+        clearance = self._corridors.measure(scan)
         front = clearance[:, self._corridors.headings.numel() // 2]
         # Prefer a shallower turn to looking farther than the next opening. Allow either side of a tie.
         lookahead = 4.0
