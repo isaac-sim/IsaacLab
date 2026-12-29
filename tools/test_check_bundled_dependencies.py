@@ -147,13 +147,15 @@ def test_compressed_image_archive_includes_small_empty_layer(native_payload, com
     import zstandard
 
     layers = []
-    for payload in (native_payload, b""):
+    for payload in (zstandard.ZstdCompressor().compress(native_payload), b""):
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w") as archive:
             member = tarfile.TarInfo("hidden/opaque.so")
             member.size = len(payload)
             archive.addfile(member, io.BytesIO(payload))
         layers.append(buffer.getvalue())
+    # Keep the outer decoder active while the inner zstd stream is read.
+    layers[0] += bytes(2 * 1024 * 1024)
     encode = gzip.compress if compression == "gzip" else zstandard.ZstdCompressor().compress
     assert len(encode(layers[-1])) < 1024
     image_archive = io.BytesIO()
@@ -186,15 +188,19 @@ def test_payload_inside_deb_data_archive_is_rejected(tmp_path, native_payload):
     assert report["findings"][0]["path"].endswith("!opt/geometry/opaque.so")
 
 
-def test_zstandard_compressed_native_payload_is_rejected(tmp_path, native_payload):
-    import zstandard
-
-    root = tmp_path / "artifact"
-    root.mkdir()
-    (root / "geometry.bin.zst").write_bytes(zstandard.ZstdCompressor().compress(native_payload))
-    report = inspect(root)
-    assert not report["errors"]
-    assert report["findings"][0]["implementation_markers"]
+def test_layer_reports_bad_member_and_scans_remaining_files(native_payload: bytes) -> None:
+    layer = io.BytesIO()
+    with tarfile.open(fileobj=layer, mode="w") as archive:
+        for name, payload in (("broken.zip", b"PK\x03\x04truncated"), ("opaque.so", native_payload)):
+            member = tarfile.TarInfo(name)
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+    layer.seek(0)
+    scanner = Scanner()
+    with tarfile.open(fileobj=layer, mode="r|") as archive:
+        scanner.tar(archive, "layer:")
+    assert [error["path"] for error in scanner.report["errors"]] == ["layer:broken.zip"]
+    assert scanner.report["findings"][0]["path"] == "layer:opaque.so"
 
 
 def test_renamed_native_payload_in_7zip_asset_is_rejected(tmp_path, native_payload):

@@ -52,7 +52,7 @@ DECODERS = {
     b"\x1f\x8b": lambda stream: gzip.GzipFile(fileobj=stream),
     b"\xfd7zXZ\0": lzma.LZMAFile,
     b"BZh": bz2.BZ2File,
-    b"\x28\xb5\x2f\xfd": zstandard.ZstdDecompressor().stream_reader,
+    b"\x28\xb5\x2f\xfd": lambda stream: zstandard.ZstdDecompressor().stream_reader(stream),
 }
 
 
@@ -125,7 +125,7 @@ class Scanner:
 
     def __init__(self) -> None:
         self.report = {"files": 0, "native_files": 0, "native_bytes": 0, "archives": 0}
-        self.report.update(layers=[], reviewed_assets=[], findings=[], references=[], errors=[])
+        self.report.update(layers=[], findings=[], references=[], errors=[])
         self.rules = POLICY["dependencies"]
         self.names = {name: re.compile(rule["filename"], re.I) for name, rule in self.rules.items()}
         self.patterns = []
@@ -217,24 +217,20 @@ class Scanner:
             if native:
                 self.native(src, path, header)
                 return
-            if header.startswith(b"7z"):
-                checksum = hashlib.file_digest(src, "sha256").hexdigest()
-                if checksum in POLICY["reviewed_assets"]:
-                    self.report["reviewed_assets"].append(
-                        dict(path=path, sha256=checksum, **POLICY["reviewed_assets"][checksum])
-                    )
-                    return
-                src.seek(0)
             for name, member, link in archive_members(src):
                 self.file(member, path + "!" + name, depth + 1, link)
 
     def tar(self, archive: tarfile.TarFile, prefix: str) -> None:
         """Stream Docker layers without materializing a second copy of the image."""
         for member in archive:
-            if member.isfile():
-                self.file(archive.extractfile(member), prefix + member.name, streaming=True)
-            elif member.issym() or member.islnk():
-                self.file(None, prefix + member.name, target=member.linkname)
+            path = prefix + member.name
+            try:
+                if member.isfile():
+                    self.file(archive.extractfile(member), path, streaming=True)
+                elif member.issym() or member.islnk():
+                    self.file(None, path, target=member.linkname)
+            except Exception as exc:
+                self.report["errors"].append({"path": path, "error": str(exc)})
 
     def tree(self, root: Path) -> None:
         """Inspect a filesystem tree, collecting read errors instead of silently skipping files."""
