@@ -18,14 +18,8 @@ pytestmark = pytest.mark.unit
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "merge_hdf5_datasets.py"
 
 
-def _merge(monkeypatch, *args):
-    """Run the merge script with the given command line arguments."""
-    monkeypatch.setattr(sys, "argv", [str(SCRIPT_PATH), *map(str, args)])
-    runpy.run_path(str(SCRIPT_PATH), run_name="__main__")
-
-
 @pytest.fixture
-def input_files(tmp_path, monkeypatch):
+def input_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     """Create two single-demo datasets, the second one at the default output path of the script."""
     monkeypatch.chdir(tmp_path)
     paths = [tmp_path / "first.hdf5", tmp_path / "merged_dataset.hdf5"]
@@ -38,7 +32,9 @@ def input_files(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("output_kind", ["default", "absolute", "symlink", "hard_link"])
-def test_output_that_is_an_input_is_rejected(input_files, tmp_path, monkeypatch, output_kind):
+def test_output_that_is_an_input_is_rejected(
+    input_files: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output_kind: str
+) -> None:
     """An output that points to an input is rejected and every input keeps its content."""
     output_args = []
     if output_kind != "default":
@@ -60,7 +56,9 @@ def test_output_that_is_an_input_is_rejected(input_files, tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("output_exists", [False, True])
-def test_separate_output_keeps_all_demos(input_files, tmp_path, monkeypatch, output_exists):
+def test_separate_output_keeps_all_demos(
+    input_files: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output_exists: bool
+) -> None:
     """A separate output holds the demos of all inputs, also when it replaces an older file."""
     output_file = tmp_path / "output.hdf5"
     if output_exists:
@@ -70,3 +68,8 @@ def test_separate_output_keeps_all_demos(input_files, tmp_path, monkeypatch, out
 
     with h5py.File(output_file, "r") as output:
         assert [demo["actions"][0, 0] for demo in output["data"].values()] == [11, 22]
+
+
+def _merge(monkeypatch: pytest.MonkeyPatch, *args: str | Path) -> None:
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT_PATH), *map(str, args)])
+    runpy.run_path(str(SCRIPT_PATH), run_name="__main__")
