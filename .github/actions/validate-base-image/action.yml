@@ -81,15 +81,17 @@ runs:
       set -euo pipefail
       cp -R /warp-cache "$WARP_CACHE_PATH"
       bash /with-python-package-retries.sh uv pip install --python "$VIRTUAL_ENV/bin/python" pytest
-      python -m pytest \
-        source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes \
+      pytest=(python -m pytest -q -p no:cacheprovider)
+      "${pytest[@]}" source/isaaclab/test/install_ci/misc/cartpole_training_smoke.py::test_train_cartpole_state_completes &
+      training=$!
+      "${pytest[@]}" \
         source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics.py \
         source/isaaclab/test/sim/test_urdf_converter.py \
-        source/isaaclab/test/sim/test_mjcf_converter.py \
-        --durations=10 -q -p no:cacheprovider
+        source/isaaclab/test/sim/test_mjcf_converter.py
       # A fresh process: a conversion above already registered the importer PhysX schemas, which
       # would hide a URDF spawn failing once another prim has built the schema registry.
-      python -m pytest source/isaaclab/test/sim/test_spawn_from_files.py::test_spawn_urdf -q -p no:cacheprovider
+      "${pytest[@]}" source/isaaclab/test/sim/test_spawn_from_files.py::test_spawn_urdf
+      wait "$training"
       '
 
       runtime_identity="$(docker run --rm --entrypoint bash "$IMAGE_TAG" \

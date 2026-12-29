@@ -23,12 +23,6 @@ jobs:
       with:
         filter: tree:0
 
-    - name: Make room for the CUDA environment
-      run: |
-        df -h .
-        sudo rm -rf /usr/local/lib/android
-        df -h .
-
     - name: Set up uv
       uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       with:
@@ -50,7 +44,6 @@ jobs:
           uv pip install "pip-licenses<6.0" pipdeptree
         # Put the venv on PATH for later steps.
         echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-        df -h .
 
     # Optional: Print the license report for visibility
     - name: Print License Report

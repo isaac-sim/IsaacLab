@@ -1427,10 +1427,7 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
     if max_slots > 1:
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 
-    started = time.monotonic()
-
     def run(job: TestFileJob, context: JobContext) -> _FileResult:
-        begin = time.monotonic()
         result = _run_test_file(
             job,
             context,
@@ -1440,10 +1437,6 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
             global_k_expr=global_k_expr,
             workers=min(_pytest_workers(os.path.basename(job.path)), max_slots),
             echo=max_slots == 1,
-        )
-        logger.info(
-            f"CI_TIMING start={begin - started:.2f} end={time.monotonic() - started:.2f} "
-            f"slots={job.slots} renderer={job.renders} file={job.path}"
         )
         # When running under the directory-based work queue (option 2), move the
         # claim entry from inflight/<shard>/ to done/<shard>/ so the post-run
