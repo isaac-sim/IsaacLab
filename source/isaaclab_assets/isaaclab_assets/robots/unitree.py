@@ -405,7 +405,7 @@ _G1_DAMPING_7520_22 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_7520_22 * _G1_NATUR
 _G1_DAMPING_4010 = 2.0 * _G1_DAMPING_RATIO * _G1_ARMATURE_4010 * _G1_NATURAL_FREQ
 
 
-G1_CFG = ArticulationCfg(
+_G1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
         variants={"Physics": "SimplifiedPhysX", "left_hand": "None", "right_hand": "None"},
@@ -557,12 +557,7 @@ G1_CFG = ArticulationCfg(
         ),
     },
 )
-"""Configuration for the 29-DOF Unitree G1 humanoid robot without hands, with the BeyondMimic motor gains.
-
-This is the recommended G1 configuration and has been validated in sim-to-real transfer. The armatures
-are the reflected motor inertias, and the gains give each joint a natural frequency of 10 Hz and a
-damping ratio of 2.
-"""
+"""Configuration for the 29-DOF Unitree G1 humanoid robot without hands."""
 
 
 _G1_LEGACY_CFG = ArticulationCfg(
@@ -1282,21 +1277,32 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
 
 _LAZY_LOADER_PREFIX = _os.path.dirname(_lazy_loader.__file__) + _os.sep
 
+_G1_CONFIGS = {
+    "G1_CFG": (
+        _G1_CFG,
+        "G1_CFG is now the 29-DOF G1 without hands, with different joint names and motor gains. The previous"
+        " configuration is available as G1_LEGACY_CFG until 3.2.",
+        UserWarning,
+    ),
+    "G1_LEGACY_CFG": (
+        _G1_LEGACY_CFG,
+        "G1_LEGACY_CFG is deprecated and will be removed in 3.2. Use G1_CFG and review the joint names, actuator"
+        " groups, and self-collisions.",
+        DeprecationWarning,
+    ),
+}
+
 if _TYPE_CHECKING:
+    G1_CFG: ArticulationCfg
     G1_LEGACY_CFG: ArticulationCfg
 
 # Preserve wildcard imports from this module during the deprecation window.
-__all__ = [name for name in globals() if not name.startswith("_")] + ["G1_LEGACY_CFG"]
+__all__ = [name for name in globals() if not name.startswith("_")] + list(_G1_CONFIGS)
 
 
 def __getattr__(name: str) -> ArticulationCfg:
-    if name != "G1_LEGACY_CFG":
+    if name not in _G1_CONFIGS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    _warnings.warn(
-        "G1_LEGACY_CFG is deprecated and will be removed in 3.2. Use G1_CFG and review the joint names,"
-        " actuator groups, and self-collisions.",
-        DeprecationWarning,
-        stacklevel=2,
-        skip_file_prefixes=(_LAZY_LOADER_PREFIX,),
-    )
-    return _G1_LEGACY_CFG
+    cfg, message, category = _G1_CONFIGS[name]
+    _warnings.warn(message, category, stacklevel=2, skip_file_prefixes=(_LAZY_LOADER_PREFIX,))
+    return cfg
