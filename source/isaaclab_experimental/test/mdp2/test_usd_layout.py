@@ -10,6 +10,7 @@ import importlib.util
 import numpy as np
 import pytest
 import torch
+from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import mdp, usd_layout
 from isaaclab_experimental.mdp2.config import scene_entities
 
@@ -85,11 +86,16 @@ def test_layout_without_contract_resets_to_authored_poses(tmp_path):
     assert list(entities) == ["layout_file", "Shelf_Box", "Target", "Cabinet"]
     assert entities["Shelf_Box"].prim_path == "{ENV_REGEX_NS}/Layout/Shelf/Box"
     assert isinstance(entities["Shelf_Box"], RigidObjectCfg) and isinstance(entities["Cabinet"], ArticulationCfg)
-    # The cabinet's root pose is its root link's: the body, 0.2 above the articulation root
-    expected = [[[0.75, 0.0, 0.025, 0, 0, 0, 1], [0.55, -0.1, 0.025, 0, 0, 0, 1], [0.0, 1.0, 0.2, 0, 0, 0, 1]]]
+    expected = {
+        "Shelf_Box_pose": [0.75, 0.0, 0.025, 0, 0, 0, 1],
+        "Target_pose": [0.55, -0.1, 0.025, 0, 0, 0, 1],
+        "Cabinet_pose": [0.0, 1.0, 0.2, 0, 0, 0, 1],  # Its root link's: the body, 0.2 above the articulation root
+        "Cabinet_joint_pos": [0.2],
+    }
     bank = usd_layout.SolvedLayouts(usd_path).bank()
-    np.testing.assert_allclose(bank["poses"], expected, atol=1e-6)
-    np.testing.assert_allclose(bank["joints"], [[0.2]], atol=1e-6)  # The joint's authored position
+    assert bank.keys() == expected.keys()
+    for name, values in expected.items():
+        np.testing.assert_allclose(bank[name], [values], atol=1e-6)
 
     stage = Usd.Stage.Open(usd_path)
     UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/Layout/Shelf_Box").GetPrim())
@@ -105,23 +111,24 @@ def test_layouts_are_cached_until_the_contract_changes(tmp_path, monkeypatch):
 
     def solve(*args):
         solves.append(args)
-        return {"poses": np.full((3, 3, 7), len(solves)), "joints": np.zeros((3, 1))}, {}
+        return {"Target_pose": np.full((3, 7), len(solves))}, {}
 
     monkeypatch.setattr(usd_layout, "_solve", solve)
-    source = usd_layout.SolvedLayouts(usd_path, num_layouts=3, cache_dir=str(tmp_path))
-    assert source.poses()[0, 0, 0] == source.poses()[0, 0, 0] == 1
+    monkeypatch.setattr(usd_layout, "CACHE_DIR", tmp_path)
+    source = usd_layout.SolvedLayouts(usd_path, num_layouts=3)
+    assert source.bank()["Target_pose"][0, 0] == source.bank()["Target_pose"][0, 0] == 1
 
     stage = Usd.Stage.Open(usd_path)
     stage.GetPrimAtPath(MASS).GetAttribute("randomization:maximum").Set(0.4)
     stage.Save()
-    assert source.poses()[0, 0, 0] == 2
+    assert source.bank()["Target_pose"][0, 0] == 2
 
 
 @pytest.mark.skipif(
     importlib.util.find_spec("usd_randomizer") is None or not torch.cuda.is_available(),
     reason="Needs usd-randomizer and a GPU",
 )
-def test_worlds_start_from_solved_layouts_with_contract_masses(tmp_path):
+def test_worlds_start_from_solved_layouts_with_contract_masses(tmp_path, monkeypatch, caplog):
     from isaaclab_experimental.envs import MDP2Env, MDP2EnvCfg
     from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
     from usd_randomizer import contract as rc
@@ -130,33 +137,35 @@ def test_worlds_start_from_solved_layouts_with_contract_masses(tmp_path):
     from isaaclab.sim import SimulationCfg
 
     usd_path = author_layout(tmp_path / "layout.usda", contract=True)
-    source = usd_layout.SolvedLayouts(usd_path, num_layouts=2, cache_dir=str(tmp_path))
+    monkeypatch.setattr(usd_layout, "CACHE_DIR", tmp_path)
     cfg = MDP2EnvCfg(
         sim=SimulationCfg(dt=1 / 120, device="cuda:0", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg())),
         scene=InteractiveSceneCfg(num_envs=2, env_spacing=2.0),
-        task=usd_layout.usd_layout(usd_path, num_layouts=2, cache_dir=str(tmp_path)),
+        task=mdp2.rename(usd_layout.usd_layout(usd_path, num_layouts=2), Target="goal", Cabinet="fridge"),
         decimation=2,
     )
     env = MDP2Env(cfg)
     try:
         env.reset()
         rows = mdp.get_reset_states(env.state, "events.layout").started_from.cpu()
+        cached = usd_layout.SolvedLayouts(usd_path, num_layouts=2).bank()
+        assert "not replayed" not in caplog.text and "not run" not in caplog.text
         stage = Usd.Stage.Open(usd_path)
         (contract,) = rc.read(stage, context=rc.Context("/Layout"))
         draws = rc.Sampler(contract, stage, context=rc.Context("/Layout"), envs=2).draw(rc.Request(seed=0))
-        bodies = {"Shelf_Box": "Shelf/Box", "Target": "Target"}
+        bank = {name: torch.from_numpy(values[rows]) for name, values in cached.items()}
         start = {}
-        for k, (name, identity) in enumerate(bodies.items()):
+        for name, body_name, identity in (("Shelf_Box", "Shelf_Box", "Shelf/Box"), ("goal", "Target", "Target")):
             body = env.scene[name]
             masses = torch.tensor([draws.value(MASS, identity, world) for world in range(2)])
             torch.testing.assert_close(body.data.body_mass.torch[:, 0].cpu(), masses, check_dtype=False)
             start[name] = body.data.root_link_pose_w.torch.cpu().clone()
             start[name][:, :3] -= env.scene.env_origins.cpu()
-            torch.testing.assert_close(start[name], torch.from_numpy(source.poses()[rows, k]), atol=1e-5, rtol=0)
-        cabinet = env.scene["Cabinet"]
+            torch.testing.assert_close(start[name], bank[f"{body_name}_pose"], atol=1e-5, rtol=0)
+        cabinet = env.scene["fridge"]
         joint = cabinet.joint_names.index("DrawerJoint")
         opening = cabinet.data.joint_pos.torch[:, joint].cpu()
-        torch.testing.assert_close(opening, torch.from_numpy(source.bank()["joints"][rows, 0]), atol=1e-4, rtol=0)
+        torch.testing.assert_close(opening, bank["Cabinet_joint_pos"][:, 0], atol=1e-4, rtol=0)
         assert ((opening >= 0) & (opening <= 0.4) & ((opening - 0.2).abs() > 1e-3)).all()  # Drawn, not authored
         for _ in range(10):
             env.sim.step(render=False)
