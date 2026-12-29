@@ -15,8 +15,8 @@ The scheduler knows nothing about pytest. It is given :class:`TestFileJob` entri
 and guarantees:
 
 * at most ``max_slots`` slots are in use, a job holding :attr:`TestFileJob.slots` of them;
-* jobs start in the order they are given, so a job that does not fit yet is not overtaken (a wide job
-  would otherwise wait forever behind a stream of narrow ones);
+* a fixed batch fills spare slots with smaller jobs. An exclusive job waits for the whole budget,
+  and a shared queue stops claiming work when the next job does not fit;
 * rendering jobs never overlap one another, though other jobs may overtake a rendering job waiting its turn.
   The first renderer in a fresh container compiles shaders into a cache the rest reuse, and several starting
   at once would compile the same shaders repeatedly.
@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import queue
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Generic, TypeVar
@@ -114,7 +114,11 @@ class _Scheduler(Generic[R]):
                 if job.renders and any(other.renders for other in running):
                     index += 1
                     continue
-                return job if self._cost(job) <= free_slots() else None
+                if self._cost(job) <= free_slots():
+                    return job
+                if job.slots >= self._max_slots or not isinstance(jobs, Sequence):
+                    return None
+                index += 1
 
         with ThreadPoolExecutor(max_workers=self._max_slots, thread_name_prefix="test-file") as pool:
             while True:

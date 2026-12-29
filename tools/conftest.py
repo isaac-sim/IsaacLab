@@ -974,12 +974,11 @@ def _run_test_file(
 
     # The first renderer in a fresh container compiles shaders (~600 s).
     # Give it extra time so that doesn't look like a test timeout.
-    is_cold_cache_test = context.renderer_cold
-    if is_cold_cache_test:
+    if context.renderer_cold:
         timeout += COLD_CACHE_BUFFER
         logger.info(f"⏱️  Adding {COLD_CACHE_BUFFER}s cold-cache buffer (timeout now {timeout}s)")
 
-    startup_deadline = _resolve_startup_deadline(file_name, timeout, is_cold_cache_test)
+    startup_deadline = _resolve_startup_deadline(file_name, timeout, context.renderer_cold)
 
     capture = _CaptureOptions(
         echo=echo,

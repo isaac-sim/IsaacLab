@@ -60,24 +60,21 @@ runs:
         restore-keys: ${{ steps.keys.outputs.ovrtx-collection }}-
 
     # The native cache is shared within the job. Keep it outside the driver
-    # snapshot copied by every renderer process. Never restore process locks.
+    # snapshot copied by every renderer process. Save only the index, LRU and data
+    # files. Archiving their parent also captures per-process lock directories.
     - name: Restore OVRTX derived data
       if: inputs.phase == 'restore' && runner.os == 'Linux' && inputs.ovrtx == 'restore'
       uses: actions/cache/restore@v4
       with:
         key: derived-${{ steps.keys.outputs.ovrtx-collection }}
-        path: |
-          ${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache
-          !${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache/app_instance_lock*
+        path: ${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache/*cache*
 
     - name: Seed OVRTX derived data
       if: inputs.phase == 'restore' && runner.os == 'Linux' && inputs.ovrtx == 'save'
       uses: actions/cache@v4
       with:
         key: derived-${{ steps.keys.outputs.ovrtx-collection }}
-        path: |
-          ${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache
-          !${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache/app_instance_lock*
+        path: ${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache/*cache*
 
     - name: Inspect GPU caches
       id: inventory
