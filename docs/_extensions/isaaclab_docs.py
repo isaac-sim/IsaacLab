@@ -31,7 +31,20 @@ _UPSTREAM_SOURCE_REF_PATTERN = re.compile(r"^(main|develop|release/.*|v[1-9]\d*\
 
 
 class IsaacLabHTMLBuilder(StandaloneHTMLBuilder):
-    """Reuse static images instead of shipping another copy under ``_images``."""
+    """Build page navigation and static assets without duplicating their contents."""
+
+    def _get_local_toctree(self, docname, **kwargs):
+        # Sphinx copies every API member of every page before discarding them for a titles-only sidebar.
+        # Limit leaf pages to their title here, leaving each page's own contents and nested menus intact.
+        metadata = self.env.metadata
+        if kwargs.get("titles_only"):
+            self.env.metadata = {
+                name: metadata[name] if name in self.env.toctree_includes else {"tocdepth": 1} for name in self.env.tocs
+            }
+        try:
+            return super()._get_local_toctree(docname, **kwargs)
+        finally:
+            self.env.metadata = metadata
 
     def post_process_images(self, doctree: nodes.Node) -> None:
         original_images = {}
