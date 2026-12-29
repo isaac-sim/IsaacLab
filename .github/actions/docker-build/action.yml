@@ -28,19 +28,6 @@ inputs:
     description: 'Target platform for `docker buildx build --platform`.'
     default: 'linux/amd64'
     required: false
-  cache-from:
-    description: >
-      Optional value for `docker buildx build --cache-from`. Typically a
-      `type=registry,ref=<image>` for cross-host layer cache. Leave empty for
-      pure local-only builds.
-    default: ''
-    required: false
-  cache-to:
-    description: >
-      Optional value for `docker buildx build --cache-to`. Pairs with
-      `cache-from` for registry-backed layer cache writes.
-    default: ''
-    required: false
   deps-hash:
     description: >
       Pre-computed deps-hash to use for the local deps-tag check. When empty,
@@ -61,43 +48,10 @@ runs:
   using: composite
   steps:
 
-    ##### 1: Setup docker config + login to nvcr.io (optional) #####
-
     - name: Setup docker config and login to nvcr.io
       uses: ./.github/actions/_lib/setup-docker-config
       with:
         base-image-ref: ${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}
-
-    ##### 2: Host disk snapshot (pre) #####
-
-    - name: Host disk snapshot (pre)
-      shell: bash
-      run: |
-        set +e
-        docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo "/var/lib/docker")
-        deps_count=$(docker images --filter 'reference=isaac-lab*:deps-*' -q 2>/dev/null | wc -l)
-        commit_count=$(docker images --filter 'reference=isaac-lab*' -q 2>/dev/null | wc -l)
-        {
-          echo "## Disk snapshot (pre)"
-          echo '```'
-          echo "Filesystem:"
-          df -h / "${docker_root}" 2>/dev/null | sort -u
-          echo
-          echo "docker system df:"
-          docker system df
-          echo
-          echo "Tag counts:"
-          echo "  isaac-lab* (commit + deps tags): ${commit_count}"
-          echo "  isaac-lab*:deps-* (deps cache) :  ${deps_count}"
-          echo
-          echo "Deps tags (newest first):"
-          docker images --filter 'reference=isaac-lab*:deps-*' \
-            --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}' 2>/dev/null \
-            | head -20
-          echo '```'
-        } | tee -a "$GITHUB_STEP_SUMMARY"
-
-    ##### 3: Local exact-tag short-circuit #####
 
     - name: Check image locally
       id: local
@@ -110,8 +64,6 @@ runs:
           echo "🔵 Image not present locally, will check deps-cache / build"
         fi
 
-    ##### 4: Local deps-tag short-circuit #####
-
     - name: Compute deps hash
       id: deps-hash
       if: steps.local.outputs.hit != 'true' && inputs.deps-hash == ''
@@ -122,92 +74,35 @@ runs:
         isaacsim-version: ${{ inputs.isaacsim-version }}
         platform: ${{ inputs.platform }}
 
-    - name: Check deps-tag locally
-      id: local-deps
+    - name: Build the CI image on a local dependency cache miss
       if: steps.local.outputs.hit != 'true'
       shell: bash
-      run: |
-        DEPS_HASH="${{ inputs.deps-hash || steps.deps-hash.outputs.hash }}"
-        LOCAL_DEPS_TAG="$(echo "${{ inputs.image-tag }}" | cut -d: -f1):deps-${DEPS_HASH}"
-
-        echo "🔵 Local deps tag: ${LOCAL_DEPS_TAG}"
-        echo "LOCAL_DEPS_TAG=${LOCAL_DEPS_TAG}" >> "$GITHUB_ENV"
-
-        if docker image inspect "${LOCAL_DEPS_TAG}" >/dev/null 2>&1; then
-          echo "🟢 Local deps-cache HIT! Retagging as ${{ inputs.image-tag }}"
-          docker tag "${LOCAL_DEPS_TAG}" "${{ inputs.image-tag }}"
-          echo "hit=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "🟠 Local deps-cache MISS (will build then tag for future hits)"
-        fi
-
-    ##### 5: Full build #####
-
-    - name: Build image
-      id: build
-      if: >
-        steps.local.outputs.hit != 'true' &&
-        steps.local-deps.outputs.hit != 'true'
-      shell: bash
-      run: |
-        BUILD_ARGS=(
-          --progress=plain
-          --platform "${{ inputs.platform }}"
-          -f "${{ inputs.dockerfile-path }}"
-          --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}"
-          -t "${{ inputs.image-tag }}"
-        )
-        if [ -n "${{ inputs.cache-from }}" ]; then
-          BUILD_ARGS+=( --cache-from "${{ inputs.cache-from }}" )
-        fi
-        if [ -n "${{ inputs.cache-to }}" ]; then
-          BUILD_ARGS+=( --cache-to "${{ inputs.cache-to }}" )
-        fi
-
-        # Registry cache export needs a docker-container builder, whose image must
-        # then be exported and loaded into the daemon. Callers without a registry
-        # cache (ARM, which has no ECR) build in the daemon itself instead, so the
-        # image, layer cache and uv cache mount stay on the runner. A containerd
-        # image store still compresses new layers; zstd level 1 is several times
-        # faster than the default gzip for the multi-GB venv layer.
-        if [ -n "${{ inputs.cache-from }}${{ inputs.cache-to }}" ]; then
-          BUILDER_NAME="docker-build-${{ github.run_id }}-${{ github.job }}"
-          docker buildx create --driver docker-container --name "${BUILDER_NAME}" \
-            || true
-          trap 'docker buildx rm "${BUILDER_NAME}" || true' EXIT
-          BUILD_ARGS+=( --builder "${BUILDER_NAME}" --load )
-        else
-          BUILD_ARGS+=(
-            --builder default
-            --provenance=false
-            --output "type=image,name=${{ inputs.image-tag }},compression=zstd,compression-level=1"
-          )
-        fi
-
-        echo "🔵 Building ${{ inputs.image-tag }}..."
-        docker buildx build "${BUILD_ARGS[@]}" "${{ inputs.context-path }}"
-        echo "was-built=true" >> "$GITHUB_OUTPUT"
-
-    ##### 6: Layer the CI pytest harness onto the built image #####
-
-    # Kept out of the tracked Dockerfiles, which build local dev containers and
-    # ship via publish-images.yaml. Only on a real build; cache hits have it.
-
-    - name: Layer CI test dependencies
-      if: steps.build.outputs.was-built == 'true'
-      shell: bash
+      env:
+        IMAGE: ${{ inputs.image-tag }}
+        DEPS_HASH: ${{ inputs.deps-hash || steps.deps-hash.outputs.hash }}
       run: |
         set -euo pipefail
-        # Install as root, then restore the image's default user. Disable the
-        # build-time cache so it cannot leave root-owned files in the runtime
-        # user's uv cache when both users share HOME.
-        image_user="$(docker image inspect --format '{{.Config.User}}' "${{ inputs.image-tag }}")"
-        # Dockerfile on stdin (no context to stage). Quoted heredoc so the
-        # shell leaves ISAACLAB_PATH and IMAGE_USER for Docker to expand; the
-        # image tag is an action input, substituted before bash ever runs.
+        deps_tag="${IMAGE%:*}:deps-${DEPS_HASH}"
+        if docker image inspect "$deps_tag" >/dev/null 2>&1; then
+          docker tag "$deps_tag" "$IMAGE"
+          exit 0
+        fi
+
+        df -h / "$(docker info --format '{{.DockerRootDir}}')" || true
+        # Build in the runner's image store. ECR caches the finished dependency image.
+        # Fast compression matters for the multi-GB CUDA and PyTorch layers.
+        docker buildx build --builder default --progress=plain --provenance=false \
+          --platform "${{ inputs.platform }}" -f "${{ inputs.dockerfile-path }}" \
+          --build-arg "BASE_IMAGE_ARG=${{ inputs.isaacsim-base-image }}:${{ inputs.isaacsim-version }}" \
+          --output "type=image,name=$IMAGE,compression=zstd,compression-level=1" \
+          "${{ inputs.context-path }}"
+
+        # Keep the test harness out of release images. Install without creating
+        # root-owned uv cache files, then restore the runtime user.
+        image_user="$(docker image inspect --format '{{.Config.User}}' "$IMAGE")"
         docker build --platform "${{ inputs.platform }}" \
           --build-arg "IMAGE_USER=${image_user:-root}" \
-          -t "${{ inputs.image-tag }}" - <<'DOCKERFILE'
+          -t "$IMAGE" -t "$deps_tag" - <<'DOCKERFILE'
         FROM ${{ inputs.image-tag }}
         ARG IMAGE_USER
         USER root
@@ -215,24 +110,6 @@ runs:
               pytest pytest-mock junitparser flaky "coverage>=7.6.1"
         USER ${IMAGE_USER}
         DOCKERFILE
-
-    ##### 7: Tag built image with local deps-tag #####
-
-    # Runs only when a real build happened (not on cache hits). Populates the
-    # deps-tag so the next build with identical deps short-circuits at step 4.
-
-    - name: Tag built image with local deps-tag
-      if: steps.build.outputs.was-built == 'true'
-      shell: bash
-      run: |
-        if [ -n "${LOCAL_DEPS_TAG:-}" ]; then
-          docker tag "${{ inputs.image-tag }}" "${LOCAL_DEPS_TAG}"
-          echo "🟢 Tagged local deps-cache: ${LOCAL_DEPS_TAG}"
-        else
-          echo "🟠 LOCAL_DEPS_TAG not set, skipping local deps-cache tag"
-        fi
-
-    ##### 8: Evict stale local deps-cache tags (>14d) — opt-in #####
 
     - name: Evict stale local deps-cache tags (>14d)
       if: always() && inputs.evict-stale-cache == 'true'
@@ -255,30 +132,16 @@ runs:
           --format '{{.CreatedAt}}|{{.Repository}}:{{.Tag}}' 2>/dev/null)
         echo "🔵 Evicted ${evicted} deps tag(s) older than ${TTL_DAYS}d"
 
-    ##### 9: Host disk snapshot (post) #####
-
-    - name: Host disk snapshot (post)
+    - name: Report Docker storage
       if: always()
       shell: bash
       run: |
         set +e
-        docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo "/var/lib/docker")
-        deps_count=$(docker images --filter 'reference=isaac-lab*:deps-*' -q 2>/dev/null | wc -l)
-        commit_count=$(docker images --filter 'reference=isaac-lab*' -q 2>/dev/null | wc -l)
         {
-          echo "## Disk snapshot (post)"
+          echo "## Docker storage"
           echo '```'
-          echo "Filesystem:"
-          df -h / "${docker_root}" 2>/dev/null | sort -u
-          echo
-          echo "docker system df:"
+          df -h / "$(docker info --format '{{.DockerRootDir}}')" | sort -u
           docker system df
-          echo
-          echo "Tag counts:"
-          echo "  isaac-lab* (commit + deps tags): ${commit_count}"
-          echo "  isaac-lab*:deps-* (deps cache) :  ${deps_count}"
-          echo
-          echo "Deps tags (newest first):"
           docker images --filter 'reference=isaac-lab*:deps-*' \
             --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}' 2>/dev/null \
             | head -20

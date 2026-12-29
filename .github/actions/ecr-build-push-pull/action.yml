@@ -5,9 +5,7 @@
 
 name: 'ECR Build-Push-Pull'
 description: >
-  Builds a Docker image and pushes it to ECR, using ECR as the layer cache.
-  If the image already exists in ECR (same tag), pulls it instead of building.
-  Drop-in replacement for docker-build/action.yml with ECR-backed caching.
+  Reuse a commit or dependency image from ECR. Build and publish both tags on a miss.
 
 inputs:
   image-tag:
@@ -41,10 +39,6 @@ inputs:
       4. If still empty, ECR cache is skipped and the image is built locally.
     required: false
     default: ''
-  cache-tag:
-    description: Tag used for the ECR layer cache image (e.g. "cache-base", "cache-curobo").
-    required: false
-    default: 'cache-base-ubuntu'
   pull-on-deps-hit:
     description: >
       Pull the image locally after a deps-cache hit. Needed by jobs that run
@@ -145,10 +139,8 @@ runs:
 
         ECR_TAG=$(echo "${{ inputs.image-tag }}" | tr ':/' '--')
         ECR_IMAGE="${ECR_URL}:${ECR_TAG}"
-        CACHE_IMAGE="${ECR_URL}:${{ inputs.cache-tag }}"
 
-        echo "ECR_IMAGE=${ECR_IMAGE}"     >> "$GITHUB_ENV"
-        echo "CACHE_IMAGE=${CACHE_IMAGE}" >> "$GITHUB_ENV"
+        echo "ECR_IMAGE=${ECR_IMAGE}" >> "$GITHUB_ENV"
 
         echo "🔵 Logging into ECR registry..."
         aws ecr get-login-password --region "${AWS_REGION}" | \
@@ -195,9 +187,6 @@ runs:
     # deps-<hash> ECR tag. If the image exists in ECR, the build job succeeds
     # immediately and test jobs pull the deps image with a source volume mount.
 
-    # Edit DEPS_FILES or DEPS_MANIFEST_PATTERN when install
-    # inputs change (new packages, new manifests, etc.).
-
     - name: Compute deps hash
       id: deps-hash
       if: steps.resolve-ecr.outputs.available == 'true' && steps.pull-exact.outputs.hit != 'true'
@@ -235,11 +224,6 @@ runs:
 
     ##### 6: Full build (delegated to docker-build) #####
 
-    # Runs when neither the exact image nor the deps cache was available.
-    # docker-build does the actual buildx invocation; we pass ECR layer-cache
-    # refs and the ECR-prefixed tag so the push steps below have something to
-    # push.
-
     - name: Full build
       if: steps.pull-exact.outputs.hit != 'true' && steps.deps-cache.outputs.deps-cache-hit != 'true'
       uses: ./.github/actions/docker-build
@@ -249,8 +233,6 @@ runs:
         isaacsim-version: ${{ inputs.isaacsim-version }}
         dockerfile-path: ${{ inputs.dockerfile-path }}
         platform: ${{ inputs.platform }}
-        cache-from: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0}', env.CACHE_IMAGE) || '' }}
-        cache-to: ${{ steps.resolve-ecr.outputs.available == 'true' && format('type=registry,ref={0},mode=max', env.CACHE_IMAGE) || '' }}
         deps-hash: ${{ steps.deps-hash.outputs.hash }}
 
     - name: Tag built image with ECR-prefixed name

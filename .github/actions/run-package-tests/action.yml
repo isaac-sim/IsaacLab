@@ -27,10 +27,6 @@ inputs:
     description: 'Path to Dockerfile'
     default: 'docker/Dockerfile.base'
     required: false
-  cache-tag:
-    description: 'ECR cache tag'
-    default: 'cache-base-ubuntu'
-    required: false
   ci-marker:
     description: 'Optional pytest -m marker expression applied to every test file (e.g. arm_ci)'
     default: ''
@@ -197,7 +193,6 @@ runs:
         isaacsim-base-image: ${{ inputs.isaacsim-base-image }}
         isaacsim-version: ${{ inputs.isaacsim-version }}
         dockerfile-path: ${{ inputs.dockerfile-path }}
-        cache-tag: ${{ inputs.cache-tag }}
         platform: ${{ inputs.platform }}
 
     - name: Report pull duration
