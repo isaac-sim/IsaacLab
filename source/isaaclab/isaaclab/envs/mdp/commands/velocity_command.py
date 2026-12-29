@@ -124,6 +124,33 @@ class UniformVelocityCommand(CommandTerm):
         return self.vel_command_b
 
     """
+    Operations.
+    """
+
+    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        """Refresh the command from the current robot state without advancing time."""
+        if env_ids is None or env_ids == slice(None):
+            self._update_command()
+            return
+        velocity = self.vel_command_b[env_ids].clone()
+        if self.cfg.heading_command:
+            heading_error = math_utils.wrap_to_pi(
+                self.heading_target[env_ids] - self.robot.data.heading_w.torch[env_ids]
+            )
+            heading_ang_vel = torch.clip(
+                self.cfg.heading_control_stiffness * heading_error,
+                min=self.cfg.ranges.ang_vel_z[0],
+                max=self.cfg.ranges.ang_vel_z[1],
+            )
+            velocity[:, 2] = torch.where(self.is_heading_env[env_ids], heading_ang_vel, velocity[:, 2])
+        velocity[self.is_standing_env[env_ids]] = 0.0
+        self.vel_command_b[env_ids] = velocity
+
+    def preview_refresh(self) -> AbstractContextManager[None]:
+        """Temporarily refresh the command for an observation."""
+        return self._preview_buffers((self.vel_command_b,))
+
+    """
     Implementation specific functions.
     """
 
@@ -179,14 +206,6 @@ class UniformVelocityCommand(CommandTerm):
             self.is_heading_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_heading_envs
         # update standing envs
         self.is_standing_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_standing_envs
-
-    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
-        """Refresh the command from the current robot state without advancing time."""
-        self._refresh_buffers((self.vel_command_b,), env_ids)
-
-    def preview_refresh(self) -> AbstractContextManager[None]:
-        """Temporarily refresh the command for an observation."""
-        return self._preview_buffers((self.vel_command_b,))
 
     def _update_command(self):
         """Post-processes the velocity command.
@@ -311,6 +330,18 @@ class NormalVelocityCommand(UniformVelocityCommand):
         msg += f"\tResampling time range: {self.cfg.resampling_time_range}\n"
         msg += f"\tStanding probability: {self.cfg.rel_standing_envs}"
         return msg
+
+    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
+        """Refresh the selected velocity commands without advancing time."""
+        if env_ids is None or env_ids == slice(None):
+            self._update_command()
+            return
+        velocity = self.vel_command_b[env_ids].clone()
+        velocity[self.is_standing_env[env_ids]] = 0.0
+        velocity[self.is_zero_vel_x_env[env_ids], 0] = 0.0
+        velocity[self.is_zero_vel_y_env[env_ids], 1] = 0.0
+        velocity[self.is_zero_vel_yaw_env[env_ids], 2] = 0.0
+        self.vel_command_b[env_ids] = velocity
 
     def _resample_command(self, env_ids):
         # sample velocity commands
