@@ -82,6 +82,8 @@ def contrib_environment_params() -> list:
         if (skip_reason := _skip_reason(task_name)) is not None:
             marks = (*marks, pytest.mark.skip(reason=skip_reason))
         params.append(pytest.param(task_name, id=task_name, marks=marks))
+    # Start the 800-prop tabletop scene while the other workers drain the shorter smoke tests.
+    params.sort(key=lambda param: param.id != "IsaacContrib-TableTop-PickPlace-Franka")
     return params
 
 
