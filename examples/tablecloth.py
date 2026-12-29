@@ -42,7 +42,6 @@ parser.add_argument(
     help="Frame limit; zero completes all pulls and a final hold, negative runs forever.",
 )
 add_launcher_args(parser)
-parser.set_defaults(visualizer=["newton"])
 args_cli = parser.parse_args()
 if args_cli.device == "cpu":
     parser.error("This graph-captured example requires a CUDA device.")
@@ -569,7 +568,7 @@ TABLECLOTH_ASSETS = {
         spawn=sim_utils.MeshRectangleCfg(
             # A 4 cm free hem settles before the scripted hands approach.
             size=(0.46, TABLE_SIZE[1]),
-            # 289 particles per cloth; render subdivision smooths the coarse surface in Kit.
+            # 289 particles per cloth; render subdivision smooths the coarse surface.
             edge_refinement=16,
             deformable_props=NewtonDeformableBodyPropertiesCfg(),
             visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.76, 0.05, 0.05)),
@@ -1319,7 +1318,6 @@ def main() -> None:
     )
     viewer_scene_cfg = InteractiveSceneCfg(num_envs=len(speeds), env_spacing=1.5)
     with launch_simulation(cfg={"sim": sim_cfg, "scene": viewer_scene_cfg}, launcher_args=args_cli):
-        # Kit must select its OpenUSD runtime before importing native scene and Newton code.
         from isaaclab_newton.cloner import newton_builder_world_hook  # noqa: PLC0415
 
         from pxr import UsdGeom  # noqa: PLC0415

@@ -16,7 +16,7 @@ against its top face and lifts it, and opening the gripper releases it onto the 
 
    uv run python scripts/tutorials/01_assets/run_conveyor_suction.py --device cuda:0 --viz newton
 
-Use ``--viz none`` to run the same sequence without a window.
+Omit ``--viz newton`` to run the same sequence without a window.
 
 Create the scene and conveyor before resetting the simulation. Name the belt's collision
 surface and the parcel body in the controller configuration. The belt and parcel use low

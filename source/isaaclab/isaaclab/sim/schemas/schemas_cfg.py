@@ -923,29 +923,18 @@ class MeshCollisionBaseCfg:
         Returns the legacy-mapped string value derived from the class-level
         ``_usd_applied_schema`` metadata and emits a ``DeprecationWarning``.
         """
+        if name not in ("usd_api", "physx_api"):
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        warnings.warn(
+            f"'{name}' attribute is deprecated and will be removed in 3.2. Use class-level"
+            " metadata via getattr(cfg, '_usd_applied_schema').",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        schema = type(self)._usd_applied_schema
         if name == "usd_api":
-            warnings.warn(
-                "'usd_api' attribute is deprecated and will be removed in 3.2. Use class-level"
-                " metadata via getattr(cfg, '_usd_applied_schema').",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            schema = self.__dict__.get("_usd_applied_schema", None)
-            # Every PhysX cooking subclass legacy-mapped to ``"MeshCollisionAPI"``; the base
-            # class also wrote that token. Return ``None`` only when no schema is declared.
             return "MeshCollisionAPI" if schema is not None else None
-        if name == "physx_api":
-            warnings.warn(
-                "'physx_api' attribute is deprecated and will be removed in 3.2. Use class-level"
-                " metadata via getattr(cfg, '_usd_applied_schema').",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            schema = self.__dict__.get("_usd_applied_schema", None)
-            if schema and schema.startswith("Physx"):
-                return schema
-            return None
-        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        return schema if schema and schema.startswith("Physx") else None
 
 
 @deprecated_schema_cfg('[UsdPhysicsMeshCollisionCfg(mesh_approximation_name="boundingCube")]')

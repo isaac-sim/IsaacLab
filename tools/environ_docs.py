@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import copy
 import itertools
 import json
 import multiprocessing
@@ -31,11 +30,11 @@ import gymnasium as gym
 import tomllib
 from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
+from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
 from isaaclab.app import validate_launch
 from isaaclab.utils import validate
-from isaaclab.visualizers.visualizer_cfg import VISUALIZER_ALIASES, VISUALIZER_TYPES
+from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
 from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_task
@@ -574,16 +573,15 @@ def _task_sort_key(row) -> tuple:
 
 
 def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[str]) -> tuple[str, ...]:
-    """Return installation extras for the runtime configs returned by :func:`~isaaclab.app.validate_launch`."""
+    """Collect installation extras from active backends."""
     extras = set(TASK_REQUIRED_EXTRAS.get(task_name, ()))
     for node in configs:
-        for config_type, extra in (
-            (OvPhysxCfg, "ovphysx"),
-            (OVRTXRendererCfg, "ovrtx"),
-            (NewtonOptixRendererCfg, "optix"),
-        ):
-            if isinstance(node, config_type):
-                extras.add(extra)
+        if isinstance(node, OvPhysxCfg):
+            extras.add("ovphysx")
+        if isinstance(node, NewtonOptixRendererCfg):
+            extras.add("optix")
+        if isinstance(node, OVRTXBaseRendererCfg):
+            extras.add("ovrtx")
         if (visualizer_type := getattr(node, "visualizer_type", None)) in optional_extras:
             extras.add(visualizer_type)
     return tuple(sorted(extras))
@@ -599,13 +597,14 @@ def _task_run_extras(
     try:
         cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
         validate(cfg)
-        extras = _launch_extras(task_name, validate_launch(copy.deepcopy(cfg)), optional_extras)
+        launch = validate_launch(cfg, {"visualizer": []})
+        extras = _launch_extras(task_name, launch, optional_extras)
     except ValueError:
         return None
     visualizers = {}
     for name in visualizer_names:
         try:
-            launch = validate_launch(copy.deepcopy(cfg), {"visualizer": name})
+            launch = validate_launch(cfg, {"visualizer": name})
         except ValueError:
             continue
         visualizers[name] = _launch_extras(task_name, launch, optional_extras)
@@ -652,11 +651,8 @@ def collect_environment_doc_rows(
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
-            visualizer_names = tuple(
-                name
-                for name in sorted(preset_map.get(PresetTarget.VISUALIZER, []))
-                if (name in VISUALIZER_TYPES or name == "none") and name not in VISUALIZER_ALIASES
-            )
+            viewers = preset_map.get(PresetTarget.VISUALIZER, ())
+            visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
             combinations = list(itertools.product(*([None, *names] for names in options)))
             checked_runs = pool.map(
                 partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),

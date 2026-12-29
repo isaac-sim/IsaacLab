@@ -1592,8 +1592,6 @@ def _collect_test_files(
     filter_pattern,
     exclude_pattern,
     include_files,
-    quarantined_only,
-    curobo_only,
 ):
     """Collect test files from source directories, applying all active filters."""
     include_patterns = [pattern.strip() for pattern in filter_pattern.split(",") if pattern.strip()]
@@ -1614,20 +1612,12 @@ def _collect_test_files(
                 if not (file.startswith("test_") and file.endswith(".py")):
                     continue
 
-                # Mode-exclusive filters (each bypasses TESTS_TO_SKIP)
-                if quarantined_only:
-                    if file not in test_settings.QUARANTINED_TESTS:
-                        continue
-                elif curobo_only:
-                    if file not in test_settings.CUROBO_TESTS:
-                        continue
-                else:
-                    # An explicit include_files entry overrides TESTS_TO_SKIP, allowing
-                    # dedicated jobs (e.g. test-environments-training) to run tests that
-                    # are otherwise excluded from general CI runs.
-                    if file in test_settings.TESTS_TO_SKIP and file not in include_files:
-                        logger.debug(f"Skipping {file} as it's in the skip list")
-                        continue
+                # An explicit include_files entry overrides TESTS_TO_SKIP, allowing
+                # dedicated jobs (e.g. test-environments-training) to run tests that
+                # are otherwise excluded from general CI runs.
+                if file in test_settings.TESTS_TO_SKIP and file not in include_files:
+                    logger.debug(f"Skipping {file} as it's in the skip list")
+                    continue
 
                 full_path = os.path.join(root, file)
 
@@ -1767,8 +1757,6 @@ def pytest_sessionstart(session):
     filter_pattern = os.environ.get("TEST_FILTER_PATTERN", "")
     exclude_pattern = os.environ.get("TEST_EXCLUDE_PATTERN", "")
     include_files_str = os.environ.get("TEST_INCLUDE_FILES", "")
-    quarantined_only = os.environ.get("TEST_QUARANTINED_ONLY", "false") == "true"
-    curobo_only = os.environ.get("TEST_CUROBO_ONLY", "false") == "true"
 
     isaacsim_ci = os.environ.get("ISAACSIM_CI_SHORT", "false") == "true"
 
@@ -1802,16 +1790,12 @@ def pytest_sessionstart(session):
     logger.debug(f"Exclude pattern: '{exclude_pattern}'")
     logger.debug(f"Include files: {include_files if include_files else 'none'}")
     logger.debug(f"Test node IDs: {sum(len(node_ids) for node_ids in test_node_ids_by_file.values())}")
-    logger.debug(f"Quarantined-only mode: {quarantined_only}")
-    logger.debug(f"Curobo-only mode: {curobo_only}")
     logger.debug(f"TEST_FILTER_PATTERN env var: '{os.environ.get('TEST_FILTER_PATTERN', 'NOT_SET')}'")
     logger.debug(f"TEST_EXCLUDE_PATTERN env var: '{os.environ.get('TEST_EXCLUDE_PATTERN', 'NOT_SET')}'")
     logger.debug(f"TEST_INCLUDE_FILES env var: '{os.environ.get('TEST_INCLUDE_FILES', 'NOT_SET')}'")
     logger.debug(f"TEST_NODE_IDS env var: '{'SET' if os.environ.get('TEST_NODE_IDS') else 'NOT_SET'}'")
     logger.debug(f"TEST_NODE_IDS_FILE env var: '{os.environ.get('TEST_NODE_IDS_FILE', 'NOT_SET')}'")
     logger.debug(f"TEST_NODE_IDS_KEY env var: '{os.environ.get('TEST_NODE_IDS_KEY', 'NOT_SET')}'")
-    logger.debug(f"TEST_QUARANTINED_ONLY env var: '{os.environ.get('TEST_QUARANTINED_ONLY', 'NOT_SET')}'")
-    logger.debug(f"TEST_CUROBO_ONLY env var: '{os.environ.get('TEST_CUROBO_ONLY', 'NOT_SET')}'")
     logger.debug("=" * 50)
 
     # Get all test files in the source directories
@@ -1820,8 +1804,6 @@ def pytest_sessionstart(session):
         filter_pattern,
         exclude_pattern,
         include_files,
-        quarantined_only,
-        curobo_only,
     )
 
     if isaacsim_ci:
@@ -1858,10 +1840,6 @@ def pytest_sessionstart(session):
             pytest.exit(f"Configured test node ID files were not collected: {missing_files}", returncode=1)
 
     if not test_files:
-        if quarantined_only:
-            logger.info("No quarantined tests configured — nothing to run.")
-            _write_empty_report()
-            pytest.exit("No quarantined tests configured", returncode=0)
         if filter_pattern:
             logger.info(f"No test files found matching filter pattern '{filter_pattern}' — nothing to run.")
             _write_empty_report()
