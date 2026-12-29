@@ -629,6 +629,7 @@ def _make_crash_pass_result(
     report_file,
     result,
     wall_time,
+    log_path,
     fallback_time_elapsed=0.0,
 ):
     """Persist and return the pass result for a run that produced no JUnit report.
@@ -637,6 +638,7 @@ def _make_crash_pass_result(
     falls back to the single-entry :func:`_create_error_report` only when the run died before
     journaling anything (a true startup hang, or an old image without the journaling conftest).
     """
+    details += ovrtx_log.format_log_section(log_path, pass_file_label)
     rebuilt = create_crash_report(journal_file, os.path.splitext(pass_file_label)[0], message, details)
     if rebuilt is None:
         report = _create_error_report(prefix, pass_file_label, message, details)
@@ -657,7 +659,7 @@ def _make_crash_pass_result(
     # offsets went with the process, and suppressed because a report matters more than an artifact.
     blamed = culprit.rpartition("::")[2] if culprit else pass_file_label
     with contextlib.suppress(OSError):
-        ovrtx_log.save_output(os.path.abspath(OVRTX_LOG_DIR), blamed)
+        ovrtx_log.save_output(log_path, os.path.abspath(OVRTX_LOG_DIR), blamed)
 
     report.write(report_file)
     return (
@@ -678,6 +680,7 @@ def _make_crash_pass_result(
 def _make_missing_report_result(
     *,
     journal_file,
+    log_path,
     prefix,
     pass_file_label,
     log_label,
@@ -715,8 +718,6 @@ def _make_missing_report_result(
     if stderr_data:
         details += "=== STDERR (last 2000 chars) ===\n"
         details += stderr_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-    # The process died before it could replay anything, so this tail is the only renderer output.
-    details += ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
 
     return _make_crash_pass_result(
         journal_file,
@@ -727,6 +728,7 @@ def _make_missing_report_result(
         report_file,
         "CRASHED",
         wall_time,
+        log_path,
     )
 
 
@@ -980,41 +982,6 @@ class _PassContext:
     capture: _CaptureOptions
 
 
-_RESULT_PRIORITY = {
-    "STARTUP_HANG": 5,
-    "CRASHED": 4,
-    "TIMEOUT": 3,
-    "FAILED": 2,
-    "passed (shutdown hanged)": 1,
-    "passed (module skipped)": 0,
-    "passed (no tests selected)": 0,
-    "passed": 0,
-}
-
-
-def _merge_pass_status(prev: dict | None, new: dict) -> dict:
-    """Merge per-pass status dicts into a single per-file entry.
-
-    Counters (``errors``, ``failures``, ``skipped``, ``tests``,
-    ``time_elapsed``, ``wall_time``) are summed. ``result`` becomes the more
-    severe of the two via :data:`_RESULT_PRIORITY`.
-    """
-    if prev is None:
-        return new
-    return {
-        "errors": prev["errors"] + new["errors"],
-        "failures": prev["failures"] + new["failures"],
-        "skipped": prev["skipped"] + new["skipped"],
-        "tests": prev["tests"] + new["tests"],
-        "time_elapsed": prev["time_elapsed"] + new["time_elapsed"],
-        "wall_time": prev["wall_time"] + new["wall_time"],
-        "cases": prev.get("cases", []) + new.get("cases", []),
-        "result": prev["result"]
-        if _RESULT_PRIORITY.get(prev["result"], 0) >= _RESULT_PRIORITY.get(new["result"], 0)
-        else new["result"],
-    }
-
-
 def _make_failed_pass_result(
     prefix: str,
     pass_file_label: str,
@@ -1058,7 +1025,7 @@ def _make_failed_pass_result(
 def _run_one_pass(
     ctx: _PassContext,
     k_expr: str | None,
-    suffix: str,
+    temp_dir: str,
 ) -> tuple[JUnitXml | None, dict, bool]:
     """Drive one pytest subprocess for ``ctx.test_file`` and return its results.
 
@@ -1066,8 +1033,7 @@ def _run_one_pass(
         ctx: Static per-file context (paths, timeouts, env).
         k_expr: Optional ``-k`` selector. ``None`` means no selector (default
             single-pass invocation).
-        suffix: Suffix appended to the JUnit report filename, e.g. ``"-cpu"``
-            or ``""`` for the unsplit default.
+        temp_dir: Private temporary directory for this file and its retries.
 
     Returns:
         A 3-tuple ``(xml_report, status_dict, was_failure)``:
@@ -1078,7 +1044,8 @@ def _run_one_pass(
             * ``was_failure``: whether the pass should add ``ctx.test_file`` to
               the ``failed_tests`` list.
     """
-    pass_file_label = f"{ctx.file_name}{suffix}"
+    pass_file_label = ctx.file_name
+    log_path = os.path.join(temp_dir, os.path.basename(ovrtx_log.LOG_PATH))
     # Slug the full test path (not just the basename) into the report filename so
     # two concurrent shards running same-basename files (e.g.
     # ``isaaclab_newton/.../test_articulation.py`` vs
@@ -1087,7 +1054,7 @@ def _run_one_pass(
     # shutdown_hang detections in sibling shards via the report-file existence check.
     # A Windows drive colon would name an alternate data stream instead of a file.
     report_slug = str(ctx.test_file).replace("/", "__").replace("\\", "__").replace(":", "")
-    report_file = f"tests/test-reports-{report_slug}{suffix}.xml"
+    report_file = f"tests/test-reports-{report_slug}.xml"
     # Crash-durable progress log. pytest writes its JUnit XML only at session end, so this is
     # the only record of what passed, failed, and was in flight when a run dies before that.
     #
@@ -1096,20 +1063,21 @@ def _run_one_pass(
     # that does the same) would otherwise send its verdicts to a journal under the temporary cwd
     # and, once teardown restored the cwd, resume writing to this one — so the rebuilt report
     # would show a test that ran and passed as never having been reached.
-    journal_file = os.path.abspath(f"tests/test-journal-{report_slug}{suffix}.jsonl")
+    journal_file = os.path.abspath(f"tests/test-journal-{report_slug}.jsonl")
     # pytest creates the report directory in ``pytest_sessionfinish``, which a crashed run never
     # reaches; without this the journal's first write fails and ``_journal_write`` swallows it.
     os.makedirs(os.path.dirname(journal_file), exist_ok=True)
     # Absolute for the same reason, and a file rather than the process's stderr because pytest captures
     # at the fd level: a dump written to fd 2 is discarded with the rest of the captured output when the
     # process is killed, which is the only case it is ever written in.
-    hang_dump_file = os.path.abspath(os.path.join(HANG_DUMP_DIR, f"test-hangdump-{report_slug}{suffix}.log"))
+    hang_dump_file = os.path.abspath(os.path.join(HANG_DUMP_DIR, f"test-hangdump-{report_slug}.log"))
     # The child opens this path directly, so the directory has to exist before it starts.
     os.makedirs(os.path.dirname(hang_dump_file), exist_ok=True)
     # Outside tests/, which CI uploads: it holds every passing test's output, and is removed once read.
-    captured_output_file = os.path.join(tempfile.gettempdir(), f"isaaclab-captured-output-{report_slug}{suffix}.log")
+    captured_output_file = os.path.join(tempfile.gettempdir(), f"isaaclab-captured-output-{report_slug}.log")
     pass_env = {
         **ctx.env,
+        "TMPDIR": temp_dir,
         JOURNAL_ENV_VAR: journal_file,
         hang_dump.DUMP_PATH_ENV_VAR: hang_dump_file,
         CAPTURED_OUTPUT_ENV_VAR: captured_output_file,
@@ -1152,7 +1120,7 @@ def _run_one_pass(
     while True:
         # Clear the renderer log too: read after the subprocess dies, it is the only renderer output a
         # crash, hang, or timeout reports, and a leftover would be attributed to the wrong run.
-        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, ovrtx_log.LOG_PATH):
+        for stale_file in (report_file, journal_file, hang_dump_file, captured_output_file, log_path):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(stale_file)
 
@@ -1178,7 +1146,7 @@ def _run_one_pass(
         if kill_reason == "startup_hang" and startup_hang_attempts < STARTUP_HANG_RETRIES:
             startup_hang_attempts += 1
             logger.warning(
-                f"⚠️  {ctx.test_file}{suffix}: startup hang detected after {ctx.startup_deadline}s"
+                f"⚠️  {ctx.test_file}: startup hang detected after {ctx.startup_deadline}s"
                 f" (attempt {startup_hang_attempts}/{STARTUP_HANG_RETRIES + 1}), retrying..."
             )
             if stderr_data:
@@ -1194,7 +1162,7 @@ def _run_one_pass(
         if kill_reason == "timeout" and not has_report and timeout_attempts < TIMEOUT_RETRIES:
             timeout_attempts += 1
             logger.warning(
-                f"⚠️  {ctx.test_file}{suffix}: timeout detected after {ctx.timeout}s"
+                f"⚠️  {ctx.test_file}: timeout detected after {ctx.timeout}s"
                 f" (attempt {timeout_attempts}/{TIMEOUT_RETRIES + 1}), retrying..."
             )
             if stdout_data:
@@ -1219,9 +1187,8 @@ def _run_one_pass(
 
     if kill_reason == "startup_hang":
         diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"⚠️  {ctx.test_file}{suffix}: startup hang after {STARTUP_HANG_RETRIES + 1} attempt(s)")
+        logger.warning(f"⚠️  {ctx.test_file}: startup hang after {STARTUP_HANG_RETRIES + 1} attempt(s)")
         logger.info(diag)
-        ovrtx_log_section = ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
 
         msg = f"Startup hang after {ctx.startup_deadline}s (retried {STARTUP_HANG_RETRIES} time(s))"
         details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
@@ -1231,7 +1198,6 @@ def _run_one_pass(
         if stdout_data:
             details += "=== STDOUT (last 2000 chars) ===\n"
             details += stdout_data.decode("utf-8", errors="replace")[-2000:] + "\n"
-        details += ovrtx_log_section
 
         return _make_crash_pass_result(
             journal_file,
@@ -1242,13 +1208,13 @@ def _run_one_pass(
             report_file,
             "STARTUP_HANG",
             wall_time,
+            log_path,
         )
 
     if kill_reason == "timeout" and not has_report:
         diag = _get_diagnostics(pre_kill_diag)
-        logger.warning(f"Test {ctx.test_file}{suffix} timed out after {wall_time:.1f} seconds...")
+        logger.warning(f"Test {ctx.test_file} timed out after {wall_time:.1f} seconds...")
         logger.info(diag)
-        ovrtx_log_section = ovrtx_log.format_log_section(ovrtx_log.LOG_PATH, pass_file_label)
 
         msg = f"Timeout after {wall_time:.1f} seconds (file budget {ctx.timeout}s; retried {timeout_attempts} time(s))"
         details = f"{msg}\n\n=== SYSTEM DIAGNOSTICS ===\n{diag}\n\n"
@@ -1258,7 +1224,6 @@ def _run_one_pass(
         if stderr_data:
             details += "=== STDERR (last 5000 chars) ===\n"
             details += stderr_data.decode("utf-8", errors="replace")[-5000:] + "\n"
-        details += ovrtx_log_section
 
         return _make_crash_pass_result(
             journal_file,
@@ -1269,15 +1234,17 @@ def _run_one_pass(
             report_file,
             "TIMEOUT",
             wall_time,
+            log_path,
             fallback_time_elapsed=ctx.timeout,
         )
 
     if not has_report:
         return _make_missing_report_result(
             journal_file=journal_file,
+            log_path=log_path,
             prefix="crash",
             pass_file_label=pass_file_label,
-            log_label=f"{ctx.test_file}{suffix}",
+            log_label=ctx.test_file,
             report_file=report_file,
             returncode=returncode,
             kill_reason=kill_reason,
@@ -1290,7 +1257,7 @@ def _run_one_pass(
     # -- Report file exists: parse actual test results -----------------
     if kill_reason in ("shutdown_hang", "timeout"):
         logger.warning(
-            f"⚠️  {ctx.test_file}{suffix}: shutdown hanged (killed after {wall_time:.0f}s, test had completed)"
+            f"⚠️  {ctx.test_file}: shutdown hanged (killed after {wall_time:.0f}s, test had completed)"
         )
 
     try:
@@ -1334,7 +1301,7 @@ def _run_one_pass(
     output_size = len(stdout_data) + len(stderr_data) + len(captured_data)
     if output_size > OUTPUT_BUDGET_BYTES:
         msg = _describe_output_flood(output_size, (stdout_data, stderr_data, captured_data))
-        logger.error(f"{ctx.test_file}{suffix}: {msg}")
+        logger.error(f"{ctx.test_file}: {msg}")
         if not has_test_failures:
             return _make_failed_pass_result(
                 "output_budget",
@@ -1355,7 +1322,7 @@ def _run_one_pass(
     expected_empty_selection = k_expr is not None or ctx.ci_marker or skipped > 0
     if no_tests_collected and expected_empty_selection:
         result = "passed (module skipped)" if skipped else "passed (no tests selected)"
-        logger.warning(f"⚠️  {ctx.test_file}{suffix}: no tests collected — {result}")
+        logger.warning(f"⚠️  {ctx.test_file}: no tests collected — {result}")
         return (
             report,
             {
@@ -1372,7 +1339,7 @@ def _run_one_pass(
 
     if returncode != 0 and not shutdown_hanged and not has_test_failures:
         msg = f"pytest exited with code {returncode} without reporting a test failure"
-        logger.error(f"{ctx.test_file}{suffix}: {msg}")
+        logger.error(f"{ctx.test_file}: {msg}")
         return _make_failed_pass_result(
             "pytest_exit",
             pass_file_label,
@@ -1412,28 +1379,16 @@ def _run_one_pass(
     )
 
 
-def _starts_renderer(test_content: str) -> bool:
-    """Return whether a test file's source starts a camera or RTX renderer.
-
-    The direct scene runner selects a renderer from its case matrix.
-    """
-    return (
-        "pytest.mark.rendering" in test_content
-        or "ovrtx" in test_content.lower()
-        or "from rendering_runner import" in test_content
-    )
-
-
 def _test_file_job(test_file: str, max_slots: int) -> TestFileJob:
-    """Describe a test file to the scheduler: how many slots it holds and whether it starts a renderer."""
-    try:
-        with open(test_file) as fh:
-            test_content = fh.read()
-    except OSError:
-        test_content = ""
+    """Reserve the shared shader cache for RTX tests. Newton Warp scenes can run alongside them."""
+    with open(test_file, encoding="utf-8") as source:
+        renders = any(
+            "pytest.mark.rendering" in line or "ovrtx" in line.lower()
+            for line in source if not line.lstrip().startswith("#")
+        )
     file_name = os.path.basename(test_file)
     slots = max_slots if file_name in test_settings.EXCLUSIVE_TESTS else _pytest_workers(file_name)
-    return TestFileJob(path=test_file, slots=slots, renders=_starts_renderer(test_content))
+    return TestFileJob(path=test_file, slots=slots, renders=renders)
 
 
 def _pytest_workers(file_name: str) -> int:
@@ -1443,9 +1398,9 @@ def _pytest_workers(file_name: str) -> int:
 
 @dataclass
 class _FileResult:
-    """Outcome of every pass of one test file."""
+    """Outcome of one test file."""
 
-    reports: list[JUnitXml]
+    report: JUnitXml | None
     status: dict
     failed: bool
 
@@ -1467,8 +1422,8 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
     if queue_path:
         jobs = (_test_file_job(test_file, max_slots) for test_file in _queued_files(queue_path))
     else:
-        # Wide files first: split ones are the long poles, and wide ones can only start once enough slots are free.
-        jobs = sorted((_test_file_job(test_file, max_slots) for test_file in test_files), key=lambda job: -job.slots)
+        # Start wide jobs and the serialized renderer queue early. Other files fill the remaining slots.
+        jobs = sorted((_test_file_job(test_file, max_slots) for test_file in test_files), key=lambda job: (-job.slots, not job.renders))
     if max_slots > 1:
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 
@@ -1498,7 +1453,7 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
 
     failed_tests = [test_file for test_file, result in results.items() if result.failed]
     test_status = {test_file: result.status for test_file, result in results.items()}
-    xml_reports = [report for result in results.values() for report in result.reports]
+    xml_reports = [result.report for result in results.values() if result.report is not None]
     return failed_tests, test_status, xml_reports
 
 
@@ -1513,7 +1468,7 @@ def _run_test_file(
     workers: int,
     echo: bool,
 ) -> _FileResult:
-    """Run every pass of one test file and merge their results."""
+    """Run one test file in its own process and temporary directory."""
     test_file = job.path
     logger.info(f"\n\n🚀 Running {test_file} independently...\n")
     file_name = os.path.basename(test_file)
@@ -1562,22 +1517,10 @@ def _run_test_file(
         ),
     )
 
-    passes = [("", None)]
-
-    reports = []
-    failed = False
-    merged_status: dict | None = None
-    for suffix, k_expr in passes:
-        if global_k_expr is not None:
-            k_expr = f"({k_expr}) and ({global_k_expr})" if k_expr else global_k_expr
-        report, status, was_failure = _run_one_pass(ctx, k_expr=k_expr, suffix=suffix)
-        if report is not None:
-            reports.append(report)
-        failed = failed or was_failure
-        merged_status = _merge_pass_status(merged_status, status)
-
-    assert merged_status is not None  # the pass list is never empty
-    return _FileResult(reports=reports, status=merged_status, failed=failed)
+    # Every pytest process clears its renderer log, even when the file never renders.
+    with tempfile.TemporaryDirectory() as temp_dir:
+        report, status, failed = _run_one_pass(ctx, k_expr=global_k_expr, temp_dir=temp_dir)
+    return _FileResult(report=report, status=status, failed=failed)
 
 
 def _resolve_startup_deadline(file_name: str, timeout: int, is_cold_cache_test: bool) -> int:

@@ -129,10 +129,11 @@ def _unused_dir(directory, stem):
     return candidate
 
 
-def save_output(directory, label, start=0):
+def save_output(log_path, directory, label, start=0):
     """Save what the renderer wrote under ``directory``, in a directory named after ``label``.
 
     Args:
+        log_path: Renderer log for this test process.
         directory: Where to save. Created if it does not exist yet.
         label: What the saved directory is named after, i.e. the test the output belongs to.
         start: Offset the saved log begins at, so that a per-test copy holds the range that test added
@@ -145,21 +146,21 @@ def save_output(directory, label, start=0):
         test that never builds a renderer, which writes no log at all, and one that runs after a test
         which did, since the log it finds already there is not its to save.
     """
-    size = log_size(LOG_PATH)
+    size = log_size(log_path)
     if size < start:
         start = 0
     if size <= start:
         return None
 
-    log_name = os.path.basename(LOG_PATH)
+    log_name = os.path.basename(log_path)
     destination = _unused_dir(directory, _slugify(label))
-    with open(LOG_PATH, "rb") as source, open(os.path.join(destination, log_name), "wb") as saved:
+    with open(log_path, "rb") as source, open(os.path.join(destination, log_name), "wb") as saved:
         source.seek(start)
         shutil.copyfileobj(source, saved)
 
     # The renderer writes more than its log -- a crash leaves a dump beside it -- so the rest of its
     # directory goes too, bar the subdirectories a shared temp directory collects from other processes.
-    for entry in os.scandir(os.path.dirname(LOG_PATH)):
+    for entry in os.scandir(os.path.dirname(log_path)):
         with contextlib.suppress(OSError):
             if entry.is_file() and entry.name != log_name:
                 shutil.copy(entry.path, destination)
@@ -199,7 +200,7 @@ def _echo_ovrtx_log(request):
     yield
     if directory := os.environ.get(LOG_DIR_ENV_VAR):
         with contextlib.suppress(OSError):
-            save_output(directory, label, start=start)
+            save_output(LOG_PATH, directory, label, start=start)
 
     if section := format_log_section(LOG_PATH, label, start=start):
         print(f"\n{section}", end="")

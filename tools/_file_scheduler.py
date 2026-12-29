@@ -6,7 +6,7 @@
 """Run test files concurrently within a fixed budget of slots.
 
 ``tools/conftest.py`` runs every test file in its own pytest process. Most of a process's life is spent
-starting up -- booting Kit, importing, collecting -- rather than testing, so running several files at once
+starting up -- importing and collecting tests -- rather than testing, so running several files at once
 overlaps that fixed cost instead of paying it file after file. Splitting one file across ``pytest-xdist``
 workers does the opposite for most files, since every worker pays the startup again; it only pays off for
 the few long files whose tests dwarf their startup, which is why a file may ask for several slots.
@@ -19,8 +19,7 @@ and guarantees:
   would otherwise wait forever behind a stream of narrow ones);
 * rendering jobs never overlap one another, though other jobs may overtake a rendering job waiting its turn.
   The first renderer in a fresh container compiles shaders into a cache the rest reuse, and several starting
-  at once each compile the same shaders; renderers also share one log file, so overlapping ones would
-  garble each other's diagnostics.
+  at once would compile the same shaders repeatedly.
 
 With ``max_slots <= 1`` jobs run one after the other on the calling thread, exactly as a plain loop would.
 """
