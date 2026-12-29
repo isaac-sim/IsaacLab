@@ -885,3 +885,23 @@ def test_a_reset_event_replaced_by_reset_to_states_under_its_name_builds_its_sta
 
         reset(mdps[1], updated_state, [True, True])
         assert joint_pos(scene).tolist() == [0.5, 0.5], backend
+
+
+def test_generator_rolls_reset_like_the_task_reset():
+    """Each roll runs the whole reset of the generator task, its random streams' restart included, then evaluates
+    it, so that its proposals are those of mdp2.reset and mdp2.evaluate with the same seed."""
+    from isaaclab_experimental.mdp2.mdp.reset_states import StateGenerator  # noqa: PLC0415
+
+    rolled, reference = Scene(num_worlds=8), Scene(num_worlds=8)
+    generator = StateGenerator(RESET_STATE_GENERATOR, rolled, DEVICE, seed=3, capture=False)
+    builder = mdp2.MDPBuilder(reference.schema)
+    builder.add_task(RESET_STATE_GENERATOR)
+    task_mdp = builder.finalize(device=DEVICE, backend="warp")
+    state = task_mdp.state(reference, seed=3)
+    mdp2.startup(task_mdp, state)
+    transition = task_mdp.transition()
+    for _ in range(3):
+        generator.roll()
+        reset(task_mdp, state, [True] * 8)
+        mdp2.evaluate(task_mdp, state, transition)
+        assert torch.equal(joint_pos(rolled), joint_pos(reference))

@@ -34,8 +34,9 @@ def compile_launches(mdp: MDP) -> Launches:
             Launch(lambda call: _apply_actions(mdp, call, mdp.plan.apply_actions, store=not mdp.plan.process_actions)),
         ),
         evaluate=(Launch(lambda call: _begin_evaluate(mdp, call)), *_launches(mdp, mdp.plan.evaluate, stepping=True)),
-        reset=(Launch(lambda call: _begin_reset(mdp, call)), *_launches(mdp, mdp.plan.reset)),
+        reset=_launches(mdp, mdp.plan.reset),
         observe=(*_launches(mdp, mdp.plan.observe_new), *_launches(mdp, mdp.plan.observe, everywhere=True)),
+        begin_reset=(Launch(lambda call: _begin_reset(mdp, call)),),
     )
 
 

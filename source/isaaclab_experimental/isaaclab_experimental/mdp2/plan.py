@@ -518,5 +518,8 @@ class Launches:
     process_actions: tuple[Callable[[Call], None], ...]
     apply_actions: tuple[Callable[[Call], None], ...]
     evaluate: tuple[Callable[[Call], None], ...]
-    reset: tuple[Callable[[Call], None], ...]
+    reset: tuple[Callable[[Call], None], ...]  # After begin_reset: reset events, commands, and term state
     observe: tuple[Callable[[Call], None], ...]
+    # Restart and advance the masked worlds' random streams, and clear their episode lengths and last actions: the
+    # first part of a reset, after which scene_keys holds the keys of the episodes they start
+    begin_reset: tuple[Callable[[Call], None], ...] = ()
