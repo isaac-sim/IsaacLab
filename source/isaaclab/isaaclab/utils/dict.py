@@ -101,48 +101,53 @@ def update_class_from_dict(obj, data: dict[str, Any], _ns: str = "") -> None:
             or an enum value is invalid.
         KeyError: When dictionary has a key that does not exist in the default config type.
     """
+    mapping = isinstance(obj, dict)
     for key, value in data.items():
         path = f"{_ns}/{key}"
-        present = key in obj if isinstance(obj, dict) else isinstance(key, str) and hasattr(obj, key)
+        present = key in obj if mapping else isinstance(key, str) and hasattr(obj, key)
         if not present:
             raise KeyError(f"[Config]: Key not found under namespace: {path}.")
-        current = obj[key] if isinstance(obj, dict) else getattr(obj, key)
+        current = obj[key] if mapping else getattr(obj, key)
         updated = _update_member(current, value, path)
         if updated is current:
             continue
-        if isinstance(obj, dict):
+        if mapping:
             obj[key] = updated
         else:
             setattr(obj, key, updated)
 
 
-def _contains_mapping(items: list | tuple) -> bool:
-    """A nested mapping needs an existing destination at every enclosing index."""
-    return any(isinstance(item, Mapping) or (_is_sequence(item) and _contains_mapping(item)) for item in items)
-
-
 def _update_member(current: Any, value: Any, path: str) -> Any:
-    """Apply the same conversion to a field, mapping entry or sequence element."""
+    """Merge mappings into their destinations and replace leaf values."""
     if type(value) in _PLAIN_VALUES and type(current) in _PLAIN_VALUES:
         return value
     if isinstance(value, Mapping):
-        return _update_mapping_member(current, value, path)
+        if current is None:
+            raise ValueError(f"[Config]: No destination for mapping at {path}.")
+        if "_type" in value and callable(current) and not hasattr(current, "__name__"):
+            if value["_type"] != callable_to_string(type(current)):
+                raise ValueError(f"[Config]: Incorrect _type at {path} for {type(current).__name__}.")
+            value = {k: v for k, v in value.items() if k != "_type"}
+        if dataclasses.is_dataclass(current) and not isinstance(current, type) and current.__dataclass_params__.frozen:
+            # Copy only the changed fields so a nested update cannot mutate the original.
+            fields = {f.name for f in dataclasses.fields(current) if f.init}
+            changes = copy.deepcopy({k: getattr(current, k) for k in value if k in fields})
+            update_class_from_dict(changes, value, path)
+            return dataclasses.replace(current, **changes)
+        update_class_from_dict(current, value, path)
+        return current
     if isinstance(value, Iterator):
         value = list(value)
     if _is_sequence(value):
-        # Mappings patch existing members. Flat sequences are replacement values and can change length.
         sequence = _is_sequence(current)
         aligned = sequence and len(current) == len(value)
-        if not aligned and _contains_mapping(value):
-            raise ValueError(f"[Config]: Cannot merge sequence of length {len(value)} under namespace: {path}.")
-        if aligned and any(
-            isinstance(new, Mapping) or _is_sequence(new) or callable(old) for old, new in zip(current, value)
-        ):
-            items = [_update_member(old, new, f"{path}/{i}") for i, (old, new) in enumerate(zip(current, value))]
-            if isinstance(current, list):
+        if any(isinstance(v, Mapping) or _is_sequence(v) for v in value) or (aligned and any(map(callable, current))):
+            # Resized sequences can replace values, but have no corresponding objects to patch.
+            items = [_update_member(current[i] if aligned else None, v, f"{path}/{i}") for i, v in enumerate(value)]
+            if aligned and isinstance(current, list):
                 current[:] = items
                 return current
-            return tuple(items)
+            return tuple(items) if type(current) is tuple else type(value)(items)
         if sequence:
             enum_types = {type(item) for item in current if isinstance(item, Enum)}
             if len(enum_types) == 1:
@@ -341,23 +346,3 @@ def print_dict(val, nesting: int = -4, start: bool = True):
             print(callable_to_string(val))
         else:
             print(val)
-
-
-def _update_mapping_member(obj: Any, data: Mapping[str, Any], _ns: str) -> Any:
-    """Update a member from a mapping and return it; frozen dataclasses are rebuilt instead of mutated."""
-    # class_to_dict tags a callable instance with its type, which must still be the instance's.
-    if "_type" in data and callable(obj) and not hasattr(obj, "__name__"):
-        expected = callable_to_string(type(obj))
-        if data["_type"] != expected:
-            raise ValueError(
-                f"[Config]: Incorrect _type under namespace: {_ns}. Expected: {expected}, Received: {data['_type']}."
-            )
-        data = {name: item for name, item in data.items() if name != "_type"}
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type) and obj.__dataclass_params__.frozen:
-        members = {field.name: getattr(obj, field.name) for field in dataclasses.fields(obj) if field.init}
-        # the original may be shared, so update copies of the members being changed
-        members |= copy.deepcopy({name: member for name, member in members.items() if name in data})
-        update_class_from_dict(members, data, _ns=_ns)
-        return dataclasses.replace(obj, **members)
-    update_class_from_dict(obj, data, _ns=_ns)
-    return obj
