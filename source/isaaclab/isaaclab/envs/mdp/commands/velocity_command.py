@@ -104,7 +104,9 @@ class UniformVelocityCommand(CommandTerm):
         msg += f"\tStanding probability: {self.cfg.rel_standing_envs}"
         return msg
 
-    def _project(self) -> torch.Tensor:
+    @property
+    def command(self) -> torch.Tensor:
+        """Desired base velocity with the yaw rate evaluated at the current heading."""
         if not self.cfg.heading_command:
             return self.vel_command_b
         error = math_utils.wrap_to_pi(self.heading_target - self.robot.data.heading_w.torch)

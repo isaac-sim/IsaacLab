@@ -285,6 +285,9 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     obs, extras = env.reset()
     if env_kind == "manager":
         torch.testing.assert_close(obs["target"][:, 2], torch.ones(2))
+        # Changing the pose without stepping changes the heading error immediately.
+        poses.zero_()
+        torch.testing.assert_close(env.command_manager.get_command("velocity")[:, 2], torch.zeros(2))
     assert "write" not in calls
     for agent in agents:
         assert "final_obs" not in extras_of(agent)

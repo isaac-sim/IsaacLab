@@ -1,1 +1,2 @@
-* Fixed stale state-dependent commands in terminal observations and in observations returned by explicit resets.
+* Fixed stale 2D pose and heading commands after state changes. Observations, rewards and recorders now read
+  the same target relative to the robot's current pose. Save the value before stepping if you need it later.
