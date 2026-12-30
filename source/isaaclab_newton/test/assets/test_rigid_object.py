@@ -851,7 +851,7 @@ def test_body_link_pose_w_fresh_after_root_pose_write(scene: _Scene) -> None:
     cube_object = scene.cube
     num_cubes = cube_object.num_instances
 
-    # Step once so that _sim_timestamp > 0 and caches are primed.
+    # Step once to prime the caches.
     scene.step()
 
     for writer in ("link_pose_to_sim_index", "link_pose_to_sim_mask", "com_pose_to_sim_index", "com_pose_to_sim_mask"):
@@ -1016,8 +1016,9 @@ def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         gravity[..., 2] = -9.81
         torch.testing.assert_close(object_collection.data.body_com_acc_w.torch, gravity)
 
-        # An environment update may span multiple physics steps under Newton decimation.
-        scene.sim.step()
+        # Skipping an asset update must not average in the earlier zero-gravity step.
+        with world_gravity((0.0, 0.0, 0.0)):
+            scene.sim.step()
         scene.sim.step()
         object_collection.update(2 * scene.sim.cfg.dt)
         torch.testing.assert_close(object_collection.data.body_com_acc_w.torch, gravity)

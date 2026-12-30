@@ -51,6 +51,17 @@ SiteEntry = tuple[int, None] | tuple[None, list[list[int]]]
 """Resolved site: ``(global_shape_index, None)`` for a global site, or ``(None, per_world_indices)``."""
 
 
+@wp.kernel(enable_backward=False)
+def _body_acceleration(
+    start: wp.array(dtype=wp.spatial_vectorf),
+    end: wp.array(dtype=wp.spatial_vectorf),
+    dt: float,
+    acceleration: wp.array(dtype=wp.spatial_vectorf),
+):
+    body = wp.tid()
+    acceleration[body] = (end[body] - start[body]) / dt
+
+
 @cache
 def _make_flag_worlds_and_articulations(num_articulations: int, masked: bool) -> wp.Kernel:
     """Specialize the flag kernel for a view's articulation count and whether an articulation mask selects them."""
@@ -438,6 +449,16 @@ class NewtonBackend:
         """Warp determinism mode of the solver and collision pipeline."""
         self.state_1: State = self.model.state()
         """Next state written by the solver."""
+        self.start_body_qd = None
+        if self.state_0.body_count:
+            self.start_body_qd = wp.empty_like(self.state_0.body_qd)
+            # Use the same body layout as state_0 so asset views can bind the interval average directly.
+            self.model.add_attribute(
+                "body_com_acc_w",
+                wp.zeros_like(self.state_0.body_qd),
+                Model.AttributeFrequency.BODY,
+                namespace="isaaclab",
+            )
         self.control = self.model.control()
         """Joint targets and applied forces read by the solver."""
         self.solver: SolverBase | None = None
@@ -479,8 +500,6 @@ class NewtonBackend:
         """Whether the environment's actions and asset writes run as pre-actuator callbacks of every physics step."""
         self.lab_actuators_active = False
         """Whether any articulation requires Lab actuator computation outside each backend step."""
-        self.post_fk_callbacks: list[OwnedCallback] = []
-        """Run after authored state has been resolved and before the FK mask is cleared."""
         self.pre_actuator_callbacks: list[Callable[[], None]] = []
         """Run before the Newton actuators of every physics step."""
         self.post_actuator_callbacks: list[Callable[[], None]] = []
@@ -524,12 +543,12 @@ class NewtonBackend:
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
             self.local_wrenches = None
-            self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
+            self.start_body_qd = self.staged_body_f = None
+            self.capture = self.solver_observables = self.step_observables = None
             self.monitors = []
             self.post_solver_substep_callbacks = []
             self.graphs = {}
             self.contact_sensors, self.imu_sensors = {}, []
-            self.post_fk_callbacks.clear()
             self.pre_actuator_callbacks, self.post_actuator_callbacks = [], []
             self.state_force_callbacks, self.post_step_callbacks, self.solver_init_callbacks = [], [], []
             self.world_mask = self.fk_mask = self._non_finite_worlds = None
@@ -661,8 +680,6 @@ class NewtonBackend:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
         ops.reset(state, self.world_mask)
         ops.eval_fk(state, self.world_mask, self.fk_mask)
-        for callback in self.post_fk_callbacks:
-            callback()
         self.fk_mask.zero_()
         self.world_mask.zero_()
         self.kinematics_dirty = False
@@ -836,15 +853,14 @@ class NewtonBackend:
             else:
                 if self.device.is_capturing:
                     raise RuntimeError("Newton actuators that cannot be captured prevent recording the step.")
-                if not self.handles_actions:
-                    self._stage_body_forces()
+                self._begin_step()
                 for i in range(steps):
                     self._launch("before_actuators", self._before_actuators)
                     actuators.step(self.state_0, self.control, self.dt)
                     # Only the final physics step supplies forces read by the sensors.
                     observables = self.contact_observables if i == steps - 1 else None
                     self._launch(("after_actuators", observables is not None), self._after_actuators, observables)
-                self._launch("finish_step", self._finish_step)
+                self._launch(("finish_step", steps), self._finish_step, steps)
         # Graph replays skip the per-substep increments.
         self.timestamp += 1
 
@@ -965,8 +981,7 @@ class NewtonBackend:
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""
         actuators = self.actuators
-        if not self.handles_actions:
-            self._stage_body_forces()
+        self._begin_step()
         for i in range(steps):
             self._before_actuators()
             if actuators is not None:
@@ -974,7 +989,14 @@ class NewtonBackend:
                 swap_state = steps % 2 == 0 or i < steps - 1
                 actuators.step(self.state_0, self.control, self.dt, swap_state=swap_state)
             self._after_actuators(self.contact_observables if i == steps - 1 else None)
-        self._finish_step()
+        self._finish_step(steps)
+
+    def _begin_step(self) -> None:
+        """Sample resolved velocities after FK and before the first physics step of the decimation loop."""
+        if self.state_0.body_count:
+            wp.copy(self.start_body_qd, self.state_0.body_qd)
+        if not self.handles_actions:
+            self._stage_body_forces()
 
     def _before_actuators(self) -> None:
         """Prepare the solver, collide, and run the pre-actuator callbacks of one physics step."""
@@ -999,8 +1021,16 @@ class NewtonBackend:
         )
         self._run_solver_substeps(contacts, observables=observables)
 
-    def _finish_step(self) -> None:
-        """Run the post-step callbacks and update the sensors once after the last physics step."""
+    def _finish_step(self, steps: int) -> None:
+        """Publish the interval average before post-step callbacks and sensors read the completed step."""
+        if self.state_0.body_count:
+            wp.launch(
+                _body_acceleration,
+                dim=self.state_0.body_count,
+                inputs=[self.start_body_qd, self.state_0.body_qd, steps * self.dt],
+                outputs=[self.model.isaaclab.body_com_acc_w],
+                device=self.device,
+            )
         if self.local_wrenches is not None and not self.handles_actions:
             self.local_wrenches.body_f.zero_()
         for callback in self.post_step_callbacks:

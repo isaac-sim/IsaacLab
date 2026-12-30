@@ -205,10 +205,11 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         stale.append("body_com_pose_b" if backend == "newton" else f"{top}_com_vel_w")
     # Read each property so lazy caches allocate, then mark it current.
     buffers = {}
+    timestamp = data._timestamp if backend == "newton" else data._sim_timestamp
     for name in stale:
         getattr(data, name)
         buffers[name] = getattr(data, "_" + name)
-        buffers[name].timestamp = data._sim_timestamp
+        buffers[name].timestamp = timestamp
     body_velocity = data.body_link_vel_w
 
     shape = (_NUM_INSTANCES,) if asset == "object" else (_NUM_INSTANCES, num_bodies)
@@ -231,7 +232,7 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         getattr(obj, f"set_{trigger}")(coms=coms)
 
     for name, buffer in buffers.items():
-        assert buffer.timestamp < data._sim_timestamp, name
+        assert buffer.timestamp < timestamp, name
 
 
 def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatch, backend):
@@ -241,13 +242,14 @@ def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatc
     names = ["root_link_vel_w", "projected_gravity_b", "root_com_lin_vel_b", "root_link_ang_vel_b"]
     obj.write_root_link_pose_to_sim_mask(root_pose=_payload((_NUM_INSTANCES,), (7,)), skip_forward=True)
     buffers = {}
+    timestamp = data._timestamp if backend == "newton" else data._sim_timestamp
     for name in names:
         getattr(data, name)
         buffers[name] = getattr(data, "_" + name)
-        buffers[name].timestamp = data._sim_timestamp
+        buffers[name].timestamp = timestamp
     obj.invalidate_state_mask()
     for name, buffer in buffers.items():
-        assert buffer.timestamp < data._sim_timestamp, name
+        assert buffer.timestamp < timestamp, name
 
 
 @pytest.mark.parametrize("backend", backends("ovphysx"))

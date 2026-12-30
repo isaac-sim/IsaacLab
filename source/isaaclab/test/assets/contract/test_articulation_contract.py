@@ -883,7 +883,7 @@ def _set_body_state(backend: str, art, raw_backend, state: tuple[np.ndarray, ...
         art.data._sim_bind_body_link_pose_w.assign(link_pose_wp[:, 0])
         art.data._sim_bind_body_com_vel_w.assign(body_com_vel_wp[:, 0])
         art.data._sim_bind_body_com_pos_b.assign(body_com_pos_wp[:, 0])
-        art.data._previous_body_com_vel.zero_()
+        art.data._sim_bind_body_com_acc_w.assign(wp.array(body_acc, dtype=wp.spatial_vectorf, device=device))
 
 
 def _invalidate_com_caches(art) -> None:
