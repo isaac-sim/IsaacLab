@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.assets import Articulation
-from isaaclab.managers import CommandTerm
+from isaaclab.managers import ProjectedCommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.terrains import TerrainImporter
 from isaaclab.utils import index_fill_
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from .commands_cfg import TerrainBasedPose2dCommandCfg, UniformPose2dCommandCfg
 
 
-class UniformPose2dCommand(CommandTerm):
+class UniformPose2dCommand(ProjectedCommandTerm):
     """Command generator that generates pose commands containing a 3-D position and heading.
 
     The command generator samples uniform 2D positions around the environment origin. It sets
@@ -56,8 +56,6 @@ class UniformPose2dCommand(CommandTerm):
         # -- commands: (x, y, z, heading)
         self.pos_command_w = torch.zeros(self.num_envs, 3, device=self.device)
         self.heading_command_w = torch.zeros(self.num_envs, device=self.device)
-        self.pos_command_b = torch.zeros_like(self.pos_command_w)
-        self.heading_command_b = torch.zeros_like(self.heading_command_w)
         # -- metrics
         self.metrics["error_pos"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["error_heading"] = torch.zeros(self.num_envs, device=self.device)
@@ -77,24 +75,12 @@ class UniformPose2dCommand(CommandTerm):
         msg += f"\tResampling time range: {self.cfg.resampling_time_range}"
         return msg
 
-    """
-    Properties
-    """
-
-    @property
-    def command(self) -> torch.Tensor:
-        """The desired 2D-pose in base frame. Shape is (num_envs, 4)."""
-        pos, heading = self._project() if self._preview else (self.pos_command_b, self.heading_command_b)
-        return torch.cat([pos, heading.unsqueeze(1)], dim=1)
-
-    def _project(self, env_ids=slice(None)):
+    def _project(self) -> torch.Tensor:
         data = self.robot.data
-        target = self.pos_command_w[env_ids] - data.root_pos_w.torch[env_ids, :3]
-        pos = quat_apply_inverse(yaw_quat(data.root_quat_w.torch[env_ids]), target)
-        return pos, wrap_to_pi(self.heading_command_w[env_ids] - data.heading_w.torch[env_ids])
-
-    def refresh(self, env_ids=slice(None)):
-        self.pos_command_b[env_ids], self.heading_command_b[env_ids] = self._project(env_ids)
+        target = self.pos_command_w - data.root_pos_w.torch
+        pos = quat_apply_inverse(yaw_quat(data.root_quat_w.torch), target)
+        heading = wrap_to_pi(self.heading_command_w - data.heading_w.torch)
+        return torch.cat((pos, heading[:, None]), dim=1)
 
     """
     Implementation specific functions.

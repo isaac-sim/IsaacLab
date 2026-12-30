@@ -50,9 +50,6 @@ class ManagerBasedRLEnvCfg(ManagerBasedEnvCfg):
     computed once more *before* the reset and stored under ``extras["final_obs"]``, so wrappers can
     report it as the true terminal observation for value bootstrapping.
 
-    Built-in state-dependent commands are temporarily refreshed to match the terminal state.
-    Capturing the observation does not advance command timers or resample commands.
-
     Defaults to False, which preserves the previous behavior: no terminal observation is captured,
     ``extras["final_obs"]`` is not populated, and the extra observation computation is skipped.
 
