@@ -29,6 +29,7 @@ from isaaclab.actuators import ActuatorCollection
 from isaaclab.actuators.actuator_base_cfg import _is_implicit_actuator_cfg
 from isaaclab.assets.articulation import ordering_kernels
 from isaaclab.assets.articulation.base_articulation import BaseArticulation
+from isaaclab.assets.articulation.ordering_resolvers import _relative_body_paths
 from isaaclab.physics import PhysicsEvent
 from isaaclab.sim.utils.queries import resolve_matching_prims_from_source
 from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
@@ -408,53 +409,8 @@ class Articulation(BaseArticulation):
         if self._post_step_callback is not None and self._backend_manager.backend.handles_actions:
             # handled writes run between physics steps, before the post-step callbacks republish the reordered state
             self._post_step_callback()
-        # write external wrench
-        if self._instantaneous_wrench_composer.pending or self._permanent_wrench_composer.pending:
-            if self._instantaneous_wrench_composer.pending:
-                composer = self._instantaneous_wrench_composer
-                composer.add_raw_buffers_from(self._permanent_wrench_composer)
-            else:
-                composer = self._permanent_wrench_composer
-            force_b, torque_b, _ = composer.get_forces_and_torques()
-            # Kept separate from the joint-target gather below: this scatter runs
-            # over bodies while the target gather runs over joints (mismatched
-            # item axes), and it must precede the actuator compute/submit below,
-            # which produces the target inputs. A merged kernel would need a
-            # divergent max-dim launch and would break that ordering, so there is no win.
-            if self.data.has_body_ordering:
-                wp.launch(
-                    articulation_kernels.update_wrench_array_with_force_and_torque_ordered,
-                    dim=(self.num_instances, self.num_bodies),
-                    device=self.device,
-                    inputs=[
-                        force_b,
-                        torque_b,
-                        self._data.body_link_pose_w.warp,
-                        self._body_user_to_backend_map(),
-                        self._data._sim_bind_body_external_wrench,
-                        self._ALL_ENV_MASK,
-                        self._ALL_BODY_MASK,
-                    ],
-                )
-            else:
-                wp.launch(
-                    shared_kernels.update_wrench_array_with_force_and_torque,
-                    dim=(self.num_instances, self.num_bodies),
-                    device=self.device,
-                    inputs=[
-                        force_b,
-                        torque_b,
-                        self._data.body_link_pose_w.warp,
-                        self._data._sim_bind_body_external_wrench,
-                        self._ALL_ENV_MASK,
-                        self._ALL_BODY_MASK,
-                    ],
-                )
-        if self._instantaneous_wrench_composer.pending:
-            self._instantaneous_wrench_composer.reset()
+        shared_kernels.write_body_wrenches(self, self._body_user_to_backend_map())
 
-        # Compute processed actuator commands (native path is a no-op here) and
-        # submit them to the backend through the collection's control adapter.
         self.actuators.compute(self._backend_manager.get_physics_dt())
         self.actuators.submit_commands()
 
@@ -475,30 +431,6 @@ class Articulation(BaseArticulation):
     """
     Operations - Finders.
     """
-
-    def find_bodies(
-        self,
-        name_keys: str | Sequence[str],
-        preserve_order: bool = False,
-        *,
-        as_proxy: bool = False,
-    ) -> tuple[list[int] | ProxyArray, list[str]]:
-        """Find bodies in the articulation based on the name keys.
-
-        Please check the :func:`isaaclab.utils.string.resolve_matching_names` function for more
-        information on the name matching.
-
-        Args:
-            name_keys: A regular expression or a list of regular expressions to match the body names.
-            preserve_order: Whether to preserve the order of the name keys in the output. Defaults to False.
-            as_proxy: Whether to return cached proxy indices. Defaults to False.
-
-        Returns:
-            Matched body indices and names.
-        """
-        body_ids, body_names = resolve_matching_names(name_keys, self.body_names, preserve_order)
-        resolved_ids = self._resolve_finder_indices(body_ids, domain="body", as_proxy=as_proxy, legacy_type="list")
-        return resolved_ids, body_names
 
     def find_joints(
         self,
@@ -3300,7 +3232,6 @@ class Articulation(BaseArticulation):
         # container for data access
         self._data = ArticulationData(self.root_view, self.device, backend_manager=self._backend_manager)
         self._backend_manager.register_solver_init_callback(self._data._bind_solver, owner=self)
-        self._backend_manager.register_forward_callback(self._data._restart_body_com_velocity_history, owner=self)
 
         # create buffers
         self._create_buffers()
@@ -3336,11 +3267,10 @@ class Articulation(BaseArticulation):
 
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
-        invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+        self._instantaneous_wrench_composer, self._permanent_wrench_composer = shared_kernels.wrench_composers(self)
 
         # asset named data
+        self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)
         self._resolve_and_install_ordering_maps()
         self._ordering_configure_backend_staging()
         # Cache a torch ``long`` alias of the joint user-to-backend map so per-call actuator
@@ -3553,7 +3483,6 @@ class Articulation(BaseArticulation):
         # create table for term information
         joint_table = PrettyTable()
         joint_table.title = f"Simulation Joint Information (Prim path: {self.cfg.prim_path})"
-        # build field names based on Isaac Sim version
         field_names = ["Index", "Name", "Stiffness", "Damping", "Armature"]
         field_names.extend(["Static Friction"])
         field_names.extend(["Position Limits", "Velocity Limits", "Effort Limits"])

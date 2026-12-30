@@ -732,30 +732,6 @@ Generic buffer-writing kernels (used by Articulation + RigidObject + RigidObject
 
 
 @wp.kernel
-def derive_body_acceleration_from_body_com_velocities(
-    body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),
-    dt: wp.float32,
-    prev_body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),
-    body_acc: wp.array2d(dtype=wp.spatial_vectorf),
-):
-    """Derive body acceleration from body COM velocities.
-
-    This kernel derives body acceleration from body COM velocities using finite differencing.
-
-    Args:
-        body_com_vel: Input array of body COM velocities. Shape is (num_envs, num_bodies).
-        dt: Input time step (scalar) used for finite differencing.
-        prev_body_com_vel: Input/output array of previous body COM velocities. Shape is (num_envs, num_bodies).
-        body_acc: Output array where body accelerations are written. Shape is (num_envs, num_bodies).
-    """
-    i, j = wp.tid()
-    # Compute the acceleration
-    body_acc[i, j] = (body_com_vel[i, j] - prev_body_com_vel[i, j]) / dt
-    # Update the previous body COM velocity
-    prev_body_com_vel[i, j] = body_com_vel[i, j]
-
-
-@wp.kernel
 def _body_wrench_to_world(
     force_in: wp.array(dtype=wp.vec3f, ndim=2),
     torque_in: wp.array(dtype=wp.vec3f, ndim=2),

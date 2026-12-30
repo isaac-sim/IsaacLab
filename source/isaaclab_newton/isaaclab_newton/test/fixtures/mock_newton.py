@@ -75,6 +75,8 @@ def create_mock_newton_manager(
     manager.backend = SimpleNamespace(
         model=mock_model,
         state_0=mock_state,
+        velocity_history=MagicMock(),
+        local_wrenches=None,
         state_1=mock_state,
         control=mock_control,
         solver=None,
@@ -92,8 +94,9 @@ def backend_stub(**fields):
     from isaaclab_newton.physics import NewtonBackend  # noqa: PLC0415
 
     backend = object.__new__(NewtonBackend)
+    backend._velocity_history = None
+    backend.local_wrenches = None
     backend.contact_sensors = {}
-    backend.forward_callbacks = []
     backend.contact_observables = None
     backend.solver_observables = None
     backend.step_observables = None

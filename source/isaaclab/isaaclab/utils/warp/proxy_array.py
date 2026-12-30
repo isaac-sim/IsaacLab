@@ -84,6 +84,21 @@ class ProxyArray:
         # check; only used when the WARN_ON_TORCH_QUATF_ACCESS env var is set.
         object.__setattr__(self, "_is_quatf", wp_array.dtype is wp.quatf)
 
+    @classmethod
+    def from_torch(cls, tensor: torch.Tensor, dtype: type | None = None) -> ProxyArray:
+        """Wrap a tensor, which :attr:`torch` then returns itself, so that autograd follows writes through either.
+
+        Args:
+            tensor: The tensor to wrap.
+            dtype: The Warp data type of the array. Defaults to the one matching the tensor's.
+
+        Returns:
+            The wrapper around the tensor's memory.
+        """
+        array = cls(wp.from_torch(tensor, dtype=dtype))
+        array._torch_cache = tensor
+        return array
+
     def __setattr__(self, name: str, value) -> None:
         """Forbid mutation of ProxyArray instances except for the internal torch cache.
 

@@ -28,9 +28,8 @@ class SensorBaseCfg:
     cloning_contexts: tuple[type[ReplicateContext] | str, ...] | None = ()
     """Cloning contexts for this sensor. Defaults to no explicit cloning context.
 
-    Sensors carry no physics of their own. When the sensor has a spawner, USD replication is
-    added automatically under Kit. Listing :class:`~isaaclab.cloner.UsdReplicateContext`
-    explicitly forces USD replication without Kit; see
+    Sensors carry no physics of their own. List :class:`~isaaclab.cloner.UsdReplicateContext`
+    to replicate the spawned prims on the USD stage; see
     :attr:`~isaaclab.assets.AssetBaseCfg.cloning_contexts`.
     """
 

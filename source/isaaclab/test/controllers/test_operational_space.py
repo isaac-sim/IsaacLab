@@ -31,7 +31,7 @@ from isaaclab.controllers import OperationalSpaceController, OperationalSpaceCon
 ##
 from isaaclab.envs import ManagerBasedEnv, ManagerBasedEnvCfg
 from isaaclab.envs.mdp.actions.actions_cfg import OperationalSpaceControllerActionCfg
-from isaaclab.envs.mdp.actions.task_space_actions import OperationalSpaceControllerAction
+from isaaclab.envs.mdp.actions.task_space_actions import OperationalSpaceControllerAction, ee_velocity
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
@@ -53,7 +53,7 @@ from isaaclab.utils.math import (
     subtract_frame_transforms,
 )
 
-from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_29DOF_CFG  # isort:skip
+from isaaclab_assets import FRANKA_PANDA_LEGACY_CFG, G1_HIGH_PD_CFG  # isort:skip
 
 
 @pytest.fixture
@@ -66,8 +66,6 @@ def sim():
     # Load physics helper
     sim_cfg = sim_utils.SimulationCfg(dt=0.01, physics=OvPhysxCfg())
     sim = sim_utils.SimulationContext(sim_cfg)
-    # TODO: Remove this once we have a better way to handle this.
-    sim._app_control_on_stop_handle = None
 
     # Create a ground plane
     cfg = sim_utils.GroundPlaneCfg()
@@ -632,7 +630,7 @@ class _FloatingBaseOscSceneCfg(InteractiveSceneCfg):
     """Minimal scene with a floating-base G1 humanoid."""
 
     terrain = TerrainImporterCfg(prim_path="/World/ground", terrain_type="plane", debug_vis=False)
-    robot: ArticulationCfg = replace(G1_29DOF_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(G1_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
     def __post_init__(self):
         super().__post_init__()
@@ -709,8 +707,7 @@ def test_franka_velocity_feedback_matches_jacobian(sim):
     )
     action_term = OperationalSpaceControllerAction(action_cfg, env)
     action_term._compute_ee_jacobian()
-    action_term._compute_ee_velocity()
-    jacobian_b, ee_vel_b = action_term._jacobian_b, action_term._ee_vel_b
+    jacobian_b, ee_vel_b = action_term._jacobian_b, ee_velocity(robot, ee_frame_idx)
     joint_vel = robot.data.joint_vel.torch[:, arm_joint_ids]
 
     # With a stationary fixed base, the link twist must equal J(q) * q_dot.
@@ -744,7 +741,7 @@ def test_floating_base_osc_action_term_indexing():
         robot: Articulation = env.scene["robot"]
 
         # --- 1. Verify the robot is floating-base ---
-        assert not robot.is_fixed_base, "G1_29DOF_CFG must be floating-base for this test"
+        assert not robot.is_fixed_base, "G1_HIGH_PD_CFG must be floating-base for this test"
 
         # --- 2. Get the action term ---
         action_term = env.action_manager._terms["arm_action"]
@@ -878,9 +875,7 @@ def _reference_efforts(
     for target_type, target in zip(cfg.target_types, targets):
         if target_type == "wrench_abs":
             force_b = (rot_task_b @ target[:, :3].unsqueeze(-1)).squeeze(-1)
-            torque_b = (rot_task_b @ target[:, 3:].unsqueeze(-1)).squeeze(-1) + torch.cross(
-                frame_pos_b, force_b, dim=-1
-            )
+            torque_b = (rot_task_b @ target[:, 3:].unsqueeze(-1)).squeeze(-1)
             desired_ee_wrench_b = torch.cat([force_b, torque_b], dim=-1)
             continue
         if target_type == "pose_abs":
@@ -1614,25 +1609,15 @@ def _update_states(
     )
     ee_pose_b = torch.cat([ee_pos_b, ee_quat_b], dim=-1)
 
-    # Match the link-origin reference point used by the pose and Jacobian.
-    ee_vel_w = robot.data.body_link_vel_w.torch[:, ee_frame_idx, :]
-    root_vel_w = robot.data.root_link_vel_w.torch
-    relative_vel_w = ee_vel_w - root_vel_w  # Compute the relative velocity in the world frame
-    ee_lin_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 0:3])  # From world to root frame
-    ee_ang_vel_b = quat_apply_inverse(robot.data.root_quat_w.torch, relative_vel_w[:, 3:6])
-    ee_vel_b = torch.cat([ee_lin_vel_b, ee_ang_vel_b], dim=-1)
+    ee_vel_b = ee_velocity(robot, ee_frame_idx)
 
     # Calculate the contact force
     ee_force_w = torch.zeros(num_envs, 3, device=sim.device)
-    if contact_forces is not None:  # Only modify if it exist
-        sim_dt = sim.get_physics_dt()
-        contact_forces.update(sim_dt)  # update contact sensor
-        # Calculate the contact force by averaging over last four time steps (i.e., to smoothen) and
-        # taking the max of three surfaces as only one should be the contact of interest
-        ee_force_w, _ = torch.max(torch.mean(contact_forces.data.net_normal_forces_w_history.torch, dim=1), dim=1)
-
-    # This is a simplification, only for the sake of testing.
-    ee_force_b = ee_force_w
+    if contact_forces is not None:
+        contact_forces.update(sim.get_physics_dt())
+        # The sensors are on the obstacles, so they already measure the force exerted by the tool.
+        ee_force_w = contact_forces.data.net_normal_forces_w_history.torch.mean(dim=1).sum(dim=1)
+    ee_force_b = quat_apply_inverse(root_pose_w[:, 3:], ee_force_w)
 
     # Get joint positions and velocities
     joint_pos = robot.data.joint_pos.torch[:, arm_joint_ids]

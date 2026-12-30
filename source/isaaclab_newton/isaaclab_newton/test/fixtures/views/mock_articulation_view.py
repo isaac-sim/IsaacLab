@@ -129,6 +129,9 @@ class MockNewtonCollectionView:
     def get_root_transforms(self, state) -> wp.array:
         return self._ensure_root_transforms()
 
+    def get_link_velocities(self, state) -> wp.array:
+        return self._ensure_root_velocities().reshape((self._num_envs, self._num_bodies, 1))
+
     def get_root_velocities(self, state) -> wp.array:
         return self._ensure_root_velocities()
 

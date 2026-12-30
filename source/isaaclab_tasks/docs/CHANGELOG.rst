@@ -3,6 +3,58 @@ Changelog
 
 .. towncrier release notes start
 
+43.0.0 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Shared preset resolution between task listing and the environment browser so each distinct selection
+  is validated once while the browser retains all valid command-line choices.
+* **Breaking:** ``Isaac-Motion-Tracking-G1`` now uses :obj:`~isaaclab_assets.robots.unitree.G1_CFG`. Motor gains are
+  unchanged. Replace actuator overrides for ``legs``, ``feet``, ``waist``, ``waist_yaw`` and ``arms`` with the corresponding
+  motor groups. For example, hip roll and knee joints now use ``7520_22``, while hip pitch and yaw use ``7520_14``.
+* Changed the G1 locomanipulation tasks to use :obj:`~isaaclab_assets.robots.unitree.G1_HIGH_PD_CFG`, the new name of
+  ``G1_29DOF_CFG``. The robot settings are unchanged.
+
+
+42.0.0 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Deprecated ``visualizer=none``. Omit the visualizer selector to run headlessly.
+
+Fixed
+^^^^^
+
+* Accelerated :func:`~isaaclab_tasks.utils.hydra.resolve_task_runs` by loading the task once and
+  materializing the active branches once per distinct selection for configs without interpolations.
+
+
+41.0.0 (2026-12-24)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Shared config field traversal with validation and the launcher. Preset discovery preserves distinct paths
+  to shared objects and stops at references back to their ancestors.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the unused ``use_fabric`` argument from ``parse_env_cfg()``. Pass overrides by keyword.
+
+Fixed
+^^^^^
+
+* Fixed :class:`~isaaclab_tasks.core.lift.mdp.commands.pose_commands.ObjectUniformPoseCommand` initializing its pose command buffers with an XYZW 180-degree X rotation instead of the identity quaternion.
+* Fixed ``Isaac-Fourbar-Pole-Swingup`` resets keeping the previous episode's body velocities in environments far from the
+  world origin, where the Kamino forward-kinematics solve did not converge.
+
+
 40.0.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~~
 

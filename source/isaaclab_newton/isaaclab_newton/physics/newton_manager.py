@@ -22,6 +22,7 @@ from newton.solvers import SolverBase
 from pxr import Usd, UsdGeom
 
 import isaaclab.cloner as cloner
+from isaaclab.assets.articulation.ordering_resolvers import _relative_body_paths
 from isaaclab.physics import OwnedCallback, PhysicsEvent, PhysicsManager
 from isaaclab.physics.collision_filter import CollisionFilter
 from isaaclab.scene_data import SceneDataBackend, SceneDataProvider
@@ -484,19 +485,25 @@ class NewtonManager(PhysicsManager):
         return self.backend.create_visual_material_writer(batches)
 
     def create_visual_shape_color_writer(
-        self, asset: BaseArticulation, body_names: tuple[str, ...]
+        self, asset: BaseArticulation, body_ids: tuple[int, ...]
     ) -> VisualShapeColorWriter:
         """Compile selected articulation-body shape addresses for the active Newton model."""
         model = self.backend.model
         view = asset.root_view
-        if not isinstance(view, ArticulationView):
+        if isinstance(view, ArticulationView):
+            indices = asset.map_body_ids_to_backend(body_ids)
+        else:
             root_expr = asset.cfg.prim_path
             root_expr += (
                 "(?:/.*)?" if asset.cfg.articulation_root_prim_path is None else asset.cfg.articulation_root_prim_path
             )
             prim_paths = [path for path in model.articulation_label if re.fullmatch(root_expr, path)]
             view = ArticulationView(model, prim_paths, verbose=False)
-        return VisualShapeColorWriter(model, view, body_names)
+            paths = _relative_body_paths(asset.cfg.prim_path, view.link_labels)
+            rows = {path: i for i, path in enumerate(paths)}
+            public_paths = asset.body_paths
+            indices = [rows[public_paths[i]] for i in body_ids]
+        return VisualShapeColorWriter(model, view, tuple(indices))
 
     def request_solver_observables(self, *kinds: str, owner: object) -> None:
         """Request an owner's solver outputs before initialization; requests survive hard resets.
@@ -551,10 +558,6 @@ class NewtonManager(PhysicsManager):
             if len(kept) != len(hooks):
                 hooks[:] = kept
                 graph_changed = True
-        # Forward hooks run outside the captured step, so ending one keeps its graph.
-        backend.forward_callbacks[:] = [
-            hook for hook in backend.forward_callbacks if hook.owner_ref is None or not ends(hook.owner_ref)
-        ]
         if requests_ended:
             self._select_solver_observables()
         if graph_changed:
@@ -610,17 +613,6 @@ class NewtonManager(PhysicsManager):
         """Remove a pending one-shot solver initialization hook, if still registered."""
         if self.backend is not None:
             self._unhook(self.backend.solver_init_callbacks, callback)
-
-    def register_forward_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
-        """Append a hook invoked after the forward kinematics of written articulations.
-
-        The hook sees the body state that the next physics step starts from, and
-        :attr:`~isaaclab_newton.physics.NewtonBackend.fk_mask` still flags the written articulations. It must be
-        graph-safe, since an enclosing capture records it. With an ``owner``, the hook ends with it; see
-        :class:`~isaaclab.physics.OwnedCallback`. Hard resets discard hooks; register them again when the new model is
-        ready.
-        """
-        self.backend.forward_callbacks.append(self._hook(callback, owner))
 
     def register_pre_actuator_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
         """Append a hook invoked before the Newton actuators of every physics step.

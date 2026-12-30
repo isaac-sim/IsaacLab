@@ -48,7 +48,6 @@ def test_reset_observations(enable_noise: bool, policy_shape: tuple[int, ...], s
     env.sim = SimpleNamespace(
         device="cpu", forward=lambda: None, render_context=SimpleNamespace(reset_scene_state_cadence=lambda: None)
     )
-    env.has_rtx_sensors = False
     env.episode_length_buf = torch.ones(2, dtype=torch.long)
     env.extras = {}
     env._get_observations = lambda: {"policy": torch.zeros(policy_shape), "critic": torch.full((2, 4), 4.0)}

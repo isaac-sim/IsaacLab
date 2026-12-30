@@ -983,6 +983,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         key_aliases = {
             TT.LINK_POSE: TT.RIGID_BODY_POSE,
             TT.LINK_VELOCITY: TT.RIGID_BODY_VELOCITY,
+            TT.LINK_ACCELERATION: TT.RIGID_BODY_ACCELERATION,
             TT.LINK_WRENCH: TT.RIGID_BODY_WRENCH,
             TT.BODY_MASS: TT.RIGID_BODY_MASS,
             TT.BODY_COM_POSE: TT.RIGID_BODY_COM_POSE,

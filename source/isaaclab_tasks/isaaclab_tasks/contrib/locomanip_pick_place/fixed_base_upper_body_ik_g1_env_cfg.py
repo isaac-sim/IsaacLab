@@ -24,7 +24,7 @@ from isaaclab_tasks.contrib.pick_place import mdp as manip_mdp
 from isaaclab_tasks.contrib.robot_pov_camera_cfg import g1_robot_pov_camera_cfg, robot_pov_camera_cfg
 from isaaclab_tasks.utils import preset
 
-from isaaclab_assets.robots.unitree import G1_29DOF_CFG
+from isaaclab_assets.robots.unitree import G1_HIGH_PD_CFG
 
 from ..teleop_physics_cfg import (
     TeleopPhysicsCfg,
@@ -283,7 +283,7 @@ class FixedBaseUpperBodyIKG1SceneCfg(InteractiveSceneCfg):
     )
 
     # Unitree G1 Humanoid robot - fixed base configuration
-    robot: ArticulationCfg = replace(G1_29DOF_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(G1_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
     # Share the calibrated head view with the locomanipulation G1 task.
     robot_pov_cam = g1_robot_pov_camera_cfg()
@@ -468,8 +468,6 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
         # simulation settings
         self.sim.dt = 1 / 200  # 200Hz
         self.sim.render_interval = 2
-        # Only the image observations of ``presets=rgb`` need fresh renders after a reset.
-        self.num_rerenders_on_reset = preset(default=0, rgb=3)
 
         # The scene always contains hand contact sensors, so their target bodies must have the
         # contact reporter API even when the optional teleop package is unavailable.

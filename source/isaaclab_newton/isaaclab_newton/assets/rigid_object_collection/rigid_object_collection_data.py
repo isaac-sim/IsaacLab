@@ -136,20 +136,6 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         # since we do finite differencing.
         self.body_com_acc_w
 
-    def _restart_body_com_velocity_history(self) -> None:
-        """Restart the finite differencing of :attr:`body_com_acc_w` for the environments with written state."""
-        wp.launch(
-            shared_kernels.restart_body_com_velocity_history,
-            dim=self._previous_body_com_vel.shape,
-            inputs=[
-                self._backend_manager.backend.fk_mask,
-                self._root_view.articulation_ids,
-                self._sim_bind_body_com_vel_w,
-            ],
-            outputs=[self._previous_body_com_vel],
-            device=self.device,
-        )
-
     def _reset_pose(self) -> None:
         """Invalidate pose-dependent caches after an authoritative state write."""
         reset_timestamps(
@@ -768,7 +754,8 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_com_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
 
         # -- Initialize history for finite differencing
-        self._previous_body_com_vel = wp.clone(self._sim_bind_body_com_vel_w)
+        history = self._backend_manager.backend.velocity_history
+        self._previous_body_com_vel = self._root_view.get_link_velocities(history)[:, :, 0]
 
         # Bind public arrays once for this model generation.
         self._body_link_pose_w_ta = ProxyArray(self._sim_bind_body_link_pose_w)

@@ -65,7 +65,6 @@ from newton_test_utils import (
 
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
-import isaaclab.assets.articulation.ordering_resolvers as ordering_resolvers
 import isaaclab.sim as sim_utils
 import isaaclab.utils.math as math_utils
 from isaaclab.actuators import ActuatorBaseCfg, IdealPDActuatorCfg, ImplicitActuatorCfg
@@ -754,6 +753,7 @@ def test_world_jointed_root_state(tmp_path, moving: bool) -> None:
             articulations={"robot": robot},
             env_origins=env_origins("cpu"),
             rigid_objects={},
+            rigid_object_collections={},
             cable_objects={},
             deformable_objects={},
         )
@@ -925,6 +925,56 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
             articulation.write_root_pose_to_sim_index(root_pose=root_pose)
             sim.step(visualize=False)
             np.testing.assert_allclose(sampled_heading.numpy(), yaw, atol=1e-5)
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize("num_substeps", [1, 4])
+@pytest.mark.parametrize("permanent", [True, False])
+def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(
+    device: str, num_substeps: int, permanent: bool
+) -> None:
+    """Equal opposite pulls along the line between two rotating links must preserve their spin."""
+    spin, pull, duration = 2.0, 40.0, 1.0
+    articulation_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Robot",
+        spawn=local_usd("floating_two_link.usda"),
+        articulation_root_prim_path="/Root",
+        actuators={"joint": ImplicitActuatorCfg(joint_names_expr=["Joint"], stiffness=0.0, damping=0.0)},
+    )
+    sim_cfg = newton_sim_cfg(device, num_substeps=num_substeps, use_cuda_graph=device != "cpu")
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=2)["robot"]
+        sim.reset()
+        velocity = torch.zeros_like(articulation.data.default_root_vel.torch)
+        velocity[:, 5] = spin
+        articulation.write_root_velocity_to_sim_index(root_velocity=velocity)
+
+        forces = torch.zeros(2, articulation.num_bodies, 3, device=device)
+        forces[:, articulation.find_bodies("Child")[0][0], 0] = pull
+        forces[:, articulation.find_bodies("Root")[0][0], 0] = -pull
+        composer = articulation.permanent_wrench_composer if permanent else articulation.instantaneous_wrench_composer
+        composer.set_forces_and_torques_index(forces=forces, torques=torch.zeros_like(forces), is_global=False)
+        # A 1 N world force on each 1 kg link translates the pair without changing its spin.
+        push = torch.zeros_like(forces)
+        push[1, :, 0] = 1.0
+        articulation.permanent_wrench_composer.add_forces_and_torques_index(forces=push, is_global=True)
+        graph = None
+        if device != "cpu":
+            with wp.ScopedCapture(device) as capture:
+                articulation.write_data_to_sim()
+            graph = capture.graph
+        for _ in range(round(duration / sim.cfg.dt)):
+            if graph is None:
+                articulation.write_data_to_sim()
+            else:
+                wp.capture_launch(graph)
+            sim.step()
+            articulation.update(sim.cfg.dt)
+
+        velocity_x = articulation.data.body_com_vel_w.torch[:, :, 0].mean(dim=1)
+        assert (velocity_x[1] - velocity_x[0]).item() == pytest.approx(duration, abs=1e-3)
+        assert (articulation.data.root_com_vel_w.torch[:, 5] - spin).abs().max().item() < 2e-3
+        assert articulation.data.joint_pos.torch.abs().max().item() < 1e-3
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
@@ -1551,32 +1601,15 @@ def test_floating_articulation_root_and_wrench_response(scene: _Scene, monkeypat
 
 
 def test_branching_fixture_physx_ordering_reorders_newton_to_bfs(scene: _Scene) -> None:
-    """Resolve the documented Newton ``joint_ordering="physx"`` sim-to-sim workflow on a branching asset.
-
-    Mirrors :func:`isaaclab_isaacsim.test.assets.test_articulation.test_branching_fixture_resolves_distinct_conventions`
-    with the backend roles swapped: here the live backend is Newton (depth-first, so its native view is
-    the MJWarp order), and the request is ``physx``/``body_ordering="physx"``. Cross-backend discovery must
-    resolve the breadth-first PhysX order and reorder the public joint/body axes to it. This is the headline
-    workflow documented in
-    ``docs/source/overview/core-concepts/physical-backends/joint_and_body_ordering.rst``.
-
-    The same articulation also checks the MJWarp-order emulation used for cross-backend discovery and that
-    selected inertial-property writes keep Newton's inverse arrays current under the body ordering.
-    """
+    """Check native DFS and requested BFS ordering, including inertial-property writes."""
     articulation = scene.articulations["branching"]
+    assert articulation.body_paths == [f"./{name}" for name in BRANCHING_PHYSX_BODY_NAMES]
     device = scene.device
 
     # Newton's native traversal is depth-first, so the live backend view already reflects MJWarp order.
     assert tuple(articulation.backend_joint_names) == BRANCHING_MJWARP_JOINT_NAMES
     assert tuple(articulation.backend_body_names) == BRANCHING_MJWARP_BODY_NAMES
 
-    # The same-backend "mjwarp" request takes an identity fast path, so also force the cross-backend
-    # emulation (the temporary Newton USD builder a PhysX-backed articulation would use) and compare its
-    # independently rebuilt view against the live backend view. BFS and DFS differ on this branching fixture.
-    emulated_names = ordering_resolvers._get_mjwarp_names_from_newton_usd_builder(articulation)
-    assert emulated_names is not None
-    assert emulated_names["joint"] == tuple(articulation.backend_joint_names)
-    assert emulated_names["body"] == tuple(articulation.backend_body_names)
     assert get_articulation_name_ordering(articulation, "mjwarp", kind="joint") == tuple(
         articulation.backend_joint_names
     )

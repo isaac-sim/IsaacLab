@@ -5,12 +5,14 @@
 
 """Unit tests for MDP action terms."""
 
+import math
 from types import SimpleNamespace
 
 import pytest
 import torch
 
-from isaaclab.controllers import DifferentialIKControllerCfg, OperationalSpaceControllerCfg
+from isaaclab.controllers import DifferentialIKControllerCfg, OperationalSpaceController, OperationalSpaceControllerCfg
+from isaaclab.envs.mdp.actions import task_space_actions
 from isaaclab.envs.mdp.actions.actions_cfg import (
     AbsBinaryJointPositionActionCfg,
     BinaryJointPositionActionCfg,
@@ -260,6 +262,25 @@ def test_osc_controller_limits_bound_clip() -> None:
     action._preprocess_actions(raw)
 
     torch.testing.assert_close(action.processed_actions[:, 6:12], torch.full((NUM_ENVS, 6), 500.0))
+
+
+def test_osc_force_feedback_at_tool() -> None:
+    """A half-strength push requires more force along the same axis and no moment at the tool."""
+    cfg = OperationalSpaceControllerCfg(
+        target_types=["wrench_abs"], contact_wrench_control_axes_task=(1,) * 6, contact_wrench_stiffness_task=0.5
+    )
+    controller = OperationalSpaceController(cfg, num_envs=1, device="cpu")
+    command = torch.tensor([[2.0, 0, 0, 0, 0, 0]])
+    task_pose = torch.tensor([[0.0, 1, 0, 0, 0, 0, 1]])
+    controller.set_command(command, current_task_frame_pose_b=task_pose)
+
+    # The root is yawed by 90 degrees. World -Y is the reaction to a push along root +X.
+    s = math.sqrt(0.5)
+    reading = SimpleNamespace(net_normal_forces_w=SimpleNamespace(torch=torch.tensor([[[0.0, -1, 0]]])))
+    sensor = SimpleNamespace(update=lambda dt: None, data=reading)
+    force_b = task_space_actions.measured_ee_force(sensor, 0.01, torch.tensor([[0, 0, s, s]]))
+    effort = controller.compute(jacobian_b=torch.eye(6)[None], current_ee_force_b=force_b)
+    torch.testing.assert_close(effort, 1.25 * command)
 
 
 @pytest.mark.parametrize(

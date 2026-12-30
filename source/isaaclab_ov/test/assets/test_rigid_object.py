@@ -467,6 +467,14 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
         assert torch.count_nonzero(composer.composed_force.torch) == 0
         assert torch.count_nonzero(composer.composed_torque.torch) == 0
 
+    # Stopping a moving cube is a state write. No force acts on it during the next step.
+    rigid_object.write_root_com_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=device), env_ids=[1])
+    sim.step()
+    rigid_object.update(sim.cfg.dt)
+    torch.testing.assert_close(
+        rigid_object.data.body_com_acc_w.torch[1, 0], torch.zeros(6, device=device), atol=1e-5, rtol=0.0
+    )
+
     # A product of inertia makes OVPhysX re-derive the principal axes; the COM caches follow without a step.
     rigid_object.data.body_com_quat_w  # primes the world-frame COM cache before the inertia write
     inertias = rigid_object.data.body_inertia.torch.clone()
@@ -693,6 +701,8 @@ def test_wrench_reaches_only_the_selected_collection_body(scene: _RigidScene) ->
     collection.update(sim.cfg.dt)
 
     velocity = collection.data.body_com_vel_w.torch
+    acceleration = collection.data.body_com_acc_w.torch
+    torch.testing.assert_close(acceleration, (velocity - velocity_before) / sim.cfg.dt, atol=1e-4, rtol=1e-5)
     assert velocity[1, 1, 0] > velocity_before[1, 1, 0] + 1e-3
     unselected = torch.ones((_NUM_ENVS, _NUM_BODIES), dtype=torch.bool, device=device)
     unselected[1, 1] = False

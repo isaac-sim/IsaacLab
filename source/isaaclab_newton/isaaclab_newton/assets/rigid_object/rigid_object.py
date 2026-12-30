@@ -210,28 +210,7 @@ class RigidObject(BaseRigidObject):
             We write external wrench to the simulation here since this function is called before the simulation step.
             This ensures that the external wrench is applied at every simulation step.
         """
-        # write external wrench
-        if self._instantaneous_wrench_composer.pending or self._permanent_wrench_composer.pending:
-            if self._instantaneous_wrench_composer.pending:
-                composer = self._instantaneous_wrench_composer
-                composer.add_raw_buffers_from(self._permanent_wrench_composer)
-            else:
-                composer = self._permanent_wrench_composer
-            force_b, torque_b, _ = composer.get_forces_and_torques()
-            wp.launch(
-                shared_kernels.update_wrench_array_with_force_and_torque,
-                dim=(self.num_instances, self.num_bodies),
-                device=self.device,
-                inputs=[
-                    force_b,
-                    torque_b,
-                    self._data.body_link_pose_w.warp,
-                    self._data._sim_bind_body_external_wrench,
-                    self._ALL_ENV_MASK,
-                    self._ALL_BODY_MASK,
-                ],
-            )
-        self._instantaneous_wrench_composer.reset()
+        shared_kernels.write_body_wrenches(self, self._ALL_BODY_INDICES)
 
     def update(self, dt: float) -> None:
         """Updates the simulation data.
@@ -1083,7 +1062,6 @@ class RigidObject(BaseRigidObject):
 
         # container for data access
         self._data = RigidObjectData(self.root_view, self.device, backend_manager=self._backend_manager)
-        self._backend_manager.register_forward_callback(self._data._restart_body_com_velocity_history, owner=self)
 
         # create buffers
         self._create_buffers()
@@ -1108,9 +1086,7 @@ class RigidObject(BaseRigidObject):
 
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
-        invalidate_graph = self._backend_manager.backend.invalidate_graph
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=invalidate_graph)
+        self._instantaneous_wrench_composer, self._permanent_wrench_composer = shared_kernels.wrench_composers(self)
 
         # set information about rigid body into data
         self._data.body_names = self.body_names

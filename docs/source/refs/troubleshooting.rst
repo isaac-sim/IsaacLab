@@ -31,7 +31,7 @@ install time. Most packages cannot be deselected at all.
 
    * - Missing module
      - What it means
-   * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``, ``isaaclab_isaacsim``,
+   * - ``isaaclab``, ``isaaclab_assets``, ``isaaclab_tasks``,
        ``isaaclab_ov``, ``isaaclab_newton``, ``isaaclab_neural``, ``isaaclab_rl``,
        ``isaaclab_visualizers``, ``isaaclab_contrib``, ``isaaclab_experimental``, ``isaaclab_ppisp``,
        ``isaaclab_tasks_experimental``

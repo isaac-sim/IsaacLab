@@ -164,22 +164,11 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
         value = versions[package]
         return f"{package}=={value}" if value[0].isdigit() else f"{package}{value}"
 
-    assert spec("ovphysx") in optional["ovphysx"]
-    assert spec("ovrtx") in optional["ovrtx"]
-    assert spec("ovstage") in optional["ovphysx"]
-    assert spec("ovstage") in optional["ovrtx"]
-
-    # CI installs OVRTX through a generic pip-package input (a bare ``pip install
-    # ovrtx`` ignores this ceiling). Each such install must therefore be pinned:
-    # either by carrying the literal range, or by referencing the ``resolve-ov-pins``
-    # action output, which reads the pin from this same table. Never a bare ``ovrtx``.
-    build_workflow = (source_checkout_root / ".github/workflows/build.yaml").read_text(encoding="utf-8")
-    assert all(pin == spec("ovphysx") for pin in re.findall(r"ovphysx==[\w.+]+", build_workflow))
-    ovrtx_install_lines = [
-        line.strip() for line in build_workflow.splitlines() if "extra-pip-packages:" in line and "ovrtx" in line
-    ]
-    assert ovrtx_install_lines
-    assert all(spec("ovrtx") in line or "steps.ov_pins.outputs.ovrtx" in line for line in ovrtx_install_lines)
+    for package in ("ovphysx", "ovrtx"):
+        assert spec(package) in optional[package]
+        assert spec("ovstage") in optional[package]
+        assert spec(package) in optional["ov"]
+    assert spec("ovstage") in optional["ov"]
 
     # Direct torch-stack pins apply to both source and wheel installations.
     for package in ("torch", "torchvision"):
@@ -227,20 +216,14 @@ def test_public_ov_packages_use_public_pypi_index(source_checkout_root: Path):
 def test_uv_run_declares_no_extra_conflicts(source_checkout_root: Path):
     """No extra is forked: every combination resolves into a single environment.
 
-    ``[tool.uv].conflicts`` used to fork ``isaacsim`` / ``teleop`` away from the OV runtimes,
-    and briefly away from the standalone importers. The remaining dependency overrides reconcile
-    packages whose Isaac Sim pins lag the standalone stack. The importers install beside Isaac Sim
-    without displacing it: the two distributions share no files, and Kit serves ``isaacsim.asset``
-    from its extension roots either way.
+    ``[tool.uv].conflicts`` used to fork ``teleop`` away from the OV runtimes, and briefly away
+    from the standalone importers.
     """
     tool_uv = _root_pyproject(source_checkout_root)["tool"]["uv"]
 
     assert "conflicts" not in tool_uv
     assert "websockets>=17.3" in tool_uv["override-dependencies"]
-    assert "fsspec>=2026.6.0" in tool_uv["override-dependencies"]
     assert "packaging>=26.3,<27" in tool_uv["override-dependencies"]
-    assert "urllib3>=2.8.0" in tool_uv["override-dependencies"]
-    assert "scipy>=1.18.0" in tool_uv["override-dependencies"]
 
 
 def test_rl_games_aiohttp_requirement_uses_security_floor(source_checkout_root: Path):

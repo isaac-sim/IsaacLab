@@ -13,7 +13,6 @@ class MultiMeshRayCasterCamera(FactoryBase, BaseMultiMeshRayCasterCamera):
     """Backend-dispatching multi-mesh ray-caster camera sensor."""
 
     _backend_class_names = {
-        "physx": "MultiMeshRayCasterCamera",
         "newton": "LegacyMultiMeshRayCasterCamera",
         "ovphysx": "MultiMeshRayCasterCamera",
     }

@@ -152,8 +152,6 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
-        # Prime the FD-dependent COM acceleration so the first read returns a sensible (zero) value.
-        _ = self.body_com_acc_w
 
     def _reset_pose(self, from_link: bool = True) -> None:
         """Reset pose-dependent cached rigid object collection properties.
@@ -401,27 +399,10 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         Shape is (num_instances, num_bodies), dtype = ``wp.spatial_vectorf``.
         In torch this resolves to (num_instances, num_bodies, 6).
         This quantity is the acceleration of the rigid bodies' center of mass frame relative
-        to the world, derived by finite differencing consecutive COM velocities.
+        to the world.
         """
         if self._body_com_acc_w.timestamp < self._sim_timestamp:
-            if self._previous_body_com_vel is None:
-                self._previous_body_com_vel = wp.clone(self.body_com_vel_w.warp)
-            wp.launch(
-                shared_kernels.derive_body_acceleration_from_body_com_velocities,
-                dim=(self.num_instances, self.num_bodies),
-                device=self.device,
-                inputs=[
-                    self.body_com_vel_w.warp,
-                    self._backend_manager.get_physics_dt(),
-                    self._previous_body_com_vel,
-                ],
-                outputs=[
-                    self._body_com_acc_w.data,
-                ],
-            )
-            self._body_com_acc_w.timestamp = self._sim_timestamp
-            self._body_com_lin_acc_w_ta = None
-            self._body_com_ang_acc_w_ta = None
+            self._read_spatial_vector_binding(TT.LINK_ACCELERATION, self._body_com_acc_w)
         if self._body_com_acc_w_ta is None:
             self._body_com_acc_w_ta = ProxyArray(self._body_com_acc_w.data)
         return self._body_com_acc_w_ta
@@ -860,10 +841,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_link_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._body_com_lin_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._body_com_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
-        # -- derived properties (acceleration via finite differencing)
         self._body_com_acc_w = TimestampedBuffer(wp.zeros(body_shape, dtype=wp.spatial_vectorf, device=device))
-        # Holds the previous-step COM velocity for FD; initialised lazily on first access.
-        self._previous_body_com_vel: wp.array | None = None
         # -- derived properties (projected gravity and heading)
         self._projected_gravity_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
         self._heading_w = TimestampedBuffer(wp.empty(body_shape, dtype=wp.float32, device=device))
@@ -1095,7 +1073,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._read_binding_into_instance_major(tensor_type, buf, floats_per_elem=7)
 
     def _read_spatial_vector_binding(self, tensor_type: int, buf: TimestampedBuffer) -> None:
-        """Read a velocity binding (``wp.spatial_vectorf`` buffer), skipping if fresh.
+        """Read a spatial vector binding (``wp.spatial_vectorf`` buffer), skipping if fresh.
 
         Args:
             tensor_type: TensorType key.

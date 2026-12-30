@@ -698,8 +698,7 @@ def test_dropped_scene_frees_its_entities_and_ends_their_registrations(device, u
             gc.enable()
         backend = manager.backend
         assert len(manager._callbacks) == callbacks
-        assert backend.forward_callbacks == backend.post_actuator_callbacks == backend.post_step_callbacks == []
-        assert backend.imu_sensors == []
+        assert backend.post_actuator_callbacks == backend.post_step_callbacks == backend.imu_sensors == []
         assert manager.get_solver_observables() is None
         del retained
 
@@ -727,36 +726,6 @@ def test_freeing_an_owner_without_step_hooks_keeps_the_captured_step():
         sim.step()
 
         assert backend.graphs == graphs
-        del scene
-
-
-@pytest.mark.parametrize(
-    ("hooks", "keeps_graph"), [("forward", True), ("post_step", False)], ids=["forward_hook", "step_hook"]
-)
-def test_ending_a_hook_captures_the_step_again_only_if_the_step_runs_it(hooks, keeps_graph):
-    """Forward hooks run before the captured step, so the end of one must not cost a new capture."""
-    sim_cfg = SimulationCfg(device="cpu", physics=NewtonCfg(solver_cfg=MJWarpSolverCfg()))
-    with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        scene = InteractiveScene(_EveryEntitySceneCfg(num_envs=2), sim)
-        sim.reset()
-        manager = sim.backend_manager
-        callbacks = getattr(manager.backend, f"{hooks}_callbacks")
-        registered = len(callbacks)
-
-        class Owner:
-            def hook(self):
-                pass
-
-        owner = Owner()
-        getattr(manager, f"register_{hooks}_callback")(owner.hook, owner=owner)
-        assert len(callbacks) == registered + 1
-        manager.backend.graphs = {"simulate": object()}  # the CPU step is not captured
-        del owner
-        manager.end_freed_owners()
-
-        assert len(callbacks) == registered
-        assert bool(manager.backend.graphs) is keeps_graph
-        manager.backend.graphs = {}
         del scene
 
 
@@ -1502,7 +1471,7 @@ def _count_steps(counter: wp.array(dtype=wp.int32)):
 @pytest.mark.parametrize(
     ("solver_cfg", "num_substeps", "decimation"),
     [
-        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), 1, 1, id="single_state"),
+        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), 1, 2, id="single_state"),
         pytest.param(KaminoPADMMSolverCfg(), 2, 3, id="double_state_substeps_decimation"),
     ],
 )
@@ -1525,14 +1494,13 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         counter = wp.zeros(1, dtype=wp.int32, device="cuda:0")
         manager.register_post_step_callback(lambda: wp.launch(_count_steps, 1, inputs=[counter]))
         wrench = wp.array([[0.0, 0.0, 9.81, 0.0, 0.0, 0.0]], dtype=wp.spatial_vector, device="cuda:0")
-        for step in range(3):
-            if step != 1:
-                manager.set_decimation(decimation)
+        for step, count in enumerate((1, 1, decimation, decimation, 1, decimation), start=1):
+            manager.set_decimation(count)
             manager.backend.state_0.body_f.assign(wrench)
             sim.step(visualize=False)
             assert manager.backend.graphs
             np.testing.assert_allclose(manager.backend.state_0.joint_qd.numpy(), 0.0, atol=1e-6)
-            assert counter.numpy()[0] == step + 1
+            assert counter.numpy()[0] == step
 
         substeps = wp.zeros(1, dtype=wp.int32, device="cuda:0")
         manager.register_post_solver_substep_callback(

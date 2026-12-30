@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from isaaclab.sim import SimulationCfg, SimulationContext
 
-    from .ovxr_renderer import OvxrRendererCfg
+    from .ovxr_cfg import OvxrRendererCfg
 
 __all__ = ["OvLibrariesXrCameraFeedCfg", "OvLibrariesXrCfg", "OvLibrariesXrDesktopMirrorCfg", "OvLibrariesXrSession"]
 
@@ -130,6 +130,11 @@ class OvLibrariesXrSession:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+    @property
+    def simulation_context(self) -> SimulationContext:
+        """Pass this prepared context to the manager-based environment as ``sim``."""
+        return self._bootstrap.simulation_context
 
     @property
     def retirement_complete(self) -> bool:
@@ -369,7 +374,7 @@ class OvLibrariesXrSession:
             simulation retires it on STOP, before releasing its cameras and renderers.
 
         Raises:
-            RuntimeError: If a simulation context already exists or extension mode is active.
+            RuntimeError: If a simulation context already exists.
             ValueError: If the XR configuration is invalid.
         """
         cfg = replace(cfg, camera_feeds=tuple(cfg.camera_feeds))
