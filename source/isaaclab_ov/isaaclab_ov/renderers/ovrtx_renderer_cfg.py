@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from .ovrtx_renderer import OVRTXRenderer
 
 
+DEFAULT_LOG_FILE_PATH = os.getenv("ISAACLAB_OVRTX_LOG_FILE", os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log"))
+
+
 class RtxRenderMode(StrEnum):
     """Execution modes for an OVRTX render product."""
 
@@ -167,7 +170,7 @@ class OVRTXBackendCfg(BackendCfg):
     class_type: type[OVRTXBackend] | str = "{DIR}.ovrtx_backend:OVRTXBackend"
     scene_key: OVRTXBaseRendererCfg | None = field(default=None, metadata={"copy": False})
     """None shares the simulation scene; standalone renderers retain their own scene policy."""
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+    log_file_path: str = DEFAULT_LOG_FILE_PATH
     """Native renderer log destination."""
     # FIXME: revert once OVRTX stops warning on every cloned attribute without data.
     log_level: str = "error"
@@ -197,8 +200,8 @@ class OVRTXBaseRendererCfg(RendererCfg):
     log_level: str = "error"
     """OVRTX carb log level: "verbose", "info", "warn", "error"."""
 
-    log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
-    """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
+    log_file_path: str = DEFAULT_LOG_FILE_PATH
+    """Path for the OVRTX log. Defaults to ``ISAACLAB_OVRTX_LOG_FILE`` or ``<system temp>/ovrtx_renderer.log``."""
 
 
 @configclass

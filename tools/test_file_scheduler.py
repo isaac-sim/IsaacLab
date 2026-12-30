@@ -135,29 +135,29 @@ def test_a_job_wider_than_the_budget_gets_every_slot():
     assert "error" not in outcome
 
 
-def test_rendering_jobs_never_overlap_and_others_overtake_them():
+@pytest.mark.parametrize("slots, renders", [(1, True), (2, False)])
+def test_spare_slots_stay_busy_while_a_job_waits_for_its_resources(slots, renders):
     harness = _Harness()
     jobs = [
-        TestFileJob("render-1", renders=True),
-        TestFileJob("render-2", renders=True),
+        TestFileJob("first", slots=slots, renders=renders),
+        TestFileJob("second", slots=slots, renders=renders),
         TestFileJob("plain"),
         TestFileJob("sentinel"),
     ]
-    thread, outcome = _run_in_background(jobs, harness, max_slots=2)
+    thread, outcome = _run_in_background(jobs, harness, max_slots=slots + 1)
 
-    harness.wait_running("render-1", "plain")
-    assert harness.contexts["render-1"].renderer_cold
+    harness.wait_running("first", "plain")
+    assert harness.contexts["first"].renderer_cold == renders
     assert not harness.contexts["plain"].renderer_cold
 
-    # Starting up is not enough: the slot "plain" frees goes past the second renderer to the job behind it.
-    harness.contexts["render-1"].mark_started()
+    harness.contexts["first"].mark_started()
     harness.finish("plain")
-    harness.wait_running("render-1", "sentinel")
-    harness.finish("render-1")
-    harness.wait_running("render-2", "sentinel")
-    assert not harness.contexts["render-2"].renderer_cold
+    harness.wait_running("first", "sentinel")
+    harness.finish("first")
+    harness.wait_running("second", "sentinel")
+    assert not harness.contexts["second"].renderer_cold
 
-    harness.finish("render-2")
+    harness.finish("second")
     harness.finish("sentinel")
     thread.join(_TIMEOUT)
     assert "error" not in outcome

@@ -12,11 +12,14 @@ on:
       # The repo-root conftest.py writes the crash journal these tests read back.
       - "conftest.py"
       - "tools/*.py"
+      - "tools/bundled_dependencies.*"
       - "tools/performance_regression/**"
       - "docker/test/requirements.txt"
       - "tools/performance_regression_thresholds.json"
       # Shared CI action helpers and their co-located tests.
       - ".github/actions/_lib/**"
+      - ".github/actions/gpu-cache/**"
+      - ".github/actions/run-package-tests/**"
       - ".github/actions/upload-omni-github-test-results/**"
       - ".github/actions/ecr-build-push-pull/**"
       - ".github/workflows/build.yaml"
@@ -47,9 +50,16 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/tools-tests.yml
 
+      - name: Install native archive test tools
+        run: |
+          if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends 7zip libarchive13t64
+          fi
+
       # These tests run without Isaac Sim; flaky and pytest-xdist enable retry and parallel crash tests.
       - name: Install test dependencies
-        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml jsonschema
+        run: bash "$GITHUB_WORKSPACE/.github/actions/_lib/with-python-package-retries.sh" python3 -m pip install pytest pytest-xdist junitparser flaky pyyaml jsonschema -r tools/bundled_dependencies.txt
 
       - name: Run tools tests
         env:
@@ -57,8 +67,12 @@ jobs:
           PYTHONPATH: tools
         # Explicit files avoid tests that need Isaac Sim; --noconftest prevents the full-suite orchestrator from running.
         run: python3 -m pytest tools/test_crash_journal.py tools/test_file_scheduler.py
+          tools/test_check_bundled_dependencies.py
           .github/actions/_lib/test_registry_credential_fallback.py
+          .github/actions/gpu-cache/test_cache.py
           .github/actions/_lib/test_performance_workflow.py
+          .github/actions/run-package-tests/test_cleanup_docker_storage.py
+          tools/test_check_licenses.py
           .github/actions/upload-omni-github-test-results/test_junit_to_omni_github_results.py -v --noconftest
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
