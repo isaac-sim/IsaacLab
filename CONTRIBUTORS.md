@@ -239,6 +239,7 @@ Guidelines for modifications:
 * Song Yi
 * Stefan Van de Mosselaer
 * Stephan Pleines
+* Sudarshan Sridhar
 * Sujal
 * Sylvester Kaczmarek
 * Tianqi Tang
