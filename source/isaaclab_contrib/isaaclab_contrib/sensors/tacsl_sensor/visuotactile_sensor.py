@@ -328,15 +328,14 @@ class VisuoTactileSensor(SensorBase):
 
     def _create_physx_views(self) -> None:
         """Bind native body views and the contact mesh's SDF for the full batch."""
-        from isaaclab_ov.sim.views import OvPhysxView
-
         self._physx = self._backend_manager.get_physx_instance()
+        backend = self._backend_manager.backend
         # Resolve the elastomer's destination expression (multi-env glob form for PhysX views).
         # The sensor's parent is the elastomer body.
         elastomer_expr = "/".join(sim_utils.split_path_expr(self.cfg.prim_path)[:-1])
         elastomer_dest_expr = sim_utils.resolve_matching_prims_from_source(elastomer_expr)[0][1]
         elastomer_pattern = sim_utils.path_expr_to_glob(elastomer_dest_expr)
-        self._elastomer_body_view = OvPhysxView(self._physx, elastomer_pattern, self._device)
+        self._elastomer_body_view = backend.create_view(pattern=elastomer_pattern, device=self._device)
         self._elastomer_com_b = wp.to_torch(self._elastomer_body_view.get_attribute("rigid_body_com_pose"))[:, :3].to(
             self._device
         )
@@ -358,7 +357,9 @@ class VisuoTactileSensor(SensorBase):
         if not body:
             raise RuntimeError(f"No contact object rigid body found for mesh at path: {mesh.GetPath()}")
         self._sdf_pattern = sim_utils.path_expr_to_glob(mesh_expr)
-        self._contact_object_body_view = OvPhysxView(self._physx, sim_utils.path_expr_to_glob(body_expr), self._device)
+        self._contact_object_body_view = backend.create_view(
+            pattern=sim_utils.path_expr_to_glob(body_expr), device=self._device
+        )
         self._contact_object_com_b = wp.to_torch(self._contact_object_body_view.get_attribute("rigid_body_com_pose"))[
             :, :3
         ].to(self._device)
