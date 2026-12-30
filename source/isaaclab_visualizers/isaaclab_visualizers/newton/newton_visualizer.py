@@ -1513,10 +1513,15 @@ class NewtonVisualizerBase(BaseVisualizer):
         gui = self._viewer.gui
         callbacks = gui._ui_callbacks.get("rendering") if gui is not None else None
         if callbacks and imgui.tree_node("OpenGL Lighting###lighting"):
-            if isinstance(self, NewtonGLVisualizer) and gui.workspace_enabled:  # the sidebar's callback has its own
+            opengl = isinstance(self, NewtonGLVisualizer)
+            if opengl and gui.workspace_enabled:  # the sidebar's callback has its own
                 self._viewer.draw_sky_and_shadow_toggles(imgui)
             for callback in callbacks:
                 callback(imgui)
+            if opengl:
+                if imgui.button("Reset##opengl_lighting"):
+                    self._reset_lighting()
+                hover_tooltip(imgui, "Return to the lighting and sky this visualizer was configured with")
             imgui.tree_pop()
 
     def _draw_rtx_lighting(self, imgui) -> None:
@@ -3059,8 +3064,18 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
         self._viewer.up_axis = 2  # Z-up
         self._viewer.scaling = 1.0
         self._viewer.particle_color = self.cfg.backend.particle_color
-        self._viewer.renderer.draw_shadows = self.cfg.backend.enable_shadows
         self._viewer.renderer.draw_wireframe = self.cfg.backend.enable_wireframe
+        self._apply_lighting_cfg()
+
+    def _reset_lighting(self) -> None:
+        """Return the OpenGL lighting and sky to the cfg, dropping the user's edits."""
+        for name in ("draw_shadows", "draw_sky", "sky_upper", "sky_lower", "_light_color"):
+            self._viewer._display_options_user.pop(name, None)  # Newton reapplies these when the model changes
+        self._apply_lighting_cfg()
+
+    def _apply_lighting_cfg(self) -> None:
+        """Set the OpenGL lighting and sky from the cfg."""
+        self._viewer.renderer.draw_shadows = self.cfg.backend.enable_shadows
         # Accept list/tuple/array-like config colors; provide a stable tuple for nanobind conversion.
         if self.cfg.background_color is None:
             self._viewer.renderer.draw_sky = self.cfg.backend.enable_sky

@@ -1420,6 +1420,28 @@ def test_newton_gl_background_color(color: tuple[float, float, float] | None) ->
     assert visualizer._viewer.renderer.sky_lower == expected_lower
 
 
+def test_resetting_the_opengl_lighting_returns_to_the_cfg_and_forgets_the_edits():
+    """Newton reapplies remembered edits when the model changes, so a reset drops them as well as the values."""
+    visualizer = NewtonGLVisualizer(VisualizerCfg(backend=NewtonGLBackendCfg()))
+    visualizer._viewer = SimpleNamespace(renderer=SimpleNamespace(), _display_options_user={"show_joints": True})
+    visualizer._configure_viewer()
+    configured = dict(vars(visualizer._viewer.renderer))
+    edits = {
+        "draw_shadows": not configured["draw_shadows"],
+        "draw_sky": not configured["draw_sky"],
+        "sky_upper": (1.0, 0.0, 0.0),
+        "sky_lower": (0.0, 1.0, 0.0),
+        "_light_color": (0.0, 0.0, 1.0),
+    }
+    vars(visualizer._viewer.renderer).update(edits)
+    visualizer._viewer._display_options_user.update(edits)
+
+    visualizer._reset_lighting()
+
+    assert vars(visualizer._viewer.renderer) == configured
+    assert visualizer._viewer._display_options_user == {"show_joints": True}  # other display choices stay
+
+
 def test_term_summary_reads_the_first_docstring_line_of_a_term_function():
     from isaaclab_visualizers.newton.newton_visualizer import term_summary
 
