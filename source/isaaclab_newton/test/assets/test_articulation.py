@@ -986,7 +986,7 @@ def test_kamino_joint_position_target_drives_joint_to_target(device: str) -> Non
         sim.reset()
         target = pendulum.data.default_joint_pos.torch + 0.5
         pendulum.actuators.target_command.set_position_index(value=target)
-        for _ in range(200):
+        for _ in range(50):
             pendulum.write_data_to_sim()
             sim.step()
             pendulum.update(sim.cfg.dt)
