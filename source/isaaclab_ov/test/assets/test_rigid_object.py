@@ -86,9 +86,13 @@ def _spawn_static_colliders(sim: SimulationContext) -> RigidObject:
 
 
 def _spawn_collection(
-    sim: SimulationContext, name: str, y_offset: float, spawn: sim_utils.SpawnerCfg | None = None
+    sim: SimulationContext,
+    name: str,
+    y_offset: float,
+    spawn: sim_utils.SpawnerCfg | None = None,
+    body_names: tuple[str, ...] = ("left", "middle", "right"),
 ) -> RigidObjectCollection:
-    """Author one canonical ``N=2, B=3`` local collection."""
+    """Author a collection with two environments."""
     if spawn is None:
         spawn = sim_utils.CuboidCfg(
             size=(0.2, 0.2, 0.2),
@@ -106,7 +110,7 @@ def _spawn_collection(
                     spawn=spawn,
                     init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, float(body_index), 1.0)),
                 )
-                for body_index, body_name in enumerate(("left", "middle", "right"))
+                for body_index, body_name in enumerate(body_names)
             }
         ),
         sim,
@@ -386,10 +390,11 @@ def scene(request: pytest.FixtureRequest) -> Iterator[_RigidScene]:
         dynamic = _spawn_cubes(sim, "Dynamic", y_offset=0.0, disable_gravity=True)
         kinematic = _spawn_cubes(sim, "Kinematic", y_offset=2.0, kinematic_enabled=True)
         spinning = _spawn_cubes(sim, "Spinning", y_offset=4.0, disable_gravity=True)
-        # Collection bodies disable gravity and span three units along y.
+        # Keep the six-body collection outside the three-body groups.
         fused = _spawn_collection(sim, "Fused", y_offset=7.0)
         stepped = _spawn_collection(sim, "Stepped", y_offset=11.0)
-        wrenched = _spawn_collection(sim, "Wrenched", y_offset=15.0)
+        # Six bodies match the width of a spatial vector, but the native binding is still flat.
+        wrenched = _spawn_collection(sim, "Wrenched", y_offset=23.0, body_names=tuple("abcdef"))
         mixed = _spawn_collection(sim, "Mixed", y_offset=19.0)
         for env, body in ((0, 0), (1, 2)):
             prim = sim.stage.GetPrimAtPath(f"/World/Mixed/Env_{env}/Object_{body}")
@@ -468,12 +473,14 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
         assert torch.count_nonzero(composer.composed_torque.torch) == 0
 
     # Stopping a moving cube is a state write. No force acts on it during the next step.
+    acceleration = rigid_object.data.body_com_acc_w.torch
+    assert acceleration[1, 0, 0] > 0
+    previous = acceleration.clone()
     rigid_object.write_root_com_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=device), env_ids=[1])
+    torch.testing.assert_close(rigid_object.data.body_com_acc_w.torch, previous)
     sim.step()
     rigid_object.update(sim.cfg.dt)
-    torch.testing.assert_close(
-        rigid_object.data.body_com_acc_w.torch[1, 0], torch.zeros(6, device=device), atol=1e-5, rtol=0.0
-    )
+    torch.testing.assert_close(acceleration[1, 0], torch.zeros(6, device=device), atol=1e-5, rtol=0.0)
 
     # A product of inertia makes OVPhysX re-derive the principal axes; the COM caches follow without a step.
     rigid_object.data.body_com_quat_w  # primes the world-frame COM cache before the inertia write
@@ -517,7 +524,7 @@ def test_initialization_with_kinematic_enabled(scene: _RigidScene, capfd: pytest
         f"/World/{name}/Env_{i}/Object_{body}"
         for name in ("Fused", "Stepped", "Wrenched", "Mixed")
         for i in (0, 1)
-        for body in (0, 1, 2)
+        for body in range(6 if name == "Wrenched" else _NUM_BODIES)
     }
     assert provider.transform_count == len(expected_paths)
     assert set(provider.backend.transform_paths) == expected_paths
@@ -703,13 +710,19 @@ def test_wrench_reaches_only_the_selected_collection_body(scene: _RigidScene) ->
     velocity = collection.data.body_com_vel_w.torch
     acceleration = collection.data.body_com_acc_w.torch
     torch.testing.assert_close(acceleration, (velocity - velocity_before) / sim.cfg.dt, atol=1e-4, rtol=1e-5)
+    torch.testing.assert_close(acceleration[1, 1, 0], torch.tensor(20.0, device=device), atol=1e-4, rtol=1e-5)
     assert velocity[1, 1, 0] > velocity_before[1, 1, 0] + 1e-3
-    unselected = torch.ones((_NUM_ENVS, _NUM_BODIES), dtype=torch.bool, device=device)
+    unselected = torch.ones((_NUM_ENVS, collection.num_bodies), dtype=torch.bool, device=device)
     unselected[1, 1] = False
     torch.testing.assert_close(velocity[unselected], velocity_before[unselected], atol=1e-6, rtol=0.0)
 
+    collection.write_body_com_velocity_to_sim_index(
+        body_velocities=torch.zeros(1, 1, 6, device=device), env_ids=[1], body_ids=[1]
+    )
+    assert collection.data.body_com_acc_w.torch[1, 1, 0] > 0
+
     # Reset clears both wrench composers.
-    ones = torch.ones((_NUM_ENVS, _NUM_BODIES, 3), device=device)
+    ones = torch.ones((_NUM_ENVS, collection.num_bodies, 3), device=device)
     collection.instantaneous_wrench_composer.add_forces_and_torques_index(forces=ones, torques=ones)
     collection.reset()
     for composer in (collection.instantaneous_wrench_composer, collection.permanent_wrench_composer):
@@ -719,14 +732,6 @@ def test_wrench_reaches_only_the_selected_collection_body(scene: _RigidScene) ->
 
 
 @pytest.mark.parametrize("scene", _CUDA_SCENES, indirect=True)
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "OVPhysX RigidObjectCollection partial body pose writes push whole environment rows from a pose buffer "
-        "that is not refreshed first, so unselected bodies of a selected environment are rewound to stale poses."
-    ),
-)
 def test_partial_body_pose_write_preserves_unselected_bodies_after_steps(scene: _RigidScene) -> None:
     """A partial (environment, body) pose write must not rewind the unselected bodies of that environment."""
     collection, sim, device = scene.stepped, scene.sim, scene.device
@@ -757,3 +762,4 @@ def test_partial_body_pose_write_preserves_unselected_bodies_after_steps(scene: 
         body_ids=torch.tensor([1], dtype=torch.int32, device=device),
     )
     torch.testing.assert_close(read_backend_poses(), expected)
+    torch.testing.assert_close(collection.data.body_link_pose_w.torch, expected)

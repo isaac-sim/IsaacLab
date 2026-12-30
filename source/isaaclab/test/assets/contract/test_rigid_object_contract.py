@@ -389,23 +389,15 @@ def _read_backend(backend: str, asset: str, raw, quantity: str, num_bodies: int)
             "collection": {"pose": TT.LINK_POSE, "velocity": TT.LINK_VELOCITY, "mass": TT.BODY_MASS},
         }
         values = torch.as_tensor(raw.bindings[bindings[asset][quantity]]._data)
+        if asset == "collection":
+            values = values.reshape(num_bodies, _NUM_INSTANCES, -1).transpose(0, 1)
     return values.reshape(_NUM_INSTANCES, num_bodies, -1).cpu().clone()
 
 
 @pytest.mark.parametrize("selection", ["index", "mask"])
 @pytest.mark.parametrize("quantity", _PARTIAL_WRITES)
 @pytest.mark.parametrize("asset", _ASSETS)
-def test_partial_write_preserves_unselected_backend_elements(monkeypatch, request, backend, asset, quantity, selection):
-    if backend == "ovphysx" and asset == "collection" and quantity != "mass":
-        # Product bug: OVPhysX pushes whole environment rows from a pose/velocity buffer that a partial write does
-        # not refresh first, so the unselected bodies of the selected environment receive stale (here zero) state.
-        request.applymarker(
-            pytest.mark.xfail(
-                raises=AssertionError,
-                strict=True,
-                reason="OVPhysX partial body writes overwrite unselected bodies of the selected environment",
-            )
-        )
+def test_partial_write_preserves_unselected_backend_elements(monkeypatch, backend, asset, quantity, selection):
     obj, raw, _, num_bodies = _create(asset, backend, monkeypatch)
     written, trailing = _PARTIAL_WRITES[quantity]
     per_body = asset == "collection" or quantity == "mass"

@@ -1,3 +1,4 @@
-* Rigid objects and collections now report the latest OVPhysX solver acceleration. Direct velocity writes no longer
-  cause a spike. To include prescribed velocity changes or average over multiple steps, difference the velocities
-  at the two endpoints and divide by the elapsed time.
+* Fixed acceleration spikes after velocity writes. OVPhysX reports the last solver acceleration until the next
+  physics step. To include a prescribed velocity jump, difference velocities across the write and divide by elapsed time.
+* Fixed body ordering in rigid object collections when the body count matches a tensor's component count.
+  Partial state writes now preserve the other bodies in each selected environment.

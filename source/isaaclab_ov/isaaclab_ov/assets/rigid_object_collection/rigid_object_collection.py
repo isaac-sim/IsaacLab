@@ -212,16 +212,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             outputs=[self._wrench_buf],
             device=self._device,
         )
-        binding = self._get_binding(TT.LINK_WRENCH)
-        if binding is not None:
-            # The articulation-mode mock used by iface tests exposes an instance-major
-            # ``(N, B, 9)`` view directly; the native fused binding lays elements body-
-            # major flat as ``(N * B, 9)``. Dispatch via the binding's exposed shape.
-            if len(binding.shape) >= 2 and binding.shape[1] == self._num_bodies:
-                self._root_view.set_attribute(TT.LINK_WRENCH, self._wrench_buf)
-            else:
-                view = self.reshape_data_to_view_3d(self._wrench_buf, 9, device=self._device)
-                self._root_view.set_attribute(TT.LINK_WRENCH, view)
+        self._root_view.set_attribute(TT.LINK_WRENCH, self._wrench_native)
         inst.reset()
 
     def update(self, dt: float) -> None:
@@ -414,13 +405,13 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             outputs=[self.data._body_link_pose_w.data, self.data._body_link_state_w.data, self.data._body_state_w.data],
             device=self._device,
         )
-        # Mark the link pose fresh so reads within the same step return the
-        # kernel-written value rather than re-fetching the pre-step OVPhysX state.
-        self.data._body_link_pose_w.timestamp = self.data._sim_timestamp
+        # Only a full overwrite can make a previously stale cache current.
+        if env_ids is self._ALL_ENV_INDICES and body_ids is self._ALL_BODY_INDICES:
+            self.data._body_link_pose_w.timestamp = self.data._sim_timestamp
         if not skip_forward:
             self.data._reset_pose()
         # set into simulation
-        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids=env_ids)
+        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids, body_ids)
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
 
     def write_body_link_pose_to_sim_mask(
@@ -460,7 +451,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         if not skip_forward:
             self.data._reset_pose()
         # set into simulation
-        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids=env_ids)
+        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids, body_ids)
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
 
     def write_body_com_pose_to_sim_index(
@@ -507,7 +498,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         if not skip_forward:
             self.data._reset_pose(from_link=False)
         # set into simulation (OVPhysX only exposes the link frame)
-        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids=env_ids)
+        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids, body_ids)
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
 
     def write_body_com_pose_to_sim_mask(
@@ -554,7 +545,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         if not skip_forward:
             self.data._reset_pose(from_link=False)
         # set into simulation (OVPhysX only exposes the link frame)
-        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids=env_ids)
+        self._binding_write(TT.LINK_POSE, self.data._body_link_pose_w.data, env_ids, body_ids)
         self._backend_manager._scene_data_backend.transforms_timestamp += 1
 
     def write_body_com_velocity_to_sim_index(
@@ -714,14 +705,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         selected = wp.indexedarray(self.data._body_mass.data, [env_ids, body_ids])
         values = wp.from_torch(masses, dtype=wp.float32) if isinstance(masses, torch.Tensor) else masses
         wp.copy(selected, values)
-        wp.copy(self.data._cpu_body_mass, self.data._body_mass.data)
-        wp.synchronize_stream(self._device)
-        self._binding_write(
-            TT.BODY_MASS,
-            self.data._cpu_body_mass,
-            env_ids=env_ids,
-            device="cpu",
-        )
+        self._binding_write(TT.BODY_MASS, self.data._body_mass.data, env_ids, body_ids)
 
     def set_masses_mask(
         self,
@@ -747,6 +731,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 Shape is (num_instances,).
         """
         env_ids = self._resolve_env_ids(env_mask=env_mask)
+        body_ids = self._resolve_body_ids(body_mask=body_mask)
         self.assert_shape_and_dtype(masses, (self._num_instances, self._num_bodies), wp.float32, "masses")
         wp.launch(
             memory.make_masked_copy(wp.float32, 2),
@@ -755,9 +740,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             outputs=[self.data._body_mass.data],
             device=self._device,
         )
-        wp.copy(self.data._cpu_body_mass, self.data._body_mass.data)
-        wp.synchronize_stream(self._device)
-        self._binding_write(TT.BODY_MASS, self.data._cpu_body_mass, env_ids=env_ids, device="cpu")
+        self._binding_write(TT.BODY_MASS, self.data._body_mass.data, env_ids, body_ids)
 
     def set_coms_index(
         self,
@@ -790,15 +773,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         values = wp.from_torch(coms, dtype=wp.transformf) if isinstance(coms, torch.Tensor) else coms
         wp.copy(selected, values)
         self.data._reset_body_com_pose_b_dependents()
-        wp.copy(self.data._cpu_body_coms, self.data._body_com_pose_b.data.view(wp.float32))
-        wp.synchronize_stream(self._device)
-        self._binding_write(
-            TT.BODY_COM_POSE,
-            self.data._cpu_body_coms,
-            env_ids=env_ids,
-            device="cpu",
-            data_dim=7,
-        )
+        self._binding_write(TT.BODY_COM_POSE, self.data._body_com_pose_b.data, env_ids, body_ids)
 
     def set_coms_mask(
         self,
@@ -825,6 +800,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 Shape is (num_instances,).
         """
         env_ids = self._resolve_env_ids(env_mask=env_mask)
+        body_ids = self._resolve_body_ids(body_mask=body_mask)
         self.assert_shape_and_dtype(coms, (self._num_instances, self._num_bodies), wp.transformf, "coms")
         wp.launch(
             memory.make_masked_copy(wp.transformf, 2),
@@ -834,15 +810,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             device=self._device,
         )
         self.data._reset_body_com_pose_b_dependents()
-        wp.copy(self.data._cpu_body_coms, self.data._body_com_pose_b.data.view(wp.float32))
-        wp.synchronize_stream(self._device)
-        self._binding_write(
-            TT.BODY_COM_POSE,
-            self.data._cpu_body_coms,
-            env_ids=env_ids,
-            device="cpu",
-            data_dim=7,
-        )
+        self._binding_write(TT.BODY_COM_POSE, self.data._body_com_pose_b.data, env_ids, body_ids)
 
     def set_inertias_index(
         self,
@@ -875,15 +843,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         selected = wp.indexedarray(self.data._body_inertia.data, [env_ids, body_ids])
         values = wp.from_torch(inertias, dtype=wp.float32) if isinstance(inertias, torch.Tensor) else inertias
         wp.copy(selected, values)
-        wp.copy(self.data._cpu_body_inertia, self.data._body_inertia.data)
-        wp.synchronize_stream(self._device)
-        self._binding_write(
-            TT.BODY_INERTIA,
-            self.data._cpu_body_inertia,
-            env_ids=env_ids,
-            device="cpu",
-            data_dim=9,
-        )
+        self._binding_write(TT.BODY_INERTIA, self.data._body_inertia.data, env_ids, body_ids)
         # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
         reset_timestamps([self.data._body_com_pose_b])
         self.data._reset_body_com_pose_b_dependents()
@@ -914,6 +874,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 Shape is (num_instances,).
         """
         env_ids = self._resolve_env_ids(env_mask=env_mask)
+        body_ids = self._resolve_body_ids(body_mask=body_mask)
         self.assert_shape_and_dtype(inertias, (self._num_instances, self._num_bodies, 9), wp.float32, "inertias")
         wp.launch(
             memory.make_masked_copy(wp.float32, 3),
@@ -922,15 +883,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             outputs=[self.data._body_inertia.data],
             device=self._device,
         )
-        wp.copy(self.data._cpu_body_inertia, self.data._body_inertia.data)
-        wp.synchronize_stream(self._device)
-        self._binding_write(
-            TT.BODY_INERTIA,
-            self.data._cpu_body_inertia,
-            env_ids=env_ids,
-            device="cpu",
-            data_dim=9,
-        )
+        self._binding_write(TT.BODY_INERTIA, self.data._body_inertia.data, env_ids, body_ids)
         # OVPhysX recomputes the principal-axis rotation when setting inertia, so the cached COM pose is stale.
         reset_timestamps([self.data._body_com_pose_b])
         self.data._reset_body_com_pose_b_dependents()
@@ -972,14 +925,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
 
         self._num_bodies = len(self._prim_paths)
 
-        # ovphysx 0.4.3+ accepts ``prim_paths=[g0, ..., g_{B-1}]`` and returns a single
-        # binding spanning N*B prims with shape ``(N*B, D)`` in body-major order
-        # ``(body0_env0, body0_env1, ..., body1_env0, ...)``. Bindings are stored under
-        # the ``LINK_*``/``BODY_*`` data-class keys so the same key works with the
-        # articulation-mode mock used by iface tests.
-        # The view creates each fused binding from the underlying RIGID_BODY_* type but stores
-        # it under the collection's LINK_*/BODY_* data-class key via key_aliases (every alias
-        # stays within its CPU/GPU residency class, which the view requires).
+        # One fused binding per attribute, with all environments of each body contiguous.
         key_aliases = {
             TT.LINK_POSE: TT.RIGID_BODY_POSE,
             TT.LINK_VELOCITY: TT.RIGID_BODY_VELOCITY,
@@ -1003,15 +949,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                     f" UsdPhysics.RigidBodyAPI prim."
                 ) from e
 
-        # Native fused binding has ``count == N * num_bodies`` (body-major flat).
-        pose_count = self._root_view.binding_for(TT.LINK_POSE).count
-        if pose_count % self._num_bodies != 0:
-            raise RuntimeError(
-                f"Fused LINK_POSE binding count {pose_count} is not divisible by"
-                f" num_bodies {self._num_bodies}. prim_paths={self._prim_paths!r}."
-            )
-        self._num_instances = pose_count // self._num_bodies
-
         self._data = RigidObjectCollectionData(
             root_view=self._root_view,
             num_bodies=self._num_bodies,
@@ -1019,6 +956,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             backend_manager=self._backend_manager,
         )
 
+        self._num_instances = self._data.num_instances
         self._create_buffers()
         dynamic = self._backend_manager._dynamic_body_flags(self._root_view.prim_paths)
         self._is_kinematic = not dynamic.any()
@@ -1041,8 +979,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._dynamic_mask: wp.array | None = None
         self._ALL_ENV_INDICES = wp.array(np.arange(N), dtype=wp.int32, device=self._device)
         self._ALL_BODY_INDICES = wp.array(np.arange(B), dtype=wp.int32, device=self._device)
-        self._sim_env_ids = wp.empty(N, dtype=wp.int32, device=self._device)
-        self._sim_env_ids_views: dict[int, wp.array] = {}
         num_view_ids = N * B
         self._ALL_VIEW_INDICES = wp.array(np.arange(num_view_ids), dtype=wp.int32, device=self._device)
         self._sim_view_ids = wp.empty(num_view_ids, dtype=wp.int32, device=self._device)
@@ -1057,9 +993,9 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._ALL_TRUE_ENV_MASK = wp.array(np.ones(N, dtype=bool), dtype=wp.bool, device=self._device)
         self._ALL_TRUE_BODY_MASK = wp.array(np.ones(B, dtype=bool), dtype=wp.bool, device=self._device)
 
-        # External wrench buffer: direct (N, B, 9) contiguous allocation.
-        # The fused LINK_WRENCH binding writes from a single (N, B, 9) buffer.
-        self._wrench_buf = wp.zeros((N, B, 9), dtype=wp.float32, device=self._device)
+        # The kernel indexes (environment, body) while writing directly into the fused binding layout.
+        self._wrench_native = wp.empty((B, N, 9), dtype=wp.float32, device=self._device)
+        self._wrench_buf = self._wrench_native.transpose((1, 0, 2))
 
         self._instantaneous_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
         self._permanent_wrench_composer = WrenchComposer(self, supports_world_at_com=True)
@@ -1108,22 +1044,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
     Helper functions.
     """
 
-    def _get_binding(self, tensor_type: int):
-        """Return the cached fused :class:`TensorBinding` for *tensor_type*.
-
-        All bindings are eagerly created in :meth:`_initialize_impl` and stored
-        under the ``TT.LINK_*`` / ``TT.BODY_*`` keys that
-        :class:`RigidObjectCollectionData` uses.
-
-        Args:
-            tensor_type: The TensorType constant identifying which simulation
-                buffer to bind (e.g. :attr:`~isaaclab_ov.tensor_types.LINK_POSE`).
-
-        Returns:
-            The cached :class:`TensorBinding`, or ``None`` if not found.
-        """
-        return self._root_view.try_binding_for(tensor_type)
-
     def reshape_data_to_view_2d(self, data: wp.array, device: str | None = None) -> wp.array:
         """Reshape instance-major ``(num_instances, num_bodies)`` data to body-major view order.
 
@@ -1140,17 +1060,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         Returns:
             Contiguous body-major flat buffer with shape ``(num_bodies * num_instances,)``.
         """
-        if device is None:
-            device = str(data.device)
-        element_size = wp.types.type_size_in_bytes(data.dtype)
-        strided_view = wp.array(
-            ptr=data.ptr,
-            shape=(self.num_bodies, self.num_instances),
-            dtype=data.dtype,
-            strides=(element_size, self.num_bodies * element_size),
-            device=str(data.device),
-        )
-        return wp.clone(strided_view, device=device).reshape((self.num_bodies * self.num_instances,))
+        return wp.clone(data.transpose(), device=device).flatten()
 
     def reshape_data_to_view_3d(
         self, data: wp.array | torch.Tensor, data_dim: int, device: str | None = None
@@ -1175,83 +1085,26 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 device = data.device
             return data.transpose(0, 1).reshape(self.num_bodies * self.num_instances, data_dim).to(device).contiguous()
 
-        if device is None:
-            device = str(data.device)
-        element_size = wp.types.type_size_in_bytes(data.dtype)
-        row_size = element_size * data_dim
-        strided_view = wp.array(
-            ptr=data.ptr,
-            shape=(self.num_bodies, self.num_instances, data_dim),
-            dtype=data.dtype,
-            strides=(row_size, self.num_bodies * row_size, element_size),
-            device=str(data.device),
-        )
-        return wp.clone(strided_view, device=device).reshape((self.num_bodies * self.num_instances, data_dim))
+        return wp.clone(data.transpose((1, 0, 2)), device=device).reshape((-1, data_dim))
 
     def _binding_write(
         self,
         tensor_type: int,
-        instance_major_data: wp.array,
-        env_ids: wp.array,
-        sim_env_ids: wp.array | None = None,
-        device: str | None = None,
-        data_dim: int | None = None,
+        data: wp.array,
+        env_ids: wp.array | torch.Tensor,
+        body_ids: wp.array | torch.Tensor,
+        mask: wp.array | None = None,
     ) -> None:
-        """Write an instance-major buffer through a fused binding.
-
-        Dispatches to one of two paths depending on the binding's layout:
-
-        * **Native fused binding** (``count == num_instances * num_bodies``,
-          body-major flat layout): the instance-major buffer is reshaped via
-          :meth:`reshape_data_to_view_2d` / :meth:`reshape_data_to_view_3d` to a
-          contiguous body-major view, then written with body-major view indices
-          ``view_id = body_id * num_instances + env_id``.
-        * **Articulation-mode mock** (``count == num_instances``, instance-major
-          ``(N, B[, D])`` shape): the buffer is written directly with the
-          environment indices, matching the existing mock contract.
-
-        Args:
-            tensor_type: TensorType key identifying the cached binding.
-            instance_major_data: Instance-major buffer of shape ``(N, B)`` or
-                ``(N, B, data_dim)``.  May use ``wp.float32`` or a structured dtype.
-            env_ids: Environment indices (1D ``wp.int32`` on ``self._device`` or
-                ``"cpu"`` for CPU-only bindings).
-            sim_env_ids: Optional int32 environment-index scratch.
-            device: Destination device for the body-major clone (only used on the
-                fused-binding path).  Defaults to ``self._device``.
-            data_dim: When provided, treat the buffer as 3D and use
-                :meth:`reshape_data_to_view_3d`.  When ``None`` (default), use
-                :meth:`reshape_data_to_view_2d`.
-        """
-        binding = self._get_binding(tensor_type)
-        if binding is None:
-            return
-        if device is None:
-            device = self._device
-        # Disambiguate via the binding's exposed shape: the articulation-mode
-        # mock returns a directly instance-major view ``(N, B[, D])`` while the
-        # native fused multi-prim binding lays elements body-major-flat with
-        # ``shape == (N * B[, D])``.
-        is_mock_layout = len(binding.shape) >= 2 and binding.shape[1] == self._num_bodies
-        if is_mock_layout:
-            float32_data = (
-                instance_major_data if instance_major_data.dtype == wp.float32 else instance_major_data.view(wp.float32)
-            )
-            self._root_view.set_attribute(
-                tensor_type, float32_data, indices=self._get_sim_env_ids(env_ids, sim_env_ids)
-            )
-            return
-        # Native fused path: body-major flat (N*B[, D]); reshape and use view_ids.
-        if data_dim is None:
-            view = self.reshape_data_to_view_2d(instance_major_data, device=device).view(wp.float32)
+        """Publish only selected native rows. A mixed kinematic selection already has a body-major mask."""
+        native, view = self.data._binding_buffers(tensor_type, data)
+        wp.copy(native, view)
+        if native.device != view.device:
+            wp.synchronize_stream(view.device)
+        if mask is not None:
+            self._root_view.set_attribute(tensor_type, native, mask=mask.flatten())
         else:
-            view = self.reshape_data_to_view_3d(instance_major_data, data_dim, device=device)
-        view_ids = self._env_body_ids_to_view_ids(env_ids, self._ALL_BODY_INDICES, device=device)
-        self._root_view.set_attribute(tensor_type, view, indices=view_ids)
-
-    """
-    Internal helper.
-    """
+            indices = self._env_body_ids_to_view_ids(env_ids, body_ids, device=str(native.device))
+            self._root_view.set_attribute(tensor_type, native, indices=indices)
 
     def _write_body_velocity(
         self,
@@ -1303,7 +1156,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             outputs = [
                 data._body_link_vel_w.data,
                 data._body_com_vel_w.data,
-                data._body_com_acc_w.data,
                 data._body_link_state_w.data,
                 data._body_state_w.data,
                 data._body_com_state_w.data,
@@ -1313,7 +1165,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             inputs = [values, env_ids, body_ids, from_mask, write_mask]
             outputs = [
                 data._body_com_vel_w.data,
-                data._body_com_acc_w.data,
                 data._body_state_w.data,
                 data._body_com_state_w.data,
             ]
@@ -1322,15 +1173,11 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         )
         # A mixed write leaves untouched rows in the cache. Keep a stale timestamp stale
         # so the next read also fetches the velocities PhysX derived for kinematic bodies.
-        if write_mask is None and not link_frame and not from_mask:
+        if write_mask is None and env_ids is self._ALL_ENV_INDICES and body_ids is self._ALL_BODY_INDICES:
             data._body_com_vel_w.timestamp = data._sim_timestamp
         if not skip_forward:
             data._reset_velocity(from_com=not link_frame)
-        if write_mask is None:
-            self._binding_write(TT.LINK_VELOCITY, data._body_com_vel_w.data, env_ids=env_ids)
-        else:
-            view = self.reshape_data_to_view_2d(data._body_com_vel_w.data).view(wp.float32)
-            self._root_view.set_attribute(TT.LINK_VELOCITY, view, mask=write_mask.flatten())
+        self._binding_write(TT.LINK_VELOCITY, data._body_com_vel_w.data, env_ids, body_ids, write_mask)
 
     def _resolve_env_ids(self, env_ids=None, env_mask: wp.array | None = None) -> wp.array | torch.Tensor:
         """Resolve environment indices on ``self._device``.
@@ -1418,18 +1265,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         """
         return resolve_1d_mask(mask=body_mask, all_mask=self._ALL_TRUE_BODY_MASK)
 
-    def _sim_env_ids_view(self, count: int) -> wp.array:
-        """Return a cached prefix of the simulator-index scratch buffer."""
-        if count not in self._sim_env_ids_views:
-            self._sim_env_ids_views[count] = wp.array(
-                ptr=self._sim_env_ids.ptr,
-                shape=(count,),
-                dtype=wp.int32,
-                device=self._device,
-                copy=False,
-            )
-        return self._sim_env_ids_views[count]
-
     def _sim_view_ids_view(self, count: int) -> wp.array:
         """Return a cached prefix of the device view-index scratch."""
         if count not in self._sim_view_ids_views:
@@ -1453,20 +1288,6 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 copy=False,
             )
         return self._cpu_view_ids_views[count]
-
-    def _get_sim_env_ids(self, env_ids: wp.array | torch.Tensor, sim_env_ids: wp.array | None = None) -> wp.array:
-        """Return int32 environment indices for OVPhysX."""
-        if isinstance(env_ids, torch.Tensor):
-            if env_ids.dtype == torch.int64 and sim_env_ids is None:
-                return wp.from_torch(env_ids.to(device=self._device, dtype=torch.int32), dtype=wp.int32)
-            env_ids = wp.from_torch(env_ids)
-        if env_ids.dtype == wp.int64:
-            if sim_env_ids is None:
-                return wp.from_torch(wp.to_torch(env_ids).to(device=self._device, dtype=torch.int32), dtype=wp.int32)
-            return sim_env_ids
-        if str(env_ids.device) != self._device:
-            return wp.clone(env_ids, device=self._device)
-        return env_ids
 
     """
     Deprecated properties and methods.
