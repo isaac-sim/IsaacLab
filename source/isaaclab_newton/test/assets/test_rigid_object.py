@@ -349,13 +349,12 @@ def test_files_with_differently_nested_bodies_share_one_view(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
-@pytest.mark.parametrize("is_global", [True, False], ids=["world_frame", "body_frame"])
 @pytest.mark.parametrize("solver_cfg_cls", [None, KaminoPADMMSolverCfg], ids=["mjwarp", "kamino"])
-def test_external_wrench_matches_newton_euler(device: str, is_global: bool, solver_cfg_cls: type | None) -> None:
+def test_external_wrench_matches_newton_euler(device: str, solver_cfg_cls: type[KaminoPADMMSolverCfg] | None) -> None:
     """A constant wrench at the COM of a free cube gives ``a = F / m`` and ``alpha = tau / I``.
 
     The cube starts yawed by 90 degrees, so a body-frame input along body X acts along world Y. The torque also
-    acts about body X, which stays fixed in the world while the cube spins about it.
+    acts about body X, which stays fixed in the world while the cube spins about it. Both frames start from rest.
     """
     mass, size, num_steps = 1.0, 0.2, 20
     inertia = mass * size**2 / 6.0  # solid cube about any axis through its center [kg m^2]
@@ -368,24 +367,30 @@ def test_external_wrench_matches_newton_euler(device: str, is_global: bool, solv
 
         forces = torch.tensor([[[force_in, 0.0, 0.0]]], device=device)
         torques = torch.tensor([[[torque_in, 0.0, 0.0]]], device=device)
-        for _ in range(num_steps):
-            # Global wrenches act at a world point, so keep it on the moving COM.
-            positions = cube.data.body_com_pos_w.torch if is_global else None
-            cube.permanent_wrench_composer.set_forces_and_torques_index(
-                forces=forces, torques=torques, positions=positions, is_global=is_global
-            )
-            cube.write_data_to_sim()
-            sim.step()
-            cube.update(sim.cfg.dt)
-
         t = num_steps * sim.get_physics_dt()
-        axis_w = torch.tensor([1.0, 0.0, 0.0] if is_global else [0.0, 1.0, 0.0], device=device)
-        torch.testing.assert_close(
-            cube.data.root_com_lin_vel_w.torch[0], axis_w * force_in / mass * t, atol=1e-4, rtol=1e-3
-        )
-        torch.testing.assert_close(
-            cube.data.root_com_ang_vel_w.torch[0], axis_w * torque_in / inertia * t, atol=1e-4, rtol=1e-3
-        )
+        for is_global, axis in ((True, (1.0, 0.0, 0.0)), (False, (0.0, 1.0, 0.0))):
+            cube.write_root_pose_to_sim_index(root_pose=cube.data.default_root_pose.torch)
+            cube.write_root_velocity_to_sim_index(root_velocity=torch.zeros_like(cube.data.default_root_vel.torch))
+            cube.reset()
+            for _ in range(num_steps):
+                # Global wrenches act at a world point, so keep it on the moving COM.
+                positions = cube.data.body_com_pos_w.torch if is_global else None
+                cube.permanent_wrench_composer.set_forces_and_torques_index(
+                    forces=forces, torques=torques, positions=positions, is_global=is_global
+                )
+                cube.write_data_to_sim()
+                sim.step()
+                cube.update(sim.cfg.dt)
+
+            axis_w = torch.tensor(axis, device=device)
+            for name, velocity, acceleration in (
+                ("linear", cube.data.root_com_lin_vel_w, force_in / mass),
+                ("angular", cube.data.root_com_ang_vel_w, torque_in / inertia),
+            ):
+                label = f"{name} velocity, {'world' if is_global else 'body'}-frame wrench"
+                torch.testing.assert_close(
+                    velocity.torch[0], axis_w * acceleration * t, atol=1e-4, rtol=1e-3, msg=lambda m: f"{label}: {m}"
+                )
 
 
 ##

@@ -6,6 +6,7 @@
 """Tests for the Newton JointWrenchSensor."""
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -29,7 +30,7 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import Articulation, ArticulationCfg
 from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
 from isaaclab.sensors.joint_wrench import JointWrenchSensor, JointWrenchSensorCfg
-from isaaclab.sim import SimulationCfg
+from isaaclab.sim import SimulationCfg, SimulationContext
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils import math as math_utils
@@ -113,7 +114,7 @@ class _NestedRootAntSceneCfg(InteractiveSceneCfg):
     wrench = JointWrenchSensorCfg(prim_path="{ENV_REGEX_NS}/Robot")
 
 
-def _newton_sim(solver_cfg):
+def _newton_sim(solver_cfg: MJWarpSolverCfg | KaminoPADMMSolverCfg) -> Iterator[SimulationContext]:
     """Yield a Newton simulation context stepping ``solver_cfg``."""
     sim_cfg = SimulationCfg(
         dt=1.0 / 200.0,
@@ -127,18 +128,19 @@ def _newton_sim(solver_cfg):
 
 
 @pytest.fixture
-def sim():
+def sim() -> Iterator[SimulationContext]:
     """Simulation context using the Newton backend."""
     yield from _newton_sim(MJWarpSolverCfg())
 
 
 @pytest.fixture
-def kamino_sim():
+def kamino_sim() -> Iterator[SimulationContext]:
     """Simulation context using the Newton backend with the Kamino solver."""
     yield from _newton_sim(KaminoPADMMSolverCfg())
 
 
-def test_kamino_joint_wrench_frame(kamino_sim, tmp_path):
+@pytest.mark.integration
+def test_kamino_joint_wrench_frame(kamino_sim: SimulationContext, tmp_path: Path) -> None:
     """Kamino reports the analytic reaction of the shared cross-backend joint-wrench fixture."""
     test_joint_wrench_frame(kamino_sim, tmp_path)
 

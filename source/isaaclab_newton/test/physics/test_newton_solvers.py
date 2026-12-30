@@ -372,50 +372,9 @@ _KAMINO_DYNAMICS_FIELD_VALUES = [
     ("linear_solver_kwargs", {"maxiter": 9}),
 ]
 
-
-def _assert_forwarded(config, field_values: list[tuple[str, object]]) -> None:
-    for field_name, value in field_values:
-        assert hasattr(config, field_name), f"{field_name!r} disappeared from {type(config).__name__}."
-        assert getattr(config, field_name) == value
-
-
-def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
-    """Every tunable P-ADMM and dynamics field reaches Newton's config; Isaac Lab-only fields do not."""
-    with pytest.raises(TypeError, match="compl_tolerance"):
-        KaminoPADMMCfg(compl_tolerance=1.0e-5)
-
-    solver_cfg = KaminoPADMMSolverCfg(
-        sparse_jacobian=True,
-        sparse_dynamics=True,
-        dynamics=KaminoDynamicsCfg(**dict(_KAMINO_DYNAMICS_FIELD_VALUES[1:])),
-        dynamics_solver_cfg=KaminoPADMMCfg(**dict(_KAMINO_PADMM_FIELD_VALUES)),
-        solver_type="isaaclab_metadata_should_not_forward",
-        max_contacts_per_world=32,
-    )
-
-    newton_cfg = solver_cfg.to_solver_config()
-
-    assert newton_cfg.dynamics_solver == "padmm"
-    _assert_forwarded(newton_cfg.padmm, _KAMINO_PADMM_FIELD_VALUES)
-    _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[1:])
-    assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type", "max_contacts_per_world"))
-
-
-def test_kamino_scc_cfg_forwards_its_fields():
-    """Every tunable SCC field, and disabled preconditioning, reaches Newton's config."""
-    solver_cfg = KaminoSCCSolverCfg(
-        dynamics=KaminoDynamicsCfg(preconditioning=False),
-        dynamics_solver_cfg=KaminoSCCCfg(**dict(_KAMINO_SCC_FIELD_VALUES)),
-    )
-
-    newton_cfg = solver_cfg.to_solver_config()
-
-    assert newton_cfg.dynamics_solver == "scc"
-    _assert_forwarded(newton_cfg.scc, _KAMINO_SCC_FIELD_VALUES)
-    _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[:1])
-
-
 _KAMINO_TOP_LEVEL_FIELD_VALUES = [
+    ("sparse_jacobian", True),
+    ("sparse_dynamics", True),
     ("integrator", "moreau"),
     ("use_fk_solver", True),
     ("rotation_correction", "continuous"),
@@ -431,21 +390,52 @@ _KAMINO_FK_FIELD_VALUES = [("use_regularization", True), ("regularization_weight
 _KAMINO_MATERIALS_FIELD_VALUES = [("friction_mix_mode", "max"), ("restitution_mix_mode", "multiply")]
 
 
-def test_kamino_cfg_forwards_its_top_level_and_nested_fields():
-    """The integrator, stabilization, FK, material-mixing, and damping settings reach Newton's config."""
+def _assert_forwarded(config, field_values: list[tuple[str, object]]) -> None:
+    for field_name, value in field_values:
+        assert hasattr(config, field_name), f"{field_name!r} disappeared from {type(config).__name__}."
+        assert getattr(config, field_name) == value
+
+
+def test_kamino_padmm_cfg_forwards_its_fields_and_not_isaac_lab_metadata():
+    """Every tunable P-ADMM, dynamics, and shared Kamino field reaches Newton's config; Isaac Lab-only fields do not."""
+    with pytest.raises(TypeError, match="compl_tolerance"):
+        KaminoPADMMCfg(compl_tolerance=1.0e-5)
+
     solver_cfg = KaminoPADMMSolverCfg(
         **dict(_KAMINO_TOP_LEVEL_FIELD_VALUES),
+        dynamics=KaminoDynamicsCfg(**dict(_KAMINO_DYNAMICS_FIELD_VALUES[1:])),
         constraints=KaminoConstraintsCfg(**dict(_KAMINO_CONSTRAINTS_FIELD_VALUES)),
         fk=KaminoFKCfg(**dict(_KAMINO_FK_FIELD_VALUES)),
         materials=KaminoMaterialsCfg(**dict(_KAMINO_MATERIALS_FIELD_VALUES)),
+        dynamics_solver_cfg=KaminoPADMMCfg(**dict(_KAMINO_PADMM_FIELD_VALUES)),
+        solver_type="isaaclab_metadata_should_not_forward",
+        max_contacts_per_world=32,
     )
 
     newton_cfg = solver_cfg.to_solver_config()
 
+    assert newton_cfg.dynamics_solver == "padmm"
+    _assert_forwarded(newton_cfg.padmm, _KAMINO_PADMM_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[1:])
     _assert_forwarded(newton_cfg, _KAMINO_TOP_LEVEL_FIELD_VALUES)
     _assert_forwarded(newton_cfg.constraints, _KAMINO_CONSTRAINTS_FIELD_VALUES)
     _assert_forwarded(newton_cfg.fk, _KAMINO_FK_FIELD_VALUES)
     _assert_forwarded(newton_cfg.materials, _KAMINO_MATERIALS_FIELD_VALUES)
+    assert not any(hasattr(newton_cfg, name) for name in ("class_type", "solver_type", "max_contacts_per_world"))
+
+
+def test_kamino_scc_cfg_forwards_its_fields():
+    """Every tunable SCC field, and disabled preconditioning, reaches Newton's config."""
+    solver_cfg = KaminoSCCSolverCfg(
+        dynamics=KaminoDynamicsCfg(preconditioning=False),
+        dynamics_solver_cfg=KaminoSCCCfg(**dict(_KAMINO_SCC_FIELD_VALUES)),
+    )
+
+    newton_cfg = solver_cfg.to_solver_config()
+
+    assert newton_cfg.dynamics_solver == "scc"
+    _assert_forwarded(newton_cfg.scc, _KAMINO_SCC_FIELD_VALUES)
+    _assert_forwarded(newton_cfg.dynamics, _KAMINO_DYNAMICS_FIELD_VALUES[:1])
 
 
 def test_kamino_dvi_cfg_warns_and_builds_scc() -> None:
