@@ -168,7 +168,7 @@ async def run_teleop_robot(
     global num_recorded
     should_reset_teleop_instance = False
     teleoperation_active = True
-    teleop_action = torch.zeros((1, 6 if "Reach" in env.unwrapped.cfg.env_name else 7), device=env.device)
+    teleop_action = torch.zeros((1, env.unwrapped.action_space.shape[-1]), device=env.device)
     if teleop_action.shape[1] == 7:
         teleop_action[0, 6] = 1.0
 
@@ -316,15 +316,12 @@ def main():
     if args_cli.input_file and not os.path.exists(args_cli.input_file):
         raise FileNotFoundError(f"The dataset file {args_cli.input_file} does not exist.")
 
-    # get the environment name
-    if args_cli.task is not None:
-        env_name = args_cli.task.split(":")[-1]
-    elif args_cli.input_file:
-        # if the environment name is not specified, try to get it from the dataset file
-        dataset_file_handler = HDF5DatasetFileHandler()
-        dataset_file_handler.open(args_cli.input_file)
-        env_name = dataset_file_handler.get_env_name()
-    else:
+    env_name = args_cli.task.split(":")[-1] if args_cli.task else None
+    if not env_name and args_cli.input_file:
+        with contextlib.closing(HDF5DatasetFileHandler()) as dataset:
+            dataset.open(args_cli.input_file)
+            env_name = dataset.get_env_name()
+    if not env_name:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
 
     # parse configuration

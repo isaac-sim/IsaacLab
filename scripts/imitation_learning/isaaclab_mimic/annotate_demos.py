@@ -168,7 +168,6 @@ def main():
         raise FileNotFoundError(f"The input dataset file {args_cli.input_file} does not exist.")
     dataset_file_handler = HDF5DatasetFileHandler()
     dataset_file_handler.open(args_cli.input_file)
-    env_name = dataset_file_handler.get_env_name()
     episode_count = dataset_file_handler.get_num_episodes()
 
     if episode_count == 0:
@@ -179,9 +178,8 @@ def main():
     output_dir = os.path.dirname(args_cli.output_file)
     output_file_name = os.path.splitext(os.path.basename(args_cli.output_file))[0]
 
-    if args_cli.task is not None:
-        env_name = args_cli.task.split(":")[-1]
-    if env_name is None:
+    env_name = args_cli.task.split(":")[-1] if args_cli.task else dataset_file_handler.get_env_name()
+    if not env_name:
         raise ValueError("Task/env name was not specified nor found in the dataset.")
 
     env_cfg = parse_env_cfg(env_name, device=args_cli.device, num_envs=1, overrides=hydra_overrides)

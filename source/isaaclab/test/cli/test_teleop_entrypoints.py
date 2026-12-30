@@ -153,11 +153,34 @@ def test_teleop_rejects_unknown_workflow():
     run_python.assert_not_called()
 
 
-@pytest.mark.parametrize("task", ["Reach", "Lift"])
-def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_checkout_root, monkeypatch, task):
+@pytest.mark.parametrize("script", ["annotate_demos", "consolidated_demo"])
+def test_mimic_uses_dataset_task_without_cli_override(source_checkout_root, monkeypatch, tmp_path, script):
+    """Both Mimic workflows launch the task recorded in the dataset when --task is omitted."""
+    from isaaclab.utils.datasets import EpisodeData, HDF5DatasetFileHandler
+
+    task = "Isaac-Stack-Cube-Franka-IK-Rel-Mimic-v0"
+    path = str(tmp_path / "demos.hdf5")
+    with contextlib.closing(HDF5DatasetFileHandler()) as dataset:
+        dataset.create(path, env_name=task)
+        episode = EpisodeData()
+        episode.data = {"actions": torch.zeros(1, 7)}
+        dataset.write_episode(episode)
+
+    entry = source_checkout_root / "scripts/imitation_learning/isaaclab_mimic" / f"{script}.py"
+    args = ["--teleop_env_index", "-1"] if script == "consolidated_demo" else []
+    monkeypatch.setattr(sys, "argv", [str(entry), "--input_file", path, *args])
+    main = runpy.run_path(str(entry))["main"]
+    monkeypatch.setitem(main.__globals__, "launch_simulation", lambda *_: contextlib.nullcontext())
+    with mock.patch("gymnasium.make", side_effect=InterruptedError) as make, pytest.raises(InterruptedError):
+        main()
+    assert make.call_args.args == (task,)
+
+
+@pytest.mark.parametrize("width", [6, 7])
+def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_checkout_root, monkeypatch, width):
     """Capture's flat command reaches the action queue; missing/paused input stops motion without opening a grip."""
     script = source_checkout_root / "scripts/imitation_learning/isaaclab_mimic/consolidated_demo.py"
-    monkeypatch.setattr(sys, "argv", [str(script), "--task", task])
+    monkeypatch.setattr(sys, "argv", [str(script)])
     namespace = runpy.run_path(str(script))
     run = namespace["run_teleop_robot"]
     handler = mock.Mock()
@@ -194,7 +217,9 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
             if len(actions) == 5:
                 raise Finished
 
-    env = SimpleNamespace(device="cpu", cfg=SimpleNamespace(env_name=task))
+    env = SimpleNamespace(
+        device="cpu", cfg=SimpleNamespace(env_name="Demo"), action_space=SimpleNamespace(shape=(3, width))
+    )
     env.unwrapped = env
     with pytest.raises(Finished):
         asyncio.run(run(env, 2, ActionQueue(), None, None, "output.hdf5", teleop))
@@ -207,7 +232,7 @@ def test_mimic_teleop_holds_the_gripper_while_capture_starts_or_pauses(source_ch
             [-0.1, -0.2, -0.3, -0.4, -0.5, -0.6, 1],
         ]
     )
-    torch.testing.assert_close(torch.cat(actions), expected[:, :6] if task == "Reach" else expected)
+    torch.testing.assert_close(torch.cat(actions), expected[:, :width])
 
 
 def test_consolidated_demo_guards_teleop_on_generation_only_task(source_checkout_root, monkeypatch):
