@@ -37,8 +37,6 @@ class CommandTerm(ManagerTermBase):
     that can be used to visualize the command in the simulator.
     """
 
-    _projected_command: torch.Tensor | None = None
-
     def __init__(self, cfg: CommandTermCfg, env: ManagerBasedRLEnv):
         """Initialize the command generator class.
 
@@ -64,19 +62,10 @@ class CommandTerm(ManagerTermBase):
     """
 
     @property
+    @abstractmethod
     def command(self) -> torch.Tensor:
-        """Command used for the action. Terms with a fixed target can return it directly."""
-        if self._projected_command is None:
-            self._projected_command = self._project()
-            self._command_step = self._env.common_step_counter
-        return self._projected_command
-
-    @property
-    def observation(self) -> torch.Tensor:
-        """Express the target in the terminal frame without changing the action command."""
-        if self._projected_command is not None and self._command_step != self._env.common_step_counter:
-            return self._project()
-        return self.command
+        """Read the current command without advancing it. Shape is (num_envs, command_dim)."""
+        raise NotImplementedError
 
     @property
     def has_debug_vis_implementation(self) -> bool:
@@ -144,7 +133,7 @@ class CommandTerm(ManagerTermBase):
         return extras
 
     def compute(self, dt: float):
-        """Update metrics and resample expired targets. Stateful terms advance after calling super().compute(dt).
+        """Update metrics and resample expired targets.
 
         Args:
             dt: The time step passed since the last call to compute.
@@ -157,7 +146,6 @@ class CommandTerm(ManagerTermBase):
         resample_env_ids = (self.time_left <= 0.0).nonzero().flatten()
         if len(resample_env_ids) > 0:
             self._resample(resample_env_ids)
-        self._projected_command = None
 
     """
     Helper functions.
@@ -178,7 +166,6 @@ class CommandTerm(ManagerTermBase):
             self.time_left[env_ids] = self.time_left[env_ids].uniform_(*self.cfg.resampling_time_range)
             # resample the command
             self._resample_command(env_ids)
-            self._projected_command = None
             # increment the command counter
             self.command_counter[env_ids] += 1
 
@@ -194,10 +181,6 @@ class CommandTerm(ManagerTermBase):
     @abstractmethod
     def _resample_command(self, env_ids: Sequence[int] | slice):
         """Resample the command for the specified environments."""
-        raise NotImplementedError
-
-    def _project(self) -> torch.Tensor:
-        """Express a state-dependent target in the current robot frame."""
         raise NotImplementedError
 
     def _set_debug_vis_impl(self, debug_vis: bool):
@@ -246,8 +229,6 @@ class CommandManager(ManagerBase):
 
         # call the base class constructor (this prepares the terms)
         super().__init__(cfg, env)
-        # store the commands
-        self._commands = dict()
         if self.cfg:
             self.cfg.debug_vis = False
             for term in self._terms.values():

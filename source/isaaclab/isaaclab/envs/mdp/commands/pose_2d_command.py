@@ -75,7 +75,9 @@ class UniformPose2dCommand(CommandTerm):
         msg += f"\tResampling time range: {self.cfg.resampling_time_range}"
         return msg
 
-    def _project(self) -> torch.Tensor:
+    @property
+    def command(self) -> torch.Tensor:
+        """Goal position and heading relative to the current robot pose."""
         data = self.robot.data
         target = self.pos_command_w - data.root_pos_w.torch
         pos = quat_apply_inverse(yaw_quat(data.root_quat_w.torch), target)
