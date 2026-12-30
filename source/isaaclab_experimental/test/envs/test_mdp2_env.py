@@ -32,10 +32,10 @@ from isaaclab_experimental.envs import (
 )
 from isaaclab_experimental.mdp2 import mdp, rng
 from isaaclab_experimental.mdp2.config import group_terms
-from isaaclab_newton.assets.mpm_object import MPMObjectCfg
+from isaaclab_newton import sim as newton_sim
+from isaaclab_newton.assets import MPMObjectCfg
 from isaaclab_newton.physics import MJWarpSolverCfg, MPMSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
-from isaaclab_newton.sim.spawners.mpm import MPMGridCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import (
@@ -1601,7 +1601,7 @@ def test_particle_reads_after_graph_replay(host_read, device):
     class SandSceneCfg(InteractiveSceneCfg):
         media = MPMObjectCfg(
             prim_path="{ENV_REGEX_NS}/Sand",
-            spawn=MPMGridCfg(
+            spawn=newton_sim.MPMGridCfg(
                 lower=(0.0, 0.0, 0.3),
                 upper=(0.1, 0.1, 0.4),
                 voxel_size=0.05,
