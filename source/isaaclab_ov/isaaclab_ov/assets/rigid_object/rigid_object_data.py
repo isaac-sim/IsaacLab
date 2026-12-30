@@ -145,9 +145,6 @@ class RigidObjectData(BaseRigidObjectData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
-        # Keep previously returned views live without reading acceleration for unused assets.
-        if self._body_com_acc_w_ta is not None:
-            self.body_com_acc_w
 
     def _reset_pose(self, from_link: bool = True) -> None:
         """Reset pose-dependent cached rigid object properties.

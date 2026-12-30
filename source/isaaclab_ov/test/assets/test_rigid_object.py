@@ -480,7 +480,9 @@ def test_rigid_object_real_ovphysx_seams(scene: _RigidScene) -> None:
     torch.testing.assert_close(rigid_object.data.body_com_acc_w.torch, previous)
     sim.step()
     rigid_object.update(sim.cfg.dt)
-    torch.testing.assert_close(acceleration[1, 0], torch.zeros(6, device=device), atol=1e-5, rtol=0.0)
+    torch.testing.assert_close(
+        rigid_object.data.body_com_acc_w.torch[1, 0], torch.zeros(6, device=device), atol=1e-5, rtol=0.0
+    )
 
     # A product of inertia makes OVPhysX re-derive the principal axes; the COM caches follow without a step.
     rigid_object.data.body_com_quat_w  # primes the world-frame COM cache before the inertia write
@@ -649,6 +651,17 @@ def test_rigid_object_collection_real_ovphysx_seams(scene: _RigidScene) -> None:
     torch.testing.assert_close(raw_mass, expected_raw_mass)
     torch.testing.assert_close(collection.data.body_mass.torch[env_ids][:, body_ids], masses)
     torch.testing.assert_close(collection.data.body_mass.torch[:, 1], initial_mass[:, 1])
+
+    # A masked host binding must receive the same row selection as the device cache.
+    env_mask = torch.tensor([False, True], device=device)
+    body_mask = torch.tensor([True, False, False], device=device)
+    collection.set_masses_mask(
+        masses=initial_mass + 1.0, env_mask=wp.from_torch(env_mask), body_mask=wp.from_torch(body_mask)
+    )
+    expected_raw_mass[1, 0] = initial_mass[1, 0].cpu() + 1.0
+    raw_mass = wp.to_torch(collection.root_view.get_attribute(TT.BODY_MASS)).reshape(3, 2).T
+    torch.testing.assert_close(raw_mass, expected_raw_mass)
+    torch.testing.assert_close(collection.data.body_mass.torch.cpu(), expected_raw_mass)
 
     raw_com_before = (
         wp.to_torch(collection.root_view.get_attribute(TT.BODY_COM_POSE)).reshape(3, 2, 7).transpose(0, 1).clone()
