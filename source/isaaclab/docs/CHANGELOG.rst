@@ -3,6 +3,27 @@ Changelog
 
 .. towncrier release notes start
 
+64.0.0 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Isaac Sim-based Docker image. ``docker/Dockerfile.base`` and the ``base`` profile now
+  provide the image formerly named ``kitless``. Replace the ``kitless`` profile with ``base``, and rebuild the image.
+* **Breaking:** Removed ``isaaclab.cli.prebundles`` and ``isaaclab.cli.utils.extract_isaacsim_path``, which only
+  served Isaac Sim installations. Use ``sys.executable`` in place of ``extract_python_exe()``.
+
+Fixed
+^^^^^
+
+* Fixed :attr:`~isaaclab.envs.ManagerBasedRLEnv.max_episode_length`, :attr:`~isaaclab.envs.DirectRLEnv.max_episode_length`
+  and :attr:`~isaaclab.envs.DirectMARLEnv.max_episode_length` being one step too long when the episode length is a
+  multiple of the step time that does not divide exactly in floating point, e.g. 121 instead of 120 steps for
+  ``episode_length_s=3.6`` with ``sim.dt=0.005`` and ``decimation=6``.
+* Fixed cluster jobs failing to find ``.env.cluster`` because the code sync skipped the Docker environment files.
+
+
 63.0.0 (2026-12-29)
 ~~~~~~~~~~~~~~~~~~~
 

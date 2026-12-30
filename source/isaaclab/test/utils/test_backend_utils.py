@@ -24,7 +24,9 @@ from isaaclab.utils.backend_utils import FactoryBase
 def test_get_module_name_routes_backend_to_package(monkeypatch, backend, package):
     """OVPhysX backend modules resolve from the consolidated package; others use their backend-named packages."""
     monkeypatch.setattr(FactoryBase, "_module_subpath", "assets.articulation", raising=False)
-    monkeypatch.setattr(SimulationContext, "instance", Mock(side_effect=AssertionError("Use the supplied simulation")))
+    monkeypatch.setattr(
+        SimulationContext, "from_stage", Mock(side_effect=AssertionError("Use the supplied simulation"))
+    )
 
     assert (
         FactoryBase._get_backend(sim=SimpleNamespace(backend_manager=SimpleNamespace(backend_name=backend))) == backend
@@ -35,6 +37,6 @@ def test_get_module_name_routes_backend_to_package(monkeypatch, backend, package
 
 def test_factory_backend_falls_back_to_newton_without_simulation_context(monkeypatch):
     """Backend resolution uses Newton before a simulation context exists."""
-    monkeypatch.setattr(SimulationContext._current, "context", None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
 
     assert FactoryBase._get_backend() == "newton"

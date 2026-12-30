@@ -1635,7 +1635,7 @@ def test_recompose_switches_to_another_scene_and_task_while_stepping():
             assert time.monotonic() < deadline
             expected, length = joint_state(env), env.episode_length_buf.clone()
             _, _, terminated, truncated, _ = env.step(actions)
-        assert SimulationContext.instance() is env.sim
+        assert SimulationContext.from_stage() is env.sim
         assert torch.equal(started[0], expected)
         assert torch.equal(env.episode_length_buf, torch.where(terminated | truncated, 0, length + 1))
         assert (env.transition.reward_terms.torch[:, -1] > 0.0).all()  # The cube is above the ground

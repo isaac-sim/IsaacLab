@@ -915,10 +915,7 @@ by the simulation context:
 
 .. code-block:: python
 
-   from isaaclab.sim import SimulationContext
-
-   backend_manager = SimulationContext.instance().backend_manager
-   # inside an environment, use ``env.sim.backend_manager``
+   backend_manager = env.sim.backend_manager
 
 **``SimulationManager`` is no longer re-exported**
 
@@ -1856,23 +1853,21 @@ If you call the kernel directly, update your launch call:
 
 **RayCaster.meshes Cache Key**
 
-The :attr:`~isaaclab.sensors.RayCaster.meshes` class variable, which caches warp meshes across
-all :class:`~isaaclab.sensors.RayCaster` instances, is now keyed by ``(prim_path, device)`` tuples
+The :attr:`~isaaclab.sensors.RayCaster.meshes` attribute, which caches warp meshes across
+the :class:`~isaaclab.sensors.RayCaster` instances of a simulation, is now keyed by ``(prim_path, device)`` tuples
 instead of by ``prim_path`` alone. This prevents a mesh that was built on one device (e.g. CPU)
 from being reused by a sensor running on a different device (e.g. CUDA), which caused illegal
 memory accesses on systems without unified memory.
 
-Code that reads or writes this cache directly must update both the type annotation and the key:
+Code that reads or writes this cache directly must use a sensor instance and update the key:
 
 .. code-block:: python
 
    # Before (Isaac Lab 2.x)
-   meshes: ClassVar[dict[str, wp.Mesh]] = {}
    wp_mesh = RayCaster.meshes[prim_path]
 
    # After (Isaac Lab 3.x)
-   meshes: ClassVar[dict[tuple[str, str], wp.Mesh]] = {}
-   wp_mesh = RayCaster.meshes[(prim_path, device)]
+   wp_mesh = sensor.meshes[(prim_path, device)]
 
 
 Data Access and Math
@@ -3636,6 +3631,10 @@ The following Isaac Sim and Kit interfaces were removed.
   ``get_isaac_sim_version``
 * The ``isaaclab --isaacsim_source`` and ``isaaclab --sim`` commands, the ``--isaac_path`` option of
   ``isaaclab --editor``, and the ``_isaac_sim`` link. Python commands always run in the active environment.
+* The Isaac Sim-based Docker image. The former ``kitless`` image is now the ``base`` image: replace the
+  ``kitless`` profile with ``base``, and ``Dockerfile.kitless`` and ``.env.kitless`` with ``Dockerfile.base`` and
+  ``.env.base``. Rebuild ``isaac-lab-base``, export it to clusters again, and remove an old container with
+  ``docker rm --force isaac-lab-kitless``
 * The Replicator events ``randomize_visual_texture_material`` and ``randomize_visual_color``
 * ``isaaclab_rl.entrypoints.common.enable_cameras_for_video``; cameras need no launcher flag
 * ``isaaclab.utils.has_kit``; to replicate spawned prims on the USD stage, list

@@ -588,7 +588,7 @@ def sample_object_point_cloud(asset: RigidObject, num_points: int) -> torch.Tens
     points = torch.zeros(asset.num_instances, num_points, 3, device=asset.device)
     stage = sim_utils.get_current_stage()
     xform_cache = UsdGeom.XformCache()
-    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    plan = sim_utils.SimulationContext.from_stage(stage).get_clone_plan()
     source_paths = cloner.path.get_asset_prototype_paths(plan)
 
     for index in cloner.path.get_asset_prototypes(plan, asset.cfg.prim_path):

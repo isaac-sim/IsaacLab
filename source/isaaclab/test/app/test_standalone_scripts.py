@@ -47,6 +47,8 @@ SPECS = discover_specs()
 SCOPE = os.environ.get("ISAACLAB_STANDALONE_SCRIPT_SCOPE", "all")
 SELECTED_SPECS = select_script_scope(SPECS, SCOPE)
 CASES = build_cases(SELECTED_SPECS)
+# Start the long scene builds while other workers run the shorter launches.
+CASES.sort(key=lambda case: case.spec.path.name not in ("zoo.py", "rizon_sharpa_teapot.py"))
 VISUALIZER = os.environ.get("ISAACLAB_STANDALONE_VISUALIZER")
 if VISUALIZER:
     selected_visualizer = None if VISUALIZER == "default" else VISUALIZER
@@ -79,6 +81,23 @@ def _python(source: str) -> list[str]:
 
 
 # Script contracts.
+
+
+def test_convert_instanceable_keeps_each_mesh(monkeypatch, tmp_path):
+    """Only colliding mesh names need their parent directory or extension in the output path."""
+    import trimesh
+
+    script = script_cases.ROOT / "scripts/tools/convert_instanceable.py"
+    source, output = tmp_path / "in", tmp_path / "out"
+    box = trimesh.creation.box()
+    for name in ("visual/link.stl", "visual/link.obj", "proxy/link.stl", "visual/unique.stl"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        box.export(source / name)
+    monkeypatch.setattr(sys, "argv", [str(script), str(source), str(output), "--conversion-type", "mesh"])
+    runpy.run_path(str(script))["main"]()
+
+    for name in ("visual/link.stl/link.usd", "visual/link.obj/link.usd", "proxy/link/link.usd", "unique/unique.usd"):
+        assert (output / name).is_file()
 
 
 def test_haply_scene_config_stays_lazy_until_scene_construction():
@@ -462,6 +481,31 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo, solver):
         torch.testing.assert_close(balance, torch.zeros_like(balance))
     else:
         wrench.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hard_link", [False, True], ids=["direct", "hard-link"])
+def test_merge_hdf5_preserves_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hard_link: bool) -> None:
+    """Reject a default output that points to an input before truncating either dataset."""
+    import h5py
+
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "merged_dataset.hdf5"
+    inputs = [tmp_path / "first.hdf5", tmp_path / "second.hdf5" if hard_link else output]
+    for index, path in enumerate(inputs):
+        with h5py.File(path, "w") as file:
+            file.attrs["format_version"] = 1
+            file.create_group("data").attrs["env_args"] = "{}"
+            file["data/demo_0/actions"] = [[index]]
+    if hard_link:
+        output.hardlink_to(inputs[1])
+
+    contents = [path.read_bytes() for path in inputs]
+    script = script_cases.ROOT / "scripts/tools/merge_hdf5_datasets.py"
+    monkeypatch.setattr(sys, "argv", [str(script), "--input_files", *map(str, inputs)])
+    with pytest.raises(ValueError, match="is the same file as input"):
+        runpy.run_path(str(script), run_name="__main__")
+    assert [path.read_bytes() for path in inputs] == contents
 
 
 # Launch matrix selection.

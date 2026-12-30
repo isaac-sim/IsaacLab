@@ -32,7 +32,8 @@ LINK_REL_PATHS = ("link1", "link2", "link2/link3")
 def cleanup_simulation_context():
     """Release the simulation context after each test."""
     yield
-    SimulationContext.clear_instance()
+    for sim in SimulationContext.open_simulations():
+        sim.close()
 
 
 def _author_robot_usd(path: str) -> None:

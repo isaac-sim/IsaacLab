@@ -264,7 +264,7 @@ def test_recording_ovxr_records_the_task_camera_only_where_it_can_render(monkeyp
 
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     with pytest.raises(SessionReached):
         record_demos.main()
 
@@ -319,7 +319,7 @@ def test_recording_ovxr_presentation_options_reach_session_construction(monkeypa
 
     monkeypatch.setattr(record_demos, "launch_simulation", launch)
     monkeypatch.setattr(isaaclab_teleop.OvLibrariesXrSession, "prepare", prepare)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: None)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: None)
     with pytest.raises(SessionReached):
         record_demos.main()
 

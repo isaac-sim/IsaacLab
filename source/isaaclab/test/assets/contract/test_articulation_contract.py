@@ -1542,7 +1542,7 @@ def test_external_wrenches_are_written_in_backend_body_order(monkeypatch, backen
         )
         with patch.object(composer, "compose_to_body_frame", wraps=composer.compose_to_body_frame) as compose:
             art.write_data_to_sim()
-        assert compose.call_count == int(is_global and backend == "newton")
+        compose.assert_not_called()
 
         expected_force, expected_torque = forces[:, backend_to_user], torques[:, backend_to_user]
         if not is_global:

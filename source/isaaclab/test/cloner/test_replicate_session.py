@@ -7,6 +7,7 @@
 
 import inspect
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -60,7 +61,7 @@ def simulation(monkeypatch):
     sim.clone_contexts[_Context] = _Context(sim)
     sim.get_clone_plan = lambda: sim.plan
     sim.set_clone_plan = lambda plan: setattr(sim, "plan", plan)
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     return sim
 
 
@@ -125,7 +126,8 @@ def test_empty_and_shared_only_worlds(simulation, shared, opt_out):
 def test_camera_registers_before_cloning_and_shares_the_plan(simulation, from_env_0):
     """Camera requirements enter both workflows; an attached ray caster does not own a clone source."""
     constructed = []
-    provider = SceneDataProvider(SimpleNamespace())
+    sim = Mock(get_clone_plan=simulation.get_clone_plan)
+    provider = SceneDataProvider(SimpleNamespace(), sim)
     assert provider.num_envs == 0
 
     def factory(cfg, *, sim):

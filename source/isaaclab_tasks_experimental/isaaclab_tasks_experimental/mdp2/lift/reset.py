@@ -207,7 +207,7 @@ def _robot_meshes(robot: Articulation, body_ids: torch.Tensor) -> dict:
 
 def _object_meshes(target: RigidObject) -> tuple[list, np.ndarray]:
     """Return the collision mesh of each object that a scene spawned, and the index of each world's mesh."""
-    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    plan = sim_utils.SimulationContext.from_stage().get_clone_plan()
     source_paths = cloner.path.get_asset_prototype_paths(plan)
     stage = sim_utils.get_current_stage()
 
@@ -481,7 +481,7 @@ def _init_grasps(ctx: TermContext, *, grasps: tuple, **params) -> None:
     if len(by_geometry) != len(grasps):
         raise ValueError("reset_to_grasp needs one pre-grasp per object geometry.")
     asset = ctx.entity("object_pose_w")
-    plan = sim_utils.SimulationContext.instance().get_clone_plan()
+    plan = sim_utils.SimulationContext.from_stage().get_clone_plan()
     openings, orientations = ctx.state["opening"], ctx.state["orientation"]
     assigned = torch.zeros_like(openings, dtype=torch.bool)
     for index in cloner.path.get_asset_prototypes(plan, asset.cfg.prim_path):

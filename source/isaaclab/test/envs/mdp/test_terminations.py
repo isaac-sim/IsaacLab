@@ -5,11 +5,16 @@
 
 """Unit tests for MDP termination terms."""
 
+import math
 from types import SimpleNamespace
 
 import torch
 
-from isaaclab.envs.mdp.terminations import joint_effort_out_of_limit, joint_vel_out_of_manual_limit
+from isaaclab.envs.mdp.terminations import (
+    bad_orientation,
+    joint_effort_out_of_limit,
+    joint_vel_out_of_manual_limit,
+)
 from isaaclab.managers import SceneEntityCfg
 
 
@@ -40,3 +45,15 @@ def test_joint_velocity_limit_terminates_non_finite_values() -> None:
     result = joint_vel_out_of_manual_limit(env, max_velocity=100.0, asset_cfg=SceneEntityCfg("robot"))
 
     torch.testing.assert_close(result, torch.tensor([False, True, True, True]))
+
+
+def test_bad_orientation_terminates_upside_down_root() -> None:
+    """The tilt must strictly exceed the limit, even at a rounded half-turn."""
+    past_one = 1.0 + torch.finfo(torch.float32).eps
+    gravity = torch.tensor([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, past_one]])
+    robot = SimpleNamespace(data=SimpleNamespace(projected_gravity_b=SimpleNamespace(torch=gravity)))
+    env = SimpleNamespace(scene={"robot": robot})
+
+    for limit in (math.pi / 2, math.pi - 1e-5):
+        torch.testing.assert_close(bad_orientation(env, limit), torch.tensor([False, False, True, True]))
+    assert not bad_orientation(env, math.pi).any()

@@ -380,8 +380,9 @@ def _check_random_actions(
         if env is not None:
             env.close()
 
-        # Clear the simulation context singleton (also closes the USD context stage)
-        SimulationContext.clear_instance()
+        # Close a simulation that a failed construction left open
+        for sim in SimulationContext.open_simulations():
+            sim.close()
 
 
 def _check_valid_tensor(data: torch.Tensor | dict) -> bool:

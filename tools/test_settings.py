@@ -61,10 +61,16 @@ PER_TEST_STARTUP_TIMEOUTS = {
 """Per-test startup timeouts for cold external asset downloads."""
 
 PYTEST_WORKERS = {
-    # Keep standalone launches concurrent within the CI job's existing slot budget.
-    "test_standalone_scripts.py": 4,
-    # Contributed-environment smoke tests: environment runs of several seconds to 2 min each.
-    "test_contrib_environments_kitless.py": 2,
+    "test_standalone_scripts.py": 8,
+    "test_contrib_environments_kitless.py": 4,
+    "test_environments_newton.py": 2,
+    "test_environments_ovphysx.py": 2,
+    "test_experimental_mdp2_environments.py": 2,
+    "test_operational_space.py": 2,
+    "test_ovrtx_renderer_contract.py": 2,
+    "test_rendering_kitless_newton_ovrtx.py": 2,
+    "test_rendering_kitless_ovphysx_ovrtx.py": 2,
+    "test_visualizers_rtx.py": 2,
 }
 """Test files split across ``pytest-xdist`` workers, and how many.
 
@@ -73,7 +79,10 @@ longer than startup. List a file here when it is the long pole of its CI job. Ea
 job's ``TEST_JOBS`` slots; a file never gets more workers than the job has slots.
 """
 
-EXCLUSIVE_TESTS: list[str] = []
+LONG_RUNNING_TESTS = {"test_nerd_solver.py", "test_contact_sensor.py"}
+"""Start long single-worker files early so shorter tests can fill the remaining slots."""
+
+EXCLUSIVE_TESTS = ["test_system_check.py"]  # The real CPU benchmark skips noisy measurements.
 """Test files that run with no other test file alongside them, when a job runs several files at once."""
 
 CUROBO_PLANNER_TESTS = [
@@ -100,7 +109,7 @@ CONTRIB_ENVIRONMENT_TESTS = [
 """Contributed-environment smoke tests.
 
 These tests are skipped in the package CI jobs and run in the dedicated
-``test-contrib-environments`` CI job.
+contributed task jobs.
 """
 
 QUARANTINED_TESTS: list[str] = []

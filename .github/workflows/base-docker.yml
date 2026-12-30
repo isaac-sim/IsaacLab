@@ -1,0 +1,277 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Builds and validates the base training image
+# (docker/Dockerfile.base). This is an install/build test of the shipped
+# container artifact: broader library coverage remains in the build.yaml test
+# matrix. Fresh native and wheel installs can be checked with tools/run_install_ci.py.
+
+name: Base Docker Image
+
+on:
+  # Seed the default branch cache when the dependency image or inspection rules change.
+  push:
+    branches: [main]
+    paths:
+      - 'docker/Dockerfile.base'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'source/*/pyproject.toml'
+      - '.github/actions/ecr-build-push-pull/**'
+      - '.github/actions/_lib/compute-deps-hash/**'
+      - 'tools/check_bundled_dependencies.py'
+      - 'tools/bundled_dependencies.*'
+      - '.github/workflows/base-docker.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  PARENT_IMAGE: nvcr.io/nvidia/base/ubuntu
+  PARENT_TAG: "24.04"
+
+jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      run_base_tests: ${{ steps.detect.outputs.should_run }}
+    steps:
+    # The build job skips via `if:` rather than a workflow-level `paths:` filter,
+    # so a required check is always created. Checked out in full (not sparse like
+    # arm-ci) because the steps below need the working tree.
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - id: detect
+      uses: ./.github/actions/detect-changes
+      with:
+        triggered-jobs-push: base image build and validation
+        triggered-jobs-pr: base image build and validation
+        patterns: |
+          ^\.dockerignore$ :: Docker build context definition
+          ^docker/Dockerfile\.base$ :: Base image definition
+          ^docker/\.env\.base$ :: Base Compose environment
+          ^docker/container\.py$ :: Container CLI
+          ^docker/docker-compose\.yaml$ :: Base Compose definition
+          ^docker/test/test_container_cli\.py$ :: Container CLI tests
+          ^docker/test/test_container_profiles\.py$ :: Base profile tests
+          ^docker/test/test_dockerfile_nonroot\.py$ :: Dockerfile contract tests
+          ^docker/test/test_security_dependencies\.py$ :: Container dependency tests
+          ^docker/test/requirements\.txt$ :: Locked container test dependencies
+          ^docker/utils/container_interface\.py$ :: Container profile implementation
+          ^docker/utils/volume_mounts\.py$ :: Container volume helper
+          ^isaaclab\.sh$ :: Install CLI wrapper
+          ^tools/check_licenses\.py$ :: Dependency license policy evaluator
+          ^pyproject\.toml$ :: Root dependency manifest
+          ^uv\.lock$ :: Locked dependency graph
+          ^source/[^/]+/pyproject\.toml$ :: Package manifests
+          ^source/isaaclab/isaaclab/cli/ :: Install CLI implementation
+          ^source/isaaclab/isaaclab/test/fixtures/ :: Isolated asset fixture implementation
+          ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
+          ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Base pytest subset
+          ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
+          ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
+          ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
+          ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
+          ^\.github/workflows/base-docker\.yml$ :: This workflow file
+          ^\.github/actions/detect-changes/ :: Change-detection action
+          ^\.github/actions/_lib/compute-deps-hash/ :: Dependency-cache identity
+          ^\.github/actions/ecr-build-push-pull/ :: ECR build-cache action
+          ^\.github/actions/validate-base-image/ :: Base image validation action
+          ^\.github/actions/gpu-cache/ :: GPU cache action
+          ^tools/(check_bundled_dependencies\.py|bundled_dependencies\.(toml|txt))$ :: Native dependency inspection
+          ^\.github/workflows/license-exceptions\.json$ :: Container license policy exceptions
+
+    - name: Set up uv
+      if: steps.detect.outputs.should_run == 'true'
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: true
+
+    - name: Validate base container profile
+      if: steps.detect.outputs.should_run == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        contract_env="$(mktemp -d "${RUNNER_TEMP}/isaaclab-contract.XXXXXX")"
+        uv venv --python 3.12 "${contract_env}"
+        uv pip sync --require-hashes --only-binary :all: \
+          --python "${contract_env}/bin/python" docker/test/requirements.txt
+        uv pip check --python "${contract_env}/bin/python"
+        "${contract_env}/bin/python" -m pytest -q \
+          docker/test/test_container_cli.py \
+          docker/test/test_container_profiles.py \
+          docker/test/test_dockerfile_nonroot.py \
+          docker/test/test_security_dependencies.py
+        (
+          cd docker
+          docker compose \
+            --file docker-compose.yaml \
+            --profile base \
+            --env-file .env.base \
+            config --quiet
+        )
+
+  validate-base:
+    name: Validate Base Docker Image and Dependency Licenses
+    env:
+      IMAGE_TAG: isaac-lab-ci:${{ github.sha }}-validate
+      TRIVY_VERSION: "0.70.0"
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 120
+    needs: [changes]
+    if: needs.changes.outputs.run_base_tests == 'true'
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        lfs: true
+
+    - name: Build and push to ECR
+      uses: ./.github/actions/ecr-build-push-pull
+      with:
+        image-tag: ${{ env.IMAGE_TAG }}
+        isaacsim-base-image: ${{ env.PARENT_IMAGE }}
+        isaacsim-version: ${{ env.PARENT_TAG }}
+        dockerfile-path: docker/Dockerfile.base
+        # Validation below docker-runs the image in this same job, and the
+        # ECR login only exists while the action runs, so the action itself
+        # must pull on a deps-cache hit.
+        pull-on-deps-hit: "true"
+
+    # A dependency-cache hit can alias the same immutable image under many commit tags.
+    - name: Identify the local image
+      id: image
+      shell: bash
+      run: |
+        image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")
+        echo "id=$image_id" >> "$GITHUB_OUTPUT"
+        libarchive=$(dpkg-query -W -f='${Version}' 'libarchive13*')
+        echo "libarchive=$libarchive" >> "$GITHUB_OUTPUT"
+
+    # No prefix fallback. New signatures, decoders or image bytes require a full inspection.
+    - name: Restore native inspection
+      id: native
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+      with:
+        path: ${{ runner.temp }}/ffmpeg-scan-report.json
+        key: native-${{ steps.image.outputs.id }}-${{ steps.image.outputs.libarchive }}-${{ hashFiles('tools/check_bundled_dependencies.py', 'tools/bundled_dependencies.*') }}
+
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: false
+
+    - name: Check image for bundled FFmpeg/libav
+      shell: bash
+      env:
+        IMAGE_ID: ${{ steps.image.outputs.id }}
+        CACHE_HIT: ${{ steps.native.outputs.cache-hit }}
+      run: |
+        report="$RUNNER_TEMP/ffmpeg-scan-report.json"
+        layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "$IMAGE_ID")
+        if [[ "$CACHE_HIT" == true ]] && jq -e --argjson layers "$layers" --arg id "$IMAGE_ID" '
+          .image_id == $id and .errors == [] and .findings == [] and
+          (.layers | length) > 0 and (.layers | unique) == ($layers | unique)
+        ' "$report" >/dev/null; then
+          echo "Reused native inspection for $IMAGE_ID"
+          exit 0
+        fi
+        uv run --no-project --python 3.12 --with-requirements tools/bundled_dependencies.txt \
+          tools/check_bundled_dependencies.py --image "$IMAGE_ID" --output "$report"
+
+    - name: Upload FFmpeg scan report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: base-ffmpeg-scan-report
+        path: ${{ runner.temp }}/ffmpeg-scan-report.json
+        if-no-files-found: ignore
+        retention-days: 14
+
+    # A deps-cached image contains the dependency graph but not necessarily this
+    # PR's source. Read-only mounts make validation exercise the current checkout
+    # while keeping the cached runtime layer intact.
+    - name: Validate base image
+      if: github.event_name != 'push'
+      uses: ./.github/actions/validate-base-image
+      with:
+        image-tag: ${{ steps.image.outputs.id }}
+
+    - name: Log in to NGC for the base image
+      uses: ./.github/actions/_lib/setup-docker-config
+      with:
+        base-image-ref: ${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}
+
+    - name: Pull base image
+      shell: bash
+      run: docker pull "${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}"
+
+    # Trivy keys its analysis by layer. A partial restore can still reuse unchanged layers.
+    - name: Restore Trivy layer cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+      with:
+        path: ${{ runner.temp }}/trivy-cache/fanal
+        key: trivy-license-${{ env.TRIVY_VERSION }}-${{ steps.image.outputs.id }}
+        restore-keys: trivy-license-${{ env.TRIVY_VERSION }}-
+
+    - name: Scan parent and Isaac Lab dependency licenses
+      shell: bash
+      env:
+        TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        IMAGE_ID: ${{ steps.image.outputs.id }}
+      run: |
+        trivy_dir="$(mktemp -d "${RUNNER_TEMP}/trivy.XXXXXX")"
+        archive="${trivy_dir}/trivy.tar.gz"
+        curl --fail --show-error --location --retry 3 --connect-timeout 30 --max-time 180 \
+          https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz \
+          --output "$archive"
+        echo "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9  $archive" | sha256sum --check
+        tar -xzf "$archive" -C "$trivy_dir" trivy
+        scan=("$trivy_dir/trivy" image --image-src docker --scanners license --pkg-types os,library
+              --skip-version-check --format json --timeout 30m)
+        "${scan[@]}" --output trivy-base-licenses.json "$PARENT_IMAGE:$PARENT_TAG"
+        "${scan[@]}" --output trivy-isaaclab-licenses.json "$IMAGE_ID"
+
+    - name: Check licenses against policy and exceptions
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        python3 tools/check_licenses.py trivy-isaaclab-licenses.json --base trivy-base-licenses.json \
+          | tee docker-license-summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload license reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: docker-license-reports
+        path: |
+          trivy-base-licenses.json
+          trivy-isaaclab-licenses.json
+          docker-license-summary.md
+        if-no-files-found: warn
+        retention-days: 14
+
+    - name: Clean up Docker resources
+      if: always()
+      shell: bash
+      run: |
+        docker image rm -f "$IMAGE_TAG" >/dev/null 2>&1 || true
+        if [ -n "${ECR_IMAGE:-}" ]; then
+          docker image rm -f "$ECR_IMAGE" >/dev/null 2>&1 || true
+        fi
+        if [ -n "${DOCKER_CONFIG:-}" ] && [ "$DOCKER_CONFIG" = "${SETUP_DOCKER_CONFIG_OWNED:-}" ]; then
+          rm -rf -- "$DOCKER_CONFIG"
+        fi

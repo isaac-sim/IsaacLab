@@ -144,7 +144,10 @@ class InteractiveScene:
         if scene_from_cfg:
             options = dict(env_template=self._env_fmt, world_prototypes=world_prototypes, weights=weights)
             options.update(clone_strategy=clone_cfg.clone_strategy, collision_filter=self.cfg.collision_filter)
-            with cloner.ReplicateSession(asset_cfgs, self.num_envs, self.cfg.env_spacing, **options) as session:
+            with (
+                sim_utils.use_stage(self.stage),
+                cloner.ReplicateSession(asset_cfgs, self.num_envs, self.cfg.env_spacing, **options) as session,
+            ):
                 positions = session.plan.positions
                 self._add_entities_from_cfg()
         else:

@@ -32,6 +32,7 @@ from isaaclab.envs.utils.video_recorder_cfg import parse_video_source
 from isaaclab.scene import InteractiveScene
 from isaaclab.sensors import Camera, CameraCfg, SensorBase
 from isaaclab.sim import SimulationContext
+from isaaclab.sim.utils import stage as stage_utils
 from isaaclab.sim.utils import use_stage
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.warp import ProxyArray
@@ -126,7 +127,8 @@ class MDP2Env:
         self._posted: deque[Callable[[MDP2Env], None]] = deque()  # Functions to run where the next step starts
         self._edit: tuple[MDP2EnvCfg, Literal["step", "reset"]] | None = None  # The config to switch to, and where
         self._next: Future[MDP2Env] | None = None  # The environment that a worker builds from it
-        self._build(cfg.task)
+        with use_stage(sim.stage):
+            self._build(cfg.task)
         self.video_recorders = [VideoRecorder(recorder, self) for recorder in cfg.video_recorders]
 
     def _build(self, task: mdp2.TaskCfg, previous: tuple[mdp2.MDP, mdp2.MDPState] | None = None) -> None:
@@ -272,7 +274,8 @@ class MDP2Env:
             raise ValueError(
                 "With an episode budget, a new task starts a new evaluation: update it with truncate=True."
             )
-        self._build(task, previous=(self.mdp, self.state))
+        with use_stage(self.sim.stage):  # Terms read prims when they initialize
+            self._build(task, previous=(self.mdp, self.state))
         self.cfg.task = task
         self._bind()
         if truncate:
@@ -352,7 +355,7 @@ class MDP2Env:
             self._is_closed = True
 
     def _build_next(self) -> Future[MDP2Env]:
-        """Build the environment of the recomposed config on a worker, whose thread has a simulation of its own."""
+        """Build the environment of the recomposed config on a worker, whose thread has a current stage of its own."""
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mdp2")
         self._next = executor.submit(type(self), self._edit[0])
         executor.shutdown(wait=False)
@@ -371,10 +374,11 @@ class MDP2Env:
             self._carry_over(new, at)
         except Exception:
             new.close()
-            self.sim.make_current()
             raise
+        was_current = stage_utils.get_current_stage() == self.sim.stage
         self.close(collect=False)  # A collection takes longer than the rest of the switch
-        new.sim.make_current()
+        if was_current:  # Closing left this thread without a stage
+            stage_utils._context.stage = new.sim.stage
         new._posted = self._posted
         # Both objects share their attributes, so what the new environment bound to itself, such as its captured work
         # and external workers, acts on this one. Attributes that others set, such as Gym's spec, stay.

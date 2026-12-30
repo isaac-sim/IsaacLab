@@ -62,7 +62,7 @@ def _sim_context(device, num_envs=4):
 
 
 def _get_body_positions(num_envs, device="cpu"):
-    backend_manager = SimulationContext.instance().backend_manager
+    backend_manager = SimulationContext.from_stage().backend_manager
     model = backend_manager.backend.model
     body_labels = list(model.body_label)
     body_q_t = wp.to_torch(backend_manager.backend.state_0.body_q)
@@ -70,7 +70,7 @@ def _get_body_positions(num_envs, device="cpu"):
 
 
 def _set_body_positions(positions, num_envs):
-    backend_manager = SimulationContext.instance().backend_manager
+    backend_manager = SimulationContext.from_stage().backend_manager
     model = backend_manager.backend.model
     body_labels = list(model.body_label)
     body_q_t = wp.to_torch(backend_manager.backend.state_0.body_q)

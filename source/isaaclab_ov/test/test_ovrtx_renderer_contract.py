@@ -127,7 +127,7 @@ def _single_render_product(render_data: OVRTXCameraRenderData):
 
 
 def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
-    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.instance())
+    renderer = OVRTXRenderer(OVRTXRendererCfg(), sim=SimulationContext.from_stage())
     renderer.backend = OVRTXBackend.__new__(OVRTXBackend)
     renderer.scene = renderer.backend
     from isaaclab_ov.stage import OvstageBackend
@@ -144,7 +144,7 @@ def _make_ovrtx_renderer_without_backend() -> OVRTXRenderer:
     cfg = OVRTXBackendCfg(scene_key=renderer.cfg, use_ovstage=False, read_gpu_transforms=True, device="cpu")
     renderer.scene.stage = renderer.scene.paths = None
     renderer.backend.cfg = cfg
-    SimulationContext.instance()._backend_registry.append((cfg, renderer.backend))
+    SimulationContext.from_stage()._backend_registry.append((cfg, renderer.backend))
     return renderer
 
 
@@ -220,7 +220,7 @@ def _simulation_registry(monkeypatch):
     sim.get_backends = SimulationContext.get_backends.__get__(sim)
     sim.get_or_create_backend = SimulationContext.get_or_create_backend.__get__(sim)
     sim.close_backend = SimulationContext.close_backend.__get__(sim)
-    monkeypatch.setattr(SimulationContext._current, "context", sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
 
 
 @pytest.mark.parametrize("log_to_terminal", [False, True])
@@ -288,7 +288,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setattr(
         ovrtx_backend, "Renderer", lambda cfg: types.SimpleNamespace(destroy=lambda: destroyed.append(cfg))
     )
-    SimulationContext.instance().device = "cuda:1" if use_ovstage else "cpu"
+    SimulationContext.from_stage().device = "cuda:1" if use_ovstage else "cpu"
     devices = {
         "cpu": types.SimpleNamespace(is_cuda=False),
         "cuda:1": types.SimpleNamespace(is_cuda=True, ordinal=1),
@@ -313,7 +313,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     monkeypatch.setattr(ovrtx_renderer_module.ovstage, "Stage", create_stage)
     monkeypatch.setattr(ovrtx_renderer_module.ovstage, "PathDictionary", lambda _: stage_resource("paths"))
 
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     if with_physics:
         sim.backend_manager.clone_context_type = OvPhysxReplicateContext
     if use_ovstage and with_physics:
@@ -396,13 +396,13 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
     other.close()
     assert not destroyed
     for backend in dict.fromkeys((renderer.backend, other.backend)):
-        SimulationContext.instance().close_backend(backend)
+        SimulationContext.from_stage().close_backend(backend)
     assert len(destroyed) == (1 if shared_physics else 2)
     assert redirected == destroyed
     assert not stage_releases
     if use_ovstage:
         for scene in dict.fromkeys((renderer.scene, other.scene)):
-            SimulationContext.instance().close_backend(scene)
+            SimulationContext.from_stage().close_backend(scene)
         assert stage_releases == ["paths", "stage"] * (1 if shared_physics else 2)
     sim.close_backend(renderer)
     sim.close_backend(other)
@@ -411,7 +411,7 @@ def test_ovrtx_renderer_config_enables_supported_runtime_options(
 
 def test_ovrtx_startup_mode_changes_release_the_retained_modes(monkeypatch):
     """An engine that needs other startup modes first releases the modes that keep-alive retained."""
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     events = []
 
     def create(native_cfg):
@@ -491,7 +491,7 @@ def test_ovrtx_render_submits_every_product_and_routes_requested_outputs(
         products[_single_render_product(camera).path] = types.SimpleNamespace(frames=[object()])
     paths = [f"/Render/Camera_{index}" for index in range(len(cameras))]
     renderer._camera_render_data = dict(zip(paths, cameras, strict=True))
-    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=SimulationContext.instance())
+    other = OVRTXRenderer(OVRTXRendererCfg(enable_shadows=True), sim=SimulationContext.from_stage())
     other.backend = renderer.backend
     other._camera_render_data = {
         "/Render/Other": types.SimpleNamespace(render_product_paths=("/Render/UnrequestedCamera",))
@@ -1836,7 +1836,7 @@ def test_ovrtx_split_search_halves_the_sensor_with_the_largest_buffer_first(
 
 def _add_renderer_on_shared_engine(renderer: OVRTXRenderer, cfg: "OVRTXRendererCfg | None" = None) -> OVRTXRenderer:
     """Return a second renderer on the backend of ``renderer``, ready to register CPU sensors on the ovstage path."""
-    other = OVRTXRenderer(cfg or OVRTXRendererCfg(), sim=SimulationContext.instance())
+    other = OVRTXRenderer(cfg or OVRTXRendererCfg(), sim=SimulationContext.from_stage())
     other.backend = other.scene = renderer.backend
     other._device = "cpu"
     other._initialized_scene = True
@@ -1854,7 +1854,7 @@ def test_ovrtx_camera_clock_follows_physics_across_shared_renderers(monkeypatch,
     other = _add_renderer_on_shared_engine(renderer, OVRTXRendererCfg(async_rendering=asynchronous))
     monkeypatch.setattr(other, "_process_render_frame", MagicMock())
     _add_search_camera(other, "other", 4, "auto", 16)
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     sim.get_visualization_dt = MagicMock(side_effect=AssertionError("visualization clock read"))
     deltas = []
     fail_next = False
@@ -2182,7 +2182,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
 
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
-    SimulationContext.instance().device = "cuda:0"
+    SimulationContext.from_stage().device = "cuda:0"
     if ovrtx_compat.requires_ovstage():
         if not use_ovstage:
             pytest.skip("OVRTX 1.0 requires an attached OVStage")
@@ -2190,7 +2190,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
     else:
         monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
     env_template = "/Lab/Cells/Cell{}" if use_ovstage else "/World/envs/env_{}"
-    stage = SimulationContext.instance().stage
+    stage = SimulationContext.from_stage().stage
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdGeom.Xform.Define(stage, env_template.format(0))
@@ -2252,7 +2252,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
             )
         )
 
-    renderer = SimulationContext.instance().get_or_create_backend(OVRTXRendererCfg(async_rendering=asynchronous))
+    renderer = SimulationContext.from_stage().get_or_create_backend(OVRTXRendererCfg(async_rendering=asynchronous))
     publication = types.SimpleNamespace(
         transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: batches
     )
@@ -2266,7 +2266,7 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         positions=None if ovstage_1_0 else np.zeros((2, 3), dtype=np.float32),
         env_template=env_template,
     )
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     sim.plan = plan
     replicate(plan)
     cameras = []
@@ -2435,9 +2435,9 @@ def test_ovrtx_multiple_cameras_render_independent_views(monkeypatch, capfd, use
         assert not _camera_scope_exists(renderer, scopes[1], use_ovstage)
     finally:
         renderer.close()
-        SimulationContext.instance().close_backend(renderer.backend)
+        SimulationContext.from_stage().close_backend(renderer.backend)
         if use_ovstage:
-            SimulationContext.instance().close_backend(renderer.scene)
+            SimulationContext.from_stage().close_backend(renderer.scene)
     # The default log level keeps native cloning quiet; lower levels print a warning per attribute of every cloned
     # environment, over a million lines at 8192 environments.
     assert "has no valid data" not in capfd.readouterr().out
@@ -2461,7 +2461,7 @@ def test_ovrtx_rolling_shutter_uses_physics_time(monkeypatch, visualization_dt, 
 
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     sim.device = "cuda:0"
     sim.get_visualization_dt = lambda: visualization_dt
     stage, renderer = _make_live_scene("/World/envs/env_{}", 1, 1, OVRTXRendererCfg(motion_bvh="enable"))
@@ -2603,13 +2603,13 @@ def _make_live_scene(env_template: str, num_envs: int, num_env_xforms: int, cfg:
     from isaaclab.cloner import make_clone_plan, replicate
     from isaaclab.scene_data import SceneDataProvider
 
-    stage = SimulationContext.instance().stage
+    stage = SimulationContext.from_stage().stage
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdLux.DomeLight.Define(stage, "/World/Light").CreateIntensityAttr(1000.0)
     for index in range(num_env_xforms):
         UsdGeom.Xform.Define(stage, env_template.format(index))
-    renderer = SimulationContext.instance().get_or_create_backend(cfg)
+    renderer = SimulationContext.from_stage().get_or_create_backend(cfg)
     renderer._sdp = SceneDataProvider(
         types.SimpleNamespace(transform_paths=[], geometry_timestamp=0, get_geometry_batches=lambda _format: [])
     )
@@ -2620,7 +2620,7 @@ def _make_live_scene(env_template: str, num_envs: int, num_env_xforms: int, cfg:
         positions=np.zeros((num_envs, 3), dtype=np.float32),
         env_template=env_template,
     )
-    SimulationContext.instance().plan = plan
+    SimulationContext.from_stage().plan = plan
     replicate(plan)
     return stage, renderer
 
@@ -2690,7 +2690,7 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
     if not torch.cuda.is_available():
         pytest.skip("OVRTX rendering requires CUDA")
     num_envs = len(_SPLIT_CAMERA_POSITIONS)
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     sim.device = "cuda:0"
     sim.simulation_time = 8.0
     monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(use_ovstage)))
@@ -2903,9 +2903,9 @@ def test_ovrtx_split_sensor_outputs_match_single_product(
         assert not _camera_scope_exists(renderer, failed_scope, use_ovstage)
     finally:
         renderer.close()
-        SimulationContext.instance().close_backend(renderer.backend)
+        SimulationContext.from_stage().close_backend(renderer.backend)
         if use_ovstage:
-            SimulationContext.instance().close_backend(renderer.scene)
+            SimulationContext.from_stage().close_backend(renderer.scene)
 
 
 @pytest.mark.integration
@@ -2922,7 +2922,7 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
     if torch.cuda.get_device_properties(torch.device(device)).total_memory < 16 * 1024**3:
         pytest.skip("The failed frame allocates its oversized buffer first and needs about 13 GB of GPU memory")
     num_envs, image_size, spp = 4, 1024, 40
-    SimulationContext.instance().device = device
+    SimulationContext.from_stage().device = device
     env_template = "/World/envs/env_{}"
     stage, renderer = _make_live_scene(env_template, num_envs, num_envs, OVRTXRendererCfg())
     UsdGeom.Camera.Define(stage, env_template.format(0) + "/cam0").AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
@@ -2964,7 +2964,7 @@ def test_ovrtx_split_search_recovers_from_a_real_failed_frame(monkeypatch, caplo
         torch.testing.assert_close(means, means[:1].expand(num_envs), atol=1.0, rtol=0)
     finally:
         renderer.close()
-        SimulationContext.instance().close_backend(renderer.backend)
+        SimulationContext.from_stage().close_backend(renderer.backend)
 
 
 @pytest.mark.parametrize("batch", [False, True], ids=["lazy", "batched"])
@@ -3439,7 +3439,7 @@ def test_ovrtx_clone_preparation_rejects_invalid_selection(
     """Reject malformed flags and unsupported ownership before native allocation."""
     from isaaclab_ov.cloner import OvrtxReplicateContext
 
-    sim = SimulationContext.instance()
+    sim = SimulationContext.from_stage()
     renderer = sim.get_or_create_backend(OVRTXRendererCfg())
     monkeypatch.setattr(ovrtx_compat, "OVRTX_VERSION", Version(rtx_version))
     monkeypatch.delenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", raising=False)
@@ -3602,7 +3602,7 @@ def test_pose_and_intrinsic_updates_target_the_given_camera(monkeypatch, stage_m
         monkeypatch.setattr(renderer, "_setup_xform_bindings", lambda stage: None)
         monkeypatch.setattr(renderer, "_setup_geometry_bindings", lambda: None)
         renderer.scene.resources = contextlib.ExitStack()
-        renderer.prepare_stage(SimulationContext.instance().stage, 2)
+        renderer.prepare_stage(SimulationContext.from_stage().stage, 2)
         assert all(
             call.args[1] != "primvars:omni:scenePartition"
             for call in renderer.scene.stage.write_attribute.call_args_list
@@ -3784,7 +3784,7 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
                 events.append(f"release_query:{paths}")
 
         renderer.scene = OvstageBackend.__new__(OvstageBackend)
-        SimulationContext.instance()._backend_registry.insert(
+        SimulationContext.from_stage()._backend_registry.insert(
             0, (OvstageBackendCfg(scene_key=renderer.cfg), renderer.scene)
         )
         renderer.scene.stage = types.SimpleNamespace(
@@ -3804,7 +3804,7 @@ def _make_renderer_with_backend(events: list[str], use_ovstage: bool) -> OVRTXRe
         render_data.xform_binding = _RecordingBinding(events, "camera")
         render_data.resources.callback(render_data.xform_binding.unbind)
     renderer.scene.clone_copies = []
-    renderer._setup_xform_bindings(SimulationContext.instance().stage)
+    renderer._setup_xform_bindings(SimulationContext.from_stage().stage)
     renderer._setup_geometry_bindings()
     render_data.renderer_info = {"rgb": object()}
     renderer._camera_render_data["/Render/Camera"] = render_data
@@ -3836,11 +3836,11 @@ def test_ovrtx_close_releases_bindings_before_registry_resources(use_ovstage):
     else:
         assert sorted(events) == ["unbind:camera", "unbind:geometry", "unbind:object"]
     assert renderer._object_xform_binding is renderer._geometry_points_binding is None
-    SimulationContext.instance().close_backend(renderer.backend)
+    SimulationContext.from_stage().close_backend(renderer.backend)
     assert events[-1] == "destroy_renderer"
     if use_ovstage:
         assert "close_stage" not in events
-        SimulationContext.instance().close_backend(renderer.scene)
+        SimulationContext.from_stage().close_backend(renderer.scene)
         assert events[-1] == "close_stage"
     events.clear()
     renderer.close()

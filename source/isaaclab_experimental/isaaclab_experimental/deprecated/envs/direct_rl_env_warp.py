@@ -100,10 +100,6 @@ class DirectRLEnvWarp(DirectRLEnv):
             cfg: The configuration object for the environment.
             render_mode: The render mode for the environment. Defaults to None, which
                 is similar to ``"human"``.
-
-        Raises:
-            RuntimeError: If a simulation context already exists. The environment must always create one
-                since it configures the simulation context and controls the simulation.
         """
         # check that the config is valid
         validate(cfg)
@@ -121,10 +117,7 @@ class DirectRLEnvWarp(DirectRLEnv):
             logger.warning("Seed not set for the environment. The environment creation may not be deterministic.")
 
         # create a simulation context to control the simulator
-        if SimulationContext.instance() is None:
-            self.sim: SimulationContext = SimulationContext(self.cfg.sim)
-        else:
-            raise RuntimeError("Simulation context already exists. Cannot create a new one.")
+        self.sim: SimulationContext = SimulationContext(self.cfg.sim)
 
         # make sure torch is running on the correct device
         if "cuda" in self.device:
@@ -515,7 +508,7 @@ class DirectRLEnvWarp(DirectRLEnv):
             del self.scene
 
             # self.sim.clear_all_callbacks()
-            self.sim.clear_instance()
+            self.sim.close()
             # update closing status
             self._is_closed = True
 
