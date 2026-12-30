@@ -103,11 +103,10 @@ class PhysxActuatorControl(ArticulationActuatorControl):
             return False
 
         articulation = self._articulation
-        if articulation.data.has_joint_ordering:
-            # Non-identity ordering binds the wrapper to public shadow buffers. Refresh before
-            # stepping so the native controller observes this PhysX step's state.
-            articulation._data._refresh_joint_pos()
-            articulation._data._refresh_joint_vel()
+        # Refresh joint state buffers unconditionally before stepping so the native controller
+        # always observes this PhysX step's state across decimation substeps.
+        articulation._data._refresh_joint_pos()
+        articulation._data._refresh_joint_vel()
         self._actuator_runtime.compute(collection, dt)
         return True
 
