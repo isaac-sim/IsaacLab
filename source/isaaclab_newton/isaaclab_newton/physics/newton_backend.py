@@ -29,6 +29,7 @@ from isaaclab.sim import SimulationContext
 from isaaclab.utils import instantiate
 from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.timer import Timer
+from isaaclab.utils.warp.wrench import pack_body_wrench_to_world
 
 from isaaclab_newton.renderers.visual_material import VisualMaterialWriter
 
@@ -95,6 +96,21 @@ def _flag_worlds(env_mask: wp.array(dtype=wp.bool), consume_mask: bool, world_ma
     world_mask[world] = True
     if consume_mask:
         env_mask[world] = False
+
+
+@wp.kernel(enable_backward=False)
+def _compose_body_forces(
+    world: wp.array(dtype=wp.spatial_vectorf),
+    local: wp.array(dtype=wp.spatial_vectorf),
+    poses: wp.array(dtype=wp.transformf),
+    sign: float,
+    out: wp.array(dtype=wp.spatial_vectorf),
+):
+    """Remove the initial body contribution when staging and add it at the current pose when restoring."""
+    i = wp.tid()
+    wrench = local[i]
+    rotation = wp.transform_get_rotation(poses[i])
+    out[i] = world[i] + sign * pack_body_wrench_to_world(wp.spatial_top(wrench), wp.spatial_bottom(wrench), rotation)
 
 
 @dataclass
@@ -436,7 +452,9 @@ class NewtonBackend:
         self.contact_observables: SolverBase.Observables | None = None
         """Solver-owned contact forces when registered sensors require them."""
         self.staged_body_f: wp.array | None = None
-        """Body forces [N, N·m] written before the step, re-applied before every substep."""
+        """World-fixed COM wrenches held across solver substeps."""
+        self.local_wrenches: State | None = None
+        """Body-local COM wrenches. Only body_f is allocated, so asset views use the same indexing as state_0."""
         self.world_mask = wp.zeros(self.model.world_count + 1, dtype=wp.bool, device=self.device)
         """Worlds to reset; the final slot is Newton's global world, which Isaac Lab never resets."""
         self._non_finite_worlds = TimestampedBuffer(wp.zeros(self.model.world_count, dtype=wp.bool, device=self.device))
@@ -504,6 +522,7 @@ class NewtonBackend:
                 monitor.flush()
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
+            self.local_wrenches = None
             self.staged_body_f = self.capture = self.solver_observables = self.step_observables = None
             self.monitors = []
             self.post_solver_substep_callbacks = []
@@ -662,6 +681,13 @@ class NewtonBackend:
         with wp.ScopedDevice(self.device):
             self.solver.notify_model_changed(flags)
         self.model_changes.clear()
+
+    def activate_wrenches(self) -> None:
+        """Reserve body-local forces only for multi-substep assets writing external wrenches."""
+        if self.num_substeps > 1 and self.local_wrenches is None:
+            self.local_wrenches = State()
+            self.local_wrenches.body_f = wp.zeros_like(self.state_0.body_f)
+        self.invalidate_graph()
 
     def activate_actuators(self) -> None:
         """Run the model's Newton actuators inside the step. Idempotent."""
@@ -964,14 +990,27 @@ class NewtonBackend:
 
     def _finish_step(self) -> None:
         """Run the post-step callbacks and update the sensors once after the last physics step."""
+        if self.local_wrenches is not None and not self.handles_actions:
+            self.local_wrenches.body_f.zero_()
         for callback in self.post_step_callbacks:
             callback()
         self._update_sensors()
 
     def _stage_body_forces(self) -> None:
-        """Copy the body forces written to ``state_0`` before the step, so that every solver substep applies them."""
+        """Stage only the world-fixed part of the applied body forces."""
         if self.staged_body_f is not None:
-            wp.copy(self.staged_body_f, self.state_0.body_f)
+            self._copy_body_forces(self.state_0.body_f, self.staged_body_f, -1.0)
+
+    def _copy_body_forces(self, source: wp.array, target: wp.array, sign: float) -> None:
+        if self.local_wrenches is None:
+            wp.copy(target, source)
+        else:
+            wp.launch(
+                _compose_body_forces,
+                dim=source.shape[0],
+                device=self.device,
+                inputs=[source, self.local_wrenches.body_f, self.state_0.body_q, sign, target],
+            )
 
     def _run_solver_substeps(self, contacts: Contacts | None, *, observables: SolverBase.Observables | None) -> None:
         """Run the solver substeps of one physics step, ending in :attr:`state_0`.
@@ -986,7 +1025,7 @@ class NewtonBackend:
         for i in range(num_substeps):
             state = self.state_0
             if self.staged_body_f is not None:
-                wp.copy(state.body_f, self.staged_body_f)
+                self._copy_body_forces(self.staged_body_f, state.body_f, 1.0)
             for callback in self.state_force_callbacks:
                 callback(state)
             state_out = state if ops.single_state else self.state_1
@@ -1009,6 +1048,9 @@ class NewtonBackend:
                 horizon = min(collide_every, num_substeps - i - 1)
                 self.collision_pipeline.collide(self.state_0, contacts, dt=horizon * dt)
         ops.post_step(self.state_0)
+        if self.local_wrenches is not None and self.handles_actions:
+            # Action callbacks supply a fresh wrench for each physics step in the decimation loop.
+            self.local_wrenches.body_f.zero_()
 
     def _update_sensors(self) -> None:
         """Push the current state to IMU and contact sensors."""

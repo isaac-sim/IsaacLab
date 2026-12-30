@@ -101,6 +101,7 @@ def newton_manager(num_instances: int, device: str) -> MagicMock:
     model = MagicMock(world_count=num_instances)
     model.gravity = wp.array(np.tile([[0.0, 0.0, -9.81]], (num_instances + 1, 1)), dtype=wp.vec3f, device=device)
     manager = MagicMock()
+    manager.backend.local_wrenches = None
     manager.backend.solver = None
     manager.backend.timestamp = 0
     manager.backend.device = wp.get_device(device)

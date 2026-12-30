@@ -849,6 +849,13 @@ def test_rigid_body_twist_transform(device):
     # Get twists in B in frame B
     v_BB, w_BB = math_utils.rigid_body_twist_transform(v_AA, w_AA, t_AB, q_AB)
 
+    # Mechanical power is invariant under a change of reference point and axes.
+    force, moment = torch.randn_like(v_AA), torch.randn_like(w_AA)
+    force_b, moment_b = math_utils.rigid_body_wrench_transform(force, moment, t_AB, q_AB)
+    power_a = (force * v_AA + moment * w_AA).sum(-1)
+    power_b = (force_b * v_BB + moment_b * w_BB).sum(-1)
+    torch.testing.assert_close(power_a, power_b, atol=1e-5, rtol=1e-5)
+
     # Get back twists in A in frame A
     t_BA = -math_utils.quat_rotate_inverse(q_AB, t_AB)
     q_BA = math_utils.quat_conjugate(q_AB)
@@ -867,6 +874,12 @@ def test_rigid_body_twist_transform(device):
     v1, w1 = math_utils.rigid_body_twist_transform(v0, w0, t01, q01)
     torch.testing.assert_close(v1, torch.tensor([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]], device=device))
     torch.testing.assert_close(w1, w0)
+
+    # A point rigidly attached to a spinning root is stationary relative to that root.
+    root = torch.cat((v0, w0), dim=-1)
+    body = torch.cat((torch.linalg.cross(w0, t01), w0), dim=-1)
+    relative = math_utils.subtract_frame_velocities(v0, q01, root, t01, body)
+    torch.testing.assert_close(relative, torch.zeros_like(root))
 
 
 @pytest.mark.parametrize("device", test_devices())

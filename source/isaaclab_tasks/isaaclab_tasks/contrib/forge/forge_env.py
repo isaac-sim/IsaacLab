@@ -43,8 +43,7 @@ class ForgeEnv(FactoryEnv):
         self.flip_quats = torch.ones((self.num_envs,), dtype=torch.float32, device=self.device)
 
         self.force_sensor_body_idx = self._robot.body_names.index("force_sensor")
-        self.force_sensor_smooth = torch.zeros((self.num_envs, 6), device=self.device)
-        self.force_sensor_world_smooth = torch.zeros((self.num_envs, 6), device=self.device)
+        self.force_sensor_smooth = torch.zeros((self.num_envs, 3), device=self.device)
 
         # Set nominal dynamics parameters for randomization.
         self.default_gains = torch.tensor(self.cfg.ctrl.default_task_prop_gains, device=self.device).repeat(
@@ -90,25 +89,14 @@ class ForgeEnv(FactoryEnv):
         self.ee_angvel_fd = axis_angle_from_quat(rot_diff_quat) / dt
         self.noisy_fingertip_pos, self.noisy_fingertip_quat = noisy_fingertip_pos, noisy_fingertip_quat
 
-        # Update and smooth force values.
-        self.force_sensor_world = self._robot.data.body_joint_wrench.torch[:, self.force_sensor_body_idx]
-
-        alpha = self.cfg.ft_smoothing_factor
-        self.force_sensor_world_smooth = alpha * self.force_sensor_world + (1 - alpha) * self.force_sensor_world_smooth
-
-        self.force_sensor_smooth = torch.zeros_like(self.force_sensor_world)
-        identity_quat = torch.tensor([0.0, 0.0, 0.0, 1.0], device=self.device).unsqueeze(0).repeat(self.num_envs, 1)
-        self.force_sensor_smooth[:, :3], self.force_sensor_smooth[:, 3:6] = forge_utils.change_FT_frame(
-            self.force_sensor_world_smooth[:, 0:3],
-            self.force_sensor_world_smooth[:, 3:6],
-            (identity_quat, torch.zeros((self.num_envs, 3), device=self.device)),
-            (identity_quat, self.fixed_pos_obs_frame + self.init_fixed_pos_obs_noise),
-        )
+        # The policy observes the incoming force in the child joint axes.
+        force = self._robot.data.body_joint_wrench.torch[:, self.force_sensor_body_idx, :3]
+        self.force_sensor_smooth.lerp_(force, self.cfg.ft_smoothing_factor)
 
         # Compute noisy force values.
         force_noise = torch.randn((self.num_envs, 3), dtype=torch.float32, device=self.device)
         force_noise *= self.cfg.obs_rand.ft_force
-        self.noisy_force = self.force_sensor_smooth[:, 0:3] + force_noise
+        self.noisy_force = self.force_sensor_smooth + force_noise
 
     def _get_observations(self):
         """Add additional FORGE observations."""
@@ -132,7 +120,7 @@ class ForgeEnv(FactoryEnv):
         state_dict.update(
             {
                 "ema_factor": self.ema_factor,
-                "ft_force": self.force_sensor_smooth[:, 0:3],
+                "ft_force": self.force_sensor_smooth,
                 "force_threshold": self.contact_penalty_thresholds[:, None],
                 "prev_actions": prev_actions,
             }
@@ -244,7 +232,7 @@ class ForgeEnv(FactoryEnv):
         pos_error = torch.linalg.norm(self.delta_pos, ord=2, dim=-1) / self.cfg.ctrl.pos_action_threshold[0]
         rot_error = torch.abs(self.delta_yaw) / self.cfg.ctrl.rot_action_threshold[0]
         # Contact penalty.
-        contact_force = torch.linalg.norm(self.force_sensor_smooth[:, 0:3], ord=2, dim=-1, keepdim=False)
+        contact_force = torch.linalg.norm(self.force_sensor_smooth, ord=2, dim=-1, keepdim=False)
         contact_penalty = torch.nn.functional.relu(contact_force - self.contact_penalty_thresholds)
         # Add success prediction rewards.
         check_rot = self.cfg_task.name == "nut_thread"
@@ -333,7 +321,7 @@ class ForgeEnv(FactoryEnv):
             torch.rand((self.num_envs, 6), dtype=torch.float32, device=self.device) * self.default_dead_zone
         )
 
-        self.force_sensor_world_smooth[:, :] = 0.0
+        index_fill_(self.force_sensor_smooth, env_ids, 0.0)
 
         self.flip_quats = torch.ones((self.num_envs,), dtype=torch.float32, device=self.device)
         rand_flips = torch.rand(self.num_envs) > 0.5
