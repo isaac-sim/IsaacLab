@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import gc
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import MISSING, fields
 from typing import Dict, Literal, TypeVar  # noqa: UP035
 
@@ -14,6 +17,26 @@ import torch
 
 from ..utils import configclass
 from ..visualizers import VisualizerCfg
+
+
+@contextmanager
+def batch_startup_collections() -> Iterator[None]:
+    """Reduce repeated cyclic garbage scans while constructing a simulation."""
+    # Importing solver kernels and building scenes allocates many long-lived Python objects.
+    # Batch young-generation collections during this burst, leaving custom GC policies alone.
+    previous = gc.get_threshold()
+    if previous != (700, 10, 10) or not gc.isenabled():
+        yield
+        return
+
+    startup = (20_000, *previous[1:])
+    gc.set_threshold(*startup)
+    try:
+        yield
+    finally:
+        if gc.get_threshold() == startup:
+            gc.set_threshold(*previous)
+
 
 ##
 # Deprecated: ViewerCfg

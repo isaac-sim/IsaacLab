@@ -20,7 +20,7 @@ from ..sim.utils.stage import use_stage
 from ..utils import validate
 from ..utils.seed import configure_seed
 from ..utils.timer import Timer
-from .common import VecEnvObs, _apply_deprecated_viewer_cfg
+from .common import VecEnvObs, _apply_deprecated_viewer_cfg, batch_startup_collections
 from .manager_based_env_cfg import ManagerBasedEnvCfg
 from .utils.io_descriptors import (
     _warn_io_descriptors_deprecated,
@@ -99,6 +99,7 @@ class ManagerBasedEnv:
     querying the :attr:`physics_dt` and the :attr:`step_dt` properties respectively.
     """
 
+    @batch_startup_collections()
     def __init__(self, cfg: ManagerBasedEnvCfg, *, sim: SimulationContext | None = None):
         """Initialize the environment.
 
