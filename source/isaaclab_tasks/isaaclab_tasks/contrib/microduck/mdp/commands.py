@@ -42,9 +42,6 @@ class UniformPoseDeltaCommand(CommandTerm):
     def _update_metrics(self):
         pass
 
-    def _update_command(self):
-        pass
-
     def _resample_command(self, env_ids: Sequence[int] | slice):
         if isinstance(env_ids, slice):
             env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]

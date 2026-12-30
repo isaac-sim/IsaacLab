@@ -223,6 +223,14 @@ class MotionCommand(CommandTerm):
         """The current anchor angular velocity of the robot in the world frame. Shape is (num_envs, 3)."""
         return self.robot.data.body_ang_vel_w.torch[:, self.robot_anchor_body_index]
 
+    def compute(self, dt: float) -> None:
+        super().compute(dt)
+        # The termination manager resets completed clips; keep disabled expiry safe for playback.
+        last = self.motion.clip_end(self.time_steps) - 1
+        self.time_steps.copy_(torch.minimum(self.time_steps + 1, last))
+        self.bin_failed_count.lerp_(self._current_bin_failed, self.cfg.adaptive_alpha)
+        self._current_bin_failed.zero_()
+
     def _update_metrics(self) -> None:
         self.metrics["error_anchor_pos"] = torch.norm(self.anchor_pos_w - self.robot_anchor_pos_w, dim=-1)
         self.metrics["error_anchor_rot"] = quat_error_magnitude(self.anchor_quat_w, self.robot_anchor_quat_w)
@@ -282,13 +290,6 @@ class MotionCommand(CommandTerm):
         self.robot.write_root_state_to_sim(
             torch.cat([root_pos, root_ori, root_lin_vel, root_ang_vel], dim=-1), env_ids=env_ids
         )
-
-    def _update_command(self) -> None:
-        # The termination manager resets completed clips; keep disabled expiry safe for playback.
-        last = self.motion.clip_end(self.time_steps) - 1
-        self.time_steps.copy_(torch.minimum(self.time_steps + 1, last))
-        self.bin_failed_count.lerp_(self._current_bin_failed, self.cfg.adaptive_alpha)
-        self._current_bin_failed.zero_()
 
     def _adaptive_sampling(self, env_ids: Sequence[int] | slice) -> None:
         """Adaptive sampling to compute the starting index of the motion."""

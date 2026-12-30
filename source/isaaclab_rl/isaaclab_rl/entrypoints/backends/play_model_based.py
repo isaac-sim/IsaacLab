@@ -13,7 +13,7 @@ import torch
 from rsl_rl.models import SuperMimicActor
 
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab.managers import EventTermCfg, ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
+from isaaclab.managers import CommandTerm, EventTermCfg, ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
 from isaaclab.utils import update_from_dict
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR, retrieve_file_path
 from isaaclab.utils.math import matrix_from_quat, quat_inv, quat_mul
@@ -228,7 +228,9 @@ class _PublishedMotionCommand(MotionCommand):
             raise ValueError("The published reference joint order must match the articulation.")
         super().__init__(cfg, env)
 
-    def _update_command(self):
+    def compute(self, dt: float) -> None:
+        # Playback holds the first frame on reset and does not adapt the sampling distribution.
+        CommandTerm.compute(self, dt)
         last = self.motion.clip_end(self.time_steps) - 1
         self.time_steps.copy_(torch.minimum(self.time_steps + (self._env.episode_length_buf > 0).long(), last))
 

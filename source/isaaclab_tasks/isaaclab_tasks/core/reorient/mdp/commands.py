@@ -100,6 +100,14 @@ class ReorientCommand(CommandTerm):
     Implementation specific functions.
     """
 
+    def compute(self, dt: float) -> None:
+        super().compute(dt)
+        if not self.cfg.update_goal_on_success:
+            return
+        reached = self.metrics["orientation_error"] < self.cfg.orientation_success_threshold
+        goal_resets = self._success.earned(reached)
+        self._resample(goal_resets.nonzero(as_tuple=False).squeeze(-1))
+
     def _update_metrics(self):
         # logs data
         # -- compute the orientation error
@@ -139,13 +147,6 @@ class ReorientCommand(CommandTerm):
         quat = math_utils.random_orientation(num_envs, device=self.device)
         # make sure the quaternion real-part is always positive
         self.quat_command_w[env_ids] = math_utils.quat_unique(quat) if self.cfg.make_quat_unique else quat
-
-    def _update_command(self):
-        if not self.cfg.update_goal_on_success:
-            return
-        reached = self.metrics["orientation_error"] < self.cfg.orientation_success_threshold
-        goal_resets = self._success.earned(reached)
-        self._resample(goal_resets.nonzero(as_tuple=False).squeeze(-1))
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         # set visibility of markers

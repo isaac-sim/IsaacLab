@@ -499,8 +499,7 @@ def _pin_velocity_command(env, env_ids) -> None:
     """
     del env_ids
     command_term = env.command_manager.get_term("base_velocity")
-    # Both would otherwise overwrite this command again inside _update_command(): a heading
-    # env recomputes ang_vel_z from a random heading target; a standing env zeroes it outright.
+    # Keep the pinned yaw rate independent of the sampled heading.
     command_term.is_heading_env[:] = False
     command_term.is_standing_env[:] = False
 

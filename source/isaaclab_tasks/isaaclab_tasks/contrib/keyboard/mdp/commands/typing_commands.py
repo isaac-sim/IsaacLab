@@ -692,7 +692,8 @@ class LetterTypingCommand(CommandTerm):
         index_fill_(self.new_high, env_ids_t, False)
         index_fill_(self.new_low, env_ids_t, False)
 
-    def _update_command(self):
+    def compute(self, dt: float) -> None:
+        super().compute(dt)
         if self._press_level is None:
             # Convention (keyboard_schema.KEY_ACTUATION_FRACTION): rest at upper_limit (~0), bottom at
             # lower_limit (-travel); a key actuates once depressed past a fraction of its travel.
