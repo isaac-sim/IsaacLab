@@ -379,9 +379,10 @@ class LeappDeploymentEnv:
         """
         self._step_count += 1
 
-        # 1. Update commands
+        # 1. Record the previous interval and sample expired targets
         if self.command_manager is not None:
-            self.command_manager.compute(dt=self.step_dt)
+            self.command_manager.record()
+            self.command_manager.resample(self._step_count)
 
         # 2. Read inputs
         inputs = self._read_inputs()

@@ -8,6 +8,7 @@
 
 """Configuration for reference motion commands."""
 
+import math
 from dataclasses import MISSING
 from typing import TYPE_CHECKING, Literal
 
@@ -24,6 +25,7 @@ class MotionCommandCfg(CommandTermCfg):
     """Named reference motion with failure-adaptive phase sampling."""
 
     class_type: type["MotionCommand"] | str = "{DIR}.commands:MotionCommand"
+    resampling_time_range: tuple[float, float] = (math.inf, math.inf)
     asset_name: str = MISSING
     """Articulation to control."""
     motion_file: str = MISSING

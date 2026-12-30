@@ -24,11 +24,7 @@ class NullCommandCfg(CommandTermCfg):
     """Configuration for the null command generator."""
 
     class_type: type["NullCommand"] | str = "{DIR}.null_command:NullCommand"
-
-    def __post_init__(self):
-        """Post initialization."""
-        # set the resampling time range to infinity to avoid resampling
-        self.resampling_time_range = (math.inf, math.inf)
+    resampling_time_range: tuple[float, float] = (math.inf, math.inf)
 
 
 @configclass

@@ -118,7 +118,7 @@ class UniformVelocityCommand(CommandTerm):
     Implementation specific functions.
     """
 
-    def _update_metrics(self):
+    def record(self):
         # accumulate per-step tracking error sums; the per-episode mean is finalized in
         # :meth:`reset` so the value is independent of episode length and
         # ``resampling_time_range`` (no magic ``max_command_step`` divisor).

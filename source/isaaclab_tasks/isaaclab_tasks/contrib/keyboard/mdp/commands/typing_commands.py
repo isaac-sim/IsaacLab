@@ -221,7 +221,7 @@ class LetterTypingCommand(CommandTerm):
         self._distance_bands = tuple(range(2, 2 * self.max_len + 1, 2))
 
         # High-water-mark progress: per-episode extremes of the correct-prefix length and the per-step
-        # new-record flags the ratchet reward reads (see :meth:`_update_metrics` and
+        # new-record flags the ratchet reward reads (see :meth:`record` and
         # :func:`~...mdp.rewards.letter_typing_progress`). Seeded from the (possibly pre-filled) reset buffer.
         self.max_prefix = torch.zeros(n, dtype=torch.long, device=self.device)
         self.min_prefix = torch.zeros(n, dtype=torch.long, device=self.device)
@@ -687,13 +687,27 @@ class LetterTypingCommand(CommandTerm):
             ],
             device=str(self.device),
         )
-        index_fill_(self._prev_pressed, env_ids_t, False)
-        index_fill_(self._just_reset, env_ids_t, True)
+        if self._episode_reset:
+            index_fill_(self._just_reset, env_ids_t, True)
         index_fill_(self.new_high, env_ids_t, False)
         index_fill_(self.new_low, env_ids_t, False)
 
-    def compute(self, dt: float) -> None:
-        super().compute(dt)
+    def record(self) -> None:
+        # Sequential typing: only the contiguous correct prefix counts. Anything typed past the first
+        # mismatch is "non-prefix" and must be backspaced even if it coincidentally matches later.
+        prefix = self._prefix_len()
+        self.prefix_len = prefix  # exposed for the reward term
+        # distance = non_prefix (= typed_len - prefix) + missing (= target_len - prefix); 0 at success.
+        self.distance = (self.target_len + self.typed_len - 2 * prefix).float()
+        # High-water-mark progress signal for the ratchet reward: flag a new episode max / min prefix this
+        # step, then advance the marks. Because a re-reached length is neither a new max nor a new min, a
+        # keystroke can only ever be rewarded once, so backspace/retype loops cannot farm reward.
+        self.new_high = prefix > self.max_prefix
+        self.new_low = prefix < self.min_prefix
+        self.max_prefix = torch.maximum(self.max_prefix, prefix)
+        self.min_prefix = torch.minimum(self.min_prefix, prefix)
+        self.metrics["distance"] = self.distance
+
         if self._press_level is None:
             # Convention (keyboard_schema.KEY_ACTUATION_FRACTION): rest at upper_limit (~0), bottom at
             # lower_limit (-travel); a key actuates once depressed past a fraction of its travel.
@@ -741,22 +755,6 @@ class LetterTypingCommand(CommandTerm):
         buf.scatter_(1, torch.where(fits, dest, self.max_len), torch.where(fits, cols.expand(n, -1), -1))
         self.typed.copy_(buf[:, : self.max_len])
         self.typed_len = self.typed_len + fits.sum(dim=1)
-
-    def _update_metrics(self):
-        # Sequential typing: only the contiguous correct prefix counts. Anything typed past the first
-        # mismatch is "non-prefix" and must be backspaced even if it coincidentally matches later.
-        prefix = self._prefix_len()
-        self.prefix_len = prefix  # exposed for the reward term
-        # distance = non_prefix (= typed_len - prefix) + missing (= target_len - prefix); 0 at success.
-        self.distance = (self.target_len + self.typed_len - 2 * prefix).float()
-        # High-water-mark progress signal for the ratchet reward: flag a new episode max / min prefix this
-        # step, then advance the marks. Because a re-reached length is neither a new max nor a new min, a
-        # keystroke can only ever be rewarded once, so backspace/retype loops cannot farm reward.
-        self.new_high = prefix > self.max_prefix
-        self.new_low = prefix < self.min_prefix
-        self.max_prefix = torch.maximum(self.max_prefix, prefix)
-        self.min_prefix = torch.minimum(self.min_prefix, prefix)
-        self.metrics["distance"] = self.distance
 
     def _prefix_len(self) -> torch.Tensor:
         """Length of the longest common prefix of ``typed`` and ``target`` per env, shape ``(N,)``."""

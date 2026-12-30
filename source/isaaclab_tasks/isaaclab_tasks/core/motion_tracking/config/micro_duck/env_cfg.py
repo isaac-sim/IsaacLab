@@ -44,7 +44,6 @@ class MicroDuckMotionCommandCfg(MotionCommandCfg):
 
     asset_name: str = "robot"
     motion_file: str = f"{ISAACLAB_NUCLEUS_DIR}/Motions/MicroDuck/v1/microduck_hiphop_shuffle.npz"
-    resampling_time_range: tuple[float, float] = (1.0e9, 1.0e9)
     anchor_body_name: str = "trunk_base"
     body_names: list[str] = [
         "trunk_base",

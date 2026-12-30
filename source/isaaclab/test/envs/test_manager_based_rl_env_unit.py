@@ -211,7 +211,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
             heading_command=True,
             rel_heading_envs=1.0,
             rel_standing_envs=0.0,
-            resampling_time_range=(10.0, 10.0),
+            resampling_time_range=(0.03, 0.03),
             ranges=UniformVelocityCommandCfg.Ranges(
                 lin_vel_x=(0.0, 0.0), lin_vel_y=(0.0, 0.0), ang_vel_z=(-2.0, 2.0), heading=(0.0, 0.0)
             ),
@@ -265,7 +265,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     if env_kind == "manager":
         # Yaw 11 radians gives a wrapped heading error of 4π - 11. Reset sets yaw to -1.
         assert env.extras["final_obs"]["target"][0, 2].item() == pytest.approx(4 * np.pi - 11)
-        assert command.time_left[1].item() == pytest.approx(9.99)
+        assert command.time_left[1].item() == pytest.approx(0.02)
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
     if env_kind != "marl":
@@ -278,6 +278,10 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     # an explicit reset after an autoreset step drops the terminal observation but keeps the reset's log
     done[0] = True
     env.step(actions)
+    if env_kind == "manager":
+        # Only env 1 expires. Reset gave env 0 a new deadline before its previous one fired.
+        assert command.command_counter.tolist() == [1, 2]
+        torch.testing.assert_close(command.time_left, torch.tensor([0.02, 0.03]))
     assert all("final_obs" in extras_of(agent) for agent in agents)
     if env_kind != "marl":
         env.extras["images"] = {"tag": sentinel}

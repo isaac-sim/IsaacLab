@@ -54,7 +54,7 @@ def letter_typing_progress(env: ManagerBasedRLEnv, command_name: str) -> torch.T
     ``prefix_0`` the correct prefix of the reset buffer); consequently ``type-wrong -> backspace`` and
     ``backspace -> retype`` loops cannot farm reward - a re-reached level is neither a new max nor a new
     min. The marks are episode state seeded at reset, so they live on the command (see
-    :meth:`~...typing_commands.LetterTypingCommand._update_metrics`); this term only reads the resulting
+    :meth:`~...typing_commands.LetterTypingCommand.record`); this term only reads the resulting
     per-step flags. With single-letter targets ``prefix_0`` is always ``0``, so the new-min penalty is
     inert and only the new-max bonus fires; it starts mattering for multi-letter targets.
 

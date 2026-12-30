@@ -88,7 +88,7 @@ class UniformPose2dCommand(CommandTerm):
     Implementation specific functions.
     """
 
-    def _update_metrics(self):
+    def record(self):
         # logs data
         self.metrics["error_pos"] = torch.linalg.norm(
             self.pos_command_w[:, :2] - self.robot.data.root_pos_w.torch[:, :2], dim=1

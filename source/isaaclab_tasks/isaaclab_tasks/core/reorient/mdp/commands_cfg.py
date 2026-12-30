@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import MISSING
 
 import isaaclab.sim as sim_utils
@@ -27,7 +28,7 @@ class ReorientCommandCfg(CommandTermCfg):
 
     class_type: type[ReorientCommand] = ReorientCommand
 
-    resampling_time_range: tuple[float, float] = (1e6, 1e6)  # no resampling based on time
+    resampling_time_range: tuple[float, float] = (math.inf, math.inf)
 
     asset_name: str = MISSING
     """Name of the asset in the environment for which the commands are generated."""

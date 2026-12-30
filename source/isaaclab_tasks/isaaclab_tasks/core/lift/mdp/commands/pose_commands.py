@@ -16,7 +16,7 @@ from isaaclab.assets import Asset, AssetBase, VisualMaterial
 from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.leapp import POSE7_ELEMENT_NAMES
-from isaaclab.utils.math import combine_frame_transforms, compute_pose_error, quat_from_euler_xyz, quat_unique
+from isaaclab.utils.math import combine_frame_transforms, quat_error_magnitude, quat_from_euler_xyz, quat_unique
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, CableObject, DeformableObject, RigidObject
@@ -77,7 +77,6 @@ class ObjectUniformPoseCommand(CommandTerm):
         # -- commands: (x, y, z, qx, qy, qz, qw) in root frame
         self.pose_command_b = torch.zeros(self.num_envs, 7, device=self.device)
         self.pose_command_b[:, 6] = 1.0
-        self.pose_command_w = self.pose_command_b.clone()
         # -- metrics
         self.metrics["position_error"] = torch.zeros(self.num_envs, device=self.device)
         if not self.cfg.position_only:
@@ -113,33 +112,29 @@ class ObjectUniformPoseCommand(CommandTerm):
         """
         return self.pose_command_b
 
-    """
-    Implementation specific functions.
-    """
-
-    def _update_metrics(self):
-        # transform command from base frame to simulation world frame
-        self.pose_command_w[:, :3], self.pose_command_w[:, 3:] = combine_frame_transforms(
-            self.robot.data.root_pos_w.torch,
-            self.robot.data.root_quat_w.torch,
-            self.pose_command_b[:, :3],
-            self.pose_command_b[:, 3:],
+    @property
+    def pose_command_w(self) -> torch.Tensor:
+        """Target pose expressed in the current world frame."""
+        data = self.robot.data
+        pose = self.command
+        position, orientation = combine_frame_transforms(
+            data.root_pos_w.torch, data.root_quat_w.torch, pose[:, :3], pose[:, 3:]
         )
-        # compute the error
-        object_root_pose_w = self.object.data.root_link_pose_w.torch
-        pos_error, rot_error = compute_pose_error(
-            self.pose_command_w[:, :3],
-            self.pose_command_w[:, 3:],
-            object_root_pose_w[:, :3],
-            object_root_pose_w[:, 3:7],
-        )
-        self.metrics["position_error"] = torch.linalg.norm(pos_error, dim=-1)
+        return torch.cat((position, orientation), dim=-1)
 
-        success_id = self.metrics["position_error"] < 0.05
+    @property
+    def object_pos_w(self) -> torch.Tensor:
+        """World position tracked by the command."""
+        return self.object.data.root_pos_w.torch
+
+    def record(self) -> None:
+        target = self.pose_command_w
+        self.metrics["position_error"] = torch.linalg.norm(target[:, :3] - self.object_pos_w, dim=-1)
+        success = self.metrics["position_error"] < 0.05
         if not self.cfg.position_only:
-            self.metrics["orientation_error"] = torch.linalg.norm(rot_error, dim=-1)
-            success_id &= self.metrics["orientation_error"] < 0.5
-        self._visualize_success(success_id)
+            self.metrics["orientation_error"] = quat_error_magnitude(self.object.data.root_quat_w.torch, target[:, 3:])
+            success &= self.metrics["orientation_error"] < 0.5
+        self._visualize_success(success)
 
     def _visualize_success(self, success: torch.Tensor) -> None:
         """Update the success markers and material from per-environment success. Shape is (num_envs,)."""
@@ -194,35 +189,18 @@ class ObjectUniformPoseCommand(CommandTerm):
         # note: this is needed in-case the robot is de-initialized. we can't access the data
         if not self.robot.is_initialized:
             return
-        # update the markers
         environment_ids = self._env.scene._ALL_INDICES
-        if not self.cfg.position_only:
-            # -- goal pose
-            self.goal_visualizer.visualize(
-                self.pose_command_w[:, :3],
-                self.pose_command_w[:, 3:],
-                environment_ids=environment_ids,
-            )
-            # -- current object pose
-            obj_pos = self.object.data.root_pos_w.torch
-            obj_quat = self.object.data.root_quat_w.torch
-            self.curr_visualizer.visualize(obj_pos, obj_quat, environment_ids=environment_ids)
+        target = self.pose_command_w
+        position = self.object_pos_w
+        if self.cfg.position_only:
+            distance = torch.linalg.norm(target[:, :3] - position, dim=-1)
+            markers = (distance < 0.05).int() + 1
+            self.goal_visualizer.visualize(target[:, :3], marker_indices=markers, environment_ids=environment_ids)
+            self.curr_visualizer.visualize(position, marker_indices=markers, environment_ids=environment_ids)
         else:
-            obj_pos = self.object.data.root_pos_w.torch
-            distance = torch.linalg.norm(self.pose_command_w[:, :3] - obj_pos, dim=1)
-            success_id = (distance < 0.05).int()
-            # note: since marker indices for position is 1(far) and 2(near), we can simply shift the success_id by 1.
-            # -- goal position
-            self.goal_visualizer.visualize(
-                self.pose_command_w[:, :3],
-                marker_indices=success_id + 1,
-                environment_ids=environment_ids,
-            )
-            # -- current object position
+            self.goal_visualizer.visualize(target[:, :3], target[:, 3:], environment_ids=environment_ids)
             self.curr_visualizer.visualize(
-                obj_pos,
-                marker_indices=success_id + 1,
-                environment_ids=environment_ids,
+                position, self.object.data.root_quat_w.torch, environment_ids=environment_ids
             )
 
 
@@ -245,20 +223,6 @@ class DeformableUniformPoseCommand(ObjectUniformPoseCommand):
             raise ValueError("DeformableUniformPoseCommand only supports position_only commands.")
         super().__init__(cfg, env)
 
-    def _update_metrics(self):
-        # transform command from base frame to simulation world frame
-        self.pose_command_w[:, :3], self.pose_command_w[:, 3:] = combine_frame_transforms(
-            self.robot.data.root_pos_w.torch,
-            self.robot.data.root_quat_w.torch,
-            self.pose_command_b[:, :3],
-            self.pose_command_b[:, 3:],
-        )
-        com_w = self.object.data.root_pos_w.torch
-        self.metrics["position_error"] = torch.linalg.norm(self.pose_command_w[:, :3] - com_w, dim=-1)
-
-        # same success radius as the goal markers of the base class
-        self._visualize_success(self.metrics["position_error"] < 0.05)
-
 
 class CableUniformPoseCommand(ObjectUniformPoseCommand):
     """Uniform position command tracked by one cable segment."""
@@ -276,35 +240,6 @@ class CableUniformPoseCommand(ObjectUniformPoseCommand):
         if not 0 <= cfg.segment_index < self.object.num_segments:
             raise ValueError(f"segment_index must be in [0, {self.object.num_segments}), received {cfg.segment_index}.")
 
-    def _segment_position_w(self) -> torch.Tensor:
+    @property
+    def object_pos_w(self) -> torch.Tensor:
         return self.object.data.segment_pose_w.torch[:, self.cfg.segment_index, :3]
-
-    def _update_metrics(self):
-        self.pose_command_w[:, :3], self.pose_command_w[:, 3:] = combine_frame_transforms(
-            self.robot.data.root_pos_w.torch,
-            self.robot.data.root_quat_w.torch,
-            self.pose_command_b[:, :3],
-            self.pose_command_b[:, 3:],
-        )
-        segment_pos_w = self._segment_position_w()
-        self.metrics["position_error"] = torch.linalg.norm(self.pose_command_w[:, :3] - segment_pos_w, dim=-1)
-
-        self._visualize_success(self.metrics["position_error"] < 0.05)
-
-    def _debug_vis_callback(self, event):
-        if not self.robot.is_initialized:
-            return
-        segment_pos_w = self._segment_position_w()
-        distance = torch.linalg.norm(self.pose_command_w[:, :3] - segment_pos_w, dim=1)
-        marker_indices = (distance < 0.05).int() + 1
-        environment_ids = self._env.scene._ALL_INDICES
-        self.goal_visualizer.visualize(
-            self.pose_command_w[:, :3],
-            marker_indices=marker_indices,
-            environment_ids=environment_ids,
-        )
-        self.curr_visualizer.visualize(
-            segment_pos_w,
-            marker_indices=marker_indices,
-            environment_ids=environment_ids,
-        )

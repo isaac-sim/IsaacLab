@@ -100,27 +100,18 @@ class ReorientCommand(CommandTerm):
     Implementation specific functions.
     """
 
-    def compute(self, dt: float) -> None:
-        super().compute(dt)
-        if not self.cfg.update_goal_on_success:
-            return
-        reached = self.metrics["orientation_error"] < self.cfg.orientation_success_threshold
-        goal_resets = self._success.earned(reached)
-        self._resample(goal_resets.nonzero(as_tuple=False).squeeze(-1))
-
-    def _update_metrics(self):
-        # logs data
-        # -- compute the orientation error
+    def record(self) -> None:
         self.metrics["orientation_error"] = math_utils.quat_error_magnitude(
             self.object.data.root_quat_w.torch, self.quat_command_w
         )
-        # -- compute the position error
         self.metrics["position_error"] = torch.linalg.norm(
             self.object.data.root_pos_w.torch - self.pos_command_w, dim=1
         )
-        # -- compute the number of consecutive successes
         successes = self.metrics["orientation_error"] < self.cfg.orientation_success_threshold
         self.metrics["consecutive_success"] += successes.float()
+
+        if self.cfg.update_goal_on_success:
+            self._resample(self._success.earned(successes).nonzero().flatten())
 
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
         # snapshot the goal count before the base class logs and zeros the metrics

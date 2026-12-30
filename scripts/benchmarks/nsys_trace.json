@@ -151,13 +151,13 @@
         ]
     },
     {
-        "_comment": "=== CommandManager.compute and EventManager.apply run in the tail of step(), after the reset branch -- previously untraced. ===",
         "domain": "IsaacLab-Managers",
         "color": "0xFF9800",
         "module": "isaaclab.managers.command_manager",
         "functions": [
             {"function": "CommandManager.reset", "color": "0xFFA726"},
-            {"function": "CommandManager.compute", "color": "0xFFB74D"}
+            {"function": "CommandManager.record", "color": "0xFFCC80"},
+            {"function": "CommandManager.resample", "color": "0xFFB74D"}
         ]
     },
     {

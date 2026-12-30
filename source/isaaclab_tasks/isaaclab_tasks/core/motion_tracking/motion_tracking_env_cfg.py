@@ -59,7 +59,6 @@ class CommandsCfg:
 
     motion = mdp.MotionCommandCfg(
         asset_name="robot",
-        resampling_time_range=(1.0e9, 1.0e9),
         pose_range={
             "x": (-0.05, 0.05),
             "y": (-0.05, 0.05),

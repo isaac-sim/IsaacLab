@@ -247,7 +247,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             self.sim.forward()
             self.recorder_manager.record_post_reset(reset_env_ids)
 
-        self.command_manager.compute(dt=self.step_dt)
+        self.command_manager.record()
+        self.command_manager.resample(self.common_step_counter)
         if "interval" in self.event_manager.active_terms:
             self.event_manager.apply(mode="interval", dt=self.step_dt)
         # -- advance video recorders (after render and resets, before final obs)

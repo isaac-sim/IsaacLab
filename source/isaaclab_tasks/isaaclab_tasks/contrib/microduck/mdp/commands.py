@@ -39,9 +39,6 @@ class UniformPoseDeltaCommand(CommandTerm):
         """Pose deltas [m or rad, depending on dimension], shape (num_envs, dim)."""
         return self._command
 
-    def _update_metrics(self):
-        pass
-
     def _resample_command(self, env_ids: Sequence[int] | slice):
         if isinstance(env_ids, slice):
             env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]
@@ -154,8 +151,8 @@ class MicroDuckRoughVelocityCommand(MicroDuckVelocityCommand):
             self.terrain_progress[name][env_ids] += value
         self._last_progress_step[env_ids] = steps
 
-    def _update_metrics(self):
-        super()._update_metrics()
+    def record(self):
+        super().record()
         self.record_terrain_progress()
 
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
