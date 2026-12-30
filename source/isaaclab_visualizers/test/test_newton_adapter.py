@@ -1679,6 +1679,31 @@ def _workspace_viewer(monkeypatch, *, marker_groups=()):
     return viewer, gui, drawn
 
 
+@pytest.mark.parametrize(
+    ("image", "matches_camera", "drawn"),
+    [
+        ((1600, 900), True, ((-43, 20, 1067, 600), ())),  # fills the 960x600 viewport, cut off left and right
+        ((1600, 900), False, ((10, 20, 960, 600), (1600, 900))),  # a sensor image is never cut off
+        ((2400, 900), True, ((10, 20, 960, 600), (2400, 900))),  # too wide: fitted with margins
+    ],
+)
+def test_newton_rtx_image_fills_the_viewport_without_stretching(monkeypatch, image, matches_camera, drawn):
+    """The RTX image keeps its aspect; a small mismatch with the docked viewport is cut off, not stretched."""
+    from newton.viewer import ViewerGL
+
+    calls = []
+    renderer = SimpleNamespace(set_title=lambda title: None, _workspace_rect=(10, 20, 960, 600))
+    renderer._get_scene_viewport = lambda: renderer._workspace_rect
+    renderer.render_texture = lambda texture, *size: calls.append((renderer._workspace_rect, size))
+    monkeypatch.setattr(ViewerGL, "__init__", lambda self, *args, **kwargs: None)
+    viewer = NewtonViewerGL.__new__(NewtonViewerGL)
+    viewer.renderer, viewer.gui, viewer.image_matches_camera = renderer, None, matches_camera
+    NewtonViewerGL.__init__(viewer, window_cfg=WindowCfg())
+
+    renderer.render_texture(7, *image)
+    assert calls == [drawn] and renderer._workspace_rect == (10, 20, 960, 600)
+
+
 def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     """The docked workspace gets one persistent Controls-tab callback, not the legacy sidebar patch."""
     viewer, gui, drawn = _workspace_viewer(monkeypatch)
@@ -1694,6 +1719,46 @@ def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     assert all(section.call_count == 1 for _, section in viewer._view_sections)
     viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
     gui._render_selection_panel.assert_called_once_with()  # Newton's Selection API stays reachable
+
+
+def test_newton_workspace_layout_keeps_the_controls_in_a_narrow_window_and_has_no_timeline():
+    """Newton draws no right pane in a narrow window; its timeline cannot step or replay Isaac Lab's loop."""
+    from newton._src.viewer.gui.timeline import TimelineView
+
+    io, bar_heights, contents = SimpleNamespace(display_size=(1280, 720)), [], []
+    compact_height = TimelineView.compact_height
+    ws = SimpleNamespace(
+        gui=SimpleNamespace(ui=SimpleNamespace(imgui=SimpleNamespace(get_io=lambda: io))),
+        dockspace=SimpleNamespace(draw=None, _open={}, plots_name="plots"),
+        viewer=SimpleNamespace(_plot_logger=None),
+        widgets=SimpleNamespace(scale=1.0),
+        show_left=True,
+        history="history",
+        _explorer=lambda: contents.append("tree"),
+        _window=lambda name, *args, **kwargs: True,
+        draw=lambda: bar_heights.append(TimelineView.compact_height),
+    )  # fmt: skip
+    ws._set_history = lambda history: setattr(ws, "history", history)
+    for name in ("_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "_environment"):
+        setattr(ws, name, None)
+    NewtonViewerGL.__new__(NewtonViewerGL)._install_workspace_layout(ws)
+    ws.gui.ui.imgui.begin_tab_bar = lambda name: contents.append("controls")
+
+    ws.draw()
+    assert not ws.show_left
+    io.display_size = (640, 480)
+    ws.draw()
+    assert ws.show_left
+    ws._explorer()
+    io.display_size = (1280, 720)
+    ws.draw()
+    assert not ws.show_left
+    ws._explorer()
+    assert contents == ["controls", "tree"]
+
+    ws._set_history("new history")
+    assert ws.history is None and not ws._window("##workspace_timeline") and ws._window("##workspace_status")
+    assert bar_heights == [0, 0, 0] and TimelineView.compact_height == compact_height
 
 
 def test_newton_workspace_lists_markers_only_when_a_task_registers_them(monkeypatch):

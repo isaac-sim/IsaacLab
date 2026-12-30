@@ -154,6 +154,9 @@ _PLOT_COMBINED = ("reward_manager", "termination_manager")
 _PLOT_HEIGHT = 240
 """Height of one live plot in points (before DPI scaling), axis ticks included."""
 
+_NARROW_WINDOW = 740
+"""Window width in points (before DPI scaling) up to which Newton's workspace leaves out its right pane."""
+
 _PLOT_X_AXIS_NOTE = "X axis: samples, newest on the right. One sample per live-plot update."
 
 
@@ -312,16 +315,27 @@ class NewtonViewerGL(ViewerGL):
 
         def render_texture(texture_id, texture_width=0, texture_height=0, **kwargs):
             # The image is drawn into the scene area: the docked viewport in the workspace, not the whole window.
-            _x, _y, view_width, view_height = self.renderer._get_scene_viewport()
-            view_aspect = view_width / max(view_height, 1)
-            if (
-                self.image_matches_camera
-                and texture_height
-                and abs(texture_width / texture_height / view_aspect - 1) < 0.1
-            ):
-                texture_width = texture_height = 0  # Fill the area, without black bars, when the aspect is within 10%.
-            # A bigger mismatch is fitted inside the area with margins, so a fixed-aspect camera never warps badly.
-            draw_texture(texture_id, texture_width, texture_height, **kwargs)
+            renderer = self.renderer
+            x, y, width, height = renderer._get_scene_viewport()
+            cover = max(width / texture_width, height / texture_height) if texture_width and texture_height else 0
+            cropped = cover * max(texture_width / width, texture_height / height) - 1 if cover else 0
+            if not self.image_matches_camera or not cover or cropped >= 0.25:
+                # A bigger mismatch is fitted inside the area with margins, so the view keeps most of the image.
+                draw_texture(texture_id, texture_width, texture_height, **kwargs)
+                return
+            # Fill the area without black bars by drawing past its edges, which the panels or the window cut off.
+            draw_width, draw_height = round(texture_width * cover), round(texture_height * cover)
+            rect = getattr(renderer, "_workspace_rect", None)
+            renderer._workspace_rect = (
+                x - (draw_width - width) // 2,
+                y - (draw_height - height) // 2,
+                draw_width,
+                draw_height,
+            )
+            try:
+                draw_texture(texture_id, **kwargs)
+            finally:
+                renderer._workspace_rect = rect
 
         if draw_texture is not None:
             self.renderer.render_texture = render_texture
@@ -337,6 +351,7 @@ class NewtonViewerGL(ViewerGL):
             if self.gui.workspace_enabled:
                 # The docked workspace draws "panel" callbacks in its Controls tab and keeps them across model switches.
                 self.register_ui_callback(self._draw_workspace_controls, position="panel")
+                self._install_layout_before_first_draw(self.gui)
             else:
                 self._patch_viewer_panel()
                 # Live plots are drawn in the sidebar, not Newton's floating window.
@@ -698,6 +713,23 @@ class NewtonViewerGL(ViewerGL):
         """Whether Newton's docked workspace (not the legacy sidebar) is the active GUI."""
         return self.gui is not None and self.gui.workspace_enabled
 
+    def _install_layout_before_first_draw(self, gui) -> None:
+        """Create Newton's workspace, which it otherwise creates while drawing, so the first frame has our layout.
+
+        A narrow window never draws the right pane, so the layout cannot wait for a callback in that pane.
+        """
+        render_ui = gui._render_ui
+
+        def render_with_layout():
+            if gui.workspace is None and gui.is_available:
+                from newton._src.viewer.gui.workspace import ViewerWorkspace  # noqa: PLC0415
+
+                gui.workspace = ViewerWorkspace(gui)
+                self._install_workspace_layout(gui.workspace)
+            render_ui()
+
+        gui._render_ui = render_with_layout
+
     def _install_workspace_layout(self, ws) -> None:
         """Put the whole workspace in one right-hand panel with three tabs.
 
@@ -706,13 +738,16 @@ class NewtonViewerGL(ViewerGL):
         which gives the viewport its width. Newton's Solver tab is not shown. Selecting an object in the viewport
         switches to **Scene** so its Properties show. Newton draws the right pane with its ``_inspector``, so this
         replaces that with a panel built from Newton's own panel methods. It also keeps the docked Plots window closed.
+
+        Newton leaves the right pane out of a narrow window, so the panel moves to the left pane there. Its timeline bar
+        is hidden: playback and single steps need a loop that asks the viewer when to step, which Isaac Lab's does not.
         """
         if getattr(ws, "_isaaclab_layout", False):
             return
         ws._isaaclab_layout = True
         needed = (
             "_explorer", "_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "_environment",
-            "history", "dockspace", "widgets",
+            "_set_history", "_window", "draw", "dockspace", "widgets",
         )  # fmt: skip
         missing = [name for name in needed if not hasattr(ws, name)]
         if missing or not hasattr(ws.dockspace, "plots_name"):
@@ -747,10 +782,8 @@ class NewtonViewerGL(ViewerGL):
                 callbacks
                 and widgets.tab_item("Controls", accent=True, flags=imgui.TabItemFlags_.set_selected if focus else 0)[0]
             ):
-                imgui.begin_disabled(ws.history is not None and ws.history.replaying)
                 for callback in callbacks:
                     callback(imgui)
-                imgui.end_disabled()
                 imgui.end_tab_item()
             # A pick in the viewport (or a jump from elsewhere) raises this flag; show the object's Properties.
             show_scene = imgui.TabItemFlags_.set_selected if getattr(ws, "_focus_properties", False) else 0
@@ -767,7 +800,33 @@ class NewtonViewerGL(ViewerGL):
             dockspace._open[dockspace.plots_name] = False
             return dock_draw(rect)
 
-        ws._inspector = draw_panel
+        def draw_left_pane():
+            if narrow:
+                draw_panel()
+            else:
+                explorer()
+
+        def draw_workspace():
+            nonlocal narrow
+            was_narrow, narrow = narrow, ws.gui.ui.imgui.get_io().display_size[0] <= _NARROW_WINDOW * ws.widgets.scale
+            if narrow != was_narrow:
+                ws.show_left = narrow
+            height, TimelineView.compact_height = TimelineView.compact_height, 0  # no space for the hidden bar
+            try:
+                draw()
+            finally:
+                TimelineView.compact_height = height
+
+        def draw_window(name, *args, **kwargs):
+            return window(name, *args, **kwargs) and name != "##workspace_timeline"
+
+        from newton._src.viewer.gui.timeline import TimelineView  # noqa: PLC0415
+
+        narrow, draw, window = False, ws.draw, ws._window
+        ws._set_history(None)
+        ws._set_history = lambda history: None  # without a history, Newton binds no timeline and records no frames
+        ws._inspector, ws._explorer = draw_panel, draw_left_pane
+        ws.draw, ws._window = draw_workspace, draw_window
         ws.show_left = False
         dockspace.draw = draw_dockspace
 
@@ -900,7 +959,6 @@ class NewtonViewerGL(ViewerGL):
 
     def _draw_workspace_controls(self, imgui) -> None:
         """Draw the Isaac Lab sections in the Controls tab of Newton's docked workspace."""
-        self._install_workspace_layout(self.gui.workspace)
         widgets = self.gui.workspace.widgets
         with widgets.group("Simulation") as opened:
             hover_tooltip(imgui, "Pause, resume, or reset the simulation")
