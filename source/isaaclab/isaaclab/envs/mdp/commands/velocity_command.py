@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
 import torch
@@ -121,34 +120,20 @@ class UniformVelocityCommand(CommandTerm):
     @property
     def command(self) -> torch.Tensor:
         """The desired base velocity command in the base frame. Shape is (num_envs, 3)."""
+        if self._preview and self.cfg.heading_command:
+            yaw = self._project_yaw(slice(None))
+            return torch.cat((self.vel_command_b[:, :2], yaw[:, None]), dim=1)
         return self.vel_command_b
 
-    """
-    Operations.
-    """
+    def _project_yaw(self, env_ids):
+        error = math_utils.wrap_to_pi(self.heading_target[env_ids] - self.robot.data.heading_w.torch[env_ids])
+        yaw = torch.clip(self.cfg.heading_control_stiffness * error, *self.cfg.ranges.ang_vel_z)
+        yaw = torch.where(self.is_heading_env[env_ids], yaw, self.vel_command_b[env_ids, 2])
+        return torch.where(self.is_standing_env[env_ids], 0.0, yaw)
 
-    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
-        """Refresh the command from the current robot state without advancing time."""
-        if env_ids is None or env_ids == slice(None):
-            self._update_command()
-            return
-        velocity = self.vel_command_b[env_ids].clone()
+    def refresh(self, env_ids=slice(None)):
         if self.cfg.heading_command:
-            heading_error = math_utils.wrap_to_pi(
-                self.heading_target[env_ids] - self.robot.data.heading_w.torch[env_ids]
-            )
-            heading_ang_vel = torch.clip(
-                self.cfg.heading_control_stiffness * heading_error,
-                min=self.cfg.ranges.ang_vel_z[0],
-                max=self.cfg.ranges.ang_vel_z[1],
-            )
-            velocity[:, 2] = torch.where(self.is_heading_env[env_ids], heading_ang_vel, velocity[:, 2])
-        velocity[self.is_standing_env[env_ids]] = 0.0
-        self.vel_command_b[env_ids] = velocity
-
-    def preview_refresh(self) -> AbstractContextManager[None]:
-        """Temporarily refresh the command for an observation."""
-        return self._preview_buffers((self.vel_command_b,))
+            self.vel_command_b[env_ids, 2] = self._project_yaw(env_ids)
 
     """
     Implementation specific functions.
@@ -207,23 +192,10 @@ class UniformVelocityCommand(CommandTerm):
         # update standing envs
         self.is_standing_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_standing_envs
 
-    def _update_command(self):
-        """Post-processes the velocity command.
-
-        This function sets velocity command to zero for standing environments and computes angular
-        velocity from heading direction if the heading_command flag is set.
-        """
-        # Compute angular velocity from heading direction
-        if self.cfg.heading_command:
-            heading_error = math_utils.wrap_to_pi(self.heading_target - self.robot.data.heading_w.torch)
-            heading_ang_vel = torch.clip(
-                self.cfg.heading_control_stiffness * heading_error,
-                min=self.cfg.ranges.ang_vel_z[0],
-                max=self.cfg.ranges.ang_vel_z[1],
-            )
-            self.vel_command_b[:, 2] = torch.where(self.is_heading_env, heading_ang_vel, self.vel_command_b[:, 2])
-        # Enforce standing (i.e., zero velocity command) for standing envs
-        index_fill_(self.vel_command_b, self.is_standing_env, 0.0)
+    def _resample(self, env_ids):
+        super()._resample(env_ids)
+        # Standing is part of the sampled target, including any task-specific sampling.
+        self.vel_command_b[env_ids] = torch.where(self.is_standing_env[env_ids, None], 0.0, self.vel_command_b[env_ids])
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         # set visibility of markers
@@ -331,18 +303,6 @@ class NormalVelocityCommand(UniformVelocityCommand):
         msg += f"\tStanding probability: {self.cfg.rel_standing_envs}"
         return msg
 
-    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
-        """Refresh the selected velocity commands without advancing time."""
-        if env_ids is None or env_ids == slice(None):
-            self._update_command()
-            return
-        velocity = self.vel_command_b[env_ids].clone()
-        velocity[self.is_standing_env[env_ids]] = 0.0
-        velocity[self.is_zero_vel_x_env[env_ids], 0] = 0.0
-        velocity[self.is_zero_vel_y_env[env_ids], 1] = 0.0
-        velocity[self.is_zero_vel_yaw_env[env_ids], 2] = 0.0
-        self.vel_command_b[env_ids] = velocity
-
     def _resample_command(self, env_ids):
         # sample velocity commands
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
@@ -358,7 +318,6 @@ class NormalVelocityCommand(UniformVelocityCommand):
         self.vel_command_b[env_ids, 2] *= torch.where(r.uniform_(0.0, 1.0) <= 0.5, 1.0, -1.0)
 
         # update element wise zero velocity command
-        # TODO what is zero prob ?
         self.is_zero_vel_x_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.ranges.zero_prob[0]
         self.is_zero_vel_y_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.ranges.zero_prob[1]
         self.is_zero_vel_yaw_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.ranges.zero_prob[2]
@@ -366,12 +325,5 @@ class NormalVelocityCommand(UniformVelocityCommand):
         # update standing envs
         self.is_standing_env[env_ids] = r.uniform_(0.0, 1.0) <= self.cfg.rel_standing_envs
 
-    def _update_command(self):
-        """Sets velocity command to zero for standing envs."""
-        # Enforce standing (i.e., zero velocity command) for standing envs
-        index_fill_(self.vel_command_b, self.is_standing_env, 0.0)
-
-        # Enforce zero velocity for individual elements
-        index_fill_(self.vel_command_b[:, 0], self.is_zero_vel_x_env, 0.0)
-        index_fill_(self.vel_command_b[:, 1], self.is_zero_vel_y_env, 0.0)
-        index_fill_(self.vel_command_b[:, 2], self.is_zero_vel_yaw_env, 0.0)
+        for axis, mask in enumerate((self.is_zero_vel_x_env, self.is_zero_vel_y_env, self.is_zero_vel_yaw_env)):
+            self.vel_command_b[env_ids, axis] = torch.where(mask[env_ids], 0.0, self.vel_command_b[env_ids, axis])
