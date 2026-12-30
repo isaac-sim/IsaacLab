@@ -5,12 +5,13 @@
 
 from __future__ import annotations
 
+import gc
 from types import SimpleNamespace
 
 import gymnasium as gym
 import pytest
 
-from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv
+from isaaclab.envs import DirectMARLEnv, DirectRLEnv, ManagerBasedEnv, ManagerBasedEnvCfg
 from isaaclab.envs.utils.marl import multi_agent_to_single_agent, multi_agent_with_one_agent
 
 pytestmark = pytest.mark.unit
@@ -102,6 +103,19 @@ def test_env_destructor_skips_close_when_init_failed_early(env_cls, monkeypatch)
     monkeypatch.setattr(env_cls, "close", close)
 
     env.__del__()
+
+
+def test_failed_environment_construction_preserves_gc_policy():
+    """A failed build must leave the caller's collection policy intact for the next environment."""
+    original = gc.get_threshold()
+    try:
+        for thresholds in (original, (1_500, 5, 5)):
+            gc.set_threshold(*thresholds)
+            with pytest.raises(TypeError, match="Missing values"):
+                ManagerBasedEnv(ManagerBasedEnvCfg())
+            assert gc.get_threshold() == thresholds
+    finally:
+        gc.set_threshold(*original)
 
 
 @pytest.mark.parametrize("converter", [multi_agent_to_single_agent, multi_agent_with_one_agent])
