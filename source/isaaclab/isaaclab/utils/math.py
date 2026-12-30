@@ -472,8 +472,8 @@ def euler_xyz_from_quat(
         ulp = 2.0**-52 if quat.dtype == torch.float64 else 2.0**-23
     locked = pitch.abs() >= torch.pi / 2 - 2.0 * ulp
     # At either pole the surviving rotation is twice the phase of (w, x).
-    sin_roll = torch.where(locked, 2.0 * x * w, sin_roll)
-    cos_roll = torch.where(locked, w * w - x * x, cos_roll)
+    sin_roll = torch.where(locked, 2.0 * (x * w), sin_roll)
+    cos_roll = torch.where(locked, torch.addcmul(w * w, x, x, value=-1.0), cos_roll)
     roll = torch.atan2(sin_roll, cos_roll)
     yaw = torch.where(locked, 0.0, torch.atan2(ad - bc, ac + bd))
 
