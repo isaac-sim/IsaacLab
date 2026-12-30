@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -35,9 +36,12 @@ def resolve_output_dir(path: str) -> Path:
     """Return the absolute recording folder for ``path``.
 
     A relative path lands in the repository when running from a source checkout, wherever the run was started, and
-    in the working directory otherwise, such as with an installed wheel.
+    in the working directory otherwise, such as with an installed wheel. A ``~name`` of an unknown user is a plain
+    folder name.
     """
-    folder = Path(path).expanduser()
+    folder = Path(path)
+    with contextlib.suppress(RuntimeError):  # the user is still typing, or there is no such user
+        folder = folder.expanduser()
     if folder.is_absolute():
         return folder
     return (ISAACLAB_ROOT if (ISAACLAB_ROOT / "source").is_dir() else Path.cwd()) / folder
@@ -59,11 +63,19 @@ def _tooltip(imgui: Any, text: str) -> None:
         imgui.set_tooltip(text)
 
 
+def _fit_frame(frame: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Scale ``frame`` to fit ``shape`` (height, width), centered on black, keeping its aspect ratio."""
+    from PIL import Image, ImageOps  # noqa: PLC0415
+
+    image = Image.fromarray(np.ascontiguousarray(frame, dtype=np.uint8))
+    return np.asarray(ImageOps.pad(image, (shape[1], shape[0])))
+
+
 class NewtonRecordingCard:
     """Records the Newton window to an mp4 clip or a png screenshot.
 
     * **Video** streams the displayed frames to an ``mp4`` through ffmpeg, like ``--video``. Stop ends the capture and
-      Save keeps the clip in the output folder.
+      Save keeps the clip in the output folder. The clip plays in real time, however fast the window updates.
     * **Screenshot** saves the next displayed frame as a png.
 
     Each has an **Include HUD** option: off records the view alone, on records the window as displayed, with its panels.
@@ -97,6 +109,7 @@ class NewtonRecordingCard:
         """Finished clip that stays in a temporary file until :meth:`save_video` keeps it."""
         self._video_frames = 0
         self._video_rate = 0
+        self._video_start = 0.0
         self._video_shape: tuple[int, int] | None = None
         self._screenshot_pending = False
         self.message = ""
@@ -199,14 +212,17 @@ class NewtonRecordingCard:
         if _ffmpeg_executable() is None:
             self.message = "Video needs ffmpeg: install it or the 'video' extra."
             return
+        folder = resolve_output_dir(self.output_dir) / "video"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            self._discard_unsaved_video()
+        except OSError as error:
+            self.message = f"Could not start the video: {error}"
+            return
         self._video_frames, self._video_shape = 0, None
         self._video_rate = max(1, round(self._owner.cfg.window.fps))
-        self._discard_unsaved_video()
-        folder = resolve_output_dir(self.output_dir) / "video"
-        folder.mkdir(parents=True, exist_ok=True)
-        self._video_temp = (
-            folder / f".unsaved_video_{os.getpid()}.mp4"
-        )  # per process, so runs sharing a folder don't clash
+        # Per process and window, so neither runs nor windows that share a folder overwrite each other's clip.
+        self._video_temp = folder / f".unsaved_video_{os.getpid()}_{id(self):x}.mp4"
         self._video = True  # Opened on the first frame, once the framebuffer size is known.
         self.message = "Recording video. Stop, then Save to keep it."
 
@@ -218,25 +234,37 @@ class NewtonRecordingCard:
         if video is True:
             self.message = "No frame was recorded."
             return
-        video.stdin.close()
-        video.wait()
+        with contextlib.suppress(OSError):  # ffmpeg already exited; its exit code tells why
+            video.stdin.close()
+        code = video.wait()
+        if code:
+            with contextlib.suppress(OSError):
+                self._video_temp.unlink(missing_ok=True)
+            self.message = f"Video failed: ffmpeg exited with code {code}. See the terminal."
+            return
         self._video_unsaved = self._video_temp
         self.message = f"Stopped after {self._video_frames} frames. Press Save to keep the video."
 
     def save_video(self) -> None:
         """Move the stopped video to its numbered file in the output folder."""
-        temp, self._video_unsaved = self._video_unsaved, None
+        temp = self._video_unsaved
         if temp is None:
             return
-        path = self._output_path("video", ".mp4")
-        os.replace(temp, path)
+        try:
+            path = self._output_path("video", ".mp4")
+            shutil.move(temp, path)  # the folder may have changed to another disk since Start
+        except OSError as error:
+            logger.exception("[NewtonRecordingCard] Could not save the video; it is still at %s.", temp)
+            self.message = f"Could not save the video: {error}"
+            return
+        self._video_unsaved = None
         self.video_path = str(path)
         self.message = f"Saved {self._video_frames} frames to {self.video_path}"
 
     def _discard_unsaved_video(self) -> None:
-        temp, self._video_unsaved = self._video_unsaved, None
-        if temp is not None:
-            temp.unlink(missing_ok=True)
+        if self._video_unsaved is not None:
+            self._video_unsaved.unlink(missing_ok=True)
+            self._video_unsaved = None
 
     def request_screenshot(self) -> None:
         """Save the next displayed frame as a numbered png in the output folder."""
@@ -246,20 +274,39 @@ class NewtonRecordingCard:
         """Record the frame that was just displayed; call once per window update."""
         if self._video is None and not self._screenshot_pending:
             return
-        viewer = self._owner._viewer
         try:
-            if self._video is not None:
-                self._write_video_frame(viewer.get_frame(render_ui=self.video_hud).numpy())
+            if self._video is not None and (count := self._due_video_frames()):
+                self._write_video_frame(self._read_frame(self.video_hud), count)
             if self._screenshot_pending:
                 self._screenshot_pending = False
-                self._write_screenshot(viewer.get_frame(render_ui=self.screenshot_hud).numpy())
+                self._write_screenshot(self._read_frame(self.screenshot_hud))
         except Exception as error:  # noqa: BLE001 - a capture failure is shown in the card, not raised into the sim
             logger.exception("[NewtonRecordingCard] Capturing a frame failed.")
             self._screenshot_pending = False
             self.stop_video()
             self.message = f"Capture failed: {error}"
 
-    def _write_video_frame(self, frame: np.ndarray) -> None:
+    def _read_frame(self, hud: bool) -> np.ndarray:
+        """Return the displayed frame, with the HUD or as the view alone."""
+        viewer = self._owner._viewer
+        frame = viewer.get_frame(render_ui=hud).numpy()
+        rect = viewer.renderer._workspace_rect
+        if hud or rect is None or viewer._scene_rendered:
+            return frame
+        # Newton redraws only its own scene at window size. An RTX, sensor or paused image stays in the docked viewport,
+        # whose rectangle has a bottom-left origin.
+        x, y, width, height = rect
+        bottom = frame.shape[0] - y
+        return frame[max(bottom - height, 0) : bottom, x : x + width]
+
+    def _due_video_frames(self) -> int:
+        """Return how often to write the next frame so the clip keeps real time, 0 when the window is ahead of it."""
+        now = time.monotonic()
+        if self._video is True:
+            self._video_start = now
+        return round((now - self._video_start) * self._video_rate) + 1 - self._video_frames
+
+    def _write_video_frame(self, frame: np.ndarray, count: int) -> None:
         if self._video is True:
             height, width = frame.shape[:2]
             self._video_shape = (height, width)
@@ -273,10 +320,12 @@ class NewtonRecordingCard:
                 stdin=subprocess.PIPE,
             )  # fmt: skip
         if frame.shape[:2] != self._video_shape:
-            return  # The window was resized mid-recording; skip frames the encoder cannot accept.
+            frame = _fit_frame(frame, self._video_shape)  # the window was resized; the encoder's size is fixed
+        data = np.ascontiguousarray(frame).tobytes()
         try:
-            self._video.stdin.write(np.ascontiguousarray(frame).tobytes())
-            self._video_frames += 1
+            for _ in range(count):
+                self._video.stdin.write(data)
+                self._video_frames += 1
         except (BrokenPipeError, OSError):
             self._abort_video()
             self.message = "ffmpeg stopped unexpectedly; video recording ended."
@@ -294,8 +343,8 @@ class NewtonRecordingCard:
     def _write_screenshot(self, frame: np.ndarray) -> None:
         from PIL import Image  # noqa: PLC0415
 
-        path = self._output_path("screenshot", ".png")
         try:
+            path = self._output_path("screenshot", ".png")
             Image.fromarray(np.ascontiguousarray(frame[..., :3], dtype=np.uint8)).save(path)
         except Exception as error:  # noqa: BLE001
             logger.exception("[NewtonRecordingCard] Could not save the screenshot.")

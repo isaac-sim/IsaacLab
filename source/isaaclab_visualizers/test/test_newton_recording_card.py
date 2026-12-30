@@ -18,10 +18,13 @@ class _Viewer:
 
     def __init__(self):
         self.hud_requests = []
+        self.frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        self.renderer = SimpleNamespace(_workspace_rect=None)
+        self._scene_rendered = True
 
     def get_frame(self, *, render_ui=False):
         self.hud_requests.append(render_ui)
-        return SimpleNamespace(numpy=lambda: np.zeros((4, 6, 3), dtype=np.uint8))
+        return SimpleNamespace(numpy=lambda: self.frame)
 
 
 @pytest.fixture
@@ -31,6 +34,106 @@ def card(tmp_path):
     card = NewtonRecordingCard(owner)
     card.output_dir = str(tmp_path)
     return card
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock the test advances by hand."""
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(newton_recording_card.time, "monotonic", lambda: clock.now)
+    return clock
+
+
+@pytest.fixture
+def encoder(card, monkeypatch):
+    """Replace ffmpeg by a process that keeps what it is sent and writes a clip file when it ends."""
+
+    class _Encoder:
+        def __init__(self):
+            self.written, self.code, self.close_error = [], 0, None
+            self.stdin = SimpleNamespace(write=self.written.append, close=self._close)
+
+        def _close(self):
+            if self.close_error is not None:
+                raise self.close_error
+
+        def wait(self):
+            card._video_temp.write_bytes(b"clip")
+            return self.code
+
+    encoder = _Encoder()
+    monkeypatch.setattr(newton_recording_card, "_ffmpeg_executable", lambda: "ffmpeg")
+    monkeypatch.setattr(newton_recording_card.subprocess, "Popen", lambda *args, **kwargs: encoder)
+    return encoder
+
+
+def test_an_unknown_home_folder_is_a_plain_folder_name():
+    """The Folder field resolves on every frame, so a half-typed ``~name`` must not raise."""
+    assert newton_recording_card.resolve_output_dir("~no-such-user/clips").parts[-2:] == ("~no-such-user", "clips")
+
+
+def test_a_view_alone_that_newton_did_not_draw_is_cropped_to_the_viewport(card):
+    """An RTX or sensor image fills only the docked viewport, so without the HUD the rest is cut off."""
+    viewer = card._owner._viewer
+    viewer.frame[1:3, 2:5] = 255  # rows from the top
+    viewer.renderer._workspace_rect, viewer._scene_rendered = (2, 1, 3, 2), False  # y from the bottom
+    assert card._read_frame(hud=False).shape == (2, 3, 3) and card._read_frame(hud=False).all()
+    assert card._read_frame(hud=True).shape == (4, 6, 3)
+    viewer._scene_rendered = True  # Newton redraws its own scene at window size
+    assert card._read_frame(hud=False).shape == (4, 6, 3)
+
+
+def test_video_keeps_real_time_at_any_window_rate(card, clock, encoder):
+    """Slow windows repeat frames and fast ones skip them, so the clip lasts as long as the recording."""
+    card.start_video()
+    for clock.now in (0.0, 0.1, 0.101, 0.2):  # at 30 fps: frames 0, 3, 3 (nothing due) and 6
+        card.capture()
+    assert card._video_frames == len(encoder.written) == 7
+    assert len(card._owner._viewer.hud_requests) == 3
+
+
+def test_resizing_the_window_scales_later_video_frames(card, clock, encoder):
+    """The encoder's size is fixed, so a resized window is fitted into it instead of being dropped."""
+    card.start_video()
+    card.capture()
+    clock.now, card._owner._viewer.frame = 1 / 30, np.full((8, 8, 3), 255, dtype=np.uint8)
+    card.capture()
+    assert [len(data) for data in encoder.written] == [4 * 6 * 3] * 2 and any(encoder.written[1])
+
+
+@pytest.mark.parametrize("close_error", [None, BrokenPipeError()])
+def test_a_video_ffmpeg_could_not_finish_is_not_offered_for_saving(card, encoder, close_error):
+    """A failing exit code, with or without a broken pipe, drops the clip and says so."""
+    card.start_video()
+    card.capture()
+    encoder.code, encoder.close_error = 1, close_error
+    card.stop_video()
+    assert "failed" in card.message and not card.unsaved_video and not card._video_temp.exists()
+
+
+def test_a_failed_save_keeps_the_clip_for_another_try(card, encoder, tmp_path):
+    """An unusable folder is reported in the card, for Start too, and the clip can still be saved elsewhere."""
+    card.start_video()
+    card.capture()
+    card.stop_video()
+    (tmp_path / "file").touch()
+    card.output_dir = str(tmp_path / "file")
+    card.save_video()
+    assert "Could not save" in card.message and card.unsaved_video
+    card.start_video()
+    assert "Could not start" in card.message and card.unsaved_video and not card.recording_video
+    card.output_dir = str(tmp_path / "other")
+    card.save_video()
+    assert (tmp_path / "other" / "video" / "newton_0001.mp4").read_bytes() == b"clip" and not card.unsaved_video
+
+
+def test_two_windows_record_to_different_temporary_clips(card, encoder):
+    """Two Newton windows of one process can record into the same folder."""
+    other = NewtonRecordingCard(card._owner)
+    other.output_dir = card.output_dir
+    card.start_video()
+    other.start_video()
+    assert card._video_temp != other._video_temp
 
 
 def test_screenshot_saves_a_numbered_png_and_honors_include_hud(card):
@@ -56,31 +159,16 @@ def test_video_needs_ffmpeg(card, monkeypatch):
     assert not card.recording_video and "ffmpeg" in card.message
 
 
-def test_video_frames_follow_the_include_hud_option(card, monkeypatch):
+def test_video_frames_follow_the_include_hud_option(card, clock, encoder):
     """Each video frame is read with the card's HUD choice, and Stop then Save keeps the clip."""
-    written = []
-
-    class _Pipe:
-        def write(self, data):
-            written.append(len(data))
-
-        def close(self):
-            pass
-
-    class _Encoder:
-        stdin = _Pipe()
-
-        def wait(self):
-            card._video_temp.write_bytes(b"clip")
-
-    monkeypatch.setattr(newton_recording_card, "_ffmpeg_executable", lambda: "ffmpeg")
-    monkeypatch.setattr(newton_recording_card.subprocess, "Popen", lambda *args, **kwargs: _Encoder())
     card.video_hud = True
     card.start_video()
     card.capture()
+    clock.now = 1 / 30
     card.capture()
     card.stop_video()
-    assert card._owner._viewer.hud_requests == [True, True] and written == [4 * 6 * 3] * 2
+    assert card._owner._viewer.hud_requests == [True, True]
+    assert [len(data) for data in encoder.written] == [4 * 6 * 3] * 2
     assert card.unsaved_video
     card.save_video()
     assert card.video_path.endswith("newton_0001.mp4") and not card.unsaved_video
