@@ -14,15 +14,17 @@ SCRIPT = Path(__file__).parents[1] / "convert_instanceable.py"
 
 
 def test_same_file_name_in_subfolders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Only meshes whose name is used in several input folders keep their folder in the output path."""
+    """Preserve unique paths and keep each colliding mesh in its own output directory."""
     source, output = tmp_path / "in", tmp_path / "out"
+    box = trimesh.creation.box()
     for folder in (source, source / "visual", source / "collision"):
         folder.mkdir()
-        trimesh.creation.box((1.0, 1.0, 1.0)).export(folder / "link.stl")
-    trimesh.creation.box((1.0, 1.0, 1.0)).export(source / "visual" / "unique.stl")
+        box.export(folder / "link.stl")
+    box.export(source / "visual" / "unique.stl")
+    box.export(source / "visual" / "link.obj")
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(source), str(output), "--conversion-type", "mesh"])
 
     runpy.run_path(str(SCRIPT))["main"]()
 
-    generated = {path.parent.relative_to(output).as_posix() for path in output.rglob(".asset_hash")}
-    assert generated == {"link", "visual/link", "collision/link", "unique"}
+    for name in ("link", "visual/link.stl", "visual/link.obj", "collision/link", "unique"):
+        assert (output / name / f"{Path(name).stem}.usd").is_file()
