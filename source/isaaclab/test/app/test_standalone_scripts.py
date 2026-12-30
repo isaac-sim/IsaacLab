@@ -464,6 +464,31 @@ def test_nist_reset_samples_separated_loose_parts_in_square(nist_demo, solver):
         wrench.assert_not_called()
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("hard_link", [False, True], ids=["direct", "hard-link"])
+def test_merge_hdf5_preserves_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hard_link: bool) -> None:
+    """Reject a default output that points to an input before truncating either dataset."""
+    import h5py
+
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "merged_dataset.hdf5"
+    inputs = [tmp_path / "first.hdf5", tmp_path / "second.hdf5" if hard_link else output]
+    for index, path in enumerate(inputs):
+        with h5py.File(path, "w") as file:
+            file.attrs["format_version"] = 1
+            file.create_group("data").attrs["env_args"] = "{}"
+            file["data/demo_0/actions"] = [[index]]
+    if hard_link:
+        output.hardlink_to(inputs[1])
+
+    contents = [path.read_bytes() for path in inputs]
+    script = script_cases.ROOT / "scripts/tools/merge_hdf5_datasets.py"
+    monkeypatch.setattr(sys, "argv", [str(script), "--input_files", *map(str, inputs)])
+    with pytest.raises(ValueError, match="is the same file as input"):
+        runpy.run_path(str(script), run_name="__main__")
+    assert [path.read_bytes() for path in inputs] == contents
+
+
 # Launch matrix selection.
 
 
