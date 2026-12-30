@@ -12,7 +12,6 @@ The following configurations are available:
 * :obj:`FRANKA_PANDA_HIGH_PD_CFG`: Flat asset with stiffer PD control
 * :obj:`FRANKA_PANDA_LEGACY_CFG`: Deprecated legacy asset and actuators, removed in 3.2
 * :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Deprecated legacy high-PD configuration, removed in 3.2
-* :obj:`FRANKA_PANDA_MENAGERIE_CFG`: Menagerie actuator configuration
 * :obj:`FRANKA_ROBOTIQ_GRIPPER_CFG`: Franka robot with a Robotiq 2F-85 gripper
 
 Use ``FRANKA_PANDA_CFG`` for new code and select its ``Physics`` variant for the chosen backend.
@@ -173,24 +172,6 @@ FRANKA_PANDA_HIGH_PD_CFG.actuators["panda_arm"].damping = 80.0
 
 This configuration is useful for task-space control using differential IK.
 """
-
-
-FRANKA_PANDA_MENAGERIE_CFG = clone(_FRANKA_PANDA_LEGACY_CFG)
-FRANKA_PANDA_MENAGERIE_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda"
-FRANKA_PANDA_MENAGERIE_CFG.actuators = {
-    "panda_arm": ImplicitActuatorCfg(
-        joint_names_expr=["panda_joint[1-7]"],
-        joint_velocity_limit={"panda_joint[1-4]": 20.0, "panda_joint[5-7]": 25.0},
-        stiffness=None,
-        damping=None,
-    ),
-    "panda_hand": ImplicitActuatorCfg(
-        joint_names_expr=["panda_finger_joint.*"],
-        stiffness=None,
-        damping=None,
-    ),
-}
-"""Configuration of the Franka Emika Panda robot with Menagerie actuator settings."""
 
 
 FRANKA_ROBOTIQ_GRIPPER_CFG = clone(_FRANKA_PANDA_LEGACY_CFG)
