@@ -3,21 +3,25 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the ``max_num_failures`` bound in the Mimic generation loop.
-
-``env_loop`` is driven with a fake environment whose ``step`` consumes one scripted attempt outcome
-per call and feeds the action queue back, so the loop's own termination logic runs unmodified
-without a simulator, data generator, or dataset. A step-count fuse turns an unbounded loop into a
-test failure instead of a hang.
-"""
+"""Simulator-free checks for Mimic generation and its attempt limits."""
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import torch
 
+from isaaclab.envs import (
+    MimicEnvCfg,
+    SubTaskConfig,
+    SubTaskConstraintConfig,
+    SubTaskConstraintCoordinationScheme,
+    SubTaskConstraintType,
+)
+
 from isaaclab_mimic.datagen import generation
+from isaaclab_mimic.datagen.data_generator import DataGenerator
 
 FUSE_STEPS = 40
 
@@ -130,3 +134,62 @@ def test_attempt_based_termination_is_unchanged():
     how, _, _, attempts = _run([False] * 100, max_num_failures=3, generation_num_trials=10, generation_guarantee=False)
     assert how == "exited"
     assert attempts == 10
+
+
+@pytest.mark.parametrize("left_start, length", [(4, 3), (2, 1)])
+def test_coordinated_subtasks_share_motion_and_finish_together(left_start: int, length: int) -> None:
+    """Both arms must execute their entire shared segment together, even when one waits on its only action."""
+    starts = {"right": 4, "left": left_start}
+    pair = SubTaskConstraintConfig(
+        eef_subtask_constraint_tuple=[("left", 1), ("right", 1)],
+        constraint_type=SubTaskConstraintType.COORDINATION,
+        coordination_scheme=SubTaskConstraintCoordinationScheme.TRANSFORM,
+        coordination_scheme_pos_noise_scale=0.01,
+        coordination_scheme_rot_noise_scale=0.01,
+    )
+    cfg = MimicEnvCfg(task_constraint_configs=[pair])
+    cfg.subtask_configs = {
+        name: [SubTaskConfig(object_ref=obj, num_interpolation_steps=0) for obj in (None, "box", None)]
+        for name in starts
+    }
+    # The source gripper values identify each arm's step independently of the pose transform.
+    poses = torch.eye(4).repeat(9, 1, 1)
+    poses[:, 0, 3] = torch.arange(9)
+    demo = SimpleNamespace(
+        eef_pose=dict.fromkeys(starts, poses),
+        target_eef_pose=dict.fromkeys(starts, poses),
+        object_poses={"box": torch.eye(4).repeat(9, 1, 1)},
+        gripper_action=dict.fromkeys(starts, torch.arange(9.0)[:, None]),
+    )
+    pool = SimpleNamespace(
+        asyncio_lock=None,
+        datagen_infos=[demo],
+        subtask_boundaries={name: [[(0, i), (i, i + length), (i + length, 9)]] for name, i in starts.items()},
+    )
+    box = torch.eye(4)
+    box[1, 3] = 1.0
+    commands = []
+
+    def record(target_eef_pose_dict, gripper_action_dict, action_noise_dict, env_id):
+        commands.append((target_eef_pose_dict, gripper_action_dict))
+        assert len(commands) < FUSE_STEPS
+        return torch.zeros(2)
+
+    env = Mock(cfg=cfg, device="cpu", target_eef_pose_to_action=record)
+    env.get_robot_eef_pose.return_value = torch.eye(4)[None]
+    env.get_object_poses.return_value = {"box": box[None]}
+    success = SimpleNamespace(func=lambda env: [False], params={})
+    asyncio.get_event_loop().run_until_complete(
+        DataGenerator(env, pool).generate(0, success, env_reset_queue=AsyncMock(), export_demo=False)
+    )
+
+    # The first subtask prepends the initial robot pose. The right arm reaches the shared segment last.
+    for offset in range(length + 1):
+        targets, actions = commands[1 + starts["right"] + offset]
+        for name, start in starts.items():
+            assert actions[name].item() == start + offset
+        if offset < length:
+            left = targets["left"] @ torch.linalg.inv(poses[left_start + offset])
+            right = targets["right"] @ torch.linalg.inv(poses[starts["right"] + offset])
+            torch.testing.assert_close(left, right)
+            torch.testing.assert_close(left, box, rtol=0, atol=0.02)
