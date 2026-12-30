@@ -11,7 +11,6 @@ import copy
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -53,7 +52,7 @@ class RenderingScene:
     def render_camera(self) -> None:
         """Render and refresh the camera without advancing physics."""
         self.sim.step_visualization()
-        self.camera.update(self.sim.get_rendering_dt(), force_recompute=True)
+        self.camera.update(self.sim.get_visualization_dt(), force_recompute=True)
 
     def stabilize_camera(self, render_updates: int = 5) -> None:
         """Prime renderer history without advancing physics."""
@@ -97,7 +96,7 @@ def build_rendering_scene(
         visualizer_cfgs=list(visualizer_cfgs),
     )
     with (
-        launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg)),
+        launch_simulation((sim_cfg, scene_cfg)),
         build_simulation_context(sim_cfg=sim_cfg) as sim,
     ):
         runtime = RenderingScene(sim, instantiate(scene_cfg, sim))

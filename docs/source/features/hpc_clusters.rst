@@ -57,7 +57,8 @@ documented inline in the file:
 A few constraints are worth calling out:
 
 * ``CLUSTER_ISAAC_SIM_CACHE_DIR`` must end in ``docker-isaac-sim``. It is copied to the compute node
-  and mounted into the singularity container, which speeds up simulation startup.
+  and its ``home`` directory becomes the home of the singularity container, so the rendering and Warp
+  caches persist between jobs.
 * ``CLUSTER_ISAACLAB_DIR`` must end in ``isaaclab``. On submission, the latest local changes are
   copied to ``${CLUSTER_ISAACLAB_DIR}_${datetime}``, so several jobs can run different code versions
   at once. Logs are written back to the permanent ``CLUSTER_ISAACLAB_DIR``.
@@ -71,7 +72,7 @@ Exporting the Apptainer image
 -----------------------------
 
 Export and upload the image before your first job, then repeat this step whenever
-the Docker image changes, such as after an Isaac Sim or dependency update.
+the Docker image changes, such as after a dependency update.
 
 To export to a singularity image, execute the following command:
 
@@ -187,7 +188,7 @@ at submission time:
      - Description
    * - image
      - The Isaac Lab container image to run. Defaults to the released
-       ``nvcr.io/nvidia/isaac-lab:3.0.0`` image. Note that the repository does not publish a
+       ``nvcr.io/nvidia/isaac-lab:3.1.0`` image. Note that the repository does not publish a
        ``latest`` tag, so this must name an explicit version.
    * - rl_library
      - The RL library used for training. Defaults to ``rsl_rl``.
@@ -218,7 +219,7 @@ To submit a job, use the ``osmo`` CLI:
       --set args="--task Isaac-Reorient-KukaAllegro --num_envs 4096"
 
 .. _Singularity: https://docs.sylabs.io/guides/2.6/user-guide/index.html
-.. _ETH Zurich Euler: https://www.gdc-docs.ethz.ch/EulerManual/site/overview/
+.. _ETH Zurich Euler: https://docs.hpc.ethz.ch/#what-is-euler
 .. _PBS Official Site: https://openpbs.org/
 .. _apptainer: https://apptainer.org/
 .. _documentation: https://www.apptainer.org/docs/admin/main/installation.html#install-ubuntu-packages

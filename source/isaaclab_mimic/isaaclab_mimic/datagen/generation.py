@@ -95,7 +95,7 @@ def env_loop(
     env_id_tensor = torch.tensor([0], dtype=torch.int64, device=env.device)
     prev_num_attempts = 0
     # simulate environment -- run everything in inference mode
-    with contextlib.suppress(KeyboardInterrupt) and torch.inference_mode():
+    with contextlib.suppress(KeyboardInterrupt), torch.inference_mode():
         while True:
             # check if any environment needs to be reset while waiting for actions
             while env_action_queue.qsize() != env.num_envs:

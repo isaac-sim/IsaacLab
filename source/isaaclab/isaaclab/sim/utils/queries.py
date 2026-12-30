@@ -650,6 +650,27 @@ def _is_world_fixed_joint(prim: Usd.Prim) -> bool:
     return sorted((resolve(joint.GetBody0Rel()), resolve(joint.GetBody1Rel()))) == ["body", "world"]
 
 
+def get_body_colliders(body: Usd.Prim) -> list[Usd.Prim]:
+    """Get the colliders a rigid body owns, excluding those of the rigid bodies nested below it.
+
+    Args:
+        body: The rigid body prim.
+
+    Returns:
+        The prims with a collision API in the body's subtree, in traversal order.
+    """
+    from pxr import Usd, UsdPhysics  # noqa: PLC0415
+
+    colliders = []
+    prims = iter(Usd.PrimRange(body, Usd.TraverseInstanceProxies()))
+    for prim in prims:
+        if prim != body and prim.HasAPI(UsdPhysics.RigidBodyAPI):
+            prims.PruneChildren()
+        elif prim.HasAPI(UsdPhysics.CollisionAPI):
+            colliders.append(prim)
+    return colliders
+
+
 def has_deformable_body_api(prim: Usd.Prim) -> bool:
     """Check whether a deformable body API schema is applied on the prim.
 

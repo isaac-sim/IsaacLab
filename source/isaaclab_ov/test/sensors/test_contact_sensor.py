@@ -740,6 +740,33 @@ def test_nested_rigid_body_hierarchy(device, body_pattern, num_envs, body_names,
         assert net_forces.shape == (num_envs, len(body_names), 3)
 
 
+# The check reads only USD, so one device covers it.
+@pytest.mark.parametrize("device", ["cpu"])
+def test_warns_on_bodies_without_colliders(device):
+    """Warn about the bound bodies without an enabled collider, nested ones included, and only about those."""
+    with _ovphysx_sim_context(device=device, dt=_SIM_DT, add_lighting=False) as sim:
+        stage = get_current_stage()
+        contact_sensor_cfg = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/[^/]*", update_period=0.0)
+        asset_cfg = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Robot")
+        plan = cloner.clone_plan_from_env_0(cloner.CloneCfg(), (asset_cfg, contact_sensor_cfg), 2, 3.0)
+        UsdGeom.Xform.Define(stage, "/World/envs/env_0")
+        _author_nested_chain("/World/envs/env_0/Robot")
+        hip_geom = stage.GetPrimAtPath("/World/envs/env_0/Robot/pelvis/left_hip/geom")
+        UsdPhysics.CollisionAPI(hip_geom).CreateCollisionEnabledAttr(False)
+        # a body without contact reporting is not bound, so it is not named either
+        UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/World/envs/env_0/Robot/marker").GetPrim())
+
+        OvPhysxReplicateContext(sim).replicate(plan, (0,))
+        contact_sensor = ContactSensor(contact_sensor_cfg, sim)
+        with pytest.warns(UserWarning, match="enabled collider") as record:
+            sim.reset()
+        messages = [str(w.message) for w in record if "enabled collider" in str(w.message)]
+        assert len(messages) == 1
+        assert "1 of 3 bodies" in messages[0]
+        assert "['/World/envs/env_0/Robot/pelvis/left_hip']" in messages[0]
+        assert contact_sensor.num_sensors == 3
+
+
 # Only USD authoring and the device-independent __str__ are checked, so one device covers them.
 @pytest.mark.parametrize("device", ["cpu"])
 def test_contact_sensor_threshold(device):

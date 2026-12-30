@@ -7,12 +7,9 @@
 
 """Real-backend tests for the OVPhysX PVA sensor.
 
-Mirrors the structure of source/isaaclab_isaacsim/test/sensors/test_pva.py
-but runs kitless under uv run python -m pytest — no Kit launch needed.
-SimulationContext is instantiated directly (it does not require Kit).
+Runs under uv run python -m pytest. SimulationContext is instantiated directly.
 
-All tests use procedural USD assets so the kitless suite does not depend on
-Nucleus.
+All tests use procedural USD assets so the suite does not depend on Nucleus.
 """
 
 from __future__ import annotations

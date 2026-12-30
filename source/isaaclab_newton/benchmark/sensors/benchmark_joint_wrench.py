@@ -25,7 +25,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 args_cli = parser.parse_args()
 

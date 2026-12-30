@@ -10,7 +10,7 @@ import torch
 import warp as wp
 
 import isaaclab.utils.math as math_utils
-from isaaclab.assets import Asset, AssetBase
+from isaaclab.assets import Asset, AssetBase, BaseRigidObject
 from isaaclab.sim.views import UsdFrameView
 
 from .occupancy_map_utils import OccupancyMap, intersect_occupancy_maps
@@ -43,7 +43,7 @@ class HasPose2d:
         stheta = torch.sin(theta)
 
         dims = tuple(list(pose.shape)[:-1] + [3, 3])
-        transform = torch.zeros(dims)
+        transform = pose.new_zeros(dims)
 
         transform[..., 0, 0] = ctheta
         transform[..., 0, 1] = -stheta
@@ -120,6 +120,9 @@ class SceneAsset(HasPose):
 
     def get_pose(self):
         """Get the 3D pose of the entity."""
+        entity = self.scene[self.entity_name]
+        if isinstance(entity, BaseRigidObject):
+            return entity.data.root_pose_w.torch.clone()
         if self._cached_pose is not None:
             return self._cached_pose.clone()
         xform_prim = self._get_xform_view()
@@ -132,13 +135,16 @@ class SceneAsset(HasPose):
 
     def set_pose(self, pose: torch.Tensor):
         """Set the 3D pose of the entity."""
+        entity = self.scene[self.entity_name]
+        if isinstance(entity, BaseRigidObject):
+            entity.write_root_pose_to_sim_index(root_pose=pose)
+            return
         xform_prim = self._get_xform_view()
         position = pose[..., :3]
         orientation = pose[..., 3:]
         with xform_prim.xform_world_space_writer() as writer:
             writer.set_poses(wp.from_torch(position.contiguous()), wp.from_torch(orientation.contiguous()), None)
         self._cached_pose = pose.detach().clone()
-        entity = self.scene[self.entity_name]
         if isinstance(entity, Asset) and not isinstance(entity, AssetBase):
             # Static assets have no runtime data object, so keep their config pose aligned.
             pose_cfg = pose[0] if pose.ndim > 1 else pose

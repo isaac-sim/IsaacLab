@@ -458,6 +458,7 @@ class OvPhysxManager(PhysicsManager):
         """Native resource borrowed from the context registry after warmup."""
         self._stage_usda: str | None = None
         self._warmup_done: bool = False
+        self._last_reset_step: int | None = None
         self._requires_full_stage: bool = False
         self._collision_filter = None
         # Whether the exported full stage still needs the collision policy compiled into it.
@@ -620,6 +621,13 @@ class OvPhysxManager(PhysicsManager):
             if event == PhysicsEvent.PHYSICS_READY and callback.owner in self._physics_consumers:
                 callback({})
 
+    def _request_stage_reload(self) -> None:
+        """Reload the stage on the next non-soft reset, discarding the solver's contact history.
+
+        Retain the existing scene data provider so renderers receive the new physics bindings.
+        """
+        self._warmup_done = False
+
     def reset(self, soft: bool = False) -> None:
         """Reset physics simulation.
 
@@ -634,6 +642,13 @@ class OvPhysxManager(PhysicsManager):
         before replacing the attached stage so listeners discard stale bindings.
         """
         if not soft:
+            # Ordinary resets must preserve live contacts and camera leases. Replay
+            # restores poses and velocities but needs fresh solver contacts.
+            if self._cfg.reload_stage_on_reset and self._sim is not None:
+                step = self._sim.get_physics_step_count()
+                if self._last_reset_step is not None and self._last_reset_step != step:
+                    self._request_stage_reload()
+                self._last_reset_step = step
             if not self._warmup_done:
                 if self.backend is not None and self.backend.stage is not None:
                     self.dispatch_event(PhysicsEvent.STOP, payload={})

@@ -41,7 +41,6 @@ def _make_env(cfg: DirectRLEnvCfg) -> DirectRLEnv:
         step=lambda visualize: None,
         consume_reset_request=lambda: False,
     )
-    env.render_enabled = env.has_rtx_sensors = False
     env.video_recorders = []
     env._physics_handles_decimation = False
     env._sim_step_counter = env.common_step_counter = 0

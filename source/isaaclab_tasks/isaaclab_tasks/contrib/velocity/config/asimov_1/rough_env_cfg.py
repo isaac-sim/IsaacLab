@@ -180,6 +180,14 @@ class Asimov1SceneCfg(MySceneCfg):
     }
     # the policy is blind
     height_scanner = replace(MySceneCfg().height_scanner, prim_path="{ENV_REGEX_NS}/Robot/pelvis_link")
+    # sense only the bodies with colliders: the others never report a contact
+    contact_forces = replace(
+        MySceneCfg().contact_forces,
+        prim_path=(
+            "{ENV_REGEX_NS}/Robot/(pelvis_link|waist_yaw_link|neck_pitch_link|.*_hip_pitch_link|.*_hip_yaw_link"
+            "|.*_knee_link|.*_ankle_roll_link|.*_shoulder_roll_link|.*_elbow_link)"
+        ),
+    )
     self_collision = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*_(elbow|knee|ankle_roll)_link",
         filter_prim_paths_expr=SELF_COLLISION_FILTER_PATHS,

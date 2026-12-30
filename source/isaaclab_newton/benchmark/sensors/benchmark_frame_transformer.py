@@ -26,7 +26,6 @@ add_sensor_benchmark_args(
     parser,
     physics_variants=("newton_mjwarp", "newton_kamino"),
     default_physics_variant="newton_mjwarp",
-    add_device=True,
 )
 parser.add_argument(
     "--num_target_frames", type=parse_positive_int, default=4, help="Number of target frames per environment."

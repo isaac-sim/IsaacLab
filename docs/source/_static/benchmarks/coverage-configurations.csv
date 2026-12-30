@@ -1167,3 +1167,1404 @@ snapshot_date_utc,task,num_envs,physics_backend,rendering_backend,collection_sta
 2026-10-11,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,277872,2026-10-12
 2026-10-11,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",277451,2026-10-12
 2026-10-11,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,277585,2026-10-12
+2026-10-18,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293963,2026-10-19
+2026-10-18,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,294447,2026-10-19
+2026-10-18,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294067,2026-10-19
+2026-10-18,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,294225,2026-10-19
+2026-10-18,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293963,2026-10-19
+2026-10-18,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,294448,2026-10-19
+2026-10-18,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294065,2026-10-19
+2026-10-18,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,294225,2026-10-19
+2026-10-18,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293966,2026-10-19
+2026-10-18,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,294441,2026-10-19
+2026-10-18,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294088,2026-10-19
+2026-10-18,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,294221,2026-10-19
+2026-10-18,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293962,2026-10-19
+2026-10-18,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,294456,2026-10-19
+2026-10-18,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294073,2026-10-19
+2026-10-18,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,294221,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,293307,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,293038,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,293217,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,293252,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,293307,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,293038,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,293217,2026-10-19
+2026-10-18,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,293252,2026-10-19
+2026-10-18,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,294443,2026-10-19
+2026-10-18,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293970,2026-10-19
+2026-10-18,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294106,2026-10-19
+2026-10-18,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,294226,2026-10-19
+2026-10-18,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293952,2026-10-19
+2026-10-18,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294096,2026-10-19
+2026-10-18,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,294226,2026-10-19
+2026-10-18,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,294534,2026-10-19
+2026-10-18,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,294560,2026-10-19
+2026-10-18,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293980,2026-10-19
+2026-10-18,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294110,2026-10-19
+2026-10-18,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,294239,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293988,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294125,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,294232,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,293264,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,293032,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,293210,2026-10-19
+2026-10-18,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,293240,2026-10-19
+2026-10-18,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,294551,2026-10-19
+2026-10-18,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294019,2026-10-19
+2026-10-18,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294154,2026-10-19
+2026-10-18,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,294254,2026-10-19
+2026-10-18,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294019,2026-10-19
+2026-10-18,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294130,2026-10-19
+2026-10-18,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,294254,2026-10-19
+2026-10-18,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,293566,2026-10-19
+2026-10-18,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,293546,2026-10-19
+2026-10-18,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,293551,2026-10-19
+2026-10-18,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,293558,2026-10-19
+2026-10-18,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293997,2026-10-19
+2026-10-18,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294137,2026-10-19
+2026-10-18,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,294242,2026-10-19
+2026-10-18,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293997,2026-10-19
+2026-10-18,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294137,2026-10-19
+2026-10-18,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,294242,2026-10-19
+2026-10-18,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293977,2026-10-19
+2026-10-18,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294140,2026-10-19
+2026-10-18,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,294244,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,293989,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,294149,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,294257,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,293987,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,294149,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,294245,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,294005,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,294152,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,294250,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,294005,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,294152,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,294250,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,293284,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,293049,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,293225,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,293285,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,293284,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,293049,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,293225,2026-10-19
+2026-10-18,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,293285,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294008,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294147,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,294265,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,293278,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,293044,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,293219,2026-10-19
+2026-10-18,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,293259,2026-10-19
+2026-10-18,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",294000,2026-10-19
+2026-10-18,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",294158,2026-10-19
+2026-10-18,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,294261,2026-10-19
+2026-10-18,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,294592,2026-10-19
+2026-10-18,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,294577,2026-10-19
+2026-10-18,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,294569,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293999,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,294445,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294161,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,294259,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293991,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,294460,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294162,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,294262,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294015,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294166,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,294266,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294001,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,294464,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294156,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,294253,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294007,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,294471,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294164,2026-10-19
+2026-10-18,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,294282,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294023,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,294466,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294163,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,294273,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294006,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,294470,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294175,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,294281,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",293954,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-18,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294072,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,294228,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294021,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,294535,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294169,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,294280,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",294027,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,294545,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",294155,2026-10-19
+2026-10-18,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,294283,2026-10-19
+2026-10-25,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310225,2026-10-26
+2026-10-25,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,310789,2026-10-26
+2026-10-25,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310416,2026-10-26
+2026-10-25,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,310497,2026-10-26
+2026-10-25,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310207,2026-10-26
+2026-10-25,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,310786,2026-10-26
+2026-10-25,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310411,2026-10-26
+2026-10-25,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,310481,2026-10-26
+2026-10-25,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310220,2026-10-26
+2026-10-25,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,310788,2026-10-26
+2026-10-25,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310343,2026-10-26
+2026-10-25,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,310927,2026-10-26
+2026-10-25,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310220,2026-10-26
+2026-10-25,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,310792,2026-10-26
+2026-10-25,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310343,2026-10-26
+2026-10-25,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,310927,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,310764,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,310700,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,310941,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,309501,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,310764,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,310700,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,310773,2026-10-26
+2026-10-25,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,309501,2026-10-26
+2026-10-25,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,310806,2026-10-26
+2026-10-25,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310230,2026-10-26
+2026-10-25,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310425,2026-10-26
+2026-10-25,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,310510,2026-10-26
+2026-10-25,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310229,2026-10-26
+2026-10-25,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310425,2026-10-26
+2026-10-25,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,310495,2026-10-26
+2026-10-25,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,310957,2026-10-26
+2026-10-25,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,310972,2026-10-26
+2026-10-25,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310235,2026-10-26
+2026-10-25,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310358,2026-10-26
+2026-10-25,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,310493,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310245,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310354,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,310502,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,310771,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,310694,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,310772,2026-10-26
+2026-10-25,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,309496,2026-10-26
+2026-10-25,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,310968,2026-10-26
+2026-10-25,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310271,2026-10-26
+2026-10-25,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310420,2026-10-26
+2026-10-25,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,310503,2026-10-26
+2026-10-25,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310271,2026-10-26
+2026-10-25,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310420,2026-10-26
+2026-10-25,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,310503,2026-10-26
+2026-10-25,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,309703,2026-10-26
+2026-10-25,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,309687,2026-10-26
+2026-10-25,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,309697,2026-10-26
+2026-10-25,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,309684,2026-10-26
+2026-10-25,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310262,2026-10-26
+2026-10-25,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310392,2026-10-26
+2026-10-25,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,310516,2026-10-26
+2026-10-25,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310262,2026-10-26
+2026-10-25,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310407,2026-10-26
+2026-10-25,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,310516,2026-10-26
+2026-10-25,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310237,2026-10-26
+2026-10-25,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310436,2026-10-26
+2026-10-25,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,310505,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,310256,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,310441,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,310515,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,310256,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,310441,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,310512,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,310263,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,310424,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,310542,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,310263,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,310424,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,310542,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,309551,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,310707,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,309470,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,309512,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,309551,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,310707,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,309470,2026-10-26
+2026-10-25,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,309512,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310287,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310405,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,310541,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,310774,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,310703,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,310769,2026-10-26
+2026-10-25,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,309508,2026-10-26
+2026-10-25,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",310275,2026-10-26
+2026-10-25,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",310934,2026-10-26
+2026-10-25,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,310537,2026-10-26
+2026-10-25,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,310986,2026-10-26
+2026-10-25,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,310975,2026-10-26
+2026-10-25,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,310970,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310260,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,310803,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310379,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,310535,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310255,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,310812,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310437,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,310536,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310286,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310398,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,310526,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310269,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,310955,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310931,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,310547,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310282,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,310813,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310414,2026-10-26
+2026-10-25,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,310545,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310277,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,310818,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310435,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,310527,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310268,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,310949,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310408,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,310538,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310944,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-10-25,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310427,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,310491,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310292,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,310964,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310426,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,310539,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",310302,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,310966,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",310403,2026-10-26
+2026-10-25,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,310575,2026-10-26
+2026-11-01,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325037,2026-11-02
+2026-11-01,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,325787,2026-11-02
+2026-11-01,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325257,2026-11-02
+2026-11-01,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,325508,2026-11-02
+2026-11-01,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325035,2026-11-02
+2026-11-01,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,325797,2026-11-02
+2026-11-01,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325241,2026-11-02
+2026-11-01,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,325508,2026-11-02
+2026-11-01,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325043,2026-11-02
+2026-11-01,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,325800,2026-11-02
+2026-11-01,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325258,2026-11-02
+2026-11-01,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,325482,2026-11-02
+2026-11-01,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325043,2026-11-02
+2026-11-01,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,325806,2026-11-02
+2026-11-01,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325253,2026-11-02
+2026-11-01,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,325478,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,324503,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,324361,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,324464,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,324490,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,324503,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,324361,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,324464,2026-11-02
+2026-11-01,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,324490,2026-11-02
+2026-11-01,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,325791,2026-11-02
+2026-11-01,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325048,2026-11-02
+2026-11-01,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325265,2026-11-02
+2026-11-01,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,325490,2026-11-02
+2026-11-01,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325047,2026-11-02
+2026-11-01,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325261,2026-11-02
+2026-11-01,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,325490,2026-11-02
+2026-11-01,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,325845,2026-11-02
+2026-11-01,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,325855,2026-11-02
+2026-11-01,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325057,2026-11-02
+2026-11-01,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325307,2026-11-02
+2026-11-01,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,325547,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325087,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325283,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,325511,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,324518,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,324368,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,324460,2026-11-02
+2026-11-01,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,324505,2026-11-02
+2026-11-01,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,326031,2026-11-02
+2026-11-01,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325125,2026-11-02
+2026-11-01,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325295,2026-11-02
+2026-11-01,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,325514,2026-11-02
+2026-11-01,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325125,2026-11-02
+2026-11-01,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325295,2026-11-02
+2026-11-01,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,325514,2026-11-02
+2026-11-01,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,324647,2026-11-02
+2026-11-01,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,324640,2026-11-02
+2026-11-01,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,324643,2026-11-02
+2026-11-01,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,324624,2026-11-02
+2026-11-01,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325119,2026-11-02
+2026-11-01,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325299,2026-11-02
+2026-11-01,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,325525,2026-11-02
+2026-11-01,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325119,2026-11-02
+2026-11-01,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325301,2026-11-02
+2026-11-01,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,325525,2026-11-02
+2026-11-01,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325098,2026-11-02
+2026-11-01,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325300,2026-11-02
+2026-11-01,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,325517,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,326012,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,325310,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,325520,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,326012,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,325303,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,325520,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,325118,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,325316,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,325528,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,325118,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,325314,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,325522,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,324538,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,324448,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,324474,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,324497,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,324538,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,324370,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,324474,2026-11-02
+2026-11-01,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,324497,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325124,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",326008,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,325539,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,324512,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,324364,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,324469,2026-11-02
+2026-11-01,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,324501,2026-11-02
+2026-11-01,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",325123,2026-11-02
+2026-11-01,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",325333,2026-11-02
+2026-11-01,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,325536,2026-11-02
+2026-11-01,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,325877,2026-11-02
+2026-11-01,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,325854,2026-11-02
+2026-11-01,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,325862,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325131,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,325810,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325323,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,325560,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325132,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,326028,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325328,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,326004,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325135,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325332,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,325561,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325167,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,325819,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325341,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,325565,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325189,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,325822,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325352,2026-11-02
+2026-11-01,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,325578,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325202,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,325827,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325355,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,325570,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325183,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,325839,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325357,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,325610,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325044,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-01,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325244,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,325475,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325168,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,325844,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325363,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,325586,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",325177,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,325848,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",325367,2026-11-02
+2026-11-01,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,325605,2026-11-02
+2026-11-08,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337129,2026-11-09
+2026-11-08,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,337472,2026-11-09
+2026-11-08,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337198,2026-11-09
+2026-11-08,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,337305,2026-11-09
+2026-11-08,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337129,2026-11-09
+2026-11-08,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,337471,2026-11-09
+2026-11-08,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337191,2026-11-09
+2026-11-08,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,337305,2026-11-09
+2026-11-08,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337130,2026-11-09
+2026-11-08,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,337467,2026-11-09
+2026-11-08,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337190,2026-11-09
+2026-11-08,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,337294,2026-11-09
+2026-11-08,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337124,2026-11-09
+2026-11-08,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,337468,2026-11-09
+2026-11-08,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337190,2026-11-09
+2026-11-08,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,337294,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,336627,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,336425,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,336589,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,336617,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,336627,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,336418,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,336589,2026-11-09
+2026-11-08,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,336617,2026-11-09
+2026-11-08,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,337638,2026-11-09
+2026-11-08,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337123,2026-11-09
+2026-11-08,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337201,2026-11-09
+2026-11-08,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,337297,2026-11-09
+2026-11-08,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337120,2026-11-09
+2026-11-08,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337201,2026-11-09
+2026-11-08,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,337297,2026-11-09
+2026-11-08,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,337506,2026-11-09
+2026-11-08,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,337515,2026-11-09
+2026-11-08,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337132,2026-11-09
+2026-11-08,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337195,2026-11-09
+2026-11-08,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,337301,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337158,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337197,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,337314,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,336643,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,336410,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,336582,2026-11-09
+2026-11-08,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,336604,2026-11-09
+2026-11-08,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,337510,2026-11-09
+2026-11-08,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337159,2026-11-09
+2026-11-08,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337222,2026-11-09
+2026-11-08,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,337312,2026-11-09
+2026-11-08,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337159,2026-11-09
+2026-11-08,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337222,2026-11-09
+2026-11-08,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,337312,2026-11-09
+2026-11-08,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,336753,2026-11-09
+2026-11-08,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,336733,2026-11-09
+2026-11-08,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,336734,2026-11-09
+2026-11-08,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,336745,2026-11-09
+2026-11-08,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337149,2026-11-09
+2026-11-08,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337215,2026-11-09
+2026-11-08,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,337306,2026-11-09
+2026-11-08,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337149,2026-11-09
+2026-11-08,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337221,2026-11-09
+2026-11-08,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,337315,2026-11-09
+2026-11-08,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337125,2026-11-09
+2026-11-08,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337233,2026-11-09
+2026-11-08,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,337319,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,337142,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,337240,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,337321,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,337137,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,337240,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,337321,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,337154,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,337246,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,337331,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,337144,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,337244,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,337331,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,336642,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,336434,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,336602,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,336631,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,336642,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,336434,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,336602,2026-11-09
+2026-11-08,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,336631,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337160,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337251,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,337323,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,336624,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,336438,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,336579,2026-11-09
+2026-11-08,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,336615,2026-11-09
+2026-11-08,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",337156,2026-11-09
+2026-11-08,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",337249,2026-11-09
+2026-11-08,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,337335,2026-11-09
+2026-11-08,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,337542,2026-11-09
+2026-11-08,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,337518,2026-11-09
+2026-11-08,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,337516,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337141,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,337476,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337234,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,337320,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337135,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,337486,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337247,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,337332,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337151,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337258,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,337324,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337150,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,337488,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337252,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,337334,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337155,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,337489,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337243,2026-11-09
+2026-11-08,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,337328,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337152,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,337495,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337259,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,337329,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337147,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,337504,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337255,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,337333,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337133,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-08,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337209,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,337290,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337172,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,337505,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337253,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,337336,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",337157,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,337502,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",337257,2026-11-09
+2026-11-08,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,337337,2026-11-09
+2026-11-15,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350168,2026-11-16
+2026-11-15,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,349280,2026-11-16
+2026-11-15,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350309,2026-11-16
+2026-11-15,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,350353,2026-11-16
+2026-11-15,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350168,2026-11-16
+2026-11-15,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,349269,2026-11-16
+2026-11-15,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350309,2026-11-16
+2026-11-15,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,350353,2026-11-16
+2026-11-15,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350172,2026-11-16
+2026-11-15,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,349273,2026-11-16
+2026-11-15,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350274,2026-11-16
+2026-11-15,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,350352,2026-11-16
+2026-11-15,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350167,2026-11-16
+2026-11-15,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,349278,2026-11-16
+2026-11-15,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350266,2026-11-16
+2026-11-15,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,350352,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,349242,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,349178,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,349360,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,349670,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,349240,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,349178,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,349360,2026-11-16
+2026-11-15,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,349670,2026-11-16
+2026-11-15,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,349271,2026-11-16
+2026-11-15,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350171,2026-11-16
+2026-11-15,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350275,2026-11-16
+2026-11-15,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,350357,2026-11-16
+2026-11-15,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350171,2026-11-16
+2026-11-15,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350271,2026-11-16
+2026-11-15,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,350356,2026-11-16
+2026-11-15,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,349292,2026-11-16
+2026-11-15,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,349319,2026-11-16
+2026-11-15,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350175,2026-11-16
+2026-11-15,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350276,2026-11-16
+2026-11-15,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,350363,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350181,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350277,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,350364,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,349226,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,349168,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,349260,2026-11-16
+2026-11-15,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,349682,2026-11-16
+2026-11-15,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,349307,2026-11-16
+2026-11-15,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350182,2026-11-16
+2026-11-15,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350495,2026-11-16
+2026-11-15,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,350369,2026-11-16
+2026-11-15,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350182,2026-11-16
+2026-11-15,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350495,2026-11-16
+2026-11-15,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,350369,2026-11-16
+2026-11-15,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,349860,2026-11-16
+2026-11-15,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,349892,2026-11-16
+2026-11-15,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,349851,2026-11-16
+2026-11-15,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,349869,2026-11-16
+2026-11-15,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350186,2026-11-16
+2026-11-15,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350279,2026-11-16
+2026-11-15,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,350375,2026-11-16
+2026-11-15,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350188,2026-11-16
+2026-11-15,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350296,2026-11-16
+2026-11-15,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,350375,2026-11-16
+2026-11-15,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350183,2026-11-16
+2026-11-15,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350281,2026-11-16
+2026-11-15,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,350365,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,350195,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,350286,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,350373,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,350195,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,350286,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,350373,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,350194,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,350287,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,350498,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,350193,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,350285,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,350498,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,349712,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,349247,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,349666,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,349752,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,349712,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,349247,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,349666,2026-11-16
+2026-11-15,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,349752,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350196,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350289,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,350377,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,349233,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,349181,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,349275,2026-11-16
+2026-11-15,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,349674,2026-11-16
+2026-11-15,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",350200,2026-11-16
+2026-11-15,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",350323,2026-11-16
+2026-11-15,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,350376,2026-11-16
+2026-11-15,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,349338,2026-11-16
+2026-11-15,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,349325,2026-11-16
+2026-11-15,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,349315,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350204,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,349286,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350328,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,350379,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350497,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,349282,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350297,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,350378,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350239,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350331,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,350382,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350206,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,349285,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350293,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,350383,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350207,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,349294,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350343,2026-11-16
+2026-11-15,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,350384,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350208,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,349302,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350499,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,350386,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350212,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,349306,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350298,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,350385,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350174,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-15,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350264,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,350360,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350217,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,349309,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350300,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,350388,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",350218,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,349298,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",350304,2026-11-16
+2026-11-15,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,350390,2026-11-16
+2026-11-22,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363545,2026-11-23
+2026-11-22,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,364133,2026-11-23
+2026-11-22,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363690,2026-11-23
+2026-11-22,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,363844,2026-11-23
+2026-11-22,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363545,2026-11-23
+2026-11-22,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,364136,2026-11-23
+2026-11-22,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363690,2026-11-23
+2026-11-22,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,363832,2026-11-23
+2026-11-22,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363543,2026-11-23
+2026-11-22,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,364134,2026-11-23
+2026-11-22,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363697,2026-11-23
+2026-11-22,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,363836,2026-11-23
+2026-11-22,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363524,2026-11-23
+2026-11-22,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,364141,2026-11-23
+2026-11-22,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363692,2026-11-23
+2026-11-22,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,363833,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,362939,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,362825,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,362912,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,362933,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,362939,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,362825,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,362912,2026-11-23
+2026-11-22,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,362933,2026-11-23
+2026-11-22,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,364146,2026-11-23
+2026-11-22,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363559,2026-11-23
+2026-11-22,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363711,2026-11-23
+2026-11-22,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,363843,2026-11-23
+2026-11-22,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363559,2026-11-23
+2026-11-22,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363706,2026-11-23
+2026-11-22,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,363842,2026-11-23
+2026-11-22,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,364167,2026-11-23
+2026-11-22,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,364181,2026-11-23
+2026-11-22,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363570,2026-11-23
+2026-11-22,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363726,2026-11-23
+2026-11-22,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,363846,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363574,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363727,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,363859,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,362951,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,362795,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,362900,2026-11-23
+2026-11-22,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,362932,2026-11-23
+2026-11-22,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,364178,2026-11-23
+2026-11-22,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363589,2026-11-23
+2026-11-22,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363736,2026-11-23
+2026-11-22,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,363860,2026-11-23
+2026-11-22,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363589,2026-11-23
+2026-11-22,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363731,2026-11-23
+2026-11-22,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,363860,2026-11-23
+2026-11-22,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,363107,2026-11-23
+2026-11-22,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,363084,2026-11-23
+2026-11-22,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,363089,2026-11-23
+2026-11-22,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,363091,2026-11-23
+2026-11-22,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363584,2026-11-23
+2026-11-22,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363739,2026-11-23
+2026-11-22,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,363858,2026-11-23
+2026-11-22,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363600,2026-11-23
+2026-11-22,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363742,2026-11-23
+2026-11-22,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,363858,2026-11-23
+2026-11-22,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363605,2026-11-23
+2026-11-22,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363737,2026-11-23
+2026-11-22,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,363867,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,363615,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,363745,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,363872,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,363615,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,363745,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,363863,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,363627,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,363758,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,363868,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,363627,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,363758,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,363868,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,362977,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,362826,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,362919,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,362957,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,362977,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,362826,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,362919,2026-11-23
+2026-11-22,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,362957,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363632,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363759,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,363870,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,362949,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,362821,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,362911,2026-11-23
+2026-11-22,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,362940,2026-11-23
+2026-11-22,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",363634,2026-11-23
+2026-11-22,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",363769,2026-11-23
+2026-11-22,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,363877,2026-11-23
+2026-11-22,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,364207,2026-11-23
+2026-11-22,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,364191,2026-11-23
+2026-11-22,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,364197,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363624,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,364155,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363764,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,363875,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363623,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,364152,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363755,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,364429,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363639,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363766,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,363894,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363640,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,364163,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363767,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,363874,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363621,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,364467,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363765,2026-11-23
+2026-11-22,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,363885,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363637,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,364170,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363777,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,363887,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363626,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,364171,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363780,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,363884,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363542,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-22,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363695,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,363835,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363617,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,364177,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363778,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,363889,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",363642,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,364172,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",363801,2026-11-23
+2026-11-22,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,363878,2026-11-23
+2026-11-29,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378198,2026-11-30
+2026-11-29,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,378654,2026-11-30
+2026-11-29,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378853,2026-11-30
+2026-11-29,Isaac-Ant-Direct,8192,newton_steel,none,covered,covered,,,378037,2026-11-30
+2026-11-29,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,378444,2026-11-30
+2026-11-29,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378198,2026-11-30
+2026-11-29,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,378666,2026-11-30
+2026-11-29,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378853,2026-11-30
+2026-11-29,Isaac-Ant,8192,newton_steel,none,covered,covered,,,378034,2026-11-30
+2026-11-29,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,378444,2026-11-30
+2026-11-29,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378207,2026-11-30
+2026-11-29,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,378659,2026-11-30
+2026-11-29,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378316,2026-11-30
+2026-11-29,Isaac-Cartpole-Direct,8192,newton_steel,none,covered,covered,,,378057,2026-11-30
+2026-11-29,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,378447,2026-11-30
+2026-11-29,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378199,2026-11-30
+2026-11-29,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,378872,2026-11-30
+2026-11-29,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378314,2026-11-30
+2026-11-29,Isaac-Cartpole,8192,newton_steel,none,covered,covered,,,378053,2026-11-30
+2026-11-29,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,378447,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,377408,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,377274,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,377369,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,377404,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,377408,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,377274,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,377369,2026-11-30
+2026-11-29,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,377404,2026-11-30
+2026-11-29,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,378665,2026-11-30
+2026-11-29,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378211,2026-11-30
+2026-11-29,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378477,2026-11-30
+2026-11-29,Isaac-Humanoid-Direct,8192,newton_steel,none,covered,covered,,,378060,2026-11-30
+2026-11-29,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,378451,2026-11-30
+2026-11-29,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378210,2026-11-30
+2026-11-29,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378477,2026-11-30
+2026-11-29,Isaac-Humanoid,8192,newton_steel,none,covered,covered,,,378067,2026-11-30
+2026-11-29,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,378442,2026-11-30
+2026-11-29,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,378684,2026-11-30
+2026-11-29,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,378693,2026-11-30
+2026-11-29,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378216,2026-11-30
+2026-11-29,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378317,2026-11-30
+2026-11-29,Isaac-Lift-Franka,8192,newton_steel,none,covered,covered,,,378062,2026-11-30
+2026-11-29,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,378452,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378231,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378326,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro,8192,newton_steel,none,covered,covered,,,378073,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,378439,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,377413,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,377268,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,377352,2026-11-30
+2026-11-29,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,377402,2026-11-30
+2026-11-29,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,378689,2026-11-30
+2026-11-29,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-11-29,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378262,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378346,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka-Direct,8192,newton_steel,none,covered,covered,,,378076,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,378459,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378262,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378346,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka,8192,newton_steel,none,covered,covered,,,378063,2026-11-30
+2026-11-29,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,378459,2026-11-30
+2026-11-29,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,377661,2026-11-30
+2026-11-29,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,377572,2026-11-30
+2026-11-29,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,377575,2026-11-30
+2026-11-29,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,377642,2026-11-30
+2026-11-29,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378221,2026-11-30
+2026-11-29,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378331,2026-11-30
+2026-11-29,Isaac-Reach-Franka,8192,newton_steel,none,covered,covered,,,378078,2026-11-30
+2026-11-29,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,378473,2026-11-30
+2026-11-29,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378224,2026-11-30
+2026-11-29,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378351,2026-11-30
+2026-11-29,Isaac-Reach-Franka-OSC,8192,newton_steel,none,covered,covered,,,378066,2026-11-30
+2026-11-29,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,378473,2026-11-30
+2026-11-29,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378223,2026-11-30
+2026-11-29,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378358,2026-11-30
+2026-11-29,Isaac-Reach-UR10,8192,newton_steel,none,covered,covered,,,378080,2026-11-30
+2026-11-29,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,378462,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,378251,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,378360,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_steel,none,covered,covered,,,378091,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,378471,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,378249,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,378360,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro,8192,newton_steel,none,covered,covered,,,378079,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,378471,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,378258,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,378366,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,378467,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,378258,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,378366,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,378467,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,377456,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,377279,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,377379,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,377415,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,377456,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,377279,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,377379,2026-11-30
+2026-11-29,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,377415,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378265,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378373,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro,8192,newton_steel,none,covered,covered,,,378065,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,378478,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,377421,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,377272,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,377373,2026-11-30
+2026-11-29,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,377407,2026-11-30
+2026-11-29,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",378244,2026-11-30
+2026-11-29,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",378371,2026-11-30
+2026-11-29,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,378468,2026-11-30
+2026-11-29,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,378714,2026-11-30
+2026-11-29,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,378700,2026-11-30
+2026-11-29,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,378698,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378253,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,378729,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378368,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-AnymalD,8192,newton_steel,none,covered,covered,,,378086,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,378474,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378233,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,378676,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378367,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-Cassie,8192,newton_steel,none,covered,covered,,,378069,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,378472,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378248,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,covered,covered,,,378685,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378378,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-G1,8192,newton_steel,none,covered,covered,,,378077,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,378461,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378252,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,378678,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378376,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-H1,8192,newton_steel,none,covered,covered,,,378088,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,378475,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378930,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,378674,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378370,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_steel,none,covered,covered,,,378090,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,378846,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378261,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,378683,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378372,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-AnymalD,8192,newton_steel,none,covered,covered,,,378104,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,378480,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378260,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,378708,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378377,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-Cassie,8192,newton_steel,none,covered,covered,,,378101,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,378481,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378205,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,covered,covered,,,378688,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378298,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-G1,8192,newton_steel,none,covered,covered,,,378043,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,378437,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378245,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,378692,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378399,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-H1,8192,newton_steel,none,covered,covered,,,378092,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,378492,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",378272,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,378738,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",378386,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_steel,none,covered,covered,,,378093,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,378487,2026-11-30
+2026-11-29,Isaac-Velocity-Flat-H2,8192,newton_steel,none,covered,covered,,,378106,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-G1-29DoF,8192,newton_steel,none,covered,covered,,,378102,2026-11-30
+2026-11-29,Isaac-Velocity-Rough-H2,8192,newton_steel,none,covered,covered,,,378097,2026-11-30
+2026-12-06,Isaac-Ant-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379951,2026-12-01
+2026-12-06,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,384502,2026-12-03
+2026-12-06,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389440,2026-12-07
+2026-12-06,Isaac-Ant-Direct,8192,newton_steel,none,covered,covered,,,389314,2026-12-07
+2026-12-06,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,389531,2026-12-07
+2026-12-06,Isaac-Ant,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379942,2026-12-01
+2026-12-06,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,384496,2026-12-03
+2026-12-06,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389440,2026-12-07
+2026-12-06,Isaac-Ant,8192,newton_steel,none,covered,covered,,,389320,2026-12-07
+2026-12-06,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,389531,2026-12-07
+2026-12-06,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384082,2026-12-03
+2026-12-06,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,389671,2026-12-07
+2026-12-06,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389432,2026-12-07
+2026-12-06,Isaac-Cartpole-Direct,8192,newton_steel,none,covered,covered,,,389328,2026-12-07
+2026-12-06,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,389535,2026-12-07
+2026-12-06,Isaac-Cartpole,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384076,2026-12-03
+2026-12-06,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,389673,2026-12-07
+2026-12-06,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389430,2026-12-07
+2026-12-06,Isaac-Cartpole,8192,newton_steel,none,covered,covered,,,389323,2026-12-07
+2026-12-06,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,389519,2026-12-07
+2026-12-06,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,383205,2026-12-03
+2026-12-06,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,388858,2026-12-07
+2026-12-06,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,389059,2026-12-07
+2026-12-06,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,388953,2026-12-07
+2026-12-06,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,,383205,2026-12-03
+2026-12-06,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,388858,2026-12-07
+2026-12-06,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,388931,2026-12-07
+2026-12-06,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,388953,2026-12-07
+2026-12-06,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,389684,2026-12-07
+2026-12-06,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379956,2026-12-01
+2026-12-06,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389434,2026-12-07
+2026-12-06,Isaac-Humanoid-Direct,8192,newton_steel,none,covered,covered,,,389330,2026-12-07
+2026-12-06,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,389547,2026-12-07
+2026-12-06,Isaac-Humanoid,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379956,2026-12-01
+2026-12-06,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389433,2026-12-07
+2026-12-06,Isaac-Humanoid,8192,newton_steel,none,covered,covered,,,389331,2026-12-07
+2026-12-06,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,389543,2026-12-07
+2026-12-06,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,389752,2026-12-07
+2026-12-06,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,389765,2026-12-07
+2026-12-06,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379963,2026-12-01
+2026-12-06,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389452,2026-12-07
+2026-12-06,Isaac-Lift-Franka,8192,newton_steel,none,covered,covered,,,389344,2026-12-07
+2026-12-06,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,389542,2026-12-07
+2026-12-06,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379984,2026-12-01
+2026-12-06,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389456,2026-12-07
+2026-12-06,Isaac-Lift-KukaAllegro,8192,newton_steel,none,covered,covered,,,389340,2026-12-07
+2026-12-06,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,389551,2026-12-07
+2026-12-06,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,383997,2026-12-03
+2026-12-06,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,388943,2026-12-07
+2026-12-06,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,388918,2026-12-07
+2026-12-06,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,388947,2026-12-07
+2026-12-06,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,389774,2026-12-07
+2026-12-06,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-06,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384109,2026-12-03
+2026-12-06,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389451,2026-12-07
+2026-12-06,Isaac-Open-Drawer-Franka-Direct,8192,newton_steel,none,covered,covered,,,389333,2026-12-07
+2026-12-06,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,389557,2026-12-07
+2026-12-06,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384109,2026-12-03
+2026-12-06,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389445,2026-12-07
+2026-12-06,Isaac-Open-Drawer-Franka,8192,newton_steel,none,covered,covered,,,389337,2026-12-07
+2026-12-06,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,389557,2026-12-07
+2026-12-06,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,covered,covered,,,383406,2026-12-03
+2026-12-06,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,389016,2026-12-07
+2026-12-06,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,389025,2026-12-07
+2026-12-06,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,389000,2026-12-07
+2026-12-06,Isaac-Reach-Franka,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384101,2026-12-03
+2026-12-06,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389465,2026-12-07
+2026-12-06,Isaac-Reach-Franka,8192,newton_steel,none,covered,covered,,,389346,2026-12-07
+2026-12-06,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,389550,2026-12-07
+2026-12-06,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384105,2026-12-03
+2026-12-06,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389465,2026-12-07
+2026-12-06,Isaac-Reach-Franka-OSC,8192,newton_steel,none,covered,covered,,,389351,2026-12-07
+2026-12-06,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,389558,2026-12-07
+2026-12-06,Isaac-Reach-UR10,8192,isaacsim_physx,none,covered,covered,,"4096,16384",384096,2026-12-03
+2026-12-06,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389450,2026-12-07
+2026-12-06,Isaac-Reach-UR10,8192,newton_steel,none,covered,covered,,,389343,2026-12-07
+2026-12-06,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,389553,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,covered,covered,,16384,384108,2026-12-03
+2026-12-06,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,389468,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_steel,none,covered,covered,,,389347,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,389544,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,covered,covered,,16384,384107,2026-12-03
+2026-12-06,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,389468,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Allegro,8192,newton_steel,none,covered,covered,,,389342,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,389544,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,covered,covered,,16384,384176,2026-12-03
+2026-12-06,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,389469,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,389566,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,covered,covered,,16384,384176,2026-12-03
+2026-12-06,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,389469,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,389564,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,383241,2026-12-03
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,388853,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,388945,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,388962,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,383241,2026-12-03
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,388853,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,388945,2026-12-07
+2026-12-06,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,388962,2026-12-07
+2026-12-06,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379995,2026-12-01
+2026-12-06,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389455,2026-12-07
+2026-12-06,Isaac-Reorient-KukaAllegro,8192,newton_steel,none,covered,covered,,,389345,2026-12-07
+2026-12-06,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,389573,2026-12-07
+2026-12-06,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,covered,covered,,16384,383210,2026-12-03
+2026-12-06,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,388849,2026-12-07
+2026-12-06,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,388944,2026-12-07
+2026-12-06,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,388957,2026-12-07
+2026-12-06,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,covered,covered,,"2048,16384",384122,2026-12-03
+2026-12-06,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",389458,2026-12-07
+2026-12-06,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,389572,2026-12-07
+2026-12-06,Isaac-Shadow-Handover,8192,isaacsim_physx,none,covered,covered,,,384552,2026-12-03
+2026-12-06,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,389766,2026-12-07
+2026-12-06,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,389759,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380019,2026-12-01
+2026-12-06,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,389676,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389459,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-AnymalD,8192,newton_steel,none,covered,covered,,,389355,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,389562,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379978,2026-12-01
+2026-12-06,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,389746,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389464,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-Cassie,8192,newton_steel,none,covered,covered,,,389356,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,389569,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380008,2026-12-01
+2026-12-06,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,covered,covered,,,389762,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389477,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-G1,8192,newton_steel,none,covered,covered,,,389354,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,389563,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379999,2026-12-01
+2026-12-06,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,389756,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389485,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-H1,8192,newton_steel,none,covered,covered,,,389359,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,389552,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380013,2026-12-01
+2026-12-06,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,389675,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389463,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_steel,none,covered,covered,,,389352,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,389571,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380011,2026-12-01
+2026-12-06,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,389682,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389462,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-AnymalD,8192,newton_steel,none,covered,covered,,,389361,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,389559,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380020,2026-12-01
+2026-12-06,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,389767,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389483,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-Cassie,8192,newton_steel,none,covered,covered,,,389353,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,389570,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",379945,2026-12-01
+2026-12-06,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,covered,covered,,,389757,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389438,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-G1,8192,newton_steel,none,covered,covered,,,389324,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,389538,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380005,2026-12-01
+2026-12-06,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,389764,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389476,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-H1,8192,newton_steel,none,covered,covered,,,389349,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,389576,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,covered,covered,,"4096,16384",380006,2026-12-01
+2026-12-06,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,389755,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",389471,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_steel,none,covered,covered,,,389365,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,389575,2026-12-07
+2026-12-06,Isaac-Velocity-Flat-H2,8192,newton_steel,none,covered,covered,,,389371,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-G1-29DoF,8192,newton_steel,none,covered,covered,,,389374,2026-12-07
+2026-12-06,Isaac-Velocity-Rough-H2,8192,newton_steel,none,covered,covered,,,389367,2026-12-07
+2026-12-13,Isaac-Ant-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Ant-Direct,8192,newton_kamino,none,covered,covered,,,397216,2026-12-14
+2026-12-13,Isaac-Ant-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397026,2026-12-14
+2026-12-13,Isaac-Ant-Direct,8192,newton_steel,none,covered,covered,,,396938,2026-12-14
+2026-12-13,Isaac-Ant-Direct,8192,ovphysx,none,covered,covered,,16384,397090,2026-12-14
+2026-12-13,Isaac-Ant,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Ant,8192,newton_kamino,none,covered,covered,,,397209,2026-12-14
+2026-12-13,Isaac-Ant,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397018,2026-12-14
+2026-12-13,Isaac-Ant,8192,newton_steel,none,covered,covered,,,396934,2026-12-14
+2026-12-13,Isaac-Ant,8192,ovphysx,none,covered,covered,,16384,397090,2026-12-14
+2026-12-13,Isaac-Cartpole-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Cartpole-Direct,8192,newton_kamino,none,covered,covered,,,397203,2026-12-14
+2026-12-13,Isaac-Cartpole-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397031,2026-12-14
+2026-12-13,Isaac-Cartpole-Direct,8192,newton_steel,none,covered,covered,,,396932,2026-12-14
+2026-12-13,Isaac-Cartpole-Direct,8192,ovphysx,none,covered,covered,,16384,397100,2026-12-14
+2026-12-13,Isaac-Cartpole,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Cartpole,8192,newton_kamino,none,covered,covered,,,397201,2026-12-14
+2026-12-13,Isaac-Cartpole,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397028,2026-12-14
+2026-12-13,Isaac-Cartpole,8192,newton_steel,none,covered,covered,,,396935,2026-12-14
+2026-12-13,Isaac-Cartpole,8192,ovphysx,none,covered,covered,,16384,397084,2026-12-14
+2026-12-13,Isaac-Cartpole-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,,396539,2026-12-14
+2026-12-13,Isaac-Cartpole-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,,396567,2026-12-14
+2026-12-13,Isaac-Cartpole-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,396577,2026-12-14
+2026-12-13,Isaac-Cartpole-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Cartpole-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,,396539,2026-12-14
+2026-12-13,Isaac-Cartpole-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,,396567,2026-12-14
+2026-12-13,Isaac-Cartpole-Camera,8192,ovphysx,ovrtx,covered,covered,,,396577,2026-12-14
+2026-12-13,Isaac-Fourbar-Pole-Swingup,8192,newton_kamino,none,covered,covered,,,397205,2026-12-14
+2026-12-13,Isaac-Humanoid-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Humanoid-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397034,2026-12-14
+2026-12-13,Isaac-Humanoid-Direct,8192,newton_steel,none,covered,covered,,,396940,2026-12-14
+2026-12-13,Isaac-Humanoid-Direct,8192,ovphysx,none,covered,covered,,16384,397102,2026-12-14
+2026-12-13,Isaac-Humanoid,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Humanoid,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397030,2026-12-14
+2026-12-13,Isaac-Humanoid,8192,newton_steel,none,covered,covered,,,396933,2026-12-14
+2026-12-13,Isaac-Humanoid,8192,ovphysx,none,covered,covered,,16384,397102,2026-12-14
+2026-12-13,Isaac-Lift-Cable-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,397230,2026-12-14
+2026-12-13,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Cable-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Cloth-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Cloth-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,397236,2026-12-14
+2026-12-13,Isaac-Lift-Cloth-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Cloth-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397033,2026-12-14
+2026-12-13,Isaac-Lift-Franka,8192,newton_steel,none,covered,covered,,,396924,2026-12-14
+2026-12-13,Isaac-Lift-Franka,8192,ovphysx,none,covered,covered,,16384,397091,2026-12-14
+2026-12-13,Isaac-Lift-KukaAllegro,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397038,2026-12-14
+2026-12-13,Isaac-Lift-KukaAllegro,8192,newton_steel,none,covered,covered,,,396927,2026-12-14
+2026-12-13,Isaac-Lift-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,397109,2026-12-14
+2026-12-13,Isaac-Lift-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,396525,2026-12-14
+2026-12-13,Isaac-Lift-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,396615,2026-12-14
+2026-12-13,Isaac-Lift-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,396586,2026-12-14
+2026-12-13,Isaac-Lift-Soft-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Soft-Franka,8192,newton_mjwarp_vbd_proxy,none,covered,covered,,,397224,2026-12-14
+2026-12-13,Isaac-Lift-Soft-Franka-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,newton_warp,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Lift-Soft-Franka-Camera,8192,newton_mjwarp_vbd_proxy,ovrtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Open-Drawer-Franka-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Open-Drawer-Franka-Direct,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397042,2026-12-14
+2026-12-13,Isaac-Open-Drawer-Franka-Direct,8192,newton_steel,none,covered,covered,,,397017,2026-12-14
+2026-12-13,Isaac-Open-Drawer-Franka-Direct,8192,ovphysx,none,covered,covered,,16384,397114,2026-12-14
+2026-12-13,Isaac-Open-Drawer-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Open-Drawer-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397041,2026-12-14
+2026-12-13,Isaac-Open-Drawer-Franka,8192,newton_steel,none,covered,covered,,,396939,2026-12-14
+2026-12-13,Isaac-Open-Drawer-Franka,8192,ovphysx,none,covered,covered,,16384,397114,2026-12-14
+2026-12-13,Isaac-Pendulum-MARL-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Pendulum-MARL-Direct,8192,newton_kamino,none,covered,covered,,,396670,2026-12-14
+2026-12-13,Isaac-Pendulum-MARL-Direct,8192,newton_mjwarp,none,covered,covered,,,396664,2026-12-14
+2026-12-13,Isaac-Pendulum-MARL-Direct,8192,ovphysx,none,covered,covered,,,396660,2026-12-14
+2026-12-13,Isaac-Reach-Franka,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reach-Franka,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397101,2026-12-14
+2026-12-13,Isaac-Reach-Franka,8192,newton_steel,none,covered,covered,,,396941,2026-12-14
+2026-12-13,Isaac-Reach-Franka,8192,ovphysx,none,covered,covered,,16384,397112,2026-12-14
+2026-12-13,Isaac-Reach-Franka-OSC,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reach-Franka-OSC,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397101,2026-12-14
+2026-12-13,Isaac-Reach-Franka-OSC,8192,newton_steel,none,covered,covered,,,396942,2026-12-14
+2026-12-13,Isaac-Reach-Franka-OSC,8192,ovphysx,none,covered,covered,,16384,397112,2026-12-14
+2026-12-13,Isaac-Reach-UR10,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reach-UR10,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397039,2026-12-14
+2026-12-13,Isaac-Reach-UR10,8192,newton_steel,none,covered,covered,,,396943,2026-12-14
+2026-12-13,Isaac-Reach-UR10,8192,ovphysx,none,covered,covered,,16384,397105,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Allegro-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_mjwarp,none,covered,covered,,16384,397047,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Allegro-Direct,8192,newton_steel,none,covered,covered,,,396944,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Allegro-Direct,8192,ovphysx,none,covered,covered,,16384,397124,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Allegro,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-Cube-Allegro,8192,newton_mjwarp,none,covered,covered,,16384,397047,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Allegro,8192,newton_steel,none,covered,covered,,,396951,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Allegro,8192,ovphysx,none,covered,covered,,16384,397124,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-Cube-Shadow-Direct,8192,newton_mjwarp,none,covered,covered,,16384,397050,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Direct,8192,ovphysx,none,covered,covered,,16384,397268,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-Cube-Shadow,8192,newton_mjwarp,none,covered,covered,,16384,397045,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow,8192,ovphysx,none,covered,covered,,16384,397268,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,newton_warp,covered,covered,,16384,396540,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,newton_mjwarp,ovrtx,covered,covered,,16384,396613,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera-Direct,8192,ovphysx,ovrtx,covered,covered,,,396617,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,396540,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,396589,2026-12-14
+2026-12-13,Isaac-Reorient-Cube-Shadow-Camera,8192,ovphysx,ovrtx,covered,covered,,,396617,2026-12-14
+2026-12-13,Isaac-Reorient-KukaAllegro,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-KukaAllegro,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397056,2026-12-14
+2026-12-13,Isaac-Reorient-KukaAllegro,8192,newton_steel,none,covered,covered,,,396948,2026-12-14
+2026-12-13,Isaac-Reorient-KukaAllegro,8192,ovphysx,none,covered,covered,,16384,397116,2026-12-14
+2026-12-13,Isaac-Reorient-KukaAllegro-Camera,8192,isaacsim_physx,isaacsim_rtx,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,newton_warp,covered,covered,,16384,396535,2026-12-14
+2026-12-13,Isaac-Reorient-KukaAllegro-Camera,8192,newton_mjwarp,ovrtx,covered,covered,,16384,396572,2026-12-14
+2026-12-13,Isaac-Reorient-KukaAllegro-Camera,8192,ovphysx,ovrtx,covered,covered,,,396594,2026-12-14
+2026-12-13,Isaac-Shadow-Handover-Direct,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Shadow-Handover-Direct,8192,newton_mjwarp,none,covered,covered,,"2048,16384",397051,2026-12-14
+2026-12-13,Isaac-Shadow-Handover-Direct,8192,ovphysx,none,covered,covered,,16384,397603,2026-12-14
+2026-12-13,Isaac-Shadow-Handover,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Shadow-Handover,8192,newton_mjwarp,none,covered,covered,,,397228,2026-12-14
+2026-12-13,Isaac-Shadow-Handover,8192,ovphysx,none,covered,covered,,,397235,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-AnymalD,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Flat-AnymalD,8192,newton_kamino,none,covered,covered,,,397214,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397055,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-AnymalD,8192,newton_steel,none,covered,covered,,,396953,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-AnymalD,8192,ovphysx,none,covered,covered,,16384,397134,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-Cassie,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Flat-Cassie,8192,newton_kamino,none,covered,covered,,,397206,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397053,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-Cassie,8192,newton_steel,none,covered,covered,,,396954,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-Cassie,8192,ovphysx,none,covered,covered,,16384,397122,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-G1,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Flat-G1,8192,newton_kamino,none,covered,covered,,,397211,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397058,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-G1,8192,newton_steel,none,covered,covered,,,396957,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-G1,8192,ovphysx,none,covered,covered,,16384,397136,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-H1,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Flat-H1,8192,newton_kamino,none,covered,covered,,,397208,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397052,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-H1,8192,newton_steel,none,covered,covered,,,396956,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-H1,8192,ovphysx,none,covered,covered,,16384,397129,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-UnitreeGo2,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,397220,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397269,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-UnitreeGo2,8192,newton_steel,none,covered,covered,,,396947,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,397127,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-AnymalD,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Rough-AnymalD,8192,newton_kamino,none,covered,covered,,,397227,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-AnymalD,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397066,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-AnymalD,8192,newton_steel,none,covered,covered,,,396955,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-AnymalD,8192,ovphysx,none,covered,covered,,16384,397120,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-Cassie,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Rough-Cassie,8192,newton_kamino,none,covered,covered,,,397225,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-Cassie,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397063,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-Cassie,8192,newton_steel,none,covered,covered,,,396966,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-Cassie,8192,ovphysx,none,covered,covered,,16384,397130,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-G1,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Rough-G1,8192,newton_kamino,none,covered,covered,,,397229,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-G1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397020,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-G1,8192,newton_steel,none,covered,covered,,,396936,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-G1,8192,ovphysx,none,covered,covered,,16384,397098,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-H1,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Rough-H1,8192,newton_kamino,none,covered,covered,,,397232,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-H1,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397062,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-H1,8192,newton_steel,none,covered,covered,,,396973,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-H1,8192,ovphysx,none,covered,covered,,16384,397131,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-UnitreeGo2,8192,isaacsim_physx,none,missing,missing,no eligible successful WARM measurement at fixed profile,,,
+2026-12-13,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_kamino,none,covered,covered,,,397231,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_mjwarp,none,covered,covered,,"4096,16384",397054,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-UnitreeGo2,8192,newton_steel,none,covered,covered,,,396961,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-UnitreeGo2,8192,ovphysx,none,covered,covered,,16384,397132,2026-12-14
+2026-12-13,Isaac-Velocity-Flat-H2,8192,newton_steel,none,covered,covered,,,396959,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-G1-29DoF,8192,newton_steel,none,covered,covered,,,396965,2026-12-14
+2026-12-13,Isaac-Velocity-Rough-H2,8192,newton_steel,none,covered,covered,,,396963,2026-12-14

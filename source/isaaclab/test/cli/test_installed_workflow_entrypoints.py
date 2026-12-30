@@ -47,7 +47,6 @@ def test_resolves_partial_source_checkout_root(tmp_path):
 
 def test_top_level_compatibility_api_is_preserved():
     """The flattened package must retain the aggregate wheel's public shims."""
-    assert callable(isaaclab.bootstrap_kernel)
     with mock.patch.object(package_main, "main", return_value=0) as main, pytest.raises(SystemExit, match="0"):
         isaaclab.main()
 
@@ -57,12 +56,12 @@ def test_top_level_compatibility_api_is_preserved():
 def test_editor_option_uses_cli_dispatcher():
     """The installed CLI must forward editor-specific arguments to the editor command."""
     with (
-        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--isaac_path", "/sim", "--verbose"]),
+        mock.patch.object(sys, "argv", ["isaaclab", "--editor", "--verbose"]),
         mock.patch.object(cli, "command_editor") as editor,
     ):
         cli.cli()
 
-    editor.assert_called_once_with(["--isaac_path", "/sim", "--verbose"])
+    editor.assert_called_once_with(["--verbose"])
 
 
 _RL_ENTRYPOINTS = "isaaclab_rl.entrypoints"
@@ -153,7 +152,7 @@ def test_example_catalog_lists_packaged_examples(capsys):
     assert "newton-dominoes" in output
     assert "mpm-two-way-coupling" in output
     lines = dict(line.split(maxsplit=1) for line in output.splitlines())
-    assert lines["mpm-g1-coupling"].endswith("[extras: rsl-rl]")
+    assert lines["mpm-g1-coupling"].endswith("[extras: ovrtx, rsl-rl]")
     assert lines["camera"].endswith("[extras: ov]")
     assert "teapot-fill" not in output
 

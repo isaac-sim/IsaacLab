@@ -8,7 +8,7 @@
 The robot must keep its pelvis upright at a target height.
 """
 
-from isaaclab_newton.physics import KaminoSCCCfg, KaminoSCCSolverCfg, NewtonCfg, NewtonShapeCfg
+from isaaclab_newton.physics import KaminoSCCSolverCfg, NewtonCfg, NewtonShapeCfg
 from isaaclab_ov.physics import OvPhysxCfg
 
 import isaaclab.sim as sim_utils
@@ -55,7 +55,6 @@ def _kamino_newton_cfg() -> NewtonCfg:
             max_contacts_per_world=32,
             sparse_jacobian=True,
             sparse_dynamics=True,
-            dynamics_solver_cfg=KaminoSCCCfg(bilateral_solver_type="LLTBRCM"),
         ),
         use_cuda_graph=True,
         default_shape_cfg=NewtonShapeCfg(margin=0.0, gap=0.001),

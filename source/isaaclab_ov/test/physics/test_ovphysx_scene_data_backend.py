@@ -70,7 +70,10 @@ def test_manager_forced_rewarm_invalidates_bindings_before_loading(manager, monk
     from isaaclab.physics import PhysicsEvent
 
     calls = []
-    monkeypatch.setattr(manager, "_warmup_done", False)
+    manager._warmup_done = True
+    manager._cfg.reload_stage_on_reset = True
+    manager._last_reset_step = 0
+    manager._sim = SimpleNamespace(get_physics_step_count=lambda: 4)
     manager.backend.stage = object()
     monkeypatch.setattr(manager, "_warmup_and_load", lambda: calls.append("warmup"))
     monkeypatch.setattr(manager, "dispatch_event", lambda event, payload=None: calls.append(event))
@@ -215,7 +218,7 @@ def test_manager_attaches_and_releases_owned_ovstage(manager, monkeypatch, failu
     monkeypatch.setattr(
         stage_module,
         "populate_stage",
-        lambda stage, usda, *, ordinal, domains, physics: events.append(
+        lambda stage, usda, *, ordinal, domains, physics, selectors: events.append(
             ("populate", stage, usda, ordinal, domains, physics)
         ),
     )
@@ -412,7 +415,7 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     from isaaclab_ov.ovstage_compat import installed_version
     from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
-    from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+    from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageMetersPerUnit(stage, 0.01)
@@ -424,6 +427,7 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     override.CreateGravityMagnitudeAttr(12.0)
     override.CreateGravityDirectionAttr((1.0, 0.0, 0.0))
     root = UsdGeom.Xform.Define(stage, "/World/Prototype").GetPrim()
+    UsdLux.SphereLight.Define(stage, "/World/Prototype/Lamp")
     for name in ("Body", "Other"):
         body = UsdGeom.Cube.Define(stage, f"/World/Prototype/{name}").GetPrim()
         UsdPhysics.RigidBodyAPI.Apply(body)
@@ -451,6 +455,10 @@ def test_population_respects_physics_config_and_preserves_clone_data(
     cfg = OvstageBackendCfg(populate_physics=populate_physics, defer_render_copies=defer_render_copies)
     with closing(OvstageBackend(cfg)) as backend:
         backend.clone_copies = [("/World/Prototype", ["/World/Copy"])]
+        backend.clone_partitions = (
+            (["/World/Copy"], "primvars:omni:scenePartition", ["env_1"]),
+            (["/World/Copy/Lamp"], "omni:scenePartition", ["env_1"]),
+        )
         backend.populate(stage.ExportToString())
         backend.complete_render_copies()
 
@@ -468,6 +476,9 @@ def test_population_respects_physics_config_and_preserves_clone_data(
                         assert column.tensor_count == 1, (path, attribute)
                         return np.array(column.array(0)).reshape(-1)
 
+        partition = backend.paths.intern_token("env_1").raw_id
+        assert read("/World/Copy", "primvars:omni:scenePartition").item() == partition
+        assert read("/World/Copy/Lamp", "omni:scenePartition").item() == partition
         np.testing.assert_allclose(read("/World/Copy/Other", "omni:xform"), np.eye(4).reshape(-1))
         if not populate_physics:
             for path in ("/World/Prototype/Other", "/World/Copy/Other"):

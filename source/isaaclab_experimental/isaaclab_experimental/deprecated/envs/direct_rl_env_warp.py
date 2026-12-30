@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import inspect
 import logging
-import math
 import os
 from abc import abstractmethod
 from dataclasses import MISSING
@@ -17,10 +16,6 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import torch
-
-# import omni.kit.app
-# import omni.log
-# import omni.physx
 import warp as wp
 
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
@@ -36,10 +31,6 @@ from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.timer import Timer
 
 from isaaclab_experimental.deprecated.utils.warp_graph_cache import WarpGraphCache
-
-# from isaacsim.core.simulation_manager import SimulationManager
-# from isaacsim.core.version import get_version
-
 
 # import logger
 logger = logging.getLogger(__name__)
@@ -178,8 +169,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
         # play the simulator to activate physics handles
         # note: this activates the physics simulation view that exposes TensorAPIs
-        # note: when started in extension mode, first call sim.reset_async() and then initialize the managers
-        # if builtins.ISAAC_LAUNCHED_FROM_TERMINAL is False:
         #     print("[INFO]: Starting the simulation. This may take a few seconds. Please wait...")
         with Timer("[INFO]: Time taken for simulation start", "simulation_start"):
             # since the reset can trigger callbacks which use the stage,
@@ -268,35 +257,9 @@ class DirectRLEnvWarp(DirectRLEnv):
         return self.scene.num_envs
 
     @property
-    def physics_dt(self) -> float:
-        """The physics time-step (in s).
-
-        This is the lowest time-decimation at which the simulation is happening.
-        """
-        return self.cfg.sim.dt
-
-    @property
-    def step_dt(self) -> float:
-        """The environment stepping time-step (in s).
-
-        This is the time-step at which the environment steps forward.
-        """
-        return self.cfg.sim.dt * self.cfg.decimation
-
-    @property
     def device(self):
         """The device on which the environment is running."""
         return self.sim.device
-
-    @property
-    def max_episode_length_s(self) -> float:
-        """Maximum episode length in seconds."""
-        return self.cfg.episode_length_s
-
-    @property
-    def max_episode_length(self):
-        """The maximum episode length in steps adjusted from s."""
-        return math.ceil(self.max_episode_length_s / (self.cfg.sim.dt * self.cfg.decimation))
 
     @property
     def episode_length_buf(self) -> torch.Tensor:
@@ -342,14 +305,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
         # update articulation kinematics
         self.scene.write_data_to_sim()
-
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        if hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
-            self.sim.step_visualization()
-
-        # if self.cfg.wait_for_textures and self.sim.has_rtx_sensors():
-        #     while SimulationManager.assets_loading():
-        #         self.sim.step_visualization()
 
         # return observations
         self._get_observations()
@@ -480,9 +435,6 @@ class DirectRLEnvWarp(DirectRLEnv):
 
     def _step_warp_end_post(self) -> None:
         """Capturable portion after write_data_to_sim (pure warp kernels)."""
-        # if sensors are added to the scene, make sure we render to reflect changes in reset
-        # if self.sim.has_rtx_sensors() and self.cfg.rerender_on_reset:
-        #    self.sim.step_visualization()
 
         # TODO We could split it out.
         # post-step: step interval event
@@ -533,8 +485,7 @@ class DirectRLEnvWarp(DirectRLEnv):
             NotImplementedError: If an unsupported rendering mode is specified.
         """
         # run a rendering step of the simulator
-        # if we have rtx sensors, we do not need to render again sim
-        if not (hasattr(self.sim, "has_rtx_sensors") and self.sim.has_rtx_sensors()) and not recompute:
+        if not recompute:
             self.sim.step_visualization()
         # decide the rendering mode
         if self.render_mode == "rgb_array":
@@ -562,14 +513,6 @@ class DirectRLEnvWarp(DirectRLEnv):
             if self.cfg.events:
                 del self.event_manager
             del self.scene
-
-            # # clear callbacks and instance
-            # if float(".".join(get_version()[2])) >= 5:
-            #     if self.cfg.sim.create_stage_in_memory:
-            #         # detach physx stage
-            #         omni.physx.get_physx_simulation_interface().detach_stage()
-            #         self.sim.stop()
-            #         self.sim.clear()
 
             # self.sim.clear_all_callbacks()
             self.sim.clear_instance()

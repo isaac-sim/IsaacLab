@@ -13,6 +13,16 @@ from the repository root of your :ref:`Isaac Lab checkout <installation-method-u
 The commands use the checkout's Python version, dependency pins, and package indexes,
 with the :ref:`optional extras <installation-optional-extras>` required by the demo.
 
+Demos run without a window by default. Pass ``--viz newton`` to open the Newton viewer.
+
+.. note::
+
+   The bundled Sharpa coffee and RJ45 demos have been removed. The robot
+   water-pouring demos remain deprecated. To reproduce a bundled run,
+   pin a source checkout to a revision that includes the demos, such as
+   `5c40dd797 <https://github.com/isaac-sim/IsaacLab/tree/5c40dd797baac01eb0dd3d0022eea6873db852d3>`__.
+   The regular kinematic ``teapot-fill`` demo remains supported.
+
 .. raw:: html
 
    <div class="environment-browser demo-browser" data-demo-browser>
@@ -66,8 +76,8 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
        <button type="button" class="demo-card" aria-pressed="false"
                data-demo-name="H1 Locomotion" data-demo-id="h1-locomotion"
                data-demo-physics="newton_mjwarp"
-               data-demo-visualizers="newton,rerun,viser"
-               data-demo-visualizers-newton-mjwarp="newton_rtx,newton,rerun,viser"
+               data-demo-visualizers="newton"
+               data-demo-visualizers-newton-mjwarp="newton_rtx,newton"
                data-demo-extras="ovrtx"
                data-demo-description="Select H1 robots and control a trained rough-terrain policy with the keyboard and follow camera.">
          <img src="../../_static/demos/h1_locomotion.jpg" alt="H1 locomotion in Isaac Lab" loading="lazy">
@@ -126,18 +136,6 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <img src="../../_static/demos/teapot_fill.jpg" alt="Utah teapot pouring simulated water" loading="lazy">
          <span>Teapot Fill</span>
        </button>
-       <button type="button" class="demo-card" aria-pressed="false"
-               data-demo-name="Rizon–Sharpa Coffee" data-demo-id="rizon-sharpa-coffee"
-               data-demo-physics="newton_coupler" data-demo-fixed-physics="true"
-               data-demo-visualizers="newton"
-               data-demo-visualizers-newton-coupler="newton_rtx,newton"
-               data-demo-extras="ovrtx"
-               data-demo-args="--device cuda:0 --water"
-               data-demo-description="Scoop coffee with scripted IK, dissolve it into water and stir.">
-         <img src="../../_static/environment-previews/rizon_sharpa_coffee.jpg"
-              alt="Rizon and Sharpa hand scooping coffee beside a filled cup" loading="lazy">
-         <span>Rizon–Sharpa Coffee</span>
-       </button>
      </div>
        <aside class="admonition hint demo-command-note" data-demo-note="h1-locomotion" hidden>
          <p class="admonition-title">H1 locomotion</p>
@@ -149,11 +147,6 @@ with the :ref:`optional extras <installation-optional-extras>` required by the d
          <p class="admonition-title">Pick and place</p>
          <p>Pick and place uses Isaac Capture keyboard controls on Linux. Press N to center each head over its cube before lowering with E.</p>
        </aside>
-     <aside class="admonition hint demo-command-note" data-demo-note="rizon-sharpa-coffee" hidden>
-       <p class="admonition-title">Coffee assets</p>
-       <p>Coffee props and the licensed Rizon/Sharpa robot bundle load from the Isaac Lab asset library.
-         See the demo README for asset-root overrides.</p>
-     </aside>
    </div>
 
 NIST peg insertion in the browser
@@ -190,8 +183,8 @@ View the static MicroDuck Warehouse through selectable renderers and saved camer
 
 .. code-block:: bash
 
-   uv run --extra ovrtx isaaclab demo microduck-warehouse
-   uv run isaaclab demo microduck-warehouse renderer=newton_warp presets=aisle,depth
+   uv run --extra ovrtx isaaclab demo microduck-warehouse --viz newton
+   uv run isaaclab demo microduck-warehouse --viz newton renderer=newton_warp presets=aisle,depth
 
 Use ``presets=aisle`` for the alternate camera and output presets such as ``depth`` or ``normals``.
 
@@ -202,7 +195,7 @@ SONIC on gravel and sand
 ------------------------
 
 The SONIC demo runs a G1 robot over gravel and sand with Newton MJWarp and MPM.
-It requires an NVIDIA GPU and records with Newton RTX by default.
+It requires an NVIDIA GPU. Use ``--video`` to record the run.
 
 From the repository root, install the simulator, recording dependencies, and the
 additional packages used to download and run the released ONNX models:
@@ -216,21 +209,20 @@ The demo downloads the planner and tracker from
 `nvidia/GEAR-SONIC <https://huggingface.co/nvidia/GEAR-SONIC>`_ at a pinned revision.
 The robot USD is downloaded from the public Isaac asset server.
 
-Run it:
+To record without opening a window:
 
 .. code-block:: bash
 
    uv run --extra ov --extra video isaaclab demo sonic \
-     --physics newton_mjwarp --output logs/sonic_newton
+     --video --output logs/sonic_newton
 
-Without ``--viz``, Newton records its viewport offscreen and opens no simulation window. The command above saves
+The command saves
 ``sonic_0000.mp4`` in the selected output directory (``logs/sonic`` when ``--output`` is omitted).
 The terminal reports simulation progress. Recording advances
 in simulation time, so the full MPM scene can take substantially longer than the video
 duration. Pass ``--seconds`` to change the simulation duration.
 
-With Newton physics, pass ``--viz newton_rtx`` to choose an interactive RTX visualizer instead.
-With an explicit ``--viz`` selection, recording is opt-in via ``--video``.
+Add ``--viz newton_rtx`` to watch the recording in an RTX window.
 
 Append ``env.sim.device=cuda:1`` to select a different CUDA device for physics and SONIC
 inference.
@@ -262,26 +254,3 @@ Focused examples
       .. code-block:: bash
 
          uv run isaaclab example tablecloth --device cuda:0
-
-   .. grid-item-card:: Sharpa RJ45
-
-      .. _sharpa-rj45-example:
-
-      .. figure:: ../_static/examples/sharpa_rj45.jpg
-         :width: 100%
-         :alt: A SHARPA hand holding a green RJ45 connector at a GB300 switch port.
-
-         Preview with optional GB300 rack visuals.
-
-      A scripted Rizon 4s and SHARPA hand insert, release, regrasp and extract an
-      RJ45 connector in one continuous simulation. The non-RL manager-based
-      example uses native hydroelastic hand contact, a spring clip and a VBD cable.
-
-      .. code-block:: bash
-
-         uv run isaaclab example sharpa-rj45
-
-      The Newton visualizer displays one GB300 rack; a Newton window that starts in RTX
-      (``initial_renderer="rtx"``) loads the full render-only data center without adding physics geometry.
-      Requires the external Rizon/SHARPA robot asset bundle; see the
-      :download:`asset and recording setup <../../../source/isaaclab_tasks/isaaclab_tasks/contrib/gb300_sharpa_insertion/README.md>`.

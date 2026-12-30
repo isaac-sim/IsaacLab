@@ -5,7 +5,7 @@
 
 from dataclasses import MISSING
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg, NewtonCollisionPipelineCfg, NewtonShapeCfg
+from isaaclab_newton.physics import NewtonCfg
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 
@@ -30,7 +30,7 @@ from isaaclab.visualizers import VisualizerCfg
 
 from isaaclab_tasks.contrib.place import mdp as place_mdp
 from isaaclab_tasks.contrib.stack import mdp
-from isaaclab_tasks.contrib.stack.mdp import franka_stack_events
+from isaaclab_tasks.contrib.stack.mdp import stack_events
 from isaaclab_tasks.utils import PresetCfg, preset
 
 ##
@@ -72,7 +72,7 @@ class EventCfgPlaceToy2Box:
     reset_all = EventTerm(func=mdp.reset_scene_to_default, mode="reset", params={"reset_joint_targets": True})
 
     init_toy_position = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {
@@ -85,7 +85,7 @@ class EventCfgPlaceToy2Box:
         },
     )
     init_box_position = EventTerm(
-        func=franka_stack_events.randomize_object_pose,
+        func=stack_events.randomize_object_pose,
         mode="reset",
         params={
             "pose_range": {
@@ -204,24 +204,6 @@ class PhysicsCfg(PresetCfg):
         gpu_total_aggregate_pairs_capacity=16 * 1024,
         friction_correlation_distance=0.00625,
     )
-    newton_mjwarp = NewtonCfg(
-        solver_cfg=MJWarpSolverCfg(
-            solver="newton",
-            integrator="implicitfast",
-            njmax=300,
-            nconmax=200,
-            impratio=10.0,
-            cone="elliptic",
-            iterations=100,
-            ls_iterations=15,
-            use_mujoco_contacts=False,
-            ccd_iterations=35,
-        ),
-        collision_cfg=NewtonCollisionPipelineCfg(),
-        default_shape_cfg=NewtonShapeCfg(),
-        num_substeps=2,
-        debug_mode=False,
-    )
     default = ovphysx
 
 
@@ -252,6 +234,26 @@ class PlaceToy2BoxEnvCfg(ManagerBasedRLEnvCfg):
 
         # visualizer camera settings
         self.sim.visualizer_cfgs = VisualizerCfg(eye=(1.5, -1.0, 1.5), lookat=(0.5, 0.0, 0.0))
+
+        # Listens to the required transforms
+        self.marker_cfg = clone(FRAME_MARKER_CFG)
+        self.marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
+        self.marker_cfg.prim_path = "/Visuals/FrameTransformer"
+
+        self.teleop_devices = DevicesCfg(
+            devices={
+                "keyboard": Se3KeyboardCfg(
+                    pos_sensitivity=0.05,
+                    rot_sensitivity=0.05,
+                    sim_device=self.sim.device,
+                ),
+                "spacemouse": Se3SpaceMouseCfg(
+                    pos_sensitivity=0.05,
+                    rot_sensitivity=0.05,
+                    sim_device=self.sim.device,
+                ),
+            }
+        )
 
     def validate_config(self):
         """Reject Newton physics while the Agibot collision mesh cannot compile."""
@@ -388,11 +390,6 @@ class AgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
             ),
         )
 
-        # Listens to the required transforms
-        self.marker_cfg = clone(FRAME_MARKER_CFG)
-        self.marker_cfg.markers["frame"].scale = (0.1, 0.1, 0.1)
-        self.marker_cfg.prim_path = "/Visuals/FrameTransformer"
-
         self.scene.ee_frame = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/base_link",
             debug_vis=False,
@@ -412,21 +409,6 @@ class AgibotPlaceToy2BoxEnvCfg(PlaceToy2BoxEnvCfg):
             history_length=6,
             debug_vis=True,
             filter_prim_paths_expr=["{ENV_REGEX_NS}/ToyTruck"],
-        )
-
-        self.teleop_devices = DevicesCfg(
-            devices={
-                "keyboard": Se3KeyboardCfg(
-                    pos_sensitivity=0.05,
-                    rot_sensitivity=0.05,
-                    sim_device=self.sim.device,
-                ),
-                "spacemouse": Se3SpaceMouseCfg(
-                    pos_sensitivity=0.05,
-                    rot_sensitivity=0.05,
-                    sim_device=self.sim.device,
-                ),
-            }
         )
 
         # Set the simulation parameters

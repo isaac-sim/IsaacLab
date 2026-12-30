@@ -193,23 +193,25 @@ def bam_state_reset_kernel(
     delay_rng_seed: wp.array[wp.int32],
     delay_update_period: int,
     env_dof_stride: int,
-    reset_seed: int,
+    reset_seed: wp.array[wp.int32],
 ):
     """Clear the previous-step caches and the delay state of the masked DOFs."""
     i = wp.tid()
-    if mask:
-        if not mask[i]:
-            return
+    # Advance every stream once per reset call, including calls that mask this actuator out.
+    seed = reset_seed[i]
+    reset_seed[i] = seed + 1
+    if mask and not mask[i]:
+        return
     prev_motor_torque[i] = 0.0
     prev_applied_torque[i] = 0.0
     delay_lag[i] = 0
     delay_fill[i] = 0
     delay_step_count[i] = 0
-    delay_rng_seed[i] = wp.int32(wp.rand_init(reset_seed, i // env_dof_stride))
+    delay_rng_seed[i] = wp.int32(wp.rand_init(seed, i // env_dof_stride))
     for column in range(delay_ring.shape[1]):
         delay_ring[i, column] = 0.0
     if delay_update_period > 0:
-        delay_phase[i] = wp.randi(wp.rand_init(reset_seed, i // env_dof_stride), 0, delay_update_period)
+        delay_phase[i] = wp.randi(wp.rand_init(seed, i // env_dof_stride), 0, delay_update_period)
     else:
         delay_phase[i] = 0
 

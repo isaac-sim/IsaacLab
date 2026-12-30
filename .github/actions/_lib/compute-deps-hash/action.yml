@@ -49,7 +49,6 @@ runs:
           "${DOCKERFILE_PATH}"
           .dockerignore
           docker/docker-compose.yaml
-          docker/scripts/install_carb_env_shim.sh
           docker/utils/volume_mounts.py
           source/isaaclab/isaaclab/cli
           tools/wheel_builder/uv-overrides.txt

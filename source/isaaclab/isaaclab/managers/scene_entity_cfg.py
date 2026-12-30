@@ -77,7 +77,7 @@ class SceneEntityCfg:
     body_names: str | list[str] | None = None
     """The names of the bodies from the asset required by the term. Defaults to None.
 
-    The names can be either body names or a regular expression matching the body names.
+    Regular expressions can match body names or asset-relative articulation paths.
 
     These are converted to body indices on initialization of the manager and passed to the term
     function as body indices under :attr:`body_ids`.
@@ -262,7 +262,7 @@ class SceneEntityCfg:
                     self.body_ids = [self.body_ids]
                 body_ids, _ = _find_fn(self.body_names, preserve_order=self.preserve_order)
                 body_names = [entity.body_names[i] for i in self.body_ids]
-                if body_ids != self.body_ids or body_names != self.body_names:
+                if body_ids != self.body_ids:
                     raise ValueError(
                         "Both 'body_names' and 'body_ids' are specified, and are not consistent."
                         f"\n\tfrom body names: {self.body_names} [{body_ids}]"

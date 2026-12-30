@@ -15,7 +15,6 @@ from PIL import Image
 
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
 
-import isaaclab
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file
 from isaaclab.sim.spawners.materials.physics_materials_cfg import UsdPhysicsRigidBodyMaterialCfg
@@ -95,9 +94,7 @@ def test_spawn_urdf(sim):
     ground.func("/World/Ground", ground)
     # Spawn franka from the repository's URDF; the converter loads the importer itself
     cfg = sim_utils.UrdfFileCfg(
-        asset_path=os.path.join(
-            os.path.dirname(isaaclab.__file__), "controllers", "config", "data", "lula_franka_gen.urdf"
-        ),
+        asset_path=os.path.join(os.path.dirname(__file__), "urdfs", "franka.urdf"),
         force_usd_conversion=True,
         fix_base=True,
         joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
@@ -162,6 +159,12 @@ def test_spawn_mesh_from_triangle_data(sim):
     assert mesh_prim.HasAPI(UsdPhysics.CollisionAPI)
     assert UsdPhysics.MeshCollisionAPI(mesh_prim).GetApproximationAttr().Get() == "convexHull"
     assert list(UsdGeom.Mesh(mesh_prim).GetDisplayColorAttr().Get()[0]) == [1.0, 0.0, 0.0]
+
+
+def test_mesh_converter_requires_an_asset_path():
+    """Report an incomplete mesh config before the converter attempts file access."""
+    with pytest.raises(TypeError, match="asset_path"):
+        sim_utils.MeshConverterCfg().validate()
 
 
 def test_spawn_mesh_from_file(sim, tmp_path):

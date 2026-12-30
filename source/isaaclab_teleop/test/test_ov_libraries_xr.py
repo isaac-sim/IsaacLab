@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import builtins
 import contextlib
 import importlib
 import logging
@@ -946,7 +945,6 @@ def bootstrap_context(xr_module, monkeypatch):
             return SimpleNamespace(acquire_render_lease=lambda: lease)
 
     monkeypatch.setattr(module, "SimulationContext", Context)
-    monkeypatch.delattr(builtins, module._TERMINAL_MODE_SENTINEL, raising=False)
     return module, Context, events
 
 
@@ -965,7 +963,6 @@ def test_failed_start_releases_lease_and_retains_environment_context(xr_module, 
         host.abort()
     assert context.current is not None
     assert events == ["lease-release"]
-    assert not hasattr(builtins, module._TERMINAL_MODE_SENTINEL)
 
 
 @pytest.mark.parametrize("retirement_fails", [False, True])
@@ -976,7 +973,6 @@ def test_capture_worker_retires_post_claim_attachment_failure(
     from isaaccapture.ovxr_session_manager import frame_pump
 
     module, context, events = bootstrap_context
-    monkeypatch.setattr(builtins, module._TERMINAL_MODE_SENTINEL, True, raising=False)
     controller_type = real_lease_type._create_unbound.__globals__["_OvxrLeaseController"]
     renderer = SimpleNamespace(
         _sim=SimpleNamespace(vis_marker_registry=VisMarkerRegistry()),
@@ -1097,7 +1093,7 @@ def test_visual_exclusions_use_the_actual_clone_root_while_binding(xr_module, mo
 
 @pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
 @pytest.mark.parametrize("cleanup_fails", [False, True])
-def test_bootstrap_construction_failure_restores_terminal_mode(bootstrap_context, error_type, cleanup_fails):
+def test_bootstrap_construction_failure_releases_context(bootstrap_context, error_type, cleanup_fails):
     """Failed or interrupted construction restores process state and preserves its cause."""
     module, context, events = bootstrap_context
     error = context.failure = error_type("renderer construction failed")
@@ -1108,7 +1104,6 @@ def test_bootstrap_construction_failure_restores_terminal_mode(bootstrap_context
     assert caught.value is error
     assert events == ["context-close"]
     assert context.current is None
-    assert not hasattr(builtins, module._TERMINAL_MODE_SENTINEL)
     if cleanup_fails:
         assert any("context cleanup failed" in note for note in error.__notes__)
 
@@ -1218,17 +1213,6 @@ def test_prepare_rejects_existing_context_before_global_settings(xr_module, monk
     )
     monkeypatch.setattr(xr_module, "OvxrSessionBootstrap", lambda *_: pytest.fail("allocated second bootstrap"))
     with pytest.raises(RuntimeError, match="must create the SimulationContext"):
-        xr_module.OvLibrariesXrSession.prepare(object(), xr_module.OvLibrariesXrCfg())
-
-
-@pytest.mark.parametrize("terminal_mode", [False, None, 1])
-def test_prepare_rejects_extension_mode_before_global_settings(xr_module, monkeypatch, terminal_mode):
-    monkeypatch.setattr(builtins, "ISAAC_LAUNCHED_FROM_TERMINAL", terminal_mode, raising=False)
-    monkeypatch.setitem(
-        sys.modules, "ovxr", SimpleNamespace(apply_renderer_settings=lambda _: pytest.fail("changed renderer settings"))
-    )
-    monkeypatch.setattr(xr_module, "OvxrSessionBootstrap", lambda *_: pytest.fail("allocated bootstrap"))
-    with pytest.raises(RuntimeError, match="extension mode"):
         xr_module.OvLibrariesXrSession.prepare(object(), xr_module.OvLibrariesXrCfg())
 
 

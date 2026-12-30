@@ -87,7 +87,7 @@ def ensure_console_handlers(level: int, fallback: bool = True) -> None:
     libraries. Redirected output stays plain, and the ``NO_COLOR`` environment variable turns the colors off.
 
     Lowers the root logger to INFO so that Isaac Lab INFO records are created. Pass ``fallback=False`` once
-    another handler prints warnings, such as Kit's log bridge. Safe to call repeatedly.
+    another handler prints warnings. Safe to call repeatedly.
 
     Args:
         level: The requested Python logging level, e.g. from :func:`resolve_python_logging_level`.

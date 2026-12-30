@@ -11,6 +11,8 @@ selects the sensor implementation and describes the firing pattern for the OvRTX
 Each cloned environment gets an ``OmniLidar`` prim by default. At capture time the sensor composes
 its offset with its parent's world pose. OvRTX renders the prims for that sensor as tiles of
 one render product and returns a point cloud with one row of returns per environment.
+The sensor sends the composed pose to the renderer automatically. For direct renderer calls,
+see :ref:`Updating camera and lidar poses <ovrtx-sensor-poses>`.
 
 Configure a scan
 ----------------

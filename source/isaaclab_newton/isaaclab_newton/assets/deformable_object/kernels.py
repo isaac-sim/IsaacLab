@@ -5,114 +5,65 @@
 
 """Warp kernels for Newton deformable object gather/scatter operations."""
 
+from typing import Any
+
 import warp as wp
 
 vec6f = wp.types.vector(length=6, dtype=wp.float32)
 
 
-@wp.kernel
-def gather_particles(
-    src: wp.array(dtype=wp.vec3f),
-    offsets: wp.array(dtype=wp.int32),
-    dst: wp.array2d(dtype=wp.vec3f),
-):
-    """Gather particle data from a flat array into a per-instance 2D array.
+@wp.func
+def particle_env(selection: wp.array(dtype=wp.int32), row: int) -> int:
+    """Map a compact row to its environment."""
+    return selection[row]
 
-    Args:
-        src: Flat source particle array (all instances concatenated). Shape is (total_particles,).
-        offsets: Per-instance start offset into the flat array. Shape is (num_instances,).
-        dst: Output 2D array. Shape is (num_instances, num_particles).
-    """
+
+@wp.func
+def particle_env(selection: wp.array(dtype=wp.bool), row: int) -> int:  # noqa: F811 - Warp overload
+    """Skip unselected rows in a full environment mask."""
+    return row if selection[row] else -1
+
+
+@wp.kernel
+def gather_particles(src: wp.array(dtype=Any), offsets: wp.array(dtype=wp.int32), dst: wp.array2d(dtype=Any)):
+    """Gather a flat particle field into one row per instance."""
     i, j = wp.tid()
     dst[i, j] = src[offsets[i] + j]
 
 
 @wp.kernel
-def scatter_particles_vec3f_index(
-    src: wp.array2d(dtype=wp.vec3f),
-    env_ids: wp.array(dtype=wp.int32),
+def scatter_particles(
+    src: wp.array2d(dtype=Any),
+    selection: wp.array(dtype=Any),
     offsets: wp.array(dtype=wp.int32),
     full_data: bool,
-    dst: wp.array(dtype=wp.vec3f),
+    dst: wp.array(dtype=Any),
 ):
-    """Scatter per-instance particle data into the flat simulation array using indices.
-
-    Args:
-        src: Input 2D array. Shape is (len(env_ids), num_particles) or (num_instances, num_particles).
-        env_ids: Environment indices to scatter to. Shape is (num_selected,).
-        offsets: Per-instance start offset into the flat array. Shape is (num_instances,).
-        full_data: If True, index src with env_ids[i]; otherwise index src with i.
-        dst: Flat destination particle array. Shape is (total_particles,).
-    """
+    """Scatter compact or full rows to flat particle storage, broadcasting single-column material values."""
     i, j = wp.tid()
-    env_id = env_ids[i]
-    if full_data:
-        dst[offsets[env_id] + j] = src[env_id, j]
-    else:
-        dst[offsets[env_id] + j] = src[i, j]
+    env = particle_env(selection, i)
+    if env >= 0:
+        row = env if full_data else i
+        dst[offsets[env] + j] = src[row, wp.min(j, src.shape[1] - 1)]
 
 
 @wp.kernel
-def scatter_particles_vec3f_mask(
-    src: wp.array2d(dtype=wp.vec3f),
-    env_mask: wp.array(dtype=wp.bool),
-    offsets: wp.array(dtype=wp.int32),
-    dst: wp.array(dtype=wp.vec3f),
-):
-    """Scatter per-instance particle data into the flat simulation array using a mask.
-
-    Args:
-        src: Input particle data [m] or [m/s]. Shape is (num_instances, num_particles).
-        env_mask: Environment mask. Shape is (num_instances,).
-        offsets: Per-instance start offset into the flat array. Shape is (num_instances,).
-        dst: Flat destination particle array. Shape is (total_particles,).
-    """
-    i, j = wp.tid()
-    if env_mask[i]:
-        dst[offsets[i] + j] = src[i, j]
-
-
-@wp.kernel
-def scatter_particles_state_vec6f_index(
+def scatter_particle_state(
     src: wp.array2d(dtype=vec6f),
-    env_ids: wp.array(dtype=wp.int32),
+    selection: wp.array(dtype=Any),
     offsets: wp.array(dtype=wp.int32),
     full_data: bool,
     particle_q: wp.array(dtype=wp.vec3f),
     particle_qd: wp.array(dtype=wp.vec3f),
 ):
+    """Scatter packed position and velocity rows to the two Newton state arrays."""
     i, j = wp.tid()
-    env_id = env_ids[i]
-    src_id = env_id if full_data else i
-    state = src[src_id, j]
-    flat_idx = offsets[env_id] + j
-    particle_q[flat_idx] = wp.vec3f(state[0], state[1], state[2])
-    particle_qd[flat_idx] = wp.vec3f(state[3], state[4], state[5])
-
-
-@wp.kernel
-def scatter_particles_state_vec6f_mask(
-    src: wp.array2d(dtype=vec6f),
-    env_mask: wp.array(dtype=wp.bool),
-    offsets: wp.array(dtype=wp.int32),
-    particle_q: wp.array(dtype=wp.vec3f),
-    particle_qd: wp.array(dtype=wp.vec3f),
-):
-    """Scatter per-instance nodal state into the flat simulation arrays using a mask.
-
-    Args:
-        src: Input nodal state data [m, m/s]. Shape is (num_instances, num_particles).
-        env_mask: Environment mask. Shape is (num_instances,).
-        offsets: Per-instance start offset into the flat arrays. Shape is (num_instances,).
-        particle_q: Flat destination particle positions [m]. Shape is (total_particles,).
-        particle_qd: Flat destination particle velocities [m/s]. Shape is (total_particles,).
-    """
-    i, j = wp.tid()
-    if env_mask[i]:
-        state = src[i, j]
-        flat_idx = offsets[i] + j
-        particle_q[flat_idx] = wp.vec3f(state[0], state[1], state[2])
-        particle_qd[flat_idx] = wp.vec3f(state[3], state[4], state[5])
+    env = particle_env(selection, i)
+    if env >= 0:
+        state = src[env if full_data else i, j]
+        particle = offsets[env] + j
+        particle_q[particle] = wp.vec3f(state[0], state[1], state[2])
+        particle_qd[particle] = wp.vec3f(state[3], state[4], state[5])
 
 
 @wp.kernel

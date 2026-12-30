@@ -18,8 +18,8 @@ from isaaclab_mimic.locomanipulation_sdg.occupancy_map_utils import (
     make_translate_transform,
     merge_occupancy_maps,
 )
-from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath
-from isaaclab_mimic.locomanipulation_sdg.scene_utils import HasPose
+from isaaclab_mimic.locomanipulation_sdg.path_utils import ParameterizedPath, plan_path
+from isaaclab_mimic.locomanipulation_sdg.scene_utils import HasPose, HasPose2d
 
 
 def test_navigation_map_geometry():
@@ -99,10 +99,9 @@ def test_map_bounds_cover_fractional_cells() -> None:
 )
 def test_path_distance_matches_point(length, query, expected_point, expected_distance):
     path = ParameterizedPath(torch.tensor([[0.0, 0.0], [length, 0.0], [length, length]]))
-    point, distance, _, _ = path.find_nearest(torch.tensor(query))
+    point = path.lookahead_point(torch.tensor(query), 0.0)
     torch.testing.assert_close(point, torch.tensor(expected_point), atol=1e-12, rtol=1e-6)
-    assert float(distance) == pytest.approx(expected_distance, abs=1e-12)
-    torch.testing.assert_close(path.get_point_by_distance(distance), point, atol=1e-12, rtol=1e-6)
+    torch.testing.assert_close(path.get_point_by_distance(expected_distance), point, atol=1e-12, rtol=1e-6)
     assert float(path.get_path_length()) == pytest.approx(2 * length, abs=1e-12)
 
 
@@ -116,3 +115,37 @@ def test_navigation_heading(shape: tuple[int, ...], monkeypatch: pytest.MonkeyPa
     torch.testing.assert_close(entity.get_pose_2d(), expected)
     heading = entity.get_transform_2d()[..., :2, 0]
     torch.testing.assert_close(heading, torch.tensor([0.0, -1.0]).expand_as(heading))
+
+
+class _NavigationPose(HasPose2d):
+    def __init__(self, x: float, y: float) -> None:
+        self.pose = torch.tensor([[x, y, 0.0]])
+
+    def get_pose_2d(self) -> torch.Tensor:
+        return self.pose
+
+
+def test_path_uses_gap_and_avoids_blocked_corners() -> None:
+    """A wall forces a detour, and closing its gap disconnects the endpoints."""
+    free = np.ones((4, 7), dtype=bool)
+    free[1:, 3] = False
+    grid = OccupancyMap.from_masks(free, ~free, resolution=0.5, origin=(-1.0, -1.0, 0))
+    start, end = _NavigationPose(-0.75, -0.75), _NavigationPose(2.25, -0.75)
+    path = plan_path(start, end, grid)
+    torch.testing.assert_close(path[[0, -1]], torch.tensor([[-0.75, -0.75], [2.25, -0.75]]))
+    # Crossing at the top requires a horizontal segment across both edges of the gap.
+    assert any(a[0] <= 0.25 and b[0] >= 1.25 and a[1] == b[1] == 0.75 for a, b in zip(path, path[1:]))
+    assert plan_path(start, end, grid, clearance=0.5) is None
+    free[0, 3] = False
+    blocked = OccupancyMap.from_masks(free, ~free, resolution=0.5, origin=(-1.0, -1.0, 0))
+    assert plan_path(start, end, blocked) is None
+    assert plan_path(start, _NavigationPose(0.75, -0.75), blocked) is None
+
+
+def test_straight_route_supports_pure_pursuit() -> None:
+    grid = OccupancyMap.make_empty((-1.0, -1.0), (3.0, 1.0), 0.5)
+    start, end = _NavigationPose(-0.75, 0.25), _NavigationPose(2.25, 0.25)
+    path = ParameterizedPath(plan_path(start, end, grid))
+    torch.testing.assert_close(path.lookahead_point(torch.tensor([0.0, 0.5]), 0.6), torch.tensor([0.6, 0.25]))
+    assert plan_path(start, start, grid) is None
+    assert plan_path(start, _NavigationPose(3.0, 0.25), grid) is None

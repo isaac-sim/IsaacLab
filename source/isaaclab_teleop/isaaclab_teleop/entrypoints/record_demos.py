@@ -72,10 +72,7 @@ from ._instruction_display import InstructionDisplay, log_teleop_controls, show_
 from ._ovxr_launch import (
     add_ovxr_presentation_args,
     cuda_index_list,
-    ovxr_renderer_cfg,
-    prepare_ovxr_launch,
-    reject_ovxr_runtime_conflicts,
-    resolve_ovxr_camera_feeds,
+    prepare_teleop_launch,
     validate_ovxr_presentation_args,
 )
 from ._ovxr_presentation import OvxrPresentation, admit_reset_publication, update_idle_presentation
@@ -85,7 +82,6 @@ from ._ovxr_runtime import (
     close_teleop_resources,
     hold_teleop_frame,
     pace_ovxr_control_loop,
-    requires_hard_sim_reset,
     warn_rejected_teleop_frame,
 )
 
@@ -230,11 +226,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args_cli.task is None:
         parser.error("--task is required")
 
-    # Enable external camera rendering by default (``--disable_external_cameras`` turns it off). The
-    # ``--enable_cameras`` CLI flag was removed in Isaac Lab 3.0 (see #6656), so pass the intent to
-    # the launcher.
-    # Everywhere else we read ``args_cli.disable_external_cameras`` directly.
-    args_cli.enable_cameras = not args_cli.disable_external_cameras
     if args_cli.ovxr_step_hz is not None:
         if not math.isfinite(args_cli.ovxr_step_hz) or args_cli.ovxr_step_hz < 0.0:
             parser.error("--ovxr_step_hz must be finite and non-negative; 0 disables active-control pacing")
@@ -356,6 +347,9 @@ def create_environment_config(
         logger.error(f"Failed to parse environment configuration: {e}")
         exit(1)
 
+    if getattr(env_cfg, "recording_task", None):
+        raise ValueError(f"{args_cli.task} is for generation only. Record and annotate on {env_cfg.recording_task}.")
+
     teleop_cfg = select_teleop_cfg(
         env_cfg,
         args_cli.teleop_device,
@@ -374,32 +368,15 @@ def create_environment_config(
     elif args_cli.using_ovxr:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
 
-    from isaaclab.app import validate_launch
-
     selected_cameras = ()
-    if args_cli.using_ovxr:
-        if args_cli.ovxr_camera_feed is not None:
-            # Resolve the panels before launch preparation removes the other cameras, so that an
-            # invalid selection or task layout fails before launch.
-            selected_cameras = resolve_ovxr_camera_feeds(
-                env_cfg, args_cli, ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus)
-            )
-        # The launch applies --device to the simulation config later, so pass the requested device here.
-        env_cfg = prepare_ovxr_launch(
+    if isinstance(teleop_cfg, IsaacTeleopCfg) and (args_cli.using_ovxr or teleop_cfg.prepare_environment is not None):
+        selected_cameras = prepare_teleop_launch(
             env_cfg,
-            env_cfg.scene.num_envs,
-            keep=tuple(args_cli.ovxr_camera_feed or ()),
+            args_cli,
+            ovxr=args_cli.using_ovxr,
             recording_device=None if args_cli.disable_external_cameras else args_cli.device or env_cfg.sim.device,
             active_cuda_gpus=args_cli.ovrtx_active_cuda_gpus,
         )
-
-    if isinstance(teleop_cfg, IsaacTeleopCfg):
-        if args_cli.using_ovxr or teleop_cfg.prepare_environment is not None:
-            # Resolve automatic backend choices that the preparation hook depends on.
-            configs, kit_sources = validate_launch(env_cfg, vars(args_cli).copy())
-            if args_cli.using_ovxr:
-                reject_ovxr_runtime_conflicts(configs, kit_sources)
-        # Preparation may select the task's action policy, which the recording loop applies.
         if teleop_cfg.prepare_environment is not None:
             teleop_cfg.prepare_environment(env_cfg)
 
@@ -478,15 +455,13 @@ def process_success_condition(env: gym.Env, success_term: object | None, success
     return success_step_count, False
 
 
-def _reset_sim_buffer(env: gym.Env) -> bool:
+def _reset_sim_buffer() -> bool:
     """Return whether to rebuild the simulator before a recording attempt.
 
-    With ``--ovxr`` this follows the replay agent: kitless physics keeps its solver and the stage
+    With ``--ovxr`` this follows the replay agent: physics backends keep their solver and the stage
     leased to the XR render worker.
     """
-    return args_cli.reset_sim_buffer_each_episode and (
-        not args_cli.using_ovxr or requires_hard_sim_reset(env.scene.physics_backend)
-    )
+    return args_cli.reset_sim_buffer_each_episode and not args_cli.using_ovxr
 
 
 def handle_reset(
@@ -518,7 +493,7 @@ def handle_reset(
         Reset success step count (0).
     """
     print("Resetting environment...")
-    if _reset_sim_buffer(env):
+    if _reset_sim_buffer():
         env.sim.reset()
     env.recorder_manager.reset()
     env.reset()
@@ -692,7 +667,7 @@ def run_simulation_loop(  # noqa: C901
         nonlocal running_recording_instance, label_text, skipped_tracking_frames
 
         # Reset before starting
-        if _reset_sim_buffer(env):
+        if _reset_sim_buffer():
             env.sim.reset()
         env.reset()
         teleop_interface.reset()
@@ -949,11 +924,9 @@ def _record_ovxr_demos(
             args_cli,
             application_name=f"isaaclab-ovxr-record-{args_cli.task}",
             camera_feeds=selected_cameras,
-            # Selected panels already carry this configuration from launch resolution.
-            renderer_cfg=None if selected_cameras else ovxr_renderer_cfg(args_cli.ovrtx_active_cuda_gpus),
         )
         try:
-            env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+            env = gym.make(args_cli.task, cfg=env_cfg, sim=presentation.session.simulation_context).unwrapped
         except Exception:
             # Cleanup below keeps this error; the command must not report success.
             logger.exception("Failed to create environment")

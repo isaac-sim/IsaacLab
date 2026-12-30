@@ -1,0 +1,343 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Builds and validates the base training image
+# (docker/Dockerfile.base). This is an install/build test of the shipped
+# container artifact: broader library coverage remains in the build.yaml test
+# matrix. Fresh native and wheel installs can be checked with tools/run_install_ci.py.
+
+name: Base Docker Image
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  PARENT_IMAGE: nvcr.io/nvidia/base/ubuntu
+  PARENT_TAG: "24.04"
+
+jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      run_base_tests: ${{ steps.detect.outputs.should_run }}
+    steps:
+    # The build job skips via `if:` rather than a workflow-level `paths:` filter,
+    # so a required check is always created. Checked out in full (not sparse like
+    # arm-ci) because the steps below need the working tree.
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+    - id: detect
+      uses: ./.github/actions/detect-changes
+      with:
+        triggered-jobs-push: base image build and validation
+        triggered-jobs-pr: base image build and validation
+        patterns: |
+          ^\.dockerignore$ :: Docker build context definition
+          ^docker/Dockerfile\.base$ :: Base image definition
+          ^docker/\.env\.base$ :: Base Compose environment
+          ^docker/container\.py$ :: Container CLI
+          ^docker/docker-compose\.yaml$ :: Base Compose definition
+          ^docker/test/test_container_cli\.py$ :: Container CLI tests
+          ^docker/test/test_container_profiles\.py$ :: Base profile tests
+          ^docker/test/test_dockerfile_nonroot\.py$ :: Dockerfile contract tests
+          ^docker/test/test_security_dependencies\.py$ :: Container dependency tests
+          ^docker/test/requirements\.txt$ :: Locked container test dependencies
+          ^docker/utils/container_interface\.py$ :: Container profile implementation
+          ^docker/utils/volume_mounts\.py$ :: Container volume helper
+          ^isaaclab\.sh$ :: Install CLI wrapper
+          ^tools/check_licenses\.py$ :: Dependency license policy evaluator
+          ^pyproject\.toml$ :: Root dependency manifest
+          ^uv\.lock$ :: Locked dependency graph
+          ^source/[^/]+/pyproject\.toml$ :: Package manifests
+          ^source/isaaclab/isaaclab/cli/ :: Install CLI implementation
+          ^source/isaaclab/isaaclab/test/fixtures/ :: Isolated asset fixture implementation
+          ^source/isaaclab_(physx|newton|ov)/isaaclab_.*/test/fixtures/ :: Backend fixture implementation
+          ^source/isaaclab/test/benchmark/test_asset_suite_runtime_semantics\.py$ :: Base pytest subset
+          ^source/isaaclab/(isaaclab/sim/converters/|test/sim/test_(urdf|mjcf)_converter\.py$) :: Standalone URDF and MJCF converters
+          ^source/isaaclab/isaaclab/__init__\.py$ :: USD schema exposure before the schema registry is built
+          ^source/isaaclab/test/sim/test_spawn_from_files\.py$ :: URDF spawn after other prims
+          ^tools/wheel_builder/uv-overrides\.txt$ :: Importer dependency overrides
+          ^\.github/workflows/base-docker\.yml$ :: This workflow file
+          ^\.github/actions/detect-changes/ :: Change-detection action
+          ^\.github/actions/_lib/compute-deps-hash/ :: Dependency-cache identity
+          ^\.github/actions/docker-build/ :: Docker build action
+          ^\.github/actions/ecr-build-push-pull/ :: ECR build-cache action
+          ^\.github/actions/validate-base-image/ :: Base image validation action
+          ^tools/(check_bundled_dependencies\.py|bundled_dependencies\.(toml|txt))$ :: Native dependency inspection
+          ^\.github/workflows/license-exceptions\.json$ :: Container license policy exceptions
+
+    - name: Set up uv
+      if: steps.detect.outputs.should_run == 'true'
+      uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: true
+
+    - name: Validate base container profile
+      if: steps.detect.outputs.should_run == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        contract_env="$(mktemp -d "${RUNNER_TEMP}/isaaclab-contract.XXXXXX")"
+        uv venv --python 3.12 "${contract_env}"
+        uv pip sync --require-hashes --only-binary :all: \
+          --python "${contract_env}/bin/python" docker/test/requirements.txt
+        uv pip check --python "${contract_env}/bin/python"
+        "${contract_env}/bin/python" -m pytest -q \
+          docker/test/test_container_cli.py \
+          docker/test/test_container_profiles.py \
+          docker/test/test_dockerfile_nonroot.py \
+          docker/test/test_security_dependencies.py
+        (
+          cd docker
+          docker compose \
+            --file docker-compose.yaml \
+            --profile base \
+            --env-file .env.base \
+            config --quiet
+        )
+
+  validate-base:
+    name: Validate Base Docker Image
+    outputs:
+      image_tag: ${{ steps.tag.outputs.image_tag }}
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 120
+    needs: [changes]
+    if: needs.changes.outputs.run_base_tests == 'true'
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        lfs: true
+
+    # Mirrors the per-commit tag scheme of build.yaml's config job so the
+    # ECR tags stay in the same family as the other CI images.
+    - name: Compute image tag
+      id: tag
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REF_NAME: ${{ github.ref_name }}
+        SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        if [ "$EVENT_NAME" = "pull_request" ]; then
+          ref_component="pr-${PR_NUMBER}"
+        else
+          ref_component="$REF_NAME"
+        fi
+        # Sanitize the ref name for use as a Docker tag suffix.
+        sanitized_ref=$(echo "$ref_component" | sed 's/[^a-zA-Z0-9._-]/-/g')
+        echo "image_tag=isaac-lab-ci:${sanitized_ref}-${SHA}-validate" >> "$GITHUB_OUTPUT"
+        echo "CI image tag: isaac-lab-ci:${sanitized_ref}-${SHA}-validate"
+
+    # Same ECR cache as build.yaml. The isaacsim-* inputs name this image's nvcr.io/nvidia/base/ubuntu:24.04 base:
+    # docker-build passes them joined as BASE_IMAGE_ARG, and their digest feeds the deps hash.
+    - name: Build and push to ECR
+      uses: ./.github/actions/ecr-build-push-pull
+      with:
+        image-tag: ${{ steps.tag.outputs.image_tag }}
+        isaacsim-base-image: ${{ env.PARENT_IMAGE }}
+        isaacsim-version: ${{ env.PARENT_TAG }}
+        dockerfile-path: docker/Dockerfile.base
+        cache-tag: cache-base-ubuntu
+        # Validation below docker-runs the image in this same job, and the
+        # ECR login only exists while the action runs, so the action itself
+        # must pull on a deps-cache hit.
+        pull-on-deps-hit: "true"
+
+    # Every action path (full build --load, exact-tag pull, deps-hit pull)
+    # leaves the image local; fail fast with a clear message if not, instead
+    # of letting docker run attempt a docker.io pull of the CI-only tag.
+    - name: Ensure image is available locally
+      shell: bash
+      run: |
+        set -euo pipefail
+        IMAGE_TAG="${{ steps.tag.outputs.image_tag }}"
+        if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
+          echo "::error::Image ${IMAGE_TAG} is not available locally after the build action."
+          exit 1
+        fi
+
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      with:
+        enable-cache: false
+
+    # Reject FFmpeg/libav payloads in any layer of the image this PR builds. Package-license
+    # metadata cannot see statically linked or vendored libav (e.g. wheels that bundle it), so
+    # inspect the files themselves. The base is plain ubuntu:24.04, so every layer is ours and
+    # no baseline is needed. The scanner reads `docker image save` output and runs no image code.
+    # Other workflows publish this image to the same dependency cache without scanning it.
+    - name: Check image for bundled FFmpeg/libav
+      shell: bash
+      env:
+        IMAGE_TAG: ${{ steps.tag.outputs.image_tag }}
+      run: |
+        set -euo pipefail
+        uv run --no-project --python 3.12 --with-requirements tools/bundled_dependencies.txt \
+          tools/check_bundled_dependencies.py \
+          --image "${IMAGE_TAG}" \
+          --output "${RUNNER_TEMP}/ffmpeg-scan-report.json"
+
+    - name: Upload FFmpeg scan report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: base-ffmpeg-scan-report
+        path: ${{ runner.temp }}/ffmpeg-scan-report.json
+        if-no-files-found: ignore
+        retention-days: 14
+
+    # A deps-cached image contains the dependency graph but not necessarily this
+    # PR's source. Read-only mounts make validation exercise the current checkout
+    # while keeping the cached runtime layer intact.
+    - name: Validate base image
+      uses: ./.github/actions/validate-base-image
+      with:
+        image-tag: ${{ steps.tag.outputs.image_tag }}
+
+    # Keep the self-hosted runner's disk lean: drop the local tags after the
+    # run; the layers stay cached in ECR for the next build.
+    - name: Remove local image
+      if: always()
+      shell: bash
+      run: |
+        docker image rm -f "${{ steps.tag.outputs.image_tag }}" || true
+        if [ -n "${ECR_IMAGE:-}" ]; then
+          docker image rm -f "${ECR_IMAGE}" || true
+        fi
+
+  license-check-base:
+    # Keep the check name: it replaces the job that scanned the Isaac Sim based image.
+    name: Docker Dependency Licenses Check
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 30
+    # Wait for the build so this job pulls the image instead of building it a second time.
+    needs: [changes, validate-base]
+    if: needs.changes.outputs.run_base_tests == 'true'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 1
+        lfs: true
+
+    # Same image and ECR cache as validate-base; on a dependency-cache hit this only pulls it.
+    - name: Build or fetch Isaac Lab image
+      uses: ./.github/actions/ecr-build-push-pull
+      with:
+        image-tag: ${{ needs.validate-base.outputs.image_tag }}
+        isaacsim-base-image: ${{ env.PARENT_IMAGE }}
+        isaacsim-version: ${{ env.PARENT_TAG }}
+        dockerfile-path: docker/Dockerfile.base
+        cache-tag: cache-base-ubuntu
+        pull-on-deps-hit: "true"
+
+    - name: Log in to NGC for the base image
+      uses: ./.github/actions/_lib/setup-docker-config
+      with:
+        base-image-ref: ${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}
+
+    - name: Pull base image
+      shell: bash
+      run: docker pull "${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}"
+
+    # setup-trivy downloads through get.trivy.dev, which these runners cannot resolve.
+    - name: Install Trivy from GitHub release
+      shell: bash
+      run: |
+        set -euo pipefail
+        trivy_dir="$(mktemp -d "${RUNNER_TEMP}/trivy.XXXXXX")"
+        archive="${trivy_dir}/trivy.tar.gz"
+        curl --fail --show-error --location --retry 3 --connect-timeout 30 --max-time 180 \
+          https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-64bit.tar.gz \
+          --output "$archive"
+        echo "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9  $archive" | sha256sum --check
+        tar -xzf "$archive" -C "$trivy_dir" trivy
+        "${trivy_dir}/trivy" --version
+        echo "$trivy_dir" >> "$GITHUB_PATH"
+
+    - name: Scan base image dependency licenses
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+      env:
+        TRIVY_PKG_TYPES: os,library
+        TRIVY_SKIP_VERSION_CHECK: true
+      with:
+        skip-setup-trivy: true
+        scan-type: image
+        image-ref: ${{ env.PARENT_IMAGE }}:${{ env.PARENT_TAG }}
+        scanners: license
+        format: json
+        output: trivy-base-licenses.json
+        exit-code: '0'
+        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+        timeout: 30m
+
+    - name: Scan Isaac Lab dependency licenses
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+      env:
+        TRIVY_PKG_TYPES: os,library
+        TRIVY_SKIP_VERSION_CHECK: true
+      with:
+        skip-setup-trivy: true
+        scan-type: image
+        image-ref: ${{ needs.validate-base.outputs.image_tag }}
+        scanners: license
+        format: json
+        output: trivy-isaaclab-licenses.json
+        exit-code: '0'
+        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+        timeout: 30m
+
+    - name: Check licenses against policy and exceptions
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        python3 tools/check_licenses.py trivy-isaaclab-licenses.json --base trivy-base-licenses.json \
+          | tee docker-license-summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload license reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: docker-license-reports
+        path: |
+          trivy-base-licenses.json
+          trivy-isaaclab-licenses.json
+          docker-license-summary.md
+        if-no-files-found: warn
+        retention-days: 14
+
+    - name: Clean up Docker resources
+      if: always()
+      shell: bash
+      run: |
+        image_tag="${{ needs.validate-base.outputs.image_tag }}"
+        docker image rm -f "$image_tag" >/dev/null 2>&1 || true
+        if [ -n "${ECR_IMAGE:-}" ] && [ "$ECR_IMAGE" != "$image_tag" ]; then
+          docker image rm -f "$ECR_IMAGE" >/dev/null 2>&1 || true
+        fi
+
+        if [ -n "${DOCKER_CONFIG:-}" ] && [ -d "${DOCKER_CONFIG}" ]; then
+          rm -rf "${DOCKER_CONFIG}"
+        else
+          echo "::warning::Temporary DOCKER_CONFIG directory was not available for cleanup"
+        fi
