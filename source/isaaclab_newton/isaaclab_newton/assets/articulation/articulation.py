@@ -3231,6 +3231,7 @@ class Articulation(BaseArticulation):
 
         # container for data access
         self._data = ArticulationData(self.root_view, self.device, backend_manager=self._backend_manager)
+        shared_kernels.bind_body_acceleration(self)
         self._backend_manager.register_solver_init_callback(self._data._bind_solver, owner=self)
 
         # create buffers

@@ -87,32 +87,6 @@ def _make_flag_worlds_and_articulations(num_articulations: int, masked: bool) ->
     return flag_worlds_and_articulations
 
 
-@cache
-def _make_restart_body_velocity_history() -> wp.Kernel:
-    """Restart finite differences for links updated by FK.
-
-    Both velocity buffers hold world-frame COM linear and angular velocities [m/s, rad/s] in model order.
-    """
-
-    @wp.kernel(enable_backward=False, module="unique")
-    def restart_body_velocity_history(
-        mask: wp.array(dtype=wp.bool),
-        joint_articulation: wp.array(dtype=wp.int32),
-        end: wp.array(dtype=wp.int32),
-        child: wp.array(dtype=wp.int32),
-        velocity: wp.array(dtype=wp.spatial_vectorf),
-        previous: wp.array(dtype=wp.spatial_vectorf),
-    ):
-        joint = wp.tid()
-        articulation = joint_articulation[joint]
-        # Only tree joints own a child velocity. Loop-closing joints follow the tree.
-        if articulation >= 0 and mask[articulation] and joint < end[articulation]:
-            body = child[joint]
-            previous[body] = velocity[body]
-
-    return restart_body_velocity_history
-
-
 @wp.kernel(enable_backward=False)
 def _flag_worlds(env_mask: wp.array(dtype=wp.bool), consume_mask: bool, world_mask: wp.array(dtype=wp.bool)):
     """Flag reset work for the masked worlds without requesting FK; optionally consume the env mask."""
@@ -464,7 +438,6 @@ class NewtonBackend:
         """Warp determinism mode of the solver and collision pipeline."""
         self.state_1: State = self.model.state()
         """Next state written by the solver."""
-        self._velocity_history: State | None = None
         self.control = self.model.control()
         """Joint targets and applied forces read by the solver."""
         self.solver: SolverBase | None = None
@@ -506,6 +479,8 @@ class NewtonBackend:
         """Whether the environment's actions and asset writes run as pre-actuator callbacks of every physics step."""
         self.lab_actuators_active = False
         """Whether any articulation requires Lab actuator computation outside each backend step."""
+        self.post_fk_callbacks: list[OwnedCallback] = []
+        """Run after authored state has been resolved and before the FK mask is cleared."""
         self.pre_actuator_callbacks: list[Callable[[], None]] = []
         """Run before the Newton actuators of every physics step."""
         self.post_actuator_callbacks: list[Callable[[], None]] = []
@@ -539,7 +514,7 @@ class NewtonBackend:
 
     def close(self) -> None:
         """Report pending monitor samples, then drop native handles after consumers release their bindings."""
-        self.model = self.state_0 = self.state_1 = self._velocity_history = self.control = None
+        self.model = self.state_0 = self.state_1 = self.control = None
         self.particle_ranges, self.deformable_ranges, self.geometry_offsets = {}, {}, {}
         self.bvh_refit = TimestampedBuffer()
         self.optix_refit = TimestampedBuffer()
@@ -554,6 +529,7 @@ class NewtonBackend:
             self.post_solver_substep_callbacks = []
             self.graphs = {}
             self.contact_sensors, self.imu_sensors = {}, []
+            self.post_fk_callbacks.clear()
             self.pre_actuator_callbacks, self.post_actuator_callbacks = [], []
             self.state_force_callbacks, self.post_step_callbacks, self.solver_init_callbacks = [], [], []
             self.world_mask = self.fk_mask = self._non_finite_worlds = None
@@ -675,18 +651,6 @@ class NewtonBackend:
             device=self.device,
         )
 
-    @property
-    def velocity_history(self) -> State:
-        """Store only body_qd so each asset can use the same Newton view as for live velocities.
-
-        The solver may step in place or swap buffers within one asset update. Neither solver state
-        reliably holds the previous sample. Masked FK restarts the sample for authored links.
-        """
-        if self._velocity_history is None:
-            self._velocity_history = State()
-            self._velocity_history.body_qd = wp.clone(self.state_0.body_qd)
-        return self._velocity_history
-
     def forward(self) -> None:
         """Reset solver internals and evaluate FK for the flagged worlds and articulations, then clear the flags."""
         self.notify_model_changes()
@@ -697,21 +661,8 @@ class NewtonBackend:
             raise RuntimeError("Newton state was authored before the solver was initialized (init_solver).")
         ops.reset(state, self.world_mask)
         ops.eval_fk(state, self.world_mask, self.fk_mask)
-        if self._velocity_history is not None:
-            model = self.model
-            wp.launch(
-                _make_restart_body_velocity_history(),
-                dim=model.joint_count,
-                inputs=[
-                    self.fk_mask,
-                    model.joint_articulation,
-                    model.articulation_end,
-                    model.joint_child,
-                    state.body_qd,
-                ],
-                outputs=[self._velocity_history.body_qd],
-                device=self.device,
-            )
+        for callback in self.post_fk_callbacks:
+            callback()
         self.fk_mask.zero_()
         self.world_mask.zero_()
         self.kinematics_dirty = False

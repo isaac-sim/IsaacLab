@@ -545,6 +545,8 @@ class NewtonManager(PhysicsManager):
         ended_sensors = [sensor for ref, sensor in self._imu_sensors if ends(ref)]
         self._imu_sensors = [(ref, sensor) for ref, sensor in self._imu_sensors if not ends(ref)]
         backend.imu_sensors[:] = [sensor for sensor in backend.imu_sensors if sensor not in ended_sensors]
+        # Forward runs outside the captured solver step.
+        backend.post_fk_callbacks[:] = [hook for hook in backend.post_fk_callbacks if not ends(hook.owner_ref)]
         graph_changed = bool(ended_sensors)
         for hooks in (
             backend.solver_init_callbacks,
@@ -613,6 +615,10 @@ class NewtonManager(PhysicsManager):
         """Remove a pending one-shot solver initialization hook, if still registered."""
         if self.backend is not None:
             self._unhook(self.backend.solver_init_callbacks, callback)
+
+    def register_post_fk_callback(self, callback: Callable[[], None], *, owner: object) -> None:
+        """Observe resolved state writes while the backend's FK mask still selects the affected articulations."""
+        self.backend.post_fk_callbacks.append(self._hook(callback, owner))
 
     def register_pre_actuator_callback(self, callback: Callable[[], None], *, owner: object | None = None) -> None:
         """Append a hook invoked before the Newton actuators of every physics step.

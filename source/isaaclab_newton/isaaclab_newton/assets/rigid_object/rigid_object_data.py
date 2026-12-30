@@ -890,15 +890,14 @@ class RigidObjectData(BaseRigidObjectData):
                 "Setting root com velocity to zeros."
             )
             self._sim_bind_root_com_vel_w = wp.zeros((num_instances,), dtype=wp.spatial_vectorf, device=device)
-            self._sim_bind_body_com_vel_w = wp.zeros((num_instances,), dtype=wp.spatial_vectorf, device=device)
+            self._sim_bind_body_com_vel_w = self._sim_bind_root_com_vel_w.reshape(body_shape)
         # -- default root pose and velocity
         self._default_root_pose = wp.zeros((num_instances,), dtype=wp.transformf, device=device)
         self._default_root_vel = wp.zeros((num_instances,), dtype=wp.spatial_vectorf, device=device)
         self._default_root_state = None  # lazily allocated by deprecated default_root_state property
 
         # Initialize history for finite differencing
-        history = self._backend_manager.backend.velocity_history
-        self._previous_body_com_vel = self._root_view.get_link_velocities(history)[:, 0]
+        self._previous_body_com_vel = wp.clone(self._sim_bind_body_com_vel_w)
 
         # Initialize the lazy buffers.
         # -- link frame w.r.t. world frame

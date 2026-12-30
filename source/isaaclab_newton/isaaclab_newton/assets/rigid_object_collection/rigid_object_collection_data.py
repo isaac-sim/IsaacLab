@@ -754,8 +754,7 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         self._body_com_ang_vel_b = TimestampedBuffer(wp.empty(body_shape, dtype=wp.vec3f, device=device))
 
         # -- Initialize history for finite differencing
-        history = self._backend_manager.backend.velocity_history
-        self._previous_body_com_vel = self._root_view.get_link_velocities(history)[:, :, 0]
+        self._previous_body_com_vel = wp.clone(self._sim_bind_body_com_vel_w)
 
         # Bind public arrays once for this model generation.
         self._body_link_pose_w_ta = ProxyArray(self._sim_bind_body_link_pose_w)

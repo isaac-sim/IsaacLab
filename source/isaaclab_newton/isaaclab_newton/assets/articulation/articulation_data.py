@@ -1751,8 +1751,7 @@ class ArticulationData(BaseArticulationData):
             )
         else:
             self._previous_joint_vel = wp.zeros((num_instances, 0), dtype=wp.float32, device=device)
-        history = self._backend_manager.backend.velocity_history
-        self._previous_body_com_vel = self._root_view.get_link_velocities(history)[:, 0]
+        self._previous_body_com_vel = wp.clone(self._sim_bind_body_com_vel_w)
 
         # staging buffers to write all tendon params to sim at once
         if self._num_fixed_tendons > 0:

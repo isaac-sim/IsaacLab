@@ -1007,6 +1007,40 @@ def make_dummy_body_com_pose_b(
     body_com_pose_b[i, j] = wp.transformf(body_com_pos_b[i, j], wp.quatf(0.0, 0.0, 0.0, 1.0))
 
 
+@cache
+def _make_restart_body_velocity(per_body: bool) -> wp.Kernel:
+    """Collections select one articulation per body. Robots share one articulation across links."""
+
+    @wp.kernel(module="unique", enable_backward=False)
+    def restart(
+        mask: wp.array(dtype=wp.bool),
+        articulation_ids: wp.array2d(dtype=wp.int32),
+        velocity: wp.array2d(dtype=wp.spatial_vectorf),
+        previous: wp.array2d(dtype=wp.spatial_vectorf),
+    ):
+        env, body = wp.tid()
+        if mask[articulation_ids[env, body if wp.static(per_body) else 0]]:
+            previous[env, body] = velocity[env, body]
+
+    return restart
+
+
+def bind_body_acceleration(asset: Articulation | RigidObject | RigidObjectCollection) -> None:
+    """Restart the asset's finite difference at the written world COM velocity [m/s, rad/s] after FK."""
+    manager = asset._backend_manager
+    ids = asset.root_view.articulation_ids
+    velocity = asset.data._sim_bind_body_com_vel_w
+    command = wp.launch(
+        _make_restart_body_velocity(ids.shape[1] > 1),
+        dim=velocity.shape,
+        inputs=[manager.backend.fk_mask, ids, velocity],
+        outputs=[asset.data._previous_body_com_vel],
+        device=asset.device,
+        record_cmd=True,
+    )
+    manager.register_post_fk_callback(command.launch, owner=asset)
+
+
 @wp.kernel
 def derive_body_acceleration_from_body_com_velocities(
     body_com_vel: wp.array2d(dtype=wp.spatial_vectorf),

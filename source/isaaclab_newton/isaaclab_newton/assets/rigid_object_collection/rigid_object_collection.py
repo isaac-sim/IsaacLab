@@ -1224,6 +1224,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
         self._data = RigidObjectCollectionData(
             self._root_view, self.num_bodies, self.device, backend_manager=self._backend_manager
         )
+        shared_kernels.bind_body_acceleration(self)
 
         # create buffers
         self._create_buffers()
