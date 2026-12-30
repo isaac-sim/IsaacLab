@@ -1730,9 +1730,10 @@ def create_rotation_matrix_from_view(
 
     # get rotation matrix in opengl format (-Z forward, +Y up)
     z_axis = -torch.nn.functional.normalize(forward, eps=1e-5)
-    x_axis = torch.nn.functional.normalize(torch.cross(up_axis_vec, z_axis, dim=1), eps=1e-5)
+    right = torch.cross(up_axis_vec, z_axis, dim=1)
+    x_axis = torch.nn.functional.normalize(right, eps=1e-5)
     y_axis = torch.nn.functional.normalize(torch.cross(z_axis, x_axis, dim=1), eps=1e-5)
-    is_close = (x_axis.abs() <= 5e-3).all(dim=1, keepdim=True)
+    is_close = torch.linalg.norm(right, dim=1, keepdim=True) < 1e-5
     if is_close.any():
         # alt-up substitution when up_axis_vec is parallel to z_axis; both x and y must be recomputed.
         # World X is non-parallel to z whenever the symptom fires for the supported up_axis values.
