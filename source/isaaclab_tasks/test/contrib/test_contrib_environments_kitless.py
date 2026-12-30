@@ -9,13 +9,29 @@ from pathlib import Path
 
 import gymnasium as gym
 import pytest
+import torch
+
+from isaaclab.utils.math import euler_xyz_from_quat
 
 import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.nist as nist
+from isaaclab_tasks.contrib.factory import factory_utils
 from isaaclab_tasks.testing import run_environments
 
 # Local imports should be imported last
 from contrib_env_test_utils import contrib_environment_params, num_envs  # isort: skip
+
+
+@pytest.mark.unit
+def test_factory_one_sided_yaw_preserves_policy_action():
+    """Each substep must read the original command, including both endpoints of the yaw range."""
+    action = torch.zeros(3, 3)
+    yaw = torch.tensor([-1.0, 0.0, 1.0])
+    action[:, 2] = yaw
+    upright = torch.tensor([[1.0, 0.0, 0.0, 0.0]]).expand(3, -1)
+    target = factory_utils.fingertip_target_quat(upright, action, torch.full_like(action, 0.1), unidirectional_rot=True)
+    torch.testing.assert_close(euler_xyz_from_quat(target)[2], torch.tensor([0.0, -0.05, -0.1]))
+    torch.testing.assert_close(action[:, 2], yaw)
 
 
 def test_nist_registration():

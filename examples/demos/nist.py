@@ -5,8 +5,8 @@
 
 """Run a ten-part NIST assembly policy.
 
-    uv run --extra ovrtx isaaclab demo nist
-    uv run isaaclab demo nist --physics newton_steel --visualizer none --num_envs 4096
+    uv run --extra ovrtx isaaclab demo nist --viz newton
+    uv run isaaclab demo nist --physics newton_steel --num_envs 4096
 
 The pretrained TorchScript policy is downloaded automatically.
 The exported policy includes normalization and takes robot history [N, 195] and
@@ -20,7 +20,7 @@ Use --num_envs to run independent boards in parallel, each resetting on completi
 Physics remains at 100 Hz and control at 25 Hz.
 All finite colliders use Newton's SDF collision path. MJWarp is the default solver;
 Steel applies robot gravity compensation explicitly and reserves larger contact-constraint buffers.
-Use --visualizer none --max_steps 1 for a headless smoke test.
+Use --max_steps 1 for a headless smoke test.
 """
 
 from __future__ import annotations
@@ -583,23 +583,20 @@ def main() -> None:
     parser.add_argument("--num_envs", type=int, default=1, help="Independent boards simulated in parallel.")
     parser.add_argument("--max_steps", type=int, default=-1, help="Stop after this many steps; negative runs forever.")
     parser.add_argument(
-        "--physics", default="newton_mjwarp", choices=["newton_mjwarp", "newton_steel"], help="Physics backend."
+        "--physics", dest="solver", default="newton_mjwarp", choices=["newton_mjwarp", "newton_steel"], help="Solver."
     )
     add_launcher_args(parser)
-    parser.set_defaults(visualizer=["newton"])
     args = parser.parse_args()
     if args.num_envs < 1:
         parser.error("num_envs must be positive.")
     if args.max_steps == 0 or args.max_steps < -1:
         parser.error("max_steps must be positive or -1.")
     cfg = NistEnvCfg(scene=NistSceneCfg(num_envs=args.num_envs))
-    if args.physics == "newton_steel":
+    if args.solver == "newton_steel":
         cfg.sim.physics.solver_cfg = SteelSolverCfg(articulation_constraint_max=512, free_body_constraint_max=4096)
     cfg.sim.visualizer_cfgs = VisualizerCfg(backend=NewtonGLBackendCfg(initial_renderer="rtx"))
     print("Assets:", ", ".join(part.name for part in cfg.assemblies), flush=True)
-    # Physics is selected above; preserve the demo's tuned solver and collision settings.
-    with launch_simulation(cfg=cfg, launcher_args=vars(args) | {"physics": None}) as physics:
-        cfg.sim.physics = physics
+    with launch_simulation(cfg, args):
         env = ManagerBasedRLEnv(cfg)
         policy = torch.jit.load(
             retrieve_file_path(f"{ISAACLAB_NUCLEUS_DIR}/PretrainedCheckpoints/rsl_rl/demo-alphaNIST.pt"),

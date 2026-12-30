@@ -22,7 +22,6 @@ Compare scene creation and reset times with the same clone count, backend, visua
 
 import argparse
 import contextlib
-from types import SimpleNamespace
 
 from isaaclab_ov.physics import OvPhysxCfg
 
@@ -50,7 +49,7 @@ def main() -> None:
     scene_cfg = InteractiveSceneCfg(num_envs=args_cli.num_clones, env_spacing=args_cli.spacing)
     scene_cfg.light = AssetBaseCfg(prim_path="/World/Light", spawn=sim_utils.DistantLightCfg())
     # Viewers such as newton_rtx need the scene at launch to add their cameras.
-    with launch_simulation(SimpleNamespace(sim=sim_cfg, scene=scene_cfg), args_cli):
+    with launch_simulation((sim_cfg, scene_cfg), args_cli):
         sim = SimulationContext(sim_cfg)
         # Downloads Nucleus/HTTPS inputs and raises for a missing file.
         usd_path = retrieve_file_path(args_cli.input)

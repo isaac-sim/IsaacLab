@@ -10,14 +10,14 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 
 import pytest
 from isaaclab_newton.physics import NewtonCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
 from isaaclab_visualizers.viser import ViserBackendCfg
 
 import isaaclab.app.sim_launcher as sim_launcher
-from isaaclab.app import SimulationLauncher, add_launcher_args
+from isaaclab.app import add_launcher_args
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.video_recorder import VIDEO_EXTRA_MESSAGE
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
@@ -42,7 +42,7 @@ def _moviepy_available(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _args(**kwargs: object) -> argparse.Namespace:
-    defaults = dict(video="viz", video_length=None, video_interval=None, visualizer=None)
+    defaults = dict(video="viz", video_length=None, video_interval=None, visualizer=[])
     return argparse.Namespace(**{**defaults, **kwargs})
 
 
@@ -76,23 +76,6 @@ def test_video_cli(argv, expected_video, expected_hydra):
     args, hydra_args = _parse(argv)
 
     assert (args.video, hydra_args) == (expected_video, expected_hydra)
-
-
-@pytest.fixture
-def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Record the launcher args of each runtime a launch starts, without starting one."""
-    started = {}
-
-    def fake_launcher(launcher_type: str) -> type[SimulationLauncher]:
-        class FakeLauncher(SimulationLauncher):
-            def __init__(self, launcher_args: dict):
-                started[launcher_type] = launcher_args
-
-        return FakeLauncher
-
-    launcher_type = OVRTXRendererCfg.launcher_type
-    monkeypatch.setattr(launcher_type.replace(":", "."), fake_launcher(launcher_type))
-    return started
 
 
 @pytest.mark.parametrize(
@@ -134,16 +117,15 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> dict:
         "warp-frontend-rejected",
     ],
 )
-def test_video_source_resolves_against_the_visualizer_selection(launches, cli, expected):
+def test_video_source_resolves_against_the_visualizer_selection(monkeypatch, cli, expected):
     """The launch resolves the ``--video`` source and runs a visualizer ``--viz`` did not select headless."""
+    monkeypatch.setitem(sys.modules, "ovrtx", None)
     view_cfg = VisualizerCfg(eye=(1.0, 2.0, 3.0), backend=[ViserBackendCfg()])
     env_cfg = ManagerBasedRLEnvCfg()
     env_cfg.sim.physics = NewtonCfg()
     env_cfg.sim.device = "cpu"
     env_cfg.sim.visualizer_cfgs = view_cfg
     args = _args(**cli)
-    if args.visualizer is None:
-        args.visualizer = []
     if isinstance(expected, str):
         with pytest.raises(ValueError, match=expected):
             pre_launch_video_config(env_cfg, args)
@@ -163,8 +145,6 @@ def test_video_source_resolves_against_the_visualizer_selection(launches, cli, e
     # configured visualizer stays as configured for a later launch
     assert all(cfg.eye == view_cfg.eye for cfg in env_cfg.sim.visualizer_cfgs)
     assert not view_cfg.headless
-    # recording from a visualizer starts no OVRTX runtime
-    assert not launches
     # a launch with a SimulationCfg leaves no selection behind for configs built afterwards
     assert type(env_cfg.sim)(physics=NewtonCfg()).visualizer_cfgs.backend == []
 

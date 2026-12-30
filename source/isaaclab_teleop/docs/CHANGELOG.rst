@@ -3,6 +3,19 @@ Changelog
 
 .. towncrier release notes start
 
+7.0.0 (2026-12-29)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* OVXR camera panels declare supported outputs through the shared renderer contract.
+* OVXR declares its renderer before launch, including sessions without camera panels.
+* **Breaking:** ``OvxrRendererCfg.active_cuda_gpus`` now stores an ordered tuple of indices. The CLI accepts the same CSV input.
+* OVXR uses the shared OVRTX engine implementation while retaining its own scene and session lifetime.
+  Rate-limited XR cameras use the common scene export and population path.
+
+
 6.0.0 (2026-12-24)
 ~~~~~~~~~~~~~~~~~~
 

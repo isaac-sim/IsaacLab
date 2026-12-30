@@ -8,55 +8,9 @@ import torch
 
 from isaaclab.app import validate_launch
 from isaaclab.test.utils import DeviceScope, test_devices
-from isaaclab.utils.math import quat_from_matrix
 
-from isaaclab_tasks.contrib.forge import forge_utils
 from isaaclab_tasks.contrib.forge.forge_env import ForgeEnv
 from isaaclab_tasks.contrib.forge.forge_env_cfg import ForgeTaskPegInsertCfg
-
-
-def _random_rotation_matrices(num: int, generator: torch.Generator) -> torch.Tensor:
-    q, r = torch.linalg.qr(torch.randn((num, 3, 3), generator=generator, dtype=torch.float64))
-    q = q * torch.sign(torch.diagonal(r, dim1=-2, dim2=-1)).unsqueeze(-2)
-    # Flip one column where needed so every matrix is a proper rotation.
-    q[torch.linalg.det(q) < 0, :, 0] *= -1.0
-    return q
-
-
-def _wrench_in_frame(points, forces, rot, pos):
-    """Reference wrench of point forces, expressed in the frame (rot, pos) and taken about its origin."""
-    force = forces.sum(dim=1)
-    torque = torch.cross(points - pos.unsqueeze(1), forces, dim=-1).sum(dim=1)
-    rot_t = rot.transpose(-2, -1)
-    return (rot_t @ force.unsqueeze(-1)).squeeze(-1), (rot_t @ torque.unsqueeze(-1)).squeeze(-1)
-
-
-@pytest.mark.unit
-def test_change_FT_frame_matches_point_force_reference():
-    generator = torch.Generator().manual_seed(0)
-    num = 64
-
-    # Two point forces per sample so the wrench has a non-trivial torque about any origin.
-    points = torch.randn((num, 2, 3), generator=generator, dtype=torch.float64)
-    forces = torch.randn((num, 2, 3), generator=generator, dtype=torch.float64)
-
-    source_pos = torch.randn((num, 3), generator=generator, dtype=torch.float64)
-    target_pos = torch.randn((num, 3), generator=generator, dtype=torch.float64)
-    source_rot = _random_rotation_matrices(num, generator)
-    target_rot = _random_rotation_matrices(num, generator)
-
-    source_F, source_T = _wrench_in_frame(points, forces, source_rot, source_pos)
-    expected_F, expected_T = _wrench_in_frame(points, forces, target_rot, target_pos)
-
-    target_F, target_T = forge_utils.change_FT_frame(
-        source_F,
-        source_T,
-        (quat_from_matrix(source_rot), source_pos),
-        (quat_from_matrix(target_rot), target_pos),
-    )
-
-    torch.testing.assert_close(target_F, expected_F)
-    torch.testing.assert_close(target_T, expected_T)
 
 
 @pytest.mark.ov

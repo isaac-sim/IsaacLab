@@ -83,12 +83,12 @@ def compute_penetration_depth(
             see https://dspace.mit.edu/handle/1721.1/114627).
 
     Returns:
-        Upsampled image visualizing the penetration depth. Shape: (H * resolution, W * resolution).
+        Upsampled image visualizing the penetration depth, with values in [0, 1].
+        Shape: (H * resolution, W * resolution).
     """
-    # penetration_depth_img_upsampled = penetration_depth.repeat(resolution, 0).repeat(resolution, 1)
-    penetration_depth_img_upsampled = np.kron(penetration_depth_img, np.ones((resolution, resolution)))
-    penetration_depth_img_upsampled = np.clip(penetration_depth_img_upsampled, 0.0, 1.0) * depth_multiplier
-    return penetration_depth_img_upsampled
+    depth = np.multiply(penetration_depth_img, depth_multiplier, dtype=np.float64)
+    image = np.clip(depth, 0.0, 1.0)
+    return image.repeat(resolution, axis=0).repeat(resolution, axis=1)
 
 
 class GelsightRender:
