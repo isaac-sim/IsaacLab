@@ -66,13 +66,11 @@ Root terminations.
 def bad_orientation(
     env: ManagerBasedRLEnv, limit_angle: float, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
 ) -> torch.Tensor:
-    """Terminate when the asset's orientation is too far from the desired orientation limits.
-
-    This is computed by checking the angle between the projected gravity vector and the z-axis.
-    """
+    """Terminate when the root tilts more than ``limit_angle`` radians from upright."""
     asset: RigidObject = env.scene[asset_cfg.name]
-    # Rounding can push the cosine just past -1 for an upside-down root, where acos is NaN and never terminates.
-    return torch.acos((-asset.data.projected_gravity_b.torch[:, 2]).clamp(-1.0, 1.0)) > limit_angle
+    gravity_z = asset.data.projected_gravity_b.torch[:, 2]
+    # Roundoff can put the cosine just outside the domain of acos at either pole.
+    return torch.acos((-gravity_z).clamp(-1.0, 1.0)) > limit_angle
 
 
 def root_height_below_minimum(

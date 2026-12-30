@@ -48,14 +48,12 @@ def test_joint_velocity_limit_terminates_non_finite_values() -> None:
 
 
 def test_bad_orientation_terminates_upside_down_root() -> None:
-    """Terminate upside-down roots even when rounding pushes the projected gravity past unit length."""
-    # Upside down with gravity rounded past one, exactly upside down, upright, and tilted by 0.5 rad.
-    past_one = torch.nextafter(torch.tensor(1.0), torch.tensor(2.0)).item()
-    gravity_z = torch.tensor([past_one, 1.0, -1.0, -math.cos(0.5)])
-    gravity = torch.stack((torch.zeros(4), torch.zeros(4), gravity_z), dim=-1)
+    """The tilt must strictly exceed the limit, even at a rounded half-turn."""
+    past_one = 1.0 + torch.finfo(torch.float32).eps
+    gravity = torch.tensor([[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, past_one]])
     robot = SimpleNamespace(data=SimpleNamespace(projected_gravity_b=SimpleNamespace(torch=gravity)))
     env = SimpleNamespace(scene={"robot": robot})
 
-    result = bad_orientation(env, limit_angle=1.0)
-
-    torch.testing.assert_close(result, torch.tensor([True, True, False, False]))
+    for limit in (math.pi / 2, math.pi - 1e-5):
+        torch.testing.assert_close(bad_orientation(env, limit), torch.tensor([False, False, True, True]))
+    assert not bad_orientation(env, math.pi).any()
