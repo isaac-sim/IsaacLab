@@ -19,7 +19,7 @@ from isaaclab_newton.physics import (
     NewtonSoftContactCfg,
 )
 from isaaclab_newton.physics.newton_solver import solver_kwargs
-from newton import ModelBuilder
+from newton import ModelBuilder, State
 from newton.solvers import SolverVBD
 
 from isaaclab.sim import SimulationContext
@@ -55,7 +55,7 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
 
         def state(self):
             state_values.append((self.soft_contact_ke, self.soft_contact_kd, self.soft_contact_mu))
-            return object()
+            return State()
 
         def control(self):
             return object()

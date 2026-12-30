@@ -895,8 +895,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_index_kernel(env_ids),
             dim=env_ids.shape[0],
-            inputs=[root_velocity, env_ids, self.data._num_bodies],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            inputs=[root_velocity, env_ids],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -940,8 +940,8 @@ class Articulation(BaseArticulation):
         wp.launch(
             shared_kernels.set_root_com_velocity_to_sim_mask,
             dim=root_velocity.shape[0],
-            inputs=[root_velocity, env_mask, self.data._num_bodies],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            inputs=[root_velocity, env_mask],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -992,9 +992,8 @@ class Articulation(BaseArticulation):
                 self.data._sim_bind_body_com_pos_b,
                 self.data._sim_bind_root_link_pose_w,
                 env_ids,
-                self.data._num_bodies,
             ],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.
@@ -1043,9 +1042,8 @@ class Articulation(BaseArticulation):
                 self.data._sim_bind_body_com_pos_b,
                 self.data._sim_bind_root_link_pose_w,
                 env_mask,
-                self.data._num_bodies,
             ],
-            outputs=[self.data._sim_bind_root_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_root_com_vel_w],
             device=self.device,
         )
         # Let the data class handle the invalidation of the velocity related properties.

@@ -82,7 +82,7 @@ def test_reorder_joint_state_backend_to_user_gathers_position_and_velocity() -> 
     np.testing.assert_array_equal(user_vel.numpy(), backend_vel_np[:, user_to_backend_np])
 
 
-def test_reorder_body_state_backend_to_user_gathers_pose_and_velocity() -> None:
+def test_reorder_body_state_backend_to_user_gathers_pose_velocity_and_acceleration() -> None:
     """Fuse the transform and spatial-vector body-state publish gathers under one body map."""
     num_envs, num_bodies = 2, 3
     backend_pose_np = np.arange(num_envs * num_bodies * 7, dtype=np.float32).reshape(num_envs, num_bodies, 7)
@@ -92,20 +92,23 @@ def test_reorder_body_state_backend_to_user_gathers_pose_and_velocity() -> None:
 
     backend_pose = wp.array(backend_pose_np, dtype=wp.transformf, device="cpu")
     backend_vel = wp.array(backend_vel_np, dtype=wp.spatial_vectorf, device="cpu")
+    backend_acc = wp.array(-backend_vel_np, dtype=wp.spatial_vectorf, device="cpu")
     user_to_backend = wp.array(user_to_backend_np, dtype=wp.int32, device="cpu")
     user_pose = wp.zeros_like(backend_pose)
     user_vel = wp.zeros_like(backend_vel)
+    user_acc = wp.zeros_like(backend_acc)
 
     wp.launch(
         reorder_body_state_backend_to_user,
         dim=(num_envs, num_bodies),
-        inputs=[backend_pose, backend_vel, user_to_backend],
-        outputs=[user_pose, user_vel],
+        inputs=[backend_pose, backend_vel, backend_acc, user_to_backend],
+        outputs=[user_pose, user_vel, user_acc],
         device="cpu",
     )
 
     np.testing.assert_array_equal(user_pose.numpy(), backend_pose_np[:, user_to_backend_np, :])
     np.testing.assert_array_equal(user_vel.numpy(), backend_vel_np[:, user_to_backend_np, :])
+    np.testing.assert_array_equal(user_acc.numpy(), -backend_vel_np[:, user_to_backend_np, :])
 
 
 @pytest.mark.parametrize(

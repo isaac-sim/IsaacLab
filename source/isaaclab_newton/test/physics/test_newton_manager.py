@@ -1510,6 +1510,8 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         assert substeps.numpy()[0] == num_substeps * decimation
         sim.step(visualize=False)
         assert substeps.numpy()[0] == 2 * num_substeps * decimation
+        # The force is gone. Gravity acts over the entire captured interval, including every substep.
+        np.testing.assert_allclose(manager.backend.state_derivative.body_qd.numpy()[0, 2], -9.81, atol=1e-4)
 
 
 def test_stateful_actuators_replay_like_eager_steps_across_decimation_changes(monkeypatch):

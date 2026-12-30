@@ -24,7 +24,6 @@ ordered-state republish recorded into a captured graph.
 """
 
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBackend, NewtonBackendCfg, NewtonCfg, NewtonManager
-from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 
 from isaaclab.sim import FrameView, SimulationCfg
 from isaaclab.test.utils import DeviceScope, launch_test_simulation, test_devices
@@ -428,20 +427,10 @@ def test_task_space_allocation_and_capture(device, first_property):
         label="Robot",
     )
     builder.end_world()
-    model = builder.finalize(device=device)
-    state, control = model.state(), model.control()
-    backend_manager = NewtonManager(NewtonCfg())
-    backend_manager.backend = backend_stub(
-        model_changes=set(),
-        model=model,
-        state_0=state,
-        control=control,
-        solver=None,
-        kinematics_dirty=False,
-        timestamp=0,
-        device=model.device,
-        transforms_may_change_on_graph_replay=False,
-    )
+    cfg = NewtonCfg()
+    backend_manager = NewtonManager(cfg)
+    backend_manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    model, state = backend_manager.backend.model, backend_manager.backend.state_0
     view = ArticulationView(model, "Robot", exclude_joint_types=[JointType.FIXED])
     eager = ArticulationData(view, device, backend_manager=backend_manager)
     eager._apply_ordering_maps_after_resolve()
@@ -482,20 +471,10 @@ def test_world_hinged_root_has_no_base_dofs(device):
     base = builder.add_link(mass=1.0, inertia=wp.mat33(np.eye(3)), label="Robot/base")
     builder.add_articulation([builder.add_joint_revolute(-1, base, axis=(0.0, 1.0, 0.0))], label="Robot")
     builder.end_world()
-    model = builder.finalize(device=device)
-    state, control = model.state(), model.control()
-    backend_manager = NewtonManager(NewtonCfg())
-    backend_manager.backend = backend_stub(
-        model_changes=set(),
-        model=model,
-        state_0=state,
-        control=control,
-        solver=None,
-        kinematics_dirty=False,
-        timestamp=0,
-        device=model.device,
-        transforms_may_change_on_graph_replay=False,
-    )
+    cfg = NewtonCfg()
+    backend_manager = NewtonManager(cfg)
+    backend_manager.backend = NewtonBackend(NewtonBackendCfg(physics_cfg=cfg, device=device), builder, dt=0.01)
+    model = backend_manager.backend.model
     root_view = ArticulationView(model, "Robot")
     data = ArticulationData(root_view, device, backend_manager=backend_manager)
     data._apply_ordering_maps_after_resolve()
@@ -890,6 +869,7 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         body_ordering=_LEG_PUBLIC_BODY_NAMES,
     )
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, use_cuda_graph=True)
+    sim_cfg.gravity = _GRAVITY
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
         articulation = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
@@ -904,6 +884,8 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         joint_u2b = np.asarray(articulation.joint_ordering.user_to_backend_indices)
         body_u2b = np.asarray(articulation.body_ordering.user_to_backend_indices)
 
+        acceleration = data.body_com_acc_w.torch
+        acceleration.fill_(1000.0)
         # a sentinel far from the resting backend state, so a stale shadow cannot pass for a republished one
         data._joint_pos_user.fill_(1000.0)
         data._joint_vel_user.fill_(1000.0)
@@ -919,6 +901,16 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         np.testing.assert_allclose(
             data._body_com_vel_w_user.numpy(), data._sim_bind_body_com_vel_w.numpy()[:, body_u2b]
         )
+
+        np.testing.assert_allclose(acceleration.cpu().numpy(), data._sim_bind_body_com_acc_w.numpy()[:, body_u2b])
+
+        # A write sets the next initial velocity. Reordering after FK must still expose the last completed step.
+        previous = acceleration.clone()
+        assert previous.abs().max() > 0
+        articulation.write_root_velocity_to_sim_index(root_velocity=torch.zeros_like(data.root_vel_w.torch))
+        torch.testing.assert_close(data.body_com_acc_w.torch, previous)
+        _ = data.body_link_pose_w
+        torch.testing.assert_close(data.body_com_acc_w.torch, previous)
 
         for yaw in (0.4, -0.3):
             root_pose[:, 3:] = torch.tensor([0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)], device=device)
@@ -2300,6 +2292,34 @@ def test_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
         expected = math_utils.quat_apply_inverse(root_quat, torch.nn.functional.normalize(new_gravity, dim=-1))
         torch.testing.assert_close(articulation.data.projected_gravity_b.torch, expected, atol=1e-5, rtol=1e-5)
     scene.rest(articulation)
+
+
+def test_state_write_restarts_body_acceleration(scene: _Scene) -> None:
+    """Root and joint velocity writes restart the finite-differenced body acceleration of the written environment.
+
+    The floating island falls freely, and the pendulum turns about the vertical axis with its arm 1 m away. After
+    environment 1 is stopped, its next accelerations are gravity and zero, without the velocity jump of the write.
+    """
+    floating, pendulum = scene.articulations["floating"], scene.articulations["pendulum"]
+    env_ids = torch.tensor([1], device=scene.device)
+    spin = 2.0  # [rad/s]
+    pendulum.write_joint_velocity_to_sim_index(velocity=torch.full_like(pendulum.data.joint_vel.torch, spin))
+    with world_gravity(_GRAVITY):
+        scene.step("floating", "pendulum", num_steps=5)
+        floating.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=scene.device), env_ids=env_ids)
+        pendulum.write_joint_velocity_to_sim_index(velocity=torch.zeros(1, 1, device=scene.device), env_ids=env_ids)
+        scene.step("floating", "pendulum")
+
+    acceleration = floating.data.body_com_acc_w.torch
+    expected = torch.zeros_like(acceleration)
+    expected[..., 2] = _GRAVITY[2]
+    torch.testing.assert_close(acceleration, expected, atol=1e-4, rtol=1e-5)
+
+    arm_acceleration = pendulum.data.body_com_lin_acc_w.torch[:, pendulum.body_names.index("Arm")].norm(dim=-1)
+    centripetal = torch.tensor([spin**2, 0.0], device=scene.device)
+    torch.testing.assert_close(arm_acceleration, centripetal, atol=1e-3, rtol=1e-3)
+    scene.rest(floating)
+    scene.rest(pendulum)
 
 
 def test_body_q_consistent_after_root_write(scene: _Scene) -> None:

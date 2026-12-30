@@ -298,8 +298,7 @@ def _refresh_rigid_object_data(mock_view, data, config) -> None:
             device=device,
         )
     )
-    data._sim_timestamp += 1.0
-    data._backend_manager.backend.timestamp += 1
+    data.update(1.0)
 
 
 def _refresh_collection_data(mock_view, data, config) -> None:
@@ -335,8 +334,7 @@ def _refresh_collection_data(mock_view, data, config) -> None:
             device=device,
         )
     )
-    data._sim_timestamp += 1.0
-    data._backend_manager.backend.timestamp += 1
+    data.update(1.0)
 
 
 def _create_articulation_data_target(config, backend_manager):
