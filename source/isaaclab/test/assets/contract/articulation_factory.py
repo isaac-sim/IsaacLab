@@ -150,7 +150,7 @@ def _newton_articulation(N, J, B, FT, ST, device, is_fixed_base, joint_ordering,
     # The solver builds this adapter; the shell has no model, so it stays absent.
     articulation._fixed_tendon_control = None
     _set_tendon_names(articulation, fixed_tendon_names, [])
-    finish_shell(articulation, supports_world_at_com=False)
+    finish_shell(articulation)
     articulation._ALL_INDICES = indices(N, device)
     articulation._ALL_BODY_INDICES = indices(B, device)
     articulation._ALL_JOINT_INDICES = indices(J, device)

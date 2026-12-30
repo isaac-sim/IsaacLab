@@ -1166,6 +1166,15 @@ def test_substep_state_flags_skip_inner_sync_only_when_safe(
     assert len(clears) == (1 if expected_flags else num_substeps)
 
 
+def test_substep_state_flags_do_not_skip_local_wrenches():
+    events = []
+    backend = _recording_backend(events, num_substeps=3, supports_substep_state_flags=True)
+    backend.solver.ObservableKind = SimpleNamespace(QACC_SMOOTH="qacc_smooth", BODY_QDD="body_qdd")
+    assert backend._can_skip_inner_substep_sync(None)
+    backend.local_wrenches = SimpleNamespace(body_f=object())
+    assert not backend._can_skip_inner_substep_sync(None)
+
+
 def test_substep_state_flags_repeat_per_decimation_step():
     events = []
     backend = _recording_backend(events, num_substeps=2, supports_substep_state_flags=True)
@@ -1754,7 +1763,7 @@ def _count_steps(counter: wp.array(dtype=wp.int32)):
 @pytest.mark.parametrize(
     ("solver_cfg", "num_substeps", "decimation"),
     [
-        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), 1, 1, id="single_state"),
+        pytest.param(MJWarpSolverCfg(use_mujoco_contacts=True), 1, 2, id="single_state"),
         pytest.param(KaminoPADMMSolverCfg(), 2, 3, id="double_state_substeps_decimation"),
     ],
 )
@@ -1777,14 +1786,13 @@ def test_captured_step_holds_staged_forces_and_recaptures_after_decimation_chang
         counter = wp.zeros(1, dtype=wp.int32, device="cuda:0")
         manager.register_post_step_callback(lambda: wp.launch(_count_steps, 1, inputs=[counter]))
         wrench = wp.array([[0.0, 0.0, 9.81, 0.0, 0.0, 0.0]], dtype=wp.spatial_vector, device="cuda:0")
-        for step in range(3):
-            if step != 1:
-                manager.set_decimation(decimation)
+        for step, count in enumerate((1, 1, decimation, decimation, 1, decimation), start=1):
+            manager.set_decimation(count)
             manager.backend.state_0.body_f.assign(wrench)
             sim.step(visualize=False)
             assert manager.backend.graphs
             np.testing.assert_allclose(manager.backend.state_0.joint_qd.numpy(), 0.0, atol=1e-6)
-            assert counter.numpy()[0] == step + 1
+            assert counter.numpy()[0] == step
 
         substeps = wp.zeros(1, dtype=wp.int32, device="cuda:0")
         manager.register_post_solver_substep_callback(

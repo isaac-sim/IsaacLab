@@ -8,6 +8,8 @@ settings from HybridRobotics/whole_body_tracking and Mayankm96/isaac-spinning-up
 https://github.com/HybridRobotics/whole_body_tracking
 https://github.com/Mayankm96/isaac-spinning-up
 
+The G1 motor settings are in source/isaaclab_assets/isaaclab_assets/robots/unitree.py.
+
 The adaptation adds named NPZ loading, current Isaac Lab configuration and
 backend interfaces, and physics-rate filtered contact history.
 

@@ -5,8 +5,7 @@
 
 """Sub-package containing various sensor classes implementations.
 
-This subpackage contains the sensor classes that are compatible with Isaac Sim. We include both
-USD-based and custom sensors:
+This subpackage contains both USD-based and custom sensors:
 
 * **USD-prim sensors**: Available in Omniverse and require creating a USD prim for them.
   For instance, RTX ray tracing camera and lidar sensors.

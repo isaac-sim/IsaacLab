@@ -3,6 +3,77 @@ Changelog
 
 .. towncrier release notes start
 
+64.0.0 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed the Isaac Sim-based Docker image. ``docker/Dockerfile.base`` and the ``base`` profile now
+  provide the image formerly named ``kitless``. Replace the ``kitless`` profile with ``base``, and rebuild the image.
+* **Breaking:** Removed ``isaaclab.cli.prebundles`` and ``isaaclab.cli.utils.extract_isaacsim_path``, which only
+  served Isaac Sim installations. Use ``sys.executable`` in place of ``extract_python_exe()``.
+
+Fixed
+^^^^^
+
+* Fixed :attr:`~isaaclab.envs.ManagerBasedRLEnv.max_episode_length`, :attr:`~isaaclab.envs.DirectRLEnv.max_episode_length`
+  and :attr:`~isaaclab.envs.DirectMARLEnv.max_episode_length` being one step too long when the episode length is a
+  multiple of the step time that does not divide exactly in floating point, e.g. 121 instead of 120 steps for
+  ``episode_length_s=3.6`` with ``sim.dt=0.005`` and ``decimation=6``.
+* Fixed cluster jobs failing to find ``.env.cluster`` because the code sync skipped the Docker environment files.
+
+
+63.0.0 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added :class:`~isaaclab.utils.configclass.ConfigGraph` for indexing alternatives and materializing independent configurations while preserving shared references.
+
+Changed
+^^^^^^^
+
+* Camera settings use the nested configuration type declared by the selected renderer.
+* **Breaking:** Renderer configs declare ``supported_outputs``. Query layouts on the renderer instance.
+* Keep class variables out of serialized configuration.
+* **Breaking:** Made the total-force and aggregate-friction properties of
+  :class:`~isaaclab.sensors.BaseContactSensorData` abstract. Custom contact sensor backends must implement
+  ``net_forces_w``, ``net_forces_w_history``, ``force_matrix_w``, ``force_matrix_w_history`` and ``friction_forces_w``.
+* **Breaking:** ``launch_simulation`` yields the resolved input tree. When passing a simulation config,
+  use ``as sim_cfg`` and read ``sim_cfg.physics``. Bare physics configs still yield the selected backend.
+* **Breaking:** Removed ``launcher_type`` and ``SimulationLauncher``.
+  Manage external resources with a context manager around ``launch_simulation``.
+* **Breaking:** ``validate_launch`` now previews the selected consumers without modifying configuration.
+  Use ``launch_simulation`` to apply selections. Viewer cameras belong to the launch scope.
+* **Breaking:** Omit ``--viz`` to run headlessly, including demos. The deprecated ``--viz none`` still works for one release.
+  Pass ``--viz newton`` to open a viewer and ``--video`` to record SONIC.
+
+Removed
+^^^^^^^
+
+* **Breaking:** Removed ``isaaclab --isaacsim_source``, ``isaaclab --sim`` and the handling of a linked ``_isaac_sim``
+  directory. Python commands always run in the active environment; delete any existing ``_isaac_sim`` link.
+* **Breaking:** Removed the ``--isaac_path`` option of ``isaaclab --editor`` and the Isaac Sim parameters of
+  :func:`~isaaclab.utils.editor.setup_editor` and :func:`~isaaclab.utils.editor.build_extra_paths`.
+  Omit simulator paths and pass ``verbose`` by keyword.
+* **Breaking:** Removed ``extract_isaacsim_exe``, ``is_isaac_sim_source_build`` and ``runs_isaac_sim_python`` from
+  ``isaaclab.cli.utils``, and ``resolve_isaacsim_dir`` and ``read_isaacsim_extra_paths`` from
+  :mod:`isaaclab.utils.editor`. Remove calls to them; Isaac Sim is no longer supported.
+* **Breaking:** Removed ``isaaclab.cloner.disabled_fabric_change_notifies``, which had no effect without Kit.
+  Remove the context manager from custom cloning code.
+
+Fixed
+^^^^^
+
+* Fixed configuration handling of native callable defaults, callable references and objects in nested sequences,
+  and array and byte payloads during dictionary updates.
+* Fixed ``isaaclab list_envs --show_presets`` printing nothing for minutes. It now reports which task it is resolving on stderr.
+* Fixed height field sampling so noise stops at the last allowed step, stone heights span a symmetric range,
+  and obstacle sides can take every grid width including fixed widths. Clear cached terrains to regenerate them.
+
+
 62.0.0 (2026-12-25)
 ~~~~~~~~~~~~~~~~~~~
 

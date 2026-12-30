@@ -17,7 +17,7 @@ import warp as wp
 from isaaclab_experimental.deprecated.envs.utils.io_descriptors import generic_io_descriptor_warp
 from isaaclab_experimental.deprecated.managers import SceneEntityCfg
 
-from isaaclab.utils.warp.math import rotate_vec_to_body_frame, yaw_from_quat
+from isaaclab.utils.warp.math import euler_xyz_from_quat, rotate_vec_to_body_frame
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation
@@ -31,18 +31,9 @@ def _base_yaw_roll_kernel(
 ):
     """Extract yaw and roll angles from root quaternion (x, y, z, w layout)."""
     i = wp.tid()
-    q = root_quat_w[i]
-    qx = q[0]
-    qy = q[1]
-    qz = q[2]
-    qw = q[3]
-    # roll = atan2(2*(qw*qx + qy*qz), 1 - 2*(qx^2 + qy^2))
-    sin_roll = 2.0 * (qw * qx + qy * qz)
-    cos_roll = 1.0 - 2.0 * (qx * qx + qy * qy)
-    roll = wp.atan2(sin_roll, cos_roll)
-    yaw = yaw_from_quat(q)
-    out[i, 0] = yaw
-    out[i, 1] = roll
+    angles = euler_xyz_from_quat(root_quat_w[i])
+    out[i, 0] = angles[2]
+    out[i, 1] = angles[0]
 
 
 @generic_io_descriptor_warp(out_dim=2, observation_type="RootState")
@@ -153,7 +144,7 @@ def _base_angle_to_target_kernel(
     dx = target_x - pos[0]
     dy = target_y - pos[1]
     walk_target_angle = wp.atan2(dy, dx)
-    yaw = yaw_from_quat(q)
+    yaw = euler_xyz_from_quat(q)[2]
     # normalize to [-pi, pi]
     angle = walk_target_angle - yaw
     out[i, 0] = wp.atan2(wp.sin(angle), wp.cos(angle))

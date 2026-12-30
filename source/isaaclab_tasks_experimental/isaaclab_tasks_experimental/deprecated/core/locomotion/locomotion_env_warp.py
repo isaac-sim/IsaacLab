@@ -10,6 +10,7 @@ from isaaclab_experimental.deprecated.envs import DirectRLEnvWarp
 
 from isaaclab.envs import DirectRLEnvCfg
 from isaaclab.utils.string import resolve_matching_names_values
+from isaaclab.utils.warp.math import body_ang_vel_from_root, body_lin_vel_from_root, euler_xyz_from_quat
 
 
 @wp.func
@@ -17,32 +18,6 @@ def safe_normalize(v: wp.vec3f) -> wp.vec3f:
     """Normalize a vector with epsilon to avoid NaN on zero-length vectors."""
     length = wp.max(wp.length(v), 1e-9)
     return v / length
-
-
-@wp.func
-def fmod(x: wp.float32, y: wp.float32) -> wp.float32:
-    return x - y * wp.floor(x / y)
-
-
-@wp.func
-def euler_from_quat(q: wp.quatf) -> wp.vec3f:
-    sinr_cosp = 2.0 * (q[3] * q[0] + q[1] * q[2])
-    cosr_cosp = q[3] * q[3] - q[0] * q[0] - q[1] * q[1] + q[2] * q[2]
-    sinp = 2.0 * (q[3] * q[1] - q[2] * q[0])
-    siny_cosp = 2.0 * (q[3] * q[2] + q[0] * q[1])
-    cosy_cosp = q[3] * q[3] + q[0] * q[0] - q[1] * q[1] - q[2] * q[2]
-    roll = wp.atan2(sinr_cosp, cosr_cosp)
-    if wp.abs(sinp) >= 1:
-        pitch = wp.sign(sinp) * wp.pi / 2.0
-    else:
-        pitch = wp.asin(sinp)
-    yaw = wp.atan2(siny_cosp, cosy_cosp)
-
-    return wp.vec3f(
-        fmod(roll, wp.static(2.0 * wp.pi)),
-        fmod(pitch, wp.static(2.0 * wp.pi)),
-        fmod(yaw, wp.static(2.0 * wp.pi)),
-    )
 
 
 @wp.kernel
@@ -66,8 +41,7 @@ def get_dones(
 def observations(
     torso_pose: wp.array(dtype=wp.transformf),
     velocity: wp.array(dtype=wp.spatial_vectorf),
-    rpy: wp.array(dtype=wp.vec3f),
-    angle_to_target: wp.array(dtype=wp.float32),
+    to_targets: wp.array(dtype=wp.vec3f),
     up_proj: wp.array(dtype=wp.float32),
     heading_proj: wp.array(dtype=wp.float32),
     dof_pos_scaled: wp.array2d(dtype=wp.float32),
@@ -84,16 +58,20 @@ def observations(
 ):
     """Assemble the observation vector (height, velocities, heading/up, DOF pos/vel, feet wrench, actions)."""
     env_index = wp.tid()
-    observations[env_index, 0] = torso_pose[env_index][2]
-    observations[env_index, 1] = velocity[env_index][0]
-    observations[env_index, 2] = velocity[env_index][1]
-    observations[env_index, 3] = velocity[env_index][2]
-    observations[env_index, 4] = velocity[env_index][3] * angular_velocity_scale
-    observations[env_index, 5] = velocity[env_index][4] * angular_velocity_scale
-    observations[env_index, 6] = velocity[env_index][5] * angular_velocity_scale
-    observations[env_index, 7] = wp.atan2(wp.sin(rpy[env_index][2]), wp.cos(rpy[env_index][2]))
-    observations[env_index, 8] = wp.atan2(wp.sin(rpy[env_index][0]), wp.cos(rpy[env_index][0]))
-    observations[env_index, 9] = wp.atan2(wp.sin(angle_to_target[env_index]), wp.cos(angle_to_target[env_index]))
+    pose = torso_pose[env_index]
+    linear = body_lin_vel_from_root(pose, velocity[env_index])
+    angular = body_ang_vel_from_root(pose, velocity[env_index])
+    angles = euler_xyz_from_quat(wp.transform_get_rotation(pose))
+    delta = to_targets[env_index]
+    angle_to_target = wp.atan2(delta[1], delta[0]) - angles[2]
+
+    observations[env_index, 0] = pose[2]
+    for axis in range(3):
+        observations[env_index, 1 + axis] = linear[axis]
+        observations[env_index, 4 + axis] = angular[axis] * angular_velocity_scale
+    observations[env_index, 7] = angles[2]
+    observations[env_index, 8] = angles[0]
+    observations[env_index, 9] = wp.atan2(wp.sin(angle_to_target), wp.cos(angle_to_target))
     observations[env_index, 10] = up_proj[env_index]
     observations[env_index, 11] = heading_proj[env_index]
 
@@ -331,35 +309,8 @@ def compute_heading_and_up(
 
 
 @wp.func
-def spatial_rotate_inv(quat: wp.quatf, vec: wp.spatial_vectorf) -> wp.spatial_vectorf:
-    return wp.spatial_vector(
-        wp.quat_rotate_inv(quat, wp.spatial_top(vec)),
-        wp.quat_rotate_inv(quat, wp.spatial_bottom(vec)),
-    )
-
-
-@wp.func
 def unscale(x: wp.float32, lower: wp.float32, upper: wp.float32) -> wp.float32:
     return (2.0 * x - upper - lower) / (upper - lower)
-
-
-@wp.kernel
-def compute_rot(
-    torso_pose: wp.array(dtype=wp.transformf),
-    velocity: wp.array(dtype=wp.spatial_vectorf),
-    targets: wp.array(dtype=wp.vec3f),
-    vec_loc: wp.array(dtype=wp.spatial_vectorf),
-    rpy: wp.array(dtype=wp.vec3f),
-    angle_to_target: wp.array(dtype=wp.float32),
-):
-    """Compute per-env body-frame velocity, roll/pitch/yaw angles and the heading angle to the target."""
-    env_index = wp.tid()
-    vec_loc[env_index] = spatial_rotate_inv(wp.transform_get_rotation(torso_pose[env_index]), velocity[env_index])
-    rpy[env_index] = euler_from_quat(wp.transform_get_rotation(torso_pose[env_index]))
-    angle_to_target[env_index] = (
-        wp.atan2(targets[env_index][1] - torso_pose[env_index][1], targets[env_index][0] - torso_pose[env_index][0])
-        - rpy[env_index][2]
-    )
 
 
 @wp.kernel
@@ -489,9 +440,6 @@ class LocomotionWarpEnv(DirectRLEnvWarp):
         self.to_targets = wp.zeros((self.num_envs), dtype=wp.vec3f, device=self.sim.device)
         self.up_proj = wp.zeros((self.num_envs), dtype=wp.float32, device=self.sim.device)
         self.heading_proj = wp.zeros((self.num_envs), dtype=wp.float32, device=self.sim.device)
-        self.vec_loc = wp.zeros((self.num_envs), dtype=wp.spatial_vectorf, device=self.sim.device)
-        self.rpy = wp.zeros((self.num_envs), dtype=wp.vec3f, device=self.sim.device)
-        self.angle_to_target = wp.zeros((self.num_envs), dtype=wp.float32, device=self.sim.device)
         self.dof_pos_scaled = wp.zeros((self.num_envs, self.robot.num_joints), dtype=wp.float32, device=self.sim.device)
         self.env_origins = wp.from_torch(self.scene.env_origins, dtype=wp.vec3f)
         self.actions_mapped = wp.zeros((self.num_envs, self.robot.num_joints), dtype=wp.float32, device=self.sim.device)
@@ -555,18 +503,6 @@ class LocomotionWarpEnv(DirectRLEnvWarp):
         )
 
         wp.launch(
-            compute_rot,
-            dim=self.num_envs,
-            inputs=[
-                self.root_pose_w,
-                self.root_vel_w,
-                self.targets,
-                self.vec_loc,
-                self.rpy,
-                self.angle_to_target,
-            ],
-        )
-        wp.launch(
             scale_dof_pos,
             dim=(self.num_envs, self.robot.num_joints),
             inputs=[
@@ -582,9 +518,8 @@ class LocomotionWarpEnv(DirectRLEnvWarp):
             dim=self.num_envs,
             inputs=[
                 self.root_pose_w,
-                self.vec_loc,
-                self.rpy,
-                self.angle_to_target,
+                self.root_vel_w,
+                self.to_targets,
                 self.up_proj,
                 self.heading_proj,
                 self.dof_pos_scaled,

@@ -56,7 +56,7 @@ def _newton_rigid_object(num_instances: int, device: str, monkeypatch: pytest.Mo
     obj._device = device
     obj._backend_manager = manager
     obj._data = newton_assets.RigidObjectData(view, device, backend_manager=manager)
-    finish_shell(obj, supports_world_at_com=False)
+    finish_shell(obj)
     obj._ALL_INDICES = indices(num_instances, device)
     obj._ALL_BODY_INDICES = indices(1, device)
     obj._ALL_ENV_MASK = wp.ones((num_instances,), dtype=wp.bool, device=device)
@@ -113,7 +113,7 @@ def _newton_collection(num_instances: int, num_bodies: int, device: str, monkeyp
     collection._backend_manager = manager
     collection._data = newton_assets.RigidObjectCollectionData(view, num_bodies, device, backend_manager=manager)
     collection._data.body_names = body_names
-    finish_shell(collection, supports_world_at_com=False)
+    finish_shell(collection)
     collection._ALL_ENV_INDICES = indices(num_instances, device)
     collection._ALL_BODY_INDICES = indices(num_bodies, device)
     collection._ALL_ENV_MASK = wp.ones((num_instances,), dtype=wp.bool, device=device)

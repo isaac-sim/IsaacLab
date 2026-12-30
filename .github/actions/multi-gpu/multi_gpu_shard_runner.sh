@@ -15,7 +15,6 @@
 #   -e HOME=/tmp/mgpu-base-home        (writable tmpfs for pip --user)
 #   -e PYTHONUSERBASE=/tmp/mgpu-pyuserbase   (shared site-packages across shards)
 #   -e ISAACLAB_TEST_QUEUE=/mgpu       (conftest queue root)
-#   -e TEST_INCLUDE_FILES="<comma-sep basenames>"
 #   -e CUDA_VISIBLE_DEVICES="<MIG-UUID,...>"  (MIG hosts only; discrete = --gpus all)
 #
 # Behavior:
@@ -29,9 +28,6 @@
 #      /shard-logs/cuda-N.log for the host's grouped re-print after the run
 #   5. Waits on every shard before aggregating exit codes — a fast failure doesn't
 #      tear down still-running siblings
-#
-# The pytest deps (pytest, junitparser et al.) are baked into the image by
-# .github/actions/docker-build, so this script no longer installs them.
 
 set +e  # keep going on errors; per-shard exit codes are aggregated at the end
 cd /workspace/isaaclab
@@ -88,7 +84,7 @@ launch_shard() {
   local runtime_devices="${zeros}1"  # e.g. cuda:2 -> "0001": only this GPU active in the ISAACLAB_TEST_DEVICES mask
 
   local shard_home="/tmp/isaaclab-ci-home-${name}"
-  mkdir -p "${shard_home}/.cache" "${shard_home}/.local/share" \
+  mkdir -p -m 700 "${shard_home}/.cache" "${shard_home}/.local/share/ovstorage/auth" \
            "${shard_home}/.nvidia-omniverse/config" \
            "${shard_home}/.nvidia-omniverse/logs"
 
