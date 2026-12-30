@@ -17,6 +17,7 @@ from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.terrains import TerrainImporter
 from isaaclab.utils import index_fill_
+from isaaclab.utils.buffers import TimestampedBuffer
 from isaaclab.utils.math import quat_apply_inverse, quat_from_euler_xyz, wrap_to_pi, yaw_quat
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ class UniformPose2dCommand(CommandTerm):
         # -- robot
         self.robot: Articulation = env.scene[cfg.asset_name]
 
-        # crete buffers to store the command
+        self._command = TimestampedBuffer()
         # -- commands: (x, y, z, heading)
         self.pos_command_w = torch.zeros(self.num_envs, 3, device=self.device)
         self.heading_command_w = torch.zeros(self.num_envs, device=self.device)
@@ -79,10 +80,17 @@ class UniformPose2dCommand(CommandTerm):
     def command(self) -> torch.Tensor:
         """Goal position and heading relative to the current robot pose."""
         data = self.robot.data
+        # Capture the calculation even if eager execution already populated the cache.
+        capturing = self.pos_command_w.is_cuda and torch.cuda.is_current_stream_capturing()
+        if not capturing and self._command.timestamp == data.pose_version:
+            return self._command.data
         target = self.pos_command_w - data.root_pos_w.torch
         pos = quat_apply_inverse(yaw_quat(data.root_quat_w.torch), target)
         heading = wrap_to_pi(self.heading_command_w - data.heading_w.torch)
-        return torch.cat((pos, heading[:, None]), dim=1)
+        command = torch.cat((pos, heading[:, None]), dim=1)
+        if not capturing:
+            self._command.data, self._command.timestamp = command, data.pose_version
+        return command
 
     """
     Implementation specific functions.
@@ -108,38 +116,28 @@ class UniformPose2dCommand(CommandTerm):
             index_fill_(self._succeeded, env_ids, False)
         return extras
 
-    def _resample_command(self, env_ids: Sequence[int]):
-        # obtain env origins for the environments
-        num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
+    def _resample_command(self, env_ids: Sequence[int] | slice) -> None:
+        self._command.timestamp = -1
+        count = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
+        self._sample_position(env_ids, count)
+        data = self.robot.data
+        self.pos_command_w[env_ids, 2] += data.default_root_pose.torch[env_ids, 2]
+        if self.cfg.simple_heading:
+            # Pick the closer of the two headings along the line to the target.
+            target = self.pos_command_w[env_ids] - data.root_pos_w.torch[env_ids]
+            forward = torch.atan2(target[:, 1], target[:, 0])
+            backward = wrap_to_pi(forward + torch.pi)
+            heading = data.heading_w.torch[env_ids]
+            facing = wrap_to_pi(forward - heading).abs() < wrap_to_pi(backward - heading).abs()
+            self.heading_command_w[env_ids] = torch.where(facing, forward, backward)
+        else:
+            self.heading_command_w[env_ids] = self.heading_command_w.new_empty(count).uniform_(*self.cfg.ranges.heading)
+
+    def _sample_position(self, env_ids: Sequence[int] | slice, count: int) -> None:
         self.pos_command_w[env_ids] = self._env.scene.env_origins[env_ids]
-        # offset the position command by the current root position
-        r = torch.empty(num_envs, device=self.device)
+        r = self.pos_command_w.new_empty(count)
         self.pos_command_w[env_ids, 0] += r.uniform_(*self.cfg.ranges.pos_x)
         self.pos_command_w[env_ids, 1] += r.uniform_(*self.cfg.ranges.pos_y)
-        self.pos_command_w[env_ids, 2] += self.robot.data.default_root_pose.torch[env_ids, 2]
-
-        if self.cfg.simple_heading:
-            # set heading command to point towards target
-            target_vec = self.pos_command_w[env_ids] - self.robot.data.root_pos_w.torch[env_ids]
-            target_direction = torch.atan2(target_vec[:, 1], target_vec[:, 0])
-            flipped_target_direction = wrap_to_pi(target_direction + torch.pi)
-
-            # compute errors to find the closest direction to the current heading
-            # this is done to avoid the discontinuity at the -pi/pi boundary
-            curr_to_target = wrap_to_pi(target_direction - self.robot.data.heading_w.torch[env_ids]).abs()
-            curr_to_flipped_target = wrap_to_pi(
-                flipped_target_direction - self.robot.data.heading_w.torch[env_ids]
-            ).abs()
-
-            # set the heading command to the closest direction
-            self.heading_command_w[env_ids] = torch.where(
-                curr_to_target < curr_to_flipped_target,
-                target_direction,
-                flipped_target_direction,
-            )
-        else:
-            # random heading command
-            self.heading_command_w[env_ids] = r.uniform_(*self.cfg.ranges.heading)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         # create markers if necessary for the first time
@@ -193,36 +191,8 @@ class TerrainBasedPose2dCommand(UniformPose2dCommand):
         # valid targets: (terrain_level, terrain_type, num_patches, 3)
         self.valid_targets: torch.Tensor = self.terrain.flat_patches["target"]
 
-    def _resample_command(self, env_ids: Sequence[int]):
-        # sample new position targets from the terrain
-        num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
-        ids = torch.randint(0, self.valid_targets.shape[2], size=(num_envs,), device=self.device)
+    def _sample_position(self, env_ids: Sequence[int] | slice, count: int) -> None:
+        ids = torch.randint(self.valid_targets.shape[2], (count,), device=self.device)
         self.pos_command_w[env_ids] = self.valid_targets[
             self.terrain.terrain_levels[env_ids], self.terrain.terrain_types[env_ids], ids
         ]
-        # offset the position command by the current root height
-        self.pos_command_w[env_ids, 2] += self.robot.data.default_root_pose.torch[env_ids, 2]
-
-        if self.cfg.simple_heading:
-            # set heading command to point towards target
-            target_vec = self.pos_command_w[env_ids] - self.robot.data.root_pos_w.torch[env_ids]
-            target_direction = torch.atan2(target_vec[:, 1], target_vec[:, 0])
-            flipped_target_direction = wrap_to_pi(target_direction + torch.pi)
-
-            # compute errors to find the closest direction to the current heading
-            # this is done to avoid the discontinuity at the -pi/pi boundary
-            curr_to_target = wrap_to_pi(target_direction - self.robot.data.heading_w.torch[env_ids]).abs()
-            curr_to_flipped_target = wrap_to_pi(
-                flipped_target_direction - self.robot.data.heading_w.torch[env_ids]
-            ).abs()
-
-            # set the heading command to the closest direction
-            self.heading_command_w[env_ids] = torch.where(
-                curr_to_target < curr_to_flipped_target,
-                target_direction,
-                flipped_target_direction,
-            )
-        else:
-            # random heading command
-            r = torch.empty(num_envs, device=self.device)
-            self.heading_command_w[env_ids] = r.uniform_(*self.cfg.ranges.heading)

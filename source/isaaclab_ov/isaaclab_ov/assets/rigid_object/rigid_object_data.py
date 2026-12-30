@@ -145,6 +145,7 @@ class RigidObjectData(BaseRigidObjectData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
+        self.pose_version += 1
 
     def _reset_pose(self, from_link: bool = True) -> None:
         """Reset pose-dependent cached rigid object properties.
@@ -159,6 +160,7 @@ class RigidObjectData(BaseRigidObjectData):
         # The root com pose is derived from the root link pose, so only invalidate it when the link
         # pose was the quantity written (otherwise we would clobber the freshly-written com pose).
         # The composite root state buffers always go stale on a pose write.
+        self.pose_version += 1
         reset_timestamps(
             [
                 self._root_com_pose_w if from_link else None,

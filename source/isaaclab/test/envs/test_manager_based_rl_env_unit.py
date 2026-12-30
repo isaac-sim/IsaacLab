@@ -148,9 +148,13 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     def simulate(**kwargs) -> None:
         state.add_(1)
         poses.copy_(state)
+        if env_kind == "manager":
+            data.pose_version += 1
 
     def forward() -> None:
         poses.copy_(state)
+        if env_kind == "manager":
+            data.pose_version += 1
         calls.append("forward")
 
     def render(**kwargs) -> None:
@@ -200,6 +204,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     if env_kind == "manager":
         # A zero heading target projects to a yaw rate that depends on the current pose.
         data = SimpleNamespace(
+            pose_version=0,
             heading_w=SimpleNamespace(torch=poses[:, 0]),
             root_lin_vel_b=SimpleNamespace(torch=torch.zeros(2, 3)),
             root_ang_vel_b=SimpleNamespace(torch=torch.zeros(2, 3)),
@@ -291,15 +296,21 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     obs, extras = env.reset()
     if env_kind == "manager":
         torch.testing.assert_close(obs["target"][:, 2], torch.ones(2))
-        # Changing the pose without stepping changes the heading error immediately.
-        poses.zero_()
-        torch.testing.assert_close(env.command_manager.get_command("velocity")[:, 2], torch.zeros(2))
     assert "write" not in calls
     for agent in agents:
         assert "final_obs" not in extras_of(agent)
         assert "images" not in extras_of(agent)
         assert extras_of(agent)["log"] == {"episode": 1}
         assert extras_of(agent)["user"] is sentinel
+    if env_kind == "manager":
+        # Repeated reads reuse the command until its target or the robot pose changes.
+        assert env.command_manager.get_command("velocity") is command.command
+        command.cfg.ranges.heading = (0.25, 0.25)
+        command.reset([0])
+        torch.testing.assert_close(command.command[:, 2], torch.tensor([1.25, 1.0]))
+        poses.zero_()
+        data.pose_version += 1
+        torch.testing.assert_close(command.command[:, 2], torch.tensor([0.25, 0.0]))
     # External truncation must not change the task's own end reasons during reset.
     for task_terminated, task_timeout in ((False, False), (True, False), (False, True)):
         done[:] = torch.tensor([task_terminated, False])

@@ -178,6 +178,7 @@ class ArticulationData(BaseArticulationData):
         """
         # update the simulation timestamp
         self._sim_timestamp += dt
+        self.pose_version += 1
         if not self._is_primed:
             return
         # Trigger a finite-difference refresh of the joint acceleration at step frequency. The
@@ -198,6 +199,7 @@ class ArticulationData(BaseArticulationData):
         # The root com pose is derived from the root link pose, so only invalidate it when the link
         # pose was the quantity written (otherwise we would clobber the freshly-written com pose).
         # Body poses and the composite state buffers always go stale on a pose write.
+        self.pose_version += 1
         reset_timestamps(
             [
                 self._root_com_pose_w if from_link else None,

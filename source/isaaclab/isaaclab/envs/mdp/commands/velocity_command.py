@@ -17,6 +17,7 @@ from isaaclab.assets import Articulation
 from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils import index_fill_
+from isaaclab.utils.buffers import TimestampedBuffer
 
 if TYPE_CHECKING:
     from ... import ManagerBasedEnv
@@ -73,7 +74,7 @@ class UniformVelocityCommand(CommandTerm):
         # -- robot
         self.robot: Articulation = env.scene[cfg.asset_name]
 
-        # crete buffers to store the command
+        self._command = TimestampedBuffer()
         # -- command: x vel, y vel, yaw vel, heading
         self.vel_command_b = torch.zeros(self.num_envs, 3, device=self.device)
         self.heading_target = torch.zeros(self.num_envs, device=self.device)
@@ -106,10 +107,18 @@ class UniformVelocityCommand(CommandTerm):
         """Desired base velocity with the yaw rate evaluated at the current heading."""
         if not self.cfg.heading_command:
             return self.vel_command_b
-        error = math_utils.wrap_to_pi(self.heading_target - self.robot.data.heading_w.torch)
+        data = self.robot.data
+        # Capture the calculation even if eager execution already populated the cache.
+        capturing = self.vel_command_b.is_cuda and torch.cuda.is_current_stream_capturing()
+        if not capturing and self._command.timestamp == data.pose_version:
+            return self._command.data
+        error = math_utils.wrap_to_pi(self.heading_target - data.heading_w.torch)
         yaw = torch.clip(self.cfg.heading_control_stiffness * error, *self.cfg.ranges.ang_vel_z)
         yaw = torch.where(self.is_heading_env & ~self.is_standing_env, yaw, self.vel_command_b[:, 2])
-        return torch.cat((self.vel_command_b[:, :2], yaw[:, None]), dim=1)
+        command = torch.cat((self.vel_command_b[:, :2], yaw[:, None]), dim=1)
+        if not capturing:
+            self._command.data, self._command.timestamp = command, data.pose_version
+        return command
 
     """
     Implementation specific functions.
@@ -158,6 +167,7 @@ class UniformVelocityCommand(CommandTerm):
 
     def _resample(self, env_ids):
         super()._resample(env_ids)
+        self._command.timestamp = -1
         # Standing is part of the sampled target, including any task-specific sampling.
         self.vel_command_b[env_ids] = torch.where(self.is_standing_env[env_ids, None], 0.0, self.vel_command_b[env_ids])
 
