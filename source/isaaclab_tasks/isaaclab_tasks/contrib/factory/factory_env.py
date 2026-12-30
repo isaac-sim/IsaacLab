@@ -183,43 +183,13 @@ class FactoryEnv(DirectRLEnv):
         if len(env_ids) > 0:
             self._reset_buffers(env_ids)
 
-        self.actions = self.ema_factor * action.clone().to(self.device) + (1 - self.ema_factor) * self.actions
+        self.actions = self.ema_factor * action + (1 - self.ema_factor) * self.actions
 
     def close_gripper_in_place(self):
         """Keep gripper in current position as gripper closes."""
-        actions = torch.zeros((self.num_envs, 6), device=self.device)
-
-        # Interpret actions as target pos displacements and set pos target
-        pos_actions = actions[:, 0:3] * self.pos_threshold
-        ctrl_target_fingertip_midpoint_pos = self.fingertip_midpoint_pos + pos_actions
-
-        # Interpret actions as target rot (axis-angle) displacements
-        rot_actions = actions[:, 3:6]
-
-        # Convert to quat and set rot target
-        angle = torch.linalg.norm(rot_actions, ord=2, dim=-1)
-        axis = rot_actions / angle.unsqueeze(-1)
-
-        rot_actions_quat = torch_utils.quat_from_angle_axis(angle, axis)
-
-        rot_actions_quat = torch.where(
-            angle.unsqueeze(-1).repeat(1, 4) > 1.0e-6,
-            rot_actions_quat,
-            torch.tensor([0.0, 0.0, 0.0, 1.0], device=self.device).repeat(self.num_envs, 1),
-        )
-        ctrl_target_fingertip_midpoint_quat = torch_utils.quat_mul(rot_actions_quat, self.fingertip_midpoint_quat)
-
-        target_euler_xyz = torch.stack(torch_utils.euler_xyz_from_quat(ctrl_target_fingertip_midpoint_quat), dim=1)
-        target_euler_xyz[:, 0] = 3.14159
-        target_euler_xyz[:, 1] = 0.0
-
-        ctrl_target_fingertip_midpoint_quat = torch_utils.quat_from_euler_xyz(
-            roll=target_euler_xyz[:, 0], pitch=target_euler_xyz[:, 1], yaw=target_euler_xyz[:, 2]
-        )
-
         self.generate_ctrl_signals(
-            ctrl_target_fingertip_midpoint_pos=ctrl_target_fingertip_midpoint_pos,
-            ctrl_target_fingertip_midpoint_quat=ctrl_target_fingertip_midpoint_quat,
+            ctrl_target_fingertip_midpoint_pos=self.fingertip_midpoint_pos,
+            ctrl_target_fingertip_midpoint_quat=factory_utils.upright_fingertip_quat(self.fingertip_midpoint_quat),
             ctrl_target_gripper_dof_pos=0.0,
         )
 
@@ -230,16 +200,7 @@ class FactoryEnv(DirectRLEnv):
         if self.last_update_timestamp < self._robot._data._sim_timestamp:
             self._compute_intermediate_values(dt=self.physics_dt)
 
-        # Interpret actions as target pos displacements and set pos target
-        pos_actions = self.actions[:, 0:3] * self.pos_threshold
-
-        # Interpret actions as target rot (axis-angle) displacements
-        rot_actions = self.actions[:, 3:6]
-        if self.cfg_task.unidirectional_rot:
-            rot_actions = rot_actions.clone()
-            rot_actions[:, 2] = -(rot_actions[:, 2] + 1.0) * 0.5  # [-1, 0]
-        rot_actions = rot_actions * self.rot_threshold
-
+        pos_actions = self.actions[:, :3] * self.pos_threshold
         ctrl_target_fingertip_midpoint_pos = self.fingertip_midpoint_pos + pos_actions
         # To speed up learning, never allow the policy to move more than 5cm away from the base.
         fixed_pos_action_frame = self.fixed_pos_obs_frame + self.init_fixed_pos_obs_noise
@@ -249,24 +210,8 @@ class FactoryEnv(DirectRLEnv):
         )
         ctrl_target_fingertip_midpoint_pos = fixed_pos_action_frame + pos_error_clipped
 
-        # Convert to quat and set rot target
-        angle = torch.linalg.norm(rot_actions, ord=2, dim=-1)
-        axis = rot_actions / angle.unsqueeze(-1)
-
-        rot_actions_quat = torch_utils.quat_from_angle_axis(angle, axis)
-        rot_actions_quat = torch.where(
-            angle.unsqueeze(-1).repeat(1, 4) > 1e-6,
-            rot_actions_quat,
-            torch.tensor([0.0, 0.0, 0.0, 1.0], device=self.device).repeat(self.num_envs, 1),
-        )
-        ctrl_target_fingertip_midpoint_quat = torch_utils.quat_mul(rot_actions_quat, self.fingertip_midpoint_quat)
-
-        target_euler_xyz = torch.stack(torch_utils.euler_xyz_from_quat(ctrl_target_fingertip_midpoint_quat), dim=1)
-        target_euler_xyz[:, 0] = 3.14159  # Restrict actions to be upright.
-        target_euler_xyz[:, 1] = 0.0
-
-        ctrl_target_fingertip_midpoint_quat = torch_utils.quat_from_euler_xyz(
-            roll=target_euler_xyz[:, 0], pitch=target_euler_xyz[:, 1], yaw=target_euler_xyz[:, 2]
+        ctrl_target_fingertip_midpoint_quat = factory_utils.fingertip_target_quat(
+            self.fingertip_midpoint_quat, self.actions[:, 3:6], self.rot_threshold, self.cfg_task.unidirectional_rot
         )
 
         self.generate_ctrl_signals(
