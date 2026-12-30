@@ -12,8 +12,18 @@ import copy
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from isaaclab.managers import CommandTermCfg
+from isaaclab.utils.configclass import config_items
+
 if TYPE_CHECKING:
     from .isaac_teleop_device import IsaacTeleopDevice
+
+
+def hold_teleop_commands(commands: object) -> None:
+    """Keep the sampled goals until reset. Command timers require finite bounds."""
+    for _, command in config_items(commands):
+        if isinstance(command, CommandTermCfg):
+            command.resampling_time_range = (1.0e9, 1.0e9)
 
 
 def prepare_teleop_action(

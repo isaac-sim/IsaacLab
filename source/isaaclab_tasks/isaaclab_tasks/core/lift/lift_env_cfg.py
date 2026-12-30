@@ -629,6 +629,9 @@ class ReorientEnvCfg(ManagerBasedRLEnvCfg):
 class LiftEnvCfg(ReorientEnvCfg):
     """Object lifting environment: the reorientation environment tracking position only."""
 
+    teleop_goals = {"object_reached_goal": DoneTerm(func=mdp.object_reached_goal)}
+    """Additional termination conditions for live teleoperation with a fixed goal."""
+
     def __post_init__(self):
         super().__post_init__()
         # commands and rewards: track the position only

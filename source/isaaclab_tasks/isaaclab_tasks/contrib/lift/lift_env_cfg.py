@@ -24,6 +24,7 @@ from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.lift import mdp
+from isaaclab_tasks.core.lift.mdp import object_reached_goal
 
 ##
 # Scene definition
@@ -204,6 +205,9 @@ class LiftEnvCfg(ManagerBasedRLEnvCfg):
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventCfg = EventCfg()
     curriculum: CurriculumCfg = CurriculumCfg()
+
+    teleop_goals = {"object_reached_goal": DoneTerm(func=object_reached_goal)}
+    """Additional termination conditions for live teleoperation with a fixed goal."""
 
     def __post_init__(self):
         """Post initialization."""

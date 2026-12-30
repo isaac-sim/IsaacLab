@@ -30,11 +30,9 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
-from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.string import string_to_callable
 
 import isaaclab_tasks  # noqa: F401
-from isaaclab_tasks.core.lift import mdp
 from isaaclab_tasks.utils import resolve_task_config, setup_preset_cli
 
 from .. import (
@@ -47,7 +45,7 @@ from .. import (
     se3_keyboard_teleop_cfg,
     se3_spacemouse_teleop_cfg,
 )
-from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
+from ..action_policy import hold_teleop_commands, initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
 from ._instruction_display import log_teleop_controls
 from ._ovxr_launch import (
@@ -225,13 +223,11 @@ def _resolve_env_cfg() -> tuple[
             "Teleoperation is only supported for ManagerBasedRLEnv environments. "
             f"Received environment config type: {type(env_cfg).__name__}"
         )
-    # modify configuration
     env_cfg.terminations.time_out = None
-    if "Lift" in args_cli.task:
-        # set the resampling time range to large number to avoid resampling
-        env_cfg.commands.object_pose.resampling_time_range = (1.0e9, 1.0e9)
-        # add termination condition for reaching the goal otherwise the environment won't reset
-        env_cfg.terminations.object_reached_goal = DoneTerm(func=mdp.object_reached_goal)
+    if goals := getattr(env_cfg, "teleop_goals", None):
+        for name, term in goals.items():
+            setattr(env_cfg.terminations, name, term)
+        hold_teleop_commands(env_cfg.commands)
 
     teleop_cfg = select_teleop_cfg(
         env_cfg,
@@ -323,12 +319,6 @@ def run_teleoperation(  # noqa: C901
             # create environment
             kwargs = {"sim": presentation.session.simulation_context} if presentation is not None else {}
             env = gym.make(args_cli.task, cfg=env_cfg, **kwargs).unwrapped
-            # check environment name (for reach , we don't allow the gripper)
-            if "Reach" in args_cli.task:
-                logger.warning(
-                    f"The environment '{args_cli.task}' does not support gripper control. The device command will be"
-                    " ignored."
-                )
         except Exception:
             # Cleanup below keeps this error; the command must not report success.
             logger.exception("Failed to create environment")
