@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 ##
 # Pre-defined configs
 ##
-from isaaclab_assets import ANYMAL_D_CFG, G1_MINIMAL_CFG, H1_MINIMAL_CFG  # isort:skip
+from isaaclab_assets import ANYMAL_D_CFG, G1_LEGACY_MINIMAL_CFG, H1_MINIMAL_CFG  # isort:skip
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg  # isort:skip
 
 
@@ -98,7 +98,7 @@ class RobotSceneCfg(InteractiveSceneCfg):
     if args_cli.robot == "h1":
         robot: ArticulationCfg = replace(H1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     elif args_cli.robot == "g1":
-        robot: ArticulationCfg = replace(G1_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+        robot: ArticulationCfg = replace(G1_LEGACY_MINIMAL_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     elif args_cli.robot == "anymal_d":
         robot: ArticulationCfg = replace(ANYMAL_D_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     else:

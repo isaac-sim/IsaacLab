@@ -27,7 +27,9 @@ cleanup_container() {
     benchmark_pid=""
   fi
 }
-trap cleanup_container EXIT
+# The base and PR each get an empty dependency cache, discarded after their samples.
+dependency_cache="$(mktemp -d)" || exit 1
+trap 'cleanup_container; rm -rf -- "$dependency_cache"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -48,6 +50,8 @@ run_attempt() {
   timeout "${bench_timeout_s}" docker run --name "$container" --gpus all --network=host \
     --ipc=private --shm-size "$(df -B1 /dev/shm | awk 'NR==2 {print $2}')" \
     --user "$(id -u):$(id -g)" \
+    -e PERF_DEPENDENCY_CACHE=/tmp/dependency-cache \
+    -v "$dependency_cache:/tmp/dependency-cache" \
     -e HOME=/tmp/isaaclab-ci-home \
     -e XDG_CACHE_HOME=/tmp/isaaclab-ci-home/.cache \
     -e XDG_DATA_HOME=/tmp/isaaclab-ci-home/.local/share \

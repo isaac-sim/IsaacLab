@@ -3,16 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Assert that Warp resolved its kernel cache to the directory CI mounted.
-
-Run inside the test container when ``WARP_CACHE_PATH`` is set. A Warp that
-silently ignores the mount is indistinguishable from a working cache that never
-gets a hit, so this fails the job loudly instead.
-
-Lives under ``tools/`` rather than beside the action because ``.dockerignore``
-excludes ``.github/``, so a copy there would be missing from any container that
-is not bind-mounted.
-"""
+"""Verify that Warp uses CI's restored kernel directory on Windows and in Linux containers."""
 
 import os
 import re
@@ -22,12 +13,12 @@ import warp as wp
 wp.init()
 
 expected = os.path.realpath(os.environ["WARP_CACHE_PATH"])
-actual = os.path.realpath(wp.config.kernel_cache_dir)
+actual = os.path.realpath(wp.config.kernel_cache_dir.removeprefix("\\\\?\\"))
 
 print(f"Warp version: {wp.config.version}")
 print(f"Warp kernel cache directory: {actual}")
 
-if os.path.commonpath([actual, expected]) != expected:
+if os.path.normcase(os.path.commonpath([actual, expected])) != os.path.normcase(expected):
     raise SystemExit(f"Warp cache path mismatch: expected {expected}, got {actual}")
 
 # The cache key is scoped on the warp-lang version pinned in the lockfile, and

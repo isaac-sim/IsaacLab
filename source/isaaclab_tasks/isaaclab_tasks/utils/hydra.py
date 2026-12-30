@@ -864,6 +864,66 @@ def is_task_run_launchable(task_name: str, run: tuple[str | None, str | None, st
     return True
 
 
+class TaskPresets:
+    """Index a task once and group equivalent launch requests before validating them."""
+
+    def __init__(self, task_name: str, cfg):
+        self.task_name = task_name
+        self.interpolated = False
+
+        def alternatives(node):
+            if isinstance(node, PresetCfg):
+                return _preset_fields(node)
+            if isinstance(node, str) and "${" in node:
+                self.interpolated = True
+            return None
+
+        self.graph = ConfigGraph(cfg, alternatives)
+        self.names = _preset_targets(self.graph.branches.values())
+
+    def map_launches(self, candidates, project):
+        """Yield valid runs in candidate order, computing project(config, launch) once per distinct selection."""
+        outcomes = {}
+        for run in candidates:
+            try:
+                selector = PresetSelection([name for name in run if name is not None])
+                selection, choices = self.graph.select(selector.pick, "env")
+                if any(
+                    name and target not in selector.matches.get(name, ())
+                    for name, target in zip(run, (PresetTarget.PHYSICS, PresetTarget.RENDERER))
+                ):
+                    continue
+                if self.interpolated:
+                    # Interpolations may depend on state outside the selected branches.
+                    selection = run
+                fresh = selection not in outcomes
+                if fresh:
+                    outcomes[selection] = None
+                    cfg = self.graph.materialize(choices)
+                    if self.interpolated and _has_interpolations(cfg):
+                        cfg, _, _ = _compose_hydra(self.task_name, cfg, None, [])
+                    replace_strings_with_env_cfg_spaces(cfg)
+                    validate(cfg)
+                    launch = validate_launch(cfg, {"visualizer": []})
+            except ValueError:
+                continue
+            if fresh:
+                outcomes[selection] = project(cfg, launch)
+            if outcomes[selection] is not None:
+                yield run, outcomes[selection]
+
+
+def load_task_presets(task_name: str) -> TaskPresets | None:
+    """Return the preset index or None if the task's env config cannot be loaded."""
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+
+    try:
+        cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
+    except Exception:
+        return None
+    return TaskPresets(task_name, cfg)
+
+
 def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str | None]] | None:
     """Return the preset combinations of *task_name* that can launch, one per distinct config.
 
@@ -885,57 +945,16 @@ def resolve_task_runs(task_name: str) -> list[tuple[str | None, str | None, str 
         first run is the one the task uses when no names are passed, unless that run cannot launch.
         ``None`` if the task's env config cannot be loaded.
     """
-    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
-
-    try:
-        cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-    except Exception:
+    presets = load_task_presets(task_name)
+    if presets is None:
         return None
-
-    interpolated = False
-
-    def alternatives(node):
-        nonlocal interpolated
-        if isinstance(node, PresetCfg):
-            return _preset_fields(node)
-        if isinstance(node, str) and "${" in node:
-            interpolated = True
-        return None
-
-    graph = ConfigGraph(cfg, alternatives)
-    preset_map = _preset_targets(graph.branches.values())
+    preset_map = presets.names
     physics, renderers = preset_map[PresetTarget.PHYSICS], preset_map[PresetTarget.RENDERER]
     domains = [name for name in preset_map[PresetTarget.DOMAIN] if name not in physics and name not in renderers]
     candidates = product([None, *physics], [None, *renderers], [None, *domains])
 
     runs: dict[str, tuple[str | None, str | None, str | None]] = {}
-    outcomes = {}
-    for run in candidates:
-        try:
-            selector = PresetSelection([name for name in run if name is not None])
-            selection, choices = graph.select(selector.pick, "env")
-            if any(
-                name and target not in selector.matches.get(name, ())
-                for name, target in zip(run, (PresetTarget.PHYSICS, PresetTarget.RENDERER))
-            ):
-                continue
-            if interpolated:
-                # Interpolations may depend on state outside the selected branches.
-                selection = run
-            fresh = selection not in outcomes
-            if fresh:
-                outcomes[selection] = None
-                env_cfg = graph.materialize(choices)
-                if interpolated and _has_interpolations(env_cfg):
-                    env_cfg, _, _ = _compose_hydra(task_name, env_cfg, None, [])
-                replace_strings_with_env_cfg_spaces(env_cfg)
-                validate(env_cfg)
-                validate_launch(env_cfg, {"visualizer": []})
-        except ValueError:
-            continue
-        if fresh:
-            outcomes[selection] = repr(to_dict(env_cfg))
-        key = outcomes[selection]
-        if key is not None and (key not in runs or run.count(None) < runs[key].count(None)):
+    for run, key in presets.map_launches(candidates, lambda cfg, _: repr(to_dict(cfg))):
+        if key not in runs or run.count(None) < runs[key].count(None):
             runs[key] = run
     return list(runs.values())

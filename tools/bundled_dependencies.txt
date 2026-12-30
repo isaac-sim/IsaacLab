@@ -1,0 +1,4 @@
+hyperscan==0.9.1
+libarchive-c==5.3
+pyelftools==0.33
+zstandard==0.25.0
