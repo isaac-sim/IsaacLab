@@ -1772,7 +1772,10 @@ class NewtonVisualizerBase(BaseVisualizer):
     def _draw_camera_speed(self, imgui) -> None:
         """Draw the keyboard speed of the free camera; tracking cameras and sensors do not move with the keys."""
         view = self._pose_source_view()
-        if view.camera is not None or self._is_tracking_view(view):
+        rtx_index = getattr(self, "rtx_view_index", None)
+        rtx_view = self._image_views[rtx_index] if rtx_index is not None else None
+        # The OVRTX view draws the free camera, so the keys move it although it has a camera of its own.
+        if (view.camera is not None and view is not rtx_view) or self._is_tracking_view(view):
             return
         speed = float(self._viewer._camera_speed)
         changed, speed = imgui.slider_float(

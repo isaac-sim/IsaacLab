@@ -364,8 +364,8 @@ def test_a_free_view_records_the_rtx_window_instead_of_an_opengl_render():
 
 
 def test_the_camera_speed_slider_sets_the_free_cameras_keyboard_speed():
-    free, tracking = _view(PerspectiveCameraCfg()), _view(TrackingCameraCfg(env_index=0))
-    viz = _switchable([free, tracking])
+    free, tracking, rtx = _view(PerspectiveCameraCfg()), _view(TrackingCameraCfg(env_index=0)), _rtx_view()
+    viz = _switchable([free, tracking, rtx])
     viz._viewer = SimpleNamespace(_camera_speed=5.0, camera_speed=5.0)
     viz._pose_source_view = lambda: viz.current_image_view
     imgui = SimpleNamespace(
@@ -379,6 +379,11 @@ def test_the_camera_speed_slider_sets_the_free_cameras_keyboard_speed():
     assert viz._viewer.camera_speed == 5.0  # a tracking camera does not move with the keys
 
     viz.current_image_view = free
+    viz._draw_camera_speed(imgui)
+    assert viz._viewer.camera_speed == 12.0
+
+    viz._viewer.camera_speed = 5.0
+    viz.current_image_view = rtx  # the keys also move the free camera while OVRTX draws it
     viz._draw_camera_speed(imgui)
     assert viz._viewer.camera_speed == 12.0
 
