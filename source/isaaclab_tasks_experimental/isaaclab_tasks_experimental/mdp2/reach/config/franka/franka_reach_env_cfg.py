@@ -15,7 +15,7 @@ from isaaclab_ov.sim.schemas import PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.utils import configclass, replace
 
-from isaaclab_assets import FRANKA_MINIMAL_CFG
+from isaaclab_assets import FRANKA_MINIMAL_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 from ... import reach_env_cfg as shared
 from ...reach_env_cfg import ReachEnvCfg, ReachSceneCfg, robot
@@ -27,7 +27,7 @@ FRANKA_ROBOT_CFG = replace(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=replace(
         FRANKA_MINIMAL_CFG.spawn,
-        variants={**FRANKA_MINIMAL_CFG.spawn.variants, "Physics": "mujoco"},
+        variants={**FRANKA_MINIMAL_CFG.spawn.variants, **FRANKA_PANDA_SOLVER_VARIANTS["mujoco"]},
         collision_props=sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False),
         rigid_props=[
             PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),

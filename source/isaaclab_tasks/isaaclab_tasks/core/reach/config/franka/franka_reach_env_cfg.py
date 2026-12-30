@@ -33,12 +33,17 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils import math as math_utils
 
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg, preset, variant_presets
 
 ##
 # Pre-defined configs
 ##
-from isaaclab_assets import FRANKA_MINIMAL_CFG, FRANKA_PANDA_CFG  # isort: skip
+from isaaclab_assets import (  # isort: skip
+    FRANKA_MINIMAL_CFG,
+    FRANKA_PANDA_ARM_DRIVE_STIFFNESS,
+    FRANKA_PANDA_CFG,
+    FRANKA_PANDA_SOLVER_VARIANTS,
+)
 
 from ...reach_env_cfg import REACH_SIM_CFG, ReachEnvCfg, RewardsCfg
 
@@ -183,7 +188,18 @@ class FrankaReachEnvCfg(ReachEnvCfg):
             "panda_joint[5-6]": 15.0,
             "panda_joint7": 12.0,
         }
-        self.scene.robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+        self.scene.robot.spawn.variants.update(
+            variant_presets(
+                FRANKA_PANDA_SOLVER_VARIANTS,
+                default="mujoco",
+                ovphysx="physx",
+                newton_steel="physx_newton",
+            )
+        )
+        # Steel reads the joint drives, which the Newton payload stiffens for standalone use; keep the shared gains.
+        self.scene.robot.actuators["panda_arm"].stiffness = preset(
+            default=None, newton_steel=dict(FRANKA_PANDA_ARM_DRIVE_STIFFNESS)
+        )
         steel_solver = self.sim.physics.newton_steel.solver_cfg
         steel_solver.iterations = 4
         steel_solver.update_mass_matrix_interval = 4

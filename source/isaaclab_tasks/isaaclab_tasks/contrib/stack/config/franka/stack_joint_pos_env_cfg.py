@@ -13,12 +13,12 @@ from isaaclab_tasks.contrib.stack.stack_env_cfg import (
     apply_default_semantics,
     make_ee_frame_cfg,
 )
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.utils import variant_presets
 
 ##
 # Pre-defined configs
 ##
-from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG  # isort: skip
+from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG, FRANKA_PANDA_SOLVER_VARIANTS  # isort: skip
 
 # Default arm + gripper joint pose
 _FRANKA_STACK_IK_REL_INIT_JOINT_POS: dict[str, float] = {
@@ -56,7 +56,13 @@ class FrankaCubeStackEnvCfg(StackEnvCfg):
             prim_path="{ENV_REGEX_NS}/Robot",
             init_state=ArticulationCfg.InitialStateCfg(joint_pos=_FRANKA_STACK_IK_REL_INIT_JOINT_POS),
         )
-        self.scene.robot.spawn.variants["Physics"] = preset(default="physx", newton_mjwarp="mujoco")
+        self.scene.robot.spawn.variants.update(
+            variant_presets(
+                FRANKA_PANDA_SOLVER_VARIANTS,
+                default="physx",
+                newton_mjwarp="mujoco",
+            )
+        )
 
         # Tag the table / ground / robot semantic classes.
         apply_default_semantics(self.scene)

@@ -42,7 +42,7 @@ from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
-from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 from . import mdp
 from .geometry import (
@@ -358,7 +358,7 @@ class PourSceneCfg(InteractiveSceneCfg):
     )
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     robot.spawn.usd_path = FRANKA_POUR_ROBOT_USD_PATH
-    robot.spawn.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
+    robot.spawn.variants = {**FRANKA_PANDA_SOLVER_VARIANTS["mujoco"], "Colliders": "convex_hulls"}
     robot.spawn.func = spawn_franka_with_arm_collisions
     # The pouring asset relies on arm self-collision; author it in both namespaces so whichever
     # backend resolves the articulation sees the flag.

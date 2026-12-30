@@ -32,7 +32,7 @@ from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 from isaaclab.utils import configclass, instantiate, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-from isaaclab_assets import FRANKA_PANDA_HIGH_PD_CFG
+from isaaclab_assets import FRANKA_PANDA_HIGH_PD_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
@@ -126,7 +126,7 @@ class FrankaHaplySceneCfg(InteractiveSceneCfg):
     robot: ArticulationCfg = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
     robot.init_state.pos = (-0.02, 0.0, 1.05)
     robot.spawn.activate_contact_sensors = True
-    robot.spawn.variants["Physics"] = "mujoco"
+    robot.spawn.variants.update(FRANKA_PANDA_SOLVER_VARIANTS["mujoco"])
 
     cube = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/Cube",

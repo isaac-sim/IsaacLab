@@ -23,10 +23,10 @@ from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg, variant_presets
 from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
 
-from isaaclab_assets.robots.franka import FRANKA_PANDA_HIGH_PD_CFG
+from isaaclab_assets.robots.franka import FRANKA_PANDA_HIGH_PD_CFG, FRANKA_PANDA_SOLVER_VARIANTS
 
 BenchmarkMode = Literal["render", "physics_render"]
 """Animation mode used by the render benchmark.
@@ -142,7 +142,13 @@ class RenderBenchmarkSceneCfg(InteractiveSceneCfg):
         prim_path="{ENV_REGEX_NS}/Robot",
         init_state=replace(FRANKA_PANDA_HIGH_PD_CFG.init_state, pos=(1.0, 0.0, 0.0), rot=(0.0, 0.0, 1.0, 0.0)),
     )
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+    robot.spawn.variants.update(
+        variant_presets(
+            FRANKA_PANDA_SOLVER_VARIANTS,
+            default="mujoco",
+            ovphysx="physx",
+        )
+    )
     cabinet: ArticulationCfg = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Cabinet",
         spawn=sim_utils.UsdFileCfg(

@@ -11,9 +11,13 @@ from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sensors.frame_transformer import OffsetCfg
 from isaaclab.utils import configclass, replace
 
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.utils import preset, variant_presets
 
-from isaaclab_assets.robots.franka import FRANKA_PANDA_CFG
+from isaaclab_assets.robots.franka import (
+    FRANKA_PANDA_ARM_DRIVE_STIFFNESS,
+    FRANKA_PANDA_CFG,
+    FRANKA_PANDA_SOLVER_VARIANTS,
+)
 
 from ... import mdp
 from ...cabinet_env_cfg import FRAME_MARKER_SMALL_CFG, CabinetEnvCfg, CabinetSceneCfg, RewardsCfg
@@ -24,7 +28,14 @@ class FrankaCabinetSceneCfg(CabinetSceneCfg):
     """Cabinet scene configured for the Franka robot."""
 
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+    robot.spawn.variants.update(
+        variant_presets(
+            FRANKA_PANDA_SOLVER_VARIANTS,
+            default="mujoco",
+            ovphysx="physx",
+            newton_steel="physx_newton",
+        )
+    )
     ee_frame = FrameTransformerCfg(
         prim_path="{ENV_REGEX_NS}/Robot/(Geometry/)?panda_link0",
         debug_vis=False,
@@ -108,6 +119,10 @@ class FrankaCabinetEnvCfg(CabinetEnvCfg):
         # Retract the hand so randomized resets clear the lower cabinet doors and knobs.
         self.scene.robot.init_state.joint_pos["panda_joint2"] = -1.1
         self.scene.robot.actuators["panda_arm"].damping = 80.0
+        # Steel reads the joint drives, which the Newton payload stiffens for standalone use; keep the shared gains.
+        self.scene.robot.actuators["panda_arm"].stiffness = preset(
+            default=None, newton_steel=dict(FRANKA_PANDA_ARM_DRIVE_STIFFNESS)
+        )
         # MJWarp does not enforce this limit; the velocity-limit reward penalizes excess speed.
         self.scene.robot.actuators["panda_arm"].joint_velocity_limit = 0.3
         self.episode_length_s = 16.0

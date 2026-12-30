@@ -380,6 +380,21 @@ Use ``preset()`` when the definition fits on a single line. Use a
 ``PresetCfg`` subclass when the options are verbose enough to benefit from
 type annotations and multiline formatting.
 
+Assets with one ``Enabled``/``Disabled`` variant set per solver need several variant sets to change
+together. :func:`~isaaclab_tasks.utils.hydra.variant_presets` spreads named groups of selections over
+one ``preset()`` per variant set:
+
+.. code-block:: python
+
+    from isaaclab_assets import FRANKA_PANDA_SOLVER_VARIANTS
+
+    from isaaclab_tasks.utils import variant_presets
+
+    # MuJoCo and Newton by default, PhysX alone for the PhysX backends
+    self.scene.robot.spawn.variants.update(
+        variant_presets(FRANKA_PANDA_SOLVER_VARIANTS, default="mujoco", ovphysx="physx")
+    )
+
 The preset system discovers ``preset()`` values anywhere in the config tree,
 including inside dict-valued fields such as ``actuators``:
 

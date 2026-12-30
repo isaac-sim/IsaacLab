@@ -14,10 +14,11 @@ The following configurations are available:
 * :obj:`FRANKA_PANDA_LEGACY_HIGH_PD_CFG`: Deprecated legacy high-PD configuration, removed in 3.2
 * :obj:`FRANKA_ROBOTIQ_GRIPPER_CFG`: Franka robot with a Robotiq 2F-85 gripper
 
-Use ``FRANKA_PANDA_CFG`` for new code and select its ``Physics`` variant for the chosen backend.
+Use ``FRANKA_PANDA_CFG`` for new code and select its solver variants for the chosen backend from
+:obj:`FRANKA_PANDA_SOLVER_VARIANTS`.
 Migrate ``FRANKA_PANDA_LEGACY_CFG`` to ``FRANKA_PANDA_CFG`` and
 ``FRANKA_PANDA_LEGACY_HIGH_PD_CFG`` to ``FRANKA_PANDA_HIGH_PD_CFG``.
-Choose the ``Physics`` and ``Colliders`` variants for your task, update actuator overrides from
+Choose the solver and ``Colliders`` variants for your task, update actuator overrides from
 ``panda_shoulder`` and ``panda_forearm`` to ``panda_arm``, and account for the passive mimic
 finger. Revalidate controllers and saved policies against the flat asset. Until their removal in 3.2,
 the legacy configurations retain their original USD and actuator settings. The former
@@ -43,6 +44,29 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 ##
 # Configuration
 ##
+
+FRANKA_PANDA_SOLVER_VARIANTS: dict[str, dict[str, str]] = {
+    "physx": {"PhysX": "Enabled", "MuJoCo": "Disabled", "Newton": "Disabled"},
+    "mujoco": {"PhysX": "Disabled", "MuJoCo": "Enabled", "Newton": "Enabled"},
+    "physx_newton": {"PhysX": "Enabled", "MuJoCo": "Disabled", "Newton": "Enabled"},
+}
+"""Solver variant selections of the Franka Panda asset, keyed by the payloads a backend loads.
+
+The asset exposes one ``Enabled``/``Disabled`` variant set per solver runtime. ``physx`` serves the PhysX
+backends, ``mujoco`` serves Newton with the MuJoCo Warp solver, which reads both the MuJoCo and the Newton
+payload, and ``physx_newton`` serves the other Newton solvers that read PhysX schemas as a fallback. Never
+enable ``PhysX`` together with ``MuJoCo``: the MuJoCo payload replaces the joint drives with MuJoCo actuators.
+"""
+
+FRANKA_PANDA_ARM_DRIVE_STIFFNESS = {"panda_joint[1-2]": 1000.0, "panda_joint[3-4]": 750.0, "panda_joint[5-7]": 300.0}
+"""Arm drive stiffness [N*m/rad] authored in the asset's shared physics payload."""
+
+FRANKA_PANDA_ARM_DRIVE_DAMPING = {"panda_joint[1-2]": 20.0, "panda_joint[3-4]": 4.0, "panda_joint[5-7]": 2.0}
+"""Arm drive damping [N*m*s/rad] authored in the asset's shared physics payload.
+
+The Newton payload authors stiffer standalone gains, so configurations that enable it without the MuJoCo
+payload set these values explicitly to keep the shared gains.
+"""
 
 _FRANKA_PANDA_LEGACY_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
@@ -107,7 +131,7 @@ for actuator in ("panda_shoulder", "panda_forearm"):
 FRANKA_PANDA_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
-        variants={"Physics": "physx", "Colliders": "primitives"},
+        variants={**FRANKA_PANDA_SOLVER_VARIANTS["physx"], "Colliders": "primitives"},
         activate_contact_sensors=False,
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
@@ -146,11 +170,11 @@ FRANKA_PANDA_CFG = ArticulationCfg(
 )
 """Configuration of the Franka Emika Panda robot.
 
-The flat asset contains PhysX and MuJoCo physics variants and gripper-only, primitive, and convex-hull
+The flat asset contains PhysX, MuJoCo and Newton solver variants and gripper-only, primitive, and convex-hull
 collider variants. Full primitive arm and gripper collisions are enabled by default. Explicit solver properties keep
 the actuator contract consistent across physics payloads. Only the leading finger has an active drive;
 the authored mimic constraint moves the passive follower. The standalone configuration selects the PhysX
-payload by default; direct Newton consumers must select the ``mujoco`` physics variant explicitly.
+payload by default; direct Newton consumers must select ``FRANKA_PANDA_SOLVER_VARIANTS["mujoco"]`` explicitly.
 """
 
 

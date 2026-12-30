@@ -67,7 +67,11 @@ def test_franka_soft_robot_physics_variant_matches_backend(
     """The Franka payload matches the backend, and Newton tasks use generic proxy coupling."""
     cfg = resolve_presets(env_cfg_cls(), selected=selected_presets)
 
-    assert cfg.scene.robot.spawn.variants == {"Physics": expected_physics, "Colliders": "primitives"}
+    solver_variants = {
+        "physx": {"PhysX": "Enabled", "MuJoCo": "Disabled", "Newton": "Disabled"},
+        "mujoco": {"PhysX": "Disabled", "MuJoCo": "Enabled", "Newton": "Enabled"},
+    }[expected_physics]
+    assert cfg.scene.robot.spawn.variants == {**solver_variants, "Colliders": "primitives"}
     if expected_physics == "mujoco":
         assert isinstance(cfg.sim.physics.solver_cfg, CouplerProxyCfg)
 
