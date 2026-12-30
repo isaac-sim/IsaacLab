@@ -864,6 +864,11 @@ def test_command_metadata_preserves_labels_without_spatial_binding(monkeypatch, 
         )
         command = SelectedUniformPoseCommand(cfg, env)
     else:
+        robot.data = SimpleNamespace(
+            root_pos_w=SimpleNamespace(torch=torch.zeros(1, 3)),
+            root_quat_w=SimpleNamespace(torch=torch.tensor([[0.0, 0.0, 0.0, 1.0]])),
+            heading_w=SimpleNamespace(torch=torch.zeros(1)),
+        )
         cfg = UniformPose2dCommandCfg(
             **common,
             simple_heading=False,
