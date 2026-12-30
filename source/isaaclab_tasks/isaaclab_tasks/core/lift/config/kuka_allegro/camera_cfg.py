@@ -74,7 +74,7 @@ RAYCASTER_CAMERA_MESH_PRIM_PATHS = [
         track_mesh_transforms=True,
     ),
     MultiMeshRayCasterCameraCfg.RaycastTargetCfg(
-        prim_expr="{ENV_REGEX_NS}/Robot/[^/]*/visuals",
+        prim_expr="{ENV_REGEX_NS}/Robot/(ee_link/)?[^/]*/visuals",
         track_mesh_transforms=True,
     ),
 ]

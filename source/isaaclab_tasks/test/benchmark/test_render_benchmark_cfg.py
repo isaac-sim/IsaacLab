@@ -151,7 +151,8 @@ def test_physics_presets_resolve_to_expected_backend(presets, expected_type, exp
     cfg = resolve_presets(_load_cfg(), selected=presets)
 
     assert isinstance(cfg.sim.physics, expected_type)
-    assert cfg.scene.robot.spawn.variants["Physics"] == expected_asset_physics
+    assert cfg.scene.robot.spawn.base.variants["Physics"] == expected_asset_physics
+    assert cfg.scene.robot.spawn.parts["Gripper"].asset.variants["Physics"] == expected_asset_physics
 
 
 @pytest.mark.parametrize("physics_preset", ["ovphysx", "physx"])

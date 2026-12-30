@@ -150,7 +150,9 @@ class TerrainSceneCfg(InteractiveSceneCfg):
         ),
     )
     robot = G1SceneCfg().robot
-    robot.spawn.variants = {"Colliders": "full"}
+    robot.spawn.base.variants = {"Collision": "simplified", "Foot": "sole_plate"}
+    robot.spawn.parts["Hand_left"].asset.variants = {"Collision": "simplified"}
+    robot.spawn.parts["Hand_right"].asset.variants = {"Collision": "simplified"}
     robot.spawn.activate_contact_sensors = False
     robot.spawn.rigid_props.retain_accelerations = None
     robot.spawn.articulation_props = PhysxArticulationCfg(

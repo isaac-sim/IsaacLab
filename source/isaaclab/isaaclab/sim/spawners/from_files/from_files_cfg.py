@@ -23,6 +23,12 @@ if TYPE_CHECKING:
 _DEFAULT_GROUND_PLANE_USD = (
     f"{ISAACLAB_NUCLEUS_DIR}/Environments/Grid/default_ground_plane_checker_v1/default_ground_plane.usda"
 )
+_PhysicsMaterial = (
+    materials.PhysicsMaterialCfg
+    | materials.RigidBodyMaterialFragment
+    | materials.DeformableMaterialFragment
+    | list[materials.RigidBodyMaterialFragment | materials.DeformableMaterialFragment]
+)
 _DEFAULT_GROUND_PLANE_TILE_SIZE = 2.0
 
 
@@ -232,13 +238,7 @@ class FileCfg(RigidObjectSpawnerCfg, DeformableObjectSpawnerCfg):
     This parameter is ignored if `physics_material` is None.
     """
 
-    physics_material: (
-        materials.PhysicsMaterialCfg
-        | materials.RigidBodyMaterialFragment
-        | materials.DeformableMaterialFragment
-        | list[materials.RigidBodyMaterialFragment | materials.DeformableMaterialFragment]
-        | None
-    ) = None
+    physics_material: _PhysicsMaterial | None = None
     """Physics material properties.
 
     Accepts either a legacy material cfg, a single
@@ -286,6 +286,16 @@ class UsdFileCfg(FileCfg):
 
     usd_path: str = MISSING
     """Path to the USD file to spawn asset from."""
+
+    physics_material: _PhysicsMaterial | dict[str, _PhysicsMaterial] | None = None
+    """Physics material for the asset, or a mapping from prim path expressions to materials.
+
+    Each mapping key is a regex suffix appended to the asset's prim path, as in spawner
+    property mappings. The resulting expression must match at least one whole prim path.
+    The material binds to each match and its eligible descendants. With a mapping,
+    :attr:`physics_material_path` must be relative and names the material below each target.
+    Enable :attr:`make_uninstanceable` to write bindings on instance proxies.
+    """
 
     variants: object | dict[str, str] | None = None
     """Variants to select from in the input USD file. Defaults to None, in which case no variants are applied.
@@ -434,6 +444,9 @@ class AssemblyCfg(FileCfg):
 
     parts: dict[str, PartCfg] = {}
     """Parts keyed by their prim names immediately below the assembly root."""
+
+    physics_material: _PhysicsMaterial | dict[str, _PhysicsMaterial] | None = None
+    """Physics material for the assembly. Mapping keys follow :attr:`UsdFileCfg.physics_material`."""
 
 
 @configclass

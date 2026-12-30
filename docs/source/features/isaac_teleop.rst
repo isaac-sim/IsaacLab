@@ -1113,10 +1113,10 @@ for the pulse).
    @configclass
    class MySceneCfg(InteractiveSceneCfg):
        left_hand_contact = ContactSensorCfg(
-           prim_path="{ENV_REGEX_NS}/Robot/left_hand_.*_link", update_period=0.0, history_length=3
+           prim_path="{ENV_REGEX_NS}/Robot/Hand_left/left_hand_[^/]*_link", update_period=0.0, history_length=3
        )
        right_hand_contact = ContactSensorCfg(
-           prim_path="{ENV_REGEX_NS}/Robot/right_hand_.*_link", update_period=0.0, history_length=3
+           prim_path="{ENV_REGEX_NS}/Robot/Hand_right/right_hand_[^/]*_link", update_period=0.0, history_length=3
        )
 
    # in the env cfg __post_init__:

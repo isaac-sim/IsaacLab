@@ -100,7 +100,6 @@ class SceneCfg(InteractiveSceneCfg):
     )
 
     robot = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = "physx"
     robot.actuators["panda_arm"].stiffness = 0.0
     robot.actuators["panda_arm"].damping = 0.0
     robot.spawn.rigid_props.disable_gravity = True

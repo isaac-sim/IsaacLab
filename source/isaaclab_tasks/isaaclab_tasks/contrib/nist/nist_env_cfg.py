@@ -65,7 +65,9 @@ class NISTObservationsCfg:
             params={
                 "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
                 "held_asset_cfg": SceneEntityCfg("held_asset"),
-                "robot_asset_cfg": SceneEntityCfg("robot"),
+                "robot_asset_cfg": SceneEntityCfg(
+                    "robot", body_names=["panda_hand", "panda_leftfinger", "panda_rightfinger"]
+                ),
                 "fixed_num_points": 256,
                 "held_num_points": 256,
                 "robot_num_points": 256,

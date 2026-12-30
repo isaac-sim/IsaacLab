@@ -19,6 +19,7 @@ The following configurations are available:
 * :obj:`G1_MINIMAL_CFG`: :obj:`G1_CFG` without knee and wrist colliders
 * :obj:`G1_LEGACY_MINIMAL_CFG`: Deprecated :obj:`G1_LEGACY_CFG` with minimal collision bodies, removed in 3.2
 * :obj:`G1_HIGH_PD_CFG`: 29-DOF G1 humanoid robot with hands and stiff arm PD control for locomanipulation tasks
+* :obj:`G1_HIGH_PD_MINIMAL_CFG`: :obj:`G1_HIGH_PD_CFG` with minimal collision bodies on the body and hands
 * :obj:`G1_29DOF_CFG`: Deprecated name of :obj:`G1_HIGH_PD_CFG`, removed in 3.2
 * :obj:`G1_INSPIRE_FTP_CFG`: G1 29DOF humanoid robot with Inspire 5-finger hand
 
@@ -38,8 +39,6 @@ from isaaclab.actuators import ActuatorNetMLPCfg, DCMotorCfg, IdealPDActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import clone
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
-
-HEALTHCARE_S3 = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/Healthcare/0.5.0/132c82d"
 
 ##
 # Configuration - Actuators.
@@ -301,11 +300,52 @@ This configuration removes most collision meshes to speed up simulation.
 """
 
 
+_H2_DIR = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/H2"
+_SHARPA_WAVE_DIR = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Sharpa/SharpaWave"
+
+H2_STOCK_HANDS: dict[str, sim_utils.PartCfg] = {
+    "Hand_left": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(usd_path=f"{_H2_DIR}/h2_hand_link_left.usd"),
+        parent_mount="/.*/left_flange",
+        mount="/left_hand_link",
+    ),
+    "Hand_right": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(usd_path=f"{_H2_DIR}/h2_hand_link_right.usd"),
+        parent_mount="/.*/right_flange",
+        mount="/right_hand_link",
+    ),
+}
+"""Unitree's end pieces of the H2 arms, as on Unitree's H2 model."""
+
+_H2_SHARPA_GRASP_MATERIAL = sim_utils.RigidBodyMaterialCfg(static_friction=0.95, dynamic_friction=0.95, restitution=0.0)
+"""Contact material of the H2 with Sharpa hands, matching the apple's friction."""
+
+H2_SHARPA_HANDS: dict[str, sim_utils.PartCfg] = {
+    "Hand_left": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(
+            usd_path=f"{_SHARPA_WAVE_DIR}/left_sharpa_wave.usda",
+            variants={"Elastomer": "merged"},
+        ),
+        parent_mount="/.*/left_sharpa_flange",
+        mount="/left_hand_C_MC",
+    ),
+    "Hand_right": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(
+            usd_path=f"{_SHARPA_WAVE_DIR}/right_sharpa_wave.usda",
+            variants={"Elastomer": "merged"},
+        ),
+        parent_mount="/.*/right_sharpa_flange",
+        mount="/right_hand_C_MC",
+    ),
+}
+"""Sharpa Wave hands (Sharpa's own hand models) on the H2 wrists."""
+
+
 H2_CFG = ArticulationCfg(
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/H2/h2.usd",
+    spawn=sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=f"{_H2_DIR}/h2_base.usda", variants={"Sensor": "None"}),
+        parts=H2_STOCK_HANDS,
         activate_contact_sensors=True,
-        variants={"Sensor": "None"},
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
             retain_accelerations=False,
@@ -407,8 +447,8 @@ _G1_DIR = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/G1"
 
 G1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof.usd",
-        variants={"Physics": "SimplifiedPhysX", "left_hand": "None", "right_hand": "None"},
+        usd_path=f"{_G1_DIR}/g1_29dof.usda",
+        variants={"Collision": "simplified", "Foot": "sole_plate"},
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -484,7 +524,7 @@ G1_CFG = ArticulationCfg(
 
 
 G1_MINIMAL_CFG = clone(G1_CFG)
-G1_MINIMAL_CFG.spawn.variants["Colliders"] = "minimal"
+G1_MINIMAL_CFG.spawn.variants["Collision"] = "minimal"
 """Configuration for the 29-DOF Unitree G1 humanoid robot without hands and without knee and wrist colliders."""
 
 
@@ -604,9 +644,27 @@ G1_LEGACY_MINIMAL_CFG.spawn.variants = {"Collision": "minimal"}
 """Configuration of the legacy Unitree G1 humanoid robot with fewer collision meshes."""
 
 
+_DEX3_DIR = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/Dex3"
+
+G1_DEX3_HANDS: dict[str, sim_utils.PartCfg] = {
+    "Hand_left": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(usd_path=f"{_DEX3_DIR}/dex3_left.usda", variants={"Collision": "simplified"}),
+        parent_mount="/.*/left_dex3_flange",
+        mount="/left_hand_palm_link",
+    ),
+    "Hand_right": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(usd_path=f"{_DEX3_DIR}/dex3_right.usda", variants={"Collision": "simplified"}),
+        parent_mount="/.*/right_dex3_flange",
+        mount="/right_hand_palm_link",
+    ),
+}
+"""Unitree Dex3-1 hands with wrist mount transforms from Isaac Sim's G1 assembly (``g1.usda``)."""
+
+
 G1_HIGH_PD_CFG = ArticulationCfg(
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd",
+    spawn=sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=f"{_G1_DIR}/g1_29dof.usda", variants={"Collision": "simplified"}),
+        parts=G1_DEX3_HANDS,
         activate_contact_sensors=False,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -779,16 +837,42 @@ Usage examples:
     mobile_cfg.spawn.fix_root_link = False
 """
 
+
+G1_HIGH_PD_MINIMAL_CFG = G1_HIGH_PD_CFG.replace(
+    spawn=G1_HIGH_PD_CFG.spawn.replace(
+        base=G1_HIGH_PD_CFG.spawn.base.replace(variants={"Collision": "minimal"}),
+        parts={
+            name: part.replace(asset=part.asset.replace(variants={"Collision": "minimal"}))
+            for name, part in G1_DEX3_HANDS.items()
+        },
+    )
+)
+"""Configuration for the Unitree G1 29DOF robot with Dex3 hands and fewer collision meshes.
+
+This configuration selects the ``minimal`` collision option on the body and on both hands to speed up simulation.
 """
-Configuration for the Unitree G1 Humanoid robot with Inspire 5fingers hand.
-The Unitree G1 URDF can be found here: https://github.com/unitreerobotics/unitree_ros/tree/master/robots/g1_description/g1_29dof_with_hand_rev_1_0.urdf
-The Inspire hand URDF is available at: https://github.com/unitreerobotics/xr_teleoperate/tree/main/assets/inspire_hand
-The merging code for the hand and robot can be found here: https://github.com/unitreerobotics/unitree_ros/blob/master/robots/g1_description/merge_g1_29dof_and_inspire_hand.ipynb,
-Necessary modifications should be made to ensure the correct parent–child relationship.
-"""
+
+_INSPIRE_DIR = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/Inspire"
+
+G1_INSPIRE_HANDS: dict[str, sim_utils.PartCfg] = {
+    "Hand_left": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(usd_path=f"{_INSPIRE_DIR}/inspire_left.usda"),
+        parent_mount="/.*/left_inspire_flange",
+        mount="/L_hand_base_link",
+    ),
+    "Hand_right": sim_utils.PartCfg(
+        asset=sim_utils.UsdFileCfg(usd_path=f"{_INSPIRE_DIR}/inspire_right.usda"),
+        parent_mount="/.*/right_inspire_flange",
+        mount="/R_hand_base_link",
+    ),
+}
+"""Inspire five-finger hands at the fixed-joint offsets authored in the multiphysics G1."""
+
+
 # Inherit PD settings from G1_HIGH_PD_CFG, with minor adjustments for grasping task
 G1_INSPIRE_FTP_CFG = clone(G1_HIGH_PD_CFG)
-G1_INSPIRE_FTP_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_29dof_inspire_hand.usd"
+G1_INSPIRE_FTP_CFG.spawn.parts = G1_INSPIRE_HANDS
+G1_INSPIRE_FTP_CFG.spawn.base.variants = {"Collision": "full"}
 G1_INSPIRE_FTP_CFG.spawn.activate_contact_sensors = True
 G1_INSPIRE_FTP_CFG.spawn.rigid_props.disable_gravity = True
 G1_INSPIRE_FTP_CFG.spawn.fix_root_link = True
@@ -836,8 +920,26 @@ G1_INSPIRE_FTP_CFG.actuators["hands"] = ImplicitActuatorCfg(
 
 
 G129_CFG_WITH_DEX3_BASE_FIX = ArticulationCfg(
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{HEALTHCARE_S3}/Robots/UnitreeG1/g1_29dof_with_dex3_base_fix/g1_29dof_with_dex3_base_fix.usd",
+    spawn=G1_HIGH_PD_CFG.spawn.replace(
+        # Restore the Healthcare palm mounts from the Unitree URDF as well as the dielectric hand appearance.
+        parts={
+            name: hand.replace(
+                parent_mount="/left_wrist_yaw_link" if name == "Hand_left" else "/right_wrist_yaw_link",
+                pos=(0.0415, 0.003 if name == "Hand_left" else -0.003, 0.0),
+                rot=(0.0, 0.0, 0.0, 1.0),
+                asset=hand.asset.replace(
+                    visual_material_path=None,
+                    visual_material=sim_utils.PbrMdlCfg(
+                        # Restore Healthcare's dielectric look with color times tint and OmniPBR defaults.
+                        diffuse_color_constant=(0.00011925896, 0.000109784871, 0.000109784871),
+                        metallic_constant=0.0,
+                        reflection_roughness_constant=0.5,
+                    ),
+                ),
+            )
+            for name, hand in G1_DEX3_HANDS.items()
+        },
+        fix_root_link=True,
         activate_contact_sensors=False,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -1038,8 +1140,9 @@ The hip roll effort (139 Nm) and velocity (20 rad/s) limits follow the Unitree G
 
 
 H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/H2/H2_with_sharpa_flat.usd",
+    spawn=sim_utils.AssemblyCfg(
+        base=sim_utils.UsdFileCfg(usd_path=f"{_H2_DIR}/h2_base.usda", variants={"Sensor": "None"}),
+        parts=H2_SHARPA_HANDS,
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -1058,14 +1161,11 @@ H2_SHARPA_CFG: ArticulationCfg = ArticulationCfg(
             solver_position_iteration_count=16,
             solver_velocity_iteration_count=4,
         ),
-        # Bind a contact material to the whole robot (recurses to all collision
-        # meshes incl. fingertips) so hand<->apple friction matches the apple's
-        # 0.95, instead of the PhysX default ~0.5 baked into the H2 USD.
-        physics_material=sim_utils.RigidBodyMaterialCfg(
-            static_friction=0.95,
-            dynamic_friction=0.95,
-            restitution=0.0,
-        ),
+        # Bind a contact material to the whole robot so hand<->apple friction matches the apple's 0.95, instead of
+        # the PhysX default ~0.5 baked into the H2 USD. The binding recurses to every collision mesh of the base and
+        # the hands, fingertips included; the robot is made uninstanceable, as the binding skips instanced prims.
+        make_uninstanceable=True,
+        physics_material=_H2_SHARPA_GRASP_MATERIAL,
     ),
     prim_path="{ENV_REGEX_NS}/Robot",
     init_state=ArticulationCfg.InitialStateCfg(

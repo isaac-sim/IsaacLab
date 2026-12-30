@@ -158,8 +158,8 @@ to VBD, and exposes only the hand and fingers as VBD proxy colliders:
                    source="rigid",
                    destination="soft",
                    bodies=[
-                       r"/World/envs/env_[^/]+/Robot/Geometry/.*panda_hand",
-                       r"/World/envs/env_[^/]+/Robot/Geometry/.*panda_(left|right)finger",
+                       r"/World/envs/env_[^/]+/Robot/Gripper/panda_hand",
+                       r"/World/envs/env_[^/]+/Robot/Gripper/.*panda_(left|right)finger",
                    ],
                    mode="lagged",
                )

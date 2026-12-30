@@ -99,7 +99,8 @@ scene_cfg = namespace['FrankaHaplySceneCfg'](num_envs=1, env_spacing=2.0)
 assert isinstance(scene_cfg.robot, ArticulationCfg)
 assert scene_cfg.robot.init_state.pos == (-0.02, 0.0, 1.05)
 assert scene_cfg.robot.spawn.activate_contact_sensors is True
-assert scene_cfg.robot.spawn.variants['Physics'] == 'mujoco'
+assert scene_cfg.robot.spawn.base.variants['Physics'] == 'mujoco'
+assert scene_cfg.robot.spawn.parts['Gripper'].asset.variants['Physics'] == 'mujoco'
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60, check=False

@@ -98,7 +98,8 @@ class FrankaBinStackEnvCfg(StackEnvCfg):
 
         # Set Franka as robot
         self.scene.robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-        self.scene.robot.spawn.variants["Physics"] = preset(default="physx", newton_mjwarp="mujoco")
+        for asset in (self.scene.robot.spawn.base, self.scene.robot.spawn.parts["Gripper"].asset):
+            asset.variants["Physics"] = preset(default="physx", newton_mjwarp="mujoco")
         self.scene.robot.spawn.semantic_tags = [("class", "robot")]
 
         # Add semantics to table
@@ -192,21 +193,21 @@ class FrankaBinStackEnvCfg(StackEnvCfg):
             visualizer_cfg=marker_cfg,
             target_frames=[
                 FrameTransformerCfg.FrameCfg(
-                    prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_hand",
+                    prim_path="{ENV_REGEX_NS}/Robot/(Gripper/)?panda_hand",
                     name="end_effector",
                     offset=OffsetCfg(
                         pos=(0.0, 0.0, 0.0),
                     ),
                 ),
                 FrameTransformerCfg.FrameCfg(
-                    prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_rightfinger",
+                    prim_path="{ENV_REGEX_NS}/Robot/(Gripper/.*/)?panda_rightfinger",
                     name="tool_rightfinger",
                     offset=OffsetCfg(
                         pos=(0.0, 0.0, 0.046),
                     ),
                 ),
                 FrameTransformerCfg.FrameCfg(
-                    prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_leftfinger",
+                    prim_path="{ENV_REGEX_NS}/Robot/(Gripper/.*/)?panda_leftfinger",
                     name="tool_leftfinger",
                     offset=OffsetCfg(
                         pos=(0.0, 0.0, 0.046),

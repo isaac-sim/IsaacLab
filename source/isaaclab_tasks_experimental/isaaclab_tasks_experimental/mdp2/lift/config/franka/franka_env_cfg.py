@@ -39,7 +39,19 @@ FRANKA_ROBOT_CFG = replace(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=replace(
         FRANKA_PANDA_CFG.spawn,
-        variants={**FRANKA_PANDA_CFG.spawn.variants, "Physics": preset(default="mujoco", ovphysx="physx")},
+        base=FRANKA_PANDA_CFG.spawn.base.replace(
+            variants={**FRANKA_PANDA_CFG.spawn.base.variants, "Physics": preset(default="mujoco", ovphysx="physx")},
+        ),
+        parts={
+            "Gripper": FRANKA_PANDA_CFG.spawn.parts["Gripper"].replace(
+                asset=FRANKA_PANDA_CFG.spawn.parts["Gripper"].asset.replace(
+                    variants={
+                        **FRANKA_PANDA_CFG.spawn.parts["Gripper"].asset.variants,
+                        "Physics": preset(default="mujoco", ovphysx="physx"),
+                    },
+                ),
+            )
+        },
         activate_contact_sensors=True,
     ),
     init_state=replace(FRANKA_PANDA_CFG.init_state, rot=(0.0, 0.0, 1.0, 0.0)),
@@ -84,10 +96,7 @@ motion_penalty = {"weight": -0.1, "scale": mdp2.quantities.motion_penalty_scale}
 class FrankaLiftSceneCfg(LiftSceneCfg):
     robot: ArticulationCfg = FRANKA_ROBOT_CFG
     fingertip_contacts = ContactSensorCfg(
-        prim_path=(
-            "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/panda_link4/panda_link5"
-            "/panda_link6/panda_link7/panda_hand/panda_(left|right)finger"
-        ),
+        prim_path="{ENV_REGEX_NS}/Robot/Gripper/panda_hand/panda_(left|right)finger",
         filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
     )
 

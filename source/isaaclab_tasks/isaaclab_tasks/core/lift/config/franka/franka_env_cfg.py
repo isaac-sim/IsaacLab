@@ -107,11 +107,13 @@ class FrankaSceneCfg(lift.SceneCfg):
 
     def __post_init__(self):
         super().__post_init__()
-        self.robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
-        self.robot.spawn.variants["Colliders"] = preset(
-            default=FRANKA_PANDA_CFG.spawn.variants["Colliders"],
-            minimal=FRANKA_MINIMAL_CFG.spawn.variants["Colliders"],
-        )
+        for asset in (self.robot.spawn.base, self.robot.spawn.parts["Gripper"].asset):
+            asset.variants["Physics"] = preset(default="mujoco", ovphysx="physx")
+        for asset in (self.robot.spawn.base, self.robot.spawn.parts["Gripper"].asset):
+            asset.variants["Colliders"] = preset(
+                default=FRANKA_PANDA_CFG.spawn.base.variants["Colliders"],
+                minimal=FRANKA_MINIMAL_CFG.spawn.base.variants["Colliders"],
+            )
         self.robot.spawn.activate_contact_sensors = True
         # the base is rotated by 180 degrees about z so the workspace lies at positive x
         self.robot.init_state.rot = (0.0, 0.0, 1.0, 0.0)
@@ -121,8 +123,7 @@ class FrankaSceneCfg(lift.SceneCfg):
                 self,
                 f"{link_name}_object_s",
                 ContactSensorCfg(
-                    prim_path="{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/panda_link4/panda_link5/panda_link6/panda_link7/panda_hand/"
-                    + link_name,
+                    prim_path=f"{{ENV_REGEX_NS}}/Robot/Gripper/panda_hand/{link_name}",
                     filter_prim_paths_expr=["{ENV_REGEX_NS}/Object"],
                 ),
             )

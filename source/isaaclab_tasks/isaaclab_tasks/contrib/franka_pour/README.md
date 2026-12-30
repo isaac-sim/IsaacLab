@@ -28,46 +28,29 @@ reproducible rigid-state distribution. Runtime reuses one configured source-loca
 across reset rows and resets the complete MPM solver state; it does not replay cached stress or
 particle trajectories.
 
-## Train and regenerate
+## Train with the reset dataset
 
-The task downloads the canonical 20,000-row artifact from the standard Isaac Lab asset root on
-first use and reuses the local asset cache afterward. Training therefore needs no artifact setup:
+Franka Pour loads the 20,000 published reset states and particle layouts from a copy at
+`Contrib/MPM/Pour/reset_dataset.pt` under `ISAACLAB_CONSOLIDATED_ASSET_DIR`. The copy has an updated
+task contract for the consolidated arm and hand because the generator currently fails on main.
+Use the consolidated build directory until the asset is published:
 
 ```bash
-uv run isaaclab train --rl_library rsl_rl \
+ISAACLAB_CONSOLIDATED_ASSET_DIR=/path/to/build/IsaacLab \
+  uv run isaaclab train --rl_library rsl_rl \
   --task IsaacContrib-Franka-Pour \
   --num_envs 2048 --device cuda:0 --max_iterations 3000
 ```
 
-The checked-in generator remains the executable reference for creating or modifying the reset
-distribution. It takes about two minutes on an L40S-class GPU and writes a 20,000-row local artifact:
+The Franka arm, hand, and reset dataset share this root, which defaults to the Isaac Lab asset
+root when the environment variable is unset. `ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH` overrides the
+arm file only. `ISAACSIM_ASSET_ROOT` selects the standard asset tree for the cups USD, and
+`ISAACLAB_FRANKA_POUR_CUPS_USD_PATH` can select a compatible local copy.
 
-```bash
-uv run python scripts/tools/generate_franka_pour_reset_dataset.py --device cuda:0
-
-uv run isaaclab train --rl_library rsl_rl \
-  --task IsaacContrib-Franka-Pour \
-  --num_envs 2048 --device cuda:0 \
-  env.reset_dataset_path=datasets/franka_pour/reset_dataset.pt
-```
-
-Relative local paths resolve from the repository root. The generator exposes the same 14 connected
-reset phases and phase quotas as the published distribution. Newton IK, joint-limit, table/object,
-self-collision, grasp-seating, and particle-workspace checks reject unsafe proposals; there is no
-second validation or artifact-promotion command.
-
-The generator and task load the Franka Pour cups USD from the standard Isaac Lab Nucleus asset
-root. Set `ISAACLAB_FRANKA_POUR_CUPS_USD_PATH` only to use a compatible local copy instead. The
-published reset artifact lives alongside those assets at `Contrib/MPM/Pour/reset_dataset.pt`.
-Setting `ISAACSIM_ASSET_ROOT` redirects all three dependencies to a compatible local or self-hosted
-asset tree. The reset artifact records the Franka path relative to the Isaac Lab asset root so its
-task contract does not depend on the configured asset host. Regenerate custom reset datasets made
-with an older task version so they use the root-relative contract.
-
-The `datasets/` directory is ignored by Git. Both downloaded and locally generated payloads validate
-their stored content digest, so no digest override is needed for ordinary training or playback. For
-an exactly reproducible custom run, the generator also prints the optional
-`env.reset_dataset_content_sha256` pin.
+For a compatible custom artifact, set `env.reset_dataset_path=datasets/franka_pour/reset_dataset.pt`.
+Relative paths resolve from the repository root, and `datasets/` is ignored by Git. The runtime
+checks the stored content digest and task contract for every dataset. Set the optional
+`env.reset_dataset_content_sha256` to pin a specific artifact.
 
 ## Fill and success levels
 

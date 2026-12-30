@@ -777,7 +777,20 @@ def _apply_file_properties(prim_path: str, cfg: from_files_cfg.FileCfg, stage: U
         UsdShade.MaterialBindingAPI.SetMaterialBindingStrength(relationship, UsdShade.Tokens.strongerThanDescendants)
 
     # apply physics material
-    if cfg.physics_material is not None:
+    if isinstance(cfg.physics_material, dict):
+        if cfg.physics_material_path.startswith("/"):
+            raise ValueError("A physics material mapping requires a relative physics_material_path.")
+        for pattern, material in cfg.physics_material.items():
+            expression = props_expr(prim_path, pattern)
+            targets = find_matching_prims(expression, stage)
+            if not targets:
+                raise ValueError(f"Physics material expression '{expression}' matched no prims.")
+            for matched_prim in targets:
+                target = matched_prim.GetPath().pathString
+                material_path = f"{target}/{cfg.physics_material_path}"
+                spawn_physics_material(material_path, material, stage=stage)
+                bind_physics_material(target, material_path, stage=stage)
+    elif cfg.physics_material is not None:
         material_path = (
             cfg.physics_material_path
             if cfg.physics_material_path.startswith("/")

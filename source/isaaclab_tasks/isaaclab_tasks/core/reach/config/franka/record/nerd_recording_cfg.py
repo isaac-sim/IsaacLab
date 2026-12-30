@@ -44,7 +44,10 @@ _TASK = resolve_presets(FrankaReachEnvCfg(), selected=("newton_mjwarp",))
 
 _SCENE = replace(_TASK.scene, table=None)
 # The physics variant of the robot asset follows the solver that is recorded.
-_SCENE.robot.spawn.variants["Physics"] = _DECLARED.scene.robot.spawn.variants["Physics"]
+_SCENE.robot.spawn.base.variants["Physics"] = _DECLARED.scene.robot.spawn.base.variants["Physics"]
+_SCENE.robot.spawn.parts["Gripper"].asset.variants["Physics"] = _DECLARED.scene.robot.spawn.parts[
+    "Gripper"
+].asset.variants["Physics"]
 
 
 @configclass

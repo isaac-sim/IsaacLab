@@ -62,10 +62,7 @@ class FrankaStackCameraSceneCfg(FrankaStackSceneCfg):
 
     wrist_camera: CameraCfg = replace(
         camera,
-        prim_path=(
-            "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
-            "panda_link4/panda_link5/panda_link6/panda_link7/panda_hand/wrist_camera"
-        ),
+        prim_path="{ENV_REGEX_NS}/Robot/Gripper/panda_hand/wrist_camera",
         offset=CameraCfg.OffsetCfg(pos=(0.1, 0.0, 0.02), rot=(-0.144, -0.144, 0.6923, 0.6923), convention="ros"),
         spawn=replace(camera.spawn, focal_length=12.0),
         width=WRIST_IMAGE_SIZE,

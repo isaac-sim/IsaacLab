@@ -113,7 +113,7 @@ H2_TABLETOP_ROBOT_CFG = H2_SHARPA_CFG.replace(
 LEFT_WRIST_CAMERA_CFG = CameraCfg(
     # The camera rides the hand, so read its pose at every capture.
     update_latest_camera_pose=True,
-    prim_path="{ENV_REGEX_NS}/Robot/left_hand_C_MC/left_wrist_camera",
+    prim_path="{ENV_REGEX_NS}/Robot/Hand_left/left_hand_C_MC/left_wrist_camera",
     update_period=0.02,
     height=480,
     width=640,
@@ -147,7 +147,7 @@ LEFT_WRIST_CAMERA_CFG = CameraCfg(
 """Left Sharpa Wave wrist camera, mounted on the hand's CAD bracket."""
 
 RIGHT_WRIST_CAMERA_CFG = LEFT_WRIST_CAMERA_CFG.replace(
-    prim_path="{ENV_REGEX_NS}/Robot/right_hand_C_MC/right_wrist_camera",
+    prim_path="{ENV_REGEX_NS}/Robot/Hand_right/right_hand_C_MC/right_wrist_camera",
     offset=CameraCfg.OffsetCfg(
         pos=(0.07964737, 0.001976802, 0.01021968),
         rot=(0.6884326, -0.664184, 0.2683462, 0.1136246),

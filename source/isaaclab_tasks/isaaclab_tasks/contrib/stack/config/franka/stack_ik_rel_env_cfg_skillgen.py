@@ -107,9 +107,10 @@ class FrankaCubeStackSkillgenEnvCfg(stack_joint_pos_env_cfg.FrankaCubeStackEnvCf
 
         # Set Franka as robot
         # We switch here to a stiffer PD controller for IK tracking to be better.
-        robot_variants = self.scene.robot.spawn.variants
+        previous_spawn = self.scene.robot.spawn
         self.scene.robot = replace(FRANKA_PANDA_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-        self.scene.robot.spawn.variants = robot_variants
+        self.scene.robot.spawn.base.variants = previous_spawn.base.variants
+        self.scene.robot.spawn.parts["Gripper"].asset.variants = previous_spawn.parts["Gripper"].asset.variants
 
         # Set actions for the specific robot type (franka)
         self.actions.arm_action = DifferentialInverseKinematicsActionCfg(

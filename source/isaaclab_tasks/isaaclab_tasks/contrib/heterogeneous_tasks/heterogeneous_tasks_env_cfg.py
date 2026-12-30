@@ -35,7 +35,7 @@ from isaaclab_assets.robots.franka import FRANKA_ROBOTIQ_GRIPPER_CFG
 
 from . import mdp
 
-GRIPPER_BODY = "robot/Gripper/Robotiq_2F_85/left_inner_finger"
+GRIPPER_BODY = "robot/Gripper/left_inner_finger"
 """Gripper link, relative to the environment prim, whose contacts decide whether an object is held."""
 
 
@@ -242,6 +242,7 @@ ASSET_NAMES = {
     "Kitchenware_Bowl_E01": "beige bowl",
 }
 """Names for instructions where the catalog label does not tell assets apart: the bowls, by their color."""
+
 
 CONTACT_CFG = [sim_utils.UsdPhysicsCollisionCfg(), MujocoCollisionCfg(solref=(0.02, 1.0))]
 """A 20 ms contact response for the gripper and props, resolved with contacts refreshed at each solver substep."""
@@ -923,6 +924,7 @@ class TabletopSceneCfg(InteractiveSceneCfg):
         ),
         spawn=FRANKA_ROBOTIQ_GRIPPER_CFG.spawn.replace(
             activate_contact_sensors=True,
+            make_uninstanceable=True,
             collision_props={"/.*": CONTACT_CFG},
             articulation_props=[
                 PhysxArticulationCfg(
@@ -941,6 +943,8 @@ class TabletopSceneCfg(InteractiveSceneCfg):
             ),
         },
     )
+    # Keep common USD drives on the arm for Newton MJWarp and Steel.
+    robot.spawn.base.variants["Physics"] = "physics"
     # Reuse the stainless SimReady table as the fixed robot mount; its top is exactly at the base frame.
     table_fixture = STAINLESS_TABLE_CFG.replace(
         prim_path="{ENV_REGEX_NS}/table_fixture",
@@ -972,10 +976,15 @@ class TabletopSceneCfg(InteractiveSceneCfg):
         offset=CameraCfg.OffsetCfg(pos=(0.05, 0.57, 0.66), rot=(-0.195, 0.399, 0.805, -0.393), convention="opengl"),
     )
     wrist_cam = CAMERA_CFG.replace(
-        prim_path="{ENV_REGEX_NS}/robot/Gripper/Robotiq_2F_85/base_link/wrist_cam",
+        prim_path="{ENV_REGEX_NS}/robot/Gripper/base_link/wrist_cam",
         update_latest_camera_pose=True,
         spawn=CAMERA_CFG.spawn.replace(focal_length=2.8),
-        offset=CameraCfg.OffsetCfg(pos=(0.011, -0.031, -0.074), rot=(0.57, 0.576, -0.409, -0.42), convention="opengl"),
+        # Preserve the DROID camera's calibration relative to panda_link7 across the base_link frame change.
+        offset=CameraCfg.OffsetCfg(
+            pos=(-0.07424620, -0.03040557, 0.02917400),
+            rot=(0.91544491, -0.36994219, -0.05827355, 0.14733493),
+            convention="opengl",
+        ),
     )
     contact = ContactSensorCfg(
         prim_path=f"{{ENV_REGEX_NS}}/([^/]+|{GRIPPER_BODY})",

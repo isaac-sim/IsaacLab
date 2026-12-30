@@ -36,8 +36,8 @@ from isaaclab.scene import CollisionGroupCfg, InteractiveSceneCfg
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
-from isaaclab.utils import configclass, replace
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils import configclass
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
@@ -58,13 +58,15 @@ from .reset_sampler import ResetDatasetSamplerCfg
 RIGID_ENTRY = "arm"
 MPM_ENTRY = "media"
 
-FRANKA_POUR_ROBOT_ASSET_PATH = "Robots/FrankaEmika/franka_panda.usda"
+FRANKA_POUR_ROBOT_ASSET_PATHS = (
+    FRANKA_PANDA_CFG.spawn.base.usd_path.removeprefix(f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/"),
+    FRANKA_PANDA_CFG.spawn.parts["Gripper"].asset.usd_path.removeprefix(f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/"),
+)
 FRANKA_POUR_CUPS_ASSET_PATH = "Contrib/MPM/Pour/franka_pour_cups.usda"
 FRANKA_POUR_RESET_DATASET_ASSET_PATH = "Contrib/MPM/Pour/reset_dataset.pt"
-FRANKA_POUR_ROBOT_ASSET_ID = f"{ISAACLAB_NUCLEUS_DIR}/{FRANKA_POUR_ROBOT_ASSET_PATH}"
 FRANKA_POUR_ROBOT_PHYSICS_PAYLOAD_SHA256 = "0dc38454f02ea14d9ddd2437995fdc7c4a65634443cacdcc2a04e3de25655e00"
 FRANKA_POUR_CUPS_ASSET_ID = f"{ISAACLAB_NUCLEUS_DIR}/{FRANKA_POUR_CUPS_ASSET_PATH}"
-FRANKA_POUR_RESET_DATASET_ASSET_ID = f"{ISAACLAB_NUCLEUS_DIR}/{FRANKA_POUR_RESET_DATASET_ASSET_PATH}"
+FRANKA_POUR_RESET_DATASET_ASSET_ID = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/{FRANKA_POUR_RESET_DATASET_ASSET_PATH}"
 FRANKA_POUR_CUPS_USD_PATH = os.environ.get("ISAACLAB_FRANKA_POUR_CUPS_USD_PATH", FRANKA_POUR_CUPS_ASSET_ID)
 FRANKA_POUR_ARM_DRIVE_STIFFNESS = MappingProxyType(
     {
@@ -179,7 +181,6 @@ def _media_asset_cfg() -> MPMObjectCfg:
     )
 
 
-FRANKA_POUR_ROBOT_USD_PATH = os.environ.get("ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH", FRANKA_POUR_ROBOT_ASSET_ID)
 FRANKA_POUR_ARM_COLLISION_PROXIES = frozenset(
     {
         "link0_c",
@@ -199,7 +200,7 @@ SPILL_FLOOR_LABEL_PATTERN = r".*/SpillFloor$"
 
 def spawn_franka_with_arm_collisions(
     prim_path: str,
-    cfg: UsdFileCfg,
+    cfg: sim_utils.AssemblyCfg,
     translation: tuple[float, float, float] | None = None,
     orientation: tuple[float, float, float, float] | None = None,
     **kwargs,
@@ -207,7 +208,7 @@ def spawn_franka_with_arm_collisions(
     """Spawn the canonical Franka with writable convex-hull arm colliders."""
     from pxr import Usd, UsdPhysics  # noqa: PLC0415
 
-    robot_prim = sim_utils.spawn_from_usd(prim_path, cfg, translation, orientation, **kwargs)
+    robot_prim = sim_utils.spawn_assembly(prim_path, cfg, translation, orientation, **kwargs)
     for root_prim in sim_utils.find_matching_prims(prim_path, stage=robot_prim.GetStage()):
         self_collision = root_prim.GetAttribute("newton:selfCollisionEnabled")
         if not self_collision or not self_collision.Set(True):
@@ -356,9 +357,12 @@ class PourSceneCfg(InteractiveSceneCfg):
         prim_path="/World/light",
         spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
     )
-    robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.usd_path = FRANKA_POUR_ROBOT_USD_PATH
-    robot.spawn.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
+    robot = FRANKA_PANDA_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot.spawn.base.usd_path = os.environ.get(
+        "ISAACLAB_FRANKA_POUR_ROBOT_USD_PATH", FRANKA_PANDA_CFG.spawn.base.usd_path
+    )
+    robot.spawn.base.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
+    robot.spawn.parts["Gripper"].asset.variants = {"Physics": "mujoco", "Colliders": "convex_hulls"}
     robot.spawn.func = spawn_franka_with_arm_collisions
     # The pouring asset relies on arm self-collision; author it in both namespaces so whichever
     # backend resolves the articulation sees the flag.
@@ -863,7 +867,7 @@ def _reset_dataset_task_contract(cfg: FrankaPourResetDatasetEnvCfg) -> dict[str,
     gripper_open_pos = cfg.scene.robot.init_state.joint_pos["panda_finger_joint.*"]
 
     return {
-        "robot_asset": FRANKA_POUR_ROBOT_ASSET_PATH,
+        "robot_asset": FRANKA_POUR_ROBOT_ASSET_PATHS,
         "robot_physics_payload_sha256": FRANKA_POUR_ROBOT_PHYSICS_PAYLOAD_SHA256,
         "source_box_half": source_half,
         "source_mouth_height": SOURCE_CUP_GEOMETRY.rim_height,

@@ -1,3 +1,20 @@
+* Changed :data:`~isaaclab_assets.robots.flexiv.FLEXIV_RIZON4S_GRAV_GRIPPER_CFG` to weld the Grav gripper asset
+  onto the Rizon 4s arm asset at spawn time instead of loading a combined copy of both.
+* Changed :data:`~isaaclab_assets.robots.kuka_allegro.KUKA_ALLEGRO_CFG` to weld the Allegro hand asset onto the
+  Kuka LBR iiwa 7 arm asset at spawn time instead of loading a combined copy of both. The finger links use Wonik's masses.
+* Changed :data:`~isaaclab_assets.robots.unitree.H2_CFG` and :data:`~isaaclab_assets.robots.unitree.H2_SHARPA_CFG`
+  to weld hands onto one H2 body asset at spawn time: Unitree's end pieces
+  (:data:`~isaaclab_assets.robots.unitree.H2_STOCK_HANDS`) or Sharpa's own Sharpa Wave hand models
+  (:data:`~isaaclab_assets.robots.unitree.H2_SHARPA_HANDS`). The Sharpa hands nest under ``Hand_left`` and
+  ``Hand_right`` and use the ``Elastomer=merged`` variant to combine pad and fingertip mass into each distal link.
+  The wrist pitch joints sit where Unitree's corrected URDF places them, 41 mm further along the forearm.
+* **Breaking:** Changed :data:`~isaaclab_assets.robots.franka.FRANKA_ROBOTIQ_GRIPPER_CFG` to weld the official Robotiq
+  2F-85 to the consolidated Franka arm. Update gripper prim paths from ``Robot/Gripper/Robotiq_2F_85`` to
+  ``Robot/Gripper``. The gripper sits 11 mm from the flange (was 18 mm), the thickness of Robotiq's coupling. The two
+  inner fingers keep Lab's physics material override.
+* Changed the Unitree G1 Inspire configuration to weld the official Inspire hands onto the consolidated G1 29 DOF base.
+* Switched the fixed-base Unitree G1 configuration to the consolidated G1 and Dex3 hands.
+* Restored the dark Healthcare Dex3 hand albedo in the Assemble Trocar robot configuration.
 * Changed :data:`~isaaclab_assets.robots.universal_robots.UR10_CFG`,
   :data:`~isaaclab_assets.robots.universal_robots.UR10_LONG_SUCTION_CFG` and
   :data:`~isaaclab_assets.robots.universal_robots.UR10_SHORT_SUCTION_CFG` to load one UR10 asset and select the
@@ -28,9 +45,21 @@
 * Switched Humanoid to the multiphysics asset, retaining the actuator armature
   configured by Isaac Lab.
 * Switched Unitree A1, Unitree Go1, and legacy Franka Panda configurations to the multiphysics assets.
+* Updated the Menagerie Franka Panda configuration to load the consolidated arm and hand with the original spawn and
+  actuator settings.
+* **Breaking:** Changed the Franka Panda configurations to weld the separate Panda hand asset to
+  ``panda_link7`` at spawn time. Updated the hand body path to ``Robot/Gripper/panda_hand``, with
+  both finger bodies below it. The hand and finger masses, centers of mass and inertias are Franka's published values.
 * Changed ``G1_LEGACY_CFG`` and ``G1_LEGACY_MINIMAL_CFG`` to load one G1 (37 DOF) asset built on Isaac Sim's
   multiphysics G1 model: ``G1_LEGACY_MINIMAL_CFG`` selects its ``minimal`` collision option instead of loading a
   separate copy. The asset now authors Unitree's joint armature (0.01), which the configurations' actuators override.
+* Changed :data:`~isaaclab_assets.robots.unitree.G1_CFG`, :data:`~isaaclab_assets.robots.unitree.G1_MINIMAL_CFG` and
+  :data:`~isaaclab_assets.robots.unitree.G1_HIGH_PD_CFG` to load one G1 (29 DOF) body built on Isaac Sim's
+  multiphysics G1 model. :data:`~isaaclab_assets.robots.unitree.G1_HIGH_PD_CFG` welds the Unitree Dex3 hands onto it
+  at spawn time under ``Hand_left`` and ``Hand_right``, listed in the new
+  :data:`~isaaclab_assets.robots.unitree.G1_DEX3_HANDS`. The body offers ``full``, ``simplified`` and ``minimal``
+  collision options and a ``Foot`` choice between Unitree's contact points and Lab's sole plate. The Dex3 thumb limits
+  and left palm inertia now follow Unitree's URDF.
 * Changed :data:`~isaaclab_assets.robots.anymal.ANYMAL_D_CFG` and :data:`~isaaclab_assets.robots.unitree.UNITREE_GO2_CFG`
   to load roots whose collider variant set is named ``Collision`` (was ``Colliders``), as on the other consolidated
   assets. The options (``full``, ``minimal``) and the default (``full``) are unchanged.
@@ -44,3 +73,6 @@
 * Changed the MicroDuck configurations in :mod:`isaaclab_assets.robots.microduck` to load one MicroDuck asset and
   select its ``Collision`` (``minimal`` / ``full``) and ``Drivetrain`` (``direct`` / ``backlash``) variants
   instead of loading one of four per-combination copies.
+* **Breaking:** Tasks select their ``Physics`` variant, and most robot configurations use the USD default. The
+  ``Robots_Multiphysics`` files default to ``physx``. :data:`~isaaclab_assets.robots.franka.FRANKA_ROBOTIQ_GRIPPER_CFG`
+  on its own now loads the arm's default ``physx`` option; its tasks select ``physics``.

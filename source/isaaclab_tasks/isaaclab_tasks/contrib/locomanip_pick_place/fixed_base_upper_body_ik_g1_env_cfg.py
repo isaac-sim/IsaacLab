@@ -296,12 +296,12 @@ class FixedBaseUpperBodyIKG1SceneCfg(InteractiveSceneCfg):
     # haptics (see HapticFeedbackCfg below). Requires activate_contact_sensors
     # on the robot spawn, enabled in the env __post_init__.
     left_hand_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/left_hand/left_hand_[^/]*_link",
+        prim_path="{ENV_REGEX_NS}/Robot/Hand_left/left_hand_[^/]*_link",
         update_period=0.0,
         history_length=3,
     )
     right_hand_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/right_hand/right_hand_[^/]*_link",
+        prim_path="{ENV_REGEX_NS}/Robot/Hand_right/right_hand_[^/]*_link",
         update_period=0.0,
         history_length=3,
     )
@@ -485,7 +485,7 @@ class FixedBaseUpperBodyIKG1EnvCfg(ManagerBasedRLEnvCfg):
             self.xr = XrCfg(
                 anchor_pos=(0.0, 0.0, -0.30),
                 anchor_rot=(0.0, 0.0, 0.0, 1.0),
-                excluded_visual_meshes=["{ENV_REGEX_NS}/Robot/torso_link/visuals/head_link/mesh"],
+                excluded_visual_meshes=["{ENV_REGEX_NS}/Robot/torso_link/visuals/head_link/.*"],
             )
 
             head_feed = XrCameraFeedCfg(

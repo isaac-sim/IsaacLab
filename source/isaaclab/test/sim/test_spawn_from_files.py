@@ -457,6 +457,36 @@ def test_spawn_assembly_preserves_small_weld_rotation(sim, tmp_path):
     )
 
 
+def test_spawn_usd_binds_physics_material_under_selected_prims(sim, tmp_path):
+    """A mapping binds under every match and rejects an expression with no matches."""
+    path = tmp_path / "asset.usda"
+    asset = Usd.Stage.CreateNew(str(path))
+    asset.SetDefaultPrim(UsdGeom.Xform.Define(asset, "/Asset").GetPrim())
+    for name in ("left_finger", "right_finger", "base"):
+        UsdGeom.Xform.Define(asset, f"/Asset/{name}")
+        collider = UsdGeom.Cube.Define(asset, f"/Asset/{name}/collision")
+        UsdPhysics.CollisionAPI.Apply(collider.GetPrim())
+    asset.Save()
+
+    material = UsdPhysicsRigidBodyMaterialCfg(static_friction=2.0, dynamic_friction=2.0)
+    cfg = sim_utils.UsdFileCfg(usd_path=str(path), physics_material={"/(left|right)_finger": material})
+    cfg.func("/World/Gripper", cfg)
+
+    for name in ("left_finger", "right_finger"):
+        target = f"/World/Gripper/{name}"
+        finger = sim.stage.GetPrimAtPath(f"{target}/collision")
+        bound, _ = UsdShade.MaterialBindingAPI(finger).ComputeBoundMaterial("physics")
+        assert bound.GetPath() == Sdf.Path(f"{target}/material")
+        assert UsdPhysics.MaterialAPI(bound.GetPrim()).GetStaticFrictionAttr().Get() == 2.0
+        assert UsdPhysics.MaterialAPI(bound.GetPrim()).GetDynamicFrictionAttr().Get() == 2.0
+    base = sim.stage.GetPrimAtPath("/World/Gripper/base/collision")
+    assert not UsdShade.MaterialBindingAPI(base).ComputeBoundMaterial("physics")[0]
+
+    invalid = cfg.replace(physics_material={"/missing": material})
+    with pytest.raises(ValueError, match="Physics material expression.*?/World/Invalid/missing.*?matched no prims"):
+        invalid.func("/World/Invalid", invalid)
+
+
 def test_spawn_assembly_unroots_joint_rooted_attachment(sim, tmp_path):
     """An attachment rooted at its world joint keeps no articulation root, even on the deactivated joint.
 

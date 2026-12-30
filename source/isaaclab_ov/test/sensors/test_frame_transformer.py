@@ -656,12 +656,14 @@ def test_frame_transformer_nested_rigid_bodies(device):
         scene_cfg.frame_transformer = FrameTransformerCfg(
             prim_path="{ENV_REGEX_NS}/Robot/(Geometry/)?panda_link0",
             target_frames=[
-                FrameTransformerCfg.FrameCfg(prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_(hand|.*finger)"),
+                FrameTransformerCfg.FrameCfg(
+                    prim_path="{ENV_REGEX_NS}/Robot/((Gripper/)?panda_hand|(Gripper/.*/)?panda_(left|right)finger)"
+                ),
             ],
         )
         scene = InteractiveScene(scene_cfg, sim)
         hand_prim, hand_path = sim_utils.resolve_matching_prims_from_source(
-            f"{scene.env_regex_ns}/Robot/(Geometry/.*/)?panda_hand"
+            f"{scene.env_regex_ns}/Robot/(Gripper/)?panda_hand"
         )[0]
         sim_utils.create_prim(f"{hand_prim.GetPath()}/SensorFrame", translation=(0.1, 0.0, 0.0))
         scene.sensors["pva"] = instantiate(PvaCfg(prim_path=hand_path), sim)

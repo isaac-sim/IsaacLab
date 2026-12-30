@@ -27,7 +27,16 @@ FRANKA_ROBOT_CFG = replace(
     prim_path="{ENV_REGEX_NS}/Robot",
     spawn=replace(
         FRANKA_MINIMAL_CFG.spawn,
-        variants={**FRANKA_MINIMAL_CFG.spawn.variants, "Physics": "mujoco"},
+        base=FRANKA_MINIMAL_CFG.spawn.base.replace(
+            variants={**FRANKA_MINIMAL_CFG.spawn.base.variants, "Physics": "mujoco"},
+        ),
+        parts={
+            "Gripper": FRANKA_MINIMAL_CFG.spawn.parts["Gripper"].replace(
+                asset=FRANKA_MINIMAL_CFG.spawn.parts["Gripper"].asset.replace(
+                    variants={**FRANKA_MINIMAL_CFG.spawn.parts["Gripper"].asset.variants, "Physics": "mujoco"},
+                ),
+            )
+        },
         collision_props=sim_utils.UsdPhysicsCollisionCfg(collision_enabled=False),
         rigid_props=[
             PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),

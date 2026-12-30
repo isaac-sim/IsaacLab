@@ -24,28 +24,31 @@ class FrankaCabinetSceneCfg(CabinetSceneCfg):
     """Cabinet scene configured for the Franka robot."""
 
     robot = replace(FRANKA_PANDA_CFG, prim_path="{ENV_REGEX_NS}/Robot")
-    robot.spawn.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+    robot.spawn.base.variants["Physics"] = preset(default="mujoco", ovphysx="physx", newton_steel="physx")
+    robot.spawn.parts["Gripper"].asset.variants["Physics"] = preset(
+        default="mujoco", ovphysx="physx", newton_steel="physx"
+    )
     ee_frame = FrameTransformerCfg(
         prim_path="{ENV_REGEX_NS}/Robot/(Geometry/)?panda_link0",
         debug_vis=False,
         visualizer_cfg=replace(FRAME_MARKER_SMALL_CFG, prim_path="/Visuals/EndEffectorFrameTransformer"),
         target_frames=[
             FrameTransformerCfg.FrameCfg(
-                prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_hand",
+                prim_path="{ENV_REGEX_NS}/Robot/(Gripper/)?panda_hand",
                 name="ee_tcp",
                 offset=OffsetCfg(
                     pos=(0.0, 0.0, 0.1034),
                 ),
             ),
             FrameTransformerCfg.FrameCfg(
-                prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_leftfinger",
+                prim_path="{ENV_REGEX_NS}/Robot/(Gripper/.*/)?panda_leftfinger",
                 name="tool_leftfinger",
                 offset=OffsetCfg(
                     pos=(0.0, 0.0, 0.046),
                 ),
             ),
             FrameTransformerCfg.FrameCfg(
-                prim_path="{ENV_REGEX_NS}/Robot/(Geometry/.*/)?panda_rightfinger",
+                prim_path="{ENV_REGEX_NS}/Robot/(Gripper/.*/)?panda_rightfinger",
                 name="tool_rightfinger",
                 offset=OffsetCfg(
                     pos=(0.0, 0.0, 0.046),
