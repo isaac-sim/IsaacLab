@@ -1125,6 +1125,16 @@ def test_euler_xyz_from_quat(device: str, dtype: torch.dtype) -> None:
         assert error.max() < (1e-12 if dtype == torch.float64 else 1e-6)
 
 
+@pytest.mark.parametrize("device", test_devices())
+def test_euler_xyz_angular_velocity(device: str) -> None:
+    """At identity a unit angular velocity about Z must produce a unit yaw rate."""
+    quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device)
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(quat, quat.new_tensor([[0.0, 0.0, 0.5, 0.0]]))
+        yaw = math_utils.euler_xyz_from_quat(dual)[2]
+        torch.testing.assert_close(torch.autograd.forward_ad.unpack_dual(yaw).tangent, quat.new_ones(1))
+
+
 def test_euler_xyz_near_pole_bfloat16() -> None:
     """An observable yaw must survive even when pitch is only two bfloat16 steps from the pole."""
     rotation = scipy_tf.Rotation.from_euler("xyz", [0.4, PI / 2 - 0.015, 1.0])

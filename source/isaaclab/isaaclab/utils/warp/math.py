@@ -35,36 +35,22 @@ def quat_error_magnitude(q1: wp.quatf, q2: wp.quatf) -> float:
     return 2.0 * wp.atan2(wp.length(wp.vec3f(error[0], error[1], error[2])), wp.abs(error[3]))
 
 
-@wp.kernel(enable_backward=False)
-def euler_xyz_from_quat(quat: wp.array2d(dtype=float), wrap: bool, out: wp.array2d(dtype=float)):
-    """Convert strided (N, 4) XYZW quaternions to (3, N) extrinsic XYZ angles."""
-    i = wp.tid()
-    # Products of float32 components are exact in double precision. Subtract before narrowing
-    # to preserve both small rotations and the differences that vanish at the poles.
-    x, y = wp.float64(quat[i, 0]), wp.float64(quat[i, 1])
-    z, w = wp.float64(quat[i, 2]), wp.float64(quat[i, 3])
-    a, b = w * w - y * y, x * x - z * z
-    sin_roll, cos_roll = 2.0 * float(w * x + y * z), float(a - b)
-    sin_pitch = 2.0 * float(w * y - x * z)
-    cos_pitch = wp.sqrt(sin_roll * sin_roll + cos_roll * cos_roll)
-    pitch = wp.atan2(sin_pitch, cos_pitch)
+@wp.func
+def euler_xyz_from_quat(q: wp.quatf) -> wp.vec3f:
+    """Extrinsic XYZ angles in (−π, π] from an xyzw quaternion, with zero yaw at gimbal lock."""
+    x, y, z, w = q[0], q[1], q[2], q[3]
+    # Pair the half-angle factors before atan2, as in the Torch conversion.
+    a, b, c, d = w + y, x - z, w - y, x + z
+    ad, bc, ac, bd = a * d, b * c, a * c, b * d
+    sin_roll, cos_roll = ad + bc, ac - bd
+    pitch = wp.atan2(2.0 * (w * y - x * z), wp.length(wp.vec2f(sin_roll, cos_roll)))
     yaw = float(0.0)
     if wp.abs(pitch) >= wp.HALF_PI - wp.static(2.0**-22):
-        sin_roll, cos_roll = 2.0 * float(x * w), float(w * w - x * x)
+        sin_roll, cos_roll = 2.0 * x * w, w * w - x * x
     else:
-        yaw = wp.atan2(2.0 * float(w * z + x * y), float(a + b))
-
-    angles = wp.vec3(wp.atan2(sin_roll, cos_roll), pitch, yaw)
-    for axis in range(3):
-        angle = angles[axis]
-        if wrap:
-            if angle < 0.0:
-                angle += 2.0 * wp.pi
-            if angle == 2.0 * wp.pi:
-                angle = 0.0
-        elif angle == -wp.pi:
-            angle = wp.pi
-        out[axis, i] = angle
+        yaw = wp.atan2(ad - bc, ac + bd)
+    roll = wp.atan2(sin_roll, cos_roll)
+    return wp.vec3f(wp.pi if roll == -wp.pi else roll, pitch, wp.pi if yaw == -wp.pi else yaw)
 
 
 @wp.func

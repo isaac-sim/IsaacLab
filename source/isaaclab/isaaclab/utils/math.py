@@ -427,6 +427,7 @@ def matrix_from_euler(euler_angles: torch.Tensor, convention: str) -> torch.Tens
     return torch.matmul(torch.matmul(matrices[0], matrices[1]), matrices[2])
 
 
+@torch.jit.script
 def euler_xyz_from_quat(
     quat: torch.Tensor, wrap_to_2pi: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -451,31 +452,6 @@ def euler_xyz_from_quat(
         E. Bernardes and S. Viollet, "Quaternion to Euler angles conversion: A direct,
         general and computationally efficient method", PLOS ONE, 2022.
     """
-    if not torch.jit.is_scripting() and not torch.jit.is_tracing() and not torch.compiler.is_compiling():
-        if quat.is_cuda and quat.dtype == torch.float32 and not quat.requires_grad and quat.shape[1:] == (4,):
-            return _euler_xyz_cuda(quat, wrap_to_2pi)
-    return _euler_xyz_torch(quat, wrap_to_2pi)
-
-
-def _euler_xyz_cuda(quat: torch.Tensor, wrap: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    # Keep Warp initialization out of CPU-only imports.
-    import warp as wp
-
-    from .warp.math import euler_xyz_from_quat as kernel
-
-    angles = quat.new_empty((3, quat.shape[0]))
-    wp.launch(
-        kernel,
-        dim=quat.shape[0],
-        inputs=[wp.from_torch(quat, return_ctype=True), wrap],
-        outputs=[wp.from_torch(angles, return_ctype=True)],
-        stream=wp.stream_from_torch(quat.device),
-    )
-    return angles.unbind()
-
-
-@torch.jit.script
-def _euler_xyz_torch(quat: torch.Tensor, wrap_to_2pi: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     if not quat.is_floating_point():
         quat = quat.float()
     x, y, z, w = quat.unbind(-1)

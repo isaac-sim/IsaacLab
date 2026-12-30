@@ -31,6 +31,13 @@ def _angles(a: wp.array(dtype=wp.quatf), b: wp.array(dtype=wp.quatf), out: wp.ar
     out[i] = quat_error_magnitude(a[i], b[i])
 
 
+def test_euler_xyz_retains_rotation_at_both_pitch_poles():
+    quats = wp.array([[-0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, 0.5]], dtype=wp.quatf, device="cpu")
+    angles = wp.map(warp_math.euler_xyz_from_quat, quats)
+    expected = np.array([[-1, 1, 0], [1, -1, 0]]) * (math.pi / 2)
+    np.testing.assert_allclose(angles.numpy(), expected, atol=1e-6)
+
+
 def test_quaternion_error_uses_xyzw_and_shortest_rotation():
     s = 2.0**-0.5
     identity = [0, 0, 0, 1]

@@ -1,1 +1,1 @@
-* Fixed ``euler_xyz_from_quat`` losing the remaining rotation at gimbal lock (pitch ±π/2). At either pole, roll carries the rotation and yaw is zero. Eager CUDA inference on float32 inputs now uses a fused Warp kernel.
+* Fixed ``euler_xyz_from_quat`` losing the remaining rotation at gimbal lock (pitch ±π/2). Torch and Warp assign that rotation to roll and set yaw to zero.
