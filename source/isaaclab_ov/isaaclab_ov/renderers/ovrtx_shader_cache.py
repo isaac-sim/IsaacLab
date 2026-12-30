@@ -15,7 +15,10 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import shutil
+import tempfile
 from collections.abc import Callable
+from functools import cache
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -108,12 +111,23 @@ def apply_shader_cache_settings(apply_setting: Callable[[str], bool], cache_path
     logger.info("OVRTX driver shader cache redirected to %r.", cache_path)
 
 
+@cache
+def _private_shader_cache(seed: str) -> tempfile.TemporaryDirectory:
+    """Keep a writable copy of a shared shader snapshot for the lifetime of this renderer process."""
+    directory = tempfile.TemporaryDirectory(prefix="ovrtx-shaders-")
+    shutil.copytree(seed, directory.name, dirs_exist_ok=True)
+    return directory
+
+
 def redirect_shader_cache(config: RendererConfig) -> None:
-    """Redirect the driver shader cache to :data:`SHADER_CACHE_PATH_ENV` when set.
+    """Use a writable ``OVRTX_SHADER_CACHE_PATH`` or a process-local copy of ``OVRTX_SHADER_CACHE_SEED``.
+
+    The driver locks its cache files for writing. A read-only seed lets independent processes reuse
+    the same compiled shaders without competing for that lock. An explicit writable path takes precedence.
 
     Must be called **before** :class:`~ovrtx.Renderer` is constructed: the
     settings are read at renderer-creation time and cannot be changed on a live
-    instance. No-ops when the variable is unset, so every construction path can
+    instance. No-ops when both variables are unset, so every construction path can
     call it unconditionally.
 
     Args:
@@ -131,7 +145,10 @@ def redirect_shader_cache(config: RendererConfig) -> None:
     """
     cache_path = os.environ.get(SHADER_CACHE_PATH_ENV)
     if not cache_path:
-        return
+        seed = os.environ.get("OVRTX_SHADER_CACHE_SEED")
+        if not seed:
+            return
+        cache_path = _private_shader_cache(seed).name
 
     apply_setting = acquire_settings_applier(config)
     if apply_setting is None:
