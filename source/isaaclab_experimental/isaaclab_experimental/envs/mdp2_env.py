@@ -147,6 +147,7 @@ class MDP2Env:
         transition = self._transition(mdp)
         # The environment takes the new MDP only once it is valid, so that a rejected task leaves it as it was.
         self.mdp, self.state, self._cameras = mdp, state, cameras
+        self._ray_casters = [sensor for name, sensor in self.scene_data.ray_casters.items() if name in read]
         # The external terms that both tasks have keep their workers; those of the uses that are gone stop.
         workers = mdp2.external_workers(mdp, state, idle=self._idle, post=self.post)
         for worker in self._external:
@@ -401,8 +402,9 @@ class MDP2Env:
                 work.append((self._scene_capturable, functools.partial(self._commit, mask)))
             else:
                 work.append(self._stage_work(item))
-        if self.scene_data.ray_casters:
-            work.append((self._physics_capturable, self.scene_data.cast_starting_rays))
+        # Bound views bypass sensor.data. Refresh the reset worlds from the committed poses.
+        for sensor in self._ray_casters:
+            work.append((self._physics_capturable, functools.partial(sensor._update_outdated_buffers, force=True)))
         return work
 
     def _stage_work(self, stage: Stage) -> tuple[bool, Callable[[], None]]:

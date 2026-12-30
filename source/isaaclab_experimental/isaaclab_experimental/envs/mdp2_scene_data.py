@@ -102,11 +102,6 @@ class InteractiveSceneData:
         sensors = [sensor for sensor in scene.sensors.values() if not isinstance(sensor, Camera)]
         self._batched_sensors = [sensor for sensor in sensors if sensor.supports_batch_update]
         self._sensors = [sensor for sensor in sensors if not sensor.supports_batch_update]
-        self.ray_casters = [
-            sensor
-            for sensor in sensors
-            if isinstance(sensor, BaseRayCaster) and not isinstance(sensor, BaseRayCasterCamera)
-        ]
         self._updated_assets = [
             asset
             for assets in (
@@ -267,9 +262,11 @@ class InteractiveSceneData:
             self._views[name] = views
 
         # Ray casters.
+        self.ray_casters: dict[str, BaseRayCaster] = {}
         for name, sensor in scene.sensors.items():
             if not isinstance(sensor, BaseRayCaster) or isinstance(sensor, BaseRayCasterCamera):
                 continue
+            self.ray_casters[name] = sensor
             self._views[name] = {"pos_w": sensor.data.pos_w, "ray_hits_w": sensor.data.ray_hits_w}
             entities[name] = EntitySchema(
                 names={"rays": tuple(map(str, range(sensor.num_rays)))},
@@ -396,15 +393,6 @@ class InteractiveSceneData:
         """Reset the assets and sensors of the masked worlds, such as actuator delays, external wrenches, and contact
         histories, before reset events write their state."""
         self.scene.reset(env_mask=mask)
-
-    def cast_starting_rays(self) -> None:
-        """Cast the rays of the worlds that :meth:`reset` left outdated, from the state that their reset committed, so
-        that the first observation of an episode sees it. Safe to capture where the physics is."""
-        for sensor in self.ray_casters:
-            # Not through the sensor's data, which skips clean sensors: a graph would record what its host flag says
-            # at capture.
-            sensor._update_buffers_impl(sensor._is_outdated)
-            sensor._mark_buffers_updated()
 
     def simulate(self, before_physics: Callable[[], None] | None = None) -> None:
         """Advance the simulation by one control step of ``step_dt``: ``physics_steps`` times, run ``before_physics``,
