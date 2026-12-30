@@ -275,9 +275,9 @@ Visualizer Overview
 
       **RTX rendering**
 
-      The **Renderer** selector under **Rendering Mode** in the Camera section switches the main view to
-      the OVRTX path tracer for photorealistic rendering. It is available when the scene has the OVRTX viewer camera,
-      which is off by default because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
+      The **Renderer** selector in the **Viewport** section switches the main view to the OVRTX path tracer for
+      photorealistic rendering. It is available when the scene has the OVRTX viewer camera, which is off by default
+      because it adds startup time and some frame time. Launch with ``--viz newton_rtx`` (or set
       ``NewtonGLBackendCfg(rtx_camera=True)``) to add it (``ovrtx`` installed); without it
       the selector is greyed out and says how to enable it. Set
       ``NewtonGLBackendCfg(initial_renderer="rtx")`` to start in RTX. RTX rendering is slightly slower than OpenGL.
@@ -488,9 +488,9 @@ Multiple visualizers can display the same sensor with different tile selections.
 Attach a camera to a robot body to follow its motion, or select an existing view such as the Galbot
 task's wrist-mounted and ego cameras. The view is supported in the Newton,
 Rerun, and Viser visualizers. **Newton**
-provides a **Camera Source** selector in the **Controls** tab for switching between perspective and scene-camera
+provides a **Camera** selector in the **Controls** tab for switching between perspective and scene-camera
 views. A perspective view can also be a *tracking camera* that follows a robot or frames an environment.
-Selecting a scene sensor in **Camera Source** shows its channel: the **Channel** selector lists the
+Selecting a scene sensor in **Camera** shows its channel: the **Channel** selector lists the
 sensor's outputs (RGB, depth, normals, or segmentation), and depth, normals, and segmentation are
 converted to colors for display. When the sensor is declared once per environment, **Tiled Envs**
 sets how many of its feeds are tiled into the window.

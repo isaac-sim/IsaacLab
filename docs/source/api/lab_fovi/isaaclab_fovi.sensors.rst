@@ -44,7 +44,7 @@ Constructing :class:`FoveatedCamera` returns one of the following implementation
 Viewer Controls
 ---------------
 
-Each foveated camera adds these controls to every Newton viewer window, below the Camera Source selector while it
+Each foveated camera adds these controls to every Newton viewer window, below the Camera selector while it
 is the window's camera source.
 
 .. autoclass:: ViewerGazeControls

@@ -1663,12 +1663,12 @@ def test_newton_workspace_draws_isaac_lab_controls_as_cards(monkeypatch):
     assert gui._ui_callbacks["panel"] == [viewer._draw_workspace_controls]
     assert "_render_left_panel" not in vars(gui)
 
-    viewer._view_sections = (("Camera", Mock()),)
+    viewer._view_sections = (("Viewport", Mock()),)
     viewer._render_training_controls = Mock()
     imgui = Mock()
     viewer._draw_workspace_controls(imgui)
 
-    assert drawn == ["Simulation", "Camera", "Selection API", "Key Bindings"]
+    assert drawn == ["Simulation", "Viewport", "Selection API", "Key Bindings"]
     assert all(section.call_count == 1 for _, section in viewer._view_sections)
     viewer._render_training_controls.assert_called_once_with(imgui, full_width=True)
     gui._render_selection_panel.assert_called_once_with()  # Newton's Selection API stays reachable
