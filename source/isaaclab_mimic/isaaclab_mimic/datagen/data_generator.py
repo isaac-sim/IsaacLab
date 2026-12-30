@@ -347,8 +347,7 @@ class DataGenerator:
             )
         else:
             # Source segment consists of just the target poses.
-            src_eef_poses = src_subtask_target_poses.clone()
-            src_subtask_gripper_actions = src_subtask_gripper_actions.clone()
+            src_eef_poses = src_subtask_target_poses
 
         if coordination is not None:
             if coordination.transform is None:
@@ -460,7 +459,7 @@ class DataGenerator:
         traj_to_execute.pop_first()
 
         # Return the generated trajectory
-        return traj_to_execute.get_full_sequence().sequence
+        return list(traj_to_execute)
 
     async def generate(  # noqa: C901
         self,
@@ -514,6 +513,7 @@ class DataGenerator:
         generated_success = False
 
         arms = self.env_cfg.subtask_configs
+        command_order = sorted(arms)
         selected_demos = dict.fromkeys(arms)
         trajectories: dict[str, list[Waypoint]] = {name: [] for name in arms}
         subtasks = dict.fromkeys(arms, 0)
@@ -589,7 +589,9 @@ class DataGenerator:
             for key, steps_left in remaining.items():
                 if key in sequential:
                     (name, index), gap = sequential[key]
-                    if name not in done and subtasks[name] <= index and (gap == -1 or steps_left <= gap):
+                    # Sequential arms hold the first commanded waypoint and resume at the next one.
+                    blocked = name not in done and subtasks[name] <= index
+                    if blocked and steps[key[0]] > 0 and (gap == -1 or steps_left <= gap):
                         waiting.add(key[0])
                 elif key in coordinated:
                     pair = coordinated[key]
@@ -603,7 +605,7 @@ class DataGenerator:
                         waiting.add(key[0])
 
             eef_waypoint_dict = {}
-            for eef_name in sorted(arms):
+            for eef_name in command_order:
                 step_ind = steps[eef_name]
                 if eef_name in waiting:
                     step_ind = max(0, step_ind - 1)

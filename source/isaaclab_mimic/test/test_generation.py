@@ -136,13 +136,11 @@ def test_attempt_based_termination_is_unchanged():
     assert attempts == 10
 
 
-@pytest.mark.parametrize("left_start, length", [(4, 3), (2, 1)])
-def test_coordinated_subtasks_share_motion_and_finish_together(left_start: int, length: int) -> None:
-    """Both arms must execute their entire shared segment together, even when one waits on its only action."""
-    starts = {"right": 4, "left": left_start}
+def _generate_pair(constraint_type, starts, length):
+    """Record both arms' commands through a constrained middle subtask."""
     pair = SubTaskConstraintConfig(
         eef_subtask_constraint_tuple=[("left", 1), ("right", 1)],
-        constraint_type=SubTaskConstraintType.COORDINATION,
+        constraint_type=constraint_type,
         coordination_scheme=SubTaskConstraintCoordinationScheme.TRANSFORM,
         coordination_scheme_pos_noise_scale=0.01,
         coordination_scheme_rot_noise_scale=0.01,
@@ -183,6 +181,20 @@ def test_coordinated_subtasks_share_motion_and_finish_together(left_start: int, 
         DataGenerator(env, pool).generate(0, success, env_reset_queue=AsyncMock(), export_demo=False)
     )
 
+    return commands, poses, box
+
+
+def test_sequential_subtasks_resume_after_the_held_waypoint():
+    commands, _, _ = _generate_pair(SubTaskConstraintType.SEQUENTIAL, {"right": 4, "left": 4}, 3)
+    # The right arm holds step 4 while the left executes steps 4–6, then continues with step 5.
+    assert [actions["right"].item() for _, actions in commands[5:]] == [4, 4, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.parametrize("left_start, length", [(4, 3), (2, 1)])
+def test_coordinated_subtasks_share_motion_and_finish_together(left_start: int, length: int) -> None:
+    """Both arms must execute their entire shared segment together, even when one waits on its only action."""
+    starts = {"right": 4, "left": left_start}
+    commands, poses, box = _generate_pair(SubTaskConstraintType.COORDINATION, starts, length)
     # The first subtask prepends the initial robot pose. The right arm reaches the shared segment last.
     for offset in range(length + 1):
         targets, actions = commands[1 + starts["right"] + offset]
