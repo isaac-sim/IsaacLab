@@ -20,7 +20,7 @@ from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 ##
 # Configuration
@@ -133,7 +133,7 @@ KINOVA_JACO2_N6S300_CFG = ArticulationCfg(
 
 KINOVA_GEN3_N7_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Kinova/Gen3/gen3n7_instanceable.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Kinova/Gen3/gen3n7.usda",
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(

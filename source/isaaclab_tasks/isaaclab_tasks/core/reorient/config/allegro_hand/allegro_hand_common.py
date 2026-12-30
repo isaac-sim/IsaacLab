@@ -20,11 +20,13 @@ from isaaclab.markers import VisualizationMarkersCfg
 from isaaclab.utils import configclass, replace
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from isaaclab_assets.robots.allegro import ALLEGRO_HAND_CFG
 
 ALLEGRO_HAND_ROBOT_CFG = replace(ALLEGRO_HAND_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+# Without armature the light fingers diverge on MJWarp. From 0.0006 kg·m² the hand diverges again at this time step.
+ALLEGRO_HAND_ROBOT_CFG.actuators["fingers"].armature = preset(default=0.0003, ovphysx=None)
 
 CUBE_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/object",

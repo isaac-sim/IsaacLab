@@ -37,7 +37,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ActuatorNetMLPCfg, DCMotorCfg, IdealPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import clone
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_CONSOLIDATED_ASSET_DIR, ISAACLAB_NUCLEUS_DIR
 
 HEALTHCARE_S3 = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/Healthcare/0.5.0/132c82d"
 
@@ -163,7 +163,7 @@ UNITREE_GO1_CFG = ArticulationCfg(
 
 UNITREE_GO2_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/Go2/go2.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/Go2/go2.usda",
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -212,7 +212,7 @@ UNITREE_GO2_CFG = ArticulationCfg(
 
 H1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/H1/h1.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/H1/h1.usda",
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -294,7 +294,7 @@ H1_CFG = ArticulationCfg(
 
 
 H1_MINIMAL_CFG = clone(H1_CFG)
-H1_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/H1/h1_minimal.usd"
+H1_MINIMAL_CFG.spawn.variants = {"Collision": "minimal"}
 """Configuration for the Unitree H1 Humanoid robot with fewer collision meshes.
 
 This configuration removes most collision meshes to speed up simulation.
@@ -402,6 +402,8 @@ G1_DAMPING_7520_14 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_7520_14 * G1_NATURAL_F
 G1_DAMPING_7520_22 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_7520_22 * G1_NATURAL_FREQ
 G1_DAMPING_4010 = 2.0 * G1_DAMPING_RATIO * G1_ARMATURE_4010 * G1_NATURAL_FREQ
 
+_G1_DIR = f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/Unitree/G1"
+
 
 G1_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
@@ -488,7 +490,7 @@ G1_MINIMAL_CFG.spawn.variants["Colliders"] = "minimal"
 
 G1_LEGACY_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1.usd",
+        usd_path=f"{_G1_DIR}/g1.usda",
         activate_contact_sensors=True,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=False,
@@ -598,7 +600,7 @@ G1_LEGACY_CFG = ArticulationCfg(
 
 
 G1_LEGACY_MINIMAL_CFG = clone(G1_LEGACY_CFG)
-G1_LEGACY_MINIMAL_CFG.spawn.usd_path = f"{ISAACLAB_NUCLEUS_DIR}/Robots/Unitree/G1/g1_minimal.usd"
+G1_LEGACY_MINIMAL_CFG.spawn.variants = {"Collision": "minimal"}
 """Configuration of the legacy Unitree G1 humanoid robot with fewer collision meshes."""
 
 

@@ -11,6 +11,7 @@ The following configurations are available:
 * :obj:`OPENARM_BI_HIGH_PD_CFG`: OpenArm robot with two arms and stiffer PD control.
 * :obj:`OPENARM_UNI_CFG`: OpenArm robot with one arm.
 * :obj:`OPENARM_UNI_HIGH_PD_CFG`: OpenArm robot with one arm and stiffer PD control.
+* :obj:`OPENARM_UNI_TCP_CFG`: OpenArm robot with one arm and a tool center point body.
 
 References:
 OpenArm repositories:
@@ -33,11 +34,12 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import clone
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 OPENARM_BI_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/OpenArm/openarm_bimanual/openarm_bimanual.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/OpenArm/openarm_bimanual/openarm_bimanual.usda",
+        variants={"PhysX": "Enabled"},  # couples the two fingers of each gripper, on Newton too
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(
@@ -103,7 +105,8 @@ OPENARM_BI_CFG = ArticulationCfg(
 
 OPENARM_UNI_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/OpenArm/openarm_unimanual/openarm_unimanual.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/OpenArm/openarm_unimanual/openarm_unimanual.usda",
+        variants={"PhysX": "Enabled"},  # couples the two fingers of the gripper, on Newton too
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(
@@ -183,10 +186,8 @@ OPENARM_UNI_ISAACSIM_JOINT_ORDER = (
     "openarm_joint7",
     "openarm_finger_joint1",
     "openarm_finger_joint2",
-    "openarm_hand_joint",
-    "openarm_ee_tcp_joint",
 )
-"""Joint order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+"""Joint order recorded from Isaac Sim PhysX 6.2, without the hand and TCP joints that Enactic's model fixes."""
 
 
 OPENARM_UNI_ISAACSIM_BODY_ORDER = (
@@ -201,9 +202,16 @@ OPENARM_UNI_ISAACSIM_BODY_ORDER = (
     "openarm_right_finger",
     "openarm_left_finger",
     "openarm_hand",
-    "openarm_ee_tcp",
 )
-"""Body order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+"""Body order recorded from Isaac Sim PhysX 6.2, without ``openarm_ee_tcp``."""
+
+
+OPENARM_UNI_TCP_CFG = OPENARM_UNI_CFG.replace(
+    spawn=OPENARM_UNI_CFG.spawn.replace(variants={"PhysX": "Enabled", "Frame": "ee_tcp"}),
+    joint_ordering=OPENARM_UNI_ISAACSIM_JOINT_ORDER,
+    body_ordering=(*OPENARM_UNI_ISAACSIM_BODY_ORDER, "openarm_ee_tcp"),
+)
+"""OpenArm configuration with a tool center point body and the policy-facing joint and body order."""
 
 
 OPENARM_BI_ISAACSIM_JOINT_ORDER = (
@@ -223,18 +231,16 @@ OPENARM_BI_ISAACSIM_JOINT_ORDER = (
     "openarm_right_joint7",
     "openarm_left_finger_joint1",
     "openarm_left_finger_joint2",
-    "openarm_left_hand",
     "openarm_right_finger_joint1",
     "openarm_right_finger_joint2",
-    "openarm_right_hand",
-    "openarm_left_ee_tcp_joint",
-    "openarm_right_ee_tcp_joint",
 )
-"""Joint order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+"""Joint order recorded from Isaac Sim PhysX 6.2, without the hand and TCP joints that Enactic's model fixes."""
 
 
 OPENARM_BI_ISAACSIM_BODY_ORDER = (
-    "openarm_body_link",
+    "openarm_body_link0",
+    "openarm_left_link0",
+    "openarm_right_link0",
     "openarm_left_link1",
     "openarm_right_link1",
     "openarm_left_link2",
@@ -255,7 +261,9 @@ OPENARM_BI_ISAACSIM_BODY_ORDER = (
     "openarm_right_right_finger",
     "openarm_right_left_finger",
     "openarm_right_hand",
-    "openarm_left_ee_tcp",
-    "openarm_right_ee_tcp",
 )
-"""Body order recorded from Isaac Sim PhysX 6.2 for legacy checkpoints."""
+"""Body order recorded from Isaac Sim PhysX 6.2, on Enactic's bodies.
+
+Enactic's model splits ``openarm_body_link`` into ``openarm_body_link0`` and one ``link0`` per arm, and has no
+``ee_tcp`` bodies.
+"""

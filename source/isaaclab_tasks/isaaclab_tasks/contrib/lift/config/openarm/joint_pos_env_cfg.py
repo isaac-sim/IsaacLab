@@ -12,17 +12,13 @@ from isaaclab.assets import RigidObjectCfg
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import FrameTransformerCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
-from isaaclab.utils import clone, configclass, replace
+from isaaclab.utils import clone, configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 from isaaclab_tasks.contrib.lift import mdp
 from isaaclab_tasks.contrib.lift.lift_env_cfg import LiftEnvCfg
 
-from isaaclab_assets.robots.openarm import (
-    OPENARM_UNI_CFG,
-    OPENARM_UNI_ISAACSIM_BODY_ORDER,
-    OPENARM_UNI_ISAACSIM_JOINT_ORDER,
-)
+from isaaclab_assets.robots.openarm import OPENARM_UNI_TCP_CFG
 
 ##
 # Pre-defined configs
@@ -41,12 +37,7 @@ class OpenArmCubeLiftEnvCfg(LiftEnvCfg):
         super().__post_init__()
 
         # Set OpenArm as robot
-        self.scene.robot = replace(
-            OPENARM_UNI_CFG,
-            prim_path="{ENV_REGEX_NS}/Robot",
-            joint_ordering=OPENARM_UNI_ISAACSIM_JOINT_ORDER,
-            body_ordering=OPENARM_UNI_ISAACSIM_BODY_ORDER,
-        )
+        self.scene.robot = OPENARM_UNI_TCP_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
         # Scope the joint-space terms to the OpenArm's own joints.
         self.observations.policy.joint_pos.params = {"asset_cfg": SceneEntityCfg("robot", joint_names=OPENARM_JOINTS)}

@@ -244,7 +244,7 @@ class UR10WithPaddleCfg(sim_utils.UsdFileCfg):
 UR10_PUSH_HOME = (
     -2.6687801,
     -0.9745972,
-    3.8264365,
+    3.8264365 - math.tau,  # Wrap to UR's ±180° elbow limit.
     -1.2810427,
     1.5707960,
     -1.0979838,
@@ -403,6 +403,8 @@ class UR10ParticlePushSceneCfg(InteractiveSceneCfg):
     # Override arm drive gains; preserve the USD inertia, limits, and effort cap.
     robot.actuators["arm"].stiffness = 2400.0
     robot.actuators["arm"].damping = 70.0
+    # Without armature wrist_3_joint diverges past state_bound_max_joint_velocity; 0.1 slows training down.
+    robot.actuators["arm"].armature = 0.01
     # Enable actuator gravity compensation in MuJoCo; do not add task-level effort commands.
     robot.spawn.joint_drive_props = [MujocoJointCfg(actuatorgravcomp=True)]
 

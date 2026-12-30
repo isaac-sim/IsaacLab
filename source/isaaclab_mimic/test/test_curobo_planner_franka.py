@@ -32,7 +32,7 @@ from isaaclab.markers import FRAME_MARKER_CFG, VisualizationMarkers
 from isaaclab.sim.schemas import UsdPhysicsRigidBodyCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 
-ISAAC_NUCLEUS_DIR: str = getattr(_al_assets, "ISAAC_NUCLEUS_DIR", "/Isaac")
+ISAACLAB_CONSOLIDATED_ASSET_DIR: str = getattr(_al_assets, "ISAACLAB_CONSOLIDATED_ASSET_DIR", "/Isaac/IsaacLab")
 
 from isaaclab_mimic.motion_planners.curobo.curobo_planner import CuroboPlanner
 from isaaclab_mimic.motion_planners.curobo.curobo_planner_cfg import CuroboPlannerCfg
@@ -65,7 +65,8 @@ def curobo_test_env() -> Generator[dict[str, Any], None, None]:
     wall_cfg = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/moving_wall",
         spawn=UsdFileCfg(
-            usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/red_block.usd",
+            usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Props/Blocks/block.usda",
+            visual_material_bindings={"Cube": "Materials/Red"},
             scale=(0.5, 4.5, 7.0),
             rigid_props=wall_props,
         ),

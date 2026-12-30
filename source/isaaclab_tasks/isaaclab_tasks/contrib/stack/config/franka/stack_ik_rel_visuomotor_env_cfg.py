@@ -17,7 +17,7 @@ from isaaclab.sensors import CameraCfg, FrameTransformerCfg
 from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
 from isaaclab.utils import clone, configclass, replace
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 from isaaclab_tasks.contrib.stack import mdp
 from isaaclab_tasks.contrib.stack.mdp import stack_events
@@ -226,7 +226,8 @@ class FrankaCubeStackVisuomotorEnvCfg(StackEnvCfg):
             prim_path="{ENV_REGEX_NS}/Cube_1",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.4, 0.0, 0.0203], rot=[0, 0, 0, 1]),
             spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/blue_block.usd",
+                usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Props/Blocks/block.usda",
+                visual_material_bindings={"Cube": "Materials/Blue"},
                 scale=(1.0, 1.0, 1.0),
                 rigid_props=cube_properties,
                 semantic_tags=[("class", "cube_1")],
@@ -236,7 +237,8 @@ class FrankaCubeStackVisuomotorEnvCfg(StackEnvCfg):
             prim_path="{ENV_REGEX_NS}/Cube_2",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.55, 0.05, 0.0203], rot=[0, 0, 0, 1]),
             spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/red_block.usd",
+                usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Props/Blocks/block.usda",
+                visual_material_bindings={"Cube": "Materials/Red"},
                 scale=(1.0, 1.0, 1.0),
                 rigid_props=cube_properties,
                 semantic_tags=[("class", "cube_2")],
@@ -246,7 +248,8 @@ class FrankaCubeStackVisuomotorEnvCfg(StackEnvCfg):
             prim_path="{ENV_REGEX_NS}/Cube_3",
             init_state=RigidObjectCfg.InitialStateCfg(pos=[0.60, -0.1, 0.0203], rot=[0, 0, 0, 1]),
             spawn=UsdFileCfg(
-                usd_path=f"{ISAAC_NUCLEUS_DIR}/Props/Blocks/green_block.usd",
+                usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Props/Blocks/block.usda",
+                visual_material_bindings={"Cube": "Materials/Green"},
                 scale=(1.0, 1.0, 1.0),
                 rigid_props=cube_properties,
                 semantic_tags=[("class", "cube_3")],

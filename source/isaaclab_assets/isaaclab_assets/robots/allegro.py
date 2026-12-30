@@ -23,7 +23,7 @@ from isaaclab_ov.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
-from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+from isaaclab.utils.assets import ISAACLAB_CONSOLIDATED_ASSET_DIR
 
 ##
 # Configuration
@@ -31,7 +31,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 ALLEGRO_HAND_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/WonikRobotics/AllegroHand/allegro_hand_instanceable.usd",
+        usd_path=f"{ISAACLAB_CONSOLIDATED_ASSET_DIR}/Robots/WonikRobotics/AllegroHand/allegro_hand.usda",
         activate_contact_sensors=False,
         rigid_props=PhysxRigidBodyCfg(
             disable_gravity=True,
