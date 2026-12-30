@@ -50,7 +50,7 @@ from isaaclab.devices import DeviceCfg
 from isaaclab.envs import DirectRLEnvCfg, ManagerBasedRLEnvCfg
 from isaaclab.envs.mdp.recorders.recorders_cfg import ActionStateRecorderManagerCfg
 from isaaclab.envs.utils._manual_success import _prepare_success_term
-from isaaclab.managers import DatasetExportMode
+from isaaclab.managers import CommandTermCfg, DatasetExportMode
 from isaaclab.utils.string import string_to_callable
 
 import isaaclab_tasks  # noqa: F401
@@ -66,7 +66,7 @@ from .. import (
     se3_keyboard_teleop_cfg,
     se3_spacemouse_teleop_cfg,
 )
-from ..action_policy import hold_teleop_commands, initial_hand_tracking_issue, prepare_teleop_action
+from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
 from ._instruction_display import InstructionDisplay, log_teleop_controls, show_subtask_instructions
 from ._ovxr_launch import (
@@ -256,6 +256,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args_cli
 
 
+# CommandTerm samples its timer with uniform_, which requires finite bounds.
+_RECORDING_COMMAND_RESAMPLING_TIME_S = 1.0e9
+
+
 class RateLimiter:
     """Convenience class for enforcing rates in loops."""
 
@@ -391,7 +395,18 @@ def create_environment_config(
     env_cfg.terminations.time_out = None
     env_cfg.observations.policy.concatenate_terms = False
 
-    hold_teleop_commands(env_cfg.commands)
+    # Keep each demonstration's goals fixed; command generators still sample
+    # fresh goals when the environment resets for the next recording attempt.
+    if env_cfg.commands is not None:
+        command_cfgs = (
+            env_cfg.commands.values() if isinstance(env_cfg.commands, dict) else vars(env_cfg.commands).values()
+        )
+        for command_cfg in command_cfgs:
+            if isinstance(command_cfg, CommandTermCfg):
+                command_cfg.resampling_time_range = (
+                    _RECORDING_COMMAND_RESAMPLING_TIME_S,
+                    _RECORDING_COMMAND_RESAMPLING_TIME_S,
+                )
 
     demo_recorder_cfg_entry_point = gym.spec(args_cli.task.split(":")[-1]).kwargs.get("demo_recorder_cfg_entry_point")
     if demo_recorder_cfg_entry_point is None:

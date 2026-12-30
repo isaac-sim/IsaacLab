@@ -30,6 +30,12 @@ from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab.cli import load_external_tasks
 from isaaclab.devices import DeviceCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.envs.mdp.actions.actions_cfg import (
+    BinaryJointActionCfg,
+    DifferentialInverseKinematicsActionCfg,
+    SurfaceGripperBinaryActionCfg,
+)
+from isaaclab.utils.configclass import config_items
 from isaaclab.utils.string import string_to_callable
 
 import isaaclab_tasks  # noqa: F401
@@ -45,7 +51,7 @@ from .. import (
     se3_keyboard_teleop_cfg,
     se3_spacemouse_teleop_cfg,
 )
-from ..action_policy import hold_teleop_commands, initial_hand_tracking_issue, prepare_teleop_action
+from ..action_policy import initial_hand_tracking_issue, prepare_teleop_action
 from ..device_selection import create_teleop_device, select_teleop_cfg
 from ._instruction_display import log_teleop_controls
 from ._ovxr_launch import (
@@ -224,37 +230,38 @@ def _resolve_env_cfg() -> tuple[
             f"Received environment config type: {type(env_cfg).__name__}"
         )
     env_cfg.terminations.time_out = None
-    if goals := getattr(env_cfg, "teleop_goals", None):
-        for name, term in goals.items():
-            setattr(env_cfg.terminations, name, term)
-        hold_teleop_commands(env_cfg.commands)
 
-    teleop_cfg = select_teleop_cfg(
-        env_cfg,
-        args_cli.teleop_device,
-        {
-            "keyboard": se3_keyboard_teleop_cfg(
-                pos_sensitivity=0.05 * args_cli.sensitivity,
-                rot_sensitivity=0.05 * args_cli.sensitivity,
-                sim_device=env_cfg.sim.device,
-            ),
-            "spacemouse": se3_spacemouse_teleop_cfg(
-                pos_sensitivity=0.05 * args_cli.sensitivity,
-                rot_sensitivity=0.05 * args_cli.sensitivity,
-                sim_device=env_cfg.sim.device,
-            ),
-            "gamepad": se3_gamepad_teleop_cfg(
-                pos_sensitivity=0.1 * args_cli.sensitivity,
-                rot_sensitivity=0.1 * args_cli.sensitivity,
-                sim_device=env_cfg.sim.device,
-            ),
-        },
-        env_cfg.sim.device,
-    )
-    if isinstance(teleop_cfg, IsaacTeleopCfg):
-        env_cfg.isaac_teleop = teleop_cfg
+    defaults = {
+        name: builder(
+            pos_sensitivity=scale * args_cli.sensitivity,
+            rot_sensitivity=scale * args_cli.sensitivity,
+            sim_device=env_cfg.sim.device,
+        )
+        for name, builder, scale in (
+            ("keyboard", se3_keyboard_teleop_cfg, 0.05),
+            ("spacemouse", se3_spacemouse_teleop_cfg, 0.05),
+            ("gamepad", se3_gamepad_teleop_cfg, 0.1),
+        )
+    }
+    teleop_cfg = select_teleop_cfg(env_cfg, args_cli.teleop_device, defaults, env_cfg.sim.device)
+    if any(teleop_cfg is device for device in defaults.values()):
+        # Built-in devices send a delta pose and a binary gripper command. Joint actions can have the same width.
+        actions = [term for _, term in config_items(env_cfg.actions) if term is not None]
+        if not (
+            len(actions) == 2
+            and isinstance(actions[0], DifferentialInverseKinematicsActionCfg)
+            and actions[0].controller.command_type == "pose"
+            and actions[0].controller.use_relative_mode
+            and isinstance(actions[1], (BinaryJointActionCfg, SurfaceGripperBinaryActionCfg))
+        ):
+            raise ValueError(
+                "Built-in SE(3) controls require relative pose IK and a binary gripper. "
+                f"Select a compatible action preset or a device configured for {args_cli.task!r}."
+            )
 
     use_isaac_teleop = isinstance(teleop_cfg, IsaacTeleopCfg)
+    if use_isaac_teleop:
+        env_cfg.isaac_teleop = teleop_cfg
     if args_cli.using_ovxr and not use_isaac_teleop:
         raise ValueError("--ovxr requires a task configured with env_cfg.isaac_teleop")
     selected_cameras = prepare_teleop_launch(

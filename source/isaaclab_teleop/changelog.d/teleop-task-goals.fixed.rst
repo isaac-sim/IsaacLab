@@ -1,2 +1,2 @@
-* Fixed live teleoperation failing to configure cable, cloth and soft-body lift tasks because it expected a rigid
-  object goal. Task names no longer determine gripper warnings or goal checks.
+* Live teleoperation checks built-in SE(3) controls against the task's actions before launch.
+  Rigid Lift tasks now keep their configured goal resampling and no longer get an extra reset on success.
