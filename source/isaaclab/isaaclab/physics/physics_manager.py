@@ -17,6 +17,8 @@ from enum import Enum
 from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import warp as wp
+
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
@@ -767,7 +769,7 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         return False
 
     def capture(self, fn: Callable[[], None]) -> Any:
-        """Record ``fn`` into a Warp graph, without running it, for :func:`warp.capture_launch` to replay.
+        """Record ``fn`` into a Warp graph, without running it, for :meth:`replay`.
 
         ``fn`` may call :meth:`step` if :meth:`supports_step_capture` is ``True``. The backend chooses how to capture,
         such as on a stream of its own while a renderer shares the device; the default records on Warp's current
@@ -779,11 +781,16 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
         Returns:
             The captured graph.
         """
-        import warp as wp
-
         with wp.ScopedCapture(device=self._device) as capture:
             fn()
         return capture.graph
+
+    def replay(self, graph: wp.Graph, stream: wp.Stream | None = None) -> None:
+        """Launch a captured graph and publish any state changes before the next host stage.
+
+        A graph may contain only writes. Accounting for integrated steps remains with :meth:`after_replay`.
+        """
+        wp.capture_launch(graph, stream=stream)
 
     def handle_actions(self, actions: ActionManager, scene: InteractiveScene) -> bool:
         """Run the environment's actions and asset writes inside :meth:`step`, before every physics step.

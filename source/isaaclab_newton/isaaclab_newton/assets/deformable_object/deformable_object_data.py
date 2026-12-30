@@ -52,6 +52,7 @@ class DeformableObjectData(BaseDeformableObjectData):
         super().__init__(device)
 
         # Store dimensions and indexing
+        self._backend_timestamp = -1
         self._particle_offsets = particle_offsets
         self._particles_per_body = particles_per_body
         self._num_instances = num_instances
@@ -87,10 +88,21 @@ class DeformableObjectData(BaseDeformableObjectData):
     Shape is (num_instances, particles_per_body) with dtype vec4f.
     """
 
+    def _needs_refresh(self, buffer: TimestampedBuffer) -> bool:
+        # A warm host cache must never suppress the gather that future graph launches need.
+        if self._particle_offsets.device.is_capturing:
+            return True
+        # Replay advances Newton's state without calling the asset's update(dt) on the host.
+        timestamp = self._backend_manager.backend.timestamp
+        if timestamp != self._backend_timestamp:
+            self.invalidate_cached_state()
+            self._backend_timestamp = timestamp
+        return buffer.timestamp < self._sim_timestamp
+
     @property
     def nodal_pos_w(self) -> ProxyArray:
         """Nodal positions in simulation world frame [m]. Shape is (num_instances, particles_per_body) vec3f."""
-        if self._nodal_pos_w.timestamp < self._sim_timestamp:
+        if self._needs_refresh(self._nodal_pos_w):
             state = self._backend_manager.backend.state_0
             wp.launch(
                 gather_particles,
@@ -105,7 +117,7 @@ class DeformableObjectData(BaseDeformableObjectData):
     @property
     def nodal_vel_w(self) -> ProxyArray:
         """Nodal velocities in simulation world frame [m/s]. Shape is (num_instances, particles_per_body) vec3f."""
-        if self._nodal_vel_w.timestamp < self._sim_timestamp:
+        if self._needs_refresh(self._nodal_vel_w):
             state = self._backend_manager.backend.state_0
             wp.launch(
                 gather_particles,
@@ -123,7 +135,7 @@ class DeformableObjectData(BaseDeformableObjectData):
 
         Shape is (num_instances, particles_per_body) vec6f.
         """
-        if self._nodal_state_w.timestamp < self._sim_timestamp:
+        if self._needs_refresh(self._nodal_state_w):
             state = self._backend_manager.backend.state_0
             wp.launch(
                 gather_particle_state,
@@ -142,8 +154,8 @@ class DeformableObjectData(BaseDeformableObjectData):
     def get_root_pos_vel_w(self) -> tuple[ProxyArray, ProxyArray]:
         """Return both particle means, sharing one CUDA launch when both need refreshing."""
         if (
-            self._root_pos_w.timestamp < self._sim_timestamp
-            and self._root_vel_w.timestamp < self._sim_timestamp
+            self._needs_refresh(self._root_pos_w)
+            and self._needs_refresh(self._root_vel_w)
             and self._particles_per_body >= _TILE_THRESHOLD
             and self._particle_offsets.device.is_cuda
         ):
@@ -157,6 +169,7 @@ class DeformableObjectData(BaseDeformableObjectData):
                 device=self.device,
             )
             self._root_pos_w.timestamp = self._root_vel_w.timestamp = self._sim_timestamp
+            return self._root_pos_w_ta, self._root_vel_w_ta
         return self.root_pos_w, self.root_vel_w
 
     @property
@@ -165,7 +178,7 @@ class DeformableObjectData(BaseDeformableObjectData):
 
         This quantity is computed as the mean of the nodal positions.
         """
-        if self._root_pos_w.timestamp < self._sim_timestamp:
+        if self._needs_refresh(self._root_pos_w):
             particle_mean(
                 self._backend_manager.backend.state_0.particle_q,
                 self._particle_offsets,
@@ -181,7 +194,7 @@ class DeformableObjectData(BaseDeformableObjectData):
 
         This quantity is computed as the mean of the nodal velocities.
         """
-        if self._root_vel_w.timestamp < self._sim_timestamp:
+        if self._needs_refresh(self._root_vel_w):
             particle_mean(
                 self._backend_manager.backend.state_0.particle_qd,
                 self._particle_offsets,

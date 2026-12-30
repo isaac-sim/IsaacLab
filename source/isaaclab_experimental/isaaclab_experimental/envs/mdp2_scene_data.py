@@ -360,10 +360,8 @@ class InteractiveSceneData:
                         step()
 
             # The physics backend records the graph as it records its own step, such as on a stream of its own.
-            runs.append(functools.partial(wp.capture_launch, self.sim.backend_manager.capture(run_all)))
-            # A host stage between graphs can read particles before the step ends.
-            if len(steps) != len(work) and self.scene.deformable_objects:
-                runs.append(self.invalidate_deformables)
+            manager = self.sim.backend_manager
+            runs.append(functools.partial(manager.replay, manager.capture(run_all)))
         return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:
@@ -418,11 +416,6 @@ class InteractiveSceneData:
             SensorBase.update_batch(self._batched_sensors, dt)
         for sensor in self._sensors:
             sensor.update(dt, force_recompute=True)
-
-    def invalidate_deformables(self) -> None:
-        """Discard stale reads after a graph advances or resets particles without updating Python timestamps."""
-        for asset in self.scene.deformable_objects.values():
-            asset.data.invalidate_cached_state()
 
     def refresh(self) -> None:
         """Refresh the bound views of assets that read their data from the simulation when it is read, after the

@@ -329,8 +329,7 @@ class MDP2Env:
             for _, work in self._work:
                 work()
         elif self._step_graph is not None:
-            wp.capture_launch(self._step_graph, stream=stream)
-            self.scene_data.invalidate_deformables()
+            self.sim.backend_manager.replay(self._step_graph, stream=stream)
         else:
             for run in self._runs:
                 run()
@@ -417,7 +416,8 @@ class MDP2Env:
     def _capture_step(self) -> list[Callable[[], None]]:
         """Capture each run of capturable work of a step as one graph, and bind the other work between them."""
         runs = self.scene_data.capture(self._work, self._pool)
-        graphs = [run.args[0] for run in runs if isinstance(run, functools.partial) and run.func is wp.capture_launch]
+        replay = self.sim.backend_manager.replay
+        graphs = [run.args[0] for run in runs if isinstance(run, functools.partial) and run.func == replay]
         self.num_graphs += len(graphs)
         if len(runs) == len(graphs) == 1:
             self._step_graph = graphs[0]

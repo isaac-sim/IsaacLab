@@ -1612,6 +1612,11 @@ def test_particle_reads_after_graph_replay(host_read, device):
 
     done = torch.zeros(2, device=device, dtype=torch.bool)
 
+    before = torch.empty(2, device=device)
+
+    def snapshot(env):
+        before.copy_(env.scene["media"].data.particle_pos_w.torch[:, 0, 2])
+
     def select(env):
         env.transition.done.torch.copy_(done)
 
@@ -1634,15 +1639,29 @@ def test_particle_reads_after_graph_replay(host_read, device):
         task=mdp2.TaskCfg(),
         decimation=2,
         capture=True,
-        step=[Step.PHYSICS, *stage, Step.EVALUATE, Stage(fn=select), Step.RESET, Step.OBSERVE],
+        step=[Stage(fn=snapshot), Step.PHYSICS, *stage, Step.EVALUATE, Stage(fn=select), Step.RESET, Step.OBSERVE],
     )
     env = MDP2Env(cfg)
     try:
         env.reset()
         for i in range(5):
             done[0] = i == 3
+            expected = wp.to_torch(env.sim.backend_manager.backend.state_0.particle_q).view(2, -1, 3)[:, 0, 2].clone()
             env.step(torch.zeros_like(env.actions.torch))
-            check(env)
+            torch.testing.assert_close(before, expected)
+            # Prime the cache before capture, then let the graph supply the next read without host assistance.
+            if i != 1:
+                check(env)
         assert env.num_graphs == 1 + int(host_read)
+
+        if not host_read:
+            # The generator replays a reset-only graph without running the environment's physics step.
+            generator = mdp.StateGenerator(cfg.task, env.scene_data, env.device)
+            for _ in range(3):
+                env.scene_data.simulate()
+                check(env)
+                generator.roll()
+                check(env)
+            assert generator.is_captured
     finally:
         env.close()

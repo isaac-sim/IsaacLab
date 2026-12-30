@@ -196,6 +196,11 @@ class NewtonManager(PhysicsManager):
             return super().capture(fn)
         return self.backend.capture(fn)
 
+    def replay(self, graph: wp.Graph, stream: wp.Stream | None = None) -> None:
+        wp.capture_launch(graph, stream=stream)
+        # Outer graph replay bypasses the host timestamp increments in step and state writes.
+        self.backend.timestamp += 1
+
     def step(self) -> int:
         """Advance physics by one environment step, or one physics step when the environment runs decimation."""
         sim = self._sim
