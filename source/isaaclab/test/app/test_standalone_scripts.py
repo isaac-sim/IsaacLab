@@ -81,6 +81,23 @@ def _python(source: str) -> list[str]:
 # Script contracts.
 
 
+def test_convert_instanceable_keeps_each_mesh(monkeypatch, tmp_path):
+    """Only colliding mesh names need their parent directory or extension in the output path."""
+    import trimesh
+
+    script = script_cases.ROOT / "scripts/tools/convert_instanceable.py"
+    source, output = tmp_path / "in", tmp_path / "out"
+    box = trimesh.creation.box()
+    for name in ("visual/link.stl", "visual/link.obj", "proxy/link.stl", "visual/unique.stl"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        box.export(source / name)
+    monkeypatch.setattr(sys, "argv", [str(script), str(source), str(output), "--conversion-type", "mesh"])
+    runpy.run_path(str(script))["main"]()
+
+    for name in ("visual/link.stl/link.usd", "visual/link.obj/link.usd", "proxy/link/link.usd", "unique/unique.usd"):
+        assert (output / name).is_file()
+
+
 def test_haply_scene_config_stays_lazy_until_scene_construction():
     """The Haply module must configure its robot without constructing an articulation."""
     script = script_cases.ROOT / "examples" / "haply_teleoperation.py"
