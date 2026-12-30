@@ -405,6 +405,7 @@ def test_simulations_coexist_and_close_on_their_own():
 
     import isaaclab.sim as sim_utils
     from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+    from isaaclab.assets.asset import Asset
     from isaaclab.scene import InteractiveScene, InteractiveSceneCfg
     from isaaclab.sensors import MultiMeshRayCasterCfg, patterns
     from isaaclab.sim import SimulationContext
@@ -421,6 +422,15 @@ def test_simulations_coexist_and_close_on_their_own():
             assert SimulationContext.from_stage() is first
         with ThreadPoolExecutor(1) as worker:  # A new thread has no current stage
             assert worker.submit(SimulationContext.from_stage).result() is None
+        # Standalone authoring and later edits are also bound to the owner, even at identical paths.
+        cfg = AssetBaseCfg(prim_path="/World/Probe", spawn=sim_utils.CuboidCfg(size=(0.1, 0.1, 0.1)))
+        probe = Asset(cfg, first)
+        sibling = Asset(cfg, second)
+        probe.set_visibility(False)
+        assert probe.prim.GetAttribute("visibility").Get() == "invisible"
+        assert sibling.prim.GetAttribute("visibility").Get() == "inherited"
+        first.clear_stage()
+        assert not probe.prim and sibling.prim
         # Scenes build and resolve their prims on the stage of their own simulation, not on the current one.
         ready_stages = []
         for sim, num_envs in ((first, 2), (second, 3)):
@@ -466,34 +476,49 @@ def test_simulations_coexist_and_close_on_their_own():
 
 
 def test_simulation_with_no_current_stage_makes_its_own():
-    """A simulation built with no current stage makes a new one, rather than take a stage that other code cached."""
+    """A cached standalone stage keeps its USD views when a new simulation becomes current."""
     from pxr import Usd, UsdUtils
 
     import isaaclab.sim as sim_utils
     from isaaclab.sim import SimulationContext
+    from isaaclab.sim.views import FrameView
 
     cached = Usd.Stage.CreateInMemory()
+    cached.DefinePrim("/World/Anchor", "Xform")
     cache = UsdUtils.StageCache.Get()
     cache.Insert(cached)
     sim_utils.close_stage()
     sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
     try:
         assert sim.stage != cached and sim_utils.get_current_stage() == sim.stage
+        assert FrameView("/World/Anchor", "cpu", False, cached).count == 1
     finally:
         sim.close()
         cache.Erase(cached)
 
 
-def test_clearing_a_simulation_closes_its_own_stage():
-    """A simulation closes the stage it was built on, also when another stage became the current one since."""
+def test_standalone_camera_and_teardown_use_the_simulation_stage():
+    """A standalone sensor belongs to the given simulation even when a scratch stage is current."""
+    from isaaclab_newton.renderers import NewtonWarpRendererCfg
+
     import isaaclab.sim as sim_utils
+    from isaaclab.sensors import Camera, CameraCfg
     from isaaclab.sim import SimulationContext
 
-    sim_utils.create_new_stage()
+    stage = sim_utils.create_new_stage()
     sim = SimulationContext(sim_utils.SimulationCfg(device="cpu"))
-    stage = sim.stage
     later = sim_utils.create_new_stage()
-    sim.close()
-    assert not stage
-    assert later and sim_utils.get_current_stage() == later
-    sim_utils.close_stage()
+    path = "/World/Camera"
+    cfg = CameraCfg(
+        prim_path=path, width=64, height=64, spawn=sim_utils.PinholeCameraCfg(), renderer_cfg=NewtonWarpRendererCfg()
+    )
+    try:
+        camera = Camera(cfg, sim)
+        assert camera.stage == stage and stage.GetPrimAtPath(path) and not later.GetPrimAtPath(path)
+        assert sim_utils.get_current_stage() == later
+        sim.close()
+        assert not stage
+        assert later and sim_utils.get_current_stage() == later
+    finally:
+        sim.close()
+        sim_utils.close_stage(later)

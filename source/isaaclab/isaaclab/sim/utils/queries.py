@@ -461,7 +461,8 @@ def resolve_matching_prims_from_source(
         RuntimeError: If no prim matches ``path_expr`` and ``raise_if_no_matches`` is True.
     """
     stage = get_current_stage()
-    plan = SimulationContext.from_stage(stage).get_clone_plan()
+    sim = SimulationContext.from_stage(stage)
+    plan = sim.get_clone_plan() if sim is not None else None
     matches = []
     # Only replicated memberships can remap a path. The first slice contains shared assets.
     if plan is not None and plan.topology.world_prototype_starts[-1] > plan.topology.world_prototype_starts[1]:
