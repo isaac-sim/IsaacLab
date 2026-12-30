@@ -376,12 +376,14 @@ def _assert_newton_actuator_uses_current_joint_state(
         articulation.set_joint_velocity_target_index(target=target_vel)
 
         for step in range(num_steps):
-            # Ground truth for *this* step, independent of ArticulationData's joint_pos/joint_vel shadow.
-            true_pos = to_user_order(articulation.root_view.get_dof_positions()).clone()
-            true_vel = to_user_order(articulation.root_view.get_dof_velocities()).clone()
-
             articulation.write_data_to_sim()
             applied = articulation.actuators.applied_effort.torch.clone()
+
+            # Read ground truth *after* write_data_to_sim() (and before sim.step()) so that
+            # root_view.get_dof_positions() cannot refresh the shared PhysX tensor buffer ahead
+            # of the native actuator compute under default identity joint ordering.
+            true_pos = to_user_order(articulation.root_view.get_dof_positions()).clone()
+            true_vel = to_user_order(articulation.root_view.get_dof_velocities()).clone()
 
             expected = torch.clamp(kp * (target_pos - true_pos) - kd * true_vel, -effort_limit, effort_limit)
             torch.testing.assert_close(
@@ -398,6 +400,15 @@ def _assert_newton_actuator_uses_current_joint_state(
 
             sim.step()
             articulation.update(DT)
+
+
+def test_newton_actuator_default_ordering_uses_current_joint_state() -> None:
+    """Regression test: default identity joint ordering must observe current-step joint_pos/joint_vel.
+
+    Without reading ``articulation.data.joint_pos`` between physics substeps (as in decimated RL
+    environments), native Newton actuators must still refresh state before computing torques.
+    """
+    _assert_newton_actuator_uses_current_joint_state(None)
 
 
 def test_newton_actuator_reversed_ordering_uses_current_joint_state() -> None:
