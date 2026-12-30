@@ -62,6 +62,7 @@ import copy
 import os
 import pathlib
 import random
+from typing import TextIO
 
 import gymnasium as gym
 import robomimic.utils.file_utils as FileUtils
@@ -147,7 +148,7 @@ def evaluate_model(
     num_rollouts: int,
     horizon: int,
     seed: int,
-    output_file: str,
+    output_file: TextIO,
 ) -> float:
     """Evaluate a single model checkpoint across multiple rollouts.
 
@@ -159,7 +160,7 @@ def evaluate_model(
         num_rollouts: Number of rollouts to perform.
         horizon: Step horizon of each rollout.
         seed: Random seed to use.
-        output_file: File to write results to.
+        output_file: Open results stream. The caller closes it after all models have been evaluated.
 
     Returns:
         float: Success rate of the model
@@ -172,34 +173,26 @@ def evaluate_model(
     # Load policy
     policy, _ = FileUtils.policy_from_checkpoint(ckpt_path=model_path, device=device, verbose=False)
 
-    # Run policy
+    label = f"[Model: {os.path.basename(model_path)}]"
     results = []
     for trial in range(num_rollouts):
-        print(f"[Model: {os.path.basename(model_path)}] Starting trial {trial}")
+        print(f"{label} Starting trial {trial}")
         terminated, _ = rollout(policy, env, success_term, horizon, device)
         results.append(terminated)
-        with open(output_file, "a") as file:
-            file.write(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}\n")
-        print(f"[Model: {os.path.basename(model_path)}] Trial {trial}: {terminated}")
+        message = f"{label} Trial {trial}: {terminated}"
+        print(message, file=output_file)
+        print(message)
 
-    # Calculate and log results
-    success_rate = results.count(True) / len(results)
-    with open(output_file, "a") as file:
-        file.write(
-            f"[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
-            f" {len(results)} trials\n"
-        )
-        file.write(f"[Model: {os.path.basename(model_path)}] Success rate: {success_rate}\n")
-        file.write(f"[Model: {os.path.basename(model_path)}] Results: {results}\n")
-        file.write("-" * 80 + "\n\n")
-
-    print(
-        f"\n[Model: {os.path.basename(model_path)}] Successful trials: {results.count(True)}, out of"
-        f" {len(results)} trials"
+    successes = results.count(True)
+    success_rate = successes / len(results)
+    summary = (
+        f"{label} Successful trials: {successes}, out of {len(results)} trials\n"
+        f"{label} Success rate: {success_rate}\n"
+        f"{label} Results: {results}"
     )
-    print(f"[Model: {os.path.basename(model_path)}] Success rate: {success_rate}\n")
-    print(f"[Model: {os.path.basename(model_path)}] Results: {results}\n")
-
+    print(summary, file=output_file)
+    print("-" * 80 + "\n", file=output_file)
+    print(f"\n{summary}\n")
     return success_rate
 
 
@@ -246,24 +239,13 @@ def evaluate_models(env_cfg, success_term) -> None:
     # Set up seeds
     seeds = random.sample(range(0, 10000), args_cli.num_seeds) if args_cli.seeds is None else args_cli.seeds
 
-    # Create log directory if it doesn't exist
-    os.makedirs(args_cli.log_dir, exist_ok=True)
-
-    # Evaluate each seed
     for seed in seeds:
-        output_path = os.path.join(args_cli.log_dir, f"{args_cli.log_file}_seed_{seed}")
-        path = pathlib.Path(output_path)
+        path = pathlib.Path(args_cli.log_dir) / f"{args_cli.log_file}_seed_{seed}"
         path.parent.mkdir(parents=True, exist_ok=True)
+        results_summary = {setting: {} for setting in ("overall", *LIGHTING_SETTINGS)}
 
-        # Initialize results summary
-        results_summary = dict()
-        results_summary["overall"] = {}
-        for setting in LIGHTING_SETTINGS:
-            results_summary[setting] = {}
-
-        # Clear old results, then append line by line because evaluate_model appends to the same file.
-        path.write_text("")
-        with open(output_path, "a", buffering=1) as file:
+        # Flush completed trials as they finish, even if a later rollout is interrupted.
+        with path.open("w", buffering=1) as file:
             # Evaluate each setting
             for setting in LIGHTING_SETTINGS:
                 env.cfg.eval_type = setting
@@ -290,12 +272,12 @@ def evaluate_models(env_cfg, success_term) -> None:
                         num_rollouts=args_cli.num_rollouts,
                         horizon=args_cli.horizon,
                         seed=seed,
-                        output_file=output_path,
+                        output_file=file,
                     )
 
                     # Store results
                     results_summary[setting][model] = success_rate
-                    if model not in results_summary["overall"].keys():
+                    if model not in results_summary["overall"]:
                         results_summary["overall"][model] = 0.0
                     results_summary["overall"][model] += success_rate
 
@@ -305,22 +287,19 @@ def evaluate_models(env_cfg, success_term) -> None:
                 env.reset()
 
             # Calculate overall success rates
-            for model in results_summary["overall"].keys():
+            for model in results_summary["overall"]:
                 results_summary["overall"][model] /= len(LIGHTING_SETTINGS)
 
             # Write final summary
             file.write("\nResults Summary (success rate):\n")
-            for setting in results_summary.keys():
+            for setting, scores in results_summary.items():
                 file.write(f"\nSetting: {setting}\n")
-                for model in results_summary[setting].keys():
-                    file.write(f"{model}: {results_summary[setting][model]}\n")
-                max_key = max(results_summary[setting], key=results_summary[setting].get)
-                file.write(
-                    f"\nBest model for setting {setting} is {max_key} with success rate"
-                    f" {results_summary[setting][max_key]}\n"
-                )
+                for model, score in scores.items():
+                    file.write(f"{model}: {score}\n")
+                max_key = max(scores, key=scores.get)
+                file.write(f"\nBest model for setting {setting} is {max_key} with success rate {scores[max_key]}\n")
 
-        env.close()
+    env.close()
 
 
 if __name__ == "__main__":
