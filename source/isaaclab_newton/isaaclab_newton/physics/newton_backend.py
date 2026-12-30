@@ -87,22 +87,30 @@ def _make_flag_worlds_and_articulations(num_articulations: int, masked: bool) ->
     return flag_worlds_and_articulations
 
 
-@wp.kernel(enable_backward=False)
-def _restart_body_velocity_history(
-    mask: wp.array(dtype=wp.bool),
-    joint_articulation: wp.array(dtype=wp.int32),
-    end: wp.array(dtype=wp.int32),
-    child: wp.array(dtype=wp.int32),
-    velocity: wp.array(dtype=wp.spatial_vectorf),
-    previous: wp.array(dtype=wp.spatial_vectorf),
-):
-    """Start the next finite difference at the authored velocity of each link updated by FK."""
-    joint = wp.tid()
-    articulation = joint_articulation[joint]
-    # Only tree joints own a child velocity. Loop-closing joints follow the tree.
-    if articulation >= 0 and mask[articulation] and joint < end[articulation]:
-        body = child[joint]
-        previous[body] = velocity[body]
+@cache
+def _make_restart_body_velocity_history() -> wp.Kernel:
+    """Restart finite differences for links updated by FK.
+
+    Both velocity buffers hold world-frame COM linear and angular velocities [m/s, rad/s] in model order.
+    """
+
+    @wp.kernel(enable_backward=False, module="unique")
+    def restart_body_velocity_history(
+        mask: wp.array(dtype=wp.bool),
+        joint_articulation: wp.array(dtype=wp.int32),
+        end: wp.array(dtype=wp.int32),
+        child: wp.array(dtype=wp.int32),
+        velocity: wp.array(dtype=wp.spatial_vectorf),
+        previous: wp.array(dtype=wp.spatial_vectorf),
+    ):
+        joint = wp.tid()
+        articulation = joint_articulation[joint]
+        # Only tree joints own a child velocity. Loop-closing joints follow the tree.
+        if articulation >= 0 and mask[articulation] and joint < end[articulation]:
+            body = child[joint]
+            previous[body] = velocity[body]
+
+    return restart_body_velocity_history
 
 
 @wp.kernel(enable_backward=False)
@@ -692,7 +700,7 @@ class NewtonBackend:
         if self._velocity_history is not None:
             model = self.model
             wp.launch(
-                _restart_body_velocity_history,
+                _make_restart_body_velocity_history(),
                 dim=model.joint_count,
                 inputs=[
                     self.fk_mask,

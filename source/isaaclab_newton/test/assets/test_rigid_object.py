@@ -1048,21 +1048,21 @@ def test_collection_gravity_vec_w_tracks_model_gravity(scene: _Scene) -> None:
 
 
 def test_velocity_write_restarts_body_acceleration(scene: _Scene) -> None:
-    """Cubes stopped in free fall accelerate with gravity in the next step, like the cubes that keep falling.
-
-    Accelerations are finite differences, so the first one after a write must not contain the velocity jump.
-    """
+    """A sideways velocity push and a stop both leave gravity as the sole acceleration."""
     cube, collection = scene.cube, scene.collection
     env_ids = torch.tensor([1], device=scene.device)
     with world_gravity(_GRAVITY):
         scene.step(5)
-        cube.write_root_velocity_to_sim_index(root_velocity=torch.zeros(1, 6, device=scene.device), env_ids=env_ids)
+        velocity = cube.data.root_vel_w.torch[env_ids]
+        velocity[:, 0] += 2.0
+        cube.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=env_ids)
         collection.write_body_com_velocity_to_sim_index(
             body_velocities=torch.zeros(1, 1, 6, device=scene.device),
             env_ids=env_ids,
             body_ids=torch.tensor([1], device=scene.device),
         )
         scene.step()
+    torch.testing.assert_close(cube.data.root_vel_w.torch[env_ids, 0], velocity[:, 0])
     for asset in (cube, collection):
         acceleration = asset.data.body_com_acc_w.torch
         expected = torch.zeros_like(acceleration)
