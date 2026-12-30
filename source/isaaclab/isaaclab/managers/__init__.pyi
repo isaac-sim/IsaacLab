@@ -8,6 +8,7 @@ __all__ = [
     "ActionTerm",
     "CommandManager",
     "CommandTerm",
+    "ProjectedCommandTerm",
     "CurriculumManager",
     "EventManager",
     "ManagerBase",
@@ -33,7 +34,7 @@ __all__ = [
 ]
 
 from .action_manager import ActionManager, ActionTerm
-from .command_manager import CommandManager, CommandTerm
+from .command_manager import CommandManager, CommandTerm, ProjectedCommandTerm
 from .curriculum_manager import CurriculumManager
 from .event_manager import EventManager
 from .manager_base import ManagerBase, ManagerTermBase

@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import inspect
 from abc import abstractmethod
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import torch
@@ -47,7 +46,6 @@ class CommandTerm(ManagerTermBase):
         """
         super().__init__(cfg, env)
 
-        self._preview = False
         # create buffers to store the command
         # -- metrics that can be used for logging
         self.metrics = {}
@@ -68,6 +66,11 @@ class CommandTerm(ManagerTermBase):
     def command(self) -> torch.Tensor:
         """The command tensor. Shape is (num_envs, command_dim)."""
         raise NotImplementedError
+
+    @property
+    def observation(self) -> torch.Tensor:
+        """The command expressed in the state being observed."""
+        return self.command
 
     @property
     def has_debug_vis_implementation(self) -> bool:
@@ -151,9 +154,6 @@ class CommandTerm(ManagerTermBase):
         # update the command
         self._update_command()
 
-    def refresh(self, env_ids: Sequence[int] | slice = slice(None)) -> None:
-        """Project a sampled target into the current state without advancing a stateful command."""
-
     """
     Helper functions.
     """
@@ -190,9 +190,10 @@ class CommandTerm(ManagerTermBase):
         """Resample the command for the specified environments."""
         raise NotImplementedError
 
+    @abstractmethod
     def _update_command(self):
-        """Advance the command once per step. State-dependent targets only need projection."""
-        self.refresh()
+        """Update the command based on the current state."""
+        raise NotImplementedError
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         """Set debug visualization into visualization objects.
@@ -209,6 +210,36 @@ class CommandTerm(ManagerTermBase):
         This function calls the visualization objects and sets the data to visualize into them.
         """
         raise NotImplementedError(f"Debug visualization is not implemented for {self.__class__.__name__}.")
+
+
+class ProjectedCommandTerm(CommandTerm):
+    """Keep the command used for the action while observing the target in the current frame."""
+
+    _command: torch.Tensor | None = None
+
+    @property
+    def command(self) -> torch.Tensor:
+        if self._command is None:
+            self._command = self._project()
+            self._command_step = self._env.common_step_counter
+        return self._command
+
+    @property
+    def observation(self) -> torch.Tensor:
+        if self._command is not None and self._command_step != self._env.common_step_counter:
+            return self._project()
+        return self.command
+
+    def _resample(self, env_ids):
+        super()._resample(env_ids)
+        self._command = None
+
+    def _update_command(self):
+        self._command = None
+
+    @abstractmethod
+    def _project(self) -> torch.Tensor:
+        """Express the sampled target in the robot's current frame."""
 
 
 class CommandManager(ManagerBase):
@@ -355,22 +386,6 @@ class CommandManager(ManagerBase):
         for term in self._terms.values():
             # compute term's value
             term.compute(dt)
-
-    def refresh(self, env_ids: Sequence[int] | slice) -> None:
-        """Project reset commands after the simulation has applied the new state."""
-        for term in self._terms.values():
-            term.refresh(env_ids)
-
-    @contextmanager
-    def preview_refresh(self) -> Iterator[None]:
-        """Read terminal projections on demand, preserving the commands used for rewards and recording."""
-        for term in self._terms.values():
-            term._preview = True
-        try:
-            yield
-        finally:
-            for term in self._terms.values():
-                term._preview = False
 
     def get_command(self, name: str) -> torch.Tensor:
         """Returns the command for the specified command term.

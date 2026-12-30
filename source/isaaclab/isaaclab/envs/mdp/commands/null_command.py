@@ -64,3 +64,6 @@ class NullCommand(CommandTerm):
 
     def _resample_command(self, env_ids: Sequence[int]):
         pass
+
+    def _update_command(self):
+        pass
