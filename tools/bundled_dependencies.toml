@@ -1,0 +1,21 @@
+[dependencies.ffmpeg]
+filename = '(^|[/:!])((ffmpeg|ffprobe|ffplay|ffserver|avconv|avprobe|avplay|avserver)([-./]|$)|lib(avcodec|avformat|avutil|avfilter|avdevice|avresample|swscale|swresample|postproc)([-./]|$))'
+symbols = [
+    "avcodec_send_packet", "avcodec_receive_frame", "avcodec_find_decoder", "avcodec_alloc_context3",
+    "avformat_open_input", "avcodec_configuration", "avcodec_version", "avformat_version", "avutil_version",
+    "avfilter_version", "avdevice_version", "avresample_version", "swscale_version", "swresample_version",
+    "postproc_version", "sws_getContext",
+]
+markers = [
+    "third_party/ffmpeg/", "/libavcodec/", "/libavutil/", "/libavformat/", "/libavfilter/", "/libavdevice/",
+    "/libavresample/", "/libpostproc/", "/libswscale/", "/libswresample/",
+]
+libraries = [
+    "LIBAVCODEC_", "LIBAVFORMAT_", "LIBAVUTIL_", "LIBAVFILTER_", "LIBAVDEVICE_", "LIBAVRESAMPLE_", "LIBSWRESAMPLE_",
+    "LIBSWSCALE_", "LIBPOSTPROC_", "libavcodec.so.", "libavformat.so.", "libavutil.so.", "libavfilter.so.",
+    "libavdevice.so.", "libavresample.so.", "libswscale.so.", "libswresample.so.", "libpostproc.so.",
+]
+references = [
+    "ffmpeg", "FFmpeg", "FFMPEG", "libavcodec", "libavformat", "libavutil",
+]
+version = '(?i:ffmpeg version) (?:n?-?\d|git-)'

@@ -49,9 +49,10 @@ _CAMERA_TRAIN_CMD = [
 _PHYSICS = ("newton_mjwarp", "newton_kamino", "ovphysx")
 _RENDERERS = ("newton_warp", "ovrtx")
 
+# Keep the OVRTX probes on one worker so only one process writes the driver cache.
 # _CAMERA_TRAIN_CMD already covers newton_mjwarp with newton_warp.
 _OTHER_CAMERA_PAIRINGS = [
-    pytest.param(physics, renderer, id=f"{physics}-{renderer}")
+    pytest.param(physics, renderer, id=f"{physics}-{renderer}", marks=pytest.mark.xdist_group(renderer))
     for physics, renderer in itertools.product(_PHYSICS, _RENDERERS)
     if (physics, renderer) != ("newton_mjwarp", "newton_warp")
 ]
@@ -136,7 +137,7 @@ def test_train_cartpole_camera_on_other_backends(physics: str, renderer: str) ->
     """Verify that camera Cartpole completes short RSL-RL training on one more backend pairing."""
     command = [f"presets={physics},{renderer}" if arg.startswith("presets=") else arg for arg in _CAMERA_TRAIN_CMD]
     # A cold run compiles kernels and shaders before training begins.
-    _run_training(command, timeout=1800)
+    _run_training([*command, "--run_name", f"{physics}-{renderer}"], timeout=1800)
 
 
 if __name__ == "__main__":

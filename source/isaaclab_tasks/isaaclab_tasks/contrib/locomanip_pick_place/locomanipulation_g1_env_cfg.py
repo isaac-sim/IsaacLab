@@ -27,7 +27,7 @@ from isaaclab_tasks.contrib.locomanip_pick_place.configs.agile_locomotion_observ
 from isaaclab_tasks.contrib.packing_table import configure_packing_table_collisions
 from isaaclab_tasks.contrib.pick_place import mdp as manip_mdp
 
-from isaaclab_assets.robots.unitree import G1_29DOF_CFG
+from isaaclab_assets.robots.unitree import G1_HIGH_PD_CFG
 
 from ..teleop_physics_cfg import (
     TeleopPhysicsCfg,
@@ -296,7 +296,7 @@ class LocomanipulationG1SceneCfg(InteractiveSceneCfg):
     )
 
     # Humanoid robot w/ arms higher
-    robot: ArticulationCfg = replace(G1_29DOF_CFG, prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = replace(G1_HIGH_PD_CFG, prim_path="{ENV_REGEX_NS}/Robot")
 
     robot_pov_cam = g1_robot_pov_camera_cfg()
 
