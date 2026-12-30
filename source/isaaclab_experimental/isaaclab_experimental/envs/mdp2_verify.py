@@ -44,9 +44,12 @@ def verify_capture(env_type: type[MDP2Env], cfg: MDP2EnvCfg, num_steps: int) -> 
     seed = 0 if cfg.seed in (None, -1) else cfg.seed
     cfg = dataclasses.replace(cfg, capture=False, verify_capture=0, seed=seed)
     if not splits_by_count(cfg.task):
-        # A shallow copy keeps the entities that were added to the scene config as attributes.
-        cfg.scene = copy.copy(cfg.scene)
-        cfg.scene.num_envs = min(cfg.scene.num_envs, 8)
+        if cfg.simulator is not None:
+            cfg.simulator = dataclasses.replace(cfg.simulator, num_envs=min(cfg.simulator.num_envs, 8))
+        else:
+            # A shallow copy keeps the entities that were added to the scene config as attributes.
+            cfg.scene = copy.copy(cfg.scene)
+            cfg.scene.num_envs = min(cfg.scene.num_envs, 8)
     physics = _with_reproducible_physics(cfg)
     captured_cfg = dataclasses.replace(cfg, capture=True)
     (eager, _), (captured, suspects) = (_rollout(env_type, run, num_steps, physics) for run in (cfg, captured_cfg))
@@ -62,7 +65,10 @@ def verify_capture(env_type: type[MDP2Env], cfg: MDP2EnvCfg, num_steps: int) -> 
 
 
 def _with_reproducible_physics(cfg: MDP2EnvCfg) -> bool:
-    """Make the config's physics reproducible run to run, where the backend offers it. Returns whether it does."""
+    """Make the config's physics reproducible run to run, where the backend offers it. Returns whether it does. A
+    simulator backend states it in its capabilities, which the rollout reads once it is built."""
+    if cfg.simulator is not None:
+        return True
     physics = cfg.sim.physics
     if type(physics).__module__.split(".")[0] != "isaaclab_newton":
         return False
@@ -79,9 +85,14 @@ def _rollout(env_type: type[MDP2Env], cfg: MDP2EnvCfg, num_steps: int, physics: 
     try:
         generator = torch.Generator(device=env.device).manual_seed(0)
         env.reset()
+        if cfg.simulator is not None:
+            physics = env.simulator.capabilities.deterministic
         if not physics:
-            # Before the first step, so that the capture records no physics either.
-            env.sim.step = lambda render=True, *, visualize=True: None
+            # Before the first step, so that the capture records no physics either: the actions still apply.
+            if cfg.simulator is not None:
+                env.simulator.simulate = lambda apply_actions: apply_actions()
+            else:
+                env.sim.step = lambda render=True, *, visualize=True: None
         if env.mdp.max_episode_length is not None:
             # World k times out at step k + 1, cycling over the checked steps after the first, uncaptured, one.
             worlds = torch.arange(env.num_envs, device=env.device)

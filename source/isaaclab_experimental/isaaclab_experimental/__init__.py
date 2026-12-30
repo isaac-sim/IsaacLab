@@ -13,7 +13,7 @@ try:
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.0.0"
 
-_SUBMODULES = frozenset({"deprecated", "envs", "mdp2"})
+_SUBMODULES = frozenset({"deprecated", "envs", "mdp2", "simulators"})
 
 
 def __getattr__(name: str):
