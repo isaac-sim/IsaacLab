@@ -71,8 +71,6 @@ class FactoryEnv(DirectRLEnv):
         self.init_fixed_pos_obs_noise = torch.zeros((self.num_envs, 3), device=self.device)
 
         # Computer body indices.
-        self.left_finger_body_idx = self._robot.body_names.index("panda_leftfinger")
-        self.right_finger_body_idx = self._robot.body_names.index("panda_rightfinger")
         self.fingertip_body_idx = self._robot.body_names.index("panda_fingertip_centered")
 
         # Tensors for finite-differencing.
@@ -99,14 +97,10 @@ class FactoryEnv(DirectRLEnv):
             self._robot.data.body_pos_w.torch[:, self.fingertip_body_idx] - self.scene.env_origins
         )
         self.fingertip_midpoint_quat = self._robot.data.body_quat_w.torch[:, self.fingertip_body_idx]
-        self.fingertip_midpoint_linvel = self._robot.data.body_lin_vel_w.torch[:, self.fingertip_body_idx]
-        self.fingertip_midpoint_angvel = self._robot.data.body_ang_vel_w.torch[:, self.fingertip_body_idx]
-
+        self.fingertip_midpoint_linvel = self._robot.data.body_link_lin_vel_w.torch[:, self.fingertip_body_idx]
+        self.fingertip_midpoint_angvel = self._robot.data.body_link_ang_vel_w.torch[:, self.fingertip_body_idx]
         jacobians = self._robot.data.body_link_jacobian_w.torch
-
-        self.left_finger_jacobian = jacobians[:, self.left_finger_body_idx - 1, 0:6, 0:7]
-        self.right_finger_jacobian = jacobians[:, self.right_finger_body_idx - 1, 0:6, 0:7]
-        self.fingertip_midpoint_jacobian = (self.left_finger_jacobian + self.right_finger_jacobian) * 0.5
+        self.fingertip_midpoint_jacobian = jacobians[:, self.fingertip_body_idx - 1, :, :7]
         self.arm_mass_matrix = self._robot.data.mass_matrix.torch[:, 0:7, 0:7]
         self.joint_pos = self._robot.data.joint_pos.torch.clone()
         self.joint_vel = self._robot.data.joint_vel.torch.clone()

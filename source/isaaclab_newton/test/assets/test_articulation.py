@@ -927,6 +927,56 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
             np.testing.assert_allclose(sampled_heading.numpy(), yaw, atol=1e-5)
 
 
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU_AND_DEFAULT_CUDA))
+@pytest.mark.parametrize("num_substeps", [1, 4])
+@pytest.mark.parametrize("permanent", [True, False])
+def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(
+    device: str, num_substeps: int, permanent: bool
+) -> None:
+    """Equal opposite pulls along the line between two rotating links must preserve their spin."""
+    spin, pull, duration = 2.0, 40.0, 1.0
+    articulation_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Robot",
+        spawn=local_usd("floating_two_link.usda"),
+        articulation_root_prim_path="/Root",
+        actuators={"joint": ImplicitActuatorCfg(joint_names_expr=["Joint"], stiffness=0.0, damping=0.0)},
+    )
+    sim_cfg = newton_sim_cfg(device, num_substeps=num_substeps, use_cuda_graph=device != "cpu")
+    with build_simulation_context(sim_cfg=sim_cfg) as sim:
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=2)["robot"]
+        sim.reset()
+        velocity = torch.zeros_like(articulation.data.default_root_vel.torch)
+        velocity[:, 5] = spin
+        articulation.write_root_velocity_to_sim_index(root_velocity=velocity)
+
+        forces = torch.zeros(2, articulation.num_bodies, 3, device=device)
+        forces[:, articulation.find_bodies("Child")[0][0], 0] = pull
+        forces[:, articulation.find_bodies("Root")[0][0], 0] = -pull
+        composer = articulation.permanent_wrench_composer if permanent else articulation.instantaneous_wrench_composer
+        composer.set_forces_and_torques_index(forces=forces, torques=torch.zeros_like(forces), is_global=False)
+        # A 1 N world force on each 1 kg link translates the pair without changing its spin.
+        push = torch.zeros_like(forces)
+        push[1, :, 0] = 1.0
+        articulation.permanent_wrench_composer.add_forces_and_torques_index(forces=push, is_global=True)
+        graph = None
+        if device != "cpu":
+            with wp.ScopedCapture(device) as capture:
+                articulation.write_data_to_sim()
+            graph = capture.graph
+        for _ in range(round(duration / sim.cfg.dt)):
+            if graph is None:
+                articulation.write_data_to_sim()
+            else:
+                wp.capture_launch(graph)
+            sim.step()
+            articulation.update(sim.cfg.dt)
+
+        velocity_x = articulation.data.body_com_vel_w.torch[:, :, 0].mean(dim=1)
+        assert (velocity_x[1] - velocity_x[0]).item() == pytest.approx(duration, abs=1e-3)
+        assert (articulation.data.root_com_vel_w.torch[:, 5] - spin).abs().max().item() < 2e-3
+        assert articulation.data.joint_pos.torch.abs().max().item() < 1e-3
+
+
 @pytest.mark.parametrize("device", test_devices(DeviceScope.CUDA))
 def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(device: str) -> None:
     """A handled asset write runs between the physics steps of one step and reads the current reordered body poses."""
