@@ -1,0 +1,112 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+name: GPU caches
+description: Restore compatible GPU caches and publish changed snapshots from trusted warmers.
+
+inputs:
+  phase:
+    description: Restore before tests or finish afterwards.
+    default: restore
+  warp:
+    description: Warp cache mode (restore, save or empty to disable).
+    default: restore
+  ovrtx:
+    description: OVRTX cache mode (restore, save or empty to disable).
+    default: ''
+
+outputs:
+  warp:
+    description: Host Warp kernel directory.
+    value: ${{ steps.keys.outputs.warp }}
+  ovrtx:
+    description: Host OVRTX driver shader directory.
+    value: ${{ steps.keys.outputs.ovrtx }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve GPU cache collections
+      id: keys
+      if: inputs.phase == 'restore'
+      shell: ${{ runner.os == 'Windows' && 'powershell' || 'bash' }}
+      env:
+        WARP_MODE: ${{ inputs.warp }}
+        OVRTX_MODE: ${{ inputs.ovrtx }}
+      run: ${{ runner.os == 'Windows' && 'uv run --frozen --no-sync python' || 'python3' }} .github/actions/gpu-cache/cache.py keys
+
+    - name: Restore Warp kernels
+      id: warp
+      if: inputs.phase == 'restore' && inputs.warp != ''
+      uses: actions/cache/restore@v4
+      env:
+        PATH: ${{ env.GPU_ARCHIVE_PATH }}
+      with:
+        path: ${{ steps.keys.outputs.warp }}
+        key: ${{ env.WARP_SAVE_KEY }}
+        restore-keys: ${{ steps.keys.outputs.warp-collection }}-
+
+    - name: Restore OVRTX driver shaders
+      id: ovrtx
+      if: inputs.phase == 'restore' && inputs.ovrtx != ''
+      uses: actions/cache/restore@v4
+      env:
+        PATH: ${{ env.GPU_ARCHIVE_PATH }}
+      with:
+        path: ${{ steps.keys.outputs.ovrtx }}
+        key: ${{ env.OVRTX_SAVE_KEY }}
+        restore-keys: ${{ steps.keys.outputs.ovrtx-collection }}-
+
+    # The native cache is shared within the job. Keep it outside the driver
+    # snapshot copied by every renderer process. Save only the index, LRU and data
+    # files. Archiving their parent also captures per-process lock directories.
+    - name: Restore OVRTX derived data
+      if: inputs.phase == 'restore' && runner.os == 'Linux' && inputs.ovrtx == 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        key: derived-${{ steps.keys.outputs.ovrtx-collection }}
+        path: ${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache/*cache*
+
+    - name: Seed OVRTX derived data
+      if: inputs.phase == 'restore' && runner.os == 'Linux' && inputs.ovrtx == 'save'
+      uses: actions/cache@v4
+      with:
+        key: derived-${{ steps.keys.outputs.ovrtx-collection }}
+        path: ${{ steps.keys.outputs.ovrtx }}-native/*/DerivedDataCache/*cache*
+
+    - name: Inspect GPU caches
+      id: inventory
+      if: success() || (inputs.phase == 'finish' && !cancelled())
+      shell: ${{ runner.os == 'Windows' && 'powershell' || 'bash' }}
+      env:
+        WARP_MODE: ${{ inputs.warp }}
+        OVRTX_MODE: ${{ inputs.ovrtx }}
+        WARP_HIT: ${{ steps.warp.outputs.cache-matched-key }}
+        OVRTX_HIT: ${{ steps.ovrtx.outputs.cache-matched-key }}
+      run: ${{ runner.os == 'Windows' && 'uv run --frozen --no-sync python' || 'python3' }} .github/actions/gpu-cache/cache.py ${{ inputs.phase }}
+
+    # Compiled kernels remain valid after a failed test, but cancellation can interrupt a write.
+    - name: Save Warp kernels
+      if: "!cancelled() && inputs.warp == 'save' && steps.inventory.outputs.warp != ''"
+      uses: actions/cache/save@v4
+      env:
+        PATH: ${{ env.GPU_ARCHIVE_PATH }}
+      with:
+        path: ${{ steps.inventory.outputs.warp }}
+        key: ${{ env.WARP_SAVE_KEY }}
+
+    - name: Save OVRTX driver shaders
+      if: "!cancelled() && inputs.ovrtx == 'save' && steps.inventory.outputs.ovrtx != ''"
+      uses: actions/cache/save@v4
+      env:
+        PATH: ${{ env.GPU_ARCHIVE_PATH }}
+      with:
+        path: ${{ steps.inventory.outputs.ovrtx }}
+        key: ${{ env.OVRTX_SAVE_KEY }}
+
+    - name: Verify OVRTX warmer exercised the renderer
+      if: always() && steps.inventory.outputs.empty == 'true'
+      shell: ${{ runner.os == 'Windows' && 'powershell' || 'bash' }}
+      run: exit 1
