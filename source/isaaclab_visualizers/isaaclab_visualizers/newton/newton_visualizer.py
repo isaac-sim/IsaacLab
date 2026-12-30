@@ -1509,15 +1509,14 @@ class NewtonVisualizerBase(BaseVisualizer):
     def _draw_lighting(self, imgui) -> None:
         """Draw the Lighting group of the active renderer. Both share one id, so it stays open across a switch."""
         if self.rtx_rendering:
-            if imgui.tree_node("Lighting###lighting"):
+            if imgui.tree_node("RTX Lighting###lighting"):
+                hud_note(imgui, "Note: this also changes RTX sensor cameras.")
                 self._draw_rtx_lighting(imgui)
                 imgui.tree_pop()
-            # shown with the group closed
-            hud_note(imgui, "Note: with RTX on, lighting also changes RTX sensor cameras.")
             return
         gui = self._viewer.gui
         callbacks = gui._ui_callbacks.get("rendering") if gui is not None else None
-        if callbacks and imgui.tree_node("Lighting###lighting"):
+        if callbacks and imgui.tree_node("OpenGL Lighting###lighting"):
             if isinstance(self, NewtonGLVisualizer) and gui.workspace_enabled:  # the sidebar's callback has its own
                 self._viewer.draw_sky_and_shadow_toggles(imgui)
             for callback in callbacks:
