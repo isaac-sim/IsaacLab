@@ -86,18 +86,26 @@ class MDP2Env:
         scene_cfg = copy.copy(cfg.scene)
         scene_cfg.lazy_sensor_update = False
         scene_cfg.__dict__.update(_without_renderer_graphs(scene_cfg))
+        # The step's schedule decides when cameras render, in place of their own clocks.
+        camera_periods = _camera_periods(scene_cfg, self.step_dt)
+        scene_cfg.__dict__.update(
+            {name: dataclasses.replace(getattr(scene_cfg, name), update_period=0.0) for name in camera_periods}
+        )
         with use_stage(sim.stage):
             self.scene = InteractiveScene(scene_cfg, sim)
         sim.register_interactive_scene(self.scene)
         with use_stage(sim.stage):
             sim.reset()
-        # The cameras render once per control step, the other sensors refresh with every physics step.
+        # The cameras render at the end of control steps, the other sensors refresh after physics steps.
         scene = self.scene
         self._all_cameras = {name: sensor for name, sensor in scene.sensors.items() if isinstance(sensor, Camera)}
         sim.backend_manager.set_decimation(cfg.decimation)
         # Newton-native actuators step all substeps in one call.
         self._substeps = cfg.decimation if sim.backend_manager.handles_decimation() else 1
-        self.scene_data = InteractiveSceneData(self.scene, sim, self.step_dt, cfg.decimation // self._substeps)
+        self.scene_data = InteractiveSceneData(
+            self.scene, sim, self.step_dt, cfg.decimation // self._substeps, camera_periods
+        )
+        self._num_phases = self.scene_data.schedule.num_phases
         self.scene_data.update(self.physics_dt)
         self._scene_capturable = self.scene_data.writes_capturable
         self._reset_capturable = self.scene_data.reset_capturable
@@ -174,11 +182,14 @@ class MDP2Env:
 
         # The physics steps in the graphs where the backend captures its step and every actuator it runs.
         self._physics_capturable = self.scene_data.physics_capturable
-        self._work = self._step_work()  # The work of a step, in order, each with whether a graph can capture it
-        self._runs: list[Callable[[], None]] | None = None  # The captured step: graph replays and the work between them
-        self._step_graph: wp.Graph | None = None  # The captured step, where it is one graph
+        # Per phase of the sensor schedule, one where every step refreshes the same sensors:
+        # The work of a step, in order, each with whether a graph can capture it
+        self._work = [self._step_work(phase) for phase in range(self._num_phases)]
+        # The captured step: graph replays and the work between them
+        self._runs: list[list[Callable[[], None]] | None] = [None] * self._num_phases
+        self._step_graphs: list[wp.Graph | None] = [None] * self._num_phases  # The captured step, where it is one graph
         self.num_graphs = 0  # CUDA graphs that one captured step replays
-        self._stepped = False
+        self._steps_to_warm_up = self._num_phases
 
     @property
     def num_envs(self) -> int:
@@ -199,7 +210,7 @@ class MDP2Env:
     @property
     def is_captured(self) -> bool:
         """Whether steps replay as CUDA graphs."""
-        return self._runs is not None
+        return all(runs is not None for runs in self._runs)
 
     @property
     def observations(self) -> VecEnvObs:
@@ -227,7 +238,7 @@ class MDP2Env:
             self.state.next_episode_number.torch.fill_(number)
         for _, work in self._reset_work(self._all_envs):
             work()
-        self._render()
+        self._render(self._cameras)
         mdp2.observe(self.mdp, self.state, self.transition.observations, self._all_envs)
         return self.observations, self.extras
 
@@ -292,7 +303,7 @@ class MDP2Env:
     def close(self) -> None:
         if not self._is_closed:
             # The captured steps reference scene buffers and solver hooks.
-            self._runs = self._step_graph = None
+            self._runs, self._step_graphs, self._work = [None], [None], []
             for worker in self._external:
                 worker.shutdown()
             for recorder in self.video_recorders:
@@ -304,7 +315,8 @@ class MDP2Env:
             self._is_closed = True
 
     def _step_or_replay(self, action: torch.Tensor) -> None:
-        """Run a control step: eagerly the first time, then as CUDA graphs. Render after it if rendering is on."""
+        """Run a control step: eagerly the first time in each phase, then as CUDA graphs. Render after it if
+        rendering is on."""
         self._begin_step(action)
         self._run_step()
         self._end_step()
@@ -324,24 +336,26 @@ class MDP2Env:
     def _run_step(self, stream: wp.Stream | None = None) -> None:
         """Run the work of a control step. A step that is one CUDA graph replays on ``stream``, if given, without
         waiting for it: the caller orders the stream after the actions and before it reads the step's results."""
-        if self._runs is None and self._capturable and self._stepped:
-            # The first step loaded every kernel module, so capture records launches without advancing the clock.
-            self._runs = self._capture_step()
-        if self._runs is None:
-            for _, work in self._work:
+        phase = self.common_step_counter % self._num_phases
+        if self._runs[phase] is None and self._capturable and self._steps_to_warm_up == 0:
+            # The first step of each phase loaded every kernel module, so capture records launches without advancing
+            # the clock.
+            self._runs[phase], self._step_graphs[phase] = self._capture_step(phase)
+        if self._runs[phase] is None:
+            for _, work in self._work[phase]:
                 work()
-        elif self._step_graph is not None:
-            wp.capture_launch(self._step_graph, stream=stream)
+        elif self._step_graphs[phase] is not None:
+            wp.capture_launch(self._step_graphs[phase], stream=stream)
         else:
-            for run in self._runs:
+            for run in self._runs[phase]:
                 run()
 
     def _end_step(self) -> None:
         """Count a control step, and render after it if rendering is on."""
         # The graphs replayed the physics steps, but not their host work, such as counting them.
-        if self._runs is not None and self._simulate_capturable:
+        if self._runs[self.common_step_counter % self._num_phases] is not None and self._simulate_capturable:
             self.sim.after_replay(self.cfg.decimation // self._substeps)
-        self._stepped = True
+        self._steps_to_warm_up = max(self._steps_to_warm_up - 1, 0)
         self.common_step_counter += 1
 
         # Rendering runs on the host, outside the graphs, so at most once per control step, after it: when one of
@@ -358,18 +372,26 @@ class MDP2Env:
         if self.sim.needs_visualization_step:
             self.sim.step_visualization()
 
-    def _step_work(self) -> list[tuple[bool, Callable[[], None]]]:
-        """Return the work of a control step, in the order of the config's ``step``, each with whether a CUDA graph
-        can capture it."""
+    def _step_work(self, phase: int) -> list[tuple[bool, Callable[[], None]]]:
+        """Return the work of a control step in a phase of the sensor schedule, in the order of the config's ``step``,
+        each with whether a CUDA graph can capture it."""
         transition, launches = self.transition, self.mdp.launches
         evaluate = Call(self.state, transition=transition, observations=transition.observations)
         # The new episodes fill their observation histories.
         observe = Call(self.state, mask=self._resets, observations=transition.observations)
-        rendering = [(self._render_capturable, self._render)] if self._cameras else []
+        due = [
+            camera
+            for name, camera in self._all_cameras.items()
+            if camera in self._cameras and self.scene_data.schedule.is_due_in(name, phase)
+        ]
+        held = [camera for camera in self._cameras if camera not in due]
+        rendering = [(self._render_capturable, functools.partial(self._render, due))] if due else []
+        # The other cameras hold their images, except in the new episodes.
+        starting = [(self._render_capturable, functools.partial(self._render_starting, held))] if held else []
         work = []
         for item in self.cfg.step:
             if item is Step.PHYSICS:
-                work.append((self._simulate_capturable, self._simulate))
+                work.append((self._simulate_capturable, functools.partial(self._simulate, phase)))
             elif item is Step.EVALUATE:
                 # The final observations see the cameras before the resets, which costs a second render.
                 work += rendering if self.final_observations else []
@@ -378,7 +400,7 @@ class MDP2Env:
             elif item is Step.RESET:
                 work += self._reset_work(self._resets)
             elif item is Step.RENDER:
-                work += rendering
+                work += rendering + starting
             elif item is Step.OBSERVE:
                 work += [(launch.capturable, functools.partial(launch, observe)) for launch in launches.observe]
             else:
@@ -415,14 +437,13 @@ class MDP2Env:
         fn(self)
         self.sim.forward()
 
-    def _capture_step(self) -> list[Callable[[], None]]:
-        """Capture each run of capturable work of a step as one graph, and bind the other work between them."""
-        runs = self.scene_data.capture(self._work, self._pool)
+    def _capture_step(self, phase: int) -> tuple[list[Callable[[], None]], wp.Graph | None]:
+        """Capture each run of capturable work of a step as one graph, and bind the other work between them. Also return
+        the graph of a step that is one."""
+        runs = self.scene_data.capture(self._work[phase], self._pool)
         graphs = [run.args[0] for run in runs if isinstance(run, functools.partial) and run.func is wp.capture_launch]
-        self.num_graphs += len(graphs)
-        if len(runs) == len(graphs) == 1:
-            self._step_graph = graphs[0]
-        return runs
+        self.num_graphs = len(graphs)
+        return runs, graphs[0] if len(runs) == len(graphs) == 1 else None
 
     def _transition(self, mdp: mdp2.MDP) -> mdp2.Transition:
         """Return the buffers that the steps of an MDP write their results into, or raise if it does not fit them."""
@@ -436,22 +457,32 @@ class MDP2Env:
         :attr:`~MDP2EnvCfg.verify_capture` compares."""
         return {}
 
-    def _simulate(self) -> None:
+    def _simulate(self, phase: int) -> None:
         """Apply the actions and step the physics ``decimation`` times."""
         # Actions apply before every physics step, as in MDP1, so targets relative to the joint state follow it,
         # unless they apply once per control step.
         mdp2.process_actions(self.mdp, self.state, self.actions)
-        self.scene_data.simulate(functools.partial(mdp2.apply_actions, self.mdp, self.state, self.actions))
+        self.scene_data.simulate(functools.partial(mdp2.apply_actions, self.mdp, self.state, self.actions), phase)
 
-    def _render(self) -> None:
-        """Render every camera in every world. Part of the captured step."""
-        if not self._cameras:
+    def _render(self, cameras: Sequence[Camera]) -> None:
+        """Render cameras in every world. Part of the captured step."""
+        if not cameras:
             return
-        if all(camera.supports_batch_update for camera in self._cameras):
-            SensorBase.update_batch(self._cameras, self.step_dt)
+        if all(camera.supports_batch_update for camera in cameras):
+            SensorBase.update_batch(cameras, self.step_dt)
             return
-        for camera in self._cameras:
+        for camera in cameras:
             camera.update(self.step_dt, force_recompute=True)
+
+    def _render_starting(self, cameras: Sequence[Camera]) -> None:
+        """Render cameras only in the worlds that started an episode in this step, which the reset of the scene left
+        outdated. Part of the captured step."""
+        for camera in cameras:
+            # Where the reset runs outside the graph, the flag is clean at capture, which would record no render.
+            camera._data_dirty = True
+            camera._renderer.set_world_mask(camera._render_data, camera._is_outdated)
+            camera._update_outdated_buffers()
+            camera._renderer.set_world_mask(camera._render_data, None)
 
     def _views(self, buffers: dict[str, ProxyArray]) -> VecEnvObs:
         """Return Torch views of observation buffers, grouped: a tensor per group, in its shape, or a dict of term
@@ -503,6 +534,25 @@ def _without_renderer_graphs(scene_cfg: Any) -> dict[str, CameraCfg]:
         for name, camera in scene_cfg.__dict__.items()
         if isinstance(camera, CameraCfg) and isinstance(camera.renderer_cfg, NewtonWarpRendererCfg)
     }
+
+
+def _camera_periods(scene_cfg: Any, step_dt: float) -> dict[str, float]:
+    """Return the update period [s] of the scene's cameras, or raise if the control steps cannot hold one."""
+    cameras = {name: camera for name, camera in scene_cfg.__dict__.items() if isinstance(camera, CameraCfg)}
+    for name, camera in cameras.items():
+        if camera.update_period == 0.0:
+            continue
+        if camera.update_period < step_dt - 1e-6:
+            raise ValueError(
+                f"MDP2 renders cameras at the end of control steps, so camera '{name}' must have an update_period of 0"
+                f" or at least the control step of {step_dt} s, got {camera.update_period} s."
+            )
+        if camera.update_period > step_dt + 1e-6 and not isinstance(camera.renderer_cfg, NewtonWarpRendererCfg):
+            raise ValueError(
+                f"Camera '{name}' renders less often than every control step, which needs a renderer that can render"
+                " only the worlds that start an episode: a Newton renderer."
+            )
+    return {name: camera.update_period for name, camera in cameras.items()}
 
 
 def _check_step(cfg: MDP2EnvCfg) -> None:
