@@ -819,7 +819,8 @@ class RigidObjectData(BaseRigidObjectData):
         self._num_instances = self._root_view.count
         self._num_bodies = self._root_view.link_count
 
-        model, state = self._backend_manager.backend.model, self._backend_manager.backend.state_0
+        backend = self._backend_manager.backend
+        model, state = backend.model, backend.state_0
         # -- root properties
         if self._root_view.is_fixed_base:
             self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0, 0]
@@ -835,7 +836,7 @@ class RigidObjectData(BaseRigidObjectData):
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
-        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("isaaclab.body_com_acc_w", model)[:, 0]
+        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("body_qd", backend.state_derivative)[:, 0]
         self._sim_bind_body_mass = self._root_view.get_attribute("body_mass", model)[:, 0]
         self._sim_bind_body_inv_mass = self._root_view.get_attribute("body_inv_mass", model)[:, 0]
         self._sim_bind_body_inv_inertia = self._root_view.get_attribute("body_inv_inertia", model)[:, 0]

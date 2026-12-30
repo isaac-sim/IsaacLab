@@ -203,13 +203,12 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         states = [f"{top}_state_w", f"{top}_link_state_w", f"{top}_com_state_w"]
         stale = [f"{top}_com_pose_w", f"{top}_link_vel_w", *body_frame_velocities, *states]
         stale.append("body_com_pose_b" if backend == "newton" else f"{top}_com_vel_w")
-    # Read each property so lazy caches allocate, then mark it current.
+    # Compare each cache with its own revision before the write.
     buffers = {}
-    timestamp = data._timestamp if backend == "newton" else data._sim_timestamp
     for name in stale:
         getattr(data, name)
-        buffers[name] = getattr(data, "_" + name)
-        buffers[name].timestamp = timestamp
+        buffer = getattr(data, "_" + name)
+        buffers[name] = (buffer, buffer.timestamp)
     body_velocity = data.body_link_vel_w
 
     shape = (_NUM_INSTANCES,) if asset == "object" else (_NUM_INSTANCES, num_bodies)
@@ -231,7 +230,7 @@ def test_writes_invalidate_dependent_caches(monkeypatch, backend, asset, trigger
         coms = _payload((_NUM_INSTANCES, num_bodies), layout)
         getattr(obj, f"set_{trigger}")(coms=coms)
 
-    for name, buffer in buffers.items():
+    for name, (buffer, timestamp) in buffers.items():
         assert buffer.timestamp < timestamp, name
 
 
@@ -242,13 +241,12 @@ def test_invalidate_state_does_the_forward_that_skipping_writes_leave(monkeypatc
     names = ["root_link_vel_w", "projected_gravity_b", "root_com_lin_vel_b", "root_link_ang_vel_b"]
     obj.write_root_link_pose_to_sim_mask(root_pose=_payload((_NUM_INSTANCES,), (7,)), skip_forward=True)
     buffers = {}
-    timestamp = data._timestamp if backend == "newton" else data._sim_timestamp
     for name in names:
         getattr(data, name)
-        buffers[name] = getattr(data, "_" + name)
-        buffers[name].timestamp = timestamp
+        buffer = getattr(data, "_" + name)
+        buffers[name] = (buffer, buffer.timestamp)
     obj.invalidate_state_mask()
-    for name, buffer in buffers.items():
+    for name, (buffer, timestamp) in buffers.items():
         assert buffer.timestamp < timestamp, name
 
 

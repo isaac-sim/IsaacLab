@@ -671,7 +671,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             shared_kernels.set_body_com_velocity_to_sim_kernel(env_ids, body_ids),
             dim=(env_ids.shape[0], body_ids.shape[0]),
             inputs=[body_velocities, env_ids, body_ids, full_data],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         # Invalidate dependent timestamps
@@ -722,7 +722,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
             shared_kernels.set_body_com_velocity_to_sim_mask,
             dim=(env_mask.shape[0], body_mask.shape[0]),
             inputs=[body_velocities, env_mask, body_mask],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         if not skip_forward:
@@ -786,7 +786,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 body_ids,
                 full_data,
             ],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         # Invalidate dependent timestamps.
@@ -842,7 +842,7 @@ class RigidObjectCollection(BaseRigidObjectCollection):
                 env_mask,
                 body_mask,
             ],
-            outputs=[self.data._sim_bind_body_com_vel_w, self.data.body_com_acc_w],
+            outputs=[self.data._sim_bind_body_com_vel_w],
             device=self.device,
         )
         if not skip_forward:

@@ -1560,7 +1560,7 @@ class ArticulationData(BaseArticulationData):
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, 0]
         self._sim_bind_body_link_pose_w = self._root_view.get_link_transforms(state)[:, 0]
         self._sim_bind_body_com_vel_w = self._root_view.get_link_velocities(state)[:, 0]
-        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("isaaclab.body_com_acc_w", model)[:, 0]
+        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("body_qd", backend.state_derivative)[:, 0]
         # A free root joint holds the root state; any other root follows its joints, so the root link holds it.
         if self._root_view.is_floating_base:
             self._sim_bind_root_link_pose_w = self._root_view.get_root_transforms(state)[:, 0]

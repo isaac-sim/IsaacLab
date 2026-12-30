@@ -55,11 +55,11 @@ SiteEntry = tuple[int, None] | tuple[None, list[list[int]]]
 def _body_acceleration(
     start: wp.array(dtype=wp.spatial_vectorf),
     end: wp.array(dtype=wp.spatial_vectorf),
-    dt: float,
+    inv_dt: float,
     acceleration: wp.array(dtype=wp.spatial_vectorf),
 ):
     body = wp.tid()
-    acceleration[body] = (end[body] - start[body]) / dt
+    acceleration[body] = (end[body] - start[body]) * inv_dt
 
 
 @cache
@@ -449,16 +449,13 @@ class NewtonBackend:
         """Warp determinism mode of the solver and collision pipeline."""
         self.state_1: State = self.model.state()
         """Next state written by the solver."""
+        # Only the velocity derivative is needed. A separate State gives ArticulationView the same
+        # body layout as the solver without adding transient measurements to the exported model.
+        self.state_derivative = State()
         self.start_body_qd = None
         if self.state_0.body_count:
             self.start_body_qd = wp.empty_like(self.state_0.body_qd)
-            # Use the same body layout as state_0 so asset views can bind the interval average directly.
-            self.model.add_attribute(
-                "body_com_acc_w",
-                wp.zeros_like(self.state_0.body_qd),
-                Model.AttributeFrequency.BODY,
-                namespace="isaaclab",
-            )
+            self.state_derivative.body_qd = wp.zeros_like(self.state_0.body_qd)
         self.control = self.model.control()
         """Joint targets and applied forces read by the solver."""
         self.solver: SolverBase | None = None
@@ -543,7 +540,7 @@ class NewtonBackend:
             self.solver = self.solver_ops = self.collision_pipeline = self.contacts = self.contact_observables = None
             self.actuators = None
             self.local_wrenches = None
-            self.start_body_qd = self.staged_body_f = None
+            self.state_derivative = self.start_body_qd = self.staged_body_f = None
             self.capture = self.solver_observables = self.step_observables = None
             self.monitors = []
             self.post_solver_substep_callbacks = []
@@ -1027,8 +1024,8 @@ class NewtonBackend:
             wp.launch(
                 _body_acceleration,
                 dim=self.state_0.body_count,
-                inputs=[self.start_body_qd, self.state_0.body_qd, steps * self.dt],
-                outputs=[self.model.isaaclab.body_com_acc_w],
+                inputs=[self.start_body_qd, self.state_0.body_qd, 1.0 / (steps * self.dt)],
+                outputs=[self.state_derivative.body_qd],
                 device=self.device,
             )
         if self.local_wrenches is not None and not self.handles_actions:

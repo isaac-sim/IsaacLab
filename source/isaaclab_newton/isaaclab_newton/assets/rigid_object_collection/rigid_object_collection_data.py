@@ -673,13 +673,13 @@ class RigidObjectCollectionData(BaseRigidObjectCollectionData):
         per world) corresponds to the different body types. This gives us direct 2D bindings into
         Newton's state with no scatter/gather overhead.
         """
-        state_0 = self._backend_manager.backend.state_0
-        model = self._backend_manager.backend.model
+        backend = self._backend_manager.backend
+        state_0, model = backend.state_0, backend.model
 
         # Root transforms/velocities are (num_envs, num_bodies) — direct 2D bindings
         self._sim_bind_body_link_pose_w = self._root_view.get_root_transforms(state_0)
         self._sim_bind_body_com_vel_w = self._root_view.get_root_velocities(state_0)
-        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("isaaclab.body_com_acc_w", model)[:, :, 0]
+        self._sim_bind_body_com_acc_w = self._root_view.get_attribute("body_qd", backend.state_derivative)[:, :, 0]
         # Attributes have a trailing link dim of 1: (num_envs, num_bodies, 1) -> [:, :, 0]
         self._sim_bind_body_com_pos_b = self._root_view.get_attribute("body_com", model)[:, :, 0]
         self._sim_bind_body_external_wrench = self._root_view.get_attribute("body_f", state_0)[:, :, 0]

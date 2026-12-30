@@ -869,6 +869,7 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         body_ordering=_LEG_PUBLIC_BODY_NAMES,
     )
     sim_cfg = newton_sim_cfg(device, use_newton_actuators=False, use_cuda_graph=True)
+    sim_cfg.gravity = _GRAVITY
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
         articulation = spawn_assets(sim, {"robot": articulation_cfg})["robot"]
         sim.reset()
@@ -902,6 +903,14 @@ def test_newton_ordered_state_publishes_inside_captured_cuda_graph(device: str) 
         )
 
         np.testing.assert_allclose(acceleration.cpu().numpy(), data._sim_bind_body_com_acc_w.numpy()[:, body_u2b])
+
+        # A write sets the next initial velocity. Reordering after FK must still expose the last completed step.
+        previous = acceleration.clone()
+        assert previous.abs().max() > 0
+        articulation.write_root_velocity_to_sim_index(root_velocity=torch.zeros_like(data.root_vel_w.torch))
+        torch.testing.assert_close(data.body_com_acc_w.torch, previous)
+        _ = data.body_link_pose_w
+        torch.testing.assert_close(data.body_com_acc_w.torch, previous)
 
         for yaw in (0.4, -0.3):
             root_pose[:, 3:] = torch.tensor([0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)], device=device)
