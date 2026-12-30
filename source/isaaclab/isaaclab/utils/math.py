@@ -820,40 +820,76 @@ def combine_frame_transforms(
 
 
 def rigid_body_twist_transform(
-    v0: torch.Tensor, w0: torch.Tensor, t01: torch.Tensor, q01: torch.Tensor
+    v0: torch.Tensor, w0: torch.Tensor, t01: torch.Tensor | None = None, q01: torch.Tensor | None = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    r"""Transform the linear and angular velocity of a rigid body between reference frames.
-
-    Given the twist of 0 relative to frame 0, this function computes the twist of 1 relative to frame 1
-    from the position and orientation of frame 1 relative to frame 0. The transformation follows the
-    equations:
-
-    .. math::
-
-        w_11 = R_{10} w_00 = R_{01}^{-1} w_00
-        v_11 = R_{10} v_00 + R_{10} (w_00 \times t_01) = R_{01}^{-1} (v_00 + (w_00 \times t_01))
-
-    where
-
-        - :math:`R_{01}` is the rotation matrix from frame 0 to frame 1 derived from quaternion :math:`q_{01}`.
-        - :math:`t_{01}` is the position of frame 1 relative to frame 0 expressed in frame 0
-        - :math:`w_0` is the angular velocity of 0 in frame 0
-        - :math:`v_0` is the linear velocity of 0 in frame 0
+    """Express a rigid body's twist at point 1 in axes 1.
 
     Args:
-        v0: Linear velocity of 0 in frame 0. Shape is (N, 3).
-        w0: Angular velocity of 0 in frame 0. Shape is (N, 3).
-        t01: Position of frame 1 w.r.t. frame 0. Shape is (N, 3).
-        q01: Quaternion orientation of frame 1 w.r.t. frame 0 in (x, y, z, w). Shape is (N, 4).
+        v0: Linear velocity at point 0, in axes 0. Shape is (N, 3).
+        w0: Angular velocity in axes 0. Shape is (N, 3).
+        t01: Offset from point 0 to point 1 in axes 0. Omit for the same point.
+        q01: Orientation of axes 1 in axes 0 (xyzw). Omit for the same axes.
 
     Returns:
-        A tuple containing:
-        - The transformed linear velocity in frame 1. Shape is (N, 3).
-        - The transformed angular velocity in frame 1. Shape is (N, 3).
+        Linear and angular velocity at point 1 in axes 1.
     """
-    w1 = quat_apply_inverse(q01, w0)
-    v1 = quat_apply_inverse(q01, v0 + torch.cross(w0, t01, dim=-1))
-    return v1, w1
+    v1 = v0 if t01 is None else v0 + torch.linalg.cross(w0, t01)
+    if q01 is None:
+        return v1, w0
+    return quat_apply_inverse(q01, v1), quat_apply_inverse(q01, w0)
+
+
+def rigid_body_wrench_transform(
+    f0: torch.Tensor, tau0: torch.Tensor, t01: torch.Tensor | None = None, q01: torch.Tensor | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Express the same force and its moment about point 1 in axes 1.
+
+    Uses the same offset and orientation as :func:`rigid_body_twist_transform`, preserving mechanical power.
+    Changing the point or axes leaves the body receiving the wrench unchanged.
+
+    Args:
+        f0: Force in axes 0 [N]. Shape is (N, 3).
+        tau0: Moment about point 0 in axes 0 [N m]. Shape is (N, 3).
+        t01: Offset from point 0 to point 1 in axes 0. Omit for the same point.
+        q01: Orientation of axes 1 in axes 0 (xyzw). Omit for the same axes.
+
+    Returns:
+        Force and moment about point 1 in axes 1.
+    """
+    tau1 = tau0 if t01 is None else tau0 - torch.linalg.cross(t01, f0)
+    if q01 is None:
+        return f0, tau1
+    return quat_apply_inverse(q01, f0), quat_apply_inverse(q01, tau1)
+
+
+def subtract_frame_velocities(
+    root_pos_w: torch.Tensor,
+    root_quat_w: torch.Tensor,
+    root_vel_w: torch.Tensor,
+    body_pos_w: torch.Tensor,
+    body_vel_w: torch.Tensor,
+    offset_w: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Return the body twist relative to a moving root, expressed in root axes.
+
+    Args:
+        root_pos_w: Root origin in world coordinates. Shape is (N, 3).
+        root_quat_w: Root orientation in world coordinates (xyzw). Shape is (N, 4).
+        root_vel_w: World twist at the root origin, linear then angular. Shape is (N, 6).
+        body_pos_w: Body origin in world coordinates. Shape is (N, 3).
+        body_vel_w: World twist at the body origin, linear then angular. Shape is (N, 6).
+        offset_w: Optional offset from the body origin to a rigidly attached point, in world axes.
+
+    Returns:
+        Relative linear and angular velocity at the selected point. Shape is (N, 6).
+    """
+    root_at_body, root_omega = rigid_body_twist_transform(
+        root_vel_w[..., :3], root_vel_w[..., 3:], body_pos_w - root_pos_w
+    )
+    v, w = rigid_body_twist_transform(
+        body_vel_w[..., :3] - root_at_body, body_vel_w[..., 3:] - root_omega, offset_w, root_quat_w
+    )
+    return torch.cat((v, w), dim=-1)
 
 
 def subtract_frame_transforms(

@@ -239,6 +239,7 @@ Guidelines for modifications:
 * Song Yi
 * Stefan Van de Mosselaer
 * Stephan Pleines
+* Sudarshan Sridhar
 * Sujal
 * Sylvester Kaczmarek
 * Tianqi Tang
@@ -249,6 +250,7 @@ Guidelines for modifications:
 * Victor Khaustov
 * Vidur Vij
 * Virgilio Gómez Lambo
+* Vivaan Lakhani
 * Vladimir Fokow
 * Wang Ke
 * Wei Yang

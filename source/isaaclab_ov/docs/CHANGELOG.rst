@@ -3,6 +3,18 @@ Changelog
 
 .. towncrier release notes start
 
+18.0.1 (2026-12-30)
+~~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+* Added ``ISAACLAB_OVRTX_LOG_FILE`` to set the default renderer log path per process without changing
+  the temporary directory shared by asset downloads. An explicit ``log_file_path`` takes precedence.
+* Added ``OVRTX_SHADER_CACHE_SEED`` to let concurrent renderer processes start from a shared, read-only
+  shader snapshot. An explicit ``OVRTX_SHADER_CACHE_PATH`` still selects a writable cache.
+
+
 18.0.0 (2026-12-29)
 ~~~~~~~~~~~~~~~~~~~
 

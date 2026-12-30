@@ -14,6 +14,7 @@ import torch
 import isaaclab.utils.math as math_utils
 import isaaclab.utils.string as string_utils
 from isaaclab.assets.articulation import Articulation
+from isaaclab.envs.mdp.actions.task_space_actions import ee_velocity, measured_ee_force
 from isaaclab.managers.action_manager import ActionTerm
 from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from isaaclab.utils import index_fill_, replace
@@ -266,7 +267,6 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         frame = torch.tensor(controller_cfg.operational_frame_pose, device=self.device).repeat(self.num_envs, 1)
         self._frame_pos, self._frame_quat = frame[:, :3], frame[:, 3:]
         self._ee_pose_des = torch.zeros(self.num_envs, 7, device=self.device)
-        self._ee_vel_b = torch.zeros(self.num_envs, 6, device=self.device)
         self._ee_wrench_b = torch.zeros(self.num_envs, 6, device=self.device)
         self._null_space_target = None
         if controller_cfg.use_null_space_control:
@@ -317,16 +317,14 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
         ee_wrench_des = self._processed_actions[:, self._slices["wrench"]] if self._use_wrench else None
         ee_wrench = None
         if self._contact_sensor is not None:
-            self._contact_sensor.update(self._physics_dt)
-            force_w = self._contact_sensor.data.net_normal_forces_w.torch[:, 0, :]
-            self._ee_wrench_b[:, :3] = math_utils.quat_apply_inverse(data.root_quat_w.torch, force_w)
+            self._ee_wrench_b[:, :3] = measured_ee_force(self._contact_sensor, self._physics_dt, data.root_quat_w.torch)
             self._ee_wrench_b[:, 3:] = ee_wrench_des[:, 3:]
             ee_wrench = self._ee_wrench_b
         joint_ids = self._jacobi_joint_ids
         efforts = self._controller.compute(
             self._compute_ee_jacobian(),
             ee_pose,
-            self._compute_ee_velocity(),
+            ee_velocity(self._asset, self._body_idx, self._offset_pos),
             self._ee_pose_des,
             mass_matrix=data.mass_matrix.torch[:, joint_ids][:, :, joint_ids] if cfg.use_inertia_decoupling else None,
             gravity=data.gravity_compensation_forces.torch[:, joint_ids] if cfg.use_gravity_compensation else None,
@@ -347,18 +345,3 @@ class NewtonOperationalSpaceControllerAction(_NewtonTaskSpaceAction):
 
     def _action_slice(self, name: str) -> torch.Tensor | None:
         return self._processed_actions[:, self._slices[name]] if name in self._slices else None
-
-    def _compute_ee_velocity(self) -> torch.Tensor:
-        """Compute the target-frame twist relative to the root, in the root frame, shape (num_envs, 6)."""
-        data = self._asset.data
-        root_quat_w = data.root_quat_w.torch
-        relative_vel_w = data.body_link_vel_w.torch[:, self._body_idx] - data.root_link_vel_w.torch
-        self._ee_vel_b[:, :3] = math_utils.quat_apply_inverse(root_quat_w, relative_vel_w[:, :3])
-        self._ee_vel_b[:, 3:] = math_utils.quat_apply_inverse(root_quat_w, relative_vel_w[:, 3:])
-        if self._offset_pos is not None:
-            body_quat_b = math_utils.quat_mul(
-                math_utils.quat_inv(root_quat_w), data.body_quat_w.torch[:, self._body_idx]
-            )
-            offset_b = math_utils.quat_apply(body_quat_b, self._offset_pos)
-            self._ee_vel_b[:, :3] += torch.cross(self._ee_vel_b[:, 3:], offset_b, dim=-1)
-        return self._ee_vel_b
