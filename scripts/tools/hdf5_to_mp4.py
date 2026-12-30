@@ -54,8 +54,9 @@ def _convert_frame_to_uint8(frame: np.ndarray) -> np.ndarray:
         return frame
 
     if np.issubdtype(frame.dtype, np.floating):
-        frame = np.nan_to_num(frame, nan=0.0, posinf=1.0, neginf=0.0)
-        return np.clip(frame * 255.0, 0, 255).astype(np.uint8)
+        # fmax maps NaN to black while bounding negative values.
+        frame = np.minimum(np.fmax(frame, 0.0), 1.0)
+        return (frame * 255.0).astype(np.uint8)
 
     return np.clip(frame, 0, 255).astype(np.uint8)
 
@@ -146,37 +147,24 @@ def write_demo_to_mp4(
         # Setup video writer
         output_path = os.path.join(output_dir, f"demo_{demo_id}_{input_key}.mp4")
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        if "depth" in input_key:
-            video = cv2.VideoWriter(output_path, fourcc, framerate, (video_width, video_height), isColor=False)
-        else:
-            video = cv2.VideoWriter(output_path, fourcc, framerate, (video_width, video_height))
+        is_depth = "depth" in input_key
+        video = cv2.VideoWriter(output_path, fourcc, framerate, (video_width, video_height), isColor=not is_depth)
 
-        # Process and write frames
         for ix, frame in enumerate(frames):
-            # Convert normal maps to uint8 if needed
-            if "normals" in input_key:
-                frame = (frame * 255.0).astype(np.uint8)
+            if is_depth:
+                depth = (frame[..., 0] - MIN_DEPTH) / (MAX_DEPTH - MIN_DEPTH)
+                # Near objects are bright. Missing and out-of-range depths are black.
+                frame = np.where(depth < 0.01, 0.0, 1.0 - depth)
 
-            # Process shaded segmentation frames
-            elif "shaded_segmentation" in input_key:
-                segmentation_frame = _convert_frame_to_uint8(frame)
-                seg = segmentation_frame[..., :-1]
+            frame = _convert_frame_to_uint8(frame)
+            if "shaded_segmentation" in input_key:
                 normals_key = input_key.replace("shaded_segmentation", "normals")
                 normals = f[f"data/demo_{demo_id}/obs/{normals_key}"][ix]
                 shade = 0.5 + (normals * LIGHT_SOURCE[None, None, :]).sum(axis=-1) * 0.5
-                shaded_seg = np.clip(shade[..., None] * seg, 0, 255).astype(np.uint8)
-                frame = np.concatenate((shaded_seg, segmentation_frame[..., -1:]), axis=-1)
+                frame = np.clip(shade[..., None] * frame[..., :3], 0, 255).astype(np.uint8)
 
-            # Convert RGB to BGR
-            if "depth" not in input_key:
-                frame = _convert_frame_to_uint8(frame)
+            if not is_depth:
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-            else:
-                frame = (frame[..., 0] - MIN_DEPTH) / (MAX_DEPTH - MIN_DEPTH)
-                frame = np.where(frame < 0.01, 1.0, frame)
-                # Depths beyond ``MAX_DEPTH`` would be negative here and wrap around in the uint8 cast.
-                frame = np.clip(1.0 - frame, 0.0, 1.0)
-                frame = (frame * 255.0).astype(np.uint8)
 
             # Resize to video resolution
             frame = cv2.resize(frame, (video_width, video_height), interpolation=cv2.INTER_CUBIC)

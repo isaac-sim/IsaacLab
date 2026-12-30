@@ -7,7 +7,6 @@
 
 import os
 import tempfile
-from pathlib import Path
 
 import cv2
 import h5py
@@ -45,7 +44,8 @@ def temp_hdf5_file():
             demo_group.create_dataset("table_cam_normals", data=normals_data)
 
             # Create depth maps
-            depth_data = np.random.rand(2, 704, 1280, 1).astype(np.float32)
+            depths = np.array([1.0, 1.8], dtype=np.float32)
+            depth_data = np.broadcast_to(depths[:, None, None, None], (2, 64, 64, 1))
             demo_group.create_dataset("table_cam_depth", data=depth_data)
 
     yield temp_file.name
@@ -135,27 +135,14 @@ class TestHDF5ToMP4:
         assert os.path.getsize(output_file) > 0
 
     def test_write_demo_to_mp4_depth(self, temp_hdf5_file, temp_output_dir):
-        """Test writing depth maps to MP4."""
-        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam_depth", temp_output_dir, 704, 1280)
+        """Depths beyond the display range stay black instead of wrapping to bright pixels."""
+        write_demo_to_mp4(temp_hdf5_file, 0, "data/demo_0/obs", "table_cam_depth", temp_output_dir, 64, 64)
 
-        output_file = os.path.join(temp_output_dir, "demo_0_table_cam_depth.mp4")
-        assert os.path.exists(output_file)
-        assert os.path.getsize(output_file) > 0
-
-    def test_write_demo_to_mp4_depth_beyond_range(self, tmp_path: Path) -> None:
-        """Depths beyond the video range are written as the farthest value."""
-        hdf5_file = tmp_path / "depth.h5"
-        depths = np.array([1.0, 1.8], dtype=np.float32)
-        with h5py.File(hdf5_file, "w") as h5f:
-            h5f["data/demo_0/obs/table_cam_depth"] = np.broadcast_to(depths[:, None, None, None], (2, 64, 64, 1))
-
-        write_demo_to_mp4(hdf5_file, 0, "data/demo_0/obs", "table_cam_depth", tmp_path, 64, 64)
-
-        video = cv2.VideoCapture(str(tmp_path / "demo_0_table_cam_depth.mp4"))
-        near, far = (video.read()[1].mean() for _ in depths)
+        video = cv2.VideoCapture(os.path.join(temp_output_dir, "demo_0_table_cam_depth.mp4"))
+        near, far = video.read()[1], video.read()[1]
         video.release()
-        assert near == pytest.approx(85.0, abs=5.0)
-        assert far == pytest.approx(0.0, abs=5.0)
+        assert near.mean() == pytest.approx(85.0, abs=5.0)
+        assert far.mean() == pytest.approx(0.0, abs=5.0)
 
     def test_write_demo_to_mp4_invalid_demo(self, temp_hdf5_file, temp_output_dir):
         """Test writing with invalid demo ID."""
