@@ -1125,6 +1125,16 @@ def test_euler_xyz_from_quat(device: str, dtype: torch.dtype) -> None:
         assert error.max() < (1e-12 if dtype == torch.float64 else 1e-6)
 
 
+def test_euler_xyz_near_pole_bfloat16() -> None:
+    """An observable yaw must survive even when pitch is only two bfloat16 steps from the pole."""
+    rotation = scipy_tf.Rotation.from_euler("xyz", [0.4, PI / 2 - 0.015, 1.0])
+    quat = torch.tensor(rotation.as_quat(), dtype=torch.bfloat16).reshape(1, 4)
+    angles = math_utils.euler_xyz_from_quat(quat)
+    recovered = math_utils.quat_from_euler_xyz(*(angle.float() for angle in angles))
+    error = math_utils.quat_error_magnitude(math_utils.normalize(quat.float()), recovered)
+    assert error.item() < torch.finfo(quat.dtype).eps
+
+
 def test_euler_xyz_from_integer_identity() -> None:
     angles = math_utils.euler_xyz_from_quat(torch.tensor([[0, 0, 0, 1]]))
     torch.testing.assert_close(torch.stack(angles), torch.zeros(3, 1))

@@ -1,1 +1,1 @@
-* Fixed ``euler_xyz_from_quat`` silently zeroing ``roll`` and ``yaw`` at gimbal lock (``pitch = ±π/2``) by using a scale-invariant half-angle quaternion formulation that preserves the remaining rotational degree of freedom.
+* Fixed ``euler_xyz_from_quat`` losing the remaining rotation at gimbal lock (pitch ±π/2). At either pole, roll carries the rotation and yaw is zero. Eager CUDA inference on float32 inputs now uses a fused Warp kernel.

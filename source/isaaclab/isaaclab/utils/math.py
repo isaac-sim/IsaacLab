@@ -427,7 +427,6 @@ def matrix_from_euler(euler_angles: torch.Tensor, convention: str) -> torch.Tens
     return torch.matmul(torch.matmul(matrices[0], matrices[1]), matrices[2])
 
 
-@torch.jit.script
 def euler_xyz_from_quat(
     quat: torch.Tensor, wrap_to_2pi: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -452,6 +451,31 @@ def euler_xyz_from_quat(
         E. Bernardes and S. Viollet, "Quaternion to Euler angles conversion: A direct,
         general and computationally efficient method", PLOS ONE, 2022.
     """
+    if not torch.jit.is_scripting() and not torch.jit.is_tracing() and not torch.compiler.is_compiling():
+        if quat.is_cuda and quat.dtype == torch.float32 and not quat.requires_grad and quat.shape[1:] == (4,):
+            return _euler_xyz_cuda(quat, wrap_to_2pi)
+    return _euler_xyz_torch(quat, wrap_to_2pi)
+
+
+def _euler_xyz_cuda(quat: torch.Tensor, wrap: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    # Keep Warp initialization out of CPU-only imports.
+    import warp as wp
+
+    from .warp.math import euler_xyz_from_quat as kernel
+
+    angles = quat.new_empty((3, quat.shape[0]))
+    wp.launch(
+        kernel,
+        dim=quat.shape[0],
+        inputs=[wp.from_torch(quat, return_ctype=True), wrap],
+        outputs=[wp.from_torch(angles, return_ctype=True)],
+        stream=wp.stream_from_torch(quat.device),
+    )
+    return angles.unbind()
+
+
+@torch.jit.script
+def _euler_xyz_torch(quat: torch.Tensor, wrap_to_2pi: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     if not quat.is_floating_point():
         quat = quat.float()
     x, y, z, w = quat.unbind(-1)
@@ -464,13 +488,15 @@ def euler_xyz_from_quat(
     cos_pitch = torch.hypot(sin_roll, cos_roll)
     pitch = torch.atan2(2.0 * (w * y - x * z), cos_pitch)
 
-    # Allow two ulps at ±π/2 for roundoff when constructing a quaternion at the pole.
-    # TorchScript does not support torch.finfo.
-    if quat.dtype == torch.float16 or quat.dtype == torch.bfloat16:
-        ulp = 2.0**-10 if quat.dtype == torch.float16 else 2.0**-7
+    # Allow two ulps of trig roundoff at ±π/2. In bfloat16 the half-angle sine and cosine
+    # already round to the same value. TorchScript does not support torch.finfo.
+    if quat.dtype == torch.float64:
+        tolerance = 2.0**-51
+    elif quat.dtype == torch.float16:
+        tolerance = 2.0**-9
     else:
-        ulp = 2.0**-52 if quat.dtype == torch.float64 else 2.0**-23
-    locked = pitch.abs() >= torch.pi / 2 - 2.0 * ulp
+        tolerance = 2.0**-22 if quat.dtype == torch.float32 else 0.0
+    locked = pitch.abs() >= torch.pi / 2 - tolerance
     # At either pole the surviving rotation is twice the phase of (w, x).
     sin_roll = torch.where(locked, 2.0 * (x * w), sin_roll)
     cos_roll = torch.where(locked, torch.addcmul(w * w, x, x, value=-1.0), cos_roll)

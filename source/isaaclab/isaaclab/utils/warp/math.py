@@ -35,6 +35,38 @@ def quat_error_magnitude(q1: wp.quatf, q2: wp.quatf) -> float:
     return 2.0 * wp.atan2(wp.length(wp.vec3f(error[0], error[1], error[2])), wp.abs(error[3]))
 
 
+@wp.kernel(enable_backward=False)
+def euler_xyz_from_quat(quat: wp.array2d(dtype=float), wrap: bool, out: wp.array2d(dtype=float)):
+    """Convert strided (N, 4) XYZW quaternions to (3, N) extrinsic XYZ angles."""
+    i = wp.tid()
+    # Products of float32 components are exact in double precision. Subtract before narrowing
+    # to preserve both small rotations and the differences that vanish at the poles.
+    x, y = wp.float64(quat[i, 0]), wp.float64(quat[i, 1])
+    z, w = wp.float64(quat[i, 2]), wp.float64(quat[i, 3])
+    a, b = w * w - y * y, x * x - z * z
+    sin_roll, cos_roll = 2.0 * float(w * x + y * z), float(a - b)
+    sin_pitch = 2.0 * float(w * y - x * z)
+    cos_pitch = wp.sqrt(sin_roll * sin_roll + cos_roll * cos_roll)
+    pitch = wp.atan2(sin_pitch, cos_pitch)
+    yaw = float(0.0)
+    if wp.abs(pitch) >= wp.HALF_PI - wp.static(2.0**-22):
+        sin_roll, cos_roll = 2.0 * float(x * w), float(w * w - x * x)
+    else:
+        yaw = wp.atan2(2.0 * float(w * z + x * y), float(a + b))
+
+    angles = wp.vec3(wp.atan2(sin_roll, cos_roll), pitch, yaw)
+    for axis in range(3):
+        angle = angles[axis]
+        if wrap:
+            if angle < 0.0:
+                angle += 2.0 * wp.pi
+            if angle == 2.0 * wp.pi:
+                angle = 0.0
+        elif angle == -wp.pi:
+            angle = wp.pi
+        out[axis, i] = angle
+
+
 @wp.func
 def velocity_at_offset(velocity: wp.spatial_vectorf, offset: wp.vec3f) -> wp.vec3f:
     """Linear velocity [m/s] at an offset [m]; all quantities share one frame.
