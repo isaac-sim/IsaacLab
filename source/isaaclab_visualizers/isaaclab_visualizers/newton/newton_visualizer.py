@@ -453,7 +453,7 @@ class NewtonViewerGL(ViewerGL):
                     elif viewer.image_matches_camera:
                         viewer._draw_model_overlays(imgui, rtx=True)
                         imgui.text_disabled("Collision, visual, edges, and wireframes: OpenGL only")
-                        hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+                        hud_note(imgui, "Note: with RTX on, this also affects RTX sensor cameras.")
                     else:
                         viewer._draw_model_overlays(imgui)
             if viewer.marker_groups:
@@ -525,7 +525,7 @@ class NewtonViewerGL(ViewerGL):
         if imgui.is_item_hovered():
             imgui.set_tooltip("Number of environments drawn in the viewer; simulation is unaffected")
         if getattr(owner, "rtx_rendering", False):
-            hud_note(imgui, "Note: visible envs also changes RTX sensor cameras.")
+            hud_note(imgui, "Note: visible envs also affects RTX sensor cameras.")
 
     def _draw_marker_controls(self, imgui) -> None:
         """Draw one toggle per visualization marker group the task registers."""
@@ -894,7 +894,7 @@ class NewtonViewerGL(ViewerGL):
         elif self.image_matches_camera:
             self._draw_model_overlays(imgui, rtx=True)
             imgui.text_disabled("Collision, visual, edges, and wireframes: OpenGL only")
-            hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+            hud_note(imgui, "Note: with RTX on, this also affects RTX sensor cameras.")
         else:
             self._draw_model_overlays(imgui)
 
@@ -1506,7 +1506,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         """Draw the Lighting group of the active renderer. Both share one id, so it stays open across a switch."""
         if self.rtx_rendering:
             if imgui.tree_node("RTX Lighting###lighting"):
-                hud_note(imgui, "Note: this also changes RTX sensor cameras.")
+                hud_note(imgui, "Note: this also affects RTX sensor cameras.")
                 self._draw_rtx_lighting(imgui)
                 imgui.tree_pop()
             return
@@ -1821,7 +1821,7 @@ class NewtonVisualizerBase(BaseVisualizer):
         changed, only = imgui.checkbox("Show Only This Env", self._track_env_only)
         tip("Draw only the camera's environment, following it when the environment changes")
         if self.rtx_rendering:
-            hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+            hud_note(imgui, "Note: with RTX on, this also affects RTX sensor cameras.")
         if changed:
             self._track_env_only = only
             self._apply_visible_worlds()
