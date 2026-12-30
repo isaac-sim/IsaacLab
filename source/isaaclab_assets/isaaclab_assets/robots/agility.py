@@ -40,13 +40,12 @@ _MIN_STABLE_ARMATURE = 0.10
 
 DIGIT_V4_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Agility/Digit/digit_v4.usd",
+        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots_Multiphysics/Agility/Digit/digit_v4/digit_v4.usda",
+        make_uninstanceable=True,
         activate_contact_sensors=True,
-        # digit_v4.usd applies CollisionAPI to 32 prims, every one a decoration mesh on a
-        # RealSense camera mount -- glass, USB-C, case halves. They are 32 of the robot's 55
-        # collision shapes while the arms, hips and rods carry none, and produced 3e7 N contact
-        # forces on bodies 1.4 m above the ground. Colliders on a camera's glass are an authoring
-        # error on either backend.
+        # The multiphysics digit_v4.usda puts 32 of the robot's 55 colliders on RealSense camera-mount decoration
+        # meshes (glass, USB-C, and case halves). They produced 3e7 N contact forces on bodies 1.4 m above the ground.
+        # These colliders are instance proxies, so make_uninstanceable lets the override below disable them.
         collision_props={"/.*camera_mount/.*/Visual/.*": [UsdPhysicsCollisionCfg(collision_enabled=False)]},
     ),
     init_state=ArticulationCfg.InitialStateCfg(

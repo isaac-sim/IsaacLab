@@ -28,7 +28,7 @@ from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
 KINOVA_JACO2_N7S300_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Kinova/Jaco2/J2N7S300/j2n7s300_instanceable.usd",
+        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots_Multiphysics/Kinova/Jaco2/j2n7s300_instanceable/j2n7s300_instanceable.usda",
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(
@@ -81,7 +81,7 @@ KINOVA_JACO2_N7S300_CFG = ArticulationCfg(
 
 KINOVA_JACO2_N6S300_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots/Kinova/Jaco2/J2N6S300/j2n6s300_instanceable.usd",
+        usd_path=f"{ISAAC_NUCLEUS_DIR}/Robots_Multiphysics/Kinova/Jaco2/j2n6s300_instanceable/j2n6s300_instanceable.usda",
         rigid_props=PhysxRigidBodyCfg(disable_gravity=False, max_depenetration_velocity=5.0),
         articulation_props=[
             PhysxArticulationCfg(
