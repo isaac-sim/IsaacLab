@@ -744,7 +744,8 @@ def test_stages_run_where_they_are_in_the_step_inside_and_between_graphs():
         env.close()
 
 
-def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
+@pytest.mark.parametrize("backend", ["torch", "warp"])
+def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs(backend):
     """The actions apply before every physics step, inside it: one that runs on the host keeps the physics between the
     graphs, so that it runs every time rather than only at capture."""
     calls = []
@@ -752,7 +753,7 @@ def test_actions_that_cannot_be_captured_keep_the_physics_out_of_the_graphs():
     def count(action: torch.Tensor, mask: torch.Tensor | None) -> None:
         calls.append(1)
 
-    cfg = cartpole_cfg()
+    cfg = cartpole_cfg(backend)
     action = mdp2.Action(mdp2.Term(torch=count, shape=("worlds", 0), capturable=False))
     cfg.task = replace(cfg.task, actions={**cfg.task.actions, "count": action})
     env = MDP2RLEnv(cfg)

@@ -68,7 +68,8 @@ binary_joint_position = Term(torch=_binary_joint_position_torch, warp=_binary_jo
 ``close_position`` where the action is above ``threshold`` if ``close_above``, or at most ``threshold`` otherwise,
 and ``open_position`` elsewhere. Bind ``joint_pos_target`` as an output.
 
-Use ``signed_binary_joint_position`` for the MDP1 convention that opens at zero."""
+Use ``signed_binary_joint_position`` for the MDP1 convention that opens at zero. To match MDP1's
+``AbsBinaryJointPositionAction``, which opens above 0.5 by default, set ``threshold=0.5, close_above=False``."""
 
 
 @wp.func
