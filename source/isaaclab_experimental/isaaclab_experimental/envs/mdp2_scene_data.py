@@ -262,9 +262,11 @@ class InteractiveSceneData:
             self._views[name] = views
 
         # Ray casters.
+        self.ray_casters: dict[str, BaseRayCaster] = {}
         for name, sensor in scene.sensors.items():
             if not isinstance(sensor, BaseRayCaster) or isinstance(sensor, BaseRayCasterCamera):
                 continue
+            self.ray_casters[name] = sensor
             self._views[name] = {"pos_w": sensor.data.pos_w, "ray_hits_w": sensor.data.ray_hits_w}
             entities[name] = EntitySchema(
                 names={"rays": tuple(map(str, range(sensor.num_rays)))},

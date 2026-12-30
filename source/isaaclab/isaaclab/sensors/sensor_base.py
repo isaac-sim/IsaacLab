@@ -390,9 +390,9 @@ class SensorBase(ABC):
             )
         self._data_dirty = True
 
-    def _update_outdated_buffers(self) -> None:
-        """Fills the sensor data for the outdated sensors."""
-        if not self._data_dirty:
+    def _update_outdated_buffers(self, *, force: bool = False) -> None:
+        """Refresh masked worlds. Force recording when a replay can change the mask without setting the host flag."""
+        if not force and not self._data_dirty:
             return
         self._update_buffers_impl(self._is_outdated)
         self._mark_buffers_updated()
