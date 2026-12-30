@@ -392,6 +392,51 @@ class UsdFileWithCompliantContactCfg(UsdFileCfg):
 
 
 @configclass
+class PartCfg:
+    """An asset welded to the base or another part."""
+
+    asset: FileCfg = MISSING
+    """The part's file and its own configuration."""
+
+    parent: str | None = None
+    """Name of the parent part, listed before this part. None selects the base."""
+
+    parent_mount: str = MISSING
+    """Spawner-style regex suffix of the parent unit's prim path. Must match exactly one whole prim path."""
+
+    mount: str = "/.*/mount"
+    """Spawner-style regex suffix of this part's prim path. Must match exactly one whole prim path."""
+
+    pos: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Additional translation [m] in the parent mount frame."""
+
+    rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    """Additional quaternion rotation (x, y, z, w) in the parent mount frame."""
+
+    mask_collisions: bool = False
+    """Whether to filter collisions between this part and its parent."""
+
+
+@configclass
+class AssemblyCfg(FileCfg):
+    """A base and named parts welded into one articulation.
+
+    Each unit chooses its own variants and applies its own properties at spawn time. Assembly
+    properties are applied after welding, and take precedence throughout the assembled robot.
+    Set a base-only property on :attr:`base` or use a scoped override on the assembly.
+    Set robot-wide physics materials on :class:`AssemblyCfg`.
+    """
+
+    func: Callable | str = "{DIR}.from_files:spawn_assembly"
+
+    base: FileCfg = MISSING
+    """Root asset, spawned at the assembly's prim path."""
+
+    parts: dict[str, PartCfg] = {}
+    """Parts keyed by their prim names immediately below the assembly root."""
+
+
+@configclass
 class GroundPlaneCfg(SpawnerCfg):
     """Create a ground plane prim.
 

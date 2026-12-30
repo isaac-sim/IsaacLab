@@ -255,6 +255,8 @@ From Files
 
     UrdfFileCfg
     UsdFileCfg
+    AssemblyCfg
+    PartCfg
     MeshFileCfg
     GroundPlaneCfg
 
@@ -269,6 +271,16 @@ From Files
 .. autoclass:: UsdFileCfg
     :members:
     :exclude-members: __init__, func
+
+.. autofunction:: spawn_assembly
+
+.. autoclass:: AssemblyCfg
+    :members:
+    :exclude-members: __init__, func
+
+.. autoclass:: PartCfg
+    :members:
+    :exclude-members: __init__
 
 .. autofunction:: spawn_from_mesh
 

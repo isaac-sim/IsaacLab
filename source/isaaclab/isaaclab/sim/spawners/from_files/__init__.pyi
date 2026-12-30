@@ -9,6 +9,7 @@ __all__ = [
     "spawn_from_urdf",
     "spawn_from_usd",
     "spawn_from_usd_with_compliant_contact_material",
+    "spawn_assembly",
     "spawn_ground_plane",
     "GroundPlaneCfg",
     "MeshFileCfg",
@@ -16,6 +17,8 @@ __all__ = [
     "UrdfFileCfg",
     "UsdFileCfg",
     "UsdFileWithCompliantContactCfg",
+    "AssemblyCfg",
+    "PartCfg",
 ]
 
 from .from_files import (
@@ -24,6 +27,7 @@ from .from_files import (
     spawn_from_urdf,
     spawn_from_usd,
     spawn_from_usd_with_compliant_contact_material,
+    spawn_assembly,
     spawn_ground_plane,
 )
 from .from_files_cfg import (
@@ -33,4 +37,6 @@ from .from_files_cfg import (
     UrdfFileCfg,
     UsdFileCfg,
     UsdFileWithCompliantContactCfg,
+    AssemblyCfg,
+    PartCfg,
 )
