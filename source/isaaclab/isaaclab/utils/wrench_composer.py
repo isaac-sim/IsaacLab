@@ -136,7 +136,7 @@ class WrenchComposer:
     @property
     def _recording(self) -> bool:
         """Whether a CUDA graph is recording this composer's work after its first write."""
-        return self._used and wp.get_device(self.device).is_capturing
+        return self._used and bool(wp.get_device(self.device).is_capturing)
 
     @property
     def has_global_positions(self) -> bool:

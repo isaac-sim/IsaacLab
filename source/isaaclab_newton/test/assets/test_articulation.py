@@ -958,8 +958,16 @@ def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(
         push = torch.zeros_like(forces)
         push[1, :, 0] = 1.0
         articulation.permanent_wrench_composer.add_forces_and_torques_index(forces=push, is_global=True)
+        graph = None
+        if device != "cpu":
+            with wp.ScopedCapture(device) as capture:
+                articulation.write_data_to_sim()
+            graph = capture.graph
         for _ in range(round(duration / sim.cfg.dt)):
-            articulation.write_data_to_sim()
+            if graph is None:
+                articulation.write_data_to_sim()
+            else:
+                wp.capture_launch(graph)
             sim.step()
             articulation.update(sim.cfg.dt)
 
