@@ -10,7 +10,7 @@ from __future__ import annotations
 import inspect
 from abc import abstractmethod
 from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import torch
@@ -47,6 +47,7 @@ class CommandTerm(ManagerTermBase):
         """
         super().__init__(cfg, env)
 
+        self._preview = False
         # create buffers to store the command
         # -- metrics that can be used for logging
         self.metrics = {}
@@ -150,44 +151,12 @@ class CommandTerm(ManagerTermBase):
         # update the command
         self._update_command()
 
-    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
-        """Refresh command values derived from the current simulation state.
-
-        Unlike :meth:`compute`, this method does not update metrics, advance resampling timers, or
-        resample commands. The default implementation leaves the command unchanged, since updating a
-        custom command may advance its internal state. Custom terms that cache state-dependent values
-        should override this method and :meth:`preview_refresh`.
-
-        Args:
-            env_ids: Environment indices to refresh. Defaults to None, which refreshes all environments.
-        """
-
-    @contextmanager
-    def preview_refresh(self) -> Iterator[None]:
-        """Temporarily refresh all commands for the current simulation state.
-
-        The previous command values are restored when the context exits. By default, the command
-        remains unchanged.
-
-        Yields:
-            None while the refreshed command values are available.
-        """
-        yield
+    def refresh(self, env_ids: Sequence[int] | slice = slice(None)) -> None:
+        """Project a sampled target into the current state without advancing a stateful command."""
 
     """
     Helper functions.
     """
-
-    @contextmanager
-    def _preview_buffers(self, buffers: tuple[torch.Tensor, ...]) -> Iterator[None]:
-        """Temporarily recompute idempotent command buffers."""
-        previous = [buffer.clone() for buffer in buffers]
-        try:
-            self._update_command()
-            yield
-        finally:
-            for buffer, saved in zip(buffers, previous):
-                buffer.copy_(saved)
 
     def _resample(self, env_ids: Sequence[int] | slice):
         """Resample the command.
@@ -221,10 +190,9 @@ class CommandTerm(ManagerTermBase):
         """Resample the command for the specified environments."""
         raise NotImplementedError
 
-    @abstractmethod
     def _update_command(self):
-        """Update the command based on the current state."""
-        raise NotImplementedError
+        """Advance the command once per step. State-dependent targets only need projection."""
+        self.refresh()
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         """Set debug visualization into visualization objects.
@@ -388,26 +356,21 @@ class CommandManager(ManagerBase):
             # compute term's value
             term.compute(dt)
 
-    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
-        """Refresh state-dependent commands without advancing time or resampling.
-
-        Args:
-            env_ids: Environment indices to refresh. Defaults to None, which refreshes all environments.
-        """
+    def refresh(self, env_ids: Sequence[int] | slice) -> None:
+        """Project reset commands after the simulation has applied the new state."""
         for term in self._terms.values():
             term.refresh(env_ids)
 
     @contextmanager
     def preview_refresh(self) -> Iterator[None]:
-        """Temporarily refresh state-dependent commands and restore them on exit.
-
-        Yields:
-            None while the refreshed command values are available.
-        """
-        with ExitStack() as stack:
-            for term in self._terms.values():
-                stack.enter_context(term.preview_refresh())
+        """Read terminal projections on demand, preserving the commands used for rewards and recording."""
+        for term in self._terms.values():
+            term._preview = True
+        try:
             yield
+        finally:
+            for term in self._terms.values():
+                term._preview = False
 
     def get_command(self, name: str) -> torch.Tensor:
         """Returns the command for the specified command term.

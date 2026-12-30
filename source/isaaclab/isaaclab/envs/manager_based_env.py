@@ -399,34 +399,7 @@ class ManagerBasedEnv:
         Returns:
             A tuple containing the observations and extras.
         """
-        if env_ids is None:
-            env_ids = slice(None)
-        # terminal observations and published images belong to the step that captured them
-        self.extras.pop("final_obs", None)
-        self.extras.pop("images", None)
-        # trigger recorder terms for pre-reset calls
-        self.recorder_manager.record_pre_reset(env_ids)
-
-        # set the seed
-        if seed is not None:
-            self.seed(seed)
-
-        # reset state of scene
-        self._reset_idx(env_ids)
-
-        # update articulation kinematics
-        self.sim.forward()
-        # express the reset commands in terms of the post-reset state
-        self._refresh_commands_after_reset(env_ids)
-
-        # trigger recorder terms for post-reset calls
-        self.recorder_manager.record_post_reset(env_ids)
-
-        # compute observations
-        self.obs_buf = self.observation_manager.compute(update_history=True)
-
-        # return observations
-        return self.obs_buf, self.extras
+        return self._reset(env_ids, seed)
 
     def reset_to(
         self,
@@ -453,6 +426,10 @@ class ManagerBasedEnv:
             is_relative: If set to True, the state is considered relative to the environment origins.
                 Defaults to False.
         """
+        return self._reset(env_ids, seed, state, is_relative)
+
+    def _reset(self, env_ids, seed, state=None, is_relative=False):
+        """Publish a single observation after applying the reset and any supplied scene state."""
         if env_ids is None:
             env_ids = slice(None)
         # terminal observations and published images belong to the step that captured them
@@ -466,21 +443,11 @@ class ManagerBasedEnv:
             self.seed(seed)
 
         self._reset_idx(env_ids)
-        # set the state
-        self.scene.reset_to(state, env_ids, is_relative=is_relative)
-
-        # update articulation kinematics
-        self.sim.forward()
-        # express the reset commands in terms of the post-reset state
-        self._refresh_commands_after_reset(env_ids)
-
-        # trigger recorder terms for post-reset calls
+        if state is not None:
+            self.scene.reset_to(state, env_ids, is_relative=is_relative)
+        self._forward_reset(env_ids)
         self.recorder_manager.record_post_reset(env_ids)
-
-        # compute observations
         self.obs_buf = self.observation_manager.compute(update_history=True)
-
-        # return observations
         return self.obs_buf, self.extras
 
     def _handle_physics_actions(self):
@@ -586,8 +553,9 @@ class ManagerBasedEnv:
     Helper functions.
     """
 
-    def _refresh_commands_after_reset(self, env_ids: torch.Tensor | slice):
-        """Refresh commands after an explicit reset. Base environments have no commands."""
+    def _forward_reset(self, env_ids: torch.Tensor | slice):
+        """Resolve the reset state before recording and observing it."""
+        self.sim.forward()
 
     def _reset_idx(self, env_ids: torch.Tensor | slice):
         """Reset environments based on specified indices.

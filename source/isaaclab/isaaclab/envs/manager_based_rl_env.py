@@ -353,8 +353,9 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         self.observation_space = gym.vector.utils.batch_space(self.single_observation_space, self.num_envs)
         self.action_space = gym.vector.utils.batch_space(self.single_action_space, self.num_envs)
 
-    def _refresh_commands_after_reset(self, env_ids: torch.Tensor | slice):
+    def _forward_reset(self, env_ids: torch.Tensor | slice):
         """Refresh the reset environments' commands without advancing their timers."""
+        super()._forward_reset(env_ids)
         self.command_manager.refresh(env_ids)
 
     def _reset_idx(self, env_ids: torch.Tensor | slice):

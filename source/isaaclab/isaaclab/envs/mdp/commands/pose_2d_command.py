@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
 import torch
@@ -85,25 +84,17 @@ class UniformPose2dCommand(CommandTerm):
     @property
     def command(self) -> torch.Tensor:
         """The desired 2D-pose in base frame. Shape is (num_envs, 4)."""
-        return torch.cat([self.pos_command_b, self.heading_command_b.unsqueeze(1)], dim=1)
+        pos, heading = self._project() if self._preview else (self.pos_command_b, self.heading_command_b)
+        return torch.cat([pos, heading.unsqueeze(1)], dim=1)
 
-    """
-    Operations.
-    """
-
-    def refresh(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> None:
-        """Refresh the command from the current robot state without advancing time."""
-        if env_ids is None or env_ids == slice(None):
-            self._update_command()
-            return
+    def _project(self, env_ids=slice(None)):
         data = self.robot.data
-        target_vec = self.pos_command_w[env_ids] - data.root_pos_w.torch[env_ids, :3]
-        self.pos_command_b[env_ids] = quat_apply_inverse(yaw_quat(data.root_quat_w.torch[env_ids]), target_vec)
-        self.heading_command_b[env_ids] = wrap_to_pi(self.heading_command_w[env_ids] - data.heading_w.torch[env_ids])
+        target = self.pos_command_w[env_ids] - data.root_pos_w.torch[env_ids, :3]
+        pos = quat_apply_inverse(yaw_quat(data.root_quat_w.torch[env_ids]), target)
+        return pos, wrap_to_pi(self.heading_command_w[env_ids] - data.heading_w.torch[env_ids])
 
-    def preview_refresh(self) -> AbstractContextManager[None]:
-        """Temporarily refresh the command for an observation."""
-        return self._preview_buffers((self.pos_command_b, self.heading_command_b))
+    def refresh(self, env_ids=slice(None)):
+        self.pos_command_b[env_ids], self.heading_command_b[env_ids] = self._project(env_ids)
 
     """
     Implementation specific functions.
@@ -161,12 +152,6 @@ class UniformPose2dCommand(CommandTerm):
         else:
             # random heading command
             self.heading_command_w[env_ids] = r.uniform_(*self.cfg.ranges.heading)
-
-    def _update_command(self):
-        """Re-target the position command to the current root state."""
-        target_vec = self.pos_command_w - self.robot.data.root_pos_w.torch[:, :3]
-        self.pos_command_b[:] = quat_apply_inverse(yaw_quat(self.robot.data.root_quat_w.torch), target_vec)
-        self.heading_command_b[:] = wrap_to_pi(self.heading_command_w - self.robot.data.heading_w.torch)
 
     def _set_debug_vis_impl(self, debug_vis: bool):
         # create markers if necessary for the first time
