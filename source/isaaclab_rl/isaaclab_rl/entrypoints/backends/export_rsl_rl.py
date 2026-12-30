@@ -25,12 +25,12 @@ from rsl_rl.models import MLPModel
 
 import isaaclab_tasks  # noqa: F401
 
-from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg, RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg
-from ..common import resolve_checkpoint_file, resolve_published_checkpoint, resolve_seed
+from ...rsl_rl import RslRlBaseRunnerCfg, RslRlDistillationRunnerCfg
+from ..common import resolve_seed
+from .cli_args_rsl_rl import resolve_rsl_rl_inference_checkpoint
 from .export_common import (
     add_common_export_args,
     finalize_export_args,
-    get_checkpoint_path,
     leapp_capture,
     prepare_export_env,
     resolve_export_save_path,
@@ -108,19 +108,6 @@ def actor_hidden_from_registered(registered_state: Any, original_hidden: Any) ->
     return registered_state
 
 
-def _resolve_checkpoint(
-    args_cli: argparse.Namespace, agent_cfg: RslRlBaseRunnerCfg, env_cfg: Any, log_root_path: str
-) -> str | None:
-    """Resolve the checkpoint to export, or None when no published checkpoint exists."""
-    if args_cli.checkpoint == "pretrained":
-        if isinstance(agent_cfg, (RslRlSacRunnerCfg, RslRlSuperMimicRunnerCfg)):
-            raise ValueError("Published checkpoints are PPO policies and cannot be loaded by OffPolicyRunner agents.")
-        return resolve_published_checkpoint("rsl_rl", args_cli.task, env_cfg, args_cli.agent)
-    if args_cli.checkpoint:
-        return resolve_checkpoint_file(args_cli.checkpoint, agent_cfg.load_checkpoint)
-    return get_checkpoint_path(log_root_path, agent_cfg.load_run, agent_cfg.load_checkpoint)
-
-
 def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: RslRlBaseRunnerCfg) -> bool:
     """Export an RSL-RL agent; returns whether a graph was written."""
     if args_cli.seed is not None:
@@ -136,7 +123,7 @@ def export_rsl_rl_agent(args_cli: argparse.Namespace, env_cfg: Any, agent_cfg: R
 
     log_root_path = os.path.abspath(os.path.join("logs", "rsl_rl", agent_cfg.experiment_name))
     logger.info(f"Loading checkpoint search path from directory: {log_root_path}")
-    resume_path = _resolve_checkpoint(args_cli, agent_cfg, env_cfg, log_root_path)
+    resume_path = resolve_rsl_rl_inference_checkpoint(args_cli, agent_cfg, env_cfg, log_root_path)
     if not resume_path:
         logger.info(f"No checkpoint found for task: {args_cli.task} in directory: {log_root_path}")
         return False

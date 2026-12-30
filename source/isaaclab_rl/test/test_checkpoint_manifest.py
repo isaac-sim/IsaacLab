@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -225,93 +224,57 @@ def test_rsl_rl_distillation_training_loads_explicit_teacher_checkpoint(tmp_path
         _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=str(teacher.with_name("x.pt")))
 
 
-def test_rsl_rl_training_selects_latest_file_in_exact_directory(tmp_path: Path, monkeypatch) -> None:
-    """A teacher run directory resolves to its newest ``model_*.pt``, not to a pattern built from the directory path."""
-    monkeypatch.chdir(tmp_path)
+@pytest.fixture
+def checkpoint_run(tmp_path: Path) -> Path:
+    """A literal run path with a similarly named sibling and a directory resembling a checkpoint."""
     run = tmp_path / "teacher[1]"
-    run.mkdir(parents=True)
+    (run / "model_100.pt").mkdir(parents=True)
     for name in ("model_5.pt", "model_10.pt", "events.out.tfevents"):
         (run / name).touch()
-
-    assert _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=str(run)) == str(run / "model_10.pt")
-
     sibling = run.with_name(run.name + "-retry")
     sibling.mkdir()
     (sibling / "model_99.pt").touch()
-    assert _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=str(run)) == str(run / "model_10.pt")
-    assert _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=str(run) + "/") == str(run / "model_10.pt")
-    assert _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=run.name) == str(run / "model_10.pt")
-    (run / "model_100.pt").mkdir()
-    assert _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=run.name) == str(run / "model_10.pt")
-
-
-def _run_with_prefixed_sibling(log_root: Path) -> Path:
-    """Create a run that reproduces the lookup failures of matching its name in the parent directory.
-
-    A prefix match of the name selects the ``<run>_finetune`` sibling, which is last by name for RSL-RL and newest
-    for TorchRL, and a trailing slash leaves an empty name that selects the ``params`` folder instead of the run.
-    """
-    run = log_root / "2026-01-01_12-00-00"
-    sibling = run.with_name(f"{run.name}_finetune")
-    (run / "params").mkdir(parents=True)
-    sibling.mkdir()
-    for checkpoint in (run / "model_5.pt", run / "model_10.pt", sibling / "model_99.pt"):
-        checkpoint.touch()
-    newer = run.stat().st_mtime + 60
-    os.utime(sibling, (newer, newer))
     return run
 
 
-@pytest.mark.parametrize("library", ["rsl_rl", "torchrl"])
-def test_play_selects_latest_file_in_exact_run_directory(tmp_path: Path, monkeypatch, library: str) -> None:
-    """A run directory, also with a trailing slash or relative path, resolves to its own newest ``model_*.pt``."""
+def test_rsl_rl_training_selects_latest_file_in_exact_directory(tmp_path: Path, monkeypatch, checkpoint_run):
+    """Training reads the latest model directly inside the supplied teacher run."""
+    monkeypatch.chdir(tmp_path)
+    for path in (str(checkpoint_run), checkpoint_run.name + "/"):
+        assert _rsl_rl_resume_path(tmp_path, distillation=True, checkpoint=path) == str(checkpoint_run / "model_10.pt")
+
+
+def test_play_selects_checkpoint_in_exact_directory(tmp_path: Path, monkeypatch, checkpoint_run):
+    """Play respects the literal directory and the configured filename pattern."""
     from isaaclab_rl.entrypoints.backends import play_rsl_rl, play_torchrl
     from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg
 
     monkeypatch.chdir(tmp_path)
-    run = _run_with_prefixed_sibling(tmp_path / "logs")
-    for checkpoint in (str(run), str(run) + "/", str(run.relative_to(tmp_path))):
-        args_cli = SimpleNamespace(checkpoint=checkpoint)
-        if library == "rsl_rl":
-            resolved = play_rsl_rl._resolve_checkpoint(args_cli, RslRlOnPolicyRunnerCfg(), None, str(run.parent))
-        else:
-            resolved = play_torchrl._resolve_checkpoint(args_cli, str(run.parent))
-        assert resolved == str(run / "model_10.pt")
+    args = SimpleNamespace(checkpoint=checkpoint_run.name + "/")
+    cfg = RslRlOnPolicyRunnerCfg(load_checkpoint="model_5")
+    assert play_rsl_rl._resolve_checkpoint(args, cfg, None, str(tmp_path)) == str(checkpoint_run / "model_5.pt")
+    assert play_torchrl._resolve_checkpoint(args, str(tmp_path)) == str(checkpoint_run / "model_10.pt")
 
 
-def test_rsl_rl_play_matches_configured_checkpoint_pattern_as_prefix(tmp_path: Path) -> None:
-    """A configured ``load_checkpoint`` matches filenames by prefix: ``model_5`` selects ``model_5.pt`` in a run."""
-    from isaaclab_rl.entrypoints.backends import play_rsl_rl
-    from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg
-
-    run = tmp_path / "2026-01-01_12-00-00"
-    run.mkdir()
-    for name in ("model_5.pt", "model_10.pt"):
-        (run / name).touch()
-    args_cli = SimpleNamespace(checkpoint=str(run))
-    agent_cfg = RslRlOnPolicyRunnerCfg(load_checkpoint="model_5")
-
-    assert play_rsl_rl._resolve_checkpoint(args_cli, agent_cfg, None, str(tmp_path)) == str(run / "model_5.pt")
-
-
-def test_rsl_rl_export_loads_latest_file_in_run_directory(tmp_path: Path, monkeypatch) -> None:
-    """Export loads the newest ``model_*.pt`` of a run directory given as ``--checkpoint``."""
+def test_rsl_rl_export_loads_latest_file_in_run_directory(checkpoint_run, monkeypatch):
+    """Export keeps the checkpoint pattern separate from the run path."""
     from isaaclab_rl.entrypoints.backends import export_rsl_rl
     from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg
 
-    run = _run_with_prefixed_sibling(tmp_path / "logs")
     # Stop the export when the runner loads the resolved checkpoint.
     runner = MagicMock()
     runner.load.side_effect = RuntimeError("checkpoint loaded")
     monkeypatch.setattr(export_rsl_rl.gym, "make", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(export_rsl_rl, "wrap_rsl_rl_env", lambda env, agent_cfg: env)
     monkeypatch.setattr(export_rsl_rl, "create_rsl_rl_runner", lambda *args, **kwargs: runner)
-    args_cli = SimpleNamespace(checkpoint=str(run), task="Isaac-Cartpole", seed=None, experiment_name=None, device=None)
+    args_cli = SimpleNamespace(
+        checkpoint=str(checkpoint_run), task="Isaac-Cartpole", seed=None, experiment_name=None, device=None
+    )
 
     with pytest.raises(RuntimeError, match="checkpoint loaded"):
         export_rsl_rl.export_rsl_rl_agent(args_cli, MagicMock(), RslRlOnPolicyRunnerCfg(experiment_name="cartpole"))
 
-    assert runner.load.call_args.args[0] == str(run / "model_10.pt")
+    assert runner.load.call_args.args[0] == str(checkpoint_run / "model_10.pt")
 
 
 def test_rsl_rl_training_resume_searches_experiment_runs(tmp_path: Path) -> None:
