@@ -701,18 +701,18 @@ class NewtonViewerGL(ViewerGL):
     def _install_workspace_layout(self, ws) -> None:
         """Put the whole workspace in one right-hand panel with three tabs.
 
-        **Controls** (selected first) holds the Isaac Lab cards, **Scene** the scene tree with Properties below it, and
-        **Live Plots** the plots. The left pane is hidden, which gives the viewport its width. Newton's Environment and
-        Solver tabs are not shown. Selecting an object in the viewport switches to **Scene** so its Properties show.
-        Newton draws the right pane with its ``_inspector``, so this replaces that with a panel built from Newton's own
-        panel methods. It also keeps the docked Plots window closed.
+        **Controls** (selected first) holds the Isaac Lab cards, **Scene** the scene tree with Properties and Newton's
+        Environment group (up axis, gravity, and wind) below it, and **Live Plots** the plots. The left pane is hidden,
+        which gives the viewport its width. Newton's Solver tab is not shown. Selecting an object in the viewport
+        switches to **Scene** so its Properties show. Newton draws the right pane with its ``_inspector``, so this
+        replaces that with a panel built from Newton's own panel methods. It also keeps the docked Plots window closed.
         """
         if getattr(ws, "_isaaclab_layout", False):
             return
         ws._isaaclab_layout = True
         needed = (
-            "_explorer", "_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "history",
-            "dockspace", "widgets",
+            "_explorer", "_inspector", "_custom_callbacks", "_custom_tab_shown", "_properties", "_environment",
+            "history", "dockspace", "widgets",
         )  # fmt: skip
         missing = [name for name in needed if not hasattr(ws, name)]
         if missing or not hasattr(ws.dockspace, "plots_name"):
@@ -733,6 +733,7 @@ class NewtonViewerGL(ViewerGL):
             if imgui.begin_child("##panel_properties", imgui.ImVec2(0, 0)):
                 imgui.separator_text("Properties")
                 ws._properties()
+                ws._environment()
             imgui.end_child()
 
         def draw_panel():
@@ -905,11 +906,6 @@ class NewtonViewerGL(ViewerGL):
             hover_tooltip(imgui, "Pause, resume, or reset the simulation")
             if opened:
                 imgui.text_disabled(f"Physics: {self._backend_display}")
-                if self.model is not None:  # the legacy sidebar listed these; Newton moved them to a tab we hide
-                    gravity = self._metadata.get("gravity")
-                    imgui.text_disabled(f"Up Axis: {'XYZ'[self.model.up_axis]}")
-                    if gravity is not None:
-                        imgui.text_disabled(f"Gravity: ({gravity[0]:.2f}, {gravity[1]:.2f}, {gravity[2]:.2f})")
                 imgui.push_item_width(-1)
                 self._render_training_controls(imgui, full_width=True)
                 if self._has_environment_controls():

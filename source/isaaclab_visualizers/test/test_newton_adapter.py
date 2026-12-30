@@ -1690,7 +1690,7 @@ def test_newton_workspace_lists_physics_overlays_once_a_model_is_bound(monkeypat
     viewer._draw_workspace_controls(Mock())
     assert "Debug Visuals" not in drawn
 
-    viewer.model, viewer._metadata = SimpleNamespace(up_axis=2), {"gravity": (0.0, 0.0, -9.81)}
+    viewer.model = SimpleNamespace(up_axis=2)
     viewer._draw_workspace_controls(Mock())
     assert "Debug Visuals" in drawn
     viewer._draw_overlay_toggles.assert_called_once()
