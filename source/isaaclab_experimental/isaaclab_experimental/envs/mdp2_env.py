@@ -421,14 +421,6 @@ class MDP2Env:
         self.num_graphs += len(graphs)
         if len(runs) == len(graphs) == 1:
             self._step_graph = graphs[0]
-        elif self.scene.deformable_objects:
-            # Split steps may read particle data on the host between two graphs.
-            ordered = []
-            for run in runs:
-                ordered.append(run)
-                if isinstance(run, functools.partial) and run.func is wp.capture_launch:
-                    ordered.append(self.scene_data.invalidate_deformables)
-            return ordered
         return runs
 
     def _transition(self, mdp: mdp2.MDP) -> mdp2.Transition:

@@ -361,6 +361,9 @@ class InteractiveSceneData:
 
             # The physics backend records the graph as it records its own step, such as on a stream of its own.
             runs.append(functools.partial(wp.capture_launch, self.sim.backend_manager.capture(run_all)))
+            # A host stage between graphs can read particles before the step ends.
+            if len(steps) != len(work) and self.scene.deformable_objects:
+                runs.append(self.invalidate_deformables)
         return runs
 
     def commit(self, mask: wp.array, fields: Collection[FieldSelector]) -> None:

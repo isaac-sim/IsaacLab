@@ -175,8 +175,7 @@ class DeformableObject(BaseDeformableObject):
             )
 
         self._backend_manager._mark_particles_dirty()
-        self._invalidate_nodal_pos_cache()
-        self._invalidate_nodal_vel_cache()
+        self._data.invalidate_cached_state()
 
     def write_nodal_pos_to_sim_index(
         self,
@@ -215,7 +214,7 @@ class DeformableObject(BaseDeformableObject):
             )
 
         self._backend_manager._mark_particles_dirty()
-        self._invalidate_nodal_pos_cache()
+        self._data.invalidate_cached_state(vel=False)
 
     def write_nodal_velocity_to_sim_index(
         self,
@@ -253,7 +252,7 @@ class DeformableObject(BaseDeformableObject):
                 device=self.device,
             )
 
-        self._invalidate_nodal_vel_cache()
+        self._data.invalidate_cached_state(pos=False)
 
     def write_nodal_kinematic_target_to_sim_index(
         self,
@@ -330,8 +329,7 @@ class DeformableObject(BaseDeformableObject):
             )
 
         self._backend_manager._mark_particles_dirty()
-        self._invalidate_nodal_pos_cache()
-        self._invalidate_nodal_vel_cache()
+        self._data.invalidate_cached_state()
 
     def write_nodal_pos_to_sim_mask(
         self,
@@ -363,7 +361,7 @@ class DeformableObject(BaseDeformableObject):
             )
 
         self._backend_manager._mark_particles_dirty()
-        self._invalidate_nodal_pos_cache()
+        self._data.invalidate_cached_state(vel=False)
 
     def write_nodal_velocity_to_sim_mask(
         self,
@@ -394,7 +392,7 @@ class DeformableObject(BaseDeformableObject):
                 device=self.device,
             )
 
-        self._invalidate_nodal_vel_cache()
+        self._data.invalidate_cached_state(pos=False)
 
     def write_nodal_kinematic_target_to_sim_mask(
         self,
@@ -443,18 +441,6 @@ class DeformableObject(BaseDeformableObject):
             if state is None:
                 continue
             yield state
-
-    def _invalidate_nodal_pos_cache(self) -> None:
-        """Invalidate cached position-derived deformable data."""
-        self._data._nodal_pos_w.timestamp = -1.0
-        self._data._nodal_state_w.timestamp = -1.0
-        self._data._root_pos_w.timestamp = -1.0
-
-    def _invalidate_nodal_vel_cache(self) -> None:
-        """Invalidate cached velocity-derived deformable data."""
-        self._data._nodal_vel_w.timestamp = -1.0
-        self._data._nodal_state_w.timestamp = -1.0
-        self._data._root_vel_w.timestamp = -1.0
 
     def _initialize_impl(self):
         """Initialize physics handles and buffers after the Newton model is ready."""
