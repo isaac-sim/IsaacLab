@@ -14,15 +14,10 @@ the environment browser in sync with the codebase.
 from __future__ import annotations
 
 import collections
-import contextlib
 import itertools
 import json
-import multiprocessing
-import os
 import re
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,7 +28,6 @@ from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_ov.renderers import OVRTXBaseRendererCfg
 
 from isaaclab.app import validate_launch
-from isaaclab.utils import validate
 from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
 
 from isaaclab_rl.rsl_rl import RslRlDistillationRunnerCfg
@@ -42,9 +36,7 @@ from isaaclab_rl.utils.pretrained_checkpoint import get_pretrained_checkpoint_ta
 from isaaclab_tasks.utils.hydra import (
     _LEGACY_PRESET_ALIASES,
     PresetTarget,
-    enumerate_task_presets,
-    resolve_task_config,
-    task_run_overrides,
+    load_task_presets,
 )
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
@@ -256,13 +248,6 @@ def format_rl_libraries(agents: dict[str, list[str]]) -> str:
     return ", ".join(parts)
 
 
-def _physics_names_for_docs(preset_map: dict[PresetTarget, list[str]] | None) -> list[str]:
-    """Return sorted physics preset names for documentation."""
-    if preset_map is None:
-        return []
-    return sorted(preset_map.get(PresetTarget.PHYSICS, []))
-
-
 def _apply_preset_exclusions(
     task_name: str, preset_map: dict[PresetTarget, list[str]] | None
 ) -> dict[PresetTarget, list[str]] | None:
@@ -295,14 +280,11 @@ def _domain_presets_for_docs(preset_map: dict[PresetTarget, list[str]]) -> list[
     return domain_names
 
 
-def _default_domain_presets(task_name: str) -> tuple[str, ...]:
+def _default_domain_presets(groups) -> tuple[str, ...]:
     """Return domain preset aliases that resolve to the task's default config."""
-    from isaaclab_tasks.utils.hydra import collect_presets
-
-    fields_by_path = collect_presets(load_cfg_from_registry(task_name, "env_cfg_entry_point"))
     typed_targets = tuple(target for target in PresetTarget if target.base_classes)
     aliases: dict[str, bool] = {}
-    for fields in fields_by_path.values():
+    for fields in groups:
         default = fields.get("default")
         for name, value in fields.items():
             if name == "default" or any(target.matches(value) for target in typed_targets):
@@ -327,14 +309,6 @@ def _selector_names_for_docs(
         PresetTarget.RENDERER: _filter_selector_names(PresetTarget.RENDERER, preset_map.get(PresetTarget.RENDERER, [])),
         PresetTarget.DOMAIN: _filter_selector_names(PresetTarget.DOMAIN, _domain_presets_for_docs(preset_map)),
     }
-
-
-def _import_task_packages() -> None:
-    """Register the Isaac Lab tasks in a launch-check worker process."""
-    import isaaclab_tasks  # noqa: F401
-
-    with contextlib.suppress(ImportError):
-        import isaaclab_tasks_experimental  # noqa: F401
 
 
 def format_presets_rst(preset_map: dict[PresetTarget, list[str]] | None) -> str:
@@ -587,30 +561,6 @@ def _launch_extras(task_name: str, configs: tuple, optional_extras: frozenset[st
     return tuple(sorted(extras))
 
 
-def _task_run_extras(
-    task_name: str,
-    run: tuple[str | None, str | None, str | None],
-    visualizer_names: tuple[str, ...],
-    optional_extras: frozenset[str],
-) -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]] | None:
-    """Return a resolved run's extras and its launchable viewers' extras, or ``None`` for an invalid combination."""
-    try:
-        cfg, _ = resolve_task_config(task_name, None, overrides=task_run_overrides(run))
-        validate(cfg)
-        launch = validate_launch(cfg, {"visualizer": []})
-        extras = _launch_extras(task_name, launch, optional_extras)
-    except ValueError:
-        return None
-    visualizers = {}
-    for name in visualizer_names:
-        try:
-            launch = validate_launch(cfg, {"visualizer": name})
-        except ValueError:
-            continue
-        visualizers[name] = _launch_extras(task_name, launch, optional_extras)
-    return extras, visualizers
-
-
 def collect_environment_doc_rows(
     specs: list[EnvSpec] | None = None,
 ) -> list[EnvironmentDocRow]:
@@ -629,38 +579,37 @@ def collect_environment_doc_rows(
         optional_extras = frozenset(tomllib.load(pyproject_file)["project"]["optional-dependencies"])
 
     rows: list[EnvironmentDocRow] = []
-    # Each launch check resolves a full env config; workers spread them out. Each worker imports Isaac Lab,
-    # so their number is capped, and they are spawned because forking this multi-threaded process can deadlock.
-    pool = ProcessPoolExecutor(
-        max_workers=min(os.cpu_count() or 1, 8),
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=_import_task_packages,
-    )
-
     for spec in specs:
         if not is_training_task(spec.id) or spec.kwargs.get("deprecated"):
             continue
 
-        preset_map = enumerate_task_presets(spec.id)
+        presets = load_task_presets(spec.id)
+        preset_map = None
         run_extras = {}
         visualizer_runs = {}
-        if preset_map is not None:
-            preset_map = dict(preset_map)
-            preset_map[PresetTarget.PHYSICS] = _physics_names_for_docs(preset_map)
-            preset_map = _apply_preset_exclusions(spec.id, preset_map)
+        if presets is not None:
+            preset_map = _apply_preset_exclusions(spec.id, presets.names)
             targets = (PresetTarget.PHYSICS, PresetTarget.RENDERER, PresetTarget.DOMAIN)
             selectors = _selector_names_for_docs(preset_map)
             options = [sorted(selectors[target]) for target in targets]
             viewers = preset_map.get(PresetTarget.VISUALIZER, ())
             visualizer_names = tuple(name for name in VISUALIZER_TYPES if name in viewers)
-            combinations = list(itertools.product(*([None, *names] for names in options)))
-            checked_runs = pool.map(
-                partial(_task_run_extras, spec.id, visualizer_names=visualizer_names, optional_extras=optional_extras),
-                combinations,
-            )
-            launchable = [(run, checked) for run, checked in zip(combinations, checked_runs) if checked is not None]
-            run_extras = {run: extras for run, (extras, _) in launchable}
-            visualizer_runs = {run: visualizers for run, (_, visualizers) in launchable}
+
+            def launch_extras(cfg, launch):
+                extras = _launch_extras(spec.id, launch, optional_extras)
+                visualizers = {}
+                for name in visualizer_names:
+                    try:
+                        active = validate_launch(cfg, {"visualizer": name})
+                    except ValueError:
+                        continue
+                    visualizers[name] = _launch_extras(spec.id, active, optional_extras)
+                return extras, visualizers
+
+            combinations = itertools.product(*([None, *names] for names in options))
+            for run, (extras, visualizers) in presets.map_launches(combinations, launch_extras):
+                run_extras[run] = extras
+                visualizer_runs[run] = visualizers
             if not run_extras:
                 raise ValueError(f"{spec.id}: no displayed preset combination can launch.")
             # A displayed name no launchable combination uses can never produce a working command.
@@ -675,11 +624,9 @@ def collect_environment_doc_rows(
                 training_checkpoint_libraries = ("rsl_rl",)
         visible_domain_presets = set(_selector_names_for_docs(preset_map)[PresetTarget.DOMAIN])
         default_checkpoint_presets = ()
-        if spec.id.startswith("Isaac-"):
-            with contextlib.suppress(Exception):
-                default_checkpoint_presets = tuple(
-                    name for name in _default_domain_presets(spec.id) if name in visible_domain_presets
-                )
+        if presets is not None and visible_domain_presets and spec.id.startswith("Isaac-"):
+            defaults = _default_domain_presets(presets.graph.branches.values())
+            default_checkpoint_presets = tuple(name for name in defaults if name in visible_domain_presets)
         checkpoint_preset_compatibility = {
             library: tuple(preset for preset in presets if preset in visible_domain_presets)
             for library, presets in spec.kwargs.get("pretrained_checkpoint_preset_compatibility", {}).items()
@@ -702,7 +649,6 @@ def collect_environment_doc_rows(
             )
         )
 
-    pool.shutdown()
     rows.sort(key=_task_sort_key)
     return rows
 

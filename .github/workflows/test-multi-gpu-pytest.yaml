@@ -176,34 +176,21 @@ jobs:
             echo "::error::No tests with a non-default-capable device scope were discovered"
             exit 1
           fi
-          basenames=$(printf '%s\n' "${discovered[@]}" | xargs -n1 basename | sort -u | paste -sd,)
-          echo "include=$basenames" >> "$GITHUB_OUTPUT"
-          # Full relative paths too, to seed the shared work queue (the run step
-          # needs runnable paths, not just basenames).
           echo "paths=$(printf '%s,' "${discovered[@]}")" >> "$GITHUB_OUTPUT"
           echo "::notice::Discovered ${#discovered[@]} opt-in test files"
           printf '  %s\n' "${discovered[@]}"
 
       - name: Pull image from ECR
-        # Pulls the per-commit image the build job pushed. ecr-build-push-pull
-        # handles ECR auth via the EC2 IAM role and, on the exact-tag hit, leaves
-        # the image locally as ``$CI_IMAGE_TAG`` for the ``docker run`` block below.
         uses: ./.github/actions/ecr-build-push-pull
         env:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
         with:
+          pull-on-deps-hit: 'true'
           image-tag: ${{ env.CI_IMAGE_TAG }}
 
-      - name: Resolve Warp cache key
-        id: warp-cache-key
-        uses: ./.github/actions/warp-cache-key
-
       - name: Restore Warp kernel cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.warp-cache-key.outputs.host-dir }}
-          key: ${{ steps.warp-cache-key.outputs.key }}
-          restore-keys: ${{ steps.warp-cache-key.outputs.restore-keys }}
+        id: caches
+        uses: ./.github/actions/gpu-cache
 
       - name: Run shards in parallel on local GPUs (1-docker N-shard)
         # ONE container hosts all N pytest shards as parallel subshells, each
@@ -213,11 +200,10 @@ jobs:
         # 1-docker-N-shard tradeoffs live in the script header.
         env:
           IMAGE_TAG: ${{ env.CI_IMAGE_TAG }}
-          INCLUDE_FILES: ${{ steps.discover.outputs.include }}
           PATHS: ${{ steps.discover.outputs.paths }}
           # Files per shard at once, as the package jobs in build.yaml run them.
           TEST_JOBS: "4"
-          WARP_CACHE_HOST_DIR: ${{ steps.warp-cache-key.outputs.host-dir }}
+          WARP_CACHE_HOST_DIR: ${{ steps.caches.outputs.warp }}
         run: bash .github/actions/multi-gpu/multi_gpu_host_launcher.sh
 
       - name: Aggregated test summary
@@ -263,6 +249,12 @@ jobs:
           image-tag: ${{ env.CI_IMAGE_TAG }}
           pull-on-deps-hit: 'true'
 
+      - name: Restore GPU caches
+        id: caches
+        uses: ./.github/actions/gpu-cache
+        with:
+          ovrtx: ${{ needs.changes.outputs.smoke == 'true' && 'restore' || '' }}
+
       - name: Multi-GPU training smoke (kitless renderer)
         if: needs.changes.outputs.smoke == 'true'
         uses: ./.github/actions/run-tests
@@ -274,7 +266,8 @@ jobs:
           container-name: isaac-lab-mgpu-smoke-kitless-${{ github.run_id }}-${{ github.run_attempt }}
           image-tag: ${{ env.CI_IMAGE_TAG }}
           pytest-options: -n 4
-          volume-mount-source: ${{ github.workspace }}
+          ovrtx-shader-cache-host-dir: ${{ steps.caches.outputs.ovrtx }}
+          warp-cache-host-dir: ${{ steps.caches.outputs.warp }}
 
       - name: Split physics and rendering GPUs (kitless renderer)
         # These cases need two GPUs at once, which the one-device shards never expose, so they
@@ -291,13 +284,12 @@ jobs:
           pytest-options: >-
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_rigid_publication_uses_target_device_and_retains_failed_producer
             source/isaaclab_teleop/test/test_ovxr_renderer.py::test_geometry_publication_cuda_devices_resize_and_failed_consumption
-          volume-mount-source: ${{ github.workspace }}
 
       - name: Require the split-GPU cases to run
         # Every case above skips on a runner without two GPUs; fail instead of passing vacuously.
         if: ${{ !cancelled() }}
         run: |
-          python3 - reports/multi-gpu-split-rendering-report.xml <<'PY'
+          python3 - tests/multi-gpu-split-rendering-report.xml <<'PY'
           import sys
           import xml.etree.ElementTree as ET
 

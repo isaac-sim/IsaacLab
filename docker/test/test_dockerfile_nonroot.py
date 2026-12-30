@@ -73,10 +73,11 @@ def test_curobo_compiler_matches_torch_without_replacing_runtime_libraries():
 
 
 @pytest.mark.parametrize("dockerfile_name", ["Dockerfile.base", "Dockerfile.curobo"])
-def test_standalone_images_use_system_python_outside_checkout(dockerfile_name: str) -> None:
-    """Both images build the venv with system Python and keep it outside the checkout mount."""
+def test_standalone_images_provide_test_environment_outside_checkout(dockerfile_name: str) -> None:
+    """Both images provide the locked test tools outside the checkout mount."""
     dockerfile_text = (DOCKER_DIR / dockerfile_name).read_text(encoding="utf-8")
 
+    assert "--extra test" in dockerfile_text
     # The interpreter must sit outside ISAACLAB_PATH. CI bind-mounts the checkout over that path,
     # so a venv beneath it is masked and uv run isaaclab execs a missing interpreter (exit 127).
     assert "ARG VENV_PATH_ARG=/opt/isaaclab-venv" in dockerfile_text
@@ -118,6 +119,14 @@ def test_base_dockerfile_installs_newton_rl_ov_and_visualizers_without_isaac_sim
         assert f"COPY {required} {required}" in dockerfile_text or "COPY . ." in dockerfile_text, (
             f"{required} must be copied into the base image"
         )
+
+    # The locked image owns the OV runtime. Only an explicit wheelhouse may override it.
+    for name in ("build.yaml", "arm-ci.yml"):
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                pins = step.get("with", {}).get("extra-pip-packages", "")
+                assert not re.search(r"\b(?:ovrtx|ovphysx)\b", pins)
 
 
 NONROOT_VOLUME_DOCKERFILES = {
