@@ -669,7 +669,11 @@ class NewtonBackend:
 
     @property
     def velocity_history(self) -> State:
-        """Previous COM velocities in model order, shared by the assets' Newton views."""
+        """Store only body_qd so each asset can use the same Newton view as for live velocities.
+
+        The solver may step in place or swap buffers within one asset update. Neither solver state
+        reliably holds the previous sample. Masked FK restarts the sample for authored links.
+        """
         if self._velocity_history is None:
             self._velocity_history = State()
             self._velocity_history.body_qd = wp.clone(self.state_0.body_qd)
