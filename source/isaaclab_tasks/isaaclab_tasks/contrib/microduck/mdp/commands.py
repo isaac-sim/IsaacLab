@@ -122,38 +122,24 @@ class MicroDuckRoughVelocityCommand(MicroDuckVelocityCommand):
             name: torch.zeros(self.num_envs, device=self.device)
             for name in ("commanded_distance", "walked_distance", "error_distance", "walking_time", "yaw_error", "time")
         }
-        self._last_progress_step = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
 
-    def record_terrain_progress(self, env_ids: Sequence[int] | slice = slice(None)) -> None:
-        """Record each control sample once, including the terminal sample before reset.
-
-        Distances and integrated XY error are in [m], times in [s], and integrated yaw-rate error in [rad].
-        Translation commands of at least 0.05 [m/s] contribute to walking statistics.
-        """
-        steps = self._env.episode_length_buf[env_ids]
-        dt = (steps > self._last_progress_step[env_ids]) * self._env.step_dt
-        command = self.command[env_ids]
+    def record(self) -> None:
+        """Accumulate tracking over the completed interval, including the last one before reset."""
+        super().record()
+        dt = self._env.step_dt
+        command = self.command
+        data = self.robot.data
         velocity = math_utils.quat_apply_inverse(
-            math_utils.yaw_quat(self.robot.data.root_link_quat_w.torch[env_ids]),
-            self.robot.data.root_link_lin_vel_w.torch[env_ids],
+            math_utils.yaw_quat(data.root_link_quat_w.torch), data.root_link_lin_vel_w.torch
         )[:, :2]
         speed = command[:, :2].norm(dim=-1)
         walking_dt = dt * (speed >= 0.05)
-        values = {
-            "commanded_distance": speed * walking_dt,
-            "walked_distance": velocity.norm(dim=-1) * walking_dt,
-            "error_distance": (command[:, :2] - velocity).norm(dim=-1) * walking_dt,
-            "walking_time": walking_dt,
-            "yaw_error": (command[:, 2] - self.robot.data.root_link_ang_vel_w.torch[env_ids, 2]).abs() * dt,
-            "time": dt,
-        }
-        for name, value in values.items():
-            self.terrain_progress[name][env_ids] += value
-        self._last_progress_step[env_ids] = steps
-
-    def record(self):
-        super().record()
-        self.record_terrain_progress()
+        self.terrain_progress["commanded_distance"] += speed * walking_dt
+        self.terrain_progress["walked_distance"] += velocity.norm(dim=-1) * walking_dt
+        self.terrain_progress["error_distance"] += (command[:, :2] - velocity).norm(dim=-1) * walking_dt
+        self.terrain_progress["walking_time"] += walking_dt
+        self.terrain_progress["yaw_error"] += (command[:, 2] - data.root_link_ang_vel_w.torch[:, 2]).abs() * dt
+        self.terrain_progress["time"] += dt
 
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
         """Clear progress after the curriculum has consumed the completed episodes."""
@@ -161,5 +147,4 @@ class MicroDuckRoughVelocityCommand(MicroDuckVelocityCommand):
         ids = slice(None) if env_ids is None else env_ids
         for value in self.terrain_progress.values():
             value[ids] = 0.0
-        self._last_progress_step[ids] = 0
         return extras

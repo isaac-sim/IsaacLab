@@ -109,17 +109,11 @@ class UniformPoseCommand(CommandTerm):
     def compute_success(self) -> torch.Tensor:
         """Compute whether the current body pose satisfies the configured success thresholds.
 
-        Successful entries are also recorded by the episode-level success tracker when enabled.
-
         Returns:
             A boolean tensor indicating which environments satisfy every configured threshold.
             If no success threshold is configured, all entries are false.
         """
-        position_error, orientation_error = self._compute_error()
-        success = self._compute_success(position_error, orientation_error)
-        if self._track_success:
-            self._succeeded |= success
-        return success
+        return self._compute_success(*self._compute_error())
 
     """
     Implementation specific functions.

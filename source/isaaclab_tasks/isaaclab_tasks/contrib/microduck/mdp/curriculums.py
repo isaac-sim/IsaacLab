@@ -61,7 +61,6 @@ def microduck_terrain_levels(
         demote_yaw_error: Episode-mean yaw-rate error above which to demote [rad/s].
     """
     command: MicroDuckRoughVelocityCommand = env.command_manager.get_term("base_velocity")
-    command.record_terrain_progress(env_ids)
     progress = {name: value[env_ids] for name, value in command.terrain_progress.items()}
     error_ratio = progress["error_distance"] / progress["commanded_distance"].clamp_min(1e-6)
     yaw_error = progress["yaw_error"] / progress["time"].clamp_min(env.step_dt)

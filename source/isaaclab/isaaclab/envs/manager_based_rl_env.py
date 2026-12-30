@@ -184,8 +184,8 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         1. Process the actions.
         2. Perform physics stepping.
         3. Perform rendering if gui is enabled.
-        4. Update the environment counters and compute the rewards and terminations.
-        5. Reset the environments that terminated.
+        4. Record command feedback, then evaluate terminations and rewards against the active targets.
+        5. Reset ended episodes and resample commands for the next action.
         6. Compute the observations.
         7. Return the observations, rewards, resets and extras.
 
@@ -224,6 +224,7 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
         # -- update env counters (used for curriculum generation)
         self.episode_length_buf += 1  # step in current episode (per env)
         self.common_step_counter += 1  # total step (common for all envs)
+        self.command_manager.record()
         # -- check terminations
         self.reset_buf = self.termination_manager.compute()
         self.reset_terminated = self.termination_manager.terminated
@@ -247,7 +248,6 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
             self.sim.forward()
             self.recorder_manager.record_post_reset(reset_env_ids)
 
-        self.command_manager.record()
         self.command_manager.resample(self.common_step_counter)
         if "interval" in self.event_manager.active_terms:
             self.event_manager.apply(mode="interval", dt=self.step_dt)

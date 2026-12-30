@@ -66,17 +66,17 @@ class HandoverCommand(CommandTerm):
         goal_distance = torch.linalg.norm(object_pos - self.pos_command_e, ord=2, dim=-1)
         self.metrics["goal_distance"][:] = goal_distance
         self._minimum_goal_distance.update(goal_distance)
+        self._goal.record(goal_distance < self.cfg.success_distance_threshold, self.cfg.success_steps_required)
 
-        succeeded = goal_distance < self.cfg.success_distance_threshold
-        # Commands follow autoreset; the reset pose must not count as a success step.
-        succeeded &= ~(self._env.reset_terminated | self._env.reset_time_outs)
-        self._goal.update(succeeded, self.cfg.success_steps_required)
+    def resample(self) -> None:
+        super().resample()
+        self._goal.resample()
         self._env.extras.setdefault("log", {})["Diagnostics/success_steps"] = self._goal.success_steps.float().mean()
 
     def reset(self, env_ids: Sequence[int] | torch.Tensor | slice | None = None) -> dict[str, torch.Tensor]:
         if env_ids is None:
             env_ids = slice(None)
-        goals = self._goal.success.snapshot(env_ids)
+        goals = self._goal.goals_reached[env_ids]
         self.metrics["success_rate"][env_ids] = goals / (goals + 1.0)
         self.metrics["consecutive_success"][env_ids] = goals
         extras = super().reset(env_ids)

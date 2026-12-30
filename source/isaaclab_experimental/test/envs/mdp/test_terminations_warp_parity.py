@@ -333,14 +333,13 @@ class TestPoseCommandSuccessParity:
             assert expected.any(), "thresholds produced no successes; the comparison would be vacuous"
 
         params = {"command_name": "ee_pose"}
-        command._succeeded.zero_()
         warp_fn = warp_term.pose_command_success(
             TerminationTermCfg(func=warp_term.pose_command_success, params=params), env
         )
         assert_equal(run_warp_term(warp_fn, env, **params), expected)
-        # the stable term ORs into the sticky tracker; the twin must too, or the terminating
-        # step is never recorded before ``reset()`` reads and clears it. Capture safety is
-        # owned by ``test_capture_safety.py``.
+        # Only recording the completed step may change episode history.
+        assert not command._succeeded.any()
+        command.record()
         assert_equal(command._succeeded, expected)
 
     def _run_both(self, scene_bodies, **thresholds):

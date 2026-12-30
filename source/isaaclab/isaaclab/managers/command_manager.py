@@ -37,7 +37,7 @@ class CommandTerm(ManagerTermBase):
     """
 
     record: Callable[[], None] | None = None
-    """Capture events or accumulate statistics once per step, independent of command reads."""
+    """Record feedback after physics, before rewards and resets. Keep the active target unchanged."""
 
     def __init__(self, cfg: CommandTermCfg, env: ManagerBasedRLEnv):
         """Initialize the command generator class.
@@ -69,7 +69,7 @@ class CommandTerm(ManagerTermBase):
     @property
     def time_left(self) -> torch.Tensor:
         """Seconds until the next scheduled sample in each environment."""
-        return (self._deadline - self._env.command_manager.step).float() * self._env.step_dt
+        return (self._deadline - self._env.common_step_counter).float() * self._env.step_dt
 
     @property
     def has_debug_vis_implementation(self) -> bool:
@@ -136,6 +136,18 @@ class CommandTerm(ManagerTermBase):
 
         return extras
 
+    def resample(self) -> None:
+        """Replace expired targets for the next action."""
+        step = self._env.command_manager.step
+        if step < self._next_due:
+            return
+        expired = (self._deadline <= step).nonzero().flatten()
+        if len(expired):
+            self._resample(expired)
+        else:
+            # Only look ahead on an empty tick. Dense schedules already have work every step.
+            self._next_due = self._deadline.min().item()
+
     def _resample(self, env_ids: Sequence[int] | slice):
         """Draw targets and schedule their expiry in control steps."""
         count = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
@@ -143,7 +155,7 @@ class CommandTerm(ManagerTermBase):
             return
         low, high = self.cfg.resampling_time_range
         if low != math.inf:
-            step = self._env.command_manager.step
+            step = self._env.common_step_counter
             dt = self._env.step_dt
             # Use control steps as the time unit so long runs never accumulate countdown error.
             duration = low / dt
@@ -203,7 +215,7 @@ class CommandManager(ManagerBase):
             env: The environment instance.
         """
         self._terms: dict[str, CommandTerm] = {}
-        # Control step at which the active targets are read.
+        # Targets stay on this step through reward and terminal observation reads.
         self.step = 0
 
         super().__init__(cfg, env)
@@ -309,16 +321,10 @@ class CommandManager(ManagerBase):
             record()
 
     def resample(self, step: int) -> None:
-        """Start the next control interval, drawing targets only where a deadline expired."""
+        """Select the next targets after completed episodes have reset."""
         self.step = step
         for term in self._terms.values():
-            if step >= term._next_due:
-                expired = (term._deadline <= step).nonzero().flatten()
-                if len(expired):
-                    term._resample(expired)
-                else:
-                    # Only look ahead on an empty tick. Dense schedules already have work every step.
-                    term._next_due = term._deadline.min().item()
+            term.resample()
 
     def get_command(self, name: str) -> torch.Tensor:
         """Returns the command for the specified command term.

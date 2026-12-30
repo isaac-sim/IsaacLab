@@ -626,8 +626,8 @@ def make_pose_command_term(
     )
     term.robot = articulation
     term.body_idx = body_idx
+    term.metrics = {}
     term.pose_command_b = torch.tensor(command_np, device=device)
-    term.pose_command_w = torch.zeros_like(term.pose_command_b)
     term._env = SimpleNamespace(num_envs=num_envs, device=device)
     term._track_success = position_success_threshold is not None or orientation_success_threshold is not None
     term._succeeded = torch.zeros(num_envs, dtype=torch.bool, device=device)

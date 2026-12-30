@@ -41,7 +41,7 @@ def command_resample(env: ManagerBasedRLEnv, command_name: str, num_resamples: i
     sampled. It is useful in situations where delayed rewards are used :cite:`rudin2022advanced`.
     """
     command: CommandTerm = env.command_manager.get_term(command_name)
-    return torch.logical_and((command.time_left <= env.step_dt), (command.command_counter == num_resamples))
+    return (command.time_left <= 0.0) & (command.command_counter == num_resamples)
 
 
 def pose_command_success(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:

@@ -242,7 +242,8 @@ class HandoverEnv(DirectMARLEnv):
         self.extras["log"]["dist_goal"] = goal_dist_mean
         self.extras["log"]["Metrics/goal_distance"] = goal_dist_mean
 
-        self._goal.update(succeeded, self.cfg.success_steps_required)
+        self._goal.record(succeeded, self.cfg.success_steps_required)
+        self._goal.resample()
         self._visualize_goal()
         self.extras["log"]["Diagnostics/success_steps"] = self._goal.success_steps.float().mean()
 
@@ -272,7 +273,7 @@ class HandoverEnv(DirectMARLEnv):
     def _reset_idx(self, env_ids: Sequence[int] | torch.Tensor | None):
         if env_ids is None:
             env_ids = self.right_hand._ALL_INDICES
-        goals = self._goal.success.snapshot(env_ids)
+        goals = self._goal.goals_reached[env_ids]
         self.extras.setdefault("log", {})["Metrics/success_rate"] = (goals / (goals + 1.0)).mean()
         self.extras["log"]["Metrics/consecutive_success"] = goals.mean()
         for statistic, value in self._goal_distance.reset(env_ids).items():

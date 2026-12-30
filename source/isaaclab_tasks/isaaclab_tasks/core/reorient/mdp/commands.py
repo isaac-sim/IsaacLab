@@ -17,8 +17,6 @@ from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils.leapp import POSE7_ELEMENT_NAMES
 
-from ..utils import SuccessTracker
-
 if TYPE_CHECKING:
     from isaaclab.assets import RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
@@ -72,7 +70,7 @@ class ReorientCommand(CommandTerm):
         self.metrics["position_error"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["consecutive_success"] = torch.zeros(self.num_envs, device=self.device)
         self.metrics["success_rate"] = torch.zeros(self.num_envs, device=self.device)
-        self._success = SuccessTracker(self.num_envs, self.device)
+        self._reached = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         # marker positions are constant per run and cached on first use to avoid a per-frame host-to-device copy
         self._marker_pos_offset: torch.Tensor | None = None
         self._fixed_marker_pos_w: torch.Tensor | None = None
@@ -107,32 +105,26 @@ class ReorientCommand(CommandTerm):
         self.metrics["position_error"] = torch.linalg.norm(
             self.object.data.root_pos_w.torch - self.pos_command_w, dim=1
         )
-        successes = self.metrics["orientation_error"] < self.cfg.orientation_success_threshold
-        self.metrics["consecutive_success"] += successes.float()
+        reached = self.metrics["orientation_error"] < self.cfg.orientation_success_threshold
+        self.metrics["consecutive_success"] += reached & ~self._reached
+        self._reached |= reached
 
+    def resample(self) -> None:
+        super().resample()
         if self.cfg.update_goal_on_success:
-            self._resample(self._success.earned(successes).nonzero().flatten())
+            self._resample(self._reached.nonzero().flatten())
 
-    def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
-        # snapshot the goal count before the base class logs and zeros the metrics
+    def reset(self, env_ids: Sequence[int] | slice | None = None) -> dict[str, torch.Tensor]:
         if env_ids is None:
             env_ids = slice(None)
-        # Reaching a goal draws a replacement, so exactly one goal is outstanding when
-        # the episode ends: the episode presented ``goals + 1`` and completed ``goals``.
-        goals = self._success.snapshot(env_ids)
-        self.metrics["success_rate"][env_ids] = goals / (goals + 1.0)
+        goals = self.metrics["consecutive_success"][env_ids]
+        self.metrics["success_rate"][env_ids] = goals / self.command_counter[env_ids].clamp_min(1)
         extras = super().reset(env_ids)
-        # only an auto-reset lands mid-step, with the new goal evaluated before any
-        # physics runs against it; an explicit reset is followed by a full step
-        self._success.clear(env_ids, skip_next_update=self._env.reset_buf[env_ids])
-        # Route success_rate to the unified ``Metrics/success_rate`` path (shared TensorBoard
-        # card across tasks); pop it from the returned dict so CommandManager does not
-        # additionally log it under ``Metrics/<term_name>/success_rate``.
         self._env.extras.setdefault("log", {})["Metrics/success_rate"] = extras.pop("success_rate")
         return extras
 
-    def _resample_command(self, env_ids: Sequence[int]):
-        self._success.record_goal_reached(env_ids)
+    def _resample_command(self, env_ids: Sequence[int] | slice):
+        self._reached[env_ids] = False
         # sample uniformly over SO(3) rather than composing single-axis rotations, which only reaches a subset
         num_envs = len(range(self.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
         quat = math_utils.random_orientation(num_envs, device=self.device)

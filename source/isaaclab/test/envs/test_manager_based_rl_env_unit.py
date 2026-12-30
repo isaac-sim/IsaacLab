@@ -138,7 +138,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
         calls.append("reset")
         state[ids] = -1
         if env_kind == "manager":
-            command.reset(ids)
+            tracking_errors.append(command.reset(ids)["error_vel_yaw"])
         for agent in agents:
             task_terminated = env.terminated_dict[agent] if agent else env.reset_terminated
             task_timeouts = env.time_out_dict[agent] if agent else env.reset_time_outs
@@ -217,6 +217,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
             ),
         )
         env.command_manager = CommandManager(SimpleNamespace(velocity=cfg), env)
+        tracking_errors = []
         command = env.command_manager.get_term("velocity")
         command.reset()
         group = ObservationGroupCfg()
@@ -265,7 +266,8 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     if env_kind == "manager":
         # Yaw 11 radians gives a wrapped heading error of 4π - 11. Reset sets yaw to -1.
         assert env.extras["final_obs"]["target"][0, 2].item() == pytest.approx(4 * np.pi - 11)
-        assert command.time_left[1].item() == pytest.approx(0.02)
+        assert tracking_errors[-1].item() == pytest.approx(4 * np.pi - 11)
+        torch.testing.assert_close(command.time_left, torch.tensor([0.03, 0.02]))
     # step 2 has no reset, so no terminal observation or image remains from step 1
     done[0] = False
     if env_kind != "marl":
@@ -281,7 +283,7 @@ def test_resets_publish_current_observations_and_owned_terminal_samples(env_kind
     if env_kind == "manager":
         # Only env 1 expires. Reset gave env 0 a new deadline before its previous one fired.
         assert command.command_counter.tolist() == [1, 2]
-        torch.testing.assert_close(command.time_left, torch.tensor([0.02, 0.03]))
+        torch.testing.assert_close(command.time_left, torch.tensor([0.03, 0.03]))
     assert all("final_obs" in extras_of(agent) for agent in agents)
     if env_kind != "marl":
         env.extras["images"] = {"tag": sentinel}

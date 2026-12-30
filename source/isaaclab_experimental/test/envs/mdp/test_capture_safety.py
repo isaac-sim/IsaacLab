@@ -83,9 +83,6 @@ class CaptureCase:
         stable_env: Environment passed to the stable term; may be the same object.
         params: Term parameters forwarded to both sides.
         mutate: Overwrites every input buffer in place, so replay sees new values.
-        after_replay: Asserts the term's side effects landed during replay, given the replayed
-            output. A term whose stateful write moved to host code would pass the output
-            comparison and fail here.
     """
 
     warp_fn: Callable
@@ -94,7 +91,6 @@ class CaptureCase:
     stable_env: object
     params: dict
     mutate: Callable[[], None]
-    after_replay: Callable[[torch.Tensor], None] | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -180,16 +176,9 @@ def _build_pose_command_success() -> CaptureCase:
         mutate_body_data(art_data)
         fresh = make_pose_command_term(scene["robot"], seed=505)
         command.pose_command_b[:] = fresh.pose_command_b
-        # cleared so the replay has to rewrite it: the sticky write lives in the kernel, and a
-        # host-side equivalent would simply not run on replay
-        command._succeeded.zero_()
         wp.synchronize()
 
-    def after_replay(out_torch) -> None:
-        assert_equal(command._succeeded, out_torch)
-
     return CaptureCase(
-        after_replay=after_replay,
         warp_fn=warp_term.pose_command_success(
             TerminationTermCfg(func=warp_term.pose_command_success, params=params), env
         ),
@@ -505,12 +494,6 @@ def test_term_is_capture_safe(spec: CaptureSpec):
     case.mutate()
     wp.capture_launch(capture.graph)
     actual = wp.to_torch(out).clone()
-
-    # Side effects are checked before the stable reference runs. The stable terms write the same
-    # shared state they are being compared against — ``compute_success`` ORs into the command's
-    # sticky buffer — so calling the reference first would repair exactly what this asserts.
-    if case.after_replay is not None:
-        case.after_replay(actual)
 
     expected = case.stable_fn(case.stable_env, **case.params)
     if spec.modality == "reward":
