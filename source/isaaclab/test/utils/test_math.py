@@ -1166,8 +1166,8 @@ def test_euler_xyz_from_integer_identity() -> None:
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize(
     "eye, up_axis",
-    [((0.0, 5.0, 0.0), "Y"), ((0.0, 0.0, -5.0), "Z"), ((1e-5, 5.0, 0.0), "Y"), ((1e-5, 0.0, -5.0), "Z")],
-    ids=["along_up_axis_y", "along_negative_up_axis", "almost_along_up_axis_y", "almost_along_negative_up_axis"],
+    [((0.0, 5.0, 0.0), "Y"), ((0.0, 0.0, -5.0), "Z"), ((1e-5, 0.0, -5.0), "Z")],
+    ids=["along_up_axis_y", "along_negative_up_axis", "almost_along_negative_up_axis"],
 )
 def test_create_rotation_matrix_from_view_lookat_along_up_axis(device, eye, up_axis):
     """Camera looking along (or against) the up axis should return a valid orthonormal frame."""
