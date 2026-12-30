@@ -355,8 +355,10 @@ steps. Cartpole runs at 60 policy steps per second and the reset observation is 
 
 The mask counts only the first episode in each environment, including its final reward.
 Count exposure just before calling the policy. After a reset, ``active`` describes the next
-episode. Report how many first episodes saw zero, 1–29 or all 30 frozen readings. Keep every
-pair in the mean, including episodes that ended before step 60.
+episode. Report how many first episodes saw zero, 1–29 or all 30 frozen readings. These
+groups assume the default ``recovery=0``. With ``recovery=2``, ``active`` also counts the two
+recovery steps, so a complete window gives 32 active readings. Keep every pair in the mean,
+including episodes that ended before step 60.
 
 Faults apply in list order after noise to the floating-point ``policy`` tensor, including the
 terminal observation in ``extras["final_obs"]`` when enabled. Critic observations stay unchanged.
