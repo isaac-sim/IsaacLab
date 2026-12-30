@@ -100,7 +100,7 @@ def test_randomize_rigid_body_inertia_keeps_defaults(monkeypatch) -> None:
 
 def test_randomize_joint_armature_starts_from_cached_default() -> None:
     """Armature written after the term is created does not change the value that gets scaled."""
-    armature = torch.full((2, 4), 0.1)
+    armature = torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]])
     limits = SOFT_JOINT_POS_LIMITS.repeat(2, 1, 1)
     data = SimpleNamespace(
         joint_armature=SimpleNamespace(torch=armature),
@@ -118,13 +118,13 @@ def test_randomize_joint_armature_starts_from_cached_default() -> None:
     )
     env = SimpleNamespace(num_envs=2, device="cpu", scene={"robot": robot})
     params = {
-        "asset_cfg": SceneEntityCfg("robot"),
+        "asset_cfg": SceneEntityCfg("robot", joint_ids=[3, 1]),
         "armature_distribution_params": (2.0, 2.0),
         "operation": "scale",
     }
     term = randomize_joint_parameters(EventTermCfg(func=randomize_joint_parameters, params=params), env)
     armature.fill_(0.5)
 
-    term(env, None, **params)
-
-    torch.testing.assert_close(written["armature"], torch.full((2, 4), 0.2))
+    for _ in range(2):
+        term(env, torch.tensor([1, 0]), **params)
+        torch.testing.assert_close(written["armature"], torch.tensor([[1.6, 1.2], [0.8, 0.4]]))
