@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -12,7 +13,8 @@ import warp as wp
 
 from isaaclab.utils.warp.index_kernel import IndexKernelDispatcher
 from isaaclab.utils.warp.math import velocity_at_offset
-from isaaclab.utils.warp.wrench import pack_body_wrench_to_world
+from isaaclab.utils.warp.wrench import pack_body_wrench_to_world, world_wrench_at_com
+from isaaclab.utils.wrench_composer import WrenchComposer
 
 if TYPE_CHECKING:
     from isaaclab_newton.assets import Articulation, RigidObject, RigidObjectCollection
@@ -1029,24 +1031,51 @@ def derive_body_acceleration_from_body_com_velocities(
     prev_body_com_vel[i, j] = body_com_vel[i, j]
 
 
-@wp.kernel
-def _write_body_wrenches(
-    forces: wp.array2d(dtype=wp.vec3f),
-    torques: wp.array2d(dtype=wp.vec3f),
-    local_forces: wp.array2d(dtype=wp.vec3f),
-    local_torques: wp.array2d(dtype=wp.vec3f),
-    poses: wp.array2d(dtype=wp.transformf),
-    body_ids: wp.array(dtype=wp.int32),
-    world: wp.array2d(dtype=wp.spatial_vectorf),
-    local: wp.array2d(dtype=wp.spatial_vectorf),
-):
-    """Publish the full COM wrench and retain the part that rotates with the body."""
-    env, body = wp.tid()
-    index = body_ids[body]
-    rotation = wp.transform_get_rotation(poses[env, body])
-    world[env, index] = pack_body_wrench_to_world(forces[env, body], torques[env, body], rotation)
-    if local:
-        local[env, index] = wp.spatial_vector(local_forces[env, body], local_torques[env, body])
+def wrench_composers(asset: Articulation | RigidObject | RigidObjectCollection) -> tuple[WrenchComposer, ...]:
+    """Create instantaneous and permanent writers sharing the backend's graph lifecycle."""
+    backend = asset._backend_manager.backend
+    return tuple(
+        WrenchComposer(
+            asset,
+            supports_world_at_com=True,
+            on_first_use=backend.invalidate_graph,
+            on_first_local_use=backend.activate_local_wrenches,
+        )
+        for _ in range(2)
+    )
+
+
+@cache
+def _make_write_body_wrenches(rotate: bool, separate: bool, positional: bool):
+    """Specialize the scatter for the input frame and the solver's substep policy."""
+
+    @wp.kernel(module="unique", enable_backward=False)
+    def write(
+        forces: wp.array2d(dtype=wp.vec3f),
+        torques: wp.array2d(dtype=wp.vec3f),
+        poses: wp.array2d(dtype=wp.transformf),
+        point_forces: wp.array2d(dtype=wp.vec3f),
+        com: wp.array2d(dtype=wp.vec3f),
+        local_forces: wp.array2d(dtype=wp.vec3f),
+        local_torques: wp.array2d(dtype=wp.vec3f),
+        body_ids: wp.array(dtype=wp.int32),
+        world: wp.array2d(dtype=wp.spatial_vectorf),
+        local: wp.array2d(dtype=wp.spatial_vectorf),
+    ):
+        env, body = wp.tid()
+        index = body_ids[body]
+        force, torque = forces[env, body], torques[env, body]
+        if wp.static(rotate):
+            world[env, index] = pack_body_wrench_to_world(force, torque, wp.transform_get_rotation(poses[env, body]))
+        elif wp.static(positional):
+            total, moment = world_wrench_at_com(force, torque, point_forces[env, body], com[env, body])
+            world[env, index] = wp.spatial_vector(total, moment)
+        else:
+            world[env, index] = wp.spatial_vector(force, torque)
+        if wp.static(separate):
+            local[env, index] = wp.spatial_vector(local_forces[env, body], local_torques[env, body])
+
+    return write
 
 
 def write_body_wrenches(asset: Articulation | RigidObject | RigidObjectCollection, body_ids: wp.array) -> None:
@@ -1060,27 +1089,30 @@ def write_body_wrenches(asset: Articulation | RigidObject | RigidObjectCollectio
     else:
         return
 
-    forces, torques, _ = composer.get_forces_and_torques()
-    local = None
     local_state = asset._backend_manager.backend.local_wrenches
-    if local_state is not None:
+    local = None
+    if local_state is None:
+        forces, torques, world = composer.get_forces_and_torques()
+    else:
+        forces, torques, world = composer.global_force_at_com_w, composer.global_torque_w, True
         view = asset.root_view.get_attribute("body_f", local_state)
-        # One articulation with multiple links, or a collection of single-link objects.
         local = view[:, 0] if view.shape[1] == 1 else view[:, :, 0]
+    positional = local is not None and composer.has_global_positions
     wp.launch(
-        _write_body_wrenches,
+        _make_write_body_wrenches(not world, local is not None, positional),
         dim=(asset.num_instances, asset.num_bodies),
         device=asset.device,
         inputs=[
             forces,
             torques,
+            None if world else asset.data.body_link_pose_w,
+            composer.global_force_w,
+            asset.data.body_com_pos_w if positional else None,
             composer.local_force_b,
             composer.local_torque_b,
-            asset.data.body_link_pose_w.warp,
             body_ids,
-            asset.data._sim_bind_body_external_wrench,
-            local,
         ],
+        outputs=[asset.data._sim_bind_body_external_wrench, local],
     )
     if instant.pending:
         instant.reset()

@@ -75,6 +75,7 @@ def create_mock_newton_manager(
     manager.backend = SimpleNamespace(
         model=mock_model,
         state_0=mock_state,
+        local_wrenches=None,
         state_1=mock_state,
         control=mock_control,
         solver=None,

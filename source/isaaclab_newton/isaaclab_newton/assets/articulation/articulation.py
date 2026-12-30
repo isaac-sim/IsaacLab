@@ -3267,9 +3267,7 @@ class Articulation(BaseArticulation):
 
         # external wrench composer
         # a captured step records wrench work only once forces are written, so it is captured again then
-        activate = self._backend_manager.backend.activate_wrenches
-        self._instantaneous_wrench_composer = WrenchComposer(self, on_first_use=activate)
-        self._permanent_wrench_composer = WrenchComposer(self, on_first_use=activate)
+        self._instantaneous_wrench_composer, self._permanent_wrench_composer = shared_kernels.wrench_composers(self)
 
         # asset named data
         self._body_paths = _relative_body_paths(self.cfg.prim_path, self.root_view.link_labels)

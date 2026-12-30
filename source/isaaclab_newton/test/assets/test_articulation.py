@@ -943,23 +943,29 @@ def test_body_frame_wrench_turns_with_the_bodies_on_every_solver_substep(
     )
     sim_cfg = newton_sim_cfg(device, num_substeps=num_substeps, use_cuda_graph=device != "cpu")
     with build_simulation_context(sim_cfg=sim_cfg) as sim:
-        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=1)["robot"]
+        articulation = spawn_assets(sim, {"robot": articulation_cfg}, num_envs=2)["robot"]
         sim.reset()
         velocity = torch.zeros_like(articulation.data.default_root_vel.torch)
         velocity[:, 5] = spin
         articulation.write_root_velocity_to_sim_index(root_velocity=velocity)
 
-        forces = torch.zeros(1, articulation.num_bodies, 3, device=device)
+        forces = torch.zeros(2, articulation.num_bodies, 3, device=device)
         forces[:, articulation.find_bodies("Child")[0][0], 0] = pull
         forces[:, articulation.find_bodies("Root")[0][0], 0] = -pull
         composer = articulation.permanent_wrench_composer if permanent else articulation.instantaneous_wrench_composer
         composer.set_forces_and_torques_index(forces=forces, torques=torch.zeros_like(forces), is_global=False)
+        # A 1 N world force on each 1 kg link translates the pair without changing its spin.
+        push = torch.zeros_like(forces)
+        push[1, :, 0] = 1.0
+        articulation.permanent_wrench_composer.add_forces_and_torques_index(forces=push, is_global=True)
         for _ in range(round(duration / sim.cfg.dt)):
             articulation.write_data_to_sim()
             sim.step()
             articulation.update(sim.cfg.dt)
 
-        assert articulation.data.root_com_vel_w.torch[0, 5].item() == pytest.approx(spin, rel=1e-3)
+        velocity_x = articulation.data.body_com_vel_w.torch[:, :, 0].mean(dim=1)
+        assert (velocity_x[1] - velocity_x[0]).item() == pytest.approx(duration, abs=1e-3)
+        assert (articulation.data.root_com_vel_w.torch[:, 5] - spin).abs().max().item() < 2e-3
         assert articulation.data.joint_pos.torch.abs().max().item() < 1e-3
 
 
