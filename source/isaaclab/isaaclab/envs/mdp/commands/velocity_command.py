@@ -14,7 +14,7 @@ import torch
 
 import isaaclab.utils.math as math_utils
 from isaaclab.assets import Articulation
-from isaaclab.managers import ProjectedCommandTerm
+from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.utils import index_fill_
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from .commands_cfg import NormalVelocityCommandCfg, UniformVelocityCommandCfg
 
 
-class UniformVelocityCommand(ProjectedCommandTerm):
+class UniformVelocityCommand(CommandTerm):
     r"""Command generator that generates a velocity command in SE(2) from uniform distribution.
 
     The command comprises of a linear velocity in x and y direction and an angular velocity around

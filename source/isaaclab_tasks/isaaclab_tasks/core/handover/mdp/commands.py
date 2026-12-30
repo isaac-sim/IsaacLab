@@ -61,6 +61,14 @@ class HandoverCommand(CommandTerm):
         """Goal pose in the environment frame [m, unit quaternion]. Shape is (num_envs, 7)."""
         return torch.cat((self.pos_command_e, self.quat_command_w), dim=-1)
 
+    def compute(self, dt: float) -> None:
+        super().compute(dt)
+        succeeded = self.metrics["goal_distance"] < self.cfg.success_distance_threshold
+        # Commands follow autoreset; the reset pose must not count as a success step.
+        succeeded &= ~(self._env.reset_terminated | self._env.reset_time_outs)
+        self._goal.update(succeeded, self.cfg.success_steps_required)
+        self._env.extras.setdefault("log", {})["Diagnostics/success_steps"] = self._goal.success_steps.float().mean()
+
     def _update_metrics(self) -> None:
         object_pos = self._object.data.root_pos_w.torch - self._env.scene.env_origins
         goal_distance = torch.linalg.norm(object_pos - self.pos_command_e, ord=2, dim=-1)
@@ -98,13 +106,6 @@ class HandoverCommand(CommandTerm):
         self._object.write_root_velocity_to_sim_index(
             root_velocity=torch.zeros((len(env_ids), 6), device=self.device), env_ids=env_ids
         )
-
-    def _update_command(self) -> None:
-        succeeded = self.metrics["goal_distance"] < self.cfg.success_distance_threshold
-        # Commands follow autoreset; the reset pose must not count as a success step.
-        succeeded &= ~(self._env.reset_terminated | self._env.reset_time_outs)
-        self._goal.update(succeeded, self.cfg.success_steps_required)
-        self._env.extras.setdefault("log", {})["Diagnostics/success_steps"] = self._goal.success_steps.float().mean()
 
     def _set_debug_vis_impl(self, debug_vis: bool) -> None:
         if debug_vis:

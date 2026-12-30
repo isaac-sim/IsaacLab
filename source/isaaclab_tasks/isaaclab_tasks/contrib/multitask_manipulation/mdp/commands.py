@@ -63,9 +63,6 @@ class SelectedUniformPoseCommand(CommandTerm):
     def _update_metrics(self) -> None:
         pass
 
-    def _update_command(self) -> None:
-        pass
-
     def _set_debug_vis_impl(self, debug_vis: bool) -> None:
         if debug_vis and not hasattr(self, "goal_pose_visualizer"):
             self.goal_pose_visualizer = VisualizationMarkers(self.cfg.goal_pose_visualizer_cfg)

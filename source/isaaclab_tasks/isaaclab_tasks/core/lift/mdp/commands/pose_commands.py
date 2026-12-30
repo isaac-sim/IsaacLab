@@ -176,9 +176,6 @@ class ObjectUniformPoseCommand(CommandTerm):
         # make sure the quaternion has real part as positive
         self.pose_command_b[env_ids, 3:] = quat_unique(quat) if self.cfg.make_quat_unique else quat
 
-    def _update_command(self):
-        pass
-
     def _set_debug_vis_impl(self, debug_vis: bool):
         if debug_vis:
             if not hasattr(self, "goal_visualizer"):

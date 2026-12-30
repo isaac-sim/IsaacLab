@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.assets import Articulation
-from isaaclab.managers import ProjectedCommandTerm
+from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
 from isaaclab.terrains import TerrainImporter
 from isaaclab.utils import index_fill_
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from .commands_cfg import TerrainBasedPose2dCommandCfg, UniformPose2dCommandCfg
 
 
-class UniformPose2dCommand(ProjectedCommandTerm):
+class UniformPose2dCommand(CommandTerm):
     """Command generator that generates pose commands containing a 3-D position and heading.
 
     The command generator samples uniform 2D positions around the environment origin. It sets
