@@ -288,9 +288,13 @@ def test_pointcloud_from_rgbd_uniform_color():
     depth = torch.ones(4, 5)
     intrinsics = torch.tensor([[20.0, 0.0, 2.5], [0.0, 20.0, 2.0], [0.0, 0.0, 1.0]])
 
-    for rgb, color in [((255, 0, 128), (255, 0, 128)), (None, (0, 0, 0))]:
+    for rgb, color, dtype in [
+        ((255, 0, 128), (255, 0, 128), torch.uint8),
+        ((0.25, 0.5, 1.0), (0.25, 0.5, 1.0), torch.float32),
+        (None, (0, 0, 0), torch.uint8),
+    ]:
         points_xyz, points_rgb = create_pointcloud_from_rgbd(intrinsics, depth, rgb=rgb)
-        expected = torch.tensor(color, dtype=torch.uint8).expand(points_xyz.shape[0], 3)
+        expected = torch.tensor(color, dtype=dtype).expand(points_xyz.shape[0], 3)
         torch.testing.assert_close(points_rgb, expected)
 
 

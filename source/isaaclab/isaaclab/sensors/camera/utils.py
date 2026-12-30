@@ -237,7 +237,9 @@ def create_pointcloud_from_rgbd(
             points_rgb = rgb.permute(1, 0, 2).reshape(-1, 3)
         elif isinstance(rgb, (tuple, list)):
             # same color for all points without materializing one Python tuple per point
-            points_rgb = torch.tensor(rgb, device=device, dtype=torch.uint8).expand(num_points, -1)
+            color = torch.tensor(rgb, device=device)
+            # keep fractional values if the color is given as floats
+            points_rgb = color.to(torch.float32 if color.is_floating_point() else torch.uint8).expand(num_points, -1)
         else:
             # default color is black
             points_rgb = torch.zeros((num_points, 3), device=device, dtype=torch.uint8)
