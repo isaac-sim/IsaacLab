@@ -290,6 +290,7 @@ def test_pointcloud_from_rgbd_uniform_color():
 
     for rgb, color, dtype in [
         ((255, 0, 128), (255, 0, 128), torch.uint8),
+        ((255.0, 0.0, 128.0), (255, 0, 128), torch.uint8),
         ((0.25, 0.5, 1.0), (0.25, 0.5, 1.0), torch.float32),
         (None, (0, 0, 0), torch.uint8),
     ]:
