@@ -915,10 +915,7 @@ by the simulation context:
 
 .. code-block:: python
 
-   from isaaclab.sim import SimulationContext
-
-   backend_manager = SimulationContext.instance().backend_manager
-   # inside an environment, use ``env.sim.backend_manager``
+   backend_manager = env.sim.backend_manager
 
 **``SimulationManager`` is no longer re-exported**
 
@@ -1856,23 +1853,21 @@ If you call the kernel directly, update your launch call:
 
 **RayCaster.meshes Cache Key**
 
-The :attr:`~isaaclab.sensors.RayCaster.meshes` class variable, which caches warp meshes across
-all :class:`~isaaclab.sensors.RayCaster` instances, is now keyed by ``(prim_path, device)`` tuples
+The :attr:`~isaaclab.sensors.RayCaster.meshes` attribute, which caches warp meshes across
+the :class:`~isaaclab.sensors.RayCaster` instances of a simulation, is now keyed by ``(prim_path, device)`` tuples
 instead of by ``prim_path`` alone. This prevents a mesh that was built on one device (e.g. CPU)
 from being reused by a sensor running on a different device (e.g. CUDA), which caused illegal
 memory accesses on systems without unified memory.
 
-Code that reads or writes this cache directly must update both the type annotation and the key:
+Code that reads or writes this cache directly must use a sensor instance and update the key:
 
 .. code-block:: python
 
    # Before (Isaac Lab 2.x)
-   meshes: ClassVar[dict[str, wp.Mesh]] = {}
    wp_mesh = RayCaster.meshes[prim_path]
 
    # After (Isaac Lab 3.x)
-   meshes: ClassVar[dict[tuple[str, str], wp.Mesh]] = {}
-   wp_mesh = RayCaster.meshes[(prim_path, device)]
+   wp_mesh = sensor.meshes[(prim_path, device)]
 
 
 Data Access and Math

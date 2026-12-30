@@ -1378,7 +1378,7 @@ def test_queries_share_one_bvh_refit_per_publication(monkeypatch, cloth, device)
     """Two renders of one publication refit once; new transforms or geometry refit again."""
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     cfg = NewtonBackendCfg(physics_cfg=object(), device=device)
     builder = sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=cfg.physics_cfg))
     builder.add_shape_sphere(builder.add_body(label="/Object"))

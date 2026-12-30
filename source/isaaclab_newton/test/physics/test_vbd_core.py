@@ -67,7 +67,7 @@ def test_soft_contact_cfg_updates_finalized_model(monkeypatch, soft_contact_cfg,
     cfg = NewtonBackendCfg(physics_cfg=physics_cfg, device="cpu")
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
-    monkeypatch.setattr(SimulationContext, "instance", lambda: sim)
+    monkeypatch.setattr(SimulationContext, "from_stage", lambda stage=None: sim)
     builder = sim.get_or_create_backend(builder_cfg)
     backend = sim.get_or_create_backend(cfg, dt=0.01)
     assert cfg.physics_cfg is physics_cfg

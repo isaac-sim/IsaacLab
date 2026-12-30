@@ -66,7 +66,7 @@ def test_ray_caster_binding_ownership(source_checkout_root):
                     "_initialize_static_pose_tracking",
                 }, path
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                assert node.func.attr not in {"instance", "get_scene_data_provider"}, path
+                assert node.func.attr not in {"from_stage", "get_scene_data_provider"}, path
             if isinstance(node, ast.Assign) and any(
                 isinstance(target, ast.Attribute) and target.attr == "_mesh_body_indices" for target in node.targets
             ):

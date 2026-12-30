@@ -99,7 +99,7 @@ def sim_ground():
     sim = _make_sim_and_ground()
     yield sim
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +223,7 @@ def sim_ground_camera():
     yield sim, camera_cfg
 
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.isaacsim_ci

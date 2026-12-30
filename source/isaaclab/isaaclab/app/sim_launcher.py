@@ -322,10 +322,11 @@ def launch_simulation(
 
     with ExitStack() as scope:
         resolved, _ = _resolve_launch(cfg, launcher_args, scope=scope)
-        previous_context = SimulationContext.instance()
+        previous = SimulationContext.open_simulations()
         try:
             yield resolved
         finally:
-            context = SimulationContext.instance()
-            if context is not None and context is not previous_context:
-                SimulationContext.clear_instance()
+            # Close what the body left open, newest first, also when closing one of them fails.
+            for sim in SimulationContext.open_simulations():
+                if sim not in previous:
+                    scope.callback(sim.close)

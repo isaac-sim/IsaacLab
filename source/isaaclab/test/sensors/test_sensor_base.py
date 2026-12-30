@@ -139,7 +139,7 @@ def create_dummy_sensor(request, device):
 
     # stop simulation and clean up
     sim.stop()
-    sim.clear_instance()
+    sim.close()
 
 
 @pytest.mark.parametrize("device", test_devices(DeviceScope.DEFAULT_CUDA))
