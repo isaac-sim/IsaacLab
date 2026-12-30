@@ -434,10 +434,13 @@ def euler_xyz_from_quat(
     """Convert rotations given as quaternions to Euler angles in radians.
 
     Note:
-        The euler angles are assumed in XYZ extrinsic convention.
+        The Euler angles use the XYZ extrinsic convention.
+        At gimbal lock (pitch = ±π/2), yaw is zero and roll carries the remaining rotation.
+        This convention also applies within a few rounding steps of the pole.
+        Euler angles are not differentiable at the poles.
 
     Args:
-        quat: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
+        quat: Unit quaternion in (x, y, z, w) order. Shape is (N, 4).
         wrap_to_2pi (bool): Whether to wrap output Euler angles into [0, 2π). If
             False, angles are returned in the default range (−π, π]. Defaults to
             False.
@@ -446,25 +449,43 @@ def euler_xyz_from_quat(
         A tuple containing roll-pitch-yaw. Each element is a tensor of shape (N,).
 
     Reference:
-        https://en.wikipedia.org/wiki/Conversion_between_quaternions_and_Euler_angles
+        E. Bernardes and S. Viollet, "Quaternion to Euler angles conversion: A direct,
+        general and computationally efficient method", PLOS ONE, 2022.
     """
-    q_x, q_y, q_z, q_w = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
-    # roll (x-axis rotation)
-    sin_roll = 2.0 * (q_w * q_x + q_y * q_z)
-    cos_roll = 1 - 2 * (q_x * q_x + q_y * q_y)
+    if not quat.is_floating_point():
+        quat = quat.float()
+    x, y, z, w = quat.unbind(-1)
+
+    # (a, b) and (c, d) encode half the difference and sum of roll and yaw.
+    # Combine them before atan2 to recover both angles without wrapping their sums.
+    a, b, c, d = w + y, x - z, w - y, x + z
+    ad, bc, ac, bd = a * d, b * c, a * c, b * d
+    sin_roll, cos_roll = ad + bc, ac - bd
+    cos_pitch = torch.hypot(sin_roll, cos_roll)
+    pitch = torch.atan2(2.0 * (w * y - x * z), cos_pitch)
+
+    # Allow two ulps of trig roundoff at ±π/2. In bfloat16 the half-angle sine and cosine
+    # already round to the same value. TorchScript does not support torch.finfo.
+    if quat.dtype == torch.float64:
+        tolerance = 2.0**-51
+    elif quat.dtype == torch.float16:
+        tolerance = 2.0**-9
+    else:
+        tolerance = 2.0**-22 if quat.dtype == torch.float32 else 0.0
+    locked = pitch.abs() >= torch.pi / 2 - tolerance
+    # At either pole the surviving rotation is twice the phase of (w, x).
+    sin_roll = torch.where(locked, 2.0 * (x * w), sin_roll)
+    cos_roll = torch.where(locked, torch.addcmul(w * w, x, x, value=-1.0), cos_roll)
     roll = torch.atan2(sin_roll, cos_roll)
-
-    # pitch (y-axis rotation)
-    sin_pitch = 2.0 * (q_w * q_y - q_z * q_x)
-    pitch = torch.where(torch.abs(sin_pitch) >= 1, copysign(torch.pi / 2.0, sin_pitch), torch.asin(sin_pitch))
-
-    # yaw (z-axis rotation)
-    sin_yaw = 2.0 * (q_w * q_z + q_x * q_y)
-    cos_yaw = 1 - 2 * (q_y * q_y + q_z * q_z)
-    yaw = torch.atan2(sin_yaw, cos_yaw)
+    yaw = torch.where(locked, 0.0, torch.atan2(ad - bc, ac + bd))
 
     if wrap_to_2pi:
-        return roll % (2 * torch.pi), pitch % (2 * torch.pi), yaw % (2 * torch.pi)
+        # A tiny negative angle can round to exactly 2π after taking the remainder.
+        angles = torch.stack((roll, pitch, yaw)) % (2 * torch.pi)
+        angles.masked_fill_(angles == 2 * torch.pi, 0.0)
+        return angles[0], angles[1], angles[2]
+    roll = torch.where(roll == -torch.pi, torch.pi, roll)
+    yaw = torch.where(yaw == -torch.pi, torch.pi, yaw)
     return roll, pitch, yaw
 
 

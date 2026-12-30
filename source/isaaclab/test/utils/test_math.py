@@ -1092,71 +1092,75 @@ def test_interpolate_rotations_small_angle() -> None:
     torch.testing.assert_close(same, r2.expand(4, 3, 3), atol=1e-6, rtol=1e-6)
 
 
-def test_euler_xyz_from_quat():
-    """Test euler_xyz_from_quat function.
+@pytest.mark.parametrize("device", test_devices())
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_euler_xyz_from_quat(device: str, dtype: torch.dtype) -> None:
+    """Recover nonsingular angles and preserve the rotation at both pitch poles."""
+    offset = 1e-8 if dtype == torch.float64 else 1e-4
+    angles = torch.tensor(
+        [
+            [0.0, 1e-8, 0.0],
+            [0.0, -1e-8, 0.0],
+            [PI / 4, 0.0, 0.0],
+            [0.0, -PI / 4, 0.0],
+            [0.0, 0.0, -PI / 4],
+            [-PI / 2, 0.0, -PI / 2],
+            [-3 * PI / 4, 0.0, -3 * PI / 4],
+            [0.3, PI / 2 - offset, 1.0],
+            [-1.2, -PI / 2 + offset, 0.7],
+        ],
+        device=device,
+        dtype=dtype,
+    )
+    quats = angles.new_tensor(scipy_tf.Rotation.from_euler("xyz", angles.cpu().numpy()).as_quat())
+    recovered = torch.stack(math_utils.euler_xyz_from_quat(quats), dim=-1)
+    torch.testing.assert_close(recovered[0, 1], angles[0, 1], atol=0.0, rtol=1e-4)
+    torch.testing.assert_close(recovered[:-2], angles[:-2])
+    # Roll and yaw become ill-conditioned close to the poles but remain individually observable.
+    torch.testing.assert_close(recovered[-2:], angles[-2:], atol=1e-5 if dtype == torch.float64 else 2e-3, rtol=0.0)
 
-    This test checks the output from the :meth:`~isaaclab.utils.math_utils.euler_xyz_from_quat` function
-    against the expected output for various quaternions.
-    The test includes quaternions representing different rotations around the x, y, and z axes.
-    The test is performed for both the default output range (-π, π] and the wrapped output range [0, 2π).
-    Quaternions are in xyzw format.
-    """
-    quats = [
-        torch.Tensor([[0.0, 0.0, 0.0, 1.0]]),  # 0° around x, y, z (identity)
-        torch.Tensor(
-            [
-                [0.3826834, 0.0, 0.0, 0.9238795],  # 45° around x
-                [0.0, -0.3826834, 0.0, 0.9238795],  # -45° around y
-                [0.0, 0.0, -0.3826834, 0.9238795],  # -45° around z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-0.7071068, 0.0, 0.0, 0.7071068],  # -90° around x
-                [0.0, 0.0, -0.7071068, 0.7071068],  # -90° around z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-0.9238795, 0.0, 0.0, 0.3826834],  # -135° around x
-                [0.0, 0.0, -0.9238795, 0.3826834],  # -135° around z
-            ]
-        ),
-    ]
+    # At either pole only the combined rotation is unique. The convention assigns it to roll.
+    poles = angles.new_tensor([[-0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, 0.5], [-1.0, 0.0, 1.0, 0.0]])
+    # Constructing a quarter turn through trig functions can leave nonzero roundoff at the pole.
+    pitch = angles.new_tensor([PI / 2, -PI / 2])
+    generated = math_utils.quat_from_euler_xyz(angles[-2:, 0], pitch, angles[-2:, 2])
+    poles = torch.cat((math_utils.normalize(poles), generated))
+    quats = torch.cat((quats, poles))
+    for wrap in (False, True):
+        rpy = math_utils.euler_xyz_from_quat(3.5 * quats, wrap_to_2pi=wrap)
+        assert (rpy[2][-len(poles) :] == 0).all()
+        values = torch.stack(rpy)
+        if wrap:
+            assert ((values >= 0) & (values < 2 * PI)).all()
+        else:
+            assert ((values > -PI) & (values <= PI)).all()
+        error = math_utils.quat_error_magnitude(quats, math_utils.quat_from_euler_xyz(*rpy))
+        assert error.max() < (1e-12 if dtype == torch.float64 else 1e-6)
 
-    expected_euler_angles = [
-        torch.Tensor([[0.0, 0.0, 0.0]]),  # identity
-        torch.Tensor(
-            [
-                [torch.pi / 4, 0.0, 0.0],  # 45° about x
-                [0.0, -torch.pi / 4, 0.0],  # -45° about y
-                [0.0, 0.0, -torch.pi / 4],  # -45° about z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-torch.pi / 2, 0.0, 0.0],  # -90° about x
-                [0.0, 0.0, -torch.pi / 2],  # -90° about z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-3 * torch.pi / 4, 0.0, 0.0],  # -135° about x
-                [0.0, 0.0, -3 * torch.pi / 4],  # -135° about y
-            ]
-        ),
-    ]
 
-    # Test 1: default no-wrap range from (-π, π]
-    for quat, expected in zip(quats, expected_euler_angles):
-        output = torch.stack(math_utils.euler_xyz_from_quat(quat), dim=-1)
-        torch.testing.assert_close(output, expected)
+@pytest.mark.parametrize("device", test_devices())
+def test_euler_xyz_angular_velocity(device: str) -> None:
+    """At identity a unit angular velocity about Z must produce a unit yaw rate."""
+    quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=device)
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(quat, quat.new_tensor([[0.0, 0.0, 0.5, 0.0]]))
+        yaw = math_utils.euler_xyz_from_quat(dual)[2]
+        torch.testing.assert_close(torch.autograd.forward_ad.unpack_dual(yaw).tangent, quat.new_ones(1))
 
-    # Test 2: wrap to [0, 2π)
-    for quat, expected in zip(quats, expected_euler_angles):
-        wrapped = expected % (2 * torch.pi)
-        output = torch.stack(math_utils.euler_xyz_from_quat(quat, wrap_to_2pi=True), dim=-1)
-        torch.testing.assert_close(output, wrapped)
+
+def test_euler_xyz_near_pole_bfloat16() -> None:
+    """An observable yaw must survive even when pitch is only two bfloat16 steps from the pole."""
+    rotation = scipy_tf.Rotation.from_euler("xyz", [0.4, PI / 2 - 0.015, 1.0])
+    quat = torch.tensor(rotation.as_quat(), dtype=torch.bfloat16).reshape(1, 4)
+    angles = math_utils.euler_xyz_from_quat(quat)
+    recovered = math_utils.quat_from_euler_xyz(*(angle.float() for angle in angles))
+    error = math_utils.quat_error_magnitude(math_utils.normalize(quat.float()), recovered)
+    assert error.item() < torch.finfo(quat.dtype).eps
+
+
+def test_euler_xyz_from_integer_identity() -> None:
+    angles = math_utils.euler_xyz_from_quat(torch.tensor([[0, 0, 0, 1]]))
+    torch.testing.assert_close(torch.stack(angles), torch.zeros(3, 1))
 
 
 @pytest.mark.parametrize("device", test_devices())
