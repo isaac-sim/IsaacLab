@@ -18,11 +18,9 @@ from isaaclab_contrib.sensors.tacsl_sensor.visuotactile_sensor_cfg import GelSig
 
 
 def test_compute_penetration_depth_saturates_at_one() -> None:
-    depth = np.array([[0.0, 0.001, 0.005]])
-
-    image = compute_penetration_depth(depth, resolution=1, depth_multiplier=300.0)
-
-    np.testing.assert_allclose(image, [[0.0, 0.3, 1.0]])
+    depth = np.array([[-0.001, 0.001, 0.005]])
+    image = compute_penetration_depth(depth, resolution=2)
+    np.testing.assert_allclose(image, [[0.0, 0.0, 0.3, 0.3, 1.0, 1.0]] * 2)
 
 
 def test_gelsight_render_custom_path_missing_file():
