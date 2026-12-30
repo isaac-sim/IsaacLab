@@ -1079,157 +1079,51 @@ def test_interpolate_rotations_small_angle() -> None:
     torch.testing.assert_close(same, r2.expand(4, 3, 3), atol=1e-6, rtol=1e-6)
 
 
-def test_euler_xyz_from_quat():
-    """Test euler_xyz_from_quat function.
-
-    This test checks the output from the :meth:`~isaaclab.utils.math_utils.euler_xyz_from_quat` function
-    against the expected output for various quaternions.
-    The test includes quaternions representing different rotations around the x, y, and z axes.
-    The test is performed for both the default output range (-π, π] and the wrapped output range [0, 2π).
-    Quaternions are in xyzw format.
-    """
-    quats = [
-        torch.Tensor([[0.0, 0.0, 0.0, 1.0]]),  # 0° around x, y, z (identity)
-        torch.Tensor(
-            [
-                [0.3826834, 0.0, 0.0, 0.9238795],  # 45° around x
-                [0.0, -0.3826834, 0.0, 0.9238795],  # -45° around y
-                [0.0, 0.0, -0.3826834, 0.9238795],  # -45° around z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-0.7071068, 0.0, 0.0, 0.7071068],  # -90° around x
-                [0.0, 0.0, -0.7071068, 0.7071068],  # -90° around z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-0.9238795, 0.0, 0.0, 0.3826834],  # -135° around x
-                [0.0, 0.0, -0.9238795, 0.3826834],  # -135° around z
-            ]
-        ),
-    ]
-
-    expected_euler_angles = [
-        torch.Tensor([[0.0, 0.0, 0.0]]),  # identity
-        torch.Tensor(
-            [
-                [torch.pi / 4, 0.0, 0.0],  # 45° about x
-                [0.0, -torch.pi / 4, 0.0],  # -45° about y
-                [0.0, 0.0, -torch.pi / 4],  # -45° about z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-torch.pi / 2, 0.0, 0.0],  # -90° about x
-                [0.0, 0.0, -torch.pi / 2],  # -90° about z
-            ]
-        ),
-        torch.Tensor(
-            [
-                [-3 * torch.pi / 4, 0.0, 0.0],  # -135° about x
-                [0.0, 0.0, -3 * torch.pi / 4],  # -135° about y
-            ]
-        ),
-    ]
-
-    # Test 1: default no-wrap range from (-π, π]
-    for quat, expected in zip(quats, expected_euler_angles):
-        output = torch.stack(math_utils.euler_xyz_from_quat(quat), dim=-1)
-        torch.testing.assert_close(output, expected)
-
-    # Test 2: wrap to [0, 2π)
-    for quat, expected in zip(quats, expected_euler_angles):
-        wrapped = expected % (2 * torch.pi)
-        output = torch.stack(math_utils.euler_xyz_from_quat(quat, wrap_to_2pi=True), dim=-1)
-        torch.testing.assert_close(output, wrapped)
-
-
 @pytest.mark.parametrize("device", test_devices())
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_euler_xyz_from_quat_gimbal_lock(device: str, dtype: torch.dtype) -> None:
-    """Test euler_xyz_from_quat preserves orientation at and near gimbal lock (pitch = ±π/2)."""
-    half_sqrt2 = math.sqrt(0.5)
-    # Exact gimbal-lock quaternions in xyzw order (both pitch = +π/2 and pitch = -π/2)
-    quats = torch.tensor(
+def test_euler_xyz_from_quat(device: str, dtype: torch.dtype) -> None:
+    """Recover nonsingular angles and preserve the rotation at both pitch poles."""
+    offset = 1e-8 if dtype == torch.float64 else 1e-4
+    angles = torch.tensor(
         [
-            [-0.5, 0.5, 0.5, 0.5],  # roll=0, pitch=+π/2, yaw=+π/2
-            [-half_sqrt2, 0.0, half_sqrt2, 0.0],  # roll=0, pitch=+π/2, yaw=π
-            [0.5, -0.5, 0.5, 0.5],  # roll=0, pitch=-π/2, yaw=+π/2
-            [half_sqrt2, 0.0, half_sqrt2, 0.0],  # roll=0, pitch=-π/2, yaw=π
-            [0.0, half_sqrt2, 0.0, half_sqrt2],  # roll=0, pitch=+π/2, yaw=0
-            [0.0, -half_sqrt2, 0.0, half_sqrt2],  # roll=0, pitch=-π/2, yaw=0
+            [0.0, 1e-8, 0.0],
+            [0.0, -1e-8, 0.0],
+            [PI / 4, 0.0, 0.0],
+            [0.0, -PI / 4, 0.0],
+            [0.0, 0.0, -PI / 4],
+            [-PI / 2, 0.0, -PI / 2],
+            [-3 * PI / 4, 0.0, -3 * PI / 4],
+            [0.3, PI / 2 - offset, 1.0],
+            [-1.2, -PI / 2 + offset, 0.7],
         ],
         device=device,
         dtype=dtype,
     )
-    near_eulers = torch.tensor(
-        [
-            [0.4, math.pi / 2 - 1e-6, -0.9],
-            [-1.2, math.pi / 2 - 1e-4, 0.7],
-            [0.8, -math.pi / 2 + 1e-6, 1.3],
-            [-2.5, -math.pi / 2 + 1e-4, -0.6],
-        ],
-        device=device,
-        dtype=dtype,
-    )
-    near_quats = math_utils.quat_from_euler_xyz(near_eulers[:, 0], near_eulers[:, 1], near_eulers[:, 2])
-    all_quats = torch.cat([quats, near_quats], dim=0)
+    quats = angles.new_tensor(scipy_tf.Rotation.from_euler("xyz", angles.cpu().numpy()).as_quat())
+    recovered = torch.stack(math_utils.euler_xyz_from_quat(quats), dim=-1)
+    torch.testing.assert_close(recovered[0, 1], angles[0, 1], atol=0.0, rtol=1e-4)
+    torch.testing.assert_close(recovered[:-2], angles[:-2])
+    # Roll and yaw become ill-conditioned close to the poles but remain individually observable.
+    torch.testing.assert_close(recovered[-2:], angles[-2:], atol=1e-5 if dtype == torch.float64 else 2e-3, rtol=0.0)
 
-    roll, pitch, yaw = math_utils.euler_xyz_from_quat(all_quats)
-    assert torch.isfinite(roll).all() and torch.isfinite(pitch).all() and torch.isfinite(yaw).all()
-    assert ((roll > -math.pi) & (roll <= math.pi)).all()
-    assert ((yaw > -math.pi) & (yaw <= math.pi)).all()
+    # At either pole only the combined rotation is unique. The convention assigns it to roll.
+    poles = angles.new_tensor([[-0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, 0.5], [-1.0, 0.0, 1.0, 0.0]])
+    quats = torch.cat((quats, math_utils.normalize(poles)))
+    for wrap in (False, True):
+        rpy = math_utils.euler_xyz_from_quat(3.5 * quats, wrap_to_2pi=wrap)
+        assert (rpy[2][-len(poles) :] == 0).all()
+        values = torch.stack(rpy)
+        if wrap:
+            assert ((values >= 0) & (values < 2 * PI)).all()
+        else:
+            assert ((values > -PI) & (values <= PI)).all()
+        error = math_utils.quat_error_magnitude(quats, math_utils.quat_from_euler_xyz(*rpy))
+        assert error.max() < (1e-12 if dtype == torch.float64 else 1e-6)
 
-    # Reconstructed quaternions must match original orientations (up to q / -q sign)
-    reconstructed = math_utils.quat_from_euler_xyz(roll, pitch, yaw)
-    dots = torch.clamp(torch.abs((all_quats * reconstructed).sum(dim=-1)), 0.0, 1.0)
-    geodesic_err = 2.0 * torch.acos(dots)
-    tol = 1e-3 if dtype == torch.float32 else 1e-6
-    assert (geodesic_err < tol).all(), f"Max geodesic error {geodesic_err.max().item()} rad exceeded {tol}"
 
-    # Verify scale invariance at gimbal lock
-    r_s, p_s, y_s = math_utils.euler_xyz_from_quat(quats * 3.5)
-    torch.testing.assert_close(r_s, roll[: len(quats)])
-    torch.testing.assert_close(p_s, pitch[: len(quats)])
-    torch.testing.assert_close(y_s, yaw[: len(quats)])
-
-    # Verify wrap_to_2pi keeps orientation intact and maps into [0, 2π)
-    r_w, p_w, y_w = math_utils.euler_xyz_from_quat(quats, wrap_to_2pi=True)
-    reconstructed_w = math_utils.quat_from_euler_xyz(r_w, p_w, y_w)
-    dots_w = torch.clamp(torch.abs((quats * reconstructed_w).sum(dim=-1)), 0.0, 1.0)
-    assert (2.0 * torch.acos(dots_w) < tol).all()
-    assert ((r_w >= 0.0) & (r_w < 2 * math.pi)).all()
-    assert ((p_w >= 0.0) & (p_w < 2 * math.pi)).all()
-    assert ((y_w >= 0.0) & (y_w < 2 * math.pi)).all()
-
-    # Preserve tiny pitch precision near identity without w ± y cancellation
-    q_tiny = torch.tensor([[0.0, 5e-9, 0.0, 1.0]], device=device, dtype=dtype)
-    _, p_tiny, _ = math_utils.euler_xyz_from_quat(q_tiny)
-    torch.testing.assert_close(p_tiny, torch.tensor([1e-8], device=device, dtype=dtype), rtol=1e-4, atol=0.0)
-
-    # Preserve nonsingular float64 angles close to π/2 (avoid over-eager float32 threshold)
-    if dtype == torch.float64:
-        q_f64_near = math_utils.quat_from_euler_xyz(
-            torch.tensor([0.3], device=device, dtype=dtype),
-            torch.tensor([math.pi / 2 - 1e-8], device=device, dtype=dtype),
-            torch.tensor([1.0], device=device, dtype=dtype),
-        )
-        r_f64, p_f64, y_f64 = math_utils.euler_xyz_from_quat(q_f64_near)
-        torch.testing.assert_close(r_f64, torch.tensor([0.3], device=device, dtype=dtype), atol=1e-5, rtol=0.0)
-        torch.testing.assert_close(
-            p_f64, torch.tensor([math.pi / 2 - 1e-8], device=device, dtype=dtype), atol=1e-12, rtol=0.0
-        )
-        torch.testing.assert_close(y_f64, torch.tensor([1.0], device=device, dtype=dtype), atol=1e-5, rtol=0.0)
-
-    # Preserve integer quaternion input compatibility
-    q_int = torch.tensor([[0, 0, 0, 1]], device=device, dtype=torch.int64)
-    r_i, p_i, y_i = math_utils.euler_xyz_from_quat(q_int)
-    assert r_i.is_floating_point() and p_i.is_floating_point() and y_i.is_floating_point()
-    torch.testing.assert_close(r_i, torch.zeros_like(r_i))
-    torch.testing.assert_close(p_i, torch.zeros_like(p_i))
-    torch.testing.assert_close(y_i, torch.zeros_like(y_i))
+def test_euler_xyz_from_integer_identity() -> None:
+    angles = math_utils.euler_xyz_from_quat(torch.tensor([[0, 0, 0, 1]]))
+    torch.testing.assert_close(torch.stack(angles), torch.zeros(3, 1))
 
 
 @pytest.mark.parametrize("device", test_devices())

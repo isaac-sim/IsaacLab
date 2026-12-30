@@ -434,9 +434,9 @@ def euler_xyz_from_quat(
     """Convert rotations given as quaternions to Euler angles in radians.
 
     Note:
-        The euler angles are assumed in XYZ extrinsic convention.
-        At gimbal lock (pitch = ±π/2), yaw is set to 0 and the remaining
-        rotational degree of freedom is assigned to roll.
+        The Euler angles use the XYZ extrinsic convention.
+        At gimbal lock (pitch = ±π/2), yaw is zero and roll carries the remaining rotation.
+        Nonzero scalar multiples of a quaternion represent the same orientation.
 
     Args:
         quat: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
@@ -452,38 +452,31 @@ def euler_xyz_from_quat(
         general and computationally efficient method", PLOS ONE, 2022.
     """
     if not quat.is_floating_point():
-        quat = quat + 0.0
-    q_x, q_y, q_z, q_w = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+        quat = quat.float()
+    x, y, z, w = quat.unbind(-1)
 
-    # Half-angle quaternion formulation (scale-invariant and gimbal-lock safe)
-    a = q_w + q_y
-    b = q_x - q_z
-    c = q_w - q_y
-    d = q_x + q_z
+    # (a, b) and (c, d) encode half the difference and sum of roll and yaw.
+    # Combine them before atan2 to recover both angles without wrapping their sums.
+    a, b, c, d = w + y, x - z, w - y, x + z
+    ad, bc, ac, bd = a * d, b * c, a * c, b * d
+    sin_roll, cos_roll = ad + bc, ac - bd
+    cos_pitch = torch.hypot(sin_roll, cos_roll)
+    pitch = torch.atan2(2.0 * (w * y - x * z), cos_pitch)
 
-    norm_pos = torch.hypot(a, b)
-    norm_neg = torch.hypot(c, d)
-    # 2*(q_w*q_y - q_z*q_x) = ||q||^2 * sin(pitch) preserves tiny pitches near 0,
-    # while norm_pos * norm_neg = ||q||^2 * cos(pitch) avoids 1 - sin^2 cancellation near ±π/2.
-    pitch = torch.atan2(2.0 * (q_w * q_y - q_z * q_x), norm_pos * norm_neg)
+    # At either pole the surviving rotation is twice the phase of (w, x).
+    locked = cos_pitch == 0.0
+    sin_roll = torch.where(locked, 2.0 * x * w, sin_roll)
+    cos_roll = torch.where(locked, w * w - x * x, cos_roll)
+    roll = torch.atan2(sin_roll, cos_roll)
+    yaw = torch.where(locked, 0.0, torch.atan2(ad - bc, ac + bd))
 
-    half_diff = torch.atan2(b, a)  # (roll - yaw) / 2
-    half_sum = torch.atan2(d, c)  # (roll + yaw) / 2
-
-    eps_scale = 1.0e-12 if q_w.dtype == torch.float64 else 1.0e-6
-    eps = eps_scale * torch.hypot(norm_pos, norm_neg)
-    gimbal_pos = norm_neg <= eps
-    gimbal_neg = norm_pos <= eps
-    roll = torch.where(gimbal_pos, 2.0 * half_diff, torch.where(gimbal_neg, 2.0 * half_sum, half_sum + half_diff))
-    yaw = torch.where(gimbal_pos | gimbal_neg, 0.0, half_sum - half_diff)
-
-    two_pi = 2.0 * torch.pi
     if wrap_to_2pi:
-        return roll % two_pi, pitch % two_pi, yaw % two_pi
-
-    # Wrap to (-π, π] to match the documented default output range
-    roll = torch.where(roll > torch.pi, roll - two_pi, torch.where(roll <= -torch.pi, roll + two_pi, roll))
-    yaw = torch.where(yaw > torch.pi, yaw - two_pi, torch.where(yaw <= -torch.pi, yaw + two_pi, yaw))
+        # A tiny negative angle can round to exactly 2π after taking the remainder.
+        angles = torch.stack((roll, pitch, yaw)) % (2 * torch.pi)
+        angles.masked_fill_(angles == 2 * torch.pi, 0.0)
+        return angles[0], angles[1], angles[2]
+    roll = torch.where(roll == -torch.pi, torch.pi, roll)
+    yaw = torch.where(yaw == -torch.pi, torch.pi, yaw)
     return roll, pitch, yaw
 
 
