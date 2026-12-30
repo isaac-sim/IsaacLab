@@ -290,12 +290,12 @@ def test_abnormal_termination_report_quotes_bounded_renderer_log(
 
     def _capture(cmd, timeout, env, *, startup_deadline, report_file, options):
         # Render verbosely, then die without writing a report.
-        directories = [arg.split("TMPDIR=")[1] for arg in cmd if "TMPDIR=" in arg] or [env["TMPDIR"]]
-        assert len(set(directories)) == workers
-        for directory in directories:
-            (Path(directory) / "ovrtx_renderer.log").write_text(
-                "head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8"
-            )
+        assert env.get("TMPDIR") == os.getenv("TMPDIR")
+        key = orchestrator.ovrtx_log.LOG_FILE_ENV_VAR
+        paths = [arg.split("=", 1)[1] for arg in cmd if f"env:{key}=" in arg] or [env[key]]
+        assert len({Path(path).parent for path in paths}) == workers
+        for path in paths:
+            Path(path).write_text("head-line\n" + "filler-line\n" * filler_lines + "tail-line\n", encoding="utf-8")
         report_paths.append(Path(report_file))
         return returncode, b"", b"", kill_reason, 12.0, ""
 
@@ -340,7 +340,7 @@ def test_abnormal_termination_saves_the_renderer_log_of_the_blamed_test(
     alpha, beta = f"{test_file}::test_alpha", f"{test_file}::test_beta"
 
     def _capture(_cmd, _timeout, env, *, report_file: str, **_kwargs):
-        (Path(env["TMPDIR"]) / "ovrtx_renderer.log").write_text("alpha-line\nbeta-line\n", encoding="utf-8")
+        Path(env[orchestrator.ovrtx_log.LOG_FILE_ENV_VAR]).write_text("alpha-line\nbeta-line\n", encoding="utf-8")
         journal_file = env[orchestrator.JOURNAL_ENV_VAR]
         _append_journal(journal_file, [{"event": "collected", "node_ids": [alpha, beta]}])
         _append_journal(journal_file, _journaled_test(alpha, "passed"))

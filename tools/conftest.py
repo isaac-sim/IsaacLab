@@ -836,7 +836,7 @@ def run_individual_tests(test_files, workspace_root, ci_marker, test_node_ids_by
         logger.info(f"Running test files {max_slots} slots at a time; each file's output is printed when it ends")
 
     def run(job: TestFileJob, context: JobContext) -> _FileResult:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             result = _run_test_file(
                 job,
                 context,
@@ -873,7 +873,7 @@ def _run_test_file(
     global_k_expr: str | None,
     echo: bool,
 ) -> _FileResult:
-    """Run one test file in its own process and temporary directory."""
+    """Run one test file in its own process with private diagnostics."""
     test_file = job.path
     logger.info(f"\n\n🚀 Running {test_file} independently...\n")
     file_name = os.path.basename(test_file)
@@ -893,8 +893,9 @@ def _run_test_file(
         on_started=context.mark_started,
         progress_timeout=test_settings.PER_TEST_PROGRESS_TIMEOUTS.get(file_name, 0),
     )
-    log_name = os.path.basename(ovrtx_log.LOG_PATH)
-    log_paths = {file_name: os.path.join(temp_dir, log_name)}
+    # Keep the asset mirror shared. Only renderer logs and crash dumps need private directories.
+    log_path = os.path.join(temp_dir, ovrtx_log.LOG_NAME)
+    log_paths = {file_name: log_path}
     # Use the full path because GPU shards share the reports directory and may run same-named files.
     # The subprocess can change directory, so every artifact it reopens needs an absolute path.
     report_slug = str(test_file).replace("/", "__").replace("\\", "__").replace(":", "")
@@ -906,7 +907,7 @@ def _run_test_file(
     env = {
         **os.environ,
         "PYTHONFAULTHANDLER": "1",
-        "TMPDIR": temp_dir,
+        ovrtx_log.LOG_FILE_ENV_VAR: log_path,
         JOURNAL_ENV_VAR: journal_file,
         hang_dump.DUMP_PATH_ENV_VAR: hang_dump_file,
         CAPTURED_OUTPUT_ENV_VAR: captured_output_file,
@@ -937,9 +938,9 @@ def _run_test_file(
         cmd += ["--dist", "load", "--maxschedchunk=1"]
         log_paths = {}
         for i in range(job.workers):
-            directory = tempfile.mkdtemp(dir=temp_dir)
-            log_paths[f"{file_name}-gw{i}"] = os.path.join(directory, log_name)
-            cmd += ["--tx", f"popen//env:TMPDIR={directory}"]
+            path = os.path.join(tempfile.mkdtemp(dir=temp_dir), ovrtx_log.LOG_NAME)
+            log_paths[f"{file_name}-gw{i}"] = path
+            cmd += ["--tx", f"popen//env:{ovrtx_log.LOG_FILE_ENV_VAR}={path}"]
     if global_k_expr is not None:
         cmd += ["-k", global_k_expr]
     cmd += pytest_targets

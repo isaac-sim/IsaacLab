@@ -28,18 +28,13 @@ _INNER_CONFTEST = (
 
 _FAKE_RENDERER = '''\
 import os
-import tempfile
 
 _HANDLE = []
-LOG_PATH = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+LOG_PATH = os.environ["ISAACLAB_OVRTX_LOG_FILE"]
 
 
 def _log():
-    """Open the log once and keep the handle, as OVRTX does with keep_system_alive=True.
-
-    Resolving the path the way ``OVRTXRendererCfg.log_file_path`` defaults to it is what makes this a
-    stand-in for the renderer; the session under test redirects the temp directory.
-    """
+    """Keep the handle open across tests as OVRTX does."""
     if not _HANDLE:
         _HANDLE.append(open(LOG_PATH, "wb", buffering=0))
     return _HANDLE[0]
@@ -66,19 +61,11 @@ def _load_collector_module():
     return collector
 
 
-def _inner_log_path(tmp_path: Path) -> Path:
-    """Return the log the nested session writes, i.e. the renderer default under its temp directory."""
-    return tmp_path / "ovrtx_renderer.log"
-
-
 def _run_inner_pytest(tmp_path: Path, renderer: str, tests: str, save_dir: Path | None = None) -> bytes:
     """Run ``tests`` in a nested pytest session and return its raw output.
 
-    The session's temp directory is redirected to ``tmp_path`` so its renderer log is this test's own file
-    rather than the one a real run on this machine uses.
-
     Args:
-        tmp_path: Directory the nested session is written to, run from, and given as its temp directory.
+        tmp_path: Directory the nested session is written to and run from.
         renderer: Source of the fake renderer module prepended to the test module.
         tests: Source of the tests themselves.
         save_dir: Directory the session saves each test's log to, as CI asks it to. ``None`` leaves the
@@ -92,13 +79,14 @@ def _run_inner_pytest(tmp_path: Path, renderer: str, tests: str, save_dir: Path 
 
     env = dict(os.environ)
     env.pop("PYTEST_ADDOPTS", None)
-    env["TMPDIR"] = str(tmp_path)
+    collector = _load_collector_module()
+    env[collector.LOG_FILE_ENV_VAR] = str(tmp_path / "ovrtx_renderer.log")
     env["PYTHONPATH"] = os.pathsep.join([str(_REPO_ROOT), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
     # Dropped rather than left alone: under CI this test process already has it set, and the nested
     # session would otherwise inherit that directory and save into the real job artifact.
-    env.pop(_load_collector_module().LOG_DIR_ENV_VAR, None)
+    env.pop(collector.LOG_DIR_ENV_VAR, None)
     if save_dir is not None:
-        env[_load_collector_module().LOG_DIR_ENV_VAR] = str(save_dir)
+        env[collector.LOG_DIR_ENV_VAR] = str(save_dir)
 
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "test_inner.py"],
@@ -178,7 +166,7 @@ def test_saved_log_is_written_per_test_when_a_directory_is_named(tmp_path: Path)
     previous owner's bytes; otherwise offsets would be measured against them.
     """
     save_dir = tmp_path / "ovrtx-logs"
-    _inner_log_path(tmp_path).write_bytes(b"[omni.rtx] stale-line\n" * 10)
+    (tmp_path / "ovrtx_renderer.log").write_bytes(b"[omni.rtx] stale-line\n" * 10)
 
     output = _run_inner_pytest(
         tmp_path,

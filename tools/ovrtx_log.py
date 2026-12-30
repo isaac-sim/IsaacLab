@@ -38,7 +38,9 @@ import tempfile
 
 import pytest
 
-LOG_PATH = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
+LOG_NAME = "ovrtx_renderer.log"
+LOG_FILE_ENV_VAR = "ISAACLAB_OVRTX_LOG_FILE"
+LOG_PATH = os.getenv(LOG_FILE_ENV_VAR, os.path.join(tempfile.gettempdir(), LOG_NAME))
 """Where the renderer logs.
 
 Mirrors the default of :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.log_file_path`, spelled out here so
@@ -158,7 +160,7 @@ def save_output(log_path, directory, label, start=0):
         source.seek(start)
         shutil.copyfileobj(source, saved)
 
-    # TMPDIR also holds pytest capture, asset locks and arbitrary test files.
+    # Only include renderer dumps alongside the log.
     for entry in os.scandir(os.path.dirname(log_path)):
         with contextlib.suppress(OSError):
             if entry.name.endswith((".dmp", ".dump", ".nv-gpudmp")) and entry.is_file(follow_symlinks=False):
