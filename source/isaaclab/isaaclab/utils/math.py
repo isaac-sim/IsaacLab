@@ -436,10 +436,11 @@ def euler_xyz_from_quat(
     Note:
         The Euler angles use the XYZ extrinsic convention.
         At gimbal lock (pitch = ±π/2), yaw is zero and roll carries the remaining rotation.
-        Nonzero scalar multiples of a quaternion represent the same orientation.
+        This convention also applies within a few rounding steps of the pole.
+        Euler angles are not differentiable at the poles.
 
     Args:
-        quat: The quaternion orientation in (x, y, z, w). Shape is (N, 4).
+        quat: Unit quaternion in (x, y, z, w) order. Shape is (N, 4).
         wrap_to_2pi (bool): Whether to wrap output Euler angles into [0, 2π). If
             False, angles are returned in the default range (−π, π]. Defaults to
             False.
@@ -463,8 +464,14 @@ def euler_xyz_from_quat(
     cos_pitch = torch.hypot(sin_roll, cos_roll)
     pitch = torch.atan2(2.0 * (w * y - x * z), cos_pitch)
 
+    # Allow two ulps at ±π/2 for roundoff when constructing a quaternion at the pole.
+    # TorchScript does not support torch.finfo.
+    if quat.dtype == torch.float16 or quat.dtype == torch.bfloat16:
+        ulp = 2.0**-10 if quat.dtype == torch.float16 else 2.0**-7
+    else:
+        ulp = 2.0**-52 if quat.dtype == torch.float64 else 2.0**-23
+    locked = pitch.abs() >= torch.pi / 2 - 2.0 * ulp
     # At either pole the surviving rotation is twice the phase of (w, x).
-    locked = cos_pitch == 0.0
     sin_roll = torch.where(locked, 2.0 * x * w, sin_roll)
     cos_roll = torch.where(locked, w * w - x * x, cos_roll)
     roll = torch.atan2(sin_roll, cos_roll)

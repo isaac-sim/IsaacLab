@@ -1108,7 +1108,11 @@ def test_euler_xyz_from_quat(device: str, dtype: torch.dtype) -> None:
 
     # At either pole only the combined rotation is unique. The convention assigns it to roll.
     poles = angles.new_tensor([[-0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, 0.5], [-1.0, 0.0, 1.0, 0.0]])
-    quats = torch.cat((quats, math_utils.normalize(poles)))
+    # Constructing a quarter turn through trig functions can leave nonzero roundoff at the pole.
+    pitch = angles.new_tensor([PI / 2, -PI / 2])
+    generated = math_utils.quat_from_euler_xyz(angles[-2:, 0], pitch, angles[-2:, 2])
+    poles = torch.cat((math_utils.normalize(poles), generated))
+    quats = torch.cat((quats, poles))
     for wrap in (False, True):
         rpy = math_utils.euler_xyz_from_quat(3.5 * quats, wrap_to_2pi=wrap)
         assert (rpy[2][-len(poles) :] == 0).all()
