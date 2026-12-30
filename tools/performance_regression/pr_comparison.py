@@ -125,6 +125,32 @@ class GitHubClient:
     def artifacts(self, run_id: int) -> list[dict]:
         return self.paginate(f"/repos/{self.repository}/actions/runs/{run_id}/artifacts", "artifacts")
 
+    def baselines(self, pr: dict, commit: str) -> tuple[dict, list[dict]]:
+        """Look up one exact name per attempt, independent of the number of pushes to this PR."""
+        run = self.run_attempt(int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]))
+        workflow_id = run.get("workflow_id")
+        if not isinstance(workflow_id, int) or workflow_id <= 0:
+            raise EvidenceError("identity_mismatch", "The producing workflow identity is unavailable.")
+        runs = self.paginate(
+            f"/repos/{self.repository}/actions/workflows/{workflow_id}/runs",
+            "workflow_runs",
+            event="pull_request",
+            branch=pr["head"]["ref"],
+        )
+        run_ids = {item["id"] for item in runs}
+        attempts = max((item["run_attempt"] for item in runs), default=1)
+        candidates = [
+            artifact
+            for attempt in range(1, attempts + 1)
+            for artifact in self.paginate(
+                f"/repos/{self.repository}/actions/artifacts",
+                "artifacts",
+                name=baseline_name(pr["number"], commit, attempt),
+            )
+            if not artifact["expired"] and artifact["workflow_run"]["id"] in run_ids
+        ]
+        return run, sorted(candidates, key=lambda item: (item.get("created_at", ""), item["id"]), reverse=True)
+
     def download(self, artifact: dict) -> bytes:
         if artifact.get("expired"):
             raise EvidenceError("expired", "Selected GitHub artifact has expired", {"artifact_id": artifact.get("id")})
@@ -506,8 +532,6 @@ def _initial_selection(event: dict, base_commit: str) -> dict:
 def restore_baseline(args: argparse.Namespace, event: dict, measurement_manifest: dict | None) -> dict:
     """Select a complete verified measurement for this PR/base, or request a fresh one."""
     client = GitHubClient(os.environ["GITHUB_REPOSITORY"])
-    run_id = int(os.environ["GITHUB_RUN_ID"])
-    run_attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     pr = event["pull_request"]
     pr_number, base_commit = pr["number"], _resolved_base()
     prepare_manifest(args.checkout_root, expected_commit=base_commit, measurement_manifest=measurement_manifest)
@@ -516,32 +540,15 @@ def restore_baseline(args: argparse.Namespace, event: dict, measurement_manifest
     # Save the fresh-run request in case the lookup is interrupted.
     _write(args.selection, selection)
     protocol = _benchmark_protocol(args.legs, measurement_manifest)
-    prefix = f"performance-pr-baseline-{pr_number}-{base_commit}-"
     try:
+        run, candidates = client.baselines(pr, base_commit)
+        if not candidates:
+            return selection
         runner_gpu_devices = _runner_gpu_devices(args.image)
-        workflow_id = client.run_attempt(run_id, run_attempt).get("workflow_id")
-        if not isinstance(workflow_id, int) or workflow_id <= 0:
-            raise EvidenceError("identity_mismatch", "The producing workflow identity is unavailable.")
-        runs = client.paginate(
-            f"/repos/{client.repository}/actions/workflows/{workflow_id}/runs",
-            "workflow_runs",
-            event="pull_request",
-            branch=pr["head"]["ref"],
-        )
-        artifacts = []
-        for run in runs:
-            try:
-                artifacts.extend(
-                    artifact for artifact in client.artifacts(run["id"]) if artifact.get("name", "").startswith(prefix)
-                )
-            except EvidenceError as exc:
-                selection["issues"].append(f"Run {run['id']} artifacts were unavailable: {exc}")
-        for artifact in sorted(artifacts, key=lambda item: (item.get("created_at", ""), item["id"]), reverse=True):
-            if artifact.get("expired"):
-                continue
+        for artifact in candidates:
             try:
                 evidence = _read_baseline(client, artifact, pr_number, base_commit)
-                if evidence.identity.get("workflow_id") != workflow_id:
+                if evidence.identity.get("workflow_id") != run["workflow_id"]:
                     raise EvidenceError("identity_mismatch", "Baseline belongs to another workflow.")
                 if evidence.context["execution"].get("benchmark_protocol") != protocol:
                     raise EvidenceError(
@@ -567,7 +574,7 @@ def restore_baseline(args: argparse.Namespace, event: dict, measurement_manifest
                 )
                 if not complete:
                     raise EvidenceError("unverified_baseline", "Baseline is incomplete or its source proof is invalid.")
-                if evidence.identity["run_id"] == run_id and evidence.identity["run_attempt"] >= run_attempt:
+                if evidence.identity["run_id"] == run["id"] and evidence.identity["run_attempt"] >= run["run_attempt"]:
                     continue
                 if any(
                     _hardware(item["bundle"])["gpu_devices"] != runner_gpu_devices
@@ -772,6 +779,15 @@ def _execute(args: argparse.Namespace, event: dict) -> None:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"base_commit={base_commit}\n")
         print(f"Resolved tested PR merge {commit} first parent: {base_commit}")
+        if args.plan and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
+            client = GitHubClient(os.environ["GITHUB_REPOSITORY"])
+            try:
+                _, candidates = client.baselines(event["pull_request"], base_commit)
+            except EvidenceError as exc:
+                print(f"Baseline lookup unavailable. Leave selection to the benchmark job: {exc}")
+                return
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write(f"parallel_base={str(not candidates).lower()}\n")
     elif args.command == "bind":
         bind_baseline(args, event)
     else:
@@ -1294,6 +1310,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("resolve", "restore", "capture", "bind"):
         command = commands.add_parser(name)
         command.add_argument("--output-dir", type=Path, required=name != "resolve")
+        if name == "resolve":
+            command.add_argument("--plan", action="store_true")
         if name != "bind":
             command.add_argument("--checkout-root", type=Path, required=True)
         if name in ("restore", "bind"):
@@ -1483,6 +1501,8 @@ if "pytest" in sys.modules:
 
         def paginate(self, path, key, **params):
             self.queries.append((path, key, params))
+            if key == "artifacts":
+                return [a for a in self.items.values() if a["name"] == params["name"]]
             return list({run["id"]: run for run in self.runs.values()}.values())
 
     def command_args(command, **options):
@@ -2343,18 +2363,10 @@ if "pytest" in sys.modules:
         monkeypatch.setenv("PERF_BASE_COMMIT", "")
         assert pair.invoke("restore") == 1 and not pair.selection.exists() and not pair.client.queries
         monkeypatch.setenv("PERF_BASE_COMMIT", pair.base)
-        baseline, _ = publish_pair(pair)
-        pair.client.add_run(9)
-        artifacts = pair.client.artifacts
-
-        def unavailable(run):
-            if run == 9:
-                raise EvidenceError("inaccessible", "HTTP 404")
-            return artifacts(run)
-
-        monkeypatch.setattr(pair.client, "artifacts", unavailable)
-        selection = restore(pair)
-        assert selection["baseline_origin"]["artifact_id"] == baseline["id"] and "Run 9" in str(selection["issues"])
+        publish_pair(pair)
+        with patch.object(pair.client, "paginate", side_effect=EvidenceError("incomplete_history", "incomplete")):
+            selection = restore(pair)
+            assert not selection["baseline_reused"] and "incomplete" in str(selection["issues"])
         monkeypatch.setattr(pair.client, "run_attempt", Mock(side_effect=TimeoutError("lookup interrupted")))
         assert pair.invoke("restore") == 1
         saved = json.loads(pair.selection.read_text())
@@ -2547,9 +2559,18 @@ if "pytest" in sys.modules:
         assert report()["selection"]["reason_code"] == "identity_mismatch"
 
     def test_workflow_and_baseline_attempt_lifecycle(pair, monkeypatch):
+        pair.checkout(pair.merge)
+        for run_id in range(30, 80):
+            pair.client.add_run(run_id)
+        assert pair.invoke("resolve", plan=True) == 0
+        assert "parallel_base=true" in (pair.tmp / "github-output").read_text()
+        assert [key for _, key, _ in pair.client.queries] == ["workflow_runs", "artifacts"]
         pair.client.runs[20, 1]["workflow_id"] = 812345
         pair.client.runs[10, 1]["workflow_id"] = 812345
         old = pair.client.publish(10, baseline_name(42, pair.base), artifact_files(pair))
+        assert pair.invoke("resolve", plan=True) == 0
+        assert "parallel_base=false" in (pair.tmp / "github-output").read_text()
+        pair.checkout(pair.base)
         pair.client.add_run(11)
         obsolete = pair.client.publish(11, baseline_name(42, pair.base), artifact_files(pair, run_id=11))
         selected = restore(pair)

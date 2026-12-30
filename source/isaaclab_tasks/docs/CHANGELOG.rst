@@ -3,6 +3,21 @@ Changelog
 
 .. towncrier release notes start
 
+42.0.0 (2026-12-29)
+~~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+* Deprecated ``visualizer=none``. Omit the visualizer selector to run headlessly.
+
+Fixed
+^^^^^
+
+* Accelerated :func:`~isaaclab_tasks.utils.hydra.resolve_task_runs` by loading the task once and
+  materializing the active branches once per distinct selection for configs without interpolations.
+
+
 41.0.0 (2026-12-24)
 ~~~~~~~~~~~~~~~~~~~
 

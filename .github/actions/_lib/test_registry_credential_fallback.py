@@ -299,6 +299,8 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
     """Exercise the real cache/push shells with state left by an older base-side action."""
     action = yaml.safe_load((_LIB_DIR.parent / "ecr-build-push-pull/action.yml").read_text())
     steps = {step["name"]: step for step in action["runs"]["steps"]}
+    assert not (_LIB_DIR.parent / "docker-build/action.yml").exists()
+    assert sum("docker buildx build " in step.get("run", "") for step in steps.values()) == 1
     bin_dir = tmp_path / "bin"
     trace = tmp_path / "docker-calls.log"
     _write_stub_docker(
@@ -338,7 +340,7 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
                     for line in path.read_text().splitlines():
                         key, value = line.split("=", 1)
                         destination[prefix + key] = value
-            push = steps["Push deps tag"]
+            push = steps["Publish commit and dependency tags"]
             context = {**values, **{f"env.{key}": value for key, value in env.items()}}
             condition = re.sub(
                 r"\b(?:env|steps)\.[\w.-]+",
@@ -352,10 +354,24 @@ def test_dependency_cache(tmp_path: Path, subtests) -> None:
             commands = trace.read_text().splitlines() if trace.exists() else []
             publications = [line for line in commands if line.startswith(("tag ", "push "))]
             assert publications == (
-                ["tag local:PR registry.example/lab:deps-PR", "push registry.example/lab:deps-PR"]
+                [
+                    "tag local:PR registry.example/lab:PR",
+                    "push registry.example/lab:PR",
+                    "tag local:PR registry.example/lab:deps-PR",
+                    "push registry.example/lab:deps-PR",
+                ]
                 if cache == "miss"
                 else []
             )
+            config = cache_path / "config"
+            config.mkdir()
+            env["DOCKER_CONFIG"] = str(config)
+            env.pop("SETUP_DOCKER_CONFIG_OWNED", None)
+            run(steps["Cleanup docker config"]["run"])
+            assert config.is_dir()
+            env["SETUP_DOCKER_CONFIG_OWNED"] = str(config)
+            run(steps["Cleanup docker config"]["run"])
+            assert not config.exists()
 
 
 _PYPROJECT = '[project]\nname = "isaaclab"\nversion = "1.0.0"\ndependencies = ["torch==2.10.0"]\n'
