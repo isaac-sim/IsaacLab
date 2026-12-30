@@ -364,7 +364,7 @@ edit the script's ``cameras=[SceneCameraCfg(...)]`` selection to show a differen
 
 The Newton window opens on this camera, listed in **Camera** as
 **right_camera (RGB + depth sensor)**. The fields below it select the
-**Channel** (shown when the sensor has more than one output) and the number of **Tiled Envs**;
+**Channel** (greyed out when the sensor has a single output) and the number of **Tiled Envs**;
 with one tile, **Environment** selects which environment's feed is shown.
 
 

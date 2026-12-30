@@ -1718,13 +1718,20 @@ class NewtonVisualizerBase(BaseVisualizer):
         if index < 0:
             options.append(("Custom", current))
             index = len(options) - 1
-        if len(options) > 1:  # A sensor with a single output has nothing to choose.
-            changed, chosen = imgui.combo("Channel", index, [label for label, _ in options])
-            hover_tooltip(
-                imgui, "Which output of the sensor is shown: its color image, depth, normals, or segmentation"
-            )
-            if changed:
-                self.set_sensor_channels(view, options[chosen][1])
+        single = len(options) == 1  # Still shown, so the output on screen is named.
+        if single:
+            imgui.begin_disabled()
+        changed, chosen = imgui.combo("Channel", index, [label for label, _ in options])
+        if single:
+            imgui.end_disabled()
+        hover_tooltip(
+            imgui,
+            "The only output this sensor provides"
+            if single
+            else "Which output of the sensor is shown: its color image, depth, normals, or segmentation",
+        )
+        if changed:
+            self.set_sensor_channels(view, options[chosen][1])
         if "depth" in view.cfg.channels:
             near, far = view.cfg.depth_range
             changed, (new_near, new_far) = imgui.input_float2("Depth Range (m)", [near, far])
