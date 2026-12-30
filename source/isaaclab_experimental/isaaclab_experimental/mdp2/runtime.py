@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import itertools
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from typing import Any, Literal
 
 import torch
@@ -196,7 +196,8 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, 
 
     On the same scene, the host objects that the Python hooks of the uses that both have keep in their cache carry
     over too, and the init hooks of the uses that the previous MDP did not have, or whose hooks, params, bound fields,
-    or worlds changed, run, as at startup. With ``new_scene``, neither happens: the new MDP ran its own startup.
+    or worlds changed, run, as at startup. With ``new_scene``, neither happens: the new MDP ran its own startup, and
+    keeps the state that its init hooks filled differently, such as the default mass of a body that the scene changed.
     """
     for key, array in state.arrays.items():
         carried = (
@@ -211,6 +212,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, 
             and old is not None
             and old.torch.shape == array.torch.shape
             and old.torch.dtype == array.torch.dtype
+            and not (new_scene and _filled_differently(previous_state, state, key))
         ):
             array.torch.copy_(old.torch)
 
@@ -225,6 +227,7 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, 
 
     if new_scene:
         return
+    state.filled.update({key: value for key, value in previous_state.filled.items() if key in state.arrays})
 
     # A use of several world configs has an op per params, bindings, and worlds: one that the previous MDP had, with
     # the same hooks, keeps its state, with the host objects of its Python hooks, such as what its init hook built.
@@ -239,6 +242,14 @@ def migrate(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState, 
                 call_init(mdp, op, state, op.init)
         elif op.name in state.caches:
             state.caches[op.name].update(previous_state.caches.get(name, {}))
+
+
+def _filled_differently(previous: MDPState, state: MDPState, key: Hashable) -> bool:
+    """Return whether the init hooks of two MDPs filled an array of the term state with other values."""
+    old, new = previous.filled.get(key), state.filled.get(key)
+    if old is None or new is None:
+        return old is not new
+    return not torch.equal(old, new)
 
 
 def _migrate_tuned(previous: MDP, previous_state: MDPState, mdp: MDP, state: MDPState) -> None:

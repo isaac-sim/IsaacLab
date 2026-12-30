@@ -96,6 +96,7 @@ class MDPState:
     arguments: dict[str, dict[str, Any]]  # By op name: the hook arguments, as arrays of the backend of its hooks
     scene_data: SceneData  # The scene the state is bound to, whose entities Python hooks may take
     caches: dict[str, dict] = field(default_factory=dict)  # Host objects that Python hooks keep, by op name
+    filled: dict[Hashable, torch.Tensor] = field(default_factory=dict)  # What init hooks filled the term state with
 
     @property
     def episode_length(self) -> ProxyArray:

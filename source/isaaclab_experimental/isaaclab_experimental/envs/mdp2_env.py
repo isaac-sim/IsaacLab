@@ -26,6 +26,7 @@ from isaaclab_newton.renderers import NewtonWarpRendererCfg
 
 from pxr import UsdGeom
 
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs.common import VecEnvObs, VecEnvStepReturn
 from isaaclab.envs.utils.video_recorder import VideoRecorder
 from isaaclab.envs.utils.video_recorder_cfg import parse_video_source
@@ -47,15 +48,8 @@ from .mdp2_env_cfg import MDP2EnvCfg, MDP2RLEnvCfg, ResetStep, Stage, Step
 from .mdp2_scene_data import InteractiveSceneData
 from .mdp2_verify import verify_capture
 
-_SCENE_STATE = (
-    "root_link_pose_w",
-    "root_com_vel_w",
-    "joint_pos",
-    "joint_vel",
-    "joint_pos_target",
-    "joint_effort_target",
-)
-"""The scene fields that :meth:`MDP2Env.recompose` carries over."""
+_ROOT_STATE = ("root_link_pose_w", "root_com_vel_w")
+_JOINT_STATE = ("joint_pos", "joint_vel", "joint_pos_target", "joint_effort_target")
 
 
 class MDP2Env:
@@ -290,9 +284,10 @@ class MDP2Env:
         Either raises the errors of the build or the switch, and this environment then keeps running.
 
         The root and joint states carry over by entity and joint name, and the state of the uses that both tasks have
-        as in :meth:`update_task`, which is faster where only the task changes. Startup events run. Get spaces, views
-        and buffers again after the switch, when :attr:`cfg` is the new config; do not change the config before it.
-        Until then, only :meth:`step` and :meth:`reset` may launch Warp work beside the build.
+        as in :meth:`update_task`, which is faster where only the task changes. What the new config starts differently,
+        such as a table at another height, a body of another mass or the gravity, stays as in it. Startup events run.
+        Get spaces, views and buffers again after the switch, when :attr:`cfg` is the new config; do not change the
+        config before it. Until then, only :meth:`step` and :meth:`reset` may launch Warp work beside the build.
         Both need Newton physics without a viewer or video recorders, and the same number of worlds.
         """
         if self._edit is not None:
@@ -401,25 +396,28 @@ class MDP2Env:
             raise ValueError(
                 "The new config generates another terrain: recompose it at a reset, or keep its config and seed."
             )
+        # A running value carries over where both configs start it alike. Where they differ, the new config's stays.
+        # Assets spawn on the grid of the clone plan, also where a generated terrain has the origins elsewhere.
+        spawn_origins = torch.as_tensor(new.sim.get_clone_plan().positions, device=new_origins.device)
         written = []
-        for name, entity in new_data.schema.entities.items():
-            old_entity = old_data.schema.entities.get(name)
-            if old_entity is None:
-                continue
-            for field in _SCENE_STATE:
-                if field not in entity.fields or field not in old_entity.fields:
-                    continue
+        old_assets = {**self.scene.articulations, **self.scene.rigid_objects}
+        for name, asset in {**new.scene.articulations, **new.scene.rigid_objects}.items():
+            fields = _unchanged_state(old_assets[name].cfg, asset.cfg) if name in old_assets else ()
+            for field in fields:
                 old_value, value = old_data.data(name, field).torch, new_data.data(name, field).torch
-                if entity.fields[field].dims:
-                    old_joints, joints = old_entity.names["joints"], entity.names["joints"]
+                if field in _JOINT_STATE:
+                    old_joints, joints = old_assets[name].joint_names, asset.joint_names
                     shared = [joint for joint in joints if joint in old_joints]
                     ids = [joints.index(joint) for joint in shared]
                     value[:, ids] = old_value[:, [old_joints.index(joint) for joint in shared]]
                 else:
                     value.copy_(old_value)
-                if field == "root_link_pose_w":
-                    value[:, :3] += new_origins - old_origins
-                written.append(mdp2.FieldSelector(name, field))
+            pose = new_data.data(name, "root_link_pose_w").torch
+            pose[:, :3] += new_origins - (old_origins if "root_link_pose_w" in fields else spawn_origins)
+            written += [mdp2.FieldSelector(name, field) for field in dict.fromkeys(("root_link_pose_w", *fields))]
+        if written and old_assets and new.sim.cfg.gravity == self.sim.cfg.gravity:
+            new_data.data("scene", "gravity_w").torch.copy_(old_data.data("scene", "gravity_w").torch)
+            written.append(mdp2.FieldSelector("scene", "gravity_w"))
         new_data.commit(new._all_envs.warp, written)
         mdp2.migrate(self.mdp, self.state, new.mdp, new.state, new_scene=True)
         new.common_step_counter = self.common_step_counter
@@ -607,6 +605,19 @@ class MDP2Env:
     def _reset_scene(self, mask: ProxyArray) -> None:
         """Reset the assets and sensors of the masked worlds, before the MDP's reset events."""
         self.scene_data.reset(mask.warp)
+
+
+def _unchanged_state(old: AssetBaseCfg, new: AssetBaseCfg) -> tuple[str, ...]:
+    """Return the state fields of an asset whose initial values two configs share."""
+    old_init, init = old.init_state, new.init_state
+    fields = ()
+    same_pose = old_init.pos == init.pos and old_init.rot == init.rot
+    if same_pose and old_init.lin_vel == init.lin_vel and old_init.ang_vel == init.ang_vel:
+        fields += _ROOT_STATE
+    if isinstance(old, ArticulationCfg) and isinstance(new, ArticulationCfg):
+        if old_init.joint_pos == init.joint_pos and old_init.joint_vel == init.joint_vel:
+            fields += _JOINT_STATE
+    return fields
 
 
 def _generated_terrain(scene: InteractiveScene) -> np.ndarray | None:
