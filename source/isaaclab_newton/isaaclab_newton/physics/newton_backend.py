@@ -583,7 +583,7 @@ class NewtonBackend:
         self.contact_observables = outputs if self.contact_sensors else None
         self.select_observables(outputs, kinds)
         state_0 = self.state_0
-        self.staged_body_f = wp.zeros_like(state_0.body_f) if state_0.body_count else None
+        self.staged_body_f = None
         callbacks, self.solver_init_callbacks = self.solver_init_callbacks, []
         for callback in callbacks:
             callback()
@@ -821,12 +821,18 @@ class NewtonBackend:
         actuators = self.actuators
         with wp.ScopedDevice(self.device):
             self.forward()
+            # A single solve consumes body_f directly. Only repeated solves need a snapshot.
+            if self.staged_body_f is None and (self.num_substeps > 1 or (steps > 1 and not self.handles_actions)):
+                if self.state_0.body_count:
+                    self.staged_body_f = wp.empty_like(self.state_0.body_f)
+                    self.invalidate_graph()
             if actuators is None or actuators.is_all_graphable:
                 self._launch(("simulate", steps), self._simulate, steps)
             else:
                 if self.device.is_capturing:
                     raise RuntimeError("Newton actuators that cannot be captured prevent recording the step.")
-                self._stage_body_forces()
+                if not self.handles_actions:
+                    self._stage_body_forces()
                 for i in range(steps):
                     self._launch("before_actuators", self._before_actuators)
                     actuators.step(self.state_0, self.control, self.dt)
@@ -954,7 +960,8 @@ class NewtonBackend:
     def _simulate(self, steps: int) -> None:
         """Run ``steps`` physics steps with the Newton actuators, then finish the step."""
         actuators = self.actuators
-        self._stage_body_forces()
+        if not self.handles_actions:
+            self._stage_body_forces()
         for i in range(steps):
             self._before_actuators()
             if actuators is not None:

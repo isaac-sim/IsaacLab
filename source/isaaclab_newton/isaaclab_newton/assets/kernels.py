@@ -1065,15 +1065,17 @@ def _make_write_body_wrenches(rotate: bool, separate: bool, positional: bool):
         env, body = wp.tid()
         index = body_ids[body]
         force, torque = forces[env, body], torques[env, body]
-        if wp.static(rotate):
-            world[env, index] = pack_body_wrench_to_world(force, torque, wp.transform_get_rotation(poses[env, body]))
-        elif wp.static(positional):
+        if wp.static(positional):
             total, moment = world_wrench_at_com(force, torque, point_forces[env, body], com[env, body])
-            world[env, index] = wp.spatial_vector(total, moment)
+            wrench = wp.spatial_vector(total, moment)
         else:
-            world[env, index] = wp.spatial_vector(force, torque)
-        if wp.static(separate):
+            wrench = wp.spatial_vector(force, torque)
+        if wp.static(rotate):
+            rotation = wp.transform_get_rotation(poses[env, body])
+            wrench = wrench + pack_body_wrench_to_world(local_forces[env, body], local_torques[env, body], rotation)
+        elif wp.static(separate):
             local[env, index] = wp.spatial_vector(local_forces[env, body], local_torques[env, body])
+        world[env, index] = wrench
 
     return write
 
@@ -1091,21 +1093,19 @@ def write_body_wrenches(asset: Articulation | RigidObject | RigidObjectCollectio
 
     local_state = asset._backend_manager.backend.local_wrenches
     local = None
-    if local_state is None:
-        forces, torques, world = composer.get_forces_and_torques()
-    else:
-        forces, torques, world = composer.global_force_at_com_w, composer.global_torque_w, True
+    if local_state is not None:
         view = asset.root_view.get_attribute("body_f", local_state)
         local = view[:, 0] if view.shape[1] == 1 else view[:, :, 0]
-    positional = local is not None and composer.has_global_positions
+    rotate = local is None and composer.has_local_wrench
+    positional = composer.has_global_positions
     wp.launch(
-        _make_write_body_wrenches(not world, local is not None, positional),
+        _make_write_body_wrenches(rotate, local is not None, positional),
         dim=(asset.num_instances, asset.num_bodies),
         device=asset.device,
         inputs=[
-            forces,
-            torques,
-            None if world else asset.data.body_link_pose_w,
+            composer.global_force_at_com_w,
+            composer.global_torque_w,
+            asset.data.body_link_pose_w if rotate else None,
             composer.global_force_w,
             asset.data.body_com_pos_w if positional else None,
             composer.local_force_b,

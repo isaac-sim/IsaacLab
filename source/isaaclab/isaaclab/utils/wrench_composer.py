@@ -139,6 +139,11 @@ class WrenchComposer:
         return self._used and bool(wp.get_device(self.device).is_capturing)
 
     @property
+    def has_local_wrench(self) -> bool:
+        """Whether body-frame inputs can contribute, including on graph replay."""
+        return self._recording or self._has_local_wrench
+
+    @property
     def has_global_positions(self) -> bool:
         """Whether the moment about the COM requires a positional correction, including on graph replay."""
         return self._recording or self._has_global_positions
