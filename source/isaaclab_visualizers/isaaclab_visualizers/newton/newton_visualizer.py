@@ -525,7 +525,7 @@ class NewtonViewerGL(ViewerGL):
         if imgui.is_item_hovered():
             imgui.set_tooltip("Number of environments drawn in the viewer; simulation is unaffected")
         if getattr(owner, "rtx_rendering", False):
-            hud_note(imgui, "Note: with RTX on, this also changes RTX sensor cameras.")
+            hud_note(imgui, "Note: visible envs also changes RTX sensor cameras.")
 
     def _draw_marker_controls(self, imgui) -> None:
         """Draw one toggle per visualization marker group the task registers."""
