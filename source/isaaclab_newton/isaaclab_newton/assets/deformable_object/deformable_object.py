@@ -214,7 +214,7 @@ class DeformableObject(BaseDeformableObject):
             )
 
         self._backend_manager._mark_particles_dirty()
-        self._data.invalidate_cached_state(vel=False)
+        self._data._reset_pose()
 
     def write_nodal_velocity_to_sim_index(
         self,
@@ -252,7 +252,7 @@ class DeformableObject(BaseDeformableObject):
                 device=self.device,
             )
 
-        self._data.invalidate_cached_state(pos=False)
+        self._data._reset_velocity()
 
     def write_nodal_kinematic_target_to_sim_index(
         self,
@@ -361,7 +361,7 @@ class DeformableObject(BaseDeformableObject):
             )
 
         self._backend_manager._mark_particles_dirty()
-        self._data.invalidate_cached_state(vel=False)
+        self._data._reset_pose()
 
     def write_nodal_velocity_to_sim_mask(
         self,
@@ -392,7 +392,7 @@ class DeformableObject(BaseDeformableObject):
                 device=self.device,
             )
 
-        self._data.invalidate_cached_state(pos=False)
+        self._data._reset_velocity()
 
     def write_nodal_kinematic_target_to_sim_mask(
         self,

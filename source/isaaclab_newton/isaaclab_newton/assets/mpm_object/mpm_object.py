@@ -107,7 +107,7 @@ class MPMObject(BaseDeformableObject):
         ids = self._resolve_env_ids(env_ids)
         self._scatter_to_sim(nodal_pos, ids, full_data, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
         self._backend_manager._mark_particles_dirty()
-        self._data.invalidate_cached_state(vel=False)
+        self._data._reset_pose()
 
     def write_nodal_velocity_to_sim_index(
         self,
@@ -118,7 +118,7 @@ class MPMObject(BaseDeformableObject):
         ids = self._resolve_env_ids(env_ids)
         self._scatter_to_sim(nodal_vel, ids, full_data, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
         self._backend_manager._mark_particles_dirty()
-        self._data.invalidate_cached_state(pos=False)
+        self._data._reset_velocity()
 
     def write_nodal_kinematic_target_to_sim_index(
         self,
@@ -148,7 +148,7 @@ class MPMObject(BaseDeformableObject):
         mask = self._resolve_mask(env_mask)
         self._scatter_to_sim(nodal_pos, mask, True, wp.vec3f, scatter_particles, ("particle_q",), "nodal_pos")
         self._backend_manager._mark_particles_dirty()
-        self._data.invalidate_cached_state(vel=False)
+        self._data._reset_pose()
 
     def write_nodal_velocity_to_sim_mask(
         self,
@@ -158,7 +158,7 @@ class MPMObject(BaseDeformableObject):
         mask = self._resolve_mask(env_mask)
         self._scatter_to_sim(nodal_vel, mask, True, wp.vec3f, scatter_particles, ("particle_qd",), "nodal_vel")
         self._backend_manager._mark_particles_dirty()
-        self._data.invalidate_cached_state(pos=False)
+        self._data._reset_velocity()
 
     def write_nodal_kinematic_target_to_sim_mask(
         self,

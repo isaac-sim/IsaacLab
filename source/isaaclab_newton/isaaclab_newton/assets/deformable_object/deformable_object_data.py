@@ -8,7 +8,7 @@ from __future__ import annotations
 import warp as wp
 
 from isaaclab.assets.deformable_object.base_deformable_object_data import BaseDeformableObjectData
-from isaaclab.utils.buffers import TimestampedBuffer
+from isaaclab.utils.buffers import TimestampedBuffer, reset_timestamps
 from isaaclab.utils.warp import ProxyArray
 
 from isaaclab_newton.physics import NewtonManager
@@ -191,10 +191,14 @@ class DeformableObjectData(BaseDeformableObjectData):
             self._root_vel_w.timestamp = self._sim_timestamp
         return self._root_vel_w_ta
 
-    def invalidate_cached_state(self, *, pos: bool = True, vel: bool = True) -> None:
-        """Invalidate only the particle quantities affected by a write or graph replay."""
-        if pos:
-            self._nodal_pos_w.timestamp = self._root_pos_w.timestamp = -1.0
-        if vel:
-            self._nodal_vel_w.timestamp = self._root_vel_w.timestamp = -1.0
-        self._nodal_state_w.timestamp = -1.0
+    def _reset_pose(self) -> None:
+        """Invalidate particle positions and derived state."""
+        reset_timestamps((self._nodal_pos_w, self._root_pos_w, self._nodal_state_w))
+
+    def _reset_velocity(self) -> None:
+        """Invalidate particle velocities and derived state."""
+        reset_timestamps((self._nodal_vel_w, self._root_vel_w, self._nodal_state_w))
+
+    def invalidate_cached_state(self) -> None:
+        self._reset_pose()
+        self._reset_velocity()
